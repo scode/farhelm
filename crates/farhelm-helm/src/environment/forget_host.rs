@@ -119,7 +119,7 @@ pub(crate) struct ForgetQuery {
 }
 
 /// The offer for `host`, or `None` when Remove's refusal is all there is to
-/// say: the machine can still be cleaned up, or nothing needs the host any more.
+/// say: the machine answered, or nothing needs the host any more.
 /// Point to a change of address only with the same evidence that
 /// `hosts::confirm_new_address` needs to verify the replacement.
 async fn offer(state: &AppState, host: HostId) -> anyhow::Result<Option<ForgetHostOffer>> {
@@ -128,7 +128,7 @@ async fn offer(state: &AppState, host: HostId) -> anyhow::Result<Option<ForgetHo
         return Ok(None);
     }
     let claim = state.store.podman_place_identity(host).await?;
-    let Some(finding) = gone(state, &row, claim.as_ref()).await? else {
+    let ForgetCheck::Offer(finding) = gone(state, &row, claim.as_ref()).await? else {
         return Ok(None);
     };
     // Read after the wait, so that the question lists what is there now.
@@ -164,16 +164,24 @@ async fn container_host(state: &AppState, host: HostId) -> anyhow::Result<HostRo
     }
 }
 
-/// What makes `row` a host to forget, or `None` when it answered as itself.
+/// Only the first case permits Forget. The two refusals look alike at
+/// offer time, but only a working connection lets the user clean up now.
+enum ForgetCheck {
+    Offer(GoneHostFinding),
+    Answered,
+    Interrupted,
+}
+
+/// Apply the same test before asking the question and before acting on it.
 ///
 /// Without a recorded machine and account there is nothing to compare an answer
-/// with, so a host that answers at all is left to Remove's refusal: its
-/// containers can still be deleted there.
+/// with, so any answer rules out Forget. Never quote the command's output
+/// in advice about repairing the connection.
 async fn gone(
     state: &AppState,
     row: &HostRow,
     claim: Option<&PodmanPlaceIdentity>,
-) -> anyhow::Result<Option<GoneHostFinding>> {
+) -> anyhow::Result<ForgetCheck> {
     let answer = state
         .podman_places
         .identify(
@@ -184,12 +192,16 @@ async fn gone(
         )
         .await;
     Ok(match answer {
-        PlaceAnswer::Confirmed => None,
-        PlaceAnswer::Unconfirmed | PlaceAnswer::SessionRefused(_) => {
-            claim.map(|_| GoneHostFinding::Unconfirmed)
+        PlaceAnswer::Confirmed => ForgetCheck::Answered,
+        PlaceAnswer::Unconfirmed | PlaceAnswer::SessionRefused(_) if claim.is_some() => {
+            ForgetCheck::Offer(GoneHostFinding::Unconfirmed)
         }
-        PlaceAnswer::SignInRefused(reason) => Some(GoneHostFinding::SignInRefused { reason }),
-        PlaceAnswer::NoAnswer(reason) => Some(GoneHostFinding::NoAnswer { reason }),
+        PlaceAnswer::Unconfirmed => ForgetCheck::Answered,
+        PlaceAnswer::SessionRefused(_) => ForgetCheck::Interrupted,
+        PlaceAnswer::SignInRefused(reason) => {
+            ForgetCheck::Offer(GoneHostFinding::SignInRefused { reason })
+        }
+        PlaceAnswer::NoAnswer(reason) => ForgetCheck::Offer(GoneHostFinding::NoAnswer { reason }),
     })
 }
 
@@ -259,12 +271,18 @@ async fn forget_shown(
         })?);
     }
     refuse_recipe_work(state, host, &references)?;
-    if gone(state, &row, claim.as_ref()).await?.is_none() {
+    let refusal = match gone(state, &row, claim.as_ref()).await? {
+        ForgetCheck::Offer(_) => None,
+        ForgetCheck::Answered => Some("You can delete its containers and recipe images as usual."),
+        ForgetCheck::Interrupted => Some(
+            "The check did not finish. Fix the SSH connection or remote shell, then delete \
+             the containers or recipe images.",
+        ),
+    };
+    if let Some(advice) = refusal {
         return Err(SupervisorError::helm(
             farhelm_proto::ErrorKind::Conflict,
-            "This host answered, so nothing was forgotten. You can delete its containers and \
-             recipe images as usual."
-                .into(),
+            format!("This host answered, so nothing was forgotten. {advice}"),
         )
         .into());
     }

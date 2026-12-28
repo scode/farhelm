@@ -22,8 +22,9 @@ use super::*;
 use crate::access::BaseRoute;
 use crate::environment::build::DeleteGuard;
 use crate::environment::podman_probe::{
-    PLACE_IDENTITY_READ, PlaceCommands, TEST_PLACE_IDENTITY, hanging_login, interrupted_login,
-    login_failing_after_greeting, simulate_verified_place, tests::successful_check,
+    PLACE_IDENTITY_READ, PlaceCommands, Stall, TEST_PLACE_IDENTITY, hanging_login,
+    interrupted_command, interrupted_login, login_failing_after_greeting, loud_command,
+    silent_login, simulate_verified_place, tests::successful_check,
 };
 use crate::environment::recipes::Recipe;
 use crate::environment::{
@@ -58,8 +59,15 @@ enum Answer {
     Greeting,
     /// The greeting arrives, then the login ends with SSH's own failure status.
     GreetingThenSshFailure,
-    /// The greeting arrives but the startup file never finishes.
-    HangingGreeting,
+    /// The shell stops after a greeting or after starting the command.
+    Hanging(Stall),
+    /// SSH failed after the real start marker, with misleading sign-in text.
+    DroppedCommand,
+    /// The check starts, then stderr runs past the capture limit.
+    LoudCommand,
+    /// The login shell exits with this success or failure, silently and
+    /// without running the check.
+    SilentExit(bool),
     /// Never answers.
     Silence,
 }
@@ -150,7 +158,24 @@ impl PlaceCommands for Machine {
                     .run_bounded(route, argv, timeout, proof)
                     .await;
             }
-            Answer::HangingGreeting => return hanging_login(route, argv, timeout, proof).await,
+            Answer::Hanging(stall) => {
+                return hanging_login(route, argv, timeout, proof, stall).await;
+            }
+            Answer::DroppedCommand => {
+                return interrupted_command()
+                    .run_bounded(route, argv, timeout, proof)
+                    .await;
+            }
+            Answer::LoudCommand => {
+                return loud_command()
+                    .run_bounded(route, argv, timeout, proof)
+                    .await;
+            }
+            Answer::SilentExit(succeeds) => {
+                return silent_login(succeeds)
+                    .run_bounded(route, argv, timeout, proof)
+                    .await;
+            }
             Answer::Silence => std::future::pending().await,
         };
         let hook = self.before_reply.lock().unwrap().take();
@@ -410,6 +435,20 @@ impl Fixture {
 
     /// Everything recorded for the host is still there.
     async fn assert_kept(&self) {
+        self.assert_resources_kept().await;
+        assert!(
+            self.harness
+                .store
+                .podman_place_identity(self.host)
+                .await
+                .unwrap()
+                .is_some()
+        );
+    }
+
+    /// A refusal must preserve the same resources even before the first
+    /// successful identity check. The fixture rejects any Podman operation.
+    async fn assert_resources_kept(&self) {
         let store = &self.harness.store;
         assert!(self.row(self.host).await.is_some());
         assert!(self.row(self.container).await.is_some());
@@ -419,13 +458,6 @@ impl Fixture {
             "{references:?}"
         );
         assert_eq!(references.recipes, ["dev"]);
-        assert!(
-            store
-                .podman_place_identity(self.host)
-                .await
-                .unwrap()
-                .is_some()
-        );
     }
 
     /// Confirm `shown`, expect a refusal that contains `reason`, and that nothing went.
@@ -501,10 +533,11 @@ async fn removes_refusal_asks_the_machine_nothing_and_marks_the_way_on() {
     .await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert!(body.contains(CONTAINER), "{body}");
+    assert!(body.contains("remote shell"), "{body}");
     // The refusal joins whole sentences, so a caller that adds its own full stop would double one.
     assert!(!body.contains(".."), "{body}");
     assert!(
-        body.contains("If it does not ask you about that, choose Remove again."),
+        body.contains("choose Remove again to repeat the check."),
         "{body}"
     );
     let (name, value) = HelmMarker::CheckForgetHost.header();
@@ -658,7 +691,7 @@ async fn a_greeting_before_a_stall_also_counts_as_an_answer() {
 
     // Each login pauses the clock at the greeting. Resume before
     // starting the next one so its shell can run in real time.
-    fixture.answers(Answer::HangingGreeting);
+    fixture.answers(Answer::Hanging(Stall::Greeting));
     assert_eq!(fixture.check().await, None);
     tokio::time::resume();
     let (status, body) = fixture.forget(&offer.request()).await;
@@ -674,6 +707,72 @@ async fn a_greeting_before_a_stall_also_counts_as_an_answer() {
     let offer = fixture.check().await.unwrap();
     tokio::time::resume();
     assert!(matches!(offer.finding, GoneHostFinding::Unconfirmed));
+    fixture.assert_kept().await;
+}
+
+/// The offer and confirmation each need fresh evidence. A host that was silent
+/// can answer either check without finishing, even with no login greeting.
+/// Neither a deadline, SSH's sign-in wording nor a flood of stderr after the
+/// command started may erase that answer. A shell that exits without running
+/// the check can't run the usual cleanup either, so its refusal has to suggest
+/// repairing it first.
+#[farhelm_testtrace::test]
+async fn an_interrupted_check_still_rules_out_forget_without_a_recorded_identity() {
+    let fixture = Fixture::without_claim(Answer::SshFails("No route to host")).await;
+    let shown = fixture.check().await.unwrap().request();
+    for answer in [
+        Answer::Hanging(Stall::Command {
+            capture_first: true,
+        }),
+        Answer::Hanging(Stall::Command {
+            capture_first: false,
+        }),
+        Answer::DroppedCommand,
+        Answer::LoudCommand,
+        Answer::SilentExit(true),
+        Answer::SilentExit(false),
+        Answer::SessionLimit,
+        Answer::Greeting,
+    ] {
+        let paused = matches!(answer, Answer::Hanging(_));
+        fixture.answers(answer);
+        assert_eq!(fixture.check().await, None);
+        if paused {
+            tokio::time::resume();
+        }
+        let (status, body) = fixture.forget(&shown).await;
+        if paused {
+            tokio::time::resume();
+        }
+        assert_eq!(status, StatusCode::CONFLICT, "{body}");
+        assert!(
+            body.contains("remote shell") && !body.contains("private"),
+            "{body}"
+        );
+        fixture.assert_resources_kept().await;
+        assert!(
+            fixture
+                .harness
+                .store
+                .podman_place_identity(fixture.host)
+                .await
+                .unwrap()
+                .is_none()
+        );
+    }
+    // A later attempt starts with no evidence from the preceding command.
+    fixture.answers(Answer::SshFails("Permission denied (publickey)."));
+    assert!(matches!(
+        fixture.check().await.unwrap().finding,
+        GoneHostFinding::SignInRefused { .. }
+    ));
+    // With an identity on record a start marker cannot stand in for proof.
+    fixture.claim(TEST_PLACE_IDENTITY).await;
+    fixture.answers(Answer::DroppedCommand);
+    assert!(matches!(
+        fixture.check().await.unwrap().finding,
+        GoneHostFinding::SignInRefused { .. }
+    ));
     fixture.assert_kept().await;
 }
 
@@ -709,6 +808,10 @@ async fn a_host_without_a_recorded_machine_is_offered_only_when_it_does_not_answ
     fixture.answers(Answer::Machine(OTHER_ACCOUNT));
     let (status, body) = fixture.forget(&shown).await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert!(
+        body.contains("as usual") && !body.contains("remote shell"),
+        "{body}"
+    );
     assert!(
         body.contains("This host answered, so nothing was forgotten"),
         "{body}"

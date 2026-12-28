@@ -3498,8 +3498,8 @@ consequences.
   inspection. Overlapping requests can leave a recipe cleanup reporting that its host vanished after it started, despite
   the promised busy refusal.
 
-- [`trailing-slow-login-forget-offer.md`](trailing-slow-login-forget-offer.md) — Likely, based on source inspection.
-  Farhelm can tell the user a host did not answer even when its command completed, then offer to abandon its containers.
+- [`trailing-slow-login-forget-offer.md`](trailing-slow-login-forget-offer.md) — A startup file that floods stderr
+  before the check starts still makes Farhelm say an answering container host did not answer, then offer to forget it.
 
 - [`trailing-remove-stuck-checking.md`](trailing-remove-stuck-checking.md) — Users cannot tell a failed check from a
   machine that answered successfully. Both leave instructions to repeat Remove.

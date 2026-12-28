@@ -107,9 +107,11 @@ apply to that provider. Holding a host's actor during removal and the in-memory 
 - R-B0FVE: Podman checks run only on local and ordinary SSH hosts, through their base route.
 - R-F96FM: SSH Podman checks and place commands skip up to 64 KiB before the stdout start marker and strip the marker
   before parsing output or R-M94MJ proofs. A failed scan never proves absence. See detail for local routes, SSH failure
-  precedence and when a greeting rules out Forget even on a timeout or SSH failure (R-S6JK2). Explain noisy SSH
-  `uname -s` and `uname -m` replies without calling the OS or CPU unsupported. Keep startup stdout out of logs and agent
-  replies (R-Q0BDK, R-H3RQE).
+  precedence and when a greeting or command start marker rules out Forget even on a timeout or SSH failure (R-S6JK2).
+  When a host without a recorded machine and account answers but a broken greeting, session limit, dropped connection or
+  login shell that never runs the command prevents the check, advise fixing SSH or the remote shell before cleanup.
+  Explain noisy SSH `uname -s` and `uname -m` replies without calling the OS or CPU unsupported. Keep startup stdout out
+  of logs and agent replies (R-Q0BDK, R-H3RQE).
 - R-7TNT4: The check caches a timestamped record of Linux, architecture, the absolute Podman path, `podman info`, a
   working transient user scope, and whether the account lingers (on, off or unknown). An unknown answer never fails the
   check.
@@ -531,8 +533,11 @@ Local places stay unmarked. SSH places skip up to 64 KiB before the command's ma
 and other SSH failures at exit 255 take precedence over startup output. A failed scan fails before the proof check, so
 it never proves absence (R-PZCF1). A host whose startup output prevented the identity check answered but did not confirm
 its identity, even if the check timed out or SSH reported a failure after the greeting. Without a recorded machine and
-account, that rules out Forget (R-S6JK2). Unexpected text mixed into an SSH `uname -m` reply gets the same explanation
-as for `uname -s`, without adding an excerpt to Settings or the launcher.
+account, either that greeting or the SSH command's start marker rules out Forget at both checks, even on timeout or SSH
+failure (R-S6JK2). If the host answers but a broken greeting, session limit or dropped connection prevents that check,
+or its login shell exits without running the command (even silently and with status 0, but not with a silent 255, which
+looks like SSH's own failure), advise fixing SSH or the remote shell before cleanup. Unexpected text mixed into an SSH
+`uname -m` reply gets the same explanation as for `uname -s`, without adding an excerpt to Settings or the launcher.
 
 enforced_by: test:podman_probe.rs::greetings_precede_both_the_place_check_and_its_proof,
 test:podman_probe.rs::an_unmatched_greeting_never_answers_a_place_command,
@@ -542,7 +547,8 @@ test:podman_probe.rs::a_noisy_architecture_reply_is_not_an_unsupported_cpu,
 test:podman_probe.rs::a_refused_launch_keeps_the_remedy_and_only_the_desktop_gets_the_greeting,
 test:forget_host/tests.rs::a_greeting_is_an_answer_but_does_not_confirm_a_machine,
 test:forget_host/tests.rs::a_greeting_before_a_stall_also_counts_as_an_answer,
-test:forget_host/tests.rs::a_greeting_before_an_ssh_failure_also_counts_as_an_answer
+test:forget_host/tests.rs::a_greeting_before_an_ssh_failure_also_counts_as_an_answer,
+test:forget_host/tests.rs::an_interrupted_check_still_rules_out_forget_without_a_recorded_identity
 
 ### R-7TNT4: What the check caches
 

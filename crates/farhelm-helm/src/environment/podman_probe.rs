@@ -594,11 +594,13 @@ pub(crate) enum PlaceAnswer {
     /// ([`sign_in_refused`]). It only changes what the user is told, never what
     /// is allowed.
     SignInRefused(String),
-    /// SSH reached the machine, but a session limit or shell startup output
-    /// prevented the check. The machine is there, but its identity is unknown.
+    /// SSH reached the machine, but the check didn't finish. There may have been
+    /// a session limit, shell startup output or an interrupted command, or the
+    /// login shell may have exited without running the command properly.
     SessionRefused(String),
-    /// Nothing answered: SSH could not connect, or time ran out. The reason is
-    /// host text, for the user and not for a decision.
+    /// SSH could not connect or the check ran out of time. With a recorded
+    /// identity this includes a command that started but stalled before proof.
+    /// The reason is host text for the user and never decides what to allow.
     NoAnswer(String),
 }
 
@@ -1391,7 +1393,10 @@ impl PodmanPlaces {
 
     /// Ask whatever answers on `route` whether it is the machine and account
     /// `identity`, over `connection`, by `deadline`. Without an identity to
-    /// compare, any answer is [`PlaceAnswer::Unconfirmed`].
+    /// compare, a successful command is [`PlaceAnswer::Unconfirmed`]. A
+    /// command that started but lost its connection is still an answer
+    /// ([`PlaceAnswer::SessionRefused`]). So is a login shell that exited
+    /// without running the command, even if it printed nothing.
     ///
     /// Runs the guard every container command runs behind, around a command
     /// that does nothing, and never asks the user anything. The answer is about
@@ -1433,24 +1438,31 @@ impl PodmanPlaces {
         };
         let mut refused = false;
         // The outer deadline also covers preparing the route. It can
-        // cancel capture after the shell printed a greeting. The machine
-        // answered in that case (R-S6JK2), whichever wait ended first.
-        // A greeting successfully skipped before a later stall doesn't count.
-        let (outcome, greeted) = IDENTITY_STARTUP
+        // cancel capture after the shell answered. Without a recorded identity
+        // the SSH start marker alone rules out Forget (R-S6JK2). A local reader
+        // starts matched and a guarded command still owes its own proof.
+        // `unstarted` means a remote shell ended without ever printing that marker.
+        let (outcome, answered, unstarted) = IDENTITY_STARTUP
             .scope(std::cell::OnceCell::new(), async {
                 let outcome = tokio::time::timeout_at(deadline, run).await;
-                let greeted = IDENTITY_STARTUP.with(|slot| {
-                    slot.get()
-                        .is_some_and(|startup| startup.failure(true).is_some())
+                let answered = IDENTITY_STARTUP.with(|slot| {
+                    slot.get().is_some_and(|startup| {
+                        startup.failure(true).is_some()
+                            || (proof.is_none()
+                                && matches!(route, BaseRoute::Ssh { .. })
+                                && startup.matched())
+                    })
                 });
-                (outcome, greeted)
+                let unstarted = IDENTITY_STARTUP
+                    .with(|slot| slot.get().is_some_and(|startup| !startup.matched()));
+                (outcome, answered, unstarted)
             })
             .await;
         let reason = match outcome {
-            Err(_) if greeted => return PlaceAnswer::SessionRefused("timed out".into()),
+            Err(_) if answered => return PlaceAnswer::SessionRefused("timed out".into()),
             Err(_) => "timed out".to_owned(),
             Ok(Err(error))
-                if greeted
+                if answered
                     || error.is::<crate::transport::SessionLimitRefusal>()
                     || error.is::<PlaceStartupFailure>() =>
             {
@@ -1478,6 +1490,12 @@ impl PodmanPlaces {
                     format!("{status}: {}", stderr.replace('\n', " "))
                 }
             }
+            // The unguarded command always succeeds if the shell runs it. A silent
+            // early exit would stop ordinary cleanup too. Status 255 went to the
+            // arm above because it can't be told from SSH's own failure.
+            Ok(Ok(result)) if proof.is_none() && (unstarted || result.code != Some(0)) => {
+                return PlaceAnswer::SessionRefused("the login shell did not run the check".into());
+            }
             Ok(Ok(_)) => return PlaceAnswer::Unconfirmed,
         };
         let cannot_ask = (connection == SharedConnection::Provisioning)
@@ -1488,11 +1506,12 @@ impl PodmanPlaces {
             Some(cannot_ask) => format!("{}. {cannot_ask}", reason.trim_end_matches('.')),
             None => reason,
         };
-        if greeted {
+        if answered {
             // SSH's failure stays the reason shown, but the login shell printed
-            // something, so the host did answer (R-S6JK2). This comes before
-            // the sign-in check, which only matches phrases: an `ssh` that a
-            // startup file runs itself can print the same ones.
+            // something or started the command, so the host did answer
+            // (R-S6JK2). This comes before the sign-in check, which only
+            // matches phrases: an `ssh` that a startup file runs itself can
+            // print the same ones.
             PlaceAnswer::SessionRefused(reason)
         } else if refused {
             PlaceAnswer::SignInRefused(reason)
@@ -2916,40 +2935,152 @@ fn validate_info(text: &str) -> anyhow::Result<String> {
 #[cfg(test)]
 mod lingering_tests;
 
+/// What the reader should witness before virtual time advances.
+#[cfg(test)]
+#[derive(Clone, Copy)]
+pub(super) enum Stall {
+    Greeting,
+    Command { capture_first: bool },
+}
+
 /// Stop the shell with both pipes still open. No descendant can keep
 /// either pipe open after the outer deadline drops the owned shell.
-/// Pause the clock only once the production reader has seen the greeting.
-/// The caller resumes it once identify returns. Give capture twice the
-/// budget so the outer deadline always wins.
+/// Pause the clock only once the production reader has seen the greeting
+/// or the marker. The caller resumes it once identify returns. Put the
+/// capture deadline on either side of the identity check's deadline.
 #[cfg(test)]
 pub(super) async fn hanging_login(
     route: &BaseRoute,
     argv: &[String],
     timeout: Duration,
     proof: Option<&str>,
+    stall: Stall,
 ) -> anyhow::Result<CommandResult> {
+    let started = matches!(stall, Stall::Command { .. });
+    let capture_first = matches!(
+        stall,
+        Stall::Command {
+            capture_first: true
+        }
+    );
     let commands = SystemPlaceCommands {
-        login: Some(|_, _, _| {
-            let mut shell = tokio::process::Command::new("sh");
-            shell.args(["-c", "echo private-greeting; kill -STOP $$"]);
-            shell
+        login: Some(if started {
+            |process, _, _| {
+                let mut shell = tokio::process::Command::new("sh");
+                shell.args([
+                    "-c",
+                    "printf '%s' \"$1\"; kill -STOP $$",
+                    "fixture",
+                    std::str::from_utf8(process.marker.as_ref().unwrap().expected()).unwrap(),
+                ]);
+                shell
+            }
+        } else {
+            |_, _, _| {
+                let mut shell = tokio::process::Command::new("sh");
+                shell.args(["-c", "echo private-greeting; kill -STOP $$"]);
+                shell
+            }
         }),
         ..SystemPlaceCommands::new(PathBuf::new())
     };
-    let run = commands.run_bounded(route, argv, timeout * 2, proof);
+    let budget = if capture_first {
+        timeout / 2
+    } else {
+        timeout * 2
+    };
+    let run = commands.run_bounded(route, argv, budget, proof);
     tokio::pin!(run);
     // identify bounds this wait, including the spawn and pipe read.
     loop {
         assert!(futures_util::poll!(run.as_mut()).is_pending());
-        if IDENTITY_STARTUP.with(|slot| slot.get().and_then(|state| state.failure(true)))
-            == Some(StartupBannerError::Timeout)
-        {
+        if IDENTITY_STARTUP.with(|slot| {
+            slot.get().is_some_and(|state| {
+                if started {
+                    state.matched()
+                } else {
+                    state.failure(true) == Some(StartupBannerError::Timeout)
+                }
+            })
+        }) {
             break;
         }
         tokio::task::yield_now().await;
     }
     tokio::time::pause();
-    run.await
+    if capture_first {
+        // Reaping the stopped process needs real I/O. Don't let the paused
+        // clock jump to the outer deadline while the kernel reports its exit.
+        tokio::time::advance(budget).await;
+        tokio::time::resume();
+        let result = run.await;
+        assert!(
+            result
+                .as_ref()
+                .is_err_and(|e| e.to_string().contains("timed out"))
+        );
+        // The caller always resumes after a stall. Cancellation by the
+        // outer deadline here would leave the clock running and fail that check.
+        tokio::time::pause();
+        return result;
+    }
+    let _ = run.await;
+    panic!("the outer identity deadline should cancel this capture")
+}
+
+/// No greeting. The shell starts the check, then SSH loses the connection.
+/// Sign-in text from the command must not override its acknowledgment.
+#[cfg(test)]
+pub(super) fn interrupted_command() -> impl PlaceCommands {
+    SystemPlaceCommands {
+        login: Some(|process, _, _| {
+            let mut shell = tokio::process::Command::new("sh");
+            shell.args([
+                "-c",
+                "printf '%s' \"$1\"; echo 'private: Permission denied (publickey).' >&2; exit 255",
+                "fixture",
+                std::str::from_utf8(process.marker.as_ref().unwrap().expected()).unwrap(),
+            ]);
+            shell
+        }),
+        ..SystemPlaceCommands::new(PathBuf::new())
+    }
+}
+
+/// A login shell that exits before the check without printing anything, as
+/// with `/bin/false` or an `exit` in a startup file. Only the missing start
+/// marker tells a silent success from a working host.
+#[cfg(test)]
+pub(super) fn silent_login(succeeds: bool) -> impl PlaceCommands {
+    SystemPlaceCommands {
+        login: Some(if succeeds {
+            |_, _, _| tokio::process::Command::new("true")
+        } else {
+            |_, _, _| tokio::process::Command::new("false")
+        }),
+        ..SystemPlaceCommands::new(PathBuf::new())
+    }
+}
+
+/// The check starts, then stderr runs past what Farhelm captures. That loses
+/// the exit status, not the start marker. This doesn't model a startup file
+/// that floods stderr before the marker. Capture stops too early to see the
+/// marker then, and the host counts as silent.
+#[cfg(test)]
+pub(super) fn loud_command() -> impl PlaceCommands {
+    SystemPlaceCommands {
+        login: Some(|process, _, _| {
+            let mut shell = tokio::process::Command::new("sh");
+            shell.args([
+                "-c",
+                "printf '%s' \"$1\"; i=0; while [ \"$i\" -lt 1024 ]; do printf 'private%080d' 0 >&2; i=$((i+1)); done",
+                "fixture",
+                std::str::from_utf8(process.marker.as_ref().unwrap().expected()).unwrap(),
+            ]);
+            shell
+        }),
+        ..SystemPlaceCommands::new(PathBuf::new())
+    }
 }
 
 /// Model a startup file that exits before the requested command. The
@@ -3671,9 +3802,10 @@ pub(super) mod tests {
     /// treating the plain command as a guarded one made a loud login panic the
     /// request instead of giving an answer.
     ///
-    /// With no identity, stderr over the capture limit comes back as a
-    /// host that gave no answer, and the reason names the limit. Only
-    /// stdout goes through the startup marker scan.
+    /// This route is local, so there is no start marker to show that the
+    /// command ran. Stderr over the capture limit alone is no answer, and
+    /// the reason names the limit. Over SSH a matched marker still counts as
+    /// an answer (R-S6JK2).
     #[farhelm_testtrace::test]
     async fn a_loud_login_without_a_recorded_machine_is_no_answer() {
         /// The production runner, around a command as loud as such a login.
