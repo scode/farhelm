@@ -19,3 +19,4 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`launcher-draft-exit-warning`](reports/launcher-draft-exit-warning.report.md) landed 2026-12-28 in #7157: Warn before losing a first message.
 - [`mac-uninstall-app-path`](reports/mac-uninstall-app-path.report.md) landed 2026-12-28 in #7150: Point to the right Mac app during uninstall.
 - [`helper-and-hook-guidance`](reports/helper-and-hook-guidance.report.md) landed 2026-12-28 in #7149: Explain which folder a helper will use.
+- [`explain-installed-hooks`](reports/explain-installed-hooks.report.md) landed 2026-12-28 in #7148: Correct the conversation tracking guides.
