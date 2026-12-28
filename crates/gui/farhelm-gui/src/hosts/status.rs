@@ -39,7 +39,9 @@
 //!   Suspend or Remove. While Hosts is closed a window notice says that there is something to read there
 //!   ([`announce`]). It goes when Hosts opens, when the message goes ([`settle_notices`]) or when the user chooses
 //!   another command on that host ([`command_chosen`]). A result that raises the warning posts no notice, and a warning
-//!   that already shows holds none back.
+//!   that already shows holds none back. When a launch blocks setup, Update or removal, Dismiss
+//!   acknowledges the line. Once launches end, [`settle_launch_refusals`] clears acknowledged
+//!   lines and changes the others to explain why the command didn't start.
 //! - **A removal that outlasts its reply**. The operation store owns the line after the key is free.
 //!   [`follow_removals`] watches for a failure while Hosts is closed too. That failure gets its own
 //!   announcement even if the user has already dismissed the progress notice.
@@ -89,7 +91,7 @@ use super::update;
 pub use super::update::Urgency;
 use super::{remove, setup};
 use crate::focus::Mark;
-use crate::host_text::HostText;
+use crate::host_text::{HostSentence, HostText};
 use crate::notices::{self, HostCommand, HostMessage, Notice};
 use crate::operations::{NotStarted, OpKey, Outcome, Tone, Work};
 use crate::session;
@@ -579,6 +581,7 @@ pub(crate) fn failed(host: i64, action: Action, cx: &mut App) {
 /// there have done their work. The Hosts panel's `shown`.
 pub(super) fn opened(cx: &mut App) {
     change(cx, State::opened);
+    update_lines(LineEvent::Opened, cx);
     withdraw_where(|_, _, _| true, cx);
 }
 
@@ -590,6 +593,7 @@ pub(super) fn hosts_show(cx: &App) -> bool {
 /// Hosts no longer shows. The Hosts panel's `hidden`.
 pub(super) fn closed(cx: &mut App) {
     change(cx, State::closed);
+    update_lines(LineEvent::Closed, cx);
     settle_dismissals(true, cx);
 }
 
@@ -730,6 +734,148 @@ impl About {
     }
 }
 
+/// The two panel slots replace their lines independently. Only a refusal due to a launch
+/// changes when that launch ends, even if another refusal has exactly the same words.
+pub(super) struct RefusalLine {
+    store: gpui::EntityId,
+    pub(super) about: About,
+    /// The complete sentence for ordinary lines, the action including any host name for a launch.
+    words: HostSentence,
+    state: StateOfLine,
+}
+
+/// A notice can go away without the user seeing the line. Keep its post number
+/// until an explicit dismissal or visit so a later report for the same host can't count.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum StateOfLine {
+    Ordinary,
+    Waiting(Option<u64>),
+    Seen,
+    Past(Option<u64>),
+    Reading,
+}
+
+/// Only explicit Dismiss counts as acknowledgement. Replacing or withdrawing
+/// a notice on another command never sends a dismissal here.
+#[derive(Clone, Copy)]
+pub(super) enum LineEvent {
+    Opened,
+    Closed,
+    Dismissed(u64),
+    Unblocked,
+}
+
+impl RefusalLine {
+    /// Post the notice and return the line with its post number. The caller must install
+    /// the line through its panel's `show` before anything settles notices.
+    pub(super) fn new(
+        about: About,
+        words: HostSentence,
+        during_launch: bool,
+        cx: &mut App,
+    ) -> Option<Self> {
+        let store = super::current_operations_id(cx)?;
+        let post = post_message(about, HostMessage::Ordinary, cx);
+        let state = if !during_launch {
+            StateOfLine::Ordinary
+        } else if !super::launch_in_flight(cx) {
+            // The deferred Add host fallback can arrive after the launch finished.
+            // Hosts hasn't shown this line yet, even if it's about to draw it.
+            if hosts_show(cx) {
+                StateOfLine::Reading
+            } else {
+                StateOfLine::Past(post)
+            }
+        } else if hosts_show(cx) {
+            StateOfLine::Seen
+        } else {
+            StateOfLine::Waiting(post)
+        };
+        Some(Self {
+            store,
+            about,
+            words,
+            state,
+        })
+    }
+
+    /// A reset leaves no line for the new session to show or acknowledge.
+    pub(super) fn current(&self, cx: &App) -> bool {
+        Some(self.store) == super::current_operations_id(cx)
+    }
+
+    /// Keep the typed host spans and element id through the change of tense.
+    pub(super) fn sentence(&self) -> HostSentence {
+        let words = self.words.clone();
+        match self.state {
+            StateOfLine::Ordinary => words,
+            StateOfLine::Waiting(_) | StateOfLine::Seen => {
+                words.text(format!(": {}", super::LAUNCH_IN_FLIGHT))
+            }
+            StateOfLine::Past(_) | StateOfLine::Reading => {
+                words.text(": didn't start because a session was launching. Try again.")
+            }
+        }
+    }
+
+    /// Return the edit for the slot's owner to apply through its usual `show` path.
+    /// Taking a mutable reference to the global would notify the panel on every store push,
+    /// even when nothing changed. While blocked, acknowledgement takes effect at completion.
+    /// Afterwards a visit lasts through close, but Dismiss takes effect immediately.
+    pub(super) fn change(
+        &self,
+        event: LineEvent,
+        cx: &App,
+    ) -> Option<impl FnOnce(&mut Option<Self>) + use<>> {
+        use LineEvent::*;
+        use StateOfLine::*;
+        if !self.current(cx) {
+            return None;
+        }
+        let next = match (self.state, event) {
+            (Waiting(_), Opened) => Some(Seen),
+            (Waiting(Some(post)), Dismissed(id)) if post == id => Some(Seen),
+            (Waiting(post), Unblocked) => Some(Past(post)),
+            (Seen, Unblocked) => None,
+            (Past(_), Opened) => Some(Reading),
+            (Past(Some(post)), Dismissed(id)) if post == id => None,
+            (Reading, Closed) => None,
+            _ => return None,
+        };
+        Some(move |slot: &mut Option<Self>| {
+            *slot = slot
+                .take()
+                .and_then(|line| next.map(|state| Self { state, ..line }));
+        })
+    }
+}
+
+fn update_lines(event: LineEvent, cx: &mut App) {
+    setup::update_line(event, cx);
+    remove::update_line(event, cx);
+}
+
+/// Finishing one operation can leave another launch, a wake or a pending
+/// environment create. Only the same check that refused the command can release it.
+pub(super) fn settle_launch_refusals(cx: &mut App) {
+    if !super::launch_in_flight(cx) {
+        update_lines(LineEvent::Unblocked, cx);
+    }
+}
+
+/// A replacement can compare equal to the notice on screen. In that case the
+/// old button must neither acknowledge the new line nor withdraw the new banner.
+pub(crate) fn dismiss_notice(sequence: u64, notice: &Notice, cx: &mut App) {
+    if !notices::posted_with_sequence(cx)
+        .iter()
+        .any(|(id, posted)| *id == sequence && posted == notice)
+    {
+        return;
+    }
+    notices::withdraw(notice.clone(), cx);
+    update_lines(LineEvent::Dismissed(sequence), cx);
+}
+
 /// Hosts has a new message about `about` that shows nowhere else: post the notice that leads there, unless Hosts shows
 /// or no longer lists the host. Call it after writing the message, since a notice without one is withdrawn
 /// ([`settle_notices`]), and not for a result that raises the host's warning ([`failed`]), which announces itself.
@@ -737,24 +883,23 @@ pub(super) fn announce(about: About, cx: &mut App) {
     post_message(about, HostMessage::Ordinary, cx);
 }
 
-/// The banner announces a change of state. Only the host row carries the actual reason.
-fn post_message(about: About, message: HostMessage, cx: &mut App) {
+/// The banner points to Hosts for the reason. The post number lets a line track
+/// whether this particular banner was dismissed before the line expired.
+fn post_message(about: About, message: HostMessage, cx: &mut App) -> Option<u64> {
     if hosts_show(cx) {
-        return;
+        return None;
     }
     let notice = match about {
         About::NewHost => Notice::HostSetupNotStarted,
         About::AllHosts => Notice::UpdateAllNotStarted,
-        About::Host(host) => match super::listed(host, cx) {
-            Some(view) => {
-                let mut command = HostCommand::new(host, row_name(&view));
-                command.message = message;
-                Notice::HostCommand(Rc::new(command))
-            }
-            None => return,
-        },
+        About::Host(host) => {
+            let view = super::listed(host, cx)?;
+            let mut command = HostCommand::new(host, row_name(&view));
+            command.message = message;
+            Notice::HostCommand(Rc::new(command))
+        }
     };
-    notices::post(notice, cx);
+    notices::post_with_sequence(notice, cx)
 }
 
 /// Record the continuing reply even if the collection hasn't caught up. A host removed

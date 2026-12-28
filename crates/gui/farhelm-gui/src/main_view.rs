@@ -827,7 +827,16 @@ pub(crate) fn banner((sequence, notice): (u64, Notice)) -> AnyElement {
                 HoverHelp::tooltip("Dismiss this notice"),
                 Role::Button,
             )
-            .on_click(move |_, _, cx| notices::withdraw(notice.clone(), cx)),
+            // Host command banners compare equal across different reports for the same host.
+            // Hosts needs the post number the button was drawn for, even to withdraw it.
+            .on_click(move |_, _, cx| match &notice {
+                Notice::HostCommand(_)
+                | Notice::HostSetupNotStarted
+                | Notice::UpdateAllNotStarted => {
+                    crate::hosts::dismiss_notice(sequence, &notice, cx);
+                }
+                _ => notices::withdraw(notice.clone(), cx),
+            }),
         )
         .into_any_element()
 }

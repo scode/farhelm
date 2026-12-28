@@ -135,6 +135,7 @@ pub use menu::open_menu;
 pub use progress::card::{ProgressCard, progress_card};
 pub use settings::open_settings;
 pub(crate) use settings::{busy as settings_busy, settings_button};
+pub(crate) use status::dismiss_notice;
 // The launcher's YOLO question sends exactly what the host settings' "Start YOLO sessions without asking" switch
 // sends.
 pub(crate) use settings::start_yolo_without_asking_command;
@@ -274,6 +275,8 @@ pub struct HostsPanel {
     _removal_lines: Subscription,
     /// The same for the uninstall module's removal notice, which shows at the top of the panel.
     _uninstall_notice: Subscription,
+    /// A wake or accepted environment create can finish without another operation reply.
+    _launch_slot: Subscription,
     /// The panel's ticker and failure disclosure ([`Runs`]) both end with the current UI session.
     runs: PerSession<Runs>,
     /// Keeps what the UI keeps about each host's run ([`progress::follow_current`]) up to date with every change of the
@@ -298,8 +301,8 @@ struct Runs {
     /// (`progress`'s module docs say why it is this clock and not the pulse). It redraws the panel once a second,
     /// whatever the window's activity and the reduced-motion setting.
     clock: Option<ticker::Clock>,
-    /// Settles the window notices that lead to Hosts whenever the session's operation store changes, since the message
-    /// under a host's row is that store's. [`session::observe_current`] follows the pushed store only. Made with the
+    /// Rechecks launch refusals and notices when the operation store changes. It owns both launch reservations
+    /// and failures under host rows. [`session::observe_current`] follows the pushed store only. Made with the
     /// panel's first look at the session and dropped with it, so a retired store is never observed.
     operations: Option<Subscription>,
 }
@@ -320,6 +323,9 @@ impl HostsPanel {
             _following: session::observe_current(cx, |panel: &mut Self, cx| panel.follow_runs(cx)),
             _removal_lines: remove::observe_panel_lines(cx),
             _uninstall_notice: uninstall::observe_notices(cx),
+            _launch_slot: crate::launcher::launch::observe_slot(cx, |_, cx| {
+                status::settle_launch_refusals(cx)
+            }),
         }
     }
 
@@ -328,17 +334,22 @@ impl HostsPanel {
     /// also what drops the pulse and the clock as soon as a reset replaces the UI session, whether or not the panel is
     /// drawn. The rail's state ([`status::follow`]), the uninstall's removal notice ([`uninstall::follow`]) and the
     /// window notices that lead to Hosts or its settings ([`status::settle_notices`], [`settle_question_notices`])
-    /// follow the same changes from here, also while Hosts is closed.
+    /// follow the same changes from here, also while Hosts is closed. A launch can finish in either store
+    /// or in the launcher's slot, so all three recheck pending refusal lines.
     fn follow_runs(&mut self, cx: &mut Context<Self>) {
         status::follow(cx);
         uninstall::follow(cx);
+        status::settle_launch_refusals(cx);
         status::settle_notices(cx);
         settle_question_notices(cx);
         let runs = self.runs.current(cx);
         if runs.operations.is_none()
             && let Some(operations) = session::current_operations(cx)
         {
-            runs.operations = Some(cx.observe(&operations, |_, _, cx| status::settle_notices(cx)));
+            runs.operations = Some(cx.observe(&operations, |_, _, cx| {
+                status::settle_launch_refusals(cx);
+                status::settle_notices(cx);
+            }));
         }
         // A retry after a restored sign-in wait has no previous diagnostic. Keep the user's choice
         // through that attempt too, so a failure appears as soon as the helm reports it.

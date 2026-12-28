@@ -33,7 +33,7 @@
 //!   then, so this answers a press on a frame drawn before the launch. The Hosts panel's line says why once per press,
 //!   naming the host ("Update <host>: not started, …", or "Re-run <host>: …" for the menu's Re-run of a failed Update),
 //!   or "Update all: not started, …" for the heading's press, as Remove, setup and Re-run say theirs
-//!   ([`super::setup::not_started`]). This is the migration's rule, decided by its orchestrator on 2026-11-14
+//!   ([`super::setup::launch_refused`]). This is the migration's rule, decided by its orchestrator on 2026-11-14
 //!   after the old app refused a host change during a launch and the reverse: each side refuses its own action while
 //!   the other's work is in flight in the operation store, with a reason, and no shared lock. A press that meets other
 //!   work under the host's key sends nothing and records nothing: no control offers Update on a busy host, so only a
@@ -165,8 +165,7 @@ fn start_as(verb: &'static str, host: i64, mark: Mark, window: &mut Window, cx: 
             return;
         };
         let line = not_started_line().text(verb).host(&name);
-        let line = line.text(format!(": {}", super::LAUNCH_IN_FLIGHT));
-        super::setup::not_started(About::Host(host), line, cx);
+        super::setup::launch_refused(About::Host(host), line, cx);
         return;
     }
     if start_with(
@@ -224,8 +223,8 @@ impl Batch {
 pub(crate) fn start_all(hosts: &[i64], mark: Mark, window: &mut Window, cx: &mut App) {
     // One line for the press, not one per host it would have updated.
     if super::launch_in_flight(cx) {
-        let line = not_started_line().text(format!("Update all: {}", super::LAUNCH_IN_FLIGHT));
-        super::setup::not_started(About::AllHosts, line, cx);
+        let line = not_started_line().text("Update all");
+        super::setup::launch_refused(About::AllHosts, line, cx);
         return;
     }
     let Some(operations) = session::current_operations(cx) else {

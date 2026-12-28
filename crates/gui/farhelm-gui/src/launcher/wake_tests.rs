@@ -1436,6 +1436,8 @@ fn waiting_on_an_accepted_resume_does_not_spend_the_busy_minute(cx: &mut TestApp
 
 /// An ordinary Resume refusal is preparation failure. Matching a status or busy-looking prose alone would retry
 /// the wrong rejection and could subsequently launch an unwanted session.
+/// Hosts must learn that the wake ended when the launcher releases its slot.
+/// No further host operation should be needed to retire the Update warning.
 #[gpui::test]
 fn a_wake_refusal_reveals_the_draft_without_a_create(cx: &mut TestAppContext) {
     let (mut helm, cx, mut host) = open(cx);
@@ -1443,8 +1445,32 @@ fn a_wake_refusal_reveals_the_draft_without_a_create(cx: &mut TestAppContext) {
     // The channel can publish a changed row before sending the explanation in the reply.
     push(&mut helm, cx, &mut host, suspended_at(0));
     assert!(label(cx, "launch-wake").is_some());
+    let update_line = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            let lines = crate::hosts::setup::panel_lines(cx);
+            assert_eq!(lines.len(), 1);
+            lines[0].accessible_name().to_string()
+        })
+    };
+    cx.update(|window, cx| {
+        crate::hosts::update::start_all(&[1], crate::focus::Mark::take(cx), window, cx)
+    });
+    settle(cx);
+    assert_eq!(
+        update_line(cx),
+        format!("Update all: {}", crate::hosts::LAUNCH_IN_FLIGHT)
+    );
     helm.reply(resume.id, 409, Some(json!("The host is busy")));
     settle(cx);
+    assert_eq!(
+        update_line(cx),
+        "Update all: didn't start because a session was launching. Try again."
+    );
+    assert!(
+        answer_except(&mut helm, cx, |cmd| cmd.path.starts_with("/api/hosts")
+            || cmd.path == "/api/sessions")
+        .is_empty()
+    );
     assert_eq!(
         shown_refusal(cx).as_deref(),
         Some("Not launched. Resuming the host failed: The host is busy"),

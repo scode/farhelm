@@ -13,13 +13,11 @@ says that a session is launching, and it has no control that removes it.
 `panel_lines` (`crates/gui/farhelm-gui/src/hosts/setup.rs:978-1012`) keeps the line for as long as the operation store
 is the same one, and never asks `launch_in_flight`. A refused Retry or Adopt ends only when that remedy starts on some
 host, when the other remedy is refused, when Add host opens, or on a reset
-(`crates/gui/farhelm-gui/src/hosts/setup.rs:942-947`, 964-970). Set up, Re-run, Update and Uninstall share a second
-slot, and Remove has its own.
+(`crates/gui/farhelm-gui/src/hosts/setup.rs:942-947`, 964-970). Uninstall shares a slot with setup and Update.
+`refuse_during_launch` in `hosts/uninstall.rs` records an ordinary refusal there, so its message can outlast the launch.
 
-Fix: draw these lines only while a launch is in flight. Since the plan `host-setup-questions-hold`, a host's menu greys
-these commands during a launch, which removes most of the ways to get the line, but a launch that starts while a
-confirmation is open still leaves one. That plan also posts a window notice for the line while Hosts is closed
-(R-1AZV3), and the notice goes with the line, so it would have to go when the launch ends too.
+Check the case where a launch starts between drawing the menu and handling the press. Consider applying the same rules
+as for setup, Update and removal (R-1AZV3), including what happens to a notice the user hasn't seen yet.
 
 Bucket: `other`. The line is out of date, and nothing is lost by believing it.
 

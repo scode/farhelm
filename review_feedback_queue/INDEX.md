@@ -2009,9 +2009,8 @@ consequences.
   alias typed in Host settings is thrown away without a word when the user looks at another section, while every other
   section keeps its draft.
 
-- [`launch-refusal-line-outlives-launch.md`](launch-refusal-line-outlives-launch.md) — A line at the top of Hosts that
-  says a command can't start while a session is launching stays after that launch has ended (`panel_lines`,
-  `hosts/setup.rs`).
+- [`launch-refusal-line-outlives-launch.md`](launch-refusal-line-outlives-launch.md) — Hosts can still say a session is
+  launching after it has finished if the launch prevented Retry, Adopt or Uninstall.
 
 - [`launch-refusal-misworded-for-saves.md`](launch-refusal-misworded-for-saves.md) — Saving a destination, tunnels or
   the Tailscale switch while a session launches answers that it "can't start while a session is launching"; it never

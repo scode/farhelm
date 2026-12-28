@@ -1147,7 +1147,7 @@ impl Launcher {
             notice: None,
             pressed: false,
             another_was_busy: launch::another_busy(cx.entity_id(), cx),
-            _launch_slot: launch::observe_slot(cx),
+            _launch_slot: launch::observe_slot(cx, Self::follow_launch),
             _source_draft: cx.observe_global::<crate::drafts::PromptDrafts>(|launcher, cx| {
                 if matches!(&launcher.draft.mode, Mode::ReplaceWith { .. }) {
                     cx.notify();
