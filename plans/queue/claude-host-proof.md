@@ -323,3 +323,22 @@ processes and teardown.
 ## Release note
 
 No release note needed.
+
+## Blocked
+
+Blocked on 2026-12-28 (claim 7027fc).
+
+Farhelm cannot yet promise that a direct Claude session will send prompts only to the intended service. In an isolated
+test, synthetic prompts reached a second local endpoint. No real account or external service received them. The proposed
+integration remains unavailable.
+
+The approved study uses a separate helper and dummy data. If a viewer disconnects while Claude waits for permission to
+write a file, the user loses sight of the question. In the first test, a replacement client recovered that question and
+denied the write once. We still need to check whether a reconnect after missing part of the conversation could show a
+stale question or apply an answer twice. The remaining launch study calls for further attempts to redirect prompts and
+credentials, which I cannot carry out. That leaves routing unverified even if the recovery tests pass.
+
+Should we narrow the study to denial, recovery and defensive startup checks, or pause the whole study? I recommend
+narrowing it. That preserves useful evidence about pending decisions after a disconnect while leaving the subscription
+route unavailable. Pausing avoids more work on a design whose routing guarantee remains unresolved. Neither choice
+authorizes real accounts, billing tests or a product launch.
