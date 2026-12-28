@@ -432,6 +432,7 @@ test:crates/gui/farhelm-gui/src/launcher/folder_list_tests.rs::a_folder_heading_
 Hover does not highlight an entry.
 
 enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/folder_list_tests.rs::a_replaced_folder_loses_its_hover_help,
 test:crates/gui/farhelm-gui/src/launcher/folder_list_tests.rs::enter_takes_a_highlighted_row_and_otherwise_launches,
 test:crates/gui/farhelm-gui/src/launcher/folder_list_tests.rs::local_home_moves_and_marks_the_host_chosen, review
 

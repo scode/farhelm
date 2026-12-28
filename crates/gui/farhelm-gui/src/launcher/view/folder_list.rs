@@ -24,7 +24,9 @@
 //! What the list holds besides the draft (the open layer, the highlight, `field_list`) is the launcher's alone; its rows
 //! are worked out from the draft and the history each time they are needed.
 
+use farhelm_proto::session_requests::FolderHistoryEntry;
 use farhelm_proto::text::{escaped, escaped_units};
+use farhelm_proto::ui_channel::HostView;
 use gpui::{
     AnyElement, App, Context, Div, InteractiveElement as _, IntoElement, ParentElement as _,
     SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, div,
@@ -34,6 +36,7 @@ use gpui::{
 use super::Launcher;
 use super::field_list::{Drawn, FieldList};
 use crate::components::{HoverHelp, OptionRow, Role, Vertical, option_heading};
+use crate::host_text::{HostSentence, HostText};
 use crate::launcher::draft::{Field, Install, Mode};
 use crate::launcher::entry::local_host;
 use crate::prompt::ActionFrame;
@@ -52,11 +55,60 @@ pub(super) enum FolderChoice {
     /// A recent folder, as the user typed it when it launched, and the installation whose history offered it. The row
     /// carries the installation because the host can start naming another one between the frame that offered the row
     /// and the click on it: the folder must stay bound to the machine the user saw it listed for (R-CK99T, R-GTHSB).
-    Recent { folder: String, install: Install },
+    Recent {
+        display_cwd: String,
+        /// Distinguish launches through a repointed link. A pick still fills the spelling in display_cwd.
+        canonical_cwd: String,
+        install: Install,
+    },
     /// `~` on the chosen host.
     Home,
     /// `~` on this machine: the local host becomes the target.
     LocalHome,
+}
+
+impl FolderChoice {
+    /// GPUI keeps a press and hover help by element id. A history refresh can move another choice under the
+    /// pointer, even one with the same label (a symlink launched before and after it was repointed).
+    /// Prefix each raw string with its byte length so no path can absorb a separator or a tooltip suffix.
+    fn option_id(&self, launcher: &Launcher, cx: &App) -> String {
+        let part = |text: &str| format!("{}-{text}", text.len());
+        let target = |host: Option<i64>, identity: Option<&str>| {
+            let host = host.map_or_else(|| "none".to_owned(), |id| id.to_string());
+            let identity = identity.map_or_else(|| "unknown".to_owned(), part);
+            format!("{host}-{identity}")
+        };
+        let chosen = || {
+            target(
+                launcher.draft.host,
+                launcher
+                    .chosen_host(cx)
+                    .and_then(|host| host.identity.as_deref()),
+            )
+        };
+        let choice = match self {
+            Self::Recent {
+                display_cwd,
+                canonical_cwd,
+                install,
+            } => format!(
+                "recent-{}-{}-{}",
+                target(Some(install.host), install.identity.as_deref()),
+                part(display_cwd),
+                part(canonical_cwd)
+            ),
+            Self::Home => format!("home-{}", chosen()),
+            Self::LocalHome => {
+                let hosts = launcher.store.read(cx).collections();
+                let local = local_host(hosts);
+                let identity = local
+                    .and_then(|id| hosts.get::<HostView>(&HostView::key(id)))
+                    .and_then(|host| host.identity.as_deref());
+                format!("local-home-{}", target(local, identity))
+            }
+        };
+        format!("launcher-folder-option-{choice}")
+    }
 }
 
 /// What the folder list holds besides the draft. None of it is shared with another surface.
@@ -75,18 +127,18 @@ pub(super) struct FolderList {
     filtering: bool,
 }
 
-/// The recent folders `folders` (newest first, as typed) offer for the field's `text`: all of them while the folder
-/// is only seeded, else those holding `text` ignoring case, at most [`RECENT_LIMIT`]. Both inputs are raw paths so an
-/// invisible character cannot match the literal characters of its spelling on disk.
+/// Offer the newest [`RECENT_LIMIT`] entries, filtering only after an edit. Match the raw display path
+/// so an invisible character cannot match the literal characters of its spelling on disk. Keep the whole
+/// entry because two matches with the same display path can name different canonical folders.
 pub(in crate::launcher) fn recent_folders<'a>(
-    folders: impl IntoIterator<Item = &'a str>,
+    folders: &'a [FolderHistoryEntry],
     text: &str,
     filtering: bool,
-) -> Vec<&'a str> {
+) -> Vec<&'a FolderHistoryEntry> {
     let query = text.to_lowercase();
     folders
-        .into_iter()
-        .filter(|folder| !filtering || folder.to_lowercase().contains(&query))
+        .iter()
+        .filter(|folder| !filtering || folder.display_cwd.to_lowercase().contains(&query))
         .take(RECENT_LIMIT)
         .collect()
 }
@@ -130,15 +182,13 @@ impl Launcher {
         if let Some((history, host)) = self.launch_history(cx).zip(self.chosen_host(cx)) {
             let install = Install::of(host);
             let recent = recent_folders(
-                history
-                    .folders
-                    .iter()
-                    .map(|folder| folder.display_cwd.as_str()),
+                &history.folders,
                 self.draft.folder.value(),
                 self.folder_list.filtering,
             );
             choices.extend(recent.into_iter().map(|folder| FolderChoice::Recent {
-                folder: folder.to_owned(),
+                display_cwd: folder.display_cwd.clone(),
+                canonical_cwd: folder.canonical_cwd.clone(),
                 install: install.clone(),
             }));
         }
@@ -265,9 +315,11 @@ impl Launcher {
         self.folder_picked();
         match choice {
             // Bound to the installation that offered the row, which the host may no longer name; Launch then refuses.
-            FolderChoice::Recent { folder, install } => {
-                self.draft.take_history_folder(folder, install)
-            }
+            FolderChoice::Recent {
+                display_cwd,
+                install,
+                ..
+            } => self.draft.take_history_folder(display_cwd, install),
             FolderChoice::Home => self.draft.edit_folder("~".to_owned()),
             FolderChoice::LocalHome => {
                 // `folder_choices` offers Local home only where the host is not held; the guard stays so a release build
@@ -295,6 +347,14 @@ impl Launcher {
     #[cfg(test)]
     pub(in crate::launcher) fn folder_field_list_for_tests(&mut self) -> &mut FieldList {
         &mut self.folder_list.list
+    }
+
+    /// Request the same history re-read as a checkout settings change. A reconnect would draw an empty list
+    /// in between and lose the pressed row even if its replacement inherited its id.
+    #[cfg(test)]
+    pub(in crate::launcher) fn refresh_folder_history_for_tests(&mut self, cx: &mut Context<Self>) {
+        self.refresh_checkout_root();
+        cx.notify();
     }
 
     /// What a click on row `index` does, as the row offers it now. Taking it apart from the click lets a test change
@@ -366,18 +426,19 @@ fn draw_folder_rows(
         } else {
             palette.fg_1
         });
-        let id = format!("launcher-folder-{index}");
+        let id = choice.option_id(launcher, cx);
         // A recent folder's hover help is its whole path, escaped, as the old row's tooltip was.
         let (label, help, content): (SharedString, HoverHelp, AnyElement) = match &choice {
-            FolderChoice::Recent { folder, .. } => {
-                let spelled = escaped(folder);
+            FolderChoice::Recent { display_cwd, .. } => {
+                let help = HostSentence::new("launcher-folder-help")
+                    .host(&HostText::from_host(display_cwd.as_str()));
                 (
-                    spelled.clone().into(),
-                    HoverHelp::tooltip(spelled),
+                    help.accessible_name(),
+                    HoverHelp::sentence(help),
                     div()
                         .font_family(crate::assets::TERMINAL_FONT)
                         .text_color(ink)
-                        .child(tail_label(folder))
+                        .child(tail_label(display_cwd))
                         .into_any_element(),
                 )
             }
