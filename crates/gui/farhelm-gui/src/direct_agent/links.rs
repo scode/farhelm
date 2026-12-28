@@ -522,6 +522,17 @@ impl TranscriptLinks {
         self.files.update(cx, |files, _| files.retire_copy());
     }
 
+    /// The view decides whether the status line was visible. Link targets can
+    /// disappear before a redraw even while the chat stays on screen.
+    pub(super) fn covered(&self, cx: &mut App) {
+        self.files.update(cx, FileLinks::covered);
+    }
+
+    /// A parked transcript must not show a second report when the user returns.
+    pub(super) fn leave_session(&self, cx: &mut App) {
+        self.files.update(cx, FileLinks::leave_session);
+    }
+
     /// The links of session `session`'s transcript, checking paths through `transfers` and reading whether its host is
     /// remote from `tunnels`, the session's.
     pub(super) fn new(
@@ -1603,6 +1614,13 @@ impl TranscriptLinks {
     #[cfg(test)]
     pub(super) fn start_test_copy(&self, cx: &mut App) {
         self.files.update(cx, FileLinks::start_test_copy);
+    }
+
+    /// The pane test needs a save on the same line that survives parking.
+    #[cfg(test)]
+    pub(super) fn start_test_save(&self, window: gpui::AnyWindowHandle, cx: &mut App) {
+        self.files
+            .update(cx, |files, cx| files.start_test_save(window, cx));
     }
 
     /// Where to point at link `link` of row `row`, for tests.

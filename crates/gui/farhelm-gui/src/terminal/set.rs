@@ -1933,6 +1933,17 @@ impl TerminalSet {
         true
     }
 
+    /// A sidebar departure takes every tab out of reach, including the ones hidden
+    /// before the switch. Neither tab selection nor parking alone has this effect.
+    pub(crate) fn leave_session(&self, cx: &mut App) {
+        if let Some(view) = self.main.direct_agent() {
+            view.update(cx, |view, cx| view.leave_session(cx));
+        }
+        for terminal in self.terminals() {
+            terminal.update(cx, |terminal, cx| terminal.leave_session(cx));
+        }
+    }
+
     /// The session pane is leaving this set. It can keep the set, just its direct view or neither. Until [`Self::unpark`],
     /// nobody sees what the set would draw, so a refused close becomes a window notice at once, those just refused
     /// included ([`Self::remember_refused_close`]).

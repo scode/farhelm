@@ -74,12 +74,16 @@ ideographic and full-width marks that end a printed path or web address.
   and the saved path or failure reason. They survive a reset but not Quit and stay until they move to a notice or the
   user closes the list after they came into view.
 - R-9XT34: Download status shows at the top of that terminal: success fades after a few seconds; a failure names the
-  file and stays until the next click or download there, or moves to a notice when the unreachable-host card goes up. A
-  download goes on after its session is left or its tab closed (Cancel in the downloads list, which reports nothing,
-  Quit and a window reset still end it). If the terminal or chat it was started in isn't the one shown when it ends, or
-  is dimmed under that card, a notice that stays until dismissed names the file and, when it has a nonempty title, the
-  session, and says where the file was saved or why it failed. A result that got no notice and that the user may have
-  missed (cases in detail) waits in the downloads list (R-XWERQ).
+  file and stays until the next click or download there, a newer failure replaces it, the unreachable-host card moves it
+  to a notice, or the user leaves the session in the sidebar. A download goes on after its session is left or its tab
+  closed (Cancel in the downloads list, which reports nothing, Quit and a window reset still end it). If the terminal or
+  chat it was started in isn't the one shown when it ends, or is dimmed under that card, a notice that stays until
+  dismissed names the file and, when it has a nonempty title, the session, and says where the file was saved or why it
+  failed. A result that got no notice and that the user may have missed (cases in detail) waits in the downloads list
+  (R-XWERQ). A disconnect covering a still-fading save on the shown terminal or chat leaves its final path and any
+  opening error in Downloads without a notice. Leaving a session in the sidebar moves undismissed download failures
+  there, including those on hidden tabs. A voluntary switch alone never puts a success there. A result cleared from
+  Downloads never goes back.
 - R-EDXZZ: Desktop Cmd-click (Ctrl-click elsewhere) also opens the saved file when its final extension is in the helm's
   shared list and still matches the extension disclosed at hover (defaults and conditions in detail).
 - R-3RJ9Q: Desktop Shift-Cmd-click (Shift-Ctrl-click elsewhere) copies the file's contents to the clipboard instead,
@@ -429,7 +433,23 @@ it when it ended, or another result kept it off the line or replaced it there be
 A failure that moves to a notice when the card goes up leaves the list. A cancelled download leaves no result there
 either.
 
+A disconnect covering a still-fading save on the shown terminal or chat leaves its final path and any opening error in
+Downloads without a notice. Leaving a session in the sidebar moves undismissed download failures there, including those
+on hidden tabs. A voluntary switch alone never puts a success there. A result cleared from Downloads never goes back.
+
+A disconnect here includes a stream reconnect card, the unreachable-host card and a window reset. On sidebar departure
+remove those failures from the line and from any pending notices on retained surfaces, even for a result already cleared
+from Downloads. Leave copy outcomes alone.
+
 enforced_by: test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_save_in_an_inactive_window_waits_past_the_fade,
+test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_reconnect_keeps_a_fading_save,
+test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::dimming_keeps_only_a_shown_fading_save,
+test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_reset_keeps_a_fading_save,
+test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::departure_does_not_recreate_a_seen_failure,
+test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::departure_restores_a_replaced_copy_failure,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_disconnect_keeps_only_a_still_visible_chat_save,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::leaving_chat_does_not_keep_a_fading_save,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::sidebar_departure_moves_the_shell_and_parked_chats_failures_once,
 test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_save_behind_settings_waits,
 test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_replaced_save_and_one_behind_a_failure_both_wait,
 test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_result_seen_before_replacement_stays_seen,

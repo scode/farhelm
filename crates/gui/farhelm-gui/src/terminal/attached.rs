@@ -831,7 +831,13 @@ impl AttachedTerminal {
             // Dropping the task drops the paste still reading the clipboard, and the earlier ones it waits on, as
             // retiring the terminal does.
             self.paste = None;
-            self.files.update(cx, |files, cx| files.dimmed(cx));
+            self.files.update(cx, |files, cx| {
+                // The set dims hidden tabs too. Only the shown tab lost a visible save.
+                if !self.hidden {
+                    files.covered(cx);
+                }
+                files.dimmed(cx);
+            });
             // The status card over the terminal explains the pane now; guidance about the program under it is stale.
             self.put_drag_notice_away(cx);
         }
@@ -2302,6 +2308,11 @@ impl AttachedTerminal {
         }
     }
 
+    /// Moving between sessions also hands off failures on tabs the user left hidden.
+    pub(super) fn leave_session(&self, cx: &mut App) {
+        self.files.update(cx, FileLinks::leave_session);
+    }
+
     /// The UI session this owner was made for is gone: close the stream, cancel delivery and drop the screens.
     fn retire(&mut self, cx: &mut Context<Self>) {
         if self.retired {
@@ -2323,7 +2334,12 @@ impl AttachedTerminal {
         self.blink = None;
         self.paste = None;
         self.put_drag_notice_away(cx);
-        self.files.update(cx, |files, _| files.retire_copy());
+        self.files.update(cx, |files, cx| {
+            if !self.hidden && !self.inert {
+                files.covered(cx);
+            }
+            files.retire_copy();
+        });
         // A reset ends even background uploads. The UI session takes active queues first. This view may
         // still have strip lines to pass to its replacement (R-6YTCT).
         if let Some(uploads) = self.attached_uploads(cx) {
@@ -2682,6 +2698,11 @@ impl Render for AttachedTerminal {
             && !self.recovery_held
             && self.held(cx) == Hold::Nothing;
         let card = self.recovery.as_ref().filter(|_| card);
+        // Recovery can be held back or finish between frames. Only a drawn card
+        // obscures the line, including a save that finished under the scrim.
+        if card.is_some() {
+            self.files.update(cx, FileLinks::covered);
+        }
         let spins = card.is_some_and(|recovery| !recovery.lasting_refusal())
             && ticker::is_active(window, cx);
         if spins != self.spinner.is_some() {

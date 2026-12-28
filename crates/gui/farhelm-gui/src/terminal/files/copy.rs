@@ -356,7 +356,7 @@ impl FileLinks {
         shown: bool,
         cx: &mut Context<Self>,
     ) {
-        let line = reason.append(HostSentence::new(SENTENCE_ID).text("Copy failed: "));
+        let line = reason.failure_line(SENTENCE_ID);
         let notice =
             Notice::CopyInterrupted(Rc::new(InterruptedCopy::new(file, title, Some(reason))));
         if shown {

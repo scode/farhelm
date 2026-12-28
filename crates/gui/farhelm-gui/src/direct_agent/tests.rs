@@ -18798,6 +18798,11 @@ impl Harness<'_> {
     fn start_a_copy(&mut self) -> FakeAnswer<Vec<u8>> {
         self.on_a_mac();
         let file = self.reply_printing(&["notes/plan.md"]).remove(0);
+        self.copy_plan_at(file)
+    }
+
+    /// Keep any earlier save running so a test can deliver the two outcomes in either order.
+    fn copy_plan_at(&mut self, file: gpui::Point<gpui::Pixels>) -> FakeAnswer<Vec<u8>> {
         self.rest_on(file);
         self.disclose_file("/work/notes/plan.md");
         self.click_with(
@@ -19055,6 +19060,274 @@ fn a_save_that_fails_in_a_dimmed_chat_reports_in_a_notice(cx: &mut TestAppContex
 #[gpui::test]
 fn a_failure_in_view_moves_to_a_notice_when_the_chat_is_dimmed(cx: &mut TestAppContext) {
     fails_around_the_card(cx, false);
+}
+
+impl Harness<'_> {
+    /// Leave a save on the chat's line with no waiting row. The name changed at publication
+    /// and the open failed, so the click alone can't supply the result.
+    fn fading_chat_save(&mut self) {
+        self.on_a_mac();
+        let file = self.reply_printing(&["notes/plan.md"])[0];
+        self.rest_on(file);
+        self.disclose_file("/work/notes/plan.md");
+        self.click_with(file, cmd());
+        self.save_asked().answer(Ok(SavedDownload {
+            path: "/Downloads/plan (1).md".into(),
+            open: farhelm_helm_client::OpenOutcome::NotOpened("no reader".into()),
+        }));
+        settle(self.cx);
+        self.present();
+        assert_eq!(
+            self.file_status().as_deref(),
+            Some("Saved to /Downloads/plan (1).md · not opened: no reader")
+        );
+        assert!(self.waiting_downloads().is_empty());
+        assert!(self.posted().is_empty());
+    }
+
+    /// Hide just the tab. The session stays selected, so selection alone can't tell
+    /// whether a disconnect covered the result.
+    fn hide_chat_tab(&mut self) {
+        self.show(false);
+        self.view.update(self.cx, DirectAgentView::tab_hidden);
+        assert!(self.read(|view, _| view.is_hidden()));
+    }
+
+    /// A retained chat comes back with the very same file links. Exercise the sidebar
+    /// handoff separately from the tab switch so a stale line or notice can surface again.
+    fn leave_and_return_to_chat(&mut self) {
+        self.cx.update(|_, cx| crate::local_state::select("s2", cx));
+        self.view.update(self.cx, DirectAgentView::leave_session);
+        self.hide_chat_tab();
+        self.cx.update(|_, cx| crate::local_state::select("s1", cx));
+        self.show(true);
+        self.present();
+        assert!(!self.read(|view, _| view.is_hidden()));
+    }
+
+    /// Acknowledge one row while the line may still be up. Panel tests cover which rows count as seen.
+    fn mark_download_seen(&mut self, result: &crate::notices::EndedDownload) {
+        self.cx.update(|_, cx| {
+            crate::store::downloads::waiting(cx)
+                .unwrap()
+                .update(cx, |waiting, cx| {
+                    waiting.seen(&[result.key()].into(), cx);
+                });
+        });
+        assert!(self.waiting_downloads().is_empty());
+    }
+}
+
+/// A dropped stream, an unreachable host and a window reset can each hide the line
+/// before the user reads it. Each leaves the same saved result without a download banner.
+#[gpui::test]
+fn a_disconnect_keeps_only_a_still_visible_chat_save(cx: &mut TestAppContext) {
+    #[derive(Clone, Copy, Debug)]
+    enum Cover {
+        Stream,
+        Host,
+        Reset,
+    }
+    #[derive(Clone, Copy, Debug)]
+    enum Line {
+        Fading,
+        Faded,
+        Hidden,
+    }
+    for cover in [Cover::Stream, Cover::Host, Cover::Reset] {
+        for line in [Line::Fading, Line::Faded, Line::Hidden] {
+            let mut app = cx.new_app();
+            let mut h = harness(&mut app);
+            h.fading_chat_save();
+            match line {
+                Line::Fading => {}
+                Line::Faded => {
+                    advance(h.cx, Duration::from_secs(6));
+                    h.present();
+                    assert_eq!(h.file_status(), None);
+                }
+                Line::Hidden => h.hide_chat_tab(),
+            }
+            assert!(h.waiting_downloads().is_empty());
+            assert!(h.read(|view, _| view.is_live()));
+            match cover {
+                Cover::Stream => {
+                    h.fake().drop_link();
+                    settle(h.cx);
+                    assert!(!h.read(|view, _| view.is_live()));
+                }
+                Cover::Host => {
+                    h.view.update(h.cx, |view, cx| view.set_inert(true, cx));
+                    settle(h.cx);
+                    assert!(h.read(|view, _| view.is_inert()));
+                }
+                Cover::Reset => {
+                    h.helm.break_channel();
+                    settle(h.cx);
+                    assert!(h.cx.update(|_, cx| h.session.read(cx).is_retired()));
+                }
+            }
+            assert!(h.posted().is_empty(), "{cover:?} {line:?}");
+            let rows = h.waiting_downloads();
+            if matches!(line, Line::Fading) {
+                assert_eq!(rows.len(), 1, "{cover:?}");
+                assert_eq!(
+                    rows[0].sentence().accessible_name().to_string(),
+                    "Saved plan.md from Fix the widget to /Downloads/plan (1).md · not opened: no reader"
+                );
+            } else {
+                assert!(rows.is_empty(), "{cover:?} {line:?}");
+            }
+            if matches!(cover, Cover::Reset) {
+                h.helm.connect(vec![direct_sessions(), empty_preferences()]);
+                settle(h.cx);
+                assert_eq!(h.waiting_downloads(), rows);
+                assert_eq!(
+                    h.cx.update(|_, cx| crate::notices::posted(cx)),
+                    [crate::notices::Notice::ConnectionLost]
+                );
+            }
+        }
+    }
+}
+
+/// A replacement withdraws the previous reply's hit targets before redraw. The
+/// chat itself is still visible, so dimming it then must keep the save (R-9XT34).
+#[gpui::test]
+fn a_replaced_reply_does_not_hide_the_chats_fading_save(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.fading_chat_save();
+    h.view.update(h.cx, |view, cx| {
+        assert!(view.link_point(0, 0).is_some());
+        view.deliver_now(
+            DirectAgentOutput::AssistantTextDelta {
+                item_id: "reply".into(),
+                revision: next_revision(),
+                replace: true,
+                observed_at_ms: None,
+                text: "Updated".into(),
+            },
+            cx,
+        );
+        assert!(view.link_point(0, 0).is_none());
+        assert!(!view.is_hidden());
+        view.set_inert(true, cx);
+    });
+    settle(h.cx);
+    assert_eq!(h.waiting_downloads().len(), 1);
+    assert!(h.posted().is_empty());
+}
+
+/// A save that couldn't open still counts as a success. Choosing another session
+/// while it fades shouldn't add it to Downloads or post a warning.
+#[gpui::test]
+fn leaving_chat_does_not_keep_a_fading_save(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.fading_chat_save();
+    h.leave_and_return_to_chat();
+    assert!(h.waiting_downloads().is_empty());
+    assert!(h.posted().is_empty());
+}
+
+/// A failure on a hidden tab still belongs to that chat until sidebar departure.
+/// After the handoff neither a return nor a later host outage should report it again.
+#[gpui::test]
+fn leaving_chat_moves_a_hidden_failure_once(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let save = h.start_a_save();
+    h.fail(save, "broken pipe");
+    assert!(h.file_status().unwrap().contains("broken pipe"));
+    h.hide_chat_tab();
+    assert!(h.waiting_downloads().is_empty());
+    h.leave_and_return_to_chat();
+    assert_eq!(h.file_status(), None);
+    let rows = h.waiting_downloads();
+    assert_eq!(rows.len(), 1);
+    assert!(rows[0].sentence().accessible_name().contains("broken pipe"));
+    h.mark_download_seen(&rows[0]);
+    h.leave_and_return_to_chat();
+    h.view.update(h.cx, |view, cx| view.set_inert(true, cx));
+    settle(h.cx);
+    assert!(h.waiting_downloads().is_empty());
+    assert!(h.posted().is_empty());
+}
+
+/// The inactive window already kept this failure. Even after Downloads clears it,
+/// the line still holds a notice for a possible outage. Departure must retire both.
+#[gpui::test]
+fn leaving_chat_forgets_a_failure_already_seen_in_downloads(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let save = h.start_a_save();
+    h.cx.deactivate_window();
+    assert!(
+        !h.cx
+            .update(|window, cx| crate::ticker::is_active(window, cx))
+    );
+    h.fail(save, "broken pipe");
+    let rows = h.waiting_downloads();
+    assert_eq!(rows.len(), 1);
+    h.mark_download_seen(&rows[0]);
+    assert!(h.file_status().unwrap().contains("broken pipe"));
+    h.cx.update(|window, _| window.activate_window());
+    h.leave_and_return_to_chat();
+    assert_eq!(h.file_status(), None);
+    h.view.update(h.cx, |view, cx| view.set_inert(true, cx));
+    settle(h.cx);
+    assert!(h.waiting_downloads().is_empty());
+    assert!(h.posted().is_empty());
+}
+
+/// Pressing the failure away acknowledges it. A subsequent departure has nothing
+/// to report, even if the chat stays attached.
+#[gpui::test]
+fn leaving_chat_does_not_restore_a_dismissed_failure(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let save = h.start_a_save();
+    h.fail(save, "broken pipe");
+    assert!(h.file_status().unwrap().contains("broken pipe"));
+    click(h.cx, STATUS_LINE);
+    assert_eq!(h.file_status(), None);
+    h.leave_and_return_to_chat();
+    assert!(h.waiting_downloads().is_empty());
+    assert!(h.posted().is_empty());
+}
+
+/// A copy failure can take the line from a save. On return the copy still owns
+/// the line and only that copy can become a notice if the host goes away.
+#[gpui::test]
+fn leaving_chat_keeps_a_replaced_save_separate_from_a_copy_failure(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.on_a_mac();
+    let save = h.start_a_save();
+    let file = h.link_point(0, 0);
+    // Leave the path first so the copy gets its own disclosure.
+    h.rest_on(gpui::point(px(PANE.0 - 40.), file.y));
+    let copy = h.copy_plan_at(file);
+    h.fail(save, "broken pipe");
+    assert!(h.file_status().unwrap().contains("broken pipe"));
+    assert!(h.waiting_downloads().is_empty());
+    copy.answer(Err(TransferError::Refused {
+        status: 502,
+        message: "read refused".into(),
+    }));
+    settle(h.cx);
+    h.present();
+    let line = "Copy failed: read refused";
+    assert_eq!(h.file_status().as_deref(), Some(line));
+    let rows = h.waiting_downloads();
+    assert_eq!(rows.len(), 1);
+    assert!(rows[0].sentence().accessible_name().contains("broken pipe"));
+    h.leave_and_return_to_chat();
+    assert_eq!(h.file_status().as_deref(), Some(line));
+    assert_eq!(h.waiting_downloads(), rows);
+    assert!(h.posted().is_empty());
+    h.view.update(h.cx, |view, cx| view.set_inert(true, cx));
+    settle(h.cx);
+    assert_eq!(
+        h.posted(),
+        ["Copying plan.md from Fix the widget failed: read refused"]
+    );
+    assert_eq!(h.waiting_downloads(), rows);
 }
 
 /// The file links' status line over the transcript. A refused click's explanation in its place is

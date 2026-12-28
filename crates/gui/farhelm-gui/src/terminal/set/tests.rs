@@ -1863,6 +1863,165 @@ fn closing_a_tab_cancels_its_copy(cx: &mut TestAppContext) {
     assert_copy_cancelled(&mut window, read);
 }
 
+/// Finish a save on the selected surface. Starting with an empty list distinguishes
+/// the sidebar handoff from an outcome already waiting when the window was inactive.
+fn finish_shown_save(
+    window: &mut Window<'_>,
+    transfers: &mut FakeTransfers,
+    result: Result<farhelm_helm_client::SavedDownload, farhelm_helm_client::TransferError>,
+) {
+    let set = window.set();
+    window.cx.update(|w, cx| {
+        let handle = w.window_handle();
+        if let Some(terminal) = set.read(cx).shown() {
+            let files = terminal.read(cx).files().clone();
+            files.update(cx, |files, cx| files.start_test_save(handle, cx));
+        } else {
+            let chat = set.read(cx).main().direct_agent().unwrap().clone();
+            chat.update(cx, |chat, cx| chat.start_test_save(handle, cx));
+        }
+    });
+    settle(window.cx);
+    let [FakeTransfer::Download { answer, .. }]: [FakeTransfer; 1] =
+        transfers.take().try_into().expect("one save")
+    else {
+        panic!("expected a download");
+    };
+    answer.answer(result);
+    settle(window.cx);
+    assert!(test_support::drawn(window.cx, "terminal-file-message-line"));
+    assert!(waiting_saves(window).is_empty());
+}
+
+/// Track occurrences rather than file names. The two tabs can save the same path.
+fn waiting_saves(window: &mut Window<'_>) -> Vec<u64> {
+    window.cx.update(|_, cx| {
+        crate::store::downloads::waiting(cx)
+            .unwrap()
+            .read(cx)
+            .rows()
+            .iter()
+            .map(|row| row.key())
+            .collect()
+    })
+}
+
+/// A successful transfer can still leave the user looking for the file when opening failed.
+fn saved_without_opening() -> farhelm_helm_client::SavedDownload {
+    farhelm_helm_client::SavedDownload {
+        path: "/Downloads/notes (1).txt".into(),
+        open: farhelm_helm_client::OpenOutcome::NotOpened("no app".into()),
+    }
+}
+
+/// Keep no strong owner in the test. The pane can drop its set during the connection
+/// notification, before the terminal or chat gets its own retirement callback.
+#[gpui::test]
+fn a_reset_keeps_the_save_even_when_the_pane_releases_the_surface(cx: &mut TestAppContext) {
+    let (mut transfers, handle) = FakeTransfers::new();
+    let mut window = open_with_transfers(cx, snapshot(&[]), Some(handle));
+    let main = window.stream_of(None);
+    window.go_live(main, "notes.txt");
+    finish_shown_save(&mut window, &mut transfers, Ok(saved_without_opening()));
+    let terminal = {
+        let set = window.set();
+        window
+            .cx
+            .update(|_, cx| set.read(cx).shown().unwrap().downgrade())
+    };
+    window.helm.break_channel();
+    settle(window.cx);
+    assert!(terminal.upgrade().is_none());
+    assert_eq!(waiting_saves(&mut window).len(), 1);
+
+    let mut app = cx.new_app();
+    let (mut transfers, handle) = FakeTransfers::new();
+    let (mut window, _agents, view) = sent_while_starting_with(&mut app, &[], Some(handle));
+    finish_shown_save(&mut window, &mut transfers, Ok(saved_without_opening()));
+    window.helm.break_channel();
+    settle(window.cx);
+    assert!(view.upgrade().is_none());
+    assert_eq!(waiting_saves(&mut window).len(), 1);
+}
+
+/// A voluntary switch drops the same terminal without retaining a success.
+#[gpui::test]
+fn sidebar_departure_leaves_a_fading_terminal_save_alone(cx: &mut TestAppContext) {
+    let (mut transfers, handle) = FakeTransfers::new();
+    let mut window = open_with_transfers(cx, snapshot(&[]), Some(handle));
+    let main = window.stream_of(None);
+    window.go_live(main, "notes.txt");
+    finish_shown_save(&mut window, &mut transfers, Ok(saved_without_opening()));
+    click(window.cx, "session-row-b");
+    settle(window.cx);
+    assert!(waiting_saves(&mut window).is_empty());
+    assert!(notice_texts(&mut window).is_empty());
+}
+
+/// The rail can draw before the reconnect card. Without a notification outside that
+/// frame the result exists but observers miss it until an unrelated redraw (R-6A4K7).
+#[gpui::test]
+fn a_reconnect_notifies_downloads_after_covering_the_save(cx: &mut TestAppContext) {
+    let (mut transfers, handle) = FakeTransfers::new();
+    let mut window = open_with_transfers(cx, snapshot(&[]), Some(handle));
+    let main = window.stream_of(None);
+    window.go_live(main, "notes.txt");
+    finish_shown_save(&mut window, &mut transfers, Ok(saved_without_opening()));
+    let notified = Rc::new(std::cell::Cell::new(false));
+    let seen = notified.clone();
+    let _watch = window.cx.update(|_, cx| {
+        crate::ticker::set_active_override(Some(false), cx);
+        let waiting = crate::store::downloads::waiting(cx).unwrap();
+        cx.observe(&waiting, move |_, _| seen.set(true))
+    });
+    window.opened.borrow_mut()[main].0.drop_link();
+    settle(window.cx);
+    assert!(notified.get());
+    assert_eq!(
+        test_support::label(window.cx, "rail-downloads").as_deref(),
+        Some("Downloads (0 running, 1 saved, 0 failed)")
+    );
+}
+
+/// A shell hides the chat without leaving the session. Only switching in the sidebar
+/// moves both failures. The held prompt keeps both owners alive to expose a second handoff
+/// if either forgets that the user already read the rows (R-9XT34).
+#[gpui::test]
+fn sidebar_departure_moves_the_shell_and_parked_chats_failures_once(cx: &mut TestAppContext) {
+    let (mut transfers, handle) = FakeTransfers::new();
+    let (mut window, _agents, view) = sent_while_starting_with(cx, &["t1"], Some(handle));
+    let failed = || Err(farhelm_helm_client::TransferError::Lost("link lost".into()));
+    finish_shown_save(&mut window, &mut transfers, failed());
+    click(window.cx, T1_TAB);
+    let tab = window.stream_of(Some("t1"));
+    window.go_live(tab, "shell");
+    assert!(waiting_saves(&mut window).is_empty());
+    finish_shown_save(&mut window, &mut transfers, failed());
+    click(window.cx, "session-row-b");
+    settle(window.cx);
+    assert!(still_holds(&mut window, &view));
+    let ids = waiting_saves(&mut window);
+    assert_eq!(ids.len(), 2);
+    click(window.cx, "rail-downloads");
+    settle(window.cx);
+    for id in ids {
+        assert!(window.node(&format!("download-result-{id}")).is_some());
+    }
+    click(window.cx, "downloads-close");
+    settle(window.cx);
+    assert!(waiting_saves(&mut window).is_empty());
+    click(window.cx, "session-row-a");
+    settle(window.cx);
+    assert!(!test_support::drawn(
+        window.cx,
+        "terminal-file-message-line"
+    ));
+    click(window.cx, "session-row-b");
+    settle(window.cx);
+    assert!(waiting_saves(&mut window).is_empty());
+    assert!(notice_texts(&mut window).is_empty());
+}
+
 /// Switching away from an ordinary terminal must explain why the clipboard still has its old contents.
 #[gpui::test]
 fn switching_sessions_cancels_the_terminals_copy(cx: &mut TestAppContext) {

@@ -232,6 +232,16 @@ impl Check {
 }
 
 impl FileLinks {
+    /// Start after admission so the pane test can focus on which surfaces the sidebar leaves.
+    #[cfg(test)]
+    pub(crate) fn start_test_save(
+        &mut self,
+        window: gpui::AnyWindowHandle,
+        cx: &mut Context<Self>,
+    ) {
+        self.download("/work/notes.txt".into(), false, false, window, cx);
+    }
+
     /// Start at the admitted click in tests of the session pane's lifetime. The pointer tests cover admission.
     #[cfg(test)]
     pub(crate) fn start_test_copy(&mut self, cx: &mut Context<Self>) {
