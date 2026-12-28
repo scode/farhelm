@@ -438,11 +438,11 @@ fn an_ssh_question_mid_work_waits_without_taking_terminal_input(cx: &mut TestApp
     assert_eq!(command.body, Some(json!({ "action": "cancel" })));
 }
 
-/// Why this matters: the question's popup lies over the page, and a screen reader's request for the terminal behind it
-/// would send the rest of a password to the agent (R-XBPQ5).
+/// Force focus past the accessibility guard to check recovery. The question's popup lies over the page, and without
+/// recovery the rest of a password would go to the agent in the terminal behind it (R-XBPQ5).
 ///
-/// Specified: with the terminal live and the answer field open, a request for the terminal leaves focus in the field,
-/// and what is typed then is the answer; the program gets none of it.
+/// With the terminal live and the answer field open, a forced move to the terminal returns to the field, and what is
+/// typed then is the answer. The program gets none of it.
 #[gpui::test]
 fn a_focus_request_for_the_terminal_leaves_the_answer_in_its_field(cx: &mut TestAppContext) {
     let mut app = open(cx, &[], connected());

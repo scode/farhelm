@@ -658,10 +658,8 @@ fn install_interceptor(cx: &mut App) {
 /// goes to an armed capture first, then stops before any row or binding acts on it. R-0Y33Y still counts a fresh key
 /// stopped after a menu disappeared.
 ///
-/// A key that finds focus outside an open layer that keeps Tab in, where a screen reader's request can put it, is
-/// swallowed the same way, and focus goes back (`focus::undo_stray_focus`). GPUI draws a changed window before it hands
-/// over a key, but the check after that frame may not have run yet, and the key must not run what the request landed on
-/// (R-2J825).
+/// If focus has escaped an open layer that keeps Tab in, swallow the key and restore focus
+/// (`focus::undo_stray_focus`). GPUI can deliver a key before the check after a frame runs (R-2J825).
 ///
 /// It does not check GPUI's character-input preference, under which bindings do not run at all. Two things ask for it:
 /// GPUI's replay of a held-back chord key, which never reaches an interceptor, and on macOS the press of an accent key

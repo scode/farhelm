@@ -2,7 +2,7 @@
 summary = "Keyboard and focus: the focus coordinator (the only code that moves focus; homes, traps, opener records, press-to-focus, reveal) and actions and keymap (actions declared once, the terminal pass-through table, physical keys, the one keystroke interceptor and capture slot)."
 depends = ["crates/farhelm-proto/src/gui_api","crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/layers","crates/gui/farhelm-gui/src/prompt","crates/gui/farhelm-gui/src/settings","crates/gui/farhelm-gui/src/voice","crates/gui/farhelm-input-mapping","crates/gui/farhelm-gui/src/session_list","vendor","crates/gui/farhelm-gui/src/session_pane"]
 implements = ["keyboard-focus","desktop-chrome-and-ui","terminal-core","terminal-tabs","attachments","templates-quick-launch","direct-agents","helm-connection","open-url-and-tunnels"]
-implements_rules = ["R-6VHWT","R-EF4P7","R-AM5N4","R-2P4J5","R-7PYY6","R-AE8SZ","R-14JB5","R-8XZ82","R-46MDH","R-SD38R","R-2743Q","R-WSGMQ"]
+implements_rules = ["R-6VHWT","R-EF4P7","R-AM5N4","R-2P4J5","R-7PYY6","R-AE8SZ","R-14JB5","R-8XZ82","R-46MDH","R-SD38R","R-2743Q","R-WSGMQ","R-TB8SP"]
 
 [[owns]]
 path = "crates/gui/farhelm-gui/src/actions_tests.rs"
@@ -49,10 +49,14 @@ stack's trap and restore, and the record of who opened what. Actions and keymap
 
 - R-J71VR: The focus coordinator is the only Farhelm code that moves focus (GPUI Kit's text inputs excepted, R-GRAV1).
 - R-GRAV1: GPUI Kit's focus moves inside its own text inputs on clicks are accepted.
-- R-XBPQ5: While a layer that keeps Tab inside it is open (a dialog, a menu with its submenus, or a question over the
-  page), focus moves only inside the topmost one, into a layer opened above it or onto an approval card, and a screen
-  reader's request for anything else is undone (gaps in detail); a move between parts of one control starts from the
-  part holding focus.
+- R-XBPQ5: While a layer keeps Tab inside it (a dialog, a menu with its submenus, or a question over the page), focus
+  stays in the topmost such layer, a layer above it or the approval region (R-8GH0R). Reject outside screen-reader focus
+  requests and opener focus moves before focus changes, including during composition. After rejection, until the next
+  frame settles or focus is handed off, the first intercepted key must not activate the control that kept focus. Armed
+  capture and dictation cancellation still take precedence. Recover actual stray focus after the next frame or on the
+  first earlier intercepted key press, consuming that key unless armed capture or dictation cancellation takes it.
+  Return to the control that had focus. If it is gone, follow R-KR9GC for a layer or R-EN4P4 for a card. A move between
+  parts of one control starts from the part holding focus.
 - R-GTEKC: An element tracks a focus handle only through `focus::track` or its button variant `focus::track_button`.
   Both use the same press rule in place of GPUI's.
 - R-57V6P: On the page, a result that arrives later moves focus only through `focus::focus_control`.
@@ -139,22 +143,32 @@ Beyond R-KR9GC (focus stays inside a dialog or menu): the one place outside the 
 approval card drawn above it (R-EN4P4, the invariant in R-8GH0R). The one move between parts of one control (along a
 radio group or a tab strip) happens only from the part that holds focus (`focus::move_within_control`).
 
-A screen reader can ask to focus any control without going through the coordinator. While a layer that keeps Tab inside
-it is open, a request for something outside the topmost such layer, the layers opened above it and the approval cards is
-undone after the next frame, or at the next key press if that comes first. That key then does nothing, unless an armed
-key capture (R-ZTWH0) or cancelling dictation takes it, so it never runs what the request landed on (R-2J825). Focus
-returns to the control that had it, on an approval card included. If a control inside the topmost layer is gone, focus
-moves to the closest remaining one there (R-KR9GC). If a control on an approval card is gone, focus returns as R-EN4P4
-says, so it never lands on a destructive control by proximity.
+While a layer that keeps Tab inside it is open, reject a screen reader's focus request outside the topmost such layer,
+the layers opened above it and the approval region (R-8GH0R) before keyboard focus changes. If focus nevertheless
+strays, undo that move after the next frame, or at the next intercepted key press if that comes first. That key then
+does nothing, unless an armed key capture (R-ZTWH0) or cancelling dictation takes it, so it never activates the stray
+target (R-2J825). Focus returns to the control that had it, on an approval card included. If a control inside the
+topmost layer is gone, focus moves to the closest remaining one there (R-KR9GC). If a control on an approval card is
+gone, focus returns as R-EN4P4 says, so it never lands on a destructive control by proximity.
 
 A menu and its submenus count as one layer here, so focus may be on an item of the parent menu while a submenu is open
 (R-714H9). A question drawn in the page or in a form (R-4F46F), a popover that never takes focus (R-X9JFN) and one that
-lets Tab through (R-6Z885) are no such layers, and focus may leave them. The same undo applies to a press on the control
-an open menu or question hangs from, which leaves the layer open and, on Linux, focuses that control. Accepted gap: text
-an input method commits without a key press before then can still go to the control the request named. Known gap, not
-accepted: so can the text of a key that an input method takes, because such a key does not bring focus back.
+lets Tab through (R-6Z885) are no such layers, and focus may leave them. A press on the opener of a menu or question
+that stays open must not move focus outside the allowed controls, even momentarily on Linux. Neither that press nor a
+rejected accessibility request can send text to a covered control, whether the input method commits without a key press
+or consumes a key.
+
+Keep the same protection against a racing key when the move is rejected (R-2J825). Until the next frame settles or focus
+is handed off, the first intercepted key must not activate the control that kept focus. The same capture and dictation
+exceptions apply.
 
 enforced_by: test:crates/gui/farhelm-gui/src/focus_tests.rs::tab_stays_inside_the_topmost_dialog,
+test:crates/gui/farhelm-gui/src/layers_tests.rs::a_rejected_focus_keeps_composition_in_the_dialog,
+test:crates/gui/farhelm-gui/src/layers_tests.rs::a_menu_and_a_question_keep_input_off_the_page_until_release,
+test:crates/gui/farhelm-gui/src/layers_tests.rs::a_screen_reader_can_move_between_a_submenu_and_its_parent,
+test:crates/gui/farhelm-gui/src/layers_tests.rs::a_rejected_focus_does_not_activate_either_button,
+test:crates/gui/farhelm-gui/src/layers_tests.rs::moving_to_cancel_after_rejection_allows_enter,
+test:crates/gui/farhelm-gui/src/layers_tests.rs::a_focus_request_may_reach_a_card_over_a_dialog_but_not_the_page,
 test:crates/gui/farhelm-gui/src/focus_tests.rs::a_request_for_a_control_behind_a_dialog_leaves_typing_in_the_dialog,
 test:crates/gui/farhelm-gui/src/focus_tests.rs::a_key_right_after_a_request_behind_a_dialog_presses_nothing,
 test:crates/gui/farhelm-gui/src/layers_tests.rs::a_stray_request_as_the_card_vanishes_returns_to_cancel,

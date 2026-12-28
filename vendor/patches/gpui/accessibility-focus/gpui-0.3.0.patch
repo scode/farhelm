@@ -1,0 +1,149 @@
+diff --git a/src/app/test_context.rs b/src/app/test_context.rs
+index 8b5395b..1eaf68b 100644
+--- a/src/app/test_context.rs
++++ b/src/app/test_context.rs
+@@ -1100,16 +1100,9 @@ impl VisualTestContext {
+     /// or scrolled away control is in the accessibility tree too. Panics unless exactly one node with that name offers a
+     /// press. Call [`Self::simulate_accessibility_activation`] first, or there is no tree.
+     pub fn simulate_accessibility_press(&mut self, label: &str) {
+-        let target_node = self
+-            .update(|window, _| window.a11y.pressable_node(label))
+-            .unwrap_or_else(|| panic!("no node named {label:?} offers a press"));
++        let request = self.update(|window, _| window.a11y.action_request(label, accesskit::Action::Click));
+         self.test_window(self.window)
+-            .simulate_accessibility_action(accesskit::ActionRequest {
+-                action: accesskit::Action::Click,
+-                target_tree: accesskit::TreeId::ROOT,
+-                target_node,
+-                data: None,
+-            });
++            .simulate_accessibility_action(request);
+         self.background_executor.run_until_parked();
+     }
+ 
+diff --git a/src/window.rs b/src/window.rs
+index 79a7078..5a31cde 100644
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -1643,6 +1643,7 @@ pub struct Window {
+     #[cfg(feature = "profiler")]
+     debug_frame_overlay: crate::debug_overlay::DebugFrameOverlay,
+     pub(crate) a11y: A11y,
++    a11y_focus_filter: Option<fn(&FocusHandle, &Window, &mut App) -> bool>,
+     driver_enabled: bool,
+     driver_stack: Vec<usize>,
+     driver_paint_stack: Vec<usize>,
+@@ -2859,6 +2860,7 @@ impl Window {
+                 accessibility_force_disabled,
+                 initial_window_title,
+             ),
++            a11y_focus_filter: None,
+         })
+     }
+ 
+@@ -8306,8 +8308,50 @@ impl Window {
+             .push((action, Box::new(listener)));
+     }
+ 
++    /// Compare within one window to detect a focus change, even if focus has since returned.
++    /// Requesting focus on the current handle leaves the generation unchanged.
++    pub fn focus_generation(&self) -> u64 {
++        self.focus_generation
++    }
++
++    /// Restrict the AccessKit Focus action in this window. By default every target is allowed.
++    /// The filter sees the live window, since a dialog can open after the screen reader saw the tree.
++    /// Ordinary focus moves (including into a new dialog before its first frame) are unaffected.
++    pub fn set_a11y_focus_filter(&mut self, filter: fn(&FocusHandle, &Window, &mut App) -> bool) {
++        self.a11y_focus_filter = Some(filter);
++    }
++
++    /// Dispatch a screen reader's Focus request before a redraw can hide an unintended focus change.
++    /// After accessibility activation, exactly one node named `label` must offer Focus and have a live
++    /// handle. Otherwise an invalid target could look like a request the window deliberately refused.
++    #[cfg(all(not(target_family = "wasm"), any(test, feature = "test-support")))]
++    pub fn simulate_accessibility_focus(&mut self, label: &str, cx: &mut App) {
++        let request = self.a11y.action_request(label, accesskit::Action::Focus);
++        assert!(
++            self.a11y
++                .focus_ids
++                .get(&request.target_node)
++                .and_then(|id| FocusHandle::for_id(*id, &cx.focus_handles))
++                .is_some(),
++            "no live focus handle for {label:?}"
++        );
++        self.handle_a11y_action(request, cx);
++    }
++
+     #[cfg(not(target_family = "wasm"))]
+     pub(crate) fn handle_a11y_action(&mut self, request: accesskit::ActionRequest, cx: &mut App) {
++        // Text fields can handle Focus themselves. Check before listeners as well as the fallback,
++        // because even momentary focus can redirect an input method's next commit.
++        if request.action == accesskit::Action::Focus
++            && let Some(allow) = self.a11y_focus_filter
++        {
++            let target = self.a11y.focus_ids.get(&request.target_node)
++                .and_then(|id| FocusHandle::for_id(*id, &cx.focus_handles));
++            if !target.is_some_and(|handle| allow(&handle, self, cx)) {
++                return;
++            }
++        }
++
+         // Take listeners out temporarily so the closures can borrow Window
+         // mutably, then restore them afterward.
+         if let Some(mut listeners) = self.a11y.action_listeners.remove(&request.target_node) {
+diff --git a/src/window/a11y.rs b/src/window/a11y.rs
+index 3fbb907..27bd274 100644
+--- a/src/window/a11y.rs
++++ b/src/window/a11y.rs
+@@ -305,10 +305,19 @@ impl A11y {
+         update
+     }
+ 
+-    /// The node in the last tree sent to the platform that offers a press and is named `label`.
++    /// Target the last captured accessibility tree, including controls behind a dialog.
+     #[cfg(any(test, feature = "test-support"))]
+-    pub(crate) fn pressable_node(&self, label: &str) -> Option<NodeId> {
+-        self.debug.pressable_node(label)
++    pub(crate) fn action_request(&self, label: &str, action: Action) -> accesskit::ActionRequest {
++        let target_node = self
++            .debug
++            .action_node(label, action)
++            .unwrap_or_else(|| panic!("no node named {label:?} offers {action:?}"));
++        accesskit::ActionRequest {
++            action,
++            target_tree: accesskit::TreeId::ROOT,
++            target_node,
++            data: None,
++        }
+     }
+ 
+     pub(crate) fn debug_tree_json(&self) -> Option<String> {
+diff --git a/src/window/a11y/debug.rs b/src/window/a11y/debug.rs
+index b841dd7..37ffc6b 100644
+--- a/src/window/a11y/debug.rs
++++ b/src/window/a11y/debug.rs
+@@ -99,18 +99,18 @@ impl A11yDebug {
+         self.last_node_info = node_info.clone();
+     }
+ 
+-    /// The node named `label` that offers a press, in the last tree update. Panics if several do, since a test that
+-    /// names one of them could not say which it meant.
++    /// A test naming a control must identify exactly one node offering the requested action.
++    /// Other nodes can have the same label (for instance the text inside a button).
+     #[cfg(any(test, feature = "test-support"))]
+-    pub(crate) fn pressable_node(&self, label: &str) -> Option<NodeId> {
++    pub(crate) fn action_node(&self, label: &str, action: Action) -> Option<NodeId> {
+         let mut found = self
+             .last_tree_update
+             .as_ref()?
+             .nodes
+             .iter()
+-            .filter(|(_, node)| node.supports_action(Action::Click) && node.label() == Some(label));
++            .filter(|(_, node)| node.supports_action(action) && node.label() == Some(label));
+         let (id, _) = found.next()?;
+-        assert!(found.next().is_none(), "several nodes named {label:?} offer a press");
++        assert!(found.next().is_none(), "several nodes named {label:?} offer {action:?}");
+         Some(*id)
+     }
+ 

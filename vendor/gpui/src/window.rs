@@ -1643,6 +1643,7 @@ pub struct Window {
     #[cfg(feature = "profiler")]
     debug_frame_overlay: crate::debug_overlay::DebugFrameOverlay,
     pub(crate) a11y: A11y,
+    a11y_focus_filter: Option<fn(&FocusHandle, &Window, &mut App) -> bool>,
     driver_enabled: bool,
     driver_stack: Vec<usize>,
     driver_paint_stack: Vec<usize>,
@@ -2859,6 +2860,7 @@ impl Window {
                 accessibility_force_disabled,
                 initial_window_title,
             ),
+            a11y_focus_filter: None,
         })
     }
 
@@ -8306,8 +8308,50 @@ impl Window {
             .push((action, Box::new(listener)));
     }
 
+    /// Compare within one window to detect a focus change, even if focus has since returned.
+    /// Requesting focus on the current handle leaves the generation unchanged.
+    pub fn focus_generation(&self) -> u64 {
+        self.focus_generation
+    }
+
+    /// Restrict the AccessKit Focus action in this window. By default every target is allowed.
+    /// The filter sees the live window, since a dialog can open after the screen reader saw the tree.
+    /// Ordinary focus moves (including into a new dialog before its first frame) are unaffected.
+    pub fn set_a11y_focus_filter(&mut self, filter: fn(&FocusHandle, &Window, &mut App) -> bool) {
+        self.a11y_focus_filter = Some(filter);
+    }
+
+    /// Dispatch a screen reader's Focus request before a redraw can hide an unintended focus change.
+    /// After accessibility activation, exactly one node named `label` must offer Focus and have a live
+    /// handle. Otherwise an invalid target could look like a request the window deliberately refused.
+    #[cfg(all(not(target_family = "wasm"), any(test, feature = "test-support")))]
+    pub fn simulate_accessibility_focus(&mut self, label: &str, cx: &mut App) {
+        let request = self.a11y.action_request(label, accesskit::Action::Focus);
+        assert!(
+            self.a11y
+                .focus_ids
+                .get(&request.target_node)
+                .and_then(|id| FocusHandle::for_id(*id, &cx.focus_handles))
+                .is_some(),
+            "no live focus handle for {label:?}"
+        );
+        self.handle_a11y_action(request, cx);
+    }
+
     #[cfg(not(target_family = "wasm"))]
     pub(crate) fn handle_a11y_action(&mut self, request: accesskit::ActionRequest, cx: &mut App) {
+        // Text fields can handle Focus themselves. Check before listeners as well as the fallback,
+        // because even momentary focus can redirect an input method's next commit.
+        if request.action == accesskit::Action::Focus
+            && let Some(allow) = self.a11y_focus_filter
+        {
+            let target = self.a11y.focus_ids.get(&request.target_node)
+                .and_then(|id| FocusHandle::for_id(*id, &cx.focus_handles));
+            if !target.is_some_and(|handle| allow(&handle, self, cx)) {
+                return;
+            }
+        }
+
         // Take listeners out temporarily so the closures can borrow Window
         // mutably, then restore them afterward.
         if let Some(mut listeners) = self.a11y.action_listeners.remove(&request.target_node) {

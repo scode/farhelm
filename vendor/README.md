@@ -1356,10 +1356,10 @@ The GPUI crates and gpui-agent are Apache-2.0 only; each tree keeps its license 
 one search finds every modified vendored file. The later `hitbox-occlusion` layer marks its own new test,
 `mixed-font-ellipsis` the two files it changes and its new test, `zoomed-open` and `reduce-motion-observer` their new
 tests, `accessibility-press` its new test and the three files it is the first to change, and `right-to-left-wrap` the
-file it changes and its new test; `aria-disabled` changes only files that carry the marker already. Unlike the terminal
-crates' patches, these layers do not mark each patched spot with a `Farhelm patch` comment: the first of them were
-carried over from the prototype that way, and the patch files themselves are the record of what changed.
-`THIRD_PARTY_NOTICES.md` has the entries, including one for the Lucide icons GPUI Kit bundles.
+file it changes and its new test. `aria-disabled` and `accessibility-focus` change only files that carry the marker
+already. Unlike the terminal crates' patches, these layers do not mark each patched spot with a `Farhelm patch` comment:
+the first of them were carried over from the prototype that way, and the patch files themselves are the record of what
+changed. `THIRD_PARTY_NOTICES.md` has the entries, including one for the Lucide icons GPUI Kit bundles.
 
 Zed's crates other than GPUI and the utility crates published with it are treated as GPL unless checked; none of their
 code is here, and none may be copied in. Every GPUI, Kit and `gpui_*` utility crate in this graph (`gpui_sum_tree`,
@@ -1389,6 +1389,7 @@ Here's what each layer changes and why, in application order. Sizes are `git app
 | `macos-ax-focus`         | gpui_platform_macos 11 / 8                                                                | Report the focused control to Mac dictation apps            |
 | `live-setting-dump`      | gpui 3 / 0                                                                                | Show in tests what a screen reader is told unprompted       |
 | `aria-disabled`          | gpui 313 / 2                                                                              | Tell screen readers which controls are unavailable          |
+| `accessibility-focus`    | gpui 63 / 17                                                                              | Let a window refuse a screen reader's focus request         |
 
 Each layer was checked against the 0.3.0 source before it was ported, and only what 0.3.0 still lacks is here.
 `capture-alpha` was not carried over. It made screenshot capture use the surface's premultiplied-alpha mode: 0.3.0's
@@ -1547,6 +1548,14 @@ renderer keeps that mode with its pipelines and applies it to every frame it dra
   adapters; nobody has checked it by listening to a screen reader. `tests/driver_record.rs` covers the recorded state,
   what each platform is told, and, through GPUI's test window, which now keeps the last tree it was sent
   (`sent_accessibility_tree`), that the platform gets it. Drop the builder if upstream adds one.
+- **accessibility-focus.** A screen reader can request keyboard focus on an editor behind a dialog. By the time the app
+  gets a chance to move focus back, an input method may already have sent text to that editor.
+  `Window::set_a11y_focus_filter` lets the app check the destination against the layers open when GPUI handles the
+  request, before changing focus. It runs before a field's own Focus listener and the built-in handler. A window without
+  a filter accepts requests as before. `Window::focus_generation` tells the app whether focus has moved since a refusal,
+  even if it returned to the same button before the next key. Farhelm's focus tests use
+  `Window::simulate_accessibility_focus` to send the request straight to the action handler and inspect focus before a
+  redraw. Drop the layer when upstream lets the app make the same check.
 
 Two Linux hunks are carried but never compiled by the workspace: the bridge's capture hook in `src/linux/x11/window.rs`
 and native-key's event conversion in `src/linux/x11/client.rs`. The workspace builds `gpui_platform` without its `x11`
@@ -1657,6 +1666,7 @@ git apply --directory=vendor/gpui_platform_macos patches/gpui/macos-ax-focus/gpu
 git apply --directory=vendor/gpui patches/gpui/live-setting-dump/gpui-0.3.0.patch
 git apply --directory=vendor/gpui_platform_macos patches/gpui/first-mouse/gpui_platform_macos-0.3.0.patch
 git apply --directory=vendor/gpui patches/gpui/aria-disabled/gpui-0.3.0.patch
+git apply --directory=vendor/gpui patches/gpui/accessibility-focus/gpui-0.3.0.patch
 ```
 
 - Remove `vendor/gpui-agent/docs/`, `vendor/gpui-agent/scripts/`, `vendor/gpui-agent/patches/` and

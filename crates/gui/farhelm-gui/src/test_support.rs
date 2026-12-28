@@ -480,8 +480,8 @@ pub(crate) fn spoken_description(cx: &mut VisualTestContext, label: &str) -> Opt
     found["description"].as_str().map(str::to_owned)
 }
 
-/// A screen reader asks to focus `target`, and what follows has settled. GPUI grants such a request itself, without
-/// asking the focus coordinator; the test platform cannot send one, so [`focus::force_focus`] stands in for it.
+/// Force a move to `target` and let recovery settle. This bypasses the accessibility focus filter
+/// so a test can still exercise recovery even when a real request would be rejected.
 pub(crate) fn request_focus(cx: &mut VisualTestContext, target: &FocusHandle) {
     cx.update(|window, cx| focus::force_focus(target, window, cx));
     settle(cx);

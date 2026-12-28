@@ -57,11 +57,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Plan follow-ups
 
-- **Keep input-method text inside the active dialog, question or menu.** Reject accessibility focus requests targeting
-  the page behind the active layer before keyboard focus changes. Close the momentary escape on a Linux click of the
-  menu opener. Preserve independent approval controls. From plan `screen-readers-reach-controls`. Plan:
-  `plans/queue/contain-modal-input-focus.md`.
-
 - **Make dialog messages scrollable by keyboard by default.** Include the recipe, credential and custom agent editors in
   Settings, Add host's recipe editor and Checkout Trash refusals. Keep ordinary focused button activation unchanged.
   From plan `screen-readers-reach-controls`. Plan: `plans/queue/scroll-dialog-messages.md`.

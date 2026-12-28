@@ -99,18 +99,18 @@ impl A11yDebug {
         self.last_node_info = node_info.clone();
     }
 
-    /// The node named `label` that offers a press, in the last tree update. Panics if several do, since a test that
-    /// names one of them could not say which it meant.
+    /// A test naming a control must identify exactly one node offering the requested action.
+    /// Other nodes can have the same label (for instance the text inside a button).
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn pressable_node(&self, label: &str) -> Option<NodeId> {
+    pub(crate) fn action_node(&self, label: &str, action: Action) -> Option<NodeId> {
         let mut found = self
             .last_tree_update
             .as_ref()?
             .nodes
             .iter()
-            .filter(|(_, node)| node.supports_action(Action::Click) && node.label() == Some(label));
+            .filter(|(_, node)| node.supports_action(action) && node.label() == Some(label));
         let (id, _) = found.next()?;
-        assert!(found.next().is_none(), "several nodes named {label:?} offer a press");
+        assert!(found.next().is_none(), "several nodes named {label:?} offer {action:?}");
         Some(*id)
     }
 

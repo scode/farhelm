@@ -305,10 +305,19 @@ impl A11y {
         update
     }
 
-    /// The node in the last tree sent to the platform that offers a press and is named `label`.
+    /// Target the last captured accessibility tree, including controls behind a dialog.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn pressable_node(&self, label: &str) -> Option<NodeId> {
-        self.debug.pressable_node(label)
+    pub(crate) fn action_request(&self, label: &str, action: Action) -> accesskit::ActionRequest {
+        let target_node = self
+            .debug
+            .action_node(label, action)
+            .unwrap_or_else(|| panic!("no node named {label:?} offers {action:?}"));
+        accesskit::ActionRequest {
+            action,
+            target_tree: accesskit::TreeId::ROOT,
+            target_node,
+            data: None,
+        }
     }
 
     pub(crate) fn debug_tree_json(&self) -> Option<String> {
