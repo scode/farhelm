@@ -881,6 +881,17 @@ impl Render for Region {
             .debug_selector(|| "approval-region".into())
             .role(Role::Region)
             .aria_label("Requests waiting for your approval")
+            // Paging keeps focus where it was. Catch Enter and Space before a button
+            // can copy an ID or answer a request from outside the viewport (R-G9KB0).
+            .capture_key_down(|event, window, cx| {
+                if crate::components::activates_a_button(event)
+                    && let Some(focused) = window.focused(cx)
+                    && focus::fully_clipped(&focused, window, cx)
+                {
+                    cx.stop_propagation();
+                    focus::reveal_control(&focused, window, cx);
+                }
+            })
             .occlude()
             .child(layers::window_gesture_exclusion())
             .absolute()
@@ -898,15 +909,25 @@ impl Render for Region {
             .children(notice)
             .children(card.map(|card| {
                 div()
+                    .id("approval-card-slot")
                     .flex()
                     .flex_col()
                     .min_h_0()
                     .when(place.scrolls, |slot| slot.flex_none())
                     .when(!place.scrolls, |slot| slot.flex_shrink_1())
+                    // Copy ID sits outside the body. Let the keys reach the notes beyond its last
+                    // control from there too. In a tiny window only the outer region can move (R-W4PPP).
+                    .when_some(
+                        self.open.as_ref().filter(|_| !place.scrolls),
+                        |slot, open| {
+                            crate::components::scroll_from_controls(slot, &open.body_scroll)
+                        },
+                    )
                     .child(card)
             }))
             .children(list);
         if place.scrolls {
+            let region = crate::components::scroll_from_controls(region, &self.region_scroll);
             focus::scroll_region(region, &self.region_scroll).into_any_element()
         } else {
             region.into_any_element()

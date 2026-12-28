@@ -59,11 +59,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 - Keep the launcher modal while it saves either Restart setup preference. Block edits, closing and another launch, pause
   the Undo timer, and show a failure before releasing the form. Preserve the confirmed launch on success when still
   valid. No additional Undo warning. From plan `launcher-choices-and-undo`. Plan: `plans/queue/modal-restart-save.md`.
-- Explain why Stop refused, remove the reload advice and tell agents to ask the user about tabs before retrying. Explain
-  at both grants that Always allow survives refusal and later attempts may close tabs without asking. From plan
-  `agent-stop-card-live-tabs`. Plan: `plans/queue/explain-stop-permissions.md`.
-- Explain exactly which permissions already cover session management on a host, including broader grants and exceptions.
-  From plan `settings-switch-clicks`. Plan: `plans/queue/explain-stop-permissions.md`.
 - Identify filtered sessions at Quit and let users copy local drafts and interrupted or unconfirmed messages with
   delivery status from Session unavailable. From plan `visible-quit-warnings`. Effort:
   `efforts/direct-agent-experience.md`. Plan: `plans/queue/copy-unavailable-drafts.md`.

@@ -2142,13 +2142,7 @@ fn link_cards_offer_the_answers_their_kind_and_platform_allow() {
         assert_eq!(linux.answers[0].label, AnswerLabel::Words("Open"), "{url}");
         assert!(linux.answers[0].primary, "{url}");
         assert_eq!(linux.answers[1].label, AnswerLabel::Words("Deny"), "{url}");
-        assert!(
-            linux
-                .answers
-                .iter()
-                .all(|answer| answer.grant_note().is_none()),
-            "{url}"
-        );
+        assert!(linux.grant_notes().next().is_none(), "{url}");
     }
 
     for platform in [TunnelOffer::Offered, TunnelOffer::NotOffered] {

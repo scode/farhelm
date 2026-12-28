@@ -65,7 +65,8 @@ inside a sandbox or container in agent-cli-environments.
   exempt from it, even of a YOLO session.
 - R-BHNCX: The same-host permission needs a reachable helm to decide; it gives no supervisor-side or offline authority.
 - R-4WE27: Host settings place "Manage sessions on this host without asking" between the YOLO and the commands switches,
-  with help on what it covers.
+  with help explaining the covered actions, which requests still ask and how the commands switch already covers those
+  actions when on.
 - R-532BN: The same-host and fleet-wide command switches always show and change their own stored values, even when the
   narrower one is redundant.
 - R-M9ZA5: A qualifying session card adds "Always allow on <host> only", which grants only the same-host permission to
@@ -170,9 +171,9 @@ inside a sandbox or container in agent-cli-environments.
 - R-CZKAR: While its session exists, an approved managed-checkout create's keyed retry returns or finishes that
   attempt's session, or answers with the recorded failure when that create failed and kept its session, without another
   card; a request never approved asks as usual.
-- R-MPB3Y: Other retries are new requests that ask again; approving one that carries the first key while its session
-  exists returns that session, or the recorded failure when that create failed and kept its session, instead of creating
-  another.
+- R-MPB3Y: Other retries are new requests under the ordinary approval rules (R-RS4TZ); approving one that carries the
+  first key while its session exists returns that session, or the recorded failure when that create failed and kept its
+  session, instead of creating another.
 - R-SGV7M: After Delete of the created session, every keyed retry is a fresh request under the ordinary approval rules.
 - R-HNG9K: A completed managed-checkout attempt returns its recorded result without another card.
 
@@ -528,6 +529,7 @@ or none of the reason fits, and the line above the answers says that there is mo
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::long_boxes_give_way_before_the_body_scrolls_and_then_the_answers_stay,
+test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::scroll_keys_reach_the_stop_grants_from_copy_id,
 test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::a_card_with_more_below_says_so_directly_above_its_answers,
 test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::the_line_above_the_answers_never_moves_the_region_back_and_forth,
 test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::a_long_queue_scrolls_in_its_own_list_below_the_card_and_the_notice,
@@ -551,6 +553,7 @@ them pinned: the region then scrolls as a whole so every control stays reachable
 enforced_by:
 test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::a_short_pane_gives_the_region_the_window_and_a_tiny_one_scrolls_it,
 test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::a_short_window_gives_the_region_the_whole_window_without_waiting,
+test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::scroll_keys_reach_the_stop_grants_from_copy_id,
 test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::a_window_too_short_for_the_line_above_the_answers_scrolls_as_a_whole,
 test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::in_a_tiny_window_the_wheel_scrolls_the_region_to_deny_and_deny_answers
 
@@ -805,7 +808,7 @@ test:crates/farhelm-helm/src/agent_requests.rs::managed_checkout_recovery_cannot
 test:crates/farhelm-helm/src/agent_requests.rs::template_base_checkout_names_are_previewed_before_approval_and_replayed,
 review
 
-### R-MPB3Y: Other retries ask again
+### R-MPB3Y: Other retries follow ordinary approval rules
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/failed_creates.rs::a_failed_confirmation_with_an_unconfirmed_scope_keeps_its_session_until_its_delete,

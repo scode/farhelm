@@ -122,7 +122,11 @@ fn render(agent: &Command) -> String {
          Stop ends the session's main program, even if a new one started while you\n\
          waited for approval, and closes all open terminal tabs. If the approval dialog\n\
          showed zero tabs, Farhelm refuses to stop anything unless it can verify that\n\
-         no tabs are open. Check the session before trying again.\n\
+         no tabs are open. That check applies only to that request. If Farhelm finds\n\
+         a tab or can't verify the count, ask the user to check the session's tabs\n\
+         and confirm it's safe to close them before trying again. Your session list\n\
+         doesn't show tabs. A saved Always allow permission survives a refused Stop.\n\
+         A later Stop it covers can close tabs without asking again.\n\
          Delete removes the row and its stored state. It refuses anything still alive unless\n\
          --stop-if-running permits stopping the agent and all tabs. The approval card names\n\
          what will stop; a changed running state can refuse the delete. A session cannot\n\
@@ -897,6 +901,8 @@ mod tests {
     /// clone source and a reachable helm; neither grant waives launch YOLO
     /// checks, while plain restart remains exempt. The text also explains
     /// the wait budget, retry keys and why an approved Stop can still fail.
+    /// A retry could close an unseen tab, so the manual must direct the
+    /// agent to the user even when the previous request needed approval.
     ///
     /// Why: R-TFNEP has `farhelm agent instructions` explain the prompts. An
     /// agent that does not know a command may wait for a person kills it at its
@@ -912,7 +918,11 @@ mod tests {
         let flowing = text.split_whitespace().collect::<Vec<_>>().join(" ");
         for needed in [
             "approval dialog showed zero tabs, Farhelm refuses to stop anything unless it can verify that no tabs are open",
-            "Check the session before trying again",
+            "That check applies only to that request",
+            "ask the user to check the session's tabs and confirm it's safe to close them before trying again",
+            "Your session list doesn't show tabs",
+            "A saved Always allow permission survives a refused Stop",
+            "A later Stop it covers can close tabs without asking again",
             "The user approves acting verbs by default",
             "Manage sessions on this host without asking",
             "Clone also requires its source session to be on this host",

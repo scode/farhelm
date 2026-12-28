@@ -1916,102 +1916,123 @@ fn saves_on_the_host_wait_for_each_other_without_locking_the_folder(cx: &mut Tes
 
 // ---- Cases of the old `terminal-multihost.spec.ts` ----------------------------------------------------------------
 
-/// Why this matters: each permission's help says what its current choice does, so a help that kept the words of the
-/// other choice would tell the user the opposite of what the host now allows, and the own-sessions switch must say
-/// whether the fleet-wide switch already covers it, since both can be on (the old "host-settings-yolo-without-asking"
-/// and "host-settings-own-sessions-without-asking"). While it does, a help that still said "must ask", or that other
-/// hosts need an approval, would claim a protection the host does not have (R-4WE27).
-///
-/// Specified: with every permission off, the help reads that Farhelm asks before each YOLO launch, that agents must ask
-/// before managing sessions on this host, that Run farhelm commands without asking would cover it, and that agents must
-/// ask for commands. With YOLO and commands pushed on, it reads that YOLO sessions start without asking and no longer
-/// that Farhelm asks, and that agents manage sessions on any host. The own-sessions help then says that agents can
-/// already manage sessions on any host and that this setting takes effect if that is turned off.
-/// It still discloses the separate approval for a goal. With own sessions pushed on and commands off, it
-/// reads that agents act on this same host without asking and that other hosts still need an approval, and the commands
-/// help points at the own-sessions setting for this host.
+/// Each switch shows its own saved value, but its help has to account for the other grant (R-4WE27).
+/// In particular, switching off same-host access while commands are allowed won't restore approval prompts.
+/// Check each explanation separately so a warning beside the other switch can't satisfy the assertion.
 #[gpui::test]
 fn each_permissions_help_follows_its_switch(cx: &mut TestAppContext) {
-    const ASKS: &str = "Farhelm asks you to confirm each YOLO launch on this host.";
     let (mut helm, cx) = open_build_box(cx);
     show(cx, Page::Permissions);
-    // The own-sessions help while the fleet-wide switch covers it, and what the page must not say then.
-    const COVERED: &str = "\"Run farhelm commands without asking\" is on, so agents on this host can already \
-                           manage sessions on any host without asking. Your setting here takes effect if you turn that \
-                           off. Host changes always require your approval.";
-    const UNCOVERED: [&str; 3] = [
-        "must ask before managing sessions",
-        "still need your approval",
-        "(Already covered",
-    ];
-    const ANY_HOST: &str = "can manage sessions on any host and edit or delete launch templates";
-    // Words that only one switch's help reads, in the states listed, short of each help's whole text.
-    let states: [(Stores, &[&str]); 4] = [
-        (
-            |_| {},
-            &[
-                ASKS,
-                "must ask before managing sessions on this same host",
-                "(Already covered when \"Run farhelm commands without asking\" is on.)",
-                "must ask before managing sessions or launch templates",
-            ],
-        ),
-        (
-            |host| {
-                host.yolo_without_asking = true;
-                host.commands_without_asking = true;
-            },
-            &[
-                "YOLO sessions on this host start without asking.",
-                COVERED,
-                ANY_HOST,
-            ],
-        ),
-        (
-            |host| {
-                host.yolo_without_asking = true;
-                host.commands_without_asking = true;
-                host.own_sessions_without_asking = true;
-            },
-            &[COVERED, ANY_HOST],
-        ),
-        (
-            |host| {
-                host.yolo_without_asking = true;
-                host.own_sessions_without_asking = true;
-            },
-            &[
-                "can manage sessions on this same host without asking. Other hosts, launch templates, and host \
-                 changes still need your approval.",
-                "(Already covered when \"Run farhelm commands without asking\" is on.)",
-                "can manage sessions on this same host under",
-            ],
-        ),
-    ];
-    for (n, (stores, words)) in states.into_iter().enumerate() {
-        push_build_box(&mut helm, stores, cx);
-        let shown = painted(cx);
-        for words in words {
-            assert!(shown.contains(words), "state {n}: {words:?}");
-        }
-        // Both switches must disclose the exception even when one masks the other.
-        assert_eq!(
-            shown
-                .matches("if a goal is active or Farhelm can't tell")
-                .count(),
-            if n == 0 { 0 } else { 2 }
-        );
-        assert_eq!(
-            shown.contains(ASKS),
-            n == 0,
-            "state {n}: whether Farhelm asks before YOLO launches"
-        );
-        if words.contains(&COVERED) {
-            for wrong in UNCOVERED {
+    for (own, commands) in [(false, false), (false, true), (true, true), (true, false)] {
+        for yolo in [false, true] {
+            push_build_box(
+                &mut helm,
+                |host| {
+                    host.own_sessions_without_asking = own;
+                    host.commands_without_asking = commands;
+                    host.yolo_without_asking = yolo;
+                },
+                cx,
+            );
+            assert_eq!(on(cx, YOLO), Some(yolo));
+            assert_eq!(on(cx, "host-own-sessions-without-asking"), Some(own));
+            assert_eq!(on(cx, "host-commands-without-asking"), Some(commands));
+
+            let launch = label(cx, "host-yolo-without-asking-help").unwrap();
+            assert_eq!(
+                launch.contains("YOLO sessions on this host start without asking"),
+                yolo
+            );
+            assert_eq!(
+                launch.contains("asks you to confirm each YOLO launch"),
+                !yolo
+            );
+
+            let local = label(cx, "host-own-sessions-without-asking-help").unwrap();
+            let broad = label(cx, "host-commands-without-asking-help").unwrap();
+            let shown = painted(cx);
+            for (name, help) in [
+                ("Manage sessions on this host without asking", &local),
+                ("Run farhelm commands without asking", &broad),
+            ] {
+                assert_eq!(switch_description(cx, name).as_ref(), Some(help));
+                assert!(shown.contains(help), "{name} didn't show its description");
+                assert!(help.contains("On hosts that ask before YOLO launches, Farhelm refuses agents' YOLO and command launches"), "{help}");
                 assert!(
-                    !shown.contains(wrong),
-                    "state {n}: {wrong:?} is not true now"
+                    help.contains("asks before using an agent-supplied wrapper prefix"),
+                    "{help}"
                 );
+                assert!(
+                    help.contains(
+                        "Host changes and new sandboxes or containers always need your approval"
+                    ),
+                    "{help}"
+                );
+                assert!(
+                    help.contains(
+                        "resuming Codex (Farhelm) if a goal is active or Farhelm can't tell"
+                    ),
+                    "{help}"
+                );
+                assert!(help.contains("can't delete their own session. Only agents inside a session's own sandbox or container can create or delete sessions there"), "{help}");
+                assert!(help.contains("sandbox or container can only manage sessions there and can't clone sessions or change templates"), "{help}");
+            }
+            for words in [
+                "creating, starting, cloning, renaming, stopping, restarting and deleting sessions",
+                "Both sessions must be on this host for cloning",
+                "Run farhelm commands without asking",
+            ] {
+                assert!(local.contains(words), "{local}");
+            }
+            for words in [
+                "Saving a template with a wrapper prefix always needs your approval",
+                "Opening links has separate permissions",
+            ] {
+                assert!(broad.contains(words), "{broad}");
+            }
+
+            assert_eq!(
+                local.contains("would cover these actions too"),
+                !commands,
+                "{local}"
+            );
+            assert_eq!(
+                local.contains("still need your approval"),
+                !commands,
+                "{local}"
+            );
+            assert_eq!(
+                local.contains("need your approval to manage sessions"),
+                !own && !commands,
+                "{local}"
+            );
+            if commands {
+                assert!(local.contains("already lets agents on this host manage sessions on any host and change launch templates"), "{local}");
+                assert!(
+                    local.contains("This setting takes effect if you turn that switch off"),
+                    "{local}"
+                );
+                assert!(
+                    broad.contains("manage sessions on any host and create, edit or delete launch templates without asking"),
+                    "{broad}"
+                );
+                assert!(
+                    !broad.contains("need your approval to manage sessions"),
+                    "{broad}"
+                );
+            } else if own {
+                assert!(
+                    local.contains("can manage sessions here without asking"),
+                    "{local}"
+                );
+                assert!(
+                    broad
+                        .contains("“Manage sessions on this host without asking” lets agents here"),
+                    "{broad}"
+                );
+                assert!(broad.contains("need your approval to manage sessions on other hosts or change launch templates"), "{broad}");
+            } else {
+                assert!(broad.contains("need your approval to manage sessions on any host or change launch templates"), "{broad}");
             }
         }
     }

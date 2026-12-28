@@ -870,15 +870,17 @@ async fn handle_stop_session(
                 .load(std::sync::atomic::Ordering::Acquire)
         {
             let message = "Farhelm couldn't read this host's folder of past launches, so it can't \
-                tell yet whether this session has open terminal tabs. Nothing was stopped. Try \
-                again once the folder can be read.";
+                tell yet whether this session has open terminal tabs. Nothing in this session \
+                was stopped. Once the folder can be read, check its tabs before trying again.";
             reply_error(&tx, req_id, ErrorKind::Conflict, message).await;
             return;
         }
         if guard.refuse_if_tabs_open && sup.has_open_tabs_for_stop(&entry) {
-            let message = "this session has terminal tabs open; Stop was requested from a \
-                display with no tabs, so nothing was stopped. Check the session or reload this \
-                window and try again";
+            // A missing socket can leave a tab's state uncertain. Keep the remedy
+            // usable without a window (R-1QASV).
+            let message = "This request didn't allow closing tabs. This session has terminal tabs open \
+                or Farhelm can't confirm they've closed. Nothing in this session was stopped. \
+                Check its tabs before trying again.";
             reply_error(&tx, req_id, ErrorKind::Conflict, message.to_string()).await;
             return;
         }

@@ -906,6 +906,42 @@ fn every_kind() -> Vec<PendingApproval> {
         .collect()
 }
 
+/// The lasting grants come after the last control in the body. From Copy ID, End must
+/// reveal the last warning without moving the pinned answers or making a choice. A tiny
+/// window must instead scroll the whole region, including the answers. Enter on an
+/// answer scrolled away must only bring it back (R-ZGZWJ, R-AVDHZ, R-G9KB0).
+#[test]
+fn scroll_keys_reach_the_stop_grants_from_copy_id() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let (mut helm, cx, _) = open(cx, &[live_stop(Some(StopStatus::Running), Some(0), false)]);
+        cx.simulate_resize(size(px(650.), px(500.)));
+        settle(cx);
+        tab_to(cx, "approval-a-from-copy");
+        let bottom = |cx: &mut VisualTestContext, id| bounds_of(&frame(cx), id).unwrap().bottom();
+        let deny = "approval-a-answer-deny";
+        let grant = "approval-a-grant";
+        let pinned = bottom(cx, deny);
+        assert!(bottom(cx, grant) > pinned);
+        keys(cx, "end");
+        assert!(bottom(cx, grant) <= bottom(cx, "approval-a-body") + px(1.));
+        assert_eq!(bottom(cx, deny), pinned);
+        keys(cx, "home");
+        cx.simulate_resize(size(px(650.), px(150.)));
+        settle(cx);
+        assert!(bottom(cx, deny) > px(150.));
+        keys(cx, "end");
+        assert!(bottom(cx, deny) <= px(151.));
+        test_support::advance(cx, ARM_DELAY);
+        tab_to(cx, deny);
+        keys(cx, "home");
+        assert!(bounds_of(&frame(cx), deny).unwrap().top() > px(150.));
+        assert_eq!(focused_id(cx).as_deref(), Some(deny));
+        keys(cx, "enter");
+        assert!(bottom(cx, deny) <= px(151.));
+        assert!(helm.commands().is_empty());
+    });
+}
+
 /// The conversation row must distinguish literal escape notation from the character it resembles, even at the
 /// end of a long ID. The accessible label names it in full. With real glyph widths, Tab reaches the clipped
 /// value and the shared scroll keys reveal the part that distinguishes the target before the user answers.
