@@ -96,7 +96,8 @@ error rule and its full list of best-effort exceptions are in the global part.
   at once (presets, default and exact custom durations in detail). A click on a switch that saves at once, here or in a
   host's settings, does nothing if its value changed by itself after the press began. Forms have one footer Save and
   Discard on pages with unsaved changes (the recipe and credential editors' actions too). Checkouts saves folder then
-  command.
+  command. In Settings and Host settings, only the switch and its short label are click targets for an immediate switch
+  change. The explanation stays selectable and copyable without changing the setting, including during a save.
 - R-NR1D5: Closing Settings first waits for an outstanding save (the check before a Tensorlake key's save included),
   Test, Clear (a host's **Clear cache** aside) or Delete, or a configuration export or import inspection. A refusal
   keeps it open, and any input meanwhile cancels the close (exceptions in detail).
@@ -486,11 +487,24 @@ next click acts on the value the switch then shows. Keys and a screen reader's p
 permission and Tailscale switches too (R-G8CKR), so letting go of the button never grants a permission the user was
 removing.
 
+In Settings and Host settings, only the switch and its short label are click targets for an immediate switch change. The
+explanation stays selectable and copyable without changing the setting, including during a save.
+
 enforced_by:
 test:crates/gui/farhelm-gui/src/settings/tests.rs::each_switch_saves_its_own_preference_field_under_the_preferences_key,
 test:crates/gui/farhelm-gui/src/settings/tests.rs::idle_auto_suspend_saves_only_minutes_and_blocks_import_and_close,
 test:crates/gui/farhelm-gui/src/settings/tests.rs::one_checkout_save_writes_both_changed_fields_in_order,
 test:crates/gui/farhelm-gui/src/settings/tests.rs::a_click_held_while_a_choice_changes_saves_nothing,
+test:crates/gui/farhelm-gui/src/settings/tests.rs::copying_switch_help_keeps_focus_and_cancels_a_waiting_close,
+test:crates/gui/farhelm-gui/src/settings/tests.rs::previewing_a_setting_plays_only_the_chosen_sound,
+test:crates/gui/farhelm-gui/src/settings/tests.rs::a_held_click_cannot_undo_space_on_the_app_switch,
+test:crates/gui/farhelm-gui/src/settings/tests.rs::copying_tunnel_help_neither_asks_nor_revokes_consent,
+test:crates/gui/farhelm-gui/src/settings/tensorlake_tests.rs::copying_the_billing_explanation_does_not_skip_confirmation,
+test:crates/gui/farhelm-gui/src/hosts/settings/tests.rs::copying_tailscale_help_leaves_the_route_and_focus_alone,
+test:crates/gui/farhelm-gui/src/hosts/settings/tests.rs::copying_tailscale_help_after_selecting_the_destination,
+test:crates/gui/farhelm-gui/src/settings/tests.rs::copying_checkout_help_after_selecting_the_command,
+test:crates/gui/farhelm-gui/src/components/tests/text_input.rs::selecting_help_releases_both_directions_of_a_block_selection,
+test:crates/gui/farhelm-gui/src/hosts/settings/tests.rs::selecting_permission_help_cancels_a_waiting_close_without_toggling,
 test:crates/gui/farhelm-gui/src/hosts/settings/tests.rs::a_click_held_while_a_permission_changes_grants_nothing, review
 
 ### R-NR1D5: Closing waits for outstanding work

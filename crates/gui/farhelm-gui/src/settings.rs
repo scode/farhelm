@@ -145,6 +145,8 @@ mod tensorlake_tests;
 mod terminal;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+pub(crate) use tests::{copy_key_counts, copy_menu_counts, select_help, switch_description};
 mod transfer;
 #[cfg(test)]
 pub(crate) use transfer::{ask_import_for_golden, check_transfer_credentials_for_golden};
@@ -231,8 +233,7 @@ const SUMMARY: &str = "For every host on this helm";
 /// why Notifications has a note of its own ([`NOTIFICATIONS_NOTE`]). Search results, which mix pages, draw it too.
 const FOOTER_NOTE: &str = "Switches save right away. Form changes wait for Save.";
 
-/// Notifications' own footer note, by the names of its cards: Blocked agents and ntfy alerts are one form, and its
-/// switches look just like the sound switches above them, so "switches save right away" would be untrue there.
+/// Notifications names the cards because the switches in the Blocked agents and ntfy form wait for Save.
 const NOTIFICATIONS_NOTE: &str =
     "Sounds and announcements save right away. Blocked agents and ntfy alerts wait for Save.";
 
@@ -2112,6 +2113,7 @@ impl SettingsDialog {
                             cx.notify();
                         });
                     },
+                    window,
                     cx,
                 )
                 .into_iter()

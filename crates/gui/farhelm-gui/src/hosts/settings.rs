@@ -47,7 +47,8 @@
 //!   at once on its own route, with help that explains the current behavior. They and Connection's Tailscale switch are
 //!   [`presented_switch`]es: a refused save, an **Always allow** answered on an approval card or the host's adoption can
 //!   change the value under the user's hands, and a press must not then grant a permission or change how the host's key
-//!   is checked by flipping a value the user has not seen (R-DT3YT).
+//!   is checked by flipping a value the user has not seen (R-DT3YT). Only the switch and its short label take that
+//!   press. The explanation stays selectable, even while the save is out (R-2743Q).
 //! - **Credentials.** On a host whose kind offers it ([`HostKind::offers_credentials`]: an ordinary SSH host), after
 //!   Permissions so Checkouts stays between Appearance and Permissions: the host's own GitHub token and Claude Code and
 //!   Codex None or API endpoint, saved together with the footer's Save ([`credentials`], whose module docs hold its
@@ -204,7 +205,7 @@ pub fn open_settings(
     };
     let weak = dialog.downgrade();
     let on_dismiss: DismissHook = Rc::new(move |window, cx| dismissed(&weak, window, cx));
-    let layer = layers::open_dialog(
+    let layer = layers::open_dialog_with_shortcuts(
         Dialog {
             view: dialog.clone().into(),
             container: cx.focus_handle(),
@@ -220,6 +221,13 @@ pub fn open_settings(
             placement: layers::DialogPlacement::Centered,
             dismiss_on_outside_press: false,
         },
+        // Selecting help leaves focus where it was. Handle Edit > Copy on the dialog's dispatch path so it works
+        // from any control or the container itself. The copy key already reaches the window's root.
+        "HostSettings",
+        vec![layers::DialogShortcut::new(
+            crate::actions::CopyTerminalSelection,
+            Rc::new(crate::components::copy_selected_text),
+        )],
         mark,
         window,
         cx,
@@ -2044,8 +2052,8 @@ impl HostSettingsDialog {
         )
     }
 
-    /// The Tailscale switch as a full card row with its help, as Settings draws a switch. A refused toggle returns to
-    /// the pushed route and shows the reason on its own row; the switch takes no press until that route is on screen
+    /// The route warning sits below the switch so selecting it cannot reconnect the host. A refusal restores
+    /// the pushed route and shows the reason below. The switch takes no press until that route is on screen
     /// ([`presented_switch`]), since the route decides how the host's SSH key is checked.
     fn tailscale_row(
         &self,
@@ -2058,27 +2066,19 @@ impl HostSettingsDialog {
         const HELP: &str = "Connect through Tailscale and verify the host's advertised SSH key instead of using \
                            ~/.ssh/known_hosts. Changing this setting reconnects the host.";
         let weak = cx.weak_entity();
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(GROUP_GAP))
-            .min_w_0()
-            .child(
-                presented_switch(
-                    TAILSCALE_SWITCH,
-                    LABEL,
-                    HELP,
-                    Some(shown(&self.tailscale.draft, view.tailscale)),
-                    move |on, window, cx| {
-                        let _ =
-                            weak.update(cx, |dialog, cx| dialog.toggle_tailscale(on, window, cx));
-                    },
-                    window,
-                    cx,
-                )
-                .focus(&self.tailscale.focus)
-                .content(card::switch_copy(LABEL, HELP, cx)),
-            )
+        let toggle = presented_switch(
+            TAILSCALE_SWITCH,
+            LABEL,
+            HELP,
+            Some(shown(&self.tailscale.draft, view.tailscale)),
+            move |on, window, cx| {
+                let _ = weak.update(cx, |dialog, cx| dialog.toggle_tailscale(on, window, cx));
+            },
+            window,
+            cx,
+        )
+        .focus(&self.tailscale.focus);
+        card::switch_group(TAILSCALE_SWITCH, toggle, HELP, cx)
             .children(self.tailscale.draft.refusal().map(|refusal| {
                 failure_line("host-settings-tailscale-error".into(), refusal, palette)
             }))
@@ -2345,8 +2345,8 @@ impl HostSettingsDialog {
         )
     }
 
-    /// One permission as a full card row: the switch with its title and help, then, after a refused save, the helm's
-    /// words, and the line saying why a press sent nothing. The switch takes no press until its value is on screen
+    /// A permission's scope and any refusal sit below the switch, outside its click target.
+    /// The switch takes no press until its value is on screen
     /// ([`presented_switch`]): a refused save puts the stored value back at once, and Space aimed at the refused one
     /// would otherwise ask for the same permission again.
     fn permission_row(
@@ -2372,31 +2372,19 @@ impl HostSettingsDialog {
                 palette,
             )
         });
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(GROUP_GAP))
-            .min_w_0()
-            .child(
-                presented_switch(
-                    permission.id(),
-                    permission.label(),
-                    permission.tooltip(),
-                    Some(switch_on(permission)),
-                    move |on, window, cx| {
-                        let _ =
-                            weak.update(cx, |dialog, cx| dialog.toggle(permission, on, window, cx));
-                    },
-                    window,
-                    cx,
-                )
-                .focus(&switch.focus)
-                .content(card::switch_copy(
-                    permission.label(),
-                    permission.help(switch_on),
-                    cx,
-                )),
-            )
+        let toggle = presented_switch(
+            permission.id(),
+            permission.label(),
+            permission.tooltip(),
+            Some(switch_on(permission)),
+            move |on, window, cx| {
+                let _ = weak.update(cx, |dialog, cx| dialog.toggle(permission, on, window, cx));
+            },
+            window,
+            cx,
+        )
+        .focus(&switch.focus);
+        card::switch_group(permission.id(), toggle, permission.help(switch_on), cx)
             .children(failure)
             .children(self.refused.line(&permission.id(), |id, text| {
                 failure_line(id.into(), &HostText::from_host(text), palette)

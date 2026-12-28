@@ -39,7 +39,9 @@ use crate::hosts::tests::{
 use crate::layers;
 use crate::operations::{OpKey, Work};
 use crate::session;
-use crate::settings::Refused;
+use crate::settings::{
+    Refused, copy_key_counts, copy_menu_counts, select_help, switch_description,
+};
 use crate::test_support::{
     any_open, bounds, center, click, focused_id, frame, keys, nudge_held_pointer, press,
     select_all_text, settle, show_next_frame,
@@ -545,6 +547,159 @@ fn each_permission_saves_its_own_route_and_field(cx: &mut TestAppContext) {
     }
 }
 
+/// Dragging across the warning leaves focus in the destination editor. An earlier selection
+/// in that field must not put the address on the clipboard instead of the warning.
+#[test]
+fn copying_tailscale_help_after_selecting_the_destination() {
+    const HELP: &str = "host-settings-tailscale-help";
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let (mut helm, cx) = open_build_box(cx);
+        click(cx, "host-settings-edit-destination");
+        select_all_text(cx);
+        assert!(field_focused(cx, Field::Destination));
+        copy_key_counts(cx, "dev@build-box");
+        reveal(cx, HELP);
+        let warning = label(cx, HELP).unwrap();
+        select_help(cx, HELP);
+        assert!(field_focused(cx, Field::Destination));
+        copy_key_counts(cx, &warning);
+        copy_menu_counts(cx, &warning);
+        select_all_text(cx);
+        copy_menu_counts(cx, "dev@build-box");
+        copy_key_counts(cx, "dev@build-box");
+        // Kit also selects text when the drag starts in the card's padding. No press
+        // handler on the paragraph itself sees this gesture.
+        let help = bounds(cx, HELP);
+        let start = help.origin + gpui::point(px(-2.), px(6.));
+        let end = help.bottom_right() - gpui::point(px(1.), px(6.));
+        assert!(!help.contains(&start) && bounds(cx, "host-settings-body").contains(&start));
+        let modifiers = gpui::Modifiers::none();
+        cx.simulate_mouse_down(start, gpui::MouseButton::Left, modifiers);
+        cx.simulate_mouse_move(end, gpui::MouseButton::Left, modifiers);
+        cx.simulate_mouse_up(end, gpui::MouseButton::Left, modifiers);
+        settle(cx);
+        assert!(field_focused(cx, Field::Destination));
+        assert_eq!(cx.update(gpui_base::TextSelection::selected_text), warning);
+        copy_menu_counts(cx, &warning);
+        copy_key_counts(cx, &warning);
+        assert!(helm.commands().is_empty());
+    });
+}
+
+/// Changing Tailscale reconnects the host. Reading the warning or clicking beyond its short label must leave the
+/// route alone. Edit > Copy has to work even with focus still on Edit destination, and the switch must retain
+/// the warning and its press action for a screen reader.
+#[test]
+fn copying_tailscale_help_leaves_the_route_and_focus_alone() {
+    const HELP: &str = "host-settings-tailscale-help";
+    const EDIT: &str = "host-settings-edit-destination";
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let (mut helm, cx) = open_build_box(cx);
+        cx.simulate_resize(size(px(640.), px(640.)));
+        settle(cx);
+        reveal(cx, HELP);
+        assert_eq!(focused_id(cx).as_deref(), Some(EDIT));
+        assert_eq!(on(cx, TAILSCALE), Some(false));
+        let warning = label(cx, HELP).expect("the warning is readable");
+        assert!(warning.contains("Changing this setting reconnects the host."));
+        assert_eq!(
+            switch_description(cx, "Tailscale host").as_ref(),
+            Some(&warning)
+        );
+
+        show_next_frame(cx);
+        let control = bounds(cx, TAILSCALE);
+        let help = bounds(cx, HELP);
+        assert!(help.top() >= control.bottom() && help.size.height > px(super::HELP_LINE_HEIGHT));
+        let blank = gpui::point(help.right() - px(4.), control.center().y);
+        assert!(blank.x > control.right() && bounds(cx, "host-settings-body").contains(&blank));
+        cx.simulate_click(blank, gpui::Modifiers::none());
+        settle(cx);
+        click(cx, HELP);
+        select_help(cx, HELP);
+        assert_eq!(focused_id(cx).as_deref(), Some(EDIT));
+        copy_menu_counts(cx, &warning);
+        assert!(helm.commands().is_empty());
+        assert!(!drawn(cx, "prompt"));
+        assert_eq!(on(cx, TAILSCALE), Some(false));
+
+        show_next_frame(cx);
+        cx.simulate_accessibility_press("Tailscale host");
+        settle(cx);
+        let (id, path, body) = one_command(&mut helm);
+        assert_eq!(path, "/api/hosts/2/tailscale");
+        assert_eq!(body, json!({ "tailscale": true }));
+        helm.reply(id, 409, Some(json!("This host is busy")));
+        settle(cx);
+        assert_eq!(on(cx, TAILSCALE), Some(false));
+        assert_eq!(
+            label(cx, "host-settings-tailscale-error").as_deref(),
+            Some("This host is busy")
+        );
+    });
+}
+
+/// A permission's explanation changes as soon as a save starts. Copy must pick up the new words and leave focus
+/// on the switch. The drag itself counts as moving on after Escape, even before the user presses the copy key.
+#[test]
+fn selecting_permission_help_cancels_a_waiting_close_without_toggling() {
+    const HELP: &str = "host-yolo-without-asking-help";
+    const NAME: &str = "Start YOLO sessions without asking";
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let (mut helm, cx) = open_build_box(cx);
+        show(cx, Page::Permissions);
+        reach(cx, YOLO);
+        assert_eq!(on(cx, YOLO), Some(false));
+        click(cx, HELP);
+        select_help(cx, HELP);
+        copy_key_counts(
+            cx,
+            "Farhelm asks you to confirm each YOLO launch on this host.",
+        );
+        assert_eq!(focused_id(cx).as_deref(), Some(YOLO));
+        assert!(helm.commands().is_empty());
+        assert!(!drawn(cx, "prompt"));
+
+        show_next_frame(cx);
+        let control = bounds(cx, YOLO);
+        let track = gpui::point(
+            control.left() + crate::components::Checkbox::SWITCH_MARK_WIDTH / 2.,
+            control.center().y,
+        );
+        cx.simulate_click(track, gpui::Modifiers::none());
+        settle(cx);
+        let (id, path, body) = one_command(&mut helm);
+        assert_eq!(path, "/api/hosts/2/yolo-without-asking");
+        assert_eq!(body, json!({ "yolo_without_asking": true }));
+        assert_eq!(host_work(cx), Some(Work::Save));
+        assert_eq!(on(cx, YOLO), Some(true));
+        let saving = label(cx, HELP).expect("the explanation stays visible while saving");
+        assert!(saving.contains("YOLO sessions on this host start without asking."));
+        assert_eq!(switch_description(cx, NAME).as_ref(), Some(&saving));
+        keys(cx, "escape");
+        let dialog = dialog(cx);
+        // The shortcut would cancel the close too. Check the mark before sending it.
+        let close = cx
+            .update(|_, cx| dialog.read(cx).waiting_close)
+            .expect("Escape is waiting for the save");
+        assert!(!cx.update(|_, cx| focus::has_moved_on(&close, cx)));
+        select_help(cx, HELP);
+        assert!(cx.update(|_, cx| focus::has_moved_on(&close, cx)));
+        copy_key_counts(cx, &saving);
+        assert_eq!(focused_id(cx).as_deref(), Some(YOLO));
+        assert!(!drawn(cx, "host-yolo-without-asking-busy"));
+        assert!(helm.commands().is_empty());
+        push_build_box(&mut helm, |host| host.yolo_without_asking = true, cx);
+        helm.reply(id, 200, None);
+        settle(cx);
+        assert_eq!(host_work(cx), None);
+        assert_eq!(on(cx, YOLO), Some(true));
+        assert!(!drawn(cx, "prompt"));
+        keys(cx, "escape");
+        assert!(!any_open(cx));
+    });
+}
+
 /// Why this matters: R-ZAXXN and R-68T9A have a failed save reported and its attempted change discarded, and with no
 /// optimistic copy a switch that kept its refused value would claim a permission the helm does not hold. Specified: the
 /// YOLO switch shows on while its save is in flight; the helm's refusal puts it back off with the helm's words,
@@ -1020,7 +1175,8 @@ fn a_local_host_pushed_with_an_alias_is_named_by_it(cx: &mut TestAppContext) {
 /// Cancel, which is unavailable mid-save. Specified: with the destination's save in flight, Escape sends nothing more,
 /// leaves the dialog and the field open, and the field closes only once the helm answers. The Escape was a key press,
 /// so the Save's own move back to Edit does not run (the user moved on since the Save); focus, left on the field that
-/// went, is recovered to the closest remaining control. With this layout that is the Tailscale switch.
+/// went, is recovered to the closest remaining control. With Tailscale at the left of its row, the center
+/// of Edit destination is closer to the old field than the center of the switch.
 #[gpui::test]
 fn escape_while_a_save_is_in_flight_keeps_the_field_open(cx: &mut TestAppContext) {
     let (mut helm, cx) = open_build_box(cx);
@@ -1031,7 +1187,12 @@ fn escape_while_a_save_is_in_flight_keeps_the_field_open(cx: &mut TestAppContext
     assert_eq!(host_work(cx), Some(Work::Save), "the premise: in flight");
     assert_eq!(focused_id(cx).as_deref(), Some("input-state"));
 
+    // Recovery and the Save now name the same button. The final focus alone cannot tell us
+    // whether Escape invalidated the Save's request, so check the input mark separately.
+    let before_escape = cx.update(|_, cx| focus::Mark::take(cx));
     keys(cx, "escape");
+    assert!(cx.update(|_, cx| focus::has_moved_on(&before_escape, cx)));
+    assert_eq!(focused_id(cx).as_deref(), Some("input-state"));
     assert!(helm.commands().is_empty(), "Escape sent nothing");
     assert!(any_open(cx), "the dialog stayed open");
     assert_eq!(
@@ -1050,8 +1211,8 @@ fn escape_while_a_save_is_in_flight_keeps_the_field_open(cx: &mut TestAppContext
     assert_eq!(editing(cx), None, "the answer closed it");
     assert_eq!(
         focused_id(cx).as_deref(),
-        Some("host-settings-tailscale"),
-        "the coordinator's recovery, not the Save's move"
+        Some("host-settings-edit-destination"),
+        "focus recovers to the nearest remaining control"
     );
 }
 

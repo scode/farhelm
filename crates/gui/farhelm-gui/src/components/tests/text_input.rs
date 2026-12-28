@@ -1408,6 +1408,32 @@ fn kit_copy(cx: &mut VisualTestContext) {
     redraw(cx);
 }
 
+/// A secondary selection can take Copy even with an empty primary caret. Selecting help
+/// must collapse all ranges at their own caret ends, leaving the editor's text intact.
+#[gpui::test]
+fn selecting_help_releases_both_directions_of_a_block_selection(cx: &mut TestAppContext) {
+    let (cx, fields) = open_fields(cx, &[("box", growing_box)]);
+    let field = &fields[0];
+    set_field_text(cx, field, "one\ntwo");
+    focus_field(cx, "box", field);
+    let state = cx.update(|_, cx| field.read(cx).state.clone());
+    cx.update(|_, cx| {
+        state.select_ranges_for_test(&[0..3, 4..7], cx);
+        state.reverse_last_selection_for_test(cx);
+        assert_eq!(state.selections(cx), [(0..3, false), (4..7, true)]);
+    });
+    cx.dispatch_action(crate::actions::UnselectFieldText);
+    redraw(cx);
+    assert_eq!(
+        cx.update(|_, cx| state.selections(cx)),
+        [(3..3, false), (4..4, false)]
+    );
+    assert_eq!(cx.update(|_, cx| state.text(cx)), "one\ntwo");
+    let before = writes(cx);
+    kit_copy(cx);
+    assert_eq!(writes(cx), before);
+}
+
 /// Why this matters: GPUI Kit writes the clipboard for a field's Copy and Cut inside its own handlers, so the field's
 /// wrapper is the only place Farhelm can count those writes, and a file contents copy still reading stands down only
 /// for a counted write (R-1JGRX). Uncounted, a slow copy would land over text the user had just copied from a field;

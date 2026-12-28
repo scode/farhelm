@@ -107,9 +107,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   in recipes. Leave routing alone. Effort: `efforts/user-experience-tweaks.md`. Plan:
   `plans/queue/tunnel-field-labels.md`.
 
-- **Keep switch explanations safe to copy.** In Settings and Host settings, let only the switch and its short label
-  toggle a setting that saves immediately. Make its explanation selectable. From plan `settings-consent`. Plan:
-  `plans/queue/settings-switch-clicks.md`.
 - **Keep Settings on Export & import until the operation finishes.** Make both configuration transfers modal in Farhelm.
   Remove the code, rules and tests needed only because other Settings actions could overlap them. From plan
   `order-configuration-transfer-results`. Plan: `plans/queue/modal-configuration-transfers.md`.

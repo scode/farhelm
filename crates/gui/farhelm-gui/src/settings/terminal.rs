@@ -265,7 +265,6 @@ pub(super) fn tunnel_switch(
         window,
         cx,
     )
-    .content(card::switch_copy(TUNNEL_LABEL, TUNNEL_HELP, cx))
     .focus(&state.focus);
     // The old line was the helm's words alone (`display_peer(error)`), with no words of the app's before them.
     let failure = state.failure.as_ref().map(|reason| {
@@ -286,7 +285,7 @@ pub(super) fn tunnel_switch(
                 .flex()
                 .flex_col()
                 .gap(px(FAILURE_GAP))
-                .child(switch)
+                .child(card::switch_group(TUNNEL_ID, switch, TUNNEL_HELP, cx))
                 .children(failure)
                 .children(choices::busy_line(refused, TUNNEL_ID, cx))],
             cx,

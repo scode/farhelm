@@ -2298,8 +2298,8 @@ fn enter_on_the_dialog_itself_does_nothing(cx: &mut TestAppContext) {
 
 /// The colors of the 2-pixel rings painted in a fresh frame over the control drawn under `id`: a focus ring is a
 /// painted box with a 2-pixel border that meets the control's bounds (the switch's track has a one-pixel edge and its
-/// knob none), as `components/tests/list_row.rs` finds a row's. The off switch's ring stands outside its track, which
-/// ends at the control's right edge, so the box is matched by meeting the control's bounds, not by lying inside them.
+/// knob none), as `components/tests/list_row.rs` finds a row's. The off switch's ring extends past the left edge
+/// of its track, so the box need only intersect the control.
 fn rings_at(cx: &mut VisualTestContext, id: &'static str) -> Vec<gpui::Hsla> {
     test_support::redraw(cx);
     let control = bounds(cx, id);
@@ -2392,44 +2392,132 @@ fn skip_help_separates_stopping_work_from_suspending_it() {
     assert!(help.contains("still asks if work may be active or sessions will be skipped"));
 }
 
-/// Each card row keeps its description beside the toggle it explains. A description that overflows the row can read
-/// as part of the next switch, especially when the copy wraps.
-#[gpui::test]
-fn each_switchs_help_sits_under_it_nearer_than_the_next_switch(cx: &mut TestAppContext) {
-    let (_helm, cx, _gear) = open_rail(cx, &Preferences::default());
-    open_settings(cx);
-    let choices = [
-        Choice::SkipSessionConfirmations,
-        Choice::NameSessionsOnQuickLaunch,
-        Choice::ColorTerminalFrames,
-    ];
-    let lines: Vec<_> = frame(cx).into_iter().flat_map(|node| node.texts).collect();
-    for choice in choices {
-        let row = bounds(cx, choice.id());
-        let title = lines
-            .iter()
+/// Wrapped help should read as part of its own row even at the minimum window width. Check with real fonts that
+/// the paragraph starts below the click target, fits horizontally and ends before the next switch.
+#[test]
+fn each_switchs_help_sits_under_it_nearer_than_the_next_switch() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let (_helm, cx, _gear) = open_rail(cx, &Preferences::default());
+        cx.simulate_resize(crate::bootstrap::MIN_WINDOW_SIZE);
+        settle(cx);
+        open_settings(cx);
+        let choices = [
+            (
+                Choice::SkipSessionConfirmations,
+                "settings-skip-session-confirmations-help",
+            ),
+            (
+                Choice::NameSessionsOnQuickLaunch,
+                "settings-name-quick-launches-help",
+            ),
+            (
+                Choice::ColorTerminalFrames,
+                "settings-color-terminal-frames-help",
+            ),
+        ];
+        let body = bounds(cx, DIALOG_BODY);
+        for (choice, paragraph) in choices {
+            let control = bounds(cx, choice.id());
+            let help = bounds(cx, paragraph);
+            assert!(
+                help.top() >= control.bottom(),
+                "{choice:?} help overlaps its switch"
+            );
+            assert!(
+                help.left() >= body.left() && help.right() <= body.right(),
+                "{help:?} in {body:?}"
+            );
+            assert!(
+                help.size.height > control.size.height,
+                "{choice:?} help wraps"
+            );
+        }
+        for ((choice, paragraph), (following, _)) in
+            choices.into_iter().zip(choices.into_iter().skip(1))
+        {
+            let control = bounds(cx, choice.id());
+            let help = bounds(cx, paragraph);
+            let next = bounds(cx, following.id());
+            assert!(
+                help.top() - control.bottom() < next.top() - help.bottom(),
+                "{choice:?} help should be nearer its switch than {following:?}"
+            );
+        }
+    });
+}
+
+/// Copying the help is input even though it leaves focus alone. A close waiting for this save must therefore
+/// leave Settings open. Exercise the switch and its painted label separately, with the blank end of the same
+/// line and the explanation as negative controls.
+#[test]
+fn copying_switch_help_keeps_focus_and_cancels_a_waiting_close() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let choice = Choice::NameSessionsOnQuickLaunch;
+        let help = "settings-name-quick-launches-help";
+        let (mut helm, cx, _gear) = open_rail(cx, &Preferences::default());
+        open_settings(cx);
+        let initial = Choice::SkipSessionConfirmations.id();
+        assert_eq!(focused_id(cx).as_deref(), Some(initial));
+        assert_eq!(switch_on(cx, choice.id()), Some(true));
+        assert_eq!(preference_work(cx), None);
+        copy_consent_help(&mut helm, cx, help, choice.help(true));
+        assert_eq!(focused_id(cx).as_deref(), Some(initial));
+
+        test_support::show_next_frame(cx);
+        let control = bounds(cx, choice.id());
+        let blank = gpui::point(bounds(cx, help).right() - px(8.), control.center().y);
+        assert!(bounds(cx, DIALOG_BODY).contains(&blank) && blank.x > control.right());
+        cx.simulate_click(blank, gpui::Modifiers::none());
+        settle(cx);
+        assert!(sent(&mut helm).is_empty());
+        assert_eq!(focused_id(cx).as_deref(), Some(initial));
+
+        // The inline switch starts with the 34px track. Its center as a whole would land on the label.
+        let track = gpui::point(
+            control.left() + crate::components::Checkbox::SWITCH_MARK_WIDTH / 2.,
+            control.center().y,
+        );
+        assert!(control.contains(&track));
+        cx.simulate_click(track, gpui::Modifiers::none());
+        settle(cx);
+        let (save, body) = one_save(&mut helm);
+        assert_eq!(body, json!({"name_session_on_quick_launch": false}));
+        assert_eq!(focused_id(cx).as_deref(), Some(choice.id()));
+        keys(cx, "escape");
+        assert!(any_open(cx) && !drawn(cx, "prompt"));
+        assert_eq!(preference_work(cx), Some(Work::Save));
+        assert_eq!(switch_on(cx, choice.id()), Some(false));
+        copy_consent_help(&mut helm, cx, help, choice.help(false));
+        // A real press would leave a busy alert even though the first save holds the key and prevents a write.
+        assert_eq!(busy_line(cx, choice.id()), None);
+        assert_eq!(focused_id(cx).as_deref(), Some(choice.id()));
+        push(
+            &mut helm,
+            &Preferences {
+                name_session_on_quick_launch: Some(false),
+                ..Default::default()
+            },
+            cx,
+        );
+        helm.reply(save, 204, None);
+        test_support::show_next_frame(cx);
+        assert_eq!(heading(cx).as_deref(), Some("Sessions"));
+        assert_eq!(preference_work(cx), None);
+        let label = frame(cx)
+            .into_iter()
+            .flat_map(|node| node.texts)
             .find(|line| line.text.as_ref() == choice.label())
-            .expect("the switch's label is painted");
-        let help = lines
-            .iter()
-            .find(|line| {
-                let words = line.text.trim();
-                !words.is_empty() && choice.help(false).starts_with(words)
-            })
-            .expect("the switch's description is painted");
-        assert!(
-            row.top() <= title.bounds.top(),
-            "{choice:?} starts with its title"
+            .expect("the switch's label is painted")
+            .bounds
+            .center();
+        assert!(bounds(cx, choice.id()).contains(&label) && label.x > control.left() + px(34.));
+        cx.simulate_click(label, gpui::Modifiers::none());
+        settle(cx);
+        assert_eq!(
+            one_save(&mut helm).1,
+            json!({"name_session_on_quick_launch": true})
         );
-        assert!(
-            title.bounds.top() < help.bounds.top(),
-            "{choice:?} places help under the title"
-        );
-        assert!(
-            help.bounds.bottom() <= row.bottom(),
-            "{choice:?} contains its help"
-        );
-    }
+    });
 }
 
 /// The frame must not move when the user switches sections (R-4YYYY: "The dialog keeps one height across sections,
@@ -2810,7 +2898,7 @@ enum FreshPress {
 /// Why this matters: a click runs when the button comes up, so a switch that goes back by itself while the button is
 /// down used to be flipped again by the release, saving what the user was turning off (R-2743Q). The guard must refuse
 /// that one click only. A fresh press that did nothing would make the switch look broken. That includes a screen
-/// reader's press, which GPUI sends as a mouse press and release at once with no pointer move before it.
+/// reader's press, which GPUI hit tests at the control's center.
 ///
 /// Specified, for Skip session confirmations shown on while its save is out: with the button held on it, the helm
 /// refuses the save, the restored off is on screen, and letting go saves nothing. Then a click, a Space and a screen
@@ -2852,8 +2940,9 @@ fn a_click_held_while_a_choice_changes_saves_nothing(cx: &mut TestAppContext) {
             }
             FreshPress::ScreenReader => {
                 keys(cx, "tab");
-                let at = test_support::center(cx, skip);
-                cx.update(|window, cx| test_support::click_before_redraw(at, window, cx));
+                cx.simulate_accessibility_activation();
+                test_support::show_next_frame(cx);
+                cx.simulate_accessibility_press(Choice::SkipSessionConfirmations.label());
                 settle(cx);
             }
         }
@@ -2972,8 +3061,8 @@ const SOUNDS: [Choice; 4] = [
     Choice::SoundSshSignIn,
 ];
 
-/// Each Play button calls the player with its own sound and leaves the preference untouched. Clicks within the
-/// same column but outside Play still reach the switch, which owns the rest of the row.
+/// A missed Play click used to change which sounds the user heard from then on. Each button plays its own sound
+/// once. Neither the space around it nor selecting the explanation should preview or save a sound.
 #[gpui::test]
 fn previewing_a_setting_plays_only_the_chosen_sound(cx: &mut TestAppContext) {
     use crate::sounds::{self, Sound};
@@ -3005,16 +3094,31 @@ fn previewing_a_setting_plays_only_the_chosen_sound(cx: &mut TestAppContext) {
         assert!(sent(&mut helm).is_empty());
     }
 
-    let toggle = Choice::SoundTurnFinished.id();
+    let choice = Choice::SoundTurnFinished;
+    let toggle = choice.id();
     let preview = "settings-sound-turn-finished-preview";
-    into_view(cx, toggle);
+    let help = "settings-sound-turn-finished-help";
+    into_view(cx, help);
     test_support::show_next_frame(cx);
-    let (row, play) = (bounds(cx, toggle), bounds(cx, preview));
-    let above_play = gpui::point(play.center().x, play.top() - gpui::px(2.));
-    assert!(row.contains(&above_play) && !play.contains(&above_play));
-    cx.simulate_click(above_play, gpui::Modifiers::none());
-    settle(cx);
-    assert_eq!(one_save(&mut helm).1, json!({"sound_turn_finished": true}));
+    let (control, play) = (bounds(cx, toggle), bounds(cx, preview));
+    let body = bounds(cx, DIALOG_BODY);
+    assert!(
+        control.right() < play.left()
+            && play.top() < control.center().y
+            && control.center().y < play.bottom()
+    );
+    for at in [
+        gpui::point(play.center().x, play.top() - px(2.)),
+        gpui::point((control.right() + play.left()) / 2., play.center().y),
+        gpui::point(play.right() + px(2.), play.center().y),
+    ] {
+        assert!(body.contains(&at) && !control.contains(&at) && !play.contains(&at));
+        cx.simulate_click(at, gpui::Modifiers::none());
+        settle(cx);
+        assert!(sent(&mut helm).is_empty(), "missed Play at {at:?}");
+    }
+    copy_consent_help(&mut helm, cx, help, choice.help(false));
+    assert_eq!(switch_on(cx, toggle), Some(false));
     assert!(played.take().is_empty());
 }
 
@@ -3212,8 +3316,9 @@ fn escape_waits_for_a_switch_save_then_closes(cx: &mut TestAppContext) {
 /// behavior". The dialog draws the row from the store rather than a copy, and a copy would only be caught by a push that
 /// comes with no save of the dialog's own, since a settling save redraws the dialog anyway. Specified: with Settings open
 /// at Hosts and both host switches off, their help says Farhelm asks; the helm pushing a row that skips both
-/// confirmations, with nothing sent, turns both switches on and their help to the without-asking wording; pushing them
-/// off again brings the asking wording back.
+/// confirmations, with nothing sent, turns both switches on and their help to the without-asking wording. Pushing
+/// them off again brings the asking wording back. For setup, check both changes in what a screen reader gets
+/// and in what a user can select and copy. Either could retain the old advice even when the paint is current.
 #[gpui::test]
 fn an_open_dialog_follows_a_change_made_elsewhere_with_its_help(cx: &mut TestAppContext) {
     let setup = Choice::SkipHostSetupConfirmation.id();
@@ -3256,6 +3361,20 @@ fn an_open_dialog_follows_a_change_made_elsewhere_with_its_help(cx: &mut TestApp
         skips.iter().all(|help| text.contains(help)),
         "the help follows the value: {text}"
     );
+    let choice = Choice::SkipHostSetupConfirmation;
+    let updates = Choice::AutoUpdateRemoteHosts;
+    assert_eq!(
+        switch_description(cx, updates.label()).unwrap(),
+        format!(
+            "{} Sessions keep running during updates.",
+            updates.help(true)
+        )
+    );
+    assert_eq!(
+        super::switch_description(cx, choice.label()).as_deref(),
+        Some(skips[0])
+    );
+    copy_consent_help(&mut helm, cx, "settings-skip-host-setup-help", skips[0]);
     assert!(
         !asks.iter().any(|help| text.contains(help)),
         "and no longer says Farhelm asks: {text}"
@@ -3272,6 +3391,11 @@ fn an_open_dialog_follows_a_change_made_elsewhere_with_its_help(cx: &mut TestApp
         asks.iter().all(|help| text.contains(help)),
         "the asking wording is back: {text}"
     );
+    assert_eq!(
+        super::switch_description(cx, choice.label()).as_deref(),
+        Some(asks[0])
+    );
+    copy_consent_help(&mut helm, cx, "settings-skip-host-setup-help", asks[0]);
 }
 
 // ---- Terminal ------------------------------------------------------------------------------------------------------
@@ -4453,8 +4577,30 @@ fn open_trust_at(
     );
 }
 
+/// A visible paragraph alone doesn't tell a screen reader what the focused switch does. Check
+/// the switch's own description in both dialogs, even if another control has the same name.
+pub(crate) fn switch_description(cx: &mut VisualTestContext, label: &str) -> Option<String> {
+    cx.simulate_accessibility_activation();
+    test_support::redraw(cx);
+    let tree = cx
+        .update(|window, _| window.debug_a11y_tree_json())
+        .unwrap();
+    let tree: serde_json::Value = serde_json::from_str(&tree).unwrap();
+    let mut switches = tree["nodes"]
+        .as_object()
+        .unwrap()
+        .values()
+        .map(|node| &node["aria"])
+        .filter(|aria| aria["role"] == "Switch" && aria["label"] == label);
+    let switch = switches
+        .next()
+        .unwrap_or_else(|| panic!("no switch named {label}"));
+    assert!(switches.next().is_none(), "duplicate switch named {label}");
+    switch["description"].as_str().map(str::to_owned)
+}
+
 /// Select a help paragraph the way a user does, by dragging across its rendered text.
-fn select_help(cx: &mut VisualTestContext, paragraph: &'static str) {
+pub(crate) fn select_help(cx: &mut VisualTestContext, paragraph: &'static str) {
     let area = bounds(cx, paragraph);
     let start = area.origin + gpui::point(px(1.), px(6.));
     let end = area.bottom_right() - gpui::point(px(1.), px(6.));
@@ -4467,7 +4613,7 @@ fn select_help(cx: &mut VisualTestContext, paragraph: &'static str) {
 
 /// Press the platform's copy key and check the clipboard and that the write was counted, which is what stops a slower
 /// file copy from landing over it (R-KB6F9).
-fn copy_key_counts(cx: &mut VisualTestContext, expected: &str) {
+pub(crate) fn copy_key_counts(cx: &mut VisualTestContext, expected: &str) {
     let before = cx.update(|_, cx| crate::components::clipboard_writes(cx));
     keys(
         cx,
@@ -4488,28 +4634,49 @@ fn copy_key_counts(cx: &mut VisualTestContext, expected: &str) {
     );
 }
 
-/// Drag across the rendered text and check both the shortcut and Edit menu. Each successful copy
-/// must displace a pending file copy, even when the switch has yet to take focus.
-fn copy_consent_help(
+/// Click and drag across a paragraph the caller has scrolled into view. Neither gesture may send a command or
+/// open a question. Both the shortcut and Edit menu must copy the selected words and count the write, which
+/// tells a pending file copy to stand down even when the switch has yet to take focus.
+pub(super) fn copy_consent_help(
     helm: &mut FakeHelm,
     cx: &mut VisualTestContext,
     paragraph: &'static str,
     expected: &str,
 ) {
+    assert!(
+        shows_whole(cx, paragraph, DIALOG_BODY),
+        "{paragraph} must be in view for the drag"
+    );
     click(cx, paragraph);
     assert!(sent(helm).is_empty());
     select_help(cx, paragraph);
     copy_key_counts(cx, expected);
+    copy_menu_counts(cx, expected);
+    assert!(sent(helm).is_empty());
+    assert!(!drawn(cx, "prompt"));
+}
+
+/// Edit menu Copy and the copy key dispatch different actions. Both must count the write
+/// even if selecting the paragraph left focus on another control.
+pub(crate) fn copy_menu_counts(cx: &mut VisualTestContext, expected: &str) {
+    // The keyboard copy has already put the right text on the clipboard. Start the menu copy with different
+    // contents so a dropped action can't look like a successful copy.
+    cx.write_to_clipboard(gpui::ClipboardItem::new_string("before menu Copy".into()));
     let before = cx.update(|_, cx| crate::components::clipboard_writes(cx));
-    cx.update(|window, cx| {
-        window.dispatch_action(Box::new(crate::actions::CopyTerminalSelection), cx)
-    });
+    assert!(cx.update(|window, cx| {
+        window.is_action_available(&crate::actions::CopyTerminalSelection, cx)
+    }));
+    cx.dispatch_action(crate::actions::CopyTerminalSelection);
     settle(cx);
+    let copied = cx.read_from_clipboard().and_then(|item| item.text());
+    assert!(
+        copied.as_deref().is_some_and(|s| s.contains(expected)),
+        "{copied:?}"
+    );
     assert_eq!(
         cx.update(|_, cx| crate::components::clipboard_writes(cx)),
         before + 1
     );
-    assert!(sent(helm).is_empty());
 }
 
 /// The center of the inline control falls on its short label. It must still send exactly one choice.
@@ -5085,6 +5252,31 @@ pub(super) fn text(cx: &mut VisualTestContext, field: Field) -> String {
     cx.update(|_, cx| entity.read(cx).text(cx))
 }
 
+/// The command editor and the checkout disclosure can each hold a selection. Copy follows
+/// the latest selection, even when focus never leaves the editor and the draft is unsaved.
+#[test]
+fn copying_checkout_help_after_selecting_the_command() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let (mut helm, cx, _) = open_rail(cx, &Preferences::default());
+        show_checkouts(&mut helm, cx, Value::Null, Value::Null, true);
+        type_into(cx, Field::PostClone, "make");
+        test_support::select_all_text(cx);
+        copy_key_counts(cx, "make");
+        let help = "settings-checkout-spare-help";
+        into_view(cx, help);
+        select_help(cx, help);
+        copy_menu_counts(cx, super::checkouts::SPARE_HELP);
+        copy_key_counts(cx, super::checkouts::SPARE_HELP);
+        let editor = entity(cx, Field::PostClone);
+        assert!(cx.update(|window, cx| editor.read(cx).focused(window, cx)));
+        test_support::select_all_text(cx);
+        copy_key_counts(cx, "make");
+        copy_menu_counts(cx, "make");
+        assert_eq!(text(cx, Field::PostClone), "make");
+        assert!(sent(&mut helm).is_empty());
+    });
+}
+
 /// Click `field` and type `typed` into it. A footer action can scroll the field out of view, so bring
 /// it back first and verify the click focused it even when the field won't accept the input.
 fn type_into(cx: &mut VisualTestContext, field: Field, typed: &str) {
@@ -5097,8 +5289,7 @@ fn type_into(cx: &mut VisualTestContext, field: Field, typed: &str) {
     test_support::check(cx);
 }
 
-/// The switch includes its wrapping help. Its center can be below the footer, where a click would
-/// miss the switch entirely and make even a broken disabled switch appear to ignore the press.
+/// Scroll to the switch first. A click below the footer would make even a broken disabled switch appear inert.
 fn click_spare(cx: &mut VisualTestContext) {
     into_view(cx, super::checkouts::SPARE_ID);
     click(cx, super::checkouts::SPARE_ID);
@@ -5752,9 +5943,10 @@ fn a_folder_save_in_flight_holds_settings_open_until_done(cx: &mut TestAppContex
 /// own route, and a refusal restores the stored choice with the helm's reason (the old "prepared checkout settings
 /// preserve saved choices across reads, refusals and close"). R-A4C2C also has the help link "the full earlier-clone
 /// caveats". Specified: a refused read leaves the switch taking no click and shows the switch's label with the
-/// helm's words. In a new opening, read on, the documentation link is drawn as a link. A
-/// click sends `PUT /api/checkout-spare` with `{"enabled": false}` under the preference row's key and shows off while
-/// it is in flight; the helm's refusal shows on again with the reason; the next click, done, shows off.
+/// helm's words. In a new opening with the switch on, the documentation link is drawn as a link and copying the
+/// disclosure leaves the switch alone. A click sends `PUT /api/checkout-spare` with `{"enabled": false}` under
+/// the preference row's key and shows off while the save is in flight. The helm's refusal shows on again with the
+/// reason. The next click succeeds and leaves the switch off.
 #[gpui::test]
 fn the_spare_switch_saves_through_its_route_and_a_refusal_restores_it(cx: &mut TestAppContext) {
     let (mut helm, cx, _gear) = open_rail(cx, &Preferences::default());
@@ -5797,6 +5989,9 @@ fn the_spare_switch_saves_through_its_route_and_a_refusal_restores_it(cx: &mut T
             Some("How cached checkouts differ from a fresh clone ↗".to_owned())
         ))
     );
+    let paragraph = "settings-checkout-spare-help";
+    into_view(cx, paragraph);
+    copy_consent_help(&mut helm, cx, paragraph, super::checkouts::SPARE_HELP);
     click_spare(cx);
     let (id, body) = one_put(&mut helm, "/api/checkout-spare");
     assert_eq!(body, json!({ "enabled": false }));
@@ -8746,4 +8941,82 @@ fn the_form_leaves_equal_quiet_hours_to_the_helms_refusal(cx: &mut TestAppContex
     helm.reply(id, 400, Some(json!(refusal)));
     settle(cx);
     assert_eq!(label_of(cx, "ntfy-error").as_deref(), Some(refusal));
+}
+
+/// Automatic updates save synchronously in the app. Space can still turn them off during a mouse press on the
+/// same switch. Releasing the button must leave them off, and only a fresh click may turn them back on. Both
+/// explanations must copy without reaching either the updater or the helm.
+#[test]
+fn a_held_click_cannot_undo_space_on_the_app_switch() {
+    use super::app::{HELP_OFF, HELP_ON, ID};
+    const HELP: &str = "settings-app-automatic-updates-help";
+
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let (mut helm, cx, _) = open_rail(cx, &Preferences::default());
+        let writes = Rc::default();
+        keep_updater(cx, true, &Rc::default(), &writes);
+        open_settings(cx);
+        click_section(cx, Section::App);
+        assert_eq!(switch_on(cx, ID), Some(true));
+        copy_consent_help(&mut helm, cx, HELP, HELP_ON);
+        assert!(writes.borrow().is_empty());
+        assert!(!drawn(cx, "prompt-confirm"));
+
+        reach(cx, ID);
+        test_support::show_next_frame(cx);
+        let at = test_support::center(cx, ID);
+        cx.simulate_mouse_down(at, gpui::MouseButton::Left, gpui::Modifiers::none());
+        assert_eq!(focused_id(cx).as_deref(), Some(ID));
+        keys(cx, "space");
+        assert_eq!(*writes.borrow(), [false]);
+        let at = nudge_held_pointer(cx, at);
+        assert_eq!(switch_on(cx, ID), Some(false));
+        assert!(bounds(cx, ID).contains(&at), "release over the same switch");
+        cx.simulate_mouse_up(at, gpui::MouseButton::Left, gpui::Modifiers::none());
+        settle(cx);
+        assert_eq!(*writes.borrow(), [false], "the held click saved nothing");
+        copy_consent_help(&mut helm, cx, HELP, HELP_OFF);
+        let description = switch_description(cx, super::app::LABEL).unwrap();
+        assert_eq!(
+            description,
+            format!("{HELP_OFF} When this switch is on, {HELP_ON}")
+        );
+        assert_eq!(*writes.borrow(), [false]);
+        assert!(!drawn(cx, "prompt-confirm"));
+
+        click(cx, ID);
+        assert_eq!(*writes.borrow(), [false, true]);
+        assert_eq!(switch_on(cx, ID), Some(true));
+        assert!(sent(&mut helm).is_empty());
+    });
+}
+
+/// The two directions have different risks. Reading the Mac tunnel explanation must neither open the warning
+/// when consent is off nor revoke consent and close open tunnels when it is on. A label click still asks first.
+#[test]
+fn copying_tunnel_help_neither_asks_nor_revokes_consent() {
+    const HELP: &str = "settings-tunnels-help";
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let (mut helm, cx) = show_terminal(cx, &Preferences::default());
+        assert_eq!(switch_on(cx, TUNNELS), Some(false));
+        into_view(cx, HELP);
+        copy_consent_help(&mut helm, cx, HELP, super::terminal::TUNNEL_HELP);
+        assert!(!warning_up(cx));
+        assert_eq!(switch_on(cx, TUNNELS), Some(false));
+
+        click(cx, TUNNELS);
+        assert!(warning_up(cx));
+        assert!(sent(&mut helm).is_empty());
+        click(cx, "prompt-confirm");
+        let (save, body) = one_save(&mut helm);
+        assert_eq!(body, json!({ "tunnel_consent": true }));
+        push(&mut helm, &consent_row(true), cx);
+        helm.reply(save, 204, None);
+        settle(cx);
+        assert_eq!(switch_on(cx, TUNNELS), Some(true));
+        into_view(cx, HELP);
+        copy_consent_help(&mut helm, cx, HELP, super::terminal::TUNNEL_HELP);
+        assert!(!warning_up(cx));
+        assert_eq!(switch_on(cx, TUNNELS), Some(true));
+    });
 }

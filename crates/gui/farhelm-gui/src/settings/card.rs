@@ -115,6 +115,14 @@ pub(super) fn consent_heading(
     switch: crate::components::Checkbox,
     cx: &App,
 ) -> Div {
+    switch_heading()
+        .child(agent_mark(agent, cx))
+        .child(switch.inline_primary())
+}
+
+/// A row keeps the inline switch at the width of its label. In a column it would stretch to the
+/// card's edge and a click well clear of the words could grant a permission.
+fn switch_heading() -> Div {
     div()
         .flex()
         .items_center()
@@ -122,8 +130,37 @@ pub(super) fn consent_heading(
         .text_size(px(13.))
         .line_height(px(18.))
         .font_weight(FontWeight::MEDIUM)
-        .child(agent_mark(agent, cx))
-        .child(switch.inline_primary())
+        .min_w_0()
+}
+
+/// Keep the explanation outside the control even while a save disables it. A change to the text
+/// (e.g. when a host permission changes) must reach both the paragraph and the switch's description.
+pub(crate) fn switch_group(
+    id: impl Into<SharedString>,
+    switch: crate::components::Checkbox,
+    description: impl Into<SharedString>,
+    cx: &App,
+) -> Div {
+    switch_with_preview(id, switch, description, None, cx)
+}
+
+/// Play has its own focus and hit target. The space between the two actions belongs to neither.
+pub(super) fn switch_with_preview(
+    id: impl Into<SharedString>,
+    switch: crate::components::Checkbox,
+    description: impl Into<SharedString>,
+    preview: Option<crate::components::IconButton>,
+    cx: &App,
+) -> Div {
+    let text = description.into();
+    let switch = switch.inline_primary().describe_from_help(&text);
+    div()
+        .flex()
+        .flex_col()
+        .min_w_0()
+        .gap(px(3.))
+        .child(switch_heading().child(switch).children(preview))
+        .children((!text.is_empty()).then(|| consent_help(format!("{}-help", id.into()), text, cx)))
 }
 
 /// Consent saves immediately. Give each paragraph its own selection outside the switch, including paths
@@ -157,11 +194,8 @@ pub(crate) fn help(
         .child(text)
 }
 
-/// A switch title and its visible description share a wrapping column. Keep the type scale the same across cards
-/// whether the toggle owns the whole row or stands beside a separate preview control.
-///
-/// The description may be built at render time (host settings' permission help changes with the switches shown), so
-/// it takes any shared string rather than only a literal. An empty description draws no help line.
+/// A wrapping title and optional description for form controls and the version row. A switch that
+/// saves at once needs [`switch_group`] instead so the explanation stays outside its hit target.
 pub(crate) fn switch_copy(
     title: impl IntoElement,
     description: impl Into<SharedString>,

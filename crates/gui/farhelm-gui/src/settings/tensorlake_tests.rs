@@ -787,6 +787,42 @@ fn a_failed_key_test_stops_the_close_that_waited_for_it(cx: &mut TestAppContext)
 
 // ---- Creating sandboxes --------------------------------------------------------------------------------------------
 
+/// Copying the billing explanation must never authorize future sandbox creation. Only the label click sends a
+/// save. The explanation stays copyable while the helm decides, with the switch still showing the stored choice.
+#[test]
+fn copying_the_billing_explanation_does_not_skip_confirmation() {
+    use super::tests::{copy_consent_help, into_view};
+
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        const HELP: &str = "tensorlake-create-without-asking-help";
+        let (mut helm, cx, _) = open_rail(cx, &Preferences::default());
+        let read = show_tensorlake(&mut helm, cx);
+        helm.reply(read.id, 200, Some(account(false, false)));
+        settle(cx);
+        assert_eq!(available(cx, ASK_ID), Some(true));
+        assert_eq!(switch_on(cx, ASK_ID), Some(false));
+        into_view(cx, HELP);
+        copy_consent_help(&mut helm, cx, HELP, super::tensorlake::ASK_HELP);
+        assert!(!drawn(cx, "prompt-confirm"));
+        assert_eq!(preference_work(cx), None);
+
+        into_view(cx, ASK_ID);
+        click(cx, ASK_ID);
+        let (save, body) = one_account_save(&mut helm);
+        assert_eq!(body, json!({ "create_without_asking": true }));
+        assert_eq!(preference_work(cx), Some(Work::Save));
+        into_view(cx, HELP);
+        copy_consent_help(&mut helm, cx, HELP, super::tensorlake::ASK_HELP);
+        assert!(!drawn(cx, "prompt-confirm"));
+        assert!(!drawn(cx, &format!("{ASK_ID}-busy")), "no competing press");
+        assert_eq!(switch_on(cx, ASK_ID), Some(false));
+        helm.reply(save, 200, Some(account(false, true)));
+        settle(cx);
+        assert_eq!(switch_on(cx, ASK_ID), Some(true));
+        assert!(sent(&mut helm).is_empty());
+    });
+}
+
 /// The switch authorizes creating billed sandboxes without a question, so R-TCJM8 has it save "only on helm
 /// acknowledgement" and show "only the stored choice": a switch that showed the clicked value while its save was out,
 /// or after a refusal, would claim an authorization the helm never stored. Its save must name only its own field, or it

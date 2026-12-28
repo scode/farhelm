@@ -253,7 +253,6 @@ impl Tensorlake {
             window,
             cx,
         )
-        .content(card::switch_copy(ASK_LABEL, ASK_HELP, cx))
         .focus(&self.ask_focus)
         .disabled(stored.is_none());
         // The old line was the helm's words alone, with none of the app's before them.
@@ -269,7 +268,7 @@ impl Tensorlake {
             .flex_col()
             .gap(px(GROUP_GAP))
             .min_w_0()
-            .child(switch)
+            .child(card::switch_group(ASK_ID, switch, ASK_HELP, cx))
             .children(failure)
             .children(choices::busy_line(&self.refused, ASK_ID, cx));
         div()
