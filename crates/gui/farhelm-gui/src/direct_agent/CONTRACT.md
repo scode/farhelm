@@ -3,7 +3,7 @@ summary = "A directly integrated agent's surface: the transcript view a session'
 depends = ["crates/farhelm-helm-client","crates/farhelm-proto","crates/farhelm-proto/src/direct_agent","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch","crates/gui/farhelm-grid-model","crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/desktop","crates/gui/farhelm-gui/src/focus","crates/gui/farhelm-gui/src/harness","crates/gui/farhelm-gui/src/launcher","crates/gui/farhelm-gui/src/layers","crates/gui/farhelm-gui/src/prompt","crates/gui/farhelm-gui/src/session_list","crates/gui/farhelm-gui/src/store","crates/gui/farhelm-gui/src/terminal","crates/gui/farhelm-input-mapping","crates/gui/farhelm-gui/src/voice"]
 wire_depends = ["crates/farhelm-helm/src/sessions","crates/farhelm-supervisor/src/direct_agent","crates/farhelm-supervisor/src/service"]
 implements = ["direct-agents","security","session-view","attachments","keyboard-focus","desktop-chrome-and-ui","file-links","terminal-links","open-url-and-tunnels","helm-connection","notifications-alerts","session-status-row","terminal-core","templates-quick-launch","harness-antigravity","harness-codex","checkouts","sessions-restart"]
-implements_rules = ["R-SD8RV", "R-DKAHM", "R-M0DN7", "R-6VHWT", "R-EF4P7", "R-2P4J5", "R-3J7J9", "R-MC1DX", "R-27FD6", "R-WSGMQ", "R-B37QE","R-P62NG","R-1ZYR9"]
+implements_rules = ["R-SD8RV", "R-DKAHM", "R-M0DN7", "R-6VHWT", "R-EF4P7", "R-2P4J5", "R-3J7J9", "R-MC1DX", "R-27FD6", "R-WSGMQ", "R-B37QE","R-P62NG","R-1ZYR9","R-MSEN9","R-CR7XB","R-R5MY8"]
 
 [[owns]]
 path = "crates/gui/farhelm-gui/src/direct_agent.rs"
@@ -56,13 +56,14 @@ part's; how the surface keeps them is in `INTERNALS.md`.
   counts the others. Give missing files their own unclamped reminder directly below it, even under an open form. While
   closed, count them in the note instead. Hide the Up hint while a form replaces the editor and restore it when the
   editor returns. A put-back note retires when the editor empties (no text or chips), when the closed status line
-  replaces the editor, on `/clear`, or when an edit or paste ends a walk without chips (keep the count of the others).
-  Refused setting changes and ones leaving chips keep it. Setting changes leave every other note about prompts intact.
-  Give any count of others before the quote. While closed offer neither Up nor re-attaching. No note says a prompt with
-  only files is in history or Up recalls it. Unsaved copies go with the UI session (replay and editing gaps in detail).
-  After a reconnect, use one separate note for unresolved stops, setting changes, `/clear` and take-backs. Quote
-  refusals the reconnect would erase without guessing what they answered. Never retry. See detail for pending changes,
-  delivery, dismissal and run changes.
+  replaces the editor, on `/clear`, or when leaving a walk displaces that draft into history (keep the count of the
+  others). Refused setting changes and ones leaving that draft's chips keep it. Setting changes leave every other note
+  about prompts intact. Give any count of others before the quote. While closed offer neither Up nor re-attaching. Up
+  can recall files alone while their paths survive. Keep available labels and recordings with the matching prompt even
+  after settlement. Name known missing files and count the rest (closed case above). Unsaved copies go with the UI
+  session (replay and editing gaps in detail). After a reconnect, use one separate note for unresolved stops, setting
+  changes, `/clear` and take-backs. Quote refusals the reconnect would erase without guessing what they answered. Never
+  retry. See detail for pending changes, delivery, dismissal and run changes.
 - R-48NJ4: An undecodable binary frame, a repeated ID in the undelivered list or a catch-up shape breach (one snapshot,
   then the complete prompt record and list before any live event or replay marker) is a protocol fault the surface
   restarts on the terminal's fault ladder, ending on a red "Agent stream error" band. If no snapshot arrives within 60 s
@@ -127,7 +128,7 @@ part's; how the surface keeps them is in `INTERNALS.md`.
   and frozen turn, tool, subagent and approval times, use one shared clock at a time and expose values on demand
   (detail). Pin subagents above the line. Show confirmed background work on an otherwise idle agent. An optional form
   keeps Answer on the line even between turns unless a permission request waits. Each undelivered prompt's warning
-  quotes its start where available, says whether it might have reached the agent and counts files to add again. For a
+  quotes its start where available, says whether it might have reached the agent and counts the prompt's files. For a
   lasting refusal (R-48MNQ) the card holds no pulse or spinner handle and draws no spinner even under reduced motion.
 - R-XJGTX: Desktop side of R-Q52B9: transcript and editor follow shared terminal text size and its shortcut never
   reaches the editor.
@@ -228,6 +229,11 @@ accepted settled ones are in the record (R-ACCKR), so only within that window of
 out delivery. An ID still on the list can outlive the record's entry. Treat it as listed even then. Missing below means
 absent from both.
 
+Keep each prompt's available files and recordings in history. Dropping a settled copy below ends tracking for delivery.
+Carry its chip names and recordings alongside the matching ID and ordered paths while the queue, transcript or
+undelivered list still holds that prompt, including across a move between them. Use instruction ranges only with the
+text they describe. A local fallback for an omitted list field expires with that list entry.
+
 | What the record says about this ID                       | What the app does                                                                   |
 | -------------------------------------------------------- | ----------------------------------------------------------------------------------- |
 | `Steer` policy, saved waiting or unread send             | Keep the copy. The agent can still refuse it.                                       |
@@ -253,29 +259,31 @@ in every other case, including a refused clear or one that ends without a new sn
 for comes back too.
 
 Giving prompts back puts the oldest into the open surface's empty editor, including its chips under the names they
-showed and its recordings (R-Q6JN1). A take-back from a queue listing has only the host file names. Never overwrite or
+showed and its recordings (R-Q6JN1). For a take-back from a queue listing, use the retained chip names for the matching
+prompt ID and ordered paths. Where a name is unavailable use the last component of that host path. Never overwrite or
 join a draft, even chips alone, an upload or a history walk. Whatever cannot go into the editor goes into the session's
-prompt history as text alone (R-F8PMQ). A returned `/command` stays a prompt (R-51AQN).
+prompt history with its own available chips and recordings (R-F8PMQ). A returned `/command` stays a prompt (R-51AQN).
 
 Work out one note from the entries, naming the first and counting the others, even when the prompts come back one at a
-time. A message with only files still counts, along with its files, but has no text for Up to recall. Give the count of
-others before the quote so a long prompt cannot hide it in the two lines shown. In a narrow pane the quote itself may
-then fit only in the accessible name. Whenever files are missing, give the reminder to attach them again its own
-unclamped row directly below the note, even when there is no quote. Keep both below an open form (R-P2FZ3). Hide the Up
-hint while the form replaces the editor (R-YC4WY) and restore it when the editor returns. While closed, count the
-missing files in the note instead, with no reminder row or Up hint. A later refusal and the note stay independently
-readable beside the editor even with the transcript scrolled away.
+time. A message with only files counts and Up can recall its chips. Give the count of others before the quote so a long
+prompt cannot hide it in the two lines shown. In a narrow pane the quote itself may then fit only in the accessible
+name. For files that cannot be restored, name each known file and count any unnamed ones in a separate unclamped
+reminder row directly below the note, even when there is no quote. Show every name while the pane has room. Otherwise
+the row scrolls and shows that there is more (R-7Q1B1). Keep both below an open form (R-P2FZ3). Hide the Up hint while
+the form replaces the editor (R-YC4WY) and restore it when the editor returns. While closed, count the missing files in
+the note instead, with no reminder row or Up hint. A later refusal and the note stay independently readable beside the
+editor even with the transcript scrolled away.
 
 The note saying a prompt is back in the editor (cut off, refused, or retracted alongside other returned prompts) retires
 once the editor holds neither text nor attachment chips (by editing, Ctrl+C, removing the last chip, or dispatching
-`/model` or `/effort`; during a history walk the text that counts is the draft the walk set aside, so removing the last
-chip then retires the note only when that draft is empty, R-F8PMQ), when `/clear` is dispatched (even if attachment
-chips remain, since they belong to the next prompt, R-QHC43), or when an edit of the recalled entry, whether or not it
-changes the text, ends the history walk with no attachment chips (leaving the set-aside draft out of the editor,
-R-F8PMQ; stepping back out of a walk with `Down` keeps the note). Uploads still under way do not hold the note. The note
-also retires when the closed status line replaces the editor (R-F20D9), even with a kept draft or visible chips. When
-that note also counted other prompts handed back, retiring it keeps that standalone count (and its lost-attachment
-count) rather than clearing the note. On a closed surface the standalone count omits the Up hint.
+`/model` or `/effort`; during a history walk count the text and chips of the draft set aside, R-F8PMQ), when `/clear` is
+dispatched (even if attachment chips remain, since they belong to the next prompt, R-QHC43), or when leaving a history
+walk saves the put-back draft to history, including on Ctrl+C, a chip edit, an unchanged paste or a dispatched setting
+(leaving the set-aside draft out of the editor, R-F8PMQ; stepping back out of a walk with `Down` keeps the note).
+Uploads still under way do not hold the note. The note also retires when the closed status line replaces the editor
+(R-F20D9), even with a kept draft or visible chips. When that note also counted other prompts handed back, retiring it
+keeps that standalone count (and its lost-attachment count) rather than clearing the note. On a closed surface the
+standalone count omits the Up hint.
 
 A setting change sends no prompt and settles none. A refusal leaves every note about prompts alone. Dispatching the
 change can retire a put-back note only as above. A note naming a prompt beside a draft, one naming a possibly delivered
@@ -365,8 +373,7 @@ test:tests.rs::a_replacement_run_keeps_a_prompt_still_waiting_to_be_put_back,
 test:tests.rs::a_later_queue_listing_does_not_refuse_an_earlier_prompt,
 test:tests.rs::a_prompt_still_on_its_way_holds_no_second_stop_back, test:tests.rs::a_refused_prompt_comes_back_at_once,
 test:tests.rs::refusals_arriving_one_by_one_are_all_accounted_for,
-test:tests.rs::a_note_offers_up_only_for_the_messages_that_had_text,
-test:tests/questions.rs::a_form_hides_only_the_recall_hint,
+test:tests.rs::a_note_offers_up_for_file_only_returns, test:tests/questions.rs::a_form_hides_only_the_recall_hint,
 test:tests.rs::a_later_prompts_refusal_leaves_an_earlier_one_sending,
 test:tests.rs::a_refusal_names_the_right_one_of_two_identical_prompts,
 test:tests.rs::another_windows_identical_prompt_settles_nothing,
@@ -401,6 +408,7 @@ test:tests.rs::an_older_held_prompts_dispatch_does_not_settle_a_newer_send_with_
 test:tests.rs::several_prompts_cut_off_by_a_reconnect_settle_against_the_snapshot,
 test:tests.rs::a_replayed_prompt_does_not_settle_a_held_prompt_with_its_text,
 test:tests.rs::a_cut_off_prompt_comes_back_with_its_chips_under_the_names_they_showed,
+test:tests.rs::missing_file_names_wrap_until_the_pane_is_full,
 test:tests.rs::an_attachment_only_prompt_cut_off_is_never_taken_for_an_earlier_one,
 test:tests.rs::an_attachment_only_prompt_cut_off_is_never_taken_for_a_held_one,
 test:tests.rs::a_restart_hands_back_the_matching_file_by_prompt_id,
@@ -415,20 +423,20 @@ test:tests.rs::clear_retires_the_note_that_a_prompt_is_back_in_the_editor,
 test:tests.rs::clearing_the_editor_leaves_the_notes_naming_prompts_never_put_back,
 test:tests.rs::emptying_the_editor_keeps_the_count_of_prompts_left_in_the_history,
 test:tests.rs::an_edit_to_a_walked_entry_retires_the_note_over_a_put_back_prompt,
-test:tests.rs::removing_the_last_chip_mid_walk_keeps_the_note_while_the_set_aside_draft_has_text,
-test:tests.rs::removing_the_last_chip_of_a_files_only_put_back_mid_walk_retires_the_note,
+test:tests.rs::a_walk_keeps_the_note_and_chips_with_the_put_back_draft,
+test:tests.rs::removing_the_last_recalled_chip_ends_the_walk_and_rearms_the_guard,
 test:tests.rs::an_upload_under_way_does_not_hold_the_note_over_a_cleared_prompt,
 test:tests.rs::a_dispatched_setting_change_retires_the_note_over_a_put_back_prompt,
 test:tests.rs::a_setting_change_that_empties_the_editor_keeps_the_count_of_prompts_left_in_the_history,
 test:tests.rs::a_setting_change_keeps_the_note_over_a_put_back_prompts_chips,
 test:tests.rs::a_refused_setting_change_keeps_the_note_over_a_put_back_prompt,
 test:tests.rs::a_setting_recalled_mid_walk_retires_the_note_over_a_put_back_prompt,
-test:tests.rs::a_setting_recalled_mid_walk_keeps_the_note_over_a_put_back_prompts_chips,
+test:tests.rs::a_recalled_setting_leaves_the_put_back_file_in_history,
 test:tests.rs::an_unchanged_paste_over_a_walked_command_name_retires_the_note_over_a_put_back_prompt,
 test:tests.rs::an_unchanged_paste_over_a_walked_command_name_keeps_the_count_of_prompts_left_in_the_history,
 test:tests.rs::a_changed_paste_over_a_walked_command_name_retires_the_note_over_a_put_back_prompt,
 test:tests.rs::a_changed_paste_over_a_walked_command_name_keeps_the_count_of_prompts_left_in_the_history,
-test:tests.rs::a_paste_over_a_walked_command_name_keeps_the_note_over_a_put_back_prompts_chips,
+test:tests.rs::a_paste_over_a_recalled_command_leaves_the_put_back_file_in_history,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restart_names_each_prompt_its_run_still_held,
 test:crates/farhelm-helm-client/src/terminal/tests/direct_agent.rs::a_prompt_reaches_only_the_attachment_it_was_stamped_for
 
@@ -754,8 +762,8 @@ and tell the user to copy before Restart or Replace. A complete queue replaces t
 including on a new run. Leave out messages already returned by ID. Never resend automatically.
 
 The warning for an undelivered prompt quotes its start where available, says whether the agent may have got it and
-counts any files to add again. If several prompts come back together the conversation also shows their total and the
-total number of files (R-ACCKR).
+counts the prompt's files. If several prompts come back together the conversation also shows their total and the total
+number of files (R-ACCKR).
 
 Startup (R-0STE1): the activity line reads `Connecting…` while an attachment catches up, then `Ended` once the agent
 exits, and otherwise says what became of a stop (below), or follows the phase: `◐ Starting…` (even while a launch

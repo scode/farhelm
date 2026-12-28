@@ -59,8 +59,8 @@
 //! ([`append_attachment`]). A reset drops them with the UI session (R-PFA82), because the store remembers which UI
 //! session its drafts belong to and forgets them all when another one asks.
 //!
-//! Up can also reach text that neither the draft nor the transcript holds. The same store keeps those entries
-//! ([`Kept`]) so dropping a view on a session switch never loses the only copy of the user's words.
+//! Up can also reach drafts that neither the editor nor the transcript holds. The same store keeps those entries
+//! ([`PromptDraft`]) so dropping a view on a session switch never loses the only copy of a message or its files.
 //!
 //! A submitted prompt needs the same lifetime. The outbox holds the whole submission while the
 //! host can still refuse it or lose its checkpoint, and while the editor accounts for a return.
@@ -434,9 +434,24 @@ pub(crate) struct PromptDraft {
 }
 
 impl PromptDraft {
+    /// A blank choice is indistinguishable from the empty editor unless it has a chip.
+    /// An upload alone can hold a place in history until its first chip arrives.
+    pub(crate) fn recallable(&self) -> bool {
+        !self.draft.text.trim().is_empty() || !self.attachments.is_empty()
+    }
+
     /// Nothing typed and nothing attached: a draft not worth keeping.
     pub(crate) fn is_empty(&self) -> bool {
         self.draft.text.is_empty() && self.attachments.is_empty()
+    }
+}
+
+impl From<Kept> for PromptDraft {
+    fn from(draft: Kept) -> Self {
+        Self {
+            draft,
+            ..Self::default()
+        }
     }
 }
 
@@ -458,8 +473,9 @@ pub(crate) struct Kept {
 pub(crate) struct PromptDrafts {
     ui: Option<EntityId>,
     drafts: HashMap<String, PromptDraft>,
-    /// Oldest first. These entries can be the only copy of the text.
-    history: HashMap<String, Vec<Kept>>,
+    /// Append only. Both the outbox and uploads for displaced drafts keep indices here.
+    /// Filtering and collapsing adjacent choices must happen on a copy.
+    history: HashMap<String, Vec<PromptDraft>>,
     /// A submitted message and the outcome of an interrupted action can both outlive the view.
     outboxes: HashMap<String, crate::direct_agent::view::SessionOutbox>,
     /// A host reboot can destroy even a saved queue. Keep the last observation apart from the outbox,
@@ -650,7 +666,7 @@ pub(crate) fn restarting(session: &str, cx: &App) {
 }
 
 /// The session's local history, including drafts left behind even when the editor itself is empty.
-pub(crate) fn prompt_history<'a>(session: &str, cx: &'a App) -> &'a [Kept] {
+pub(crate) fn prompt_history<'a>(session: &str, cx: &'a App) -> &'a [PromptDraft] {
     cx.try_global::<PromptDrafts>()
         .filter(|drafts| drafts.ui == session::current_ui_session(cx))
         .and_then(|drafts| drafts.history.get(session))
@@ -658,7 +674,7 @@ pub(crate) fn prompt_history<'a>(session: &str, cx: &'a App) -> &'a [Kept] {
 }
 
 /// Append newest last. Write through immediately so the view can go away as soon as a send settles.
-pub(crate) fn prompt_history_mut<'a>(session: &str, cx: &'a mut App) -> &'a mut Vec<Kept> {
+pub(crate) fn prompt_history_mut<'a>(session: &str, cx: &'a mut App) -> &'a mut Vec<PromptDraft> {
     current(cx).history.entry(session.to_owned()).or_default()
 }
 
@@ -718,22 +734,35 @@ pub(crate) fn keep_prompt(session: &str, draft: PromptDraft, cx: &mut App) {
     }
 }
 
-/// A file finished while there was no editor to take it. Append the chip so the recordings' attachment indices
-/// still name the same files (R-04EA0). A slot was reserved on admission, but if the draft is full the caller
-/// must report that the file reached the host without making it into the draft.
-pub(crate) fn append_attachment(
+/// Append a chip outside the live editor. A displaced draft owns its upload even if
+/// another walk has since set a different draft aside. Return the receiving draft
+/// so dictation can put its instruction beside the chip (R-04EA0). A slot was
+/// reserved on admission, but if the draft is full the caller must report that
+/// the file reached the host without making it into the draft.
+pub(crate) fn append_attachment<'a>(
     session: &str,
     uploaded: &crate::terminal::attachments::Uploaded,
-    cx: &mut App,
-) -> bool {
-    let draft = current(cx).drafts.entry(session.to_owned()).or_default();
+    set_aside: Option<&'a mut PromptDraft>,
+    cx: &'a mut App,
+) -> Option<&'a mut PromptDraft> {
+    // Take the shared handle before borrowing a draft from the same store.
+    // Only a successful append can make a blank placeholder worth protecting.
+    let recovery = uploaded.history.map(|index| (index, outbox(session, cx)));
+    let draft = match (uploaded.history, set_aside) {
+        (Some(index), _) => &mut prompt_history_mut(session, cx)[index],
+        (None, Some(draft)) => draft,
+        (None, None) => current(cx).drafts.entry(session.to_owned()).or_default(),
+    };
     if draft.attachments.len() >= farhelm_proto::direct_agent::DIRECT_AGENT_MAX_ATTACHMENTS {
-        return false;
+        return None;
     }
     draft
         .attachments
         .push((uploaded.name().clone(), uploaded.path().to_owned()));
-    true
+    if let Some((index, outbox)) = recovery {
+        outbox.history_upload(index);
+    }
+    Some(draft)
 }
 
 /// Session `session`'s kept prompt draft, if the current UI session kept one.
@@ -741,8 +770,8 @@ pub(crate) fn prompt(session: &str, cx: &App) -> Option<PromptDraft> {
     prompt_ref(session, cx).cloned()
 }
 
-/// The last kept editor state. Comparing an edit with it needn't copy all the attachment paths.
-pub(crate) fn prompt_ref<'a>(session: &str, cx: &'a App) -> Option<&'a PromptDraft> {
+/// Reading just the text on a recovery card needn't copy all the attachment paths.
+fn prompt_ref<'a>(session: &str, cx: &'a App) -> Option<&'a PromptDraft> {
     let drafts = cx.try_global::<PromptDrafts>()?;
     (drafts.ui == session::current_ui_session(cx))
         .then(|| drafts.drafts.get(session))
@@ -792,11 +821,11 @@ impl PromptDrafts {
     /// A reboot makes even a saved queue uncertain. A running session's ordinary
     /// queue and launch arguments aren't recovery messages. If a filter or failed
     /// listing hides the row, we can't rule out losing the only copy.
-    fn recovery(&self, key: &str, cx: &App) -> bool {
+    fn recovery(&self, key: &str, include_files: bool, cx: &App) -> bool {
         if self
             .outboxes
             .get(key)
-            .is_some_and(|outbox| outbox.has_recovery())
+            .is_some_and(|outbox| outbox.has_recovery(prompt_history(key, cx), include_files))
         {
             return true;
         }
@@ -846,7 +875,7 @@ pub(crate) fn unfinished(cx: &App) -> Vec<String> {
                         .questions
                         .get(*key)
                         .is_some_and(|forms| forms.iter().any(|draft| draft.form.has_input()))
-                    || drafts.recovery(key, cx))
+                    || drafts.recovery(key, true, cx))
         })
         .cloned()
         .collect()
@@ -859,7 +888,7 @@ pub(crate) fn replacement_loss(session: &str, cx: &App) -> bool {
         || cx
             .try_global::<PromptDrafts>()
             .filter(|drafts| drafts.ui == session::current_ui_session(cx))
-            .is_some_and(|drafts| drafts.recovery(session, cx))
+            .is_some_and(|drafts| drafts.recovery(session, false, cx))
 }
 
 #[cfg(test)]

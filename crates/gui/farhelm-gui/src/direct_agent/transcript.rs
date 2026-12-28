@@ -315,6 +315,41 @@ pub(crate) enum Answer {
     Withdrawn,
 }
 
+/// Borrow a prompt's fields together so merging the undelivered list can't detach
+/// a recording from its path. Only the list can omit text or replace paths with a count.
+#[derive(Clone, Copy)]
+pub(super) struct RecallPrompt<'a> {
+    pub id: Option<&'a str>,
+    pub text: Option<&'a str>,
+    pub attachments: &'a [String],
+    pub recordings: &'a [PromptRecording],
+    pub missing_files: u8,
+}
+
+impl<'a> From<&'a QueuedPrompt> for RecallPrompt<'a> {
+    fn from(prompt: &'a QueuedPrompt) -> Self {
+        Self {
+            id: Some(&prompt.prompt_id),
+            text: Some(&prompt.text),
+            attachments: &prompt.attachments,
+            recordings: &prompt.recordings,
+            missing_files: 0,
+        }
+    }
+}
+
+impl<'a> From<&'a Undelivered> for RecallPrompt<'a> {
+    fn from(prompt: &'a Undelivered) -> Self {
+        Self {
+            id: Some(&prompt.prompt_id),
+            text: prompt.text.as_deref(),
+            attachments: &prompt.attachments,
+            recordings: &[],
+            missing_files: prompt.missing_files,
+        }
+    }
+}
+
 /// One thing the transcript shows, in order.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Item {
@@ -1896,7 +1931,7 @@ impl Transcript {
         true
     }
 
-    /// Borrow the list so an outbox copy can fill in text the host couldn't keep.
+    /// Keep the host's list verbatim. Local supplements would change its byte budget.
     pub(super) fn undelivered(&self) -> &[Undelivered] {
         &self.undelivered
     }
@@ -1904,25 +1939,32 @@ impl Transcript {
     /// Recall order in a fresh view, with no local copy available.
     #[cfg(test)]
     pub(crate) fn prompts(&self) -> impl Iterator<Item = &str> {
-        self.prompts_with_local(|_| None)
+        self.recall_prompts().filter_map(|prompt| prompt.text)
     }
 
     /// Merge the list into the surviving conversation at recall time. A reattach
     /// or trim can remove any anchor. Replayed rows have no ID, so all of them
     /// together provide a single anchor, the last such row.
-    pub(super) fn prompts_with_local<'a>(
-        &'a self,
-        local: impl Fn(&str) -> Option<&'a str>,
-    ) -> impl Iterator<Item = &'a str> {
+    pub(super) fn recall_prompts(&self) -> impl Iterator<Item = RecallPrompt<'_>> {
         let mut rows = Vec::new();
         let mut after = HashMap::new();
         let mut last_without_id = 0;
         for item in &self.items {
             if let Item::Prompt {
-                text, prompt_id, ..
+                text,
+                prompt_id,
+                attachments,
+                recordings,
+                ..
             } = item
             {
-                rows.push(text.as_str());
+                rows.push(RecallPrompt {
+                    id: prompt_id.as_deref(),
+                    text: Some(text),
+                    attachments,
+                    recordings,
+                    missing_files: 0,
+                });
                 if let Some(id) = prompt_id {
                     after.insert(id.as_str(), rows.len());
                 } else {
@@ -1932,24 +1974,21 @@ impl Transcript {
         }
         // Group by slot before inserting so messages sharing an anchor keep
         // their order. An echoed message already has a place of its own.
-        let mut slots: HashMap<usize, Vec<&str>> = HashMap::new();
+        let mut slots: HashMap<usize, Vec<RecallPrompt<'_>>> = HashMap::new();
         for item in &self.undelivered {
             if after.contains_key(item.prompt_id.as_str()) {
                 continue;
             }
-            let Some(text) = item.text.as_deref().or_else(|| local(&item.prompt_id)) else {
-                continue;
-            };
             let slot = match &item.after {
                 After::First => 0,
                 After::LastWithoutId => last_without_id,
                 After::Prompt(id) => after.get(id.as_str()).copied().unwrap_or(0),
             };
-            slots.entry(slot).or_default().push(text);
+            slots.entry(slot).or_default().push(item.into());
         }
         let mut history = slots.remove(&0).unwrap_or_default();
-        for (index, text) in rows.into_iter().enumerate() {
-            history.push(text);
+        for (index, prompt) in rows.into_iter().enumerate() {
+            history.push(prompt);
             if let Some(group) = slots.remove(&(index + 1)) {
                 history.extend(group);
             }

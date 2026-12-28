@@ -390,9 +390,9 @@ answer after a write does not prove refusal.
 The `undelivered` list in those messages carries the prompts the agent did not get or may not have got, oldest first.
 Each names its prompt, says whether delivery is uncertain and where the text belongs under Up (R-F8PMQ). Missing text
 means the supervisor could not keep it whole. Empty text means a prompt with files alone. When even the attachment paths
-would not fit, the supervisor sends their count in `missing_files` so the viewer can still say how many files to add
-again. Otherwise it sends the paths and omits the count (zero), as in the checkpoint. Each later `Prompts` message adds
-to that list, with `last` set and no record entries. A viewer applies additions in order, dropping the oldest past
+would not fit, the supervisor sends their count in `missing_files` so the viewer can still count any files it cannot
+restore. Otherwise it sends the paths and omits the count (zero), as in the checkpoint. Each later `Prompts` message
+adds to that list, with `last` set and no record entries. A viewer applies additions in order, dropping the oldest past
 either bound (R-7KWMV). A fresh attachment replaces the list, including after a successful `/clear`.
 
 A `session/load` replay (R-TK73X) carries the conversation's earlier prompts as `UserPrompt` events too, with no

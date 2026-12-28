@@ -2420,6 +2420,7 @@ fn dismiss_spares_a_path_that_has_not_been_drawn(cx: &mut TestAppContext) {
         queue.update(cx, |attachments, cx| {
             attachments.not_typed(
                 &Uploaded {
+                    history: None,
                     name: HostText::from_host("second"),
                     path: "/state/second".into(),
                     voice: None,

@@ -4648,3 +4648,8 @@ retired: R-QKS1Y
 - 2026-12-27 (R-QHC43, R-Q52B9, R-H7VBZ) The separate next-turn line left the previous model where the user looked for
   the new one. Show the pick there immediately, with a quiet qualifier where needed. The menu distinguishes it from the
   settings Codex has confirmed. See “Codex model switches and startup notices” in `efforts/direct-agent-experience.md`.
+- 2026-12-27 (R-PGWZB, R-FSQB0, R-MQKCY, R-ATSYP) The maintainer asked for Up to restore each message with its own files
+  and recordings, including files alone. This supersedes the 2026-12-21 decision to recall only text and the 2026-12-24
+  exclusion of file-only messages. A visible chip distinguishes one from an empty editor. An upload started on the draft
+  still belongs to that draft while the user recalls another message. Keep the existing limits on what survives and the
+  separate Copy offer after a host reboot. See plan `recall-prompt-attachments`.

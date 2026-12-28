@@ -705,6 +705,8 @@ fn line_id() -> ElementId {
 /// Otherwise the recording stays, as if the user had left.
 #[derive(Clone, Debug)]
 pub(crate) struct Uploaded {
+    /// Index into the UI session's local prompt history if the receiving draft moved there.
+    pub(crate) history: Option<usize>,
     /// The name the upload was shown under: the file's own, or the generated one.
     name: HostText,
     /// The attachment's host path, as the helm reported it.
@@ -992,6 +994,7 @@ pub(crate) struct Attachments {
 
 /// One upload waiting its turn.
 struct Queued {
+    history: Option<usize>,
     /// The name it is shown under in every line about it.
     name: HostText,
     /// Capture this while the row still exists, before a Replace or Delete can remove it.
@@ -1005,6 +1008,7 @@ struct Queued {
 
 /// The upload in flight.
 struct Running {
+    history: Option<usize>,
     name: HostText,
     title: Option<HostText>,
     /// Whether its request was handed to the helm client, after which its outcome is unknown if it is cut off.
@@ -1219,6 +1223,55 @@ impl Attachments {
         self.queue.len() + usize::from(self.running.is_some())
     }
 
+    /// Slots still belonging to the kept draft, including while Up shows another entry.
+    pub(crate) fn draft_uploads(&self) -> usize {
+        self.uploads_for(None)
+    }
+
+    /// A drop on a recalled entry must fit alongside that entry's earlier offers.
+    pub(crate) fn uploads_for(&self, owner: Option<usize>) -> usize {
+        self.queue
+            .iter()
+            .filter(|item| item.history == owner)
+            .count()
+            + usize::from(
+                self.running
+                    .as_ref()
+                    .is_some_and(|item| item.history == owner),
+            )
+    }
+
+    /// A recalled draft that becomes the editor's own again takes back its pending
+    /// uploads. On submission the editor's next draft receives them as usual.
+    pub(crate) fn resume_uploads(&mut self, index: usize) {
+        for slot in self
+            .running
+            .iter_mut()
+            .map(|item| &mut item.history)
+            .chain(self.queue.iter_mut().map(|item| &mut item.history))
+        {
+            if *slot == Some(index) {
+                *slot = None;
+            }
+        }
+    }
+
+    /// Follow the draft when the user edits or sends a recalled choice. The first
+    /// `count` unassigned uploads belong to it. A drop that ended the walk can already
+    /// have added more at the tail, and those belong to the new draft.
+    pub(crate) fn displace(&mut self, index: usize, count: usize) {
+        for slot in self
+            .running
+            .iter_mut()
+            .map(|item| &mut item.history)
+            .chain(self.queue.iter_mut().map(|item| &mut item.history))
+            .filter(|slot| slot.is_none())
+            .take(count)
+        {
+            *slot = Some(index);
+        }
+    }
+
     /// Queue a recording, paste or drop behind earlier uploads. The new offer replaces earlier failures only once one
     /// of its items is uploaded ([`Self::supersede`]). A shown path stays until dismissed (R-FSQB0). A path that
     /// isn't valid UTF-8 is refused here, by name, and the other items go on (R-039HR). A directory is found later
@@ -1261,6 +1314,7 @@ impl Attachments {
                         filename.clone()
                     };
                     Queued {
+                        history: None,
                         name: HostText::from_host(shown),
                         title: title.clone(),
                         filename,
@@ -1276,6 +1330,7 @@ impl Attachments {
                         image_extension_for(image.format.mime_type())
                     );
                     Queued {
+                        history: None,
                         name: HostText::from_host(filename.clone()),
                         title: title.clone(),
                         filename,
@@ -1289,6 +1344,7 @@ impl Attachments {
                     self.pasted += 1;
                     let filename = format!("{GENERATED_NAME_PREFIX}{}.txt", self.pasted);
                     Queued {
+                        history: None,
                         name: HostText::from_host(filename.clone()),
                         title: title.clone(),
                         filename,
@@ -1308,6 +1364,7 @@ impl Attachments {
                     self.recordings += 1;
                     let filename = format!("voice-{}.wav", self.recordings);
                     Queued {
+                        history: None,
                         name: HostText::from_host(filename.clone()),
                         title: title.clone(),
                         filename,
@@ -1400,6 +1457,7 @@ impl Attachments {
         };
         let (session, transfers) = (self.target.session.clone(), self.transfers.clone());
         let Queued {
+            history,
             name,
             title,
             filename,
@@ -1410,6 +1468,7 @@ impl Attachments {
             Source::Recording(prompt) => {
                 let id = prompt.recording;
                 self.running = Some(Running {
+                    history,
                     name,
                     title,
                     sent: false,
@@ -1464,6 +1523,7 @@ impl Attachments {
             });
         });
         self.running = Some(Running {
+            history,
             name,
             title,
             sent: false,
@@ -1483,6 +1543,7 @@ impl Attachments {
         // Detaching releases this slot while the holder keeps uploading. Its late answer must never
         // take the next file (dropping its task) or deliver another view's recording.
         let Some(Running {
+            history,
             name,
             work: Work::Recording { prompt, supersedes },
             ..
@@ -1497,6 +1558,7 @@ impl Attachments {
         {
             self.supersede(supersedes);
             cx.emit(Uploaded {
+                history,
                 name,
                 path,
                 voice: Some(prompt),
@@ -1550,6 +1612,7 @@ impl Attachments {
                 self.supersede(supersedes);
                 self.deliver(
                     Uploaded {
+                        history: running.history,
                         name,
                         path,
                         voice: None,
@@ -1589,8 +1652,9 @@ impl Attachments {
         }
     }
 
-    /// Only an attached view receives the event. Otherwise leave the file where the user will find
-    /// it on return. Admission reserved the chip's slot, but if the draft is full anyway, report
+    /// A chat view can be showing the receiving draft under Up. Let it update both
+    /// the history and the editor. With no view, only the stored copy needs the chip.
+    /// Admission reserved the chip's slot, but if the draft is full anyway, report
     /// the path and what went wrong (R-EDBS2).
     fn deliver(
         &mut self,
@@ -1604,7 +1668,9 @@ impl Attachments {
             match self.kind {
                 StreamKind::Grid => self.not_typed(&uploaded, LANDED_WHILE_AWAY, cx),
                 StreamKind::DirectAgent => {
-                    if !crate::drafts::append_attachment(&self.target.session, &uploaded, cx) {
+                    if crate::drafts::append_attachment(&self.target.session, &uploaded, None, cx)
+                        .is_none()
+                    {
                         return Some(
                             HostSentence::new(line_id())
                                 .host(&uploaded.name)

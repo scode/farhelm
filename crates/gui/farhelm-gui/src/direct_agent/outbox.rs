@@ -114,6 +114,19 @@ impl<T> Entry<T> {
         !self.closed && (self.held() || self.state == State::Sending)
     }
 
+    /// A checkpoint can beat every visible representation of a submission.
+    /// Only that gap needs a new recall copy at save time. In particular a late
+    /// save after a list eviction mustn't bring the fallback back.
+    pub(super) fn awaiting_row(&self) -> bool {
+        self.state == State::Sending
+    }
+
+    /// After listing, the host owns the prompt's place in history even while
+    /// the outbox still needs the payload to settle a possible rollback.
+    pub(super) fn listed(&self) -> bool {
+        matches!(self.state, State::Listed | State::History)
+    }
+
     /// A parked attachment can still settle an unsaved echo or queue entry.
     pub(crate) fn unsettled(&self) -> bool {
         !self.closed && !matches!(self.state, State::Returned(_) | State::History)

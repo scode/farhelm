@@ -69,15 +69,16 @@ links are found and followed.
   form up, then to the form.
 - R-7Q1B1: With the slash menu closed, Tab from the editor reaches the permission answers first, even on macOS. Tab
   selects nothing. In the answers Up and Down select, focus and reveal an option (endpoints in detail). Transcript,
-  permission details, the upload strip, the escaped copy of a draft (R-67S0N) and a closed surface's read-only draft
-  (R-F8PMQ) each have a named scroll stop; Shift+Tab from the editor reaches the transcript (even with the slash menu
-  open); Shift+PageUp/PageDown scroll from the editor. Fold rows, group headers, body toggles, link labels, shortened
-  paths and the surface handle are not tab stops. Overflowing answers scroll from their buttons even while busy. Only
-  fully visible, presented options can answer. A reply table's controls come before the transcript in forward Tab order
-  and hand focus back to it when they disappear, and a table's stop splits its axes (R-2ZY9Q). An open form (R-YC4WY) is
-  one more named stop that scrolls, with its steps, text field and buttons as ordinary stops. Page Up, Page Down, Home
-  and End scroll the upload strip from Copy and Dismiss (R-4QMTF). Queue adds one stop after the editor and answers
-  during a steerable turn. A consequential review opens with focus in its scrolling body.
+  permission details, the upload strip, the missing-file reminder (R-A70GF), the escaped copy of a draft (R-67S0N) and a
+  closed surface's read-only draft (R-F8PMQ) each have a named scroll stop; Shift+Tab from the editor reaches the
+  transcript (even with the slash menu open); Shift+PageUp/PageDown scroll from the editor. Fold rows, group headers,
+  body toggles, link labels, shortened paths and the surface handle are not tab stops. Overflowing answers scroll from
+  their buttons even while busy. Only fully visible, presented options can answer. A reply table's controls come before
+  the transcript in forward Tab order and hand focus back to it when they disappear, and a table's stop splits its axes
+  (R-2ZY9Q). An open form (R-YC4WY) is one more named stop that scrolls, with its steps, text field and buttons as
+  ordinary stops. Page Up, Page Down, Home and End scroll the upload strip from Copy and Dismiss (R-4QMTF). Queue adds
+  one stop after the editor and answers during a steerable turn. A consequential review opens with focus in its
+  scrolling body.
 
 **The slash-command menu**
 
@@ -114,30 +115,32 @@ links are found and followed.
   a pending presentation. A consequential answer requires an explicit choice or text and then the guarded Submit button
   on a separate review showing every field, option and description beside the answers. Offer only actions the form
   accepts.
-- R-1S9PD: Drafts share 32 attachment slots across chips and in-flight uploads, including uploads started before the
-  user left and came back. Refuse over-budget offers whole before upload, keep refusals beside prompt notes, send only
-  finished chips' paths, and refuse new offers on closed surfaces while their draft's chips (file uploads admitted
-  before closure that finish after it included; a dictated recording waits instead, R-27FD6) stay visible and removable
-  beside the closed line unless inert (detail).
+- R-1S9PD: Each draft has 32 attachment slots shared across chips and in-flight uploads, including uploads started
+  before the user left and came back. Refuse over-budget offers whole before upload, keep refusals beside prompt notes,
+  send only finished chips' paths, and refuse new offers on closed surfaces while their draft's chips (file uploads
+  admitted before closure that finish after it included; a dictated recording waits instead, R-27FD6) stay visible and
+  removable beside the closed line unless inert (detail). A history walk keeps each upload and its slot with its
+  receiving draft, even if that draft moves into history.
 - R-F8PMQ: The editor's draft, chips and recordings are kept per UI session and session key, with what the draft is
   (R-51AQN), and a view made again opens on them, including after Restart. On exit keep the draft text available to copy
-  under the same session key. A history walk leaves out entries without text (blank text counts as none) and keeps the
-  draft it set aside, never the entry it shows, and leaving a walk without restoring it saves a non-empty set-aside
-  draft to the session's prompt history, kept alongside the outbox (R-A70GF) for the UI session. What the user filled
-  into a waiting form (R-YC4WY) is kept beside it, for that form only. Include drafts and partial answers across
-  sessions in the cancellable exit check (R-WP6AH). Merge undelivered prompts into history by ID after the prompt last
-  seen when settled. Up collapses adjacent identical recall choices (missing rows, replay and list limits in detail).
-  Actions a reconnect cut off and the note about them (R-A70GF) stay in the same store until the UI session ends, so a
-  view made again shows the note without parking the set (R-CZFGC). Keep a form submission in place until it settles.
-  Otherwise offer the oldest blocking question first, then the oldest optional one. Restore a displaced optional draft
-  minimized.
+  under the same session key. A history walk skips entries with neither nonblank text nor restorable chips. Each choice
+  carries its own chips and recordings. Editing the shown choice, including adding or removing a chip, ends the walk.
+  The kept draft is the whole draft set aside, never the entry shown, and leaving a walk without restoring it saves a
+  non-empty set-aside draft to the session's prompt history, kept alongside the outbox (R-A70GF) for the UI session.
+  What the user filled into a waiting form (R-YC4WY) is kept beside it, for that form only. Include drafts and partial
+  answers across sessions in the cancellable exit check (R-WP6AH). Merge undelivered prompts into history by ID after
+  the prompt last seen when settled. Up collapses adjacent identical recall choices (missing rows, replay and list
+  limits in detail). Actions a reconnect cut off and the note about them (R-A70GF) stay in the same store until the UI
+  session ends, so a view made again shows the note without parking the set (R-CZFGC). Keep a form submission in place
+  until it settles. Otherwise offer the oldest blocking question first, then the oldest optional one. Restore a
+  displaced optional draft minimized.
 - R-2TX7X: What a form asks, holds and may send (R-YC4WY) is a model without GPUI (`question.rs`), which guesses nothing
   about how fields relate and tells no answer from an empty one. A write-in replaces the listed option in the same
   field. Consequential requests have no defaults and require an answer to every field. The view alone decides when a key
   or click may send.
-- R-04EA0: Track the instruction dictation inserts as a byte range of the draft it went into, never of an entry a
-  history walk shows. An edit that touches it drops the range for good, and other edits, including escaping a first word
-  ahead of it (R-3K9DF), move it (detail).
+- R-04EA0: Track the instruction dictation inserts as a byte range of the draft or recalled entry it belongs to. An edit
+  that touches it drops the range for good, and other edits, including escaping a first word ahead of it (R-3K9DF), move
+  it (detail).
 - R-NZ6AQ: Select whole rows and copy displayed sentences (including the whole line of a cut folded row and a work-group
   header's whole summary), stats and visible times via tracked clipboard write (on a Mac from anywhere in the surface,
   unless a drawn, focused editor has its own selection). Drop selection on rebuild, fold, going inert, or edits up to
@@ -277,7 +280,7 @@ test:tests.rs::ctrl_c_leaves_a_prompt_that_waits_by_then_in_the_queue,
 test:tests.rs::a_take_back_before_the_queue_listing_can_be_asked_again_after_takeover,
 test:tests/stopping.rs::escape_reaches_idle_over_a_chip, test:tests.rs::a_retracted_prompt_returns_with_its_attachments,
 test:tests.rs::a_retraction_meets_a_draft_typed_meanwhile,
-test:tests.rs::a_retraction_with_files_meeting_a_draft_says_to_attach_them_again,
+test:tests.rs::a_retraction_beside_a_draft_keeps_the_files_in_order,
 test:tests.rs::files_added_meanwhile_keep_a_retraction_out_of_the_editor,
 test:tests.rs::a_cut_off_retraction_that_may_have_gone_is_named_not_put_back,
 test:tests.rs::a_prompt_still_on_its_way_holds_no_second_stop_back, test:tests.rs::a_refused_prompt_comes_back_at_once,
@@ -708,16 +711,21 @@ the failures fill the slot; the older lines and that one stay one scroll key awa
 lines overflow, a thumb at its right edge shows that there is more and where the visible part sits. An inert surface
 draws it as the same status without a stop (R-40VYY).
 
+The missing-file reminder is a stop whenever it is drawn on a surface that is not inert, short text included, so
+wrapping never moves the Tab order. It gives up height before a request's details or an open form does, down to one
+line. With neither up it leaves the transcript a compact line (17 px) and the slash menu its least room (R-51AQN), down
+to one line. Where even that line doesn't leave so much, the transcript yields before the draft or Queue does.
+
 GPUI orders tab stops as they are drawn. From the prompt editor, Shift+Tab (repeated as needed) passes any attachment
-and permission buttons in the tab order, then the "Permission details" stop when a request is pending, the voice
-indicator's controls while it shows, and the upload strip's buttons and stop while they show, before reaching
-"Transcript". This works even with the slash-command menu open. Plain Tab from the editor then completes the highlighted
-row (R-Y35VV, R-51AQN). With the menu closed and no composition in progress, plain Tab from the editor visibly focuses
-the first answer on an uncovered permission bar, even on macOS and during the answer guard. This is local to the chat.
-Further presses walk the answers, then continue past the editor so Tab cannot trap the user in the bar. With no answers,
-or after the last one, go to Queue when shown, then to the named scroll stop for the escaped copy of the draft (R-67S0N)
-when shown, otherwise to whatever the window draws next. Return focus to the editor on Queue or when a focused Queue
-disappears at turn end.
+buttons, the "Missing attachments" stop while that reminder shows (R-A70GF) and any permission buttons in the tab order,
+then the "Permission details" stop when a request is pending, the voice indicator's controls while it shows, and the
+upload strip's buttons and stop while they show, before reaching "Transcript". This works even with the slash-command
+menu open. Plain Tab from the editor then completes the highlighted row (R-Y35VV, R-51AQN). With the menu closed and no
+composition in progress, plain Tab from the editor visibly focuses the first answer on an uncovered permission bar, even
+on macOS and during the answer guard. This is local to the chat. Further presses walk the answers, then continue past
+the editor so Tab cannot trap the user in the bar. With no answers, or after the last one, go to Queue when shown, then
+to the named scroll stop for the escaped copy of the draft (R-67S0N) when shown, otherwise to whatever the window draws
+next. Return focus to the editor on Queue or when a focused Queue disappears at turn end.
 
 On a closed surface the read-only draft is a named stop whenever it is drawn, short text included. It comes after the
 attachment chips and before Copy draft. An inert surface draws neither.
@@ -755,6 +763,11 @@ test:tests.rs::focused_ask_buttons_reveal_before_answering_and_stay_scrollable_w
 test:tests.rs::an_overflowing_upload_strip_is_a_named_tab_stop_the_scroll_keys_scroll,
 test:tests.rs::dismiss_leaves_the_upload_and_returns_to_the_editor,
 test:tests.rs::a_new_upload_failure_scrolls_into_view_in_a_full_strip,
+test:tests.rs::missing_file_names_wrap_until_the_pane_is_full,
+test:tests.rs::a_long_reminder_leaves_a_reply_and_the_menu_beside_a_recording_or_uploads,
+test:tests.rs::a_long_reminder_gives_its_height_to_a_request,
+test:tests.rs::a_long_reminder_never_pushes_the_draft_or_queue_out,
+test:tests/questions.rs::a_long_draft_and_reminder_leave_queue_in_view,
 test:tests.rs::the_upload_strip_is_no_tab_stop_while_the_view_is_inert,
 test:tests.rs::shift_tab_passes_the_permission_details_and_the_upload_strip_on_its_way_to_the_transcript,
 test:tests.rs::shift_tab_passes_recording_controls_before_the_upload_strip,
@@ -1196,18 +1209,19 @@ test:tests.rs::ask_options_past_the_ninth_show_no_key_hint
 ### R-1S9PD: Attachments become chips
 
 Beyond R-PGWZB, a chat's ordinary file uploads go on when the user leaves it (R-6YTCT). One that finishes while no view
-of the chat is open adds its chip to the kept draft (R-F8PMQ), after the chips already there, so that each recording
-stays with its own chip (R-04EA0). Each ordinary upload that finishes makes exactly one chip, even if a new view opens
-at the same time.
+of the chat is open adds its chip to the draft that owns its slot (R-F8PMQ), even if that draft is now in history, after
+the chips already there, so that each recording stays with its own chip (R-04EA0). Each ordinary upload that finishes
+makes exactly one chip, even if a new view opens at the same time.
 
 An ordinary paste in the editor offers files and images before the editor takes text. A drop and Paste via file upload
 use the same admission rule, including text offered as a file. An agent still starting can take files. Once the agent
 ends, fails to start or loses its session, refuse new offers before upload with the closed line's words. Keep the line
 itself. The draft's chips stay drawn beside it, removable: those the draft held when the surface closed, and those of
-uploads admitted before it closed that finish after, which would otherwise sit on the host and on the kept draft with
-nothing on screen (R-EDBS2). A dictated recording that finishes then makes no chip. It stays at its session for a new
-Send (R-27FD6). Removing a chip there drops it from the kept draft as it does with the editor drawn (R-F8PMQ). While the
-surface is inert no chip is drawn (R-WHJ9X, R-CZFGC, R-40VYY); the draft keeps them for when it is not.
+uploads for that draft admitted before it closed that finish after, which would otherwise sit on the host and on the
+kept draft with nothing on screen (R-EDBS2). A dictated recording that finishes then makes no chip. It stays at its
+session for a new Send (R-27FD6). Removing a chip there drops it from the kept draft as it does with the editor drawn
+(R-F8PMQ). While the surface is inert no chip is drawn (R-WHJ9X, R-CZFGC, R-40VYY); the draft keeps them for when it is
+not.
 
 The 32 slots are the prompt's path bound (R-MQ6EB). Count each admitted item once, from admission through any wait,
 directory check and transfer until its chip takes the slot or it fails visibly. No other offer can take that slot in the
@@ -1221,12 +1235,15 @@ can replace it. Show a closed surface's refusal alongside that prompt note too.
 
 Submission never waits for uploads. Each completed upload gives the draft a removable chip. Submission takes the
 remaining chips' raw host paths as attachments and clears the chips, leaving outstanding uploads for the next draft.
+Completing an ordinary upload while browsing history appends its chip once to the draft that reserved it. If the draft
+moves to history first, keep its place even for an upload alone until it finishes. Submitting that draft itself leaves
+its pending uploads for its successor. During a walk check dictation's slot on the set-aside draft (R-04EA0, R-27FD6).
 Removing a chip drops its path from the prompt and leaves the uploaded file alone. Refuse a kept draft with more than 32
 chips by count, leaving it intact. A handed-back prompt's attachments (taken back, refused or cut off) come back as
 chips only into an editor with no text, chips or uploads under way and no history walk under way (the editor then shows
-an entry, not the draft the walk set aside, R-F8PMQ); otherwise none come back, its text goes to the prompt history, and
-a reminder beside the note says how many files to attach again (R-DBDAA, R-A70GF). An attachment count refusal never
-says the prompt is too long.
+an entry, not the draft the walk set aside, R-F8PMQ); otherwise keep them with the prompt in history and give a reminder
+only for files that cannot be restored (R-DBDAA, R-A70GF). An attachment count refusal never says the prompt is too
+long.
 
 The terminal set alone routes carried upload notices once a remembered tab's restore settles (R-6YTCT, R-P79B4). Only
 when no shell tab is chosen does it hand them to the direct-agent surface.
@@ -1266,12 +1283,13 @@ Keep the draft, its meaning (R-51AQN), chips and recordings (R-04EA0) in `drafts
 current UI session. Write every edit, every pick or dismissal and every change the surface makes itself (`set_text`
 reports none). Seed a new editor from that copy, including after Restart. A closed view or a recovery card can offer the
 same text for copying without keeping an editor alive. A reset makes a new UI session, which finds nothing (R-PFA82). A
-history walk shows entries without touching the kept draft, and leaves out an entry with no text or only blank text,
-such as a prompt that had only files, since it would look like an empty editor; stepping back out of the walk (Down past
-the newest entry, or either arrow when the history emptied under the walk) restores the set-aside draft with its meaning
-and recordings without adding it to history. Leaving a walk any other way (sending, running a built-in, clearing a
-non-empty entry with Ctrl+C or editing the entry, even pasting the same text) appends a non-empty set-aside draft to
-history. Keep its meaning, leaving chips and recordings out. `drafts::PromptDrafts` keeps that history, including drafts
+history walk shows entries without touching the kept draft, and skips only entries without either nonblank text or
+restorable chips; stepping back out of the walk (Down past the newest entry, or either arrow when the history emptied
+under the walk) restores the set-aside draft with its meaning, chips and recordings without adding it to history.
+Leaving a walk any other way (sending, running a built-in, clearing a non-empty entry with Ctrl+C or editing the entry,
+even pasting the same text) appends a non-empty set-aside draft to history. Keep its meaning, chips and recordings, even
+for chips alone. An ordinary file accepted on the shown choice or a chip removed from it edits that choice. Completion
+of an upload for the set-aside draft leaves the walk alone. `drafts::PromptDrafts` keeps that history, including drafts
 cleared with Ctrl+C and prompts handed back, alongside the outbox (R-A70GF) for the UI session. On Ctrl+C over a
 non-empty shown entry, the shown entry is appended first and the set-aside draft after it, so Up recalls the set-aside
 draft before that entry. Prompts the host holds or that are still on their way come first under Up because the history
@@ -1280,12 +1298,13 @@ lists them after kept drafts.
 In the conversation's part of the history, put each undelivered prompt after the prompt that was last when it was
 settled, keeping list order for ties. If there was none, or its row is gone, put it first. When the last prompt had no
 ID, use the last row of that kind still present. Use a surviving row with the undelivered prompt's own ID in place of
-the list entry so Up reaches the text once. After merging, Up shows adjacent entries with the same text and meaning
-once. For picks, compare the command or choice by identity and whether Tab wrote it (R-51AQN). Keep the newest entry,
-including its label and whether Enter should reopen the menu. A replay without IDs can show the same prompt twice
-(R-A70GF). Where only the list has the ID, use its text or the outbox's if the host left it out. The host's list
-survives trimming the transcript. Add live entries in order and drop the oldest to the host's limits of 128 entries and
-1 MiB encoded (R-ACCKR).
+the list entry so Up reaches the text once. After merging, Up shows adjacent entries with the same text, meaning,
+ordered attachments and recordings once. For picks, compare the command or choice by identity and whether Tab wrote it
+(R-51AQN). Keep the newest entry, including its label and whether Enter should reopen the menu. A replay without IDs can
+show the same prompt twice (R-A70GF). Where only the list has the ID, use its text and paths, supplementing omissions
+from the matching outbox entry while listed. Never treat absent text as known empty text. The host's list survives
+trimming the transcript. Add live entries in order and drop the oldest to the host's limits of 128 entries and 1 MiB
+encoded (R-ACCKR).
 
 What the user entered in a waiting form (R-YC4WY) is kept in the same place and for as long, with whether the form was
 open and what became of the last answer to it. It holds the whole form it belongs to and comes back only for a form that
@@ -1344,7 +1363,7 @@ test:tests.rs::a_set_aside_draft_keeps_its_arrow_pick_in_the_history,
 test:tests.rs::stepping_back_out_of_a_walk_adds_nothing_to_the_history,
 test:tests.rs::a_refused_send_keeps_the_walk_and_its_draft,
 test:tests.rs::a_refused_built_in_keeps_the_walk_and_its_draft,
-test:tests.rs::up_passes_over_messages_that_had_only_files,
+test:tests.rs::up_recalls_file_only_messages_from_each_source,
 test:tests.rs::arrows_choose_the_answer_after_a_message_that_had_only_files
 
 ### R-2TX7X: A form's answers are judged apart from its drawing
@@ -1395,9 +1414,9 @@ first word (R-3K9DF). Move the range by the same amount.
 A recording belongs to its chip. Removing the chip drops the recording and leaves the text. A dropped range leaves the
 recording with its length and path.
 
-Chips stay in place while a history walk shows another entry (R-F8PMQ), so a prompt sent or edited from that entry
-carries its recordings without a range. The range comes back only with the set-aside draft. An instruction inserted
-during a walk gets its range in the set-aside draft.
+The shown entry and the set-aside draft each keep their own chips, recordings and ranges (R-F8PMQ). During a walk,
+reserve a new recording's slot on the set-aside draft. Insert the instruction with the recording on the draft that owns
+that slot (R-1S9PD).
 
 enforced_by: test:tests.rs::recording_ranges_follow_edits_and_chip_removal,
 test:tests.rs::a_recording_follows_text_accepted_by_unmarking,

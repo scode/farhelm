@@ -319,18 +319,23 @@ pub(crate) struct Undelivered {
 }
 
 impl Undelivered {
-    /// Count files the user has to reattach even if only the count survived.
+    /// Count the original attachments, including any whose paths were lost.
     fn file_count(&self) -> usize {
         self.attachments.len() + usize::from(self.missing_files)
     }
 
-    /// The warning quotes only a short, escaped start. Text under Up
-    /// comes from the full entry, including for a multiline prompt.
+    /// Quote only a short, escaped start. Count the original files
+    /// without assuming how many the viewer can restore. It may still
+    /// have the paths even when this list has only a count.
     pub(crate) fn warning(&self, queued_reason: Option<&str>) -> DirectAgentOutput {
         let files = self.file_count();
         let label = match &self.text {
             Some(text) => super::driver::held_prompt_label(text, files),
-            None => "text no longer available".into(),
+            None => match files {
+                0 => "text no longer available".into(),
+                1 => "text no longer available, 1 attachment".into(),
+                n => format!("text no longer available, {n} attachments"),
+            },
         };
         let mut text = if let Some(why) = queued_reason {
             format!(
@@ -344,8 +349,8 @@ impl Undelivered {
         };
         match files {
             0 => {}
-            1 => text.push_str(" Attach the file again if you resend it."),
-            n => text.push_str(&format!(" Attach all {n} files again if you resend it.")),
+            1 => text.push_str(" If you recall this prompt, re-attach the file if it's missing."),
+            _ => text.push_str(" If you recall this prompt, re-attach any missing files."),
         }
         warning(text)
     }

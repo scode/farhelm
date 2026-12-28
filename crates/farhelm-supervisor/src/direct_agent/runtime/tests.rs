@@ -1089,7 +1089,8 @@ fn identified(id: &str) -> DirectAgentInput {
 /// A waiting prompt has no echo, and an echo alone cannot prove
 /// delivery. An exit reports both together, excluding a take-back.
 /// The checkpoint has to keep the full texts even after losing the
-/// transcript, where the warnings quote only the start.
+/// transcript, where the warnings quote only the start. Count the files
+/// without assuming which ones the viewer can restore (R-ATSYP).
 #[test]
 fn an_exit_keeps_the_unwritten_prompt_and_the_whole_waiting_queue() {
     let mut core = idle_with_history();
@@ -1143,7 +1144,16 @@ fn an_exit_keeps_the_unwritten_prompt_and_the_whole_waiting_queue() {
     let events = core.take_fresh();
     let notes = warnings(&events);
     assert_eq!(notes.len(), 5, "{notes:?}");
-    assert!(notes[1].contains("2 files") && notes[3].contains("Attach the file"));
+    assert!(notes[1].contains("2 attachments"), "{notes:?}");
+    assert!(notes[3].contains("1 attachment"), "{notes:?}");
+    assert!(
+        notes[1].ends_with("re-attach any missing files."),
+        "{notes:?}"
+    );
+    assert!(
+        notes[3].ends_with("re-attach the file if it's missing."),
+        "{notes:?}"
+    );
     assert!(notes[4].contains("4 prompts with 3 files"));
     assert!(events.iter().any(
         |event| matches!(event,DirectAgentOutput::Prompts{record,undelivered,last:true,..}
@@ -1160,8 +1170,8 @@ fn an_exit_keeps_the_unwritten_prompt_and_the_whole_waiting_queue() {
 }
 
 /// A files-only prompt can lose its entire echo before the agent answers.
-/// Restart must still tell the user how many files to reattach, both for
-/// that prompt and in the total, even if a new supervisor adopted the run.
+/// Restart must still count its files individually and in the total,
+/// even if a new supervisor adopted the run.
 #[test]
 fn restart_counts_files_after_the_unanswered_prompts_have_trimmed_out() {
     let mut core = ready_core();
@@ -1212,7 +1222,11 @@ fn restart_counts_files_after_the_unanswered_prompts_have_trimmed_out() {
     assert_eq!(entries[1].missing_files, 2);
     let notes = warnings(&next.transcript_events());
     assert_eq!(notes.len(), 3, "{notes:?}");
-    assert!(notes[1].contains("2 files"), "{notes:?}");
+    assert!(notes[1].contains("2 attachments"), "{notes:?}");
+    assert!(
+        notes[1].ends_with("re-attach any missing files."),
+        "{notes:?}"
+    );
     assert!(notes[2].contains("2 prompts with 2 files"), "{notes:?}");
 
     // With the host gone even those warnings have to come from the list.
@@ -14138,7 +14152,7 @@ async fn a_host_whose_output_waits_for_room_is_read_up_to_there() {
 
 /// A Restart can discover a discard when it reads the host's input
 /// offsets and a second loss only when it closes the copy. The user
-/// needs one total across both steps, including the files to add again.
+/// needs one total across both steps, including the original file count.
 #[test]
 fn a_restart_counts_discarded_and_unsent_prompts_together() {
     let mut core = ready_core();
@@ -14353,7 +14367,7 @@ fn a_second_restart_keeps_the_prompt_record_after_transcript_trim() {
     assert!(
         recovered
             .iter()
-            .any(|w| w.contains("held") && w.contains("2 files"))
+            .any(|w| w.contains("held") && w.contains("2 attachments"))
     );
     for i in 0..=crate::direct_agent::transcript::TRANSCRIPT_EVENTS {
         next.notice(NoticeKind::Info, format!("line {i}"));

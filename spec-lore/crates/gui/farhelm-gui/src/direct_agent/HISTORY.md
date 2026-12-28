@@ -835,3 +835,9 @@ retired: R-89Q4W
 - 2026-12-27 (R-F20D9, R-51AQN) The maintainer chose to show the selection on the strip immediately. Presenting Model
   and Effort together avoids attributing an old effort to a new model. Keep the confirmed settings in the menu and
   explain there when an idle pick is lost. See plan `codex-model-confirm-and-notices`.
+- 2026-12-27 (R-A70GF, R-F20D9, R-1S9PD, R-F8PMQ, R-04EA0) The maintainer asked to keep each prompt's own chips and
+  recordings under Up. Leaving chips in place could send the draft's files with a different prompt. This supersedes
+  text-only recall (2026-12-21) and skipping messages with only files (2026-12-24). A chip makes the recalled message
+  visible even without text. Settling delivery no longer costs the prompt its chip names or recording details. The
+  separate reminder still covers genuinely missing files, with only counts while closed. It shows every name where the
+  pane has room. It scrolls where they don't fit. See plan `recall-prompt-attachments`.

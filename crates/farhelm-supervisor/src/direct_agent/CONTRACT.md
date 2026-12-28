@@ -773,7 +773,9 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
   in the record or undelivered list and new prompts while 64 or more sent prompts lack evidence of a read (evidence and
   settlement in detail). Return protocol refusals and expired steers by ID to the sending attachment if still present.
   Keep other prompts the agent did not get or may not have got, with their text and file paths, in a separate list
-  across Restart. Warn for each and give the counts together (bounds and accepted gaps in detail).
+  across Restart. Warn for each prompt, distinguishing possible from certain loss and quoting its escaped start when
+  available. Count its files and advise adding only those missing on recall. Give totals for several prompts together
+  (bounds and accepted gaps in detail).
 
 ## Rules
 
@@ -2963,9 +2965,9 @@ Keep the whole text and attachment paths, whether the agent might have read it, 
 the last prompt row at settlement, identified by ID or as the last row without one, or first when there was no such row.
 A recording comes back as its file only (R-Q6JN1). If the text no longer fits in one entry or its row was already
 trimmed, keep the entry without text. File paths from a trimmed row can be lost too. Warn once per prompt,
-distinguishing certain from possible loss, quoting its escaped start when available and saying how many files to add
-again. For several together give one more warning with the prompt and file counts. Removing waiting prompts this way
-gives one queue update after the warnings.
+distinguishing certain from possible loss, quoting its escaped start when available, counting its files and advising the
+user to add only those missing on recall. For several together give one more warning with the prompt and file counts.
+Removing waiting prompts this way gives one queue update after the warnings.
 
 The list has room for 128 prompts and 1 MiB encoded (R-PS4ZX). Drop the oldest beyond either bound, with a warning.
 Transcript trimming and a `session/load` replay leave the list alone. A successful clear empties it (R-BWGME). Each
@@ -3008,6 +3010,7 @@ test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::work_after_a_s
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::input_is_refused_after_64_unread_prompts,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::exit_and_session_loss_settle_prompts_by_handoff,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::an_exit_keeps_the_unwritten_prompt_and_the_whole_waiting_queue,
+test:runtime/tests.rs::restart_counts_files_after_the_unanswered_prompts_have_trimmed_out,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::every_loss_in_a_full_run_gets_its_own_saved_id,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_live_discard_lists_a_prompt_once_and_saves_it_again,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::undelivered_prompts_age_out_in_order_with_a_warning,

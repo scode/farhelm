@@ -1,5 +1,5 @@
-//! Recall must work in a new window, with no copy of what the previous one typed.
-//! Only the prompt list and the rows of this attachment can supply the history.
+//! The host's record lets a fresh viewer rebuild history. A viewer that also
+//! saw the original send can fill omissions and restore the user's chip names.
 
 use super::*;
 use farhelm_proto::direct_agent::{After, Undelivered as Listed};
@@ -50,6 +50,7 @@ fn messages(entries: Vec<Listed>, initial: bool) -> DirectAgentOutput {
 /// A fresh viewer can recover the messages even when their warnings and
 /// anchors have scrolled away. A replay has no IDs. All its rows together
 /// provide one anchor, and a surviving echo wins over the list by ID.
+/// A successful clear removes the listed files along with the messages.
 #[gpui::test]
 fn up_recalls_undelivered_prompts_in_place_until_clear(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -61,11 +62,13 @@ fn up_recalls_undelivered_prompts_in_place_until_clear(cx: &mut TestAppContext) 
     ];
     let mut echoed = listed("id", Some("echoed"), After::First);
     echoed.uncertain = true;
+    let mut lost = listed("gone", Some("lost anchor"), After::Prompt("trimmed".into()));
+    lost.attachments.push("/srv/lost.txt".into());
     h.fake().attach();
     h.fake().output(snapshot(rows, None, vec![]));
     h.fake().output(messages(
         vec![
-            listed("gone", Some("lost anchor"), After::Prompt("trimmed".into())),
+            lost,
             listed("first", Some("before"), After::First),
             listed("old", Some("after replay"), After::LastWithoutId),
             echoed,
@@ -94,6 +97,7 @@ fn up_recalls_undelivered_prompts_in_place_until_clear(cx: &mut TestAppContext) 
         keys(h.cx, "up");
         assert_eq!(h.read(|v, cx| v.draft(cx)).as_deref(), Some(text));
     }
+    assert_eq!(h.read(|v, _| v.chips()), ["/srv/lost.txt"]);
     for _ in expected {
         keys(h.cx, "down");
     }
@@ -116,6 +120,8 @@ fn up_recalls_undelivered_prompts_in_place_until_clear(cx: &mut TestAppContext) 
     assert!(h.history().is_empty());
     keys(h.cx, "up");
     assert_eq!(h.read(|v, cx| v.draft(cx)).as_deref(), Some(""));
+    assert!(h.read(|v, _| v.chips()).is_empty());
+    assert!(h.sent().is_empty());
 }
 
 /// Reaching the list doesn't prove the host has saved it. Up still shows
@@ -249,4 +255,502 @@ fn interrupted_queues_need_recovery_until_reset(cx: &mut TestAppContext) {
         assert!(drafts::unfinished(cx).is_empty());
         assert!(!drafts::replacement_loss("a:s", cx));
     });
+}
+
+/// Put a genuine omission alongside the layout tests' ordinary returns.
+/// The latter keep their files and no longer produce a reminder of their own.
+pub(super) fn missing_file(h: &mut Harness<'_>) {
+    let mut lost = listed("missing", None, After::First);
+    lost.missing_files = 1;
+    h.send(messages(vec![lost], false));
+    h.present();
+    h.assert_missing_files("Re-attach 1 missing file.");
+}
+
+/// Report one more prompt whose files Up can't bring back, with names long enough to wrap in a narrow pane. Return the
+/// whole reminder, which names files 1 to the end of `files`, so a later call must carry on where the last one ended.
+/// Keep the names distinct so a clipped first name cannot pass as the complete accessible label.
+pub(super) fn long_missing_files(
+    h: &mut Harness<'_>,
+    files: std::ops::RangeInclusive<usize>,
+) -> String {
+    let name = |n| format!("{}notes.txt", format!("missing file {n} ").repeat(8));
+    let end = *files.end();
+    let mut lost = listed(&format!("missing-{end}"), None, After::First);
+    lost.attachments = files.map(|n| format!("/srv/{}", name(n))).collect();
+    h.send(messages(vec![lost], false));
+    h.present();
+    let names: Vec<_> = (1..=end).map(name).collect();
+    format!("Re-attach the missing files {}.", names.join(", "))
+}
+
+/// Missing text can't be assumed to be empty. With no local copy there is
+/// nothing to send, but the reminder can still identify each known file.
+#[gpui::test]
+fn omitted_text_names_each_unavailable_file_without_inventing_a_prompt(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(vec![], None, vec![]));
+    h.choose();
+    assert!(h.editor_focused());
+    let mut lost = listed("lost", None, After::First);
+    lost.attachments = vec!["/srv/log\u{202e}.txt".into(), "/srv/notes.txt".into()];
+    h.send(messages(vec![lost], false));
+    h.present();
+    let label = test_support::label(h.cx, super::super::view::MISSING_FILES_ID).unwrap();
+    assert!(
+        label.contains("log<U+202E>.txt") && label.contains("notes.txt"),
+        "{label}"
+    );
+    assert!(!label.contains('\u{202e}'));
+    assert!(h.history().is_empty());
+    keys(h.cx, "up enter");
+    assert!(h.read(|v, _| v.chips()).is_empty());
+    assert!(h.sent().is_empty());
+}
+
+/// A count replaces the paths when even those didn't fit. Nothing here
+/// gives Up a file to restore, but the user still needs to know how many.
+#[gpui::test]
+fn a_file_count_alone_gives_a_reminder_but_no_history_entry(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(vec![], None, vec![]));
+    h.choose();
+    let mut lost = listed("lost", None, After::First);
+    lost.missing_files = 2;
+    h.send(messages(vec![lost], false));
+    h.present();
+    h.assert_missing_files("Re-attach 2 missing files.");
+    assert!(h.editor_focused());
+    assert!(h.history().is_empty());
+    keys(h.cx, "up enter");
+    assert!(h.sent().is_empty());
+}
+
+/// A checkpoint can beat both the echo and the report of loss. Once saved,
+/// the send should stop parking the view. The later list can still need the
+/// recording, its instruction range and the local name of the preceding chip.
+#[gpui::test]
+fn a_save_before_loss_without_an_echo_keeps_the_recording(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(vec![], None, vec![]));
+    h.choose();
+    assert!(h.editor_focused());
+    h.attach_file(real_file(), "/srv/Cargo-2.toml");
+    h.type_in("é");
+    h.voice_upload("Read").answer(Ok("/srv/voice.wav".into()));
+    h.present();
+    let text = "é\nRead";
+    let mut expected = send_prompt_with(text, &["/srv/Cargo-2.toml", "/srv/voice.wav"]);
+    let DirectAgentInput::SendPrompt { recordings, .. } = &mut expected.0 else {
+        unreachable!()
+    };
+    recordings.push(farhelm_proto::direct_agent::PromptRecording {
+        attachment: 1,
+        duration_ms: 6_000,
+        instruction: Some(3..7),
+    });
+    keys(h.cx, "enter");
+    assert_eq!(h.sent().as_slice(), std::slice::from_ref(&expected));
+    let id = h.id_of(text);
+    h.send(saved(vec![id.clone()]));
+    assert!(!h.read(|v, _| v.holds_submitted_work()));
+    let mut lost = listed(&id, Some(text), After::First);
+    lost.uncertain = true;
+    lost.attachments = vec!["/srv/Cargo-2.toml".into(), "/srv/voice.wav".into()];
+    h.send(messages(vec![lost], false));
+    h.present();
+    assert!(!h.read(|v, _| v.holds_submitted_work()));
+    assert_eq!(h.history(), [text]);
+    keys(h.cx, "up");
+    assert_eq!(
+        h.read(|v, _| v.chips()),
+        ["/srv/Cargo-2.toml", "/srv/voice.wav"]
+    );
+    assert!(
+        h.painted()
+            .1
+            .iter()
+            .any(|label| label == "Remove attachment Cargo.toml")
+    );
+    assert!(h.sent().is_empty());
+    keys(h.cx, "enter");
+    assert_eq!(h.sent(), [expected]);
+}
+
+/// The queue can be the only copy on screen when Escape asks for a saved
+/// message. Renaming the chip to the host's collision-free basename on the
+/// way back would make it look like a different attachment.
+#[gpui::test]
+fn taking_back_a_saved_queue_entry_keeps_the_local_chip_name(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(vec![], turn_one(), vec![]));
+    h.choose();
+    assert!(h.editor_focused());
+    let path = "/srv/Cargo-2.toml";
+    h.attach_file(real_file(), path);
+    h.submit("check");
+    assert_eq!(h.sent(), [send_prompt_with("check", &[path])]);
+    let id = h.id_of("check");
+    let mut prompts = queue(&["check"], 1);
+    prompts[0].prompt_id = id.clone();
+    prompts[0].attachments.push(path.into());
+    measure_queued(&mut prompts[0]);
+    // The standard queue fixture also delivers PromptsSaved.
+    h.send(DirectAgentOutput::QueueUpdated {
+        prompts,
+        retracted: None,
+    });
+    h.present();
+    assert_eq!(h.held(), ["check"]);
+    assert!(!h.read(|v, _| v.holds_submitted_work()));
+    keys(h.cx, "escape");
+    assert_eq!(
+        h.sent(),
+        [(
+            DirectAgentInput::Stop {
+                target: StopTarget::Queued {
+                    prompt_id: SENT_ID.into()
+                }
+            },
+            true
+        )]
+    );
+    h.send(DirectAgentOutput::QueueUpdated {
+        prompts: vec![],
+        retracted: Some(id),
+    });
+    h.present();
+    assert_eq!(h.read(|v, _| v.chips()), [path]);
+    assert!(
+        h.painted()
+            .1
+            .iter()
+            .any(|label| label == "Remove attachment Cargo.toml")
+    );
+    assert!(h.sent().is_empty());
+}
+
+/// A list entry with the echo's ID doesn't add a second choice. A different
+/// ID with the same text but other files does. Neither send may borrow the
+/// draft's chip, even after a round trip through Down.
+#[gpui::test]
+fn identical_text_distinguishes_files_but_an_echo_and_its_listing_are_one(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let row = DirectAgentOutput::UserPrompt {
+        prompt_id: Some("old".into()),
+        text: "same".into(),
+        attachments: vec!["/srv/first".into()],
+        recordings: Vec::new(),
+    };
+    h.attach(snapshot(vec![row], None, vec![]));
+    h.choose();
+    assert!(h.editor_focused());
+    let mut old = listed("old", Some("same"), After::First);
+    old.uncertain = true;
+    old.attachments = vec!["/srv/first".into()];
+    let mut new = listed("new", Some("same"), After::Prompt("old".into()));
+    new.attachments = vec!["/srv/second".into()];
+    h.send(messages(vec![old, new], false));
+    assert_eq!(h.history(), ["same", "same"]);
+    h.attach_file(real_file(), "/srv/mine");
+    h.type_in("draft");
+    for (key, path) in [
+        ("up", "/srv/second"),
+        ("up", "/srv/first"),
+        ("down", "/srv/second"),
+        ("down", "/srv/mine"),
+    ] {
+        keys(h.cx, key);
+        assert_eq!(h.read(|v, _| v.chips()), [path]);
+    }
+    assert_eq!(h.read(|v, cx| v.draft(cx)).as_deref(), Some("draft"));
+    keys(h.cx, "up up");
+    assert!(h.sent().is_empty());
+    keys(h.cx, "enter");
+    assert_eq!(h.sent(), [send_prompt_with("same", &["/srv/first"])]);
+    keys(h.cx, "up up");
+    assert_eq!(h.read(|v, _| v.chips()), ["/srv/mine"]);
+}
+
+/// A list entry can lack paths even after saving. The local copy is useful
+/// only while that entry survives. It must not outlive the host's bound or
+/// keep the view waiting for another acknowledgement.
+#[gpui::test]
+fn eviction_retires_a_local_file_fallback(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(vec![], None, vec![]));
+    h.choose();
+    assert!(h.editor_focused());
+    h.attach_file(real_file(), "/srv/only");
+    keys(h.cx, "enter");
+    assert_eq!(h.sent(), [send_prompt_with("", &["/srv/only"])]);
+    let id = h.id_of("");
+    let mut lost = listed(&id, None, After::First);
+    lost.missing_files = 1;
+    h.send(messages(vec![lost], false));
+    h.send(saved(vec![id]));
+    h.present();
+    assert!(!h.read(|v, _| v.holds_submitted_work()));
+    assert!(!h.has_element(super::super::view::MISSING_FILES_ROW_ID));
+    keys(h.cx, "up");
+    assert_eq!(h.read(|v, _| v.chips()), ["/srv/only"]);
+    keys(h.cx, "down");
+    let replacements = (0..farhelm_proto::direct_agent::DIRECT_AGENT_MAX_UNDELIVERED)
+        .map(|i| listed(&i.to_string(), Some("newer"), After::First))
+        .collect();
+    h.send(messages(replacements, false));
+    assert_eq!(h.history(), ["newer"]);
+    keys(h.cx, "up up");
+    assert_eq!(h.read(|v, cx| v.draft(cx)).as_deref(), Some("newer"));
+    assert!(h.read(|v, _| v.chips()).is_empty());
+    assert!(h.sent().is_empty());
+}
+
+/// The only thing identifying the displaced draft is its pending upload.
+/// Editing the recalled text moves that slot into history before the view
+/// goes away. Completion must leave the edited prompt and the other chat alone.
+#[gpui::test]
+fn an_upload_only_draft_displaced_before_completion_survives_without_a_view(
+    cx: &mut TestAppContext,
+) {
+    let mut h = harness(cx);
+    h.attach(snapshot(vec![user_prompt("earlier")], None, vec![]));
+    h.choose();
+    assert!(h.editor_focused());
+    h.drop_file(&real_file());
+    let upload = h.upload(UploadSource::File(real_file()));
+    keys(h.cx, "up");
+    assert_eq!(h.read(|v, cx| v.draft(cx)).as_deref(), Some("earlier"));
+    h.type_in("!");
+    assert_eq!(h.kept_draft(), Some(("!earlier".into(), vec![])));
+    assert_eq!(h.history(), ["earlier"]);
+    assert!(h.sent().is_empty());
+    let old = h.view.downgrade();
+    h.show_other_session("s2");
+    assert!(old.upgrade().is_none());
+    assert!(!upload.abandoned());
+    upload.answer(Ok("/srv/late".into()));
+    settle(h.cx);
+    assert!(h.read(|v, _| v.chips()).is_empty());
+    assert_eq!(h.kept_draft(), Some(("!earlier".into(), vec![])));
+    h.remount();
+    h.attach(snapshot(vec![], None, vec![]));
+    h.choose();
+    assert!(h.editor_focused());
+    assert_eq!(h.read(|v, cx| v.draft(cx)).as_deref(), Some("!earlier"));
+    assert_eq!(h.history(), [""]);
+    keys(h.cx, "up");
+    assert!(h.sent().is_empty());
+    h.send_chips("", vec!["/srv/late".into()]);
+}
+
+/// A full recalled entry must refuse a drop even when the displaced draft
+/// has room. A later accepted drop on a different entry ends the walk and
+/// keeps the original draft as a separate choice.
+#[gpui::test]
+fn a_refused_drop_during_recall_preserves_both_drafts(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let paths: Vec<_> = (0..32).map(|i| format!("/srv/{i}")).collect();
+    let full = DirectAgentOutput::UserPrompt {
+        prompt_id: Some("full".into()),
+        text: "full".into(),
+        attachments: paths.clone(),
+        recordings: vec![],
+    };
+    h.attach(snapshot(vec![user_prompt("older"), full], None, vec![]));
+    h.choose();
+    assert!(h.editor_focused());
+    h.attach_file(real_file(), "/srv/mine");
+    h.type_in("draft");
+    keys(h.cx, "up");
+    assert_eq!(h.read(|v, _| v.chips()), paths);
+    h.drop_file(&real_file());
+    h.assert_attachment_note(ONE_REFUSED);
+    h.assert_uploads_done();
+    assert_eq!(h.read(|v, _| v.chips()), paths);
+    keys(h.cx, "down");
+    assert_eq!(h.read(|v, cx| v.draft(cx)).as_deref(), Some("draft"));
+    assert_eq!(h.read(|v, _| v.chips()), ["/srv/mine"]);
+    keys(h.cx, "up up");
+    assert_eq!(h.read(|v, cx| v.draft(cx)).as_deref(), Some("older"));
+    h.attach_file(real_file(), "/srv/new");
+    keys(h.cx, "down");
+    assert_eq!(h.read(|v, cx| v.draft(cx)).as_deref(), Some("older"));
+    assert_eq!(h.read(|v, _| v.chips()), ["/srv/new"]);
+    keys(h.cx, "up");
+    assert_eq!(h.read(|v, _| v.chips()), ["/srv/mine"]);
+    assert!(h.sent().is_empty());
+    h.send_chips("draft", vec!["/srv/mine".into()]);
+}
+
+/// Up takes a copy of the entry. If the upload updates only the stored
+/// draft, Enter sends the copy without the file the user dropped.
+#[gpui::test]
+fn an_upload_finishing_on_the_recalled_draft_goes_out_with_it(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(vec![user_prompt("earlier")], None, vec![]));
+    h.choose();
+    assert!(h.editor_focused());
+    h.type_in("mine");
+    h.drop_file(&real_file());
+    let upload = h.upload(UploadSource::File(real_file()));
+    keys(h.cx, "up");
+    assert_eq!(h.read(|v, cx| v.draft(cx)).as_deref(), Some("earlier"));
+    h.type_in("!");
+    assert_eq!(h.history(), ["earlier", "mine"]);
+    keys(h.cx, "up");
+    assert_eq!(h.read(|v, cx| v.draft(cx)).as_deref(), Some("mine"));
+    assert!(h.read(|v, _| v.chips()).is_empty());
+    upload.answer(Ok("/srv/late".into()));
+    h.present();
+    assert!(h.sent().is_empty());
+    h.send_chips("mine", vec!["/srv/late".into()]);
+}
+
+/// An upload can make an empty entry recallable just behind the one on
+/// screen. Up must reach that new file in one step, and Down must come
+/// back to the same words. Only the late chip would be lost on Quit.
+#[gpui::test]
+fn a_late_file_only_entry_does_not_move_the_walk(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(vec![user_prompt("earlier")], None, vec![]));
+    h.choose();
+    assert!(h.editor_focused());
+    h.drop_file(&real_file());
+    let upload = h.upload(UploadSource::File(real_file()));
+    keys(h.cx, "up");
+    assert_eq!(h.read(|v, cx| v.draft(cx)).as_deref(), Some("earlier"));
+    h.type_in("!");
+    keys(h.cx, "ctrl-c");
+    assert_eq!(h.history(), ["earlier", "!earlier"]);
+    assert!(h.read(|_, cx| crate::drafts::unfinished(cx)).is_empty());
+    keys(h.cx, "up");
+    assert_eq!(h.read(|v, cx| v.draft(cx)).as_deref(), Some("!earlier"));
+    upload.answer(Ok("/srv/late".into()));
+    h.present();
+    assert_eq!(h.history(), ["earlier", "", "!earlier"]);
+    assert!(h.read(|v, _| v.chips()).is_empty());
+    keys(h.cx, "up");
+    assert_eq!(h.read(|v, _| v.chips()), ["/srv/late"]);
+    keys(h.cx, "down");
+    assert_eq!(h.read(|v, cx| v.draft(cx)).as_deref(), Some("!earlier"));
+    keys(h.cx, "down");
+    assert_eq!(h.read(|v, cx| v.draft(cx)).as_deref(), Some(""));
+    assert!(h.read(|v, _| v.chips()).is_empty());
+    assert_eq!(h.read(|_, cx| crate::drafts::unfinished(cx)), ["s1"]);
+    assert!(h.sent().is_empty());
+}
+
+/// Editing the earlier prompt ends the walk before the recorder gets its
+/// answer. The recording must be released into the displaced draft, with
+/// its instruction measured in that draft's bytes. Only Enter may send it.
+#[gpui::test]
+fn a_late_recording_follows_the_displaced_draft(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(vec![user_prompt("earlier")], None, vec![]));
+    h.choose();
+    assert!(h.editor_focused());
+    h.type_in("é");
+    let upload = h.voice_upload("Listen");
+    keys(h.cx, "up");
+    assert_eq!(h.read(|v, cx| v.draft(cx)).as_deref(), Some("earlier"));
+    h.type_in("!");
+    assert_eq!(h.history(), ["earlier", "é"]);
+    upload.answer(Ok("/srv/late.wav".into()));
+    h.present();
+    assert_eq!(h.kept_recording(), None);
+    assert_eq!(h.read(|v, cx| v.draft(cx)).as_deref(), Some("!earlier"));
+    assert!(h.read(|v, _| v.chips()).is_empty());
+    keys(h.cx, "up");
+    assert_eq!(h.read(|v, cx| v.draft(cx)).as_deref(), Some("é\nListen"));
+    assert_eq!(h.read(|v, _| v.chips()), ["/srv/late.wav"]);
+    assert!(h.sent().is_empty());
+    keys(h.cx, "enter");
+    assert_eq!(
+        h.sent(),
+        [recorded_prompt("é\nListen", "/srv/late.wav", Some(3..9))]
+    );
+}
+
+/// A command fill changes the displayed spelling without ending the walk. Dictation
+/// must keep the fill and measure the same instruction separately in each copy.
+#[gpui::test]
+fn a_late_recording_preserves_a_command_fill(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(advertising(
+        snapshot(vec![user_prompt("earlier")], None, vec![]),
+        settings(),
+    ));
+    h.choose();
+    h.type_in("/model");
+    keys(h.cx, "escape");
+    let upload = h.voice_upload("Listen");
+    keys(h.cx, "up");
+    assert_eq!(h.read(|v, cx| v.draft(cx)).as_deref(), Some("earlier"));
+    h.type_in("!");
+    keys(h.cx, "up");
+    keys(h.cx, "enter");
+    assert_eq!(h.read(|v, cx| v.draft(cx)).as_deref(), Some("/model "));
+    upload.answer(Ok("/srv/late.wav".into()));
+    h.present();
+    assert_eq!(
+        h.read(|v, cx| v.draft(cx)).as_deref(),
+        Some("/model \nListen")
+    );
+    assert_eq!(h.history(), ["earlier", "/model\nListen"]);
+    keys(h.cx, "ctrl-c");
+    h.read(|_, cx| {
+        let saved = crate::drafts::prompt_history("s1", cx);
+        assert_eq!(saved[0].recordings[0].instruction, Some(7..13));
+        assert_eq!(saved[1].recordings[0].instruction, Some(8..14));
+    });
+    assert!(h.sent().is_empty());
+}
+
+/// Recalling an upload's owner and editing it takes the upload back from history.
+/// Sending before completion leaves the slot with the successor, as for a fresh draft.
+#[gpui::test]
+fn recalled_uploads_follow_an_edit_or_a_submission(cx: &mut TestAppContext) {
+    for send in [false, true] {
+        let mut h = harness(cx);
+        h.attach(snapshot(vec![user_prompt("earlier")], None, vec![]));
+        h.choose();
+        h.type_in("mine");
+        h.drop_file(&real_file());
+        let upload = h.upload(UploadSource::File(real_file()));
+        keys(h.cx, "up");
+        h.type_in("!");
+        keys(h.cx, "up");
+        assert_eq!(h.read(|v, cx| v.draft(cx)).as_deref(), Some("mine"));
+        if send {
+            keys(h.cx, "enter");
+            assert_eq!(h.sent(), [send_prompt("mine")]);
+        } else {
+            h.type_in("!");
+        }
+        upload.answer(Ok("/srv/late".into()));
+        h.present();
+        assert_eq!(h.read(|v, _| v.chips()), ["/srv/late"]);
+        assert!(h.sent().is_empty());
+    }
+}
+
+/// A closed run has nowhere to attach a replacement file. Keep its count in
+/// the note, without promising an action the user cannot take.
+#[gpui::test]
+fn a_closed_run_folds_missing_files_into_the_note(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(vec![], None, vec![]));
+    h.choose();
+    missing_file(&mut h);
+    h.send(DirectAgentOutput::Exited {
+        code: Some(0),
+        signal: None,
+    });
+    h.present();
+    assert!(!h.has_element(super::super::view::MISSING_FILES_ROW_ID));
+    assert_eq!(
+        test_support::label(h.cx, NOTE_ID).as_deref(),
+        Some("Missing from prompt history: 1 file.")
+    );
 }

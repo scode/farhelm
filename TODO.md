@@ -71,11 +71,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   Remove the code, rules and tests needed only because other Settings actions could overlap them. From plan
   `order-configuration-transfer-results`. Plan: `plans/queue/modal-configuration-transfers.md`.
 
-- **Recall each message with its own attachments.** Keep uploads and voice recordings for returned and sent prompts,
-  including file-only entries. Up must restore the right files, preserve draft attachments separately and name any
-  unavailable file. Resolve returned-prompt-loses-its-files.md and up-swaps-prompt-attachments.md together. From plan
-  `returned-prompt-missing-file-row`. Plan: `plans/queue/recall-prompt-attachments.md`.
-
 - **Offer Up only when it can recall the returned message.** When a waiting permission over an empty editor or the slash
   menu owns Up, say the message is in history. Restore the key hint when available. Include a single disconnected unsent
   prompt whose text remains in history. From plan `returned-prompt-missing-file-row`. Plan:

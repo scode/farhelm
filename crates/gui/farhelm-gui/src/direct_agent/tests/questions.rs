@@ -2647,6 +2647,7 @@ fn a_form_hides_only_the_recall_hint() {
             assert!(h.editor_focused());
             keys(h.cx, "ctrl-c");
             super::action_notes::with_refusal(&mut h);
+            super::undelivered::missing_file(&mut h);
             h.cx.update(|_, cx| text_size::step(30, cx));
             h.size_pane(width, height);
             advance(h.cx, IDLE_AFTER);
@@ -2713,8 +2714,8 @@ fn a_form_hides_only_the_recall_hint() {
                 &frame,
                 MISSING_FILES_ROW_ID,
                 MISSING_FILES_ID,
-                "Re-attach 1 file.",
-                "Re-attach 1 file.",
+                "Re-attach 1 missing file.",
+                "Re-attach 1 missing file.",
             );
             assert!(dock.bottom() <= main.top() && main.bottom() == reminder.top());
             let action = node_bounds(&frame, super::super::view::ACTION_NOTE_ROW_ID);
@@ -2746,6 +2747,108 @@ fn a_form_hides_only_the_recall_hint() {
             assert_eq!(note(&mut h), before);
         });
     }
+}
+
+/// The rows above the editor come and go independently, and the draft grows with its text. Room for the list of files
+/// must come out of the conversation's share, never from the draft or the Queue button below (R-7Q1B1, R-P8XKC).
+///
+/// Spec: in the narrowest pane during a steerable turn, with a nonblocking form put away, a full block of chips, a full
+/// upload strip and a long list of missing files, the editor and Queue are whole at every height beside the common
+/// warnings and a draft of many lines. With a refused `/clear` on top of those warnings they are too, except in a pane
+/// so short that the rows don't fit even after the list is down to one line and the reply to none. The list takes more
+/// than one line only where the reply keeps its own. So it is at the smallest text size, where the fixed rows take the
+/// largest share.
+#[test]
+fn a_long_draft_and_reminder_leave_queue_in_view() {
+    use super::super::view::{
+        ACTION_NOTE_ROW_ID, ATTACHMENT_NOTE_ROW_ID, CHIPS_ID, MISSING_FILES_ROW_ID, NOTE_ROW_ID,
+        REFUSAL_ROW_ID,
+    };
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = Harness::waiting(cx);
+        let prompt = "review this change.".repeat(10);
+        h.submit(&prompt);
+        h.type_in("next");
+        h.refuse(&prompt);
+        super::action_notes::with_refusal(&mut h);
+        super::undelivered::long_missing_files(&mut h, 1..=30);
+        let mut meta = strip::reported(["Neon", "Low", "Auto"].map(Some));
+        meta.mid_turn_behavior = MidTurnBehavior::Steer;
+        h.send(Event::SessionMetaUpdated(meta));
+        keys(h.cx, "ctrl-c");
+        advance(h.cx, IDLE_AFTER);
+        // A blocking form would take Queue away.
+        let mut form = request("q1", vec![text("name", "Which name?")]);
+        form.blocking = false;
+        h.ask(form);
+        if h.dock_drawn() {
+            h.click_control(MINIMIZE_ID);
+        }
+        assert!(!h.dock_drawn() && h.has_element(ANSWER_ID));
+        for n in 0..12 {
+            h.attach_file(real_file(), &format!("/srv/up/{n}"));
+        }
+        h.fail_uploads(3);
+        h.type_in(&format!("/model ultra{}", " preview".repeat(90)));
+        keys(h.cx, "enter");
+        h.drop_files(&vec![real_file(); 32]);
+        h.below_top_row();
+        let usual = h.cx.update(|_, cx| text_size::current(cx).points());
+        for cleared in [false, true] {
+            if cleared {
+                h.cx.dispatch_action(gpui_component::input::SelectAll);
+                h.type_in("/clear");
+                keys(h.cx, "enter");
+            }
+            let mut wrapped = 0;
+            let sizes = [0, -30].into_iter();
+            for (step, height) in sizes.flat_map(|s| (420..=720).step_by(6).map(move |h| (s, h))) {
+                h.cx.update(|_, cx| text_size::step(step, cx));
+                h.size_pane(320., height as f32);
+                let nodes = test_support::frame(h.cx);
+                for id in [
+                    NOTE_ROW_ID,
+                    ACTION_NOTE_ROW_ID,
+                    REFUSAL_ROW_ID,
+                    ATTACHMENT_NOTE_ROW_ID,
+                    STRIP_ID,
+                ] {
+                    assert!(h.has_element(id), "the premise: {id} at {height}");
+                }
+                assert_eq!(h.has_element(CLEAR_REFUSAL_ID), cleared);
+                let chips = node_bounds(&nodes, CHIPS_ID);
+                assert!(chips.size.height > px(75.), "the premise: {chips:?}");
+                let reply = node_bounds(&nodes, super::super::view::TRANSCRIPT_ID);
+                let row = node_bounds(&nodes, MISSING_FILES_ROW_ID);
+                let pane = node_bounds(&nodes, VIEW_ID);
+                let editor = node_bounds(&nodes, COMPOSER_ID);
+                let queue = node_bounds(&nodes, "direct-agent-queue");
+                let layout = format!(
+                    "step {step}, cleared {cleared}: {reply:?}, {row:?}, {editor:?}, {queue:?} in {pane:?}"
+                );
+                if row.size.height > px(18.) {
+                    wrapped += 1;
+                    assert!(reply.size.height >= px(17.), "{layout}");
+                }
+                // In the shortest panes that many rows can't all fit, whatever the list and the reply give up.
+                let yielded = row.size.height <= px(18.) && reply.size.height == px(0.);
+                assert!(
+                    (cleared && yielded && height < 450)
+                        || !queue.is_empty()
+                            && row.bottom() <= editor.top()
+                            && editor.bottom() <= queue.top()
+                            && queue.bottom() <= pane.bottom(),
+                    "{layout}"
+                );
+            }
+            assert!(
+                wrapped > 20,
+                "the premise: the list wrapped at {wrapped} heights"
+            );
+            let smallest = h.cx.update(|_, cx| text_size::current(cx).points());
+            h.cx.update(|_, cx| text_size::step((usual - smallest) as i8, cx));
+        }
+    });
 }
 
 /// When a long form takes the room freed by Dismiss, its Minimize button can move under the pointer.
@@ -3584,4 +3687,24 @@ fn a_long_permission_request_leaves_the_answer_in_view() {
         assert_eq!(answer.visible_bounds, answer.bounds);
         assert!(h.sent().is_empty());
     });
+}
+
+/// A displaced upload belongs to history. It cannot fill the empty editor, so it
+/// must not turn the form's one chance to open automatically into a strip.
+#[gpui::test]
+fn an_upload_in_history_does_not_hold_back_a_question(cx: &mut TestAppContext) {
+    let mut h = Harness::waiting(cx);
+    h.type_in("earlier");
+    keys(h.cx, "ctrl-c");
+    h.drop_file(&real_file());
+    let upload = h.upload(UploadSource::File(real_file()));
+    keys(h.cx, "up");
+    assert_eq!(h.draft_text(), "earlier");
+    keys(h.cx, "ctrl-c");
+    advance(h.cx, IDLE_AFTER);
+    h.ask_open(coffee("q1"));
+    upload.answer(Ok("/srv/up/file".into()));
+    h.present();
+    assert!(h.dock_drawn());
+    assert!(h.read(|v, _| v.chips()).is_empty());
 }
