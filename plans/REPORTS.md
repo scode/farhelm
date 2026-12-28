@@ -7,7 +7,6 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`visible-yolo`](reports/visible-yolo.report.md) landed 2026-12-26 in #6923: Show a switch to YOLO before launching.
 - [`resize-history`](reports/resize-history.report.md) landed 2026-12-26 in #6926: Keep terminal history when resizing.
 - [`recipe-delete-keeps-snapshots`](reports/recipe-delete-keeps-snapshots.report.md) landed 2026-12-27 in #6940: Keep usable Tensorlake snapshots on Cancel and restore survivors after failed recipe deletion.
-- [`slow-host-remove-and-forget`](reports/slow-host-remove-and-forget.report.md) landed 2026-12-27 in #6945: Show neutral progress and the matching late result for SSH Remove and confirmed Forget in Hosts.
 - [`recover-waiting`](reports/recover-waiting.report.md) landed 2026-12-27 in #6951: Recover waiting messages after a host reboot.
 - [`ended-drafts`](reports/ended-drafts.report.md) landed 2026-12-27 in #6955: Keep drafts accessible after an agent exits.
 - [`mac-activation`](reports/mac-activation.report.md) landed 2026-12-27 in #6956: Use the first Mac click only to activate Farhelm.
