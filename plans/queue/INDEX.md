@@ -6,7 +6,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [complete] `absorb-upload-dismiss-clicks.md` — Keep repeated upload Dismiss clicks out of terminal and chat while accepting the next independent click.
 - [complete] `guard-implied-template-kind.md` — Reject commands added to implicit agent templates and explain when to recreate the template.
 - [complete] `recheck-retained-resume-consent.md` — Require the YOLO answer to cover a retained resume command when Resume is restored.
-- [in-flight dd15db] `recall-prompt-attachments.md` — Recall sent and returned chat messages with their own files and recordings while keeping draft attachments separate.
+- [complete] `recall-prompt-attachments.md` — Recall sent and returned chat messages with their own files and recordings while keeping draft attachments separate.
 - [pending] `accurate-recall-hints.md` — Show the Up hint for returned messages only when the editor can browse history.
 - [complete] `warn-on-command-tab-escalation.md` — Warn and offer Undo when a search pick from Command loosens the retained Agent permission.
 - [complete] `tab-through-approval-requests.md` — Let Tab and Shift+Tab reach approval controls on a Mac with Keyboard navigation off.
