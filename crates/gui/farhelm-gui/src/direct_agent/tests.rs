@@ -2561,7 +2561,8 @@ fn a_retracted_prompt_returns_with_its_attachments(cx: &mut TestAppContext) {
 }
 
 /// A taken-back /clear must go back to the agent as a message. If the host supplied a hidden character in
-/// the first word, Enter sends its visible spelling so a take-back cannot put the hidden character back.
+/// the first word, the caret and Enter both use the visible spelling so a take-back cannot put the hidden
+/// character back or leave the next edit inside its escape.
 #[gpui::test]
 fn a_retracted_command_prompt_comes_back_escaped_and_stays_a_prompt(cx: &mut TestAppContext) {
     for (held, shown) in [
@@ -2583,6 +2584,10 @@ fn a_retracted_command_prompt_comes_back_escaped_and_stays_a_prompt(cx: &mut Tes
         h.send(retracted(&[], 1, 1));
         h.present();
         assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some(shown));
+        assert_eq!(
+            h.read(|view, cx| view.composer_state().unwrap().selections(cx)),
+            [(shown.len()..shown.len(), false)]
+        );
         assert!(!h.menu_open(), "{shown}: the take-back opened no menu");
         keys(h.cx, "enter");
         assert_eq!(h.sent(), [send_prompt(shown)], "{shown}");
@@ -4772,8 +4777,7 @@ fn emptying_the_editor_retires_the_note_that_a_prompt_is_back_in_it(cx: &mut Tes
     assert!(!h.has_element(NOTE_ID), "Ctrl+C's clear retired the note");
 
     h.put_back_by_a_reconnect("check it");
-    // A put-back prompt leaves the cursor at its start.
-    keys(h.cx, "end backspace");
+    keys(h.cx, "backspace");
     assert_eq!(
         h.read(|view, cx| view.draft(cx)).as_deref(),
         Some("check i")
@@ -11015,6 +11019,147 @@ fn up_and_down_walk_the_prompt_history_back_to_the_draft(cx: &mut TestAppContext
     );
 }
 
+/// Browsing must cross a multiline entry in one key in either direction. Undo can't bring back text
+/// from a different prompt, and walking out must put the active selection first even when it's last
+/// in the text. The non-ASCII character makes a character count wrong for both ranges.
+#[test]
+fn consecutive_history_steps_restore_the_drafts_directional_selections() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        let latest = "two\nlines";
+        h.attach(snapshot(
+            vec![user_prompt("first"), user_prompt(latest)],
+            None,
+            vec![],
+        ));
+        h.choose();
+        assert!(h.editor_focused());
+        h.type_in("écrire ici");
+        let editor = h.read(|v, _| v.composer_state()).unwrap();
+        let original = vec![(8..11, true), (0..7, false)];
+        h.cx.update(|_, cx| editor.restore_selections(original.clone(), cx));
+        h.present();
+        assert_eq!(h.read(|_, cx| editor.selections(cx)), original);
+        keys(h.cx, "up");
+        assert_eq!(h.draft_text(), latest);
+        assert_eq!(
+            h.read(|_, cx| editor.selections(cx)),
+            [(latest.len()..latest.len(), false)]
+        );
+        keys(h.cx, "up");
+        assert_eq!(h.draft_text(), "first");
+        keys(h.cx, "down");
+        assert_eq!(h.draft_text(), latest);
+        h.undo();
+        assert_eq!(h.draft_text(), latest);
+        keys(h.cx, "down");
+        assert_eq!(h.draft_text(), "écrire ici");
+        assert_eq!(h.read(|_, cx| editor.selections(cx)), original);
+        assert!(h.sent().is_empty());
+    });
+}
+
+/// An arrow while composing on the first row must not replace the input method's work with history.
+#[gpui::test]
+fn up_leaves_marked_prompt_text_alone(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(vec![user_prompt("older")], None, vec![]));
+    h.choose();
+    let editor = h.read(|v, _| v.composer_state()).unwrap();
+    h.cx.update(|window, cx| editor.compose_for_test(Some("日"), window, cx));
+    settle(h.cx);
+    assert!(h.cx.update(|window, cx| editor.is_composing(window, cx)));
+    keys(h.cx, "up");
+    assert!(h.cx.update(|window, cx| editor.is_composing(window, cx)));
+    assert_eq!(h.read(|_, cx| editor.text(cx)).as_ref(), "日");
+}
+
+/// Moving the caret and then moving it back must still end consecutive browsing. Otherwise the next
+/// Up unexpectedly replaces the paragraph. Down within the paragraph leaves the walk intact, so a
+/// second Down at its end still brings the draft back. An edit makes that paragraph the new draft.
+#[test]
+fn wrapped_rows_take_the_arrows_after_moving_or_editing_a_recalled_prompt() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        let paragraph = "several wrapped words ".repeat(20) + "end";
+        h.attach(snapshot(
+            vec![user_prompt("first"), user_prompt(&paragraph)],
+            None,
+            vec![],
+        ));
+        h.choose();
+        assert!(h.editor_focused());
+        h.type_in("mine");
+        let editor = h.read(|v, _| v.composer_state()).unwrap();
+        keys(h.cx, "up");
+        h.present();
+        assert_eq!(h.draft_text(), paragraph);
+        let (last, rows) = h.read(|_, cx| editor.caret_visual_row(cx));
+        assert!(
+            rows >= 3 && last + 1 == rows,
+            "expected wraps, got {last} of {rows}"
+        );
+        keys(h.cx, "left");
+        assert_eq!(
+            h.read(|_, cx| editor.selected_range(cx)).start,
+            paragraph.len() - 1
+        );
+        keys(h.cx, "right");
+        assert_eq!(
+            h.read(|_, cx| editor.selected_range(cx)).start,
+            paragraph.len()
+        );
+        keys(h.cx, "up");
+        h.present();
+        assert_eq!(
+            h.read(|_, cx| editor.caret_visual_row(cx)),
+            (last - 1, rows)
+        );
+        keys(h.cx, "down");
+        h.present();
+        assert_eq!(h.read(|_, cx| editor.caret_visual_row(cx)), (last, rows));
+        keys(h.cx, "down");
+        assert_eq!(h.draft_text(), "mine");
+
+        // Select through the same end the recall put the caret at. Checking only the active end
+        // would miss this selection and send Up straight to the older entry.
+        keys(h.cx, "up");
+        assert_eq!(h.draft_text(), paragraph);
+        h.cx.update(|_, cx| editor.restore_selections(vec![(0..paragraph.len(), false)], cx));
+        h.present();
+        assert_eq!(
+            h.read(|_, cx| editor.selections(cx)),
+            [(0..paragraph.len(), false)]
+        );
+        keys(h.cx, "up");
+        assert_eq!(h.draft_text(), paragraph);
+
+        // The same selection backwards puts the active end on the first row. Up can now step
+        // into history. Come back and edit the recalled paragraph without moving the caret.
+        h.cx.update(|_, cx| editor.restore_selections(vec![(0..paragraph.len(), true)], cx));
+        h.present();
+        assert_eq!(
+            h.read(|_, cx| editor.selections(cx)),
+            [(0..paragraph.len(), true)]
+        );
+        keys(h.cx, "up");
+        assert_eq!(h.draft_text(), "first");
+        // At the oldest entry Up must not reinstall it and throw the caret back to the end.
+        keys(h.cx, "home up");
+        assert_eq!(h.read(|_, cx| editor.selected_range(cx)), 0..0);
+        keys(h.cx, "down");
+        assert_eq!(h.draft_text(), paragraph);
+        h.type_in("!");
+        h.present();
+        let (row, _) = h.read(|_, cx| editor.caret_visual_row(cx));
+        assert!(row > 0);
+        keys(h.cx, "up");
+        h.present();
+        assert_eq!(h.draft_text(), paragraph + "!");
+        assert_eq!(h.read(|_, cx| editor.caret_visual_row(cx)).0, row - 1);
+    });
+}
+
 impl Harness<'_> {
     /// The prompt history's entries as the editor shows them, oldest first, read without walking it, so a test can
     /// tell what a walk left behind without its own arrows changing it ([`DirectAgentView::history`]).
@@ -11100,7 +11245,7 @@ fn whitespace_and_unedited_recall_are_not_unfinished(cx: &mut TestAppContext) {
     assert!(h.read(|_, cx| crate::drafts::unfinished(cx)).is_empty());
     assert!(!h.read(|_, cx| crate::drafts::replacement_loss("s1", cx)));
     h.type_in("!");
-    assert_eq!(h.read(|v, cx| v.draft(cx)).as_deref(), Some("!old"));
+    assert_eq!(h.read(|v, cx| v.draft(cx)).as_deref(), Some("old!"));
     assert_eq!(h.read(|_, cx| crate::drafts::unfinished(cx)), ["s1"]);
     assert!(h.read(|_, cx| crate::drafts::replacement_loss("s1", cx)));
 }
@@ -11299,9 +11444,9 @@ fn ctrl_c_over_a_held_prompt_keeps_the_draft_behind_the_prompts_still_held(
 /// set aside used to be dropped then, so a stray key on a recalled prompt lost what the user had written before. It
 /// now goes to the prompt history.
 ///
-/// Spec: with `first` in the transcript and `mine` typed, Up shows `first` with the caret at its start, and typing `!`
-/// makes the draft `!first`. The prompt history holds `first` then `mine`, Up shows `mine`, and Down returns to
-/// `!first`.
+/// Spec: with `first` in the transcript and `mine` typed, Up shows `first` with the caret at its end, and typing `!`
+/// makes the draft `first!`. The prompt history holds `first` then `mine`, Up shows `mine`, and Down returns to
+/// `first!`.
 #[gpui::test]
 fn an_edit_during_a_walk_keeps_the_set_aside_draft_in_the_history(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -11317,7 +11462,7 @@ fn an_edit_during_a_walk_keeps_the_set_aside_draft_in_the_history(cx: &mut TestA
     h.type_in("!");
     assert_eq!(
         h.read(|view, cx| view.draft(cx)).as_deref(),
-        Some("!first"),
+        Some("first!"),
         "the premise: the edit went into the recalled entry"
     );
     assert_eq!(h.history(), ["first", "mine"]);
@@ -11326,7 +11471,7 @@ fn an_edit_during_a_walk_keeps_the_set_aside_draft_in_the_history(cx: &mut TestA
     keys(h.cx, "down");
     assert_eq!(
         h.read(|view, cx| view.draft(cx)).as_deref(),
-        Some("!first"),
+        Some("first!"),
         "Down returns to the edited entry, the new draft"
     );
 }
@@ -12952,7 +13097,7 @@ fn recalled_text_never_borrows_the_drafts_recording_range(cx: &mut TestAppContex
             h.type_in("!");
         }
         keys(h.cx, "enter");
-        assert_eq!(h.sent(), [send_prompt(if edit { "!Read" } else { "Read" })]);
+        assert_eq!(h.sent(), [send_prompt(if edit { "Read!" } else { "Read" })]);
         keys(h.cx, "up up");
         assert_eq!(h.read(|v, _| v.chips()), ["/srv/a.wav"]);
         keys(h.cx, "enter");

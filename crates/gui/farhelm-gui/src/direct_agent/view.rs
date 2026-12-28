@@ -124,10 +124,12 @@
 //! it didn't work and what does, so the view remembers what was asked and when ([`DirectAgentView::stopping`]) and the
 //! activity line says so ([`DirectAgentView::stop_line`]).
 //!
-//! Up on the editor's first line steps back through the prompt history (including the host's undelivered
+//! Up on the editor's first displayed row steps back through the prompt history (including the host's undelivered
 //! messages interleaved with the transcript by ID, then the drafts kept
 //! there and the prompts handed back that found the editor taken, then what the supervisor holds and what is still on
-//! its way, each with nonblank text or chips) and Down on its last line forward again, back to the draft the user left. A walk
+//! its way, each with nonblank text or chips). Each step starts at the end of the recalled text. Both arrows keep
+//! walking from there until the user moves the caret or selects text. Then Up needs the first displayed row again
+//! and Down the last. Down past the newest entry restores the original draft and its selections. A walk
 //! whose entries have all gone (a held prompt taken back by another viewer, or dropped by a failed run) ends on either
 //! arrow, back to that draft. Leaving a walk any other way (sending the entry, running a built-in, Ctrl+C over it,
 //! typing or a paste that ends it) keeps that draft in the prompt history instead, as Ctrl+C keeps a draft it clears
@@ -2371,6 +2373,14 @@ struct HistoryEntry {
     payload: PromptDraft,
 }
 
+/// Byte ranges and their directions, active first, as the editor takes them back.
+type PromptSelections = Vec<(Range<usize>, bool)>;
+
+/// Recall and take-back start after the displayed spelling, which may be longer than the host's.
+fn end_caret(text: &str) -> PromptSelections {
+    vec![(text.len()..text.len(), false)]
+}
+
 /// A walk through the prompt history: the entry shown, and the draft to put back past the newest one.
 ///
 /// While a walk is under way the editor shows an entry, not the user's draft, so the draft set aside here is what the
@@ -2389,6 +2399,10 @@ struct Browse {
     shown: Option<HistorySource>,
     /// Keep what Enter means with the text, even when the walk shows identical text.
     draft: PromptDraft,
+    /// Only this walk can put the original selections back. A draft saved to history is recalled like any other.
+    selections: PromptSelections,
+    /// Where the last step left the caret, until the user moves it.
+    recall_caret: Option<usize>,
     /// In attachment order. These ids belong to the view and never enter history.
     chip_ids: Vec<usize>,
 }
@@ -2413,13 +2427,15 @@ impl Browse {
     }
 
     /// On a miss restore the whole draft without adding it to history or retiring its note.
-    fn show(mut self, entries: &[HistoryEntry]) -> (PromptDraft, Option<Self>) {
+    fn show(mut self, entries: &[HistoryEntry]) -> (PromptDraft, PromptSelections, Option<Self>) {
         match entries.get(self.index) {
             Some(entry) => {
                 self.shown = entry.source.clone();
-                (entry.payload.clone(), Some(self))
+                let text = &entry.payload.draft.text;
+                self.recall_caret = Some(text.len());
+                (entry.payload.clone(), end_caret(text), Some(self))
             }
-            None => (self.draft, None),
+            None => (self.draft, self.selections, None),
         }
     }
 }
@@ -5923,7 +5939,7 @@ impl DirectAgentView {
     }
 
     /// The editor offered Up or Down: take up a form that opened over it, move the open slash-command menu's highlight,
-    /// or walk prompt history from the first or last line. Only the buttons can take an arrow as a choice.
+    /// or walk prompt history. Only the buttons can take an arrow as a choice.
     fn vertical(
         &mut self,
         vertical: Vertical,
@@ -5940,12 +5956,11 @@ impl DirectAgentView {
         else {
             return false;
         };
-        // The open slash-command menu takes the arrows ahead of the prompt history: its draft is one line, where Up
-        // would otherwise start a walk.
+        if state.holds_marked_text(window, cx) {
+            return false;
+        }
+        // The open slash-command menu takes the arrows ahead of the prompt history, even on a wrapped row.
         if self.slash_shown_open(window, cx).is_some() {
-            if state.holds_marked_text(window, cx) {
-                return false;
-            }
             if let Some(row) = self.slash.step(vertical) {
                 self.choose_row(row, true, cx);
             }
@@ -5954,18 +5969,36 @@ impl DirectAgentView {
         // A repeat crossing from the slash menu into an empty editor must not recall an old prompt
         // while a permission request waits (R-7H6BW).
         if self.guards_history_repeats(self.rendered_ask.is_some(), cx)
-            && !state.is_composing(window, cx)
             && crate::focus::key_held(cx)
         {
             return true;
         }
-        let (line, lines) = state.caret_line(cx);
-        match vertical {
-            Vertical::Up if line == 0 => self.browse(true, &state, window, cx),
-            Vertical::Down if line + 1 == lines && self.history.is_some() => {
-                self.browse(false, &state, window, cx)
+        let older = matches!(vertical, Vertical::Up);
+        if !older && self.history.is_none() {
+            return false;
+        }
+        if self
+            .history
+            .as_ref()
+            .is_none_or(|walk| walk.recall_caret.is_none())
+        {
+            let (row, rows) = state.caret_visual_row(cx);
+            if (older && row != 0) || (!older && row + 1 != rows) {
+                return false;
             }
-            Vertical::Up | Vertical::Down => false,
+        }
+        self.browse(older, &state, window, cx)
+    }
+
+    /// Moving away and back still gives the next arrow to the editor. Observe each change since recall,
+    /// including mouse selections.
+    fn composer_moved(&mut self, cx: &mut Context<Self>) {
+        if let Some(walk) = &mut self.history
+            && let Some(at) = walk.recall_caret
+            && let Some(composer) = &self.composer
+            && composer.state.selections(cx) != [(at..at, false)]
+        {
+            walk.recall_caret = None;
         }
     }
 
@@ -6128,6 +6161,16 @@ impl DirectAgentView {
         if entries.is_empty() && self.history.is_none() {
             return false;
         }
+        // Reinstalling the oldest entry would put the caret back at the end on every Up.
+        // With no ID, the walk follows the position, just as in Browse::step.
+        if older
+            && let Some(walk) = &self.history
+            && let Some(first) = entries.first()
+            && first.source == walk.shown
+            && (walk.shown.is_some() || walk.index == 0)
+        {
+            return walk.recall_caret.is_some();
+        }
         let walk = match self.history.take() {
             Some(walk) => walk.step(older, &entries),
             None if older => {
@@ -6136,18 +6179,22 @@ impl DirectAgentView {
                     index: entries.len() - 1,
                     shown: None,
                     draft: self.shown_draft(),
+                    selections: state.selections(cx),
+                    recall_caret: None,
                     chip_ids: self.chips.iter().map(|chip| chip.id).collect(),
                 }
             }
             None => return false,
         };
-        let (shown, history) = walk.show(&entries);
+        let (shown, selections, history) = walk.show(&entries);
         self.history = history;
         self.show_draft(shown);
         if self.refusal == Some(ViewRefusal::Static(CHOICES_ROOM_TEXT)) {
             self.refusal = None;
         }
-        state.set_text(self.slash.draft.text.clone(), window, cx);
+        // Clear Undo across prompts. A completion would let Undo bring back another entry's text
+        // without its chips or its command identity.
+        state.replace_prompt(self.slash.draft.text.clone(), selections, window, cx);
         // A walk is not an edit, so it never opens the menu (R-51AQN); nor may a menu already registered but hidden
         // for lack of room (`slash::MENU_MIN_ROOM`) come back over the entry once there is room again.
         self.slash.close(window, cx);
@@ -6704,7 +6751,7 @@ impl DirectAgentView {
         }
         // The chips stay, and with them which of them are recordings.
         forget_instructions(&mut self.recordings);
-        state.set_text(command.text.clone(), window, cx);
+        state.replace_prompt(command.text.clone(), end_caret(&command.text), window, cx);
         self.clear_answer_pick();
         self.slash.draft = command;
         self.keep_current_ranges(cx);
@@ -6755,7 +6802,7 @@ impl DirectAgentView {
         }) = editor
         {
             self.recordings = recordings;
-            state.set_text(draft.text.clone(), window, cx);
+            state.replace_prompt(draft.text.clone(), end_caret(&draft.text), window, cx);
             // Restoring a message bypasses the editor's change notification.
             self.clear_answer_pick();
             self.slash.draft = draft;
@@ -10989,6 +11036,7 @@ impl DirectAgentView {
         if self.composer.is_none() {
             let state = TextInputState::new_composer(1, window, cx);
             let edits = state.subscribe_composer_edits(window, cx, Self::composer_changed);
+            let movement = state.observe_composer(cx, Self::composer_moved);
             let enter = state.subscribe(window, cx, |view: &mut Self, event, window, cx| {
                 // The editor never answers permissions, and a repeat must not send twice (R-9K1CK).
                 if let TextInputEvent::Submitted { held: false } = event {
@@ -11007,7 +11055,7 @@ impl DirectAgentView {
                 max_rows: TextInputState::COMPOSER_MAX_ROWS,
                 room_for_menu: true,
                 room_for_padding: false,
-                _events: Subscription::join(edits, enter),
+                _events: Subscription::join(Subscription::join(edits, movement), enter),
             });
             // Focus that reached the view before its editor existed goes on now.
             if self.focus.is_focused(window) {
@@ -13404,6 +13452,8 @@ mod history_exit_tests {
             index: 0,
             shown: None,
             draft: slash::message("/clear").into(),
+            selections: vec![(2..5, true)],
+            recall_caret: None,
             chip_ids: vec![],
         }
     }
@@ -13425,9 +13475,10 @@ mod history_exit_tests {
         ] {
             let draft = walk();
             let expected = draft.draft.clone();
-            let (restored, history) = draft.step(older, &entries).show(&entries);
+            let (restored, selections, history) = draft.step(older, &entries).show(&entries);
             assert!(history.is_none());
             assert_eq!(restored, expected);
+            assert_eq!(selections, [(2..5, true)]);
         }
     }
 
