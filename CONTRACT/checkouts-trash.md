@@ -63,7 +63,8 @@ consent for permanent deletion is in the destructive-consent part.
 - R-SD38R: The global confirmation sits in a bounded keyboard-scrollable region above the footer, focused on open;
   per-host ones stay in their section; cancelling or dismissing either returns focus to where it was before it opened
   (R-DK175).
-- R-D9SQ8: Trash's initial focus is footer Close; Tab goes header close, archive body, then footer actions.
+- R-D9SQ8: Trash starts on footer Close. Tab visits header close, archive body, the global confirmation or refusal when
+  present, then footer actions.
 
 **Deleting from the trash**
 
@@ -319,7 +320,7 @@ review
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/trash/dialog/tests.rs::opening_measures_each_reachable_host_and_starts_on_footer_close,
-review
+test:crates/gui/farhelm-gui/src/trash/dialog/tests.rs::a_local_refusal_can_be_read_from_the_keyboard, review
 
 ### R-3Q9K1: Bulk delete sends frozen batches
 

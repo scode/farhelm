@@ -4140,11 +4140,8 @@ impl Render for Launcher {
             if reveal_wait {
                 frame = frame.notices_from_start();
             }
-            // The region is bounded, so a tall question or a long failure runs out of view. From an answer inside, the
-            // stop lets the user page back through what they are asked without answering it: focus reveals Cancel at
-            // the bottom of the sandbox question. A message without a control is a stop itself, or its end could not be
-            // read from the keyboard at all. Scrolling away from an answer is safe: the question ignores Enter and
-            // Space on an answer that is out of view (`prompt.rs`).
+            // Name the region for what it holds when it takes focus itself. The user can also page
+            // back through the question from an answer. See R-930QX if that hides the focused answer.
             frame = frame.notices_stop(if self.sandbox_inline(cx).is_some() {
                 "Creation confirmation"
             } else {

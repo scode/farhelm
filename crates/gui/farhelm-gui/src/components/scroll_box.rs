@@ -18,12 +18,11 @@
 //!   stop"). A body with a control is reached through that control, and the focus coordinator scrolls it into view.
 //!   Whether the body holds one is known only after layout, so the focus coordinator's scroll region reports it
 //!   ([`focus::ScrollRegion::report`](crate::focus::ScrollRegion::report)). Unlike the old one, a stop that has focus
-//!   stays until focus leaves it, also once the body holds a tab stop again (R-KNSJK). A dialog's notices region gets
-//!   the same stop under the same rule ([`DialogFrame::notices_stop`](super::DialogFrame::notices_stop)), as the old
-//!   Trash dialog's global confirmation was that same `ScrollRegion`. Because that region holds a question's answers,
-//!   it also takes Page Up, Page Down, Home and End from a control inside it
-//!   ([`scroll_from_controls`](super::scroll_from_controls)), which the stop never does; every dialog body takes those
-//!   keys from its controls the same way, stop or no stop.
+//!   stays until focus leaves it, also once the body holds a tab stop again (R-KNSJK).
+//!   [Dialog notices](super::DialogFrame::notices) get the same stop under the same rule by default.
+//!   [`notices_stop`](super::DialogFrame::notices_stop) only overrides its name. Both regions take Page Up, Page
+//!   Down, Home and End from controls inside them through [`scroll_from_controls`](super::scroll_from_controls).
+//!   That lets the user read a long question while keeping focus on an answer.
 //!
 //! What both share, through [`scroll_stop`](super::scroll_stop), which takes its Tab reach, ring and role from
 //! [`focus_stop`](super::focus_stop), the stop without the keys that a place where focus rests (a session pane's

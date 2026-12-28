@@ -460,6 +460,25 @@ fn tab_from_the_editors_fields_reaches_its_pinned_cancel_then_save(cx: &mut Test
     );
 }
 
+/// The form can scroll independently of a long refusal. Tab must take the user
+/// to the refusal itself to read its last line before retrying the creation.
+#[test]
+fn a_recipe_save_refusal_scrolls_before_retry() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let (mut helm, cx) = show(cx, Vec::new());
+        open_editor(&mut helm, cx, "recipe-new");
+        fill(cx, "recipe-name", "rust-dev");
+        super::tests::read_refusal_and_retry(
+            &mut helm,
+            cx,
+            Method::Post,
+            "/api/tensorlake/recipes",
+            "recipe-editor-error",
+            &["recipe-cancel", "recipe-save"],
+        );
+    });
+}
+
 // ---- Saving a recipe that exists -----------------------------------------------------------------------------------
 
 /// Save writes the whole recipe, so a draft that dropped or blanked a choice the user never touched would silently

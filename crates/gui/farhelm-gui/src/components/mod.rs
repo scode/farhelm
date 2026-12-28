@@ -954,8 +954,8 @@ pub(crate) fn split_scroll_stop_on(
 /// scrolling container. It is the other half of a region that holds controls, where [`scroll_stop`] is no stop (and
 /// would refuse its keys anyway, since they are its own only while it holds focus itself): without it, a question's
 /// text scrolled above view stays there while one of its answers holds focus, and a long dialog body stays where it
-/// is while a control near its top does. Every dialog's body takes it, as do, among others, the notices given their
-/// stop and an anchored question's card (R-4QMTF has the rule and its exceptions).
+/// is while a control near its top does. Every dialog's body and notices take it, as does an anchored question's
+/// card (R-4QMTF has the rule and its exceptions).
 ///
 /// Only those four keys, and only unmodified: a narrower port than WebKit, which also scrolled on Up and Down from a
 /// focused button. The arrows are left out because some controls pass them on rather than stopping them (a closed

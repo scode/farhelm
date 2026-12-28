@@ -1689,10 +1689,18 @@ impl Render for AddHostDialog {
                 HostIcon::Cloud,
             ),
         };
-        // The recipe editor's answers take the footer while it is open, as the old dialog's did.
         let frame = match editor {
-            Some(editor) => DialogFrame::new("add-host", "Add host", body, Vec::new())
-                .notices(crate::settings::RecipeEditor::actions(&editor, cx)),
+            Some(editor) => {
+                // Only the message scrolls. With Save inside the notices, Home could scroll it out
+                // of view while it still had focus and would still take Enter.
+                let (actions, outcome) = crate::settings::RecipeEditor::actions(&editor, cx);
+                let frame = DialogFrame::new("add-host", "Add host", body, Vec::new())
+                    .footer_actions(actions);
+                match outcome {
+                    Some(message) => frame.notices(message),
+                    None => frame,
+                }
+            }
             None if answering => DialogFrame::new("add-host", "Add host", body, Vec::new()),
             None => {
                 let frame = DialogFrame::new("add-host", "Add host", body, vec![cancel, main]);

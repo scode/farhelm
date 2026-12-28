@@ -28,9 +28,9 @@
 //!   ([`listing::Batch`]), and the counts, size and host names they name. The question is drawn in the prompt's plain
 //!   look inside the old band, a red-tinted strip under a red rule, for as long as it is open ([`Inline::is_open`],
 //!   read while drawing). A host's band is inside its card, under its header; the global one in the frame's bounded
-//!   region above the footer's actions ([`DialogFrame::notices`]), which scrolls on its own and is drawn only while
-//!   that question is open. Page Up, Page Down, Home and End scroll that region from an answer inside it
-//!   ([`DialogFrame::notices_stop`]), so a warning taller than the region stays readable by keyboard (R-SD38R: "a
+//!   region above the footer's actions ([`DialogFrame::notices`]). Page Up, Page Down, Home and End scroll that
+//!   region from an answer inside it or from the message itself if a refusal replaces the question.
+//!   This keeps a warning taller than the region readable by keyboard (R-SD38R: "a
 //!   bounded keyboard-scrollable region above the footer"). Focus starts on Delete permanently (R-YNKQ8: bulk
 //!   trash deletion starts on its confirming answer), scrolled into view by the focus coordinator; Cancel or Escape on
 //!   the question returns focus to where it was before the question opened (R-DK175, R-SD38R), read from before the
@@ -49,7 +49,8 @@
 //!   available, as in the old dialog: one asks its own question in place of the open one. A host's question opening or
 //!   closing moves the rows under it, so either restarts the settle pause.
 //! - **Focus.** It starts on the footer's Close, and Tab goes header close, the archive list's controls (or, while none
-//!   of them can take focus, the list's own stop, "Trashed checkouts"), then the footer's Close and Delete all
+//!   of them can take focus, the list's own stop, "Trashed checkouts"), the global question or refusal if present,
+//!   then the footer's Close and Delete all
 //!   (R-D9SQ8). While it has focus, the list's stop keeps it when a read ends and the controls come back. A button that
 //!   becomes unavailable while it has focus keeps it, a pressed Delete included, until its row goes
 //!   ([`Drawing::offered`]). Close, the header's close and Escape are never unavailable, and closing never cancels a

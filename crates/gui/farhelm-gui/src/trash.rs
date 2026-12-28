@@ -550,7 +550,7 @@ impl TrashButton {
             Dialog {
                 view: dialog.clone().into(),
                 container: cx.focus_handle(),
-                // The footer's Close (R-D9SQ8: "Trash's initial focus is footer Close").
+                // The footer's Close (R-D9SQ8).
                 start,
                 subject: None,
                 // The dialog has no one main action for Enter on its empty space.
