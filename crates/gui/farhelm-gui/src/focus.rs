@@ -1270,7 +1270,7 @@ fn home(window: &Window, cx: &App) -> Option<FocusHandle> {
 /// [`choose_terminal`] does not go through here: it focuses the chosen terminal at once, usually before its first
 /// frame, which is safe, since the frame on screen then drew focus (on the row the user chose) and GPUI reports the
 /// focus lost if the next frame does not draw the terminal.
-fn drawn_home(window: &Window, cx: &App) -> Option<FocusHandle> {
+pub(crate) fn drawn_home(window: &Window, cx: &App) -> Option<FocusHandle> {
     home(window, cx).filter(|home| is_drawn(home, window, cx))
 }
 

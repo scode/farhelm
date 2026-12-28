@@ -75,9 +75,8 @@
 //! A marked row ([`super::marking`]) draws a 3-pixel marker down its leading edge, in the accent fill, or in the fill's
 //! ink on the selected row, whose accent fill it keeps; an unselected marked row is tinted as well (`marked_bg`). The
 //! marker is the item's last child, so it paints over the open control's hover fill, as the old `::before` did with
-//! `z-index: 1`, and it takes no width from the row. Nothing about the mark reaches assistive technology, as in the
-//! old app, whose `data-session-marked` was for its stylesheet and its tests; tests find the marker by its debug
-//! selector, `session-marked-<key>`.
+//! `z-index: 1`, and it takes no width from the row. The open button's description announces the mark separately
+//! from the item's selected state. Tests find the marker by its debug selector, `session-marked-<key>`.
 //!
 //! **An environment session** ([`super::environment`]) draws its provider's mark in the locality slot in place of the
 //! host mark (named `Sandbox` or `Container`, [`row_marks::environment_mark`]), and its last line names the host by its
@@ -97,10 +96,10 @@
 use farhelm_helm_client::Collections;
 use farhelm_proto::ui_channel::{HostView, SessionRow};
 use gpui::{
-    AnyElement, App, ClickEvent, Div, ElementId, Entity, FocusHandle, FontWeight,
-    HoverListenerMode, InteractiveElement, IntoElement, MouseButton, ParentElement, SharedString,
-    Stateful, StatefulInteractiveElement, Styled, WeakEntity, Window, div,
-    prelude::FluentBuilder as _, px, relative,
+    AnyElement, App, ClickEvent, Div, ElementId, Entity, FontWeight, HoverListenerMode,
+    InteractiveElement, IntoElement, MouseButton, ParentElement, SharedString, Stateful,
+    StatefulInteractiveElement, Styled, WeakEntity, Window, div, prelude::FluentBuilder as _, px,
+    relative,
 };
 
 use super::environment::{self, Environment};
@@ -266,20 +265,19 @@ impl Inks {
 /// Draw `session`'s row, its animations at the list's `steps`, `menu`, its actions menu button, at its end, and `bell`,
 /// its notification bell, before its age when it has one ([`crate::notices_bell::bell`]). `drag` is the row's part of a
 /// pin drag ([`super::pin_drag::paint`]): its grip, its lift, its drop line and its bounds' recorder. `card` is the
-/// row's summary card ([`SummaryCard::of`]), its open control's hover help. `focus` is the row's own focus handle,
-/// which the list owns and registers with its list state: the row's item tracks it so it contains whichever of the
-/// row's controls holds focus, and never takes focus itself. `hover` is where the item records whether the pointer is
+/// row's summary card ([`SummaryCard::of`]), its open control's hover help. The list owns `focus` for both the
+/// row's item and its open button. `hover` is where the item records whether the pointer is
 /// over it, for the menu button's reveal. `marked` draws the marked look. `group` names the displayed group, including
 /// while the hovered list holds a moved member in its former slot. `list` is the session list
 /// the row reports activation to: a plain click opens the session and clears the marks, Shift or Cmd or Ctrl marks
-/// instead (a Shift press can also begin a sweep, which the list decides), and the keyboard's Enter and Space carry no
-/// modifiers, so they always open. The list supplies `recovery` while it still has the window to capture the
+/// instead (a Shift press can also begin a sweep, which the list decides). M toggles the focused open button's
+/// mark, while Enter and Space always open. The list supplies `recovery` while it still has the window to capture the
 /// session and host shown with a post-Stop Suspend button.
 #[allow(
     clippy::too_many_arguments,
     reason = "one row's inputs, all drawn from by one function"
 )]
-pub(crate) fn row(
+pub(super) fn row(
     session: Listed,
     collections: &Collections,
     selected: bool,
@@ -290,7 +288,7 @@ pub(crate) fn row(
     bell: Option<AnyElement>,
     drag: super::pin_drag::RowPaint,
     card: Entity<SummaryCard>,
-    focus: &FocusHandle,
+    focus: &super::RowFocus,
     hover: RowHover,
     list: &WeakEntity<SessionList>,
     recovery: Option<crate::components::Button>,
@@ -369,6 +367,11 @@ pub(crate) fn row(
             .text(format!(". {}", words.accessible_text()))
             .into(),
         None => words,
+    };
+    let words = if marked {
+        format!("Marked. {}", words.accessible_text()).into()
+    } else {
+        words
     };
     let help = place.place(HoverHelp::card(summary::CARD_WIDTH, card, words));
     let grouped = group.is_some();
@@ -503,6 +506,7 @@ pub(crate) fn row(
         px(0.)
     };
     let mut control = ListRow::new(id.clone(), label, help, Role::Button)
+        .focus(&focus.open)
         .selected(selected)
         .content_indent(indent)
         .paint_hover_fill(drag.membership_outline.is_none())
@@ -564,6 +568,7 @@ pub(crate) fn row(
     // took them, since neither of those handles a right press or that key itself ([`SessionList::open_context_menu`]).
     let (pressed_list, pressed_key) = (list.clone(), session.key.to_owned());
     let (keyed_list, keyed_key) = (list.clone(), session.key.to_owned());
+    let open = focus.open.clone();
     let item = item
         .on_mouse_down(MouseButton::Right, move |event, window, cx| {
             cx.stop_propagation();
@@ -577,11 +582,27 @@ pub(crate) fn row(
                 let _ = keyed_list.update(cx, |list, cx| {
                     list.open_context_menu(&keyed_key, None, window, cx);
                 });
+            } else if !event.is_held
+                && !event.keystroke.modifiers.modified()
+                && event.keystroke.key == "m"
+                && open.is_focused(window)
+            {
+                // M belongs to this button alone. A wheel scroll can leave it focused far from the
+                // viewport, in which case the first press only shows the user what they would mark.
+                cx.stop_propagation();
+                let _ = keyed_list.update(cx, |list, cx| {
+                    if list.current.read(cx).is_some_and(|current| {
+                        !current.hosts_shown && !current.pin_drag.borrow().dragging()
+                    }) && list.reveal_open_button(&keyed_key, &open, window, cx)
+                    {
+                        list.row_clicked(&keyed_key, Gesture::Toggle, cx);
+                    }
+                });
             }
         });
     // A press on the item's own space leaves focus where it is (`OnPress::Keep`): the controls inside take their
     // presses first, and the handle is no tab stop.
-    focus::track(item, focus, focus::OnPress::Keep)
+    focus::track(item, &focus.container, focus::OnPress::Keep)
         .role(Role::ListItem)
         .aria_label(item_label)
         .aria_selected(selected)

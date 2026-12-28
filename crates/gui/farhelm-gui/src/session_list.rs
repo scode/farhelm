@@ -49,12 +49,15 @@
 //! scroll. Rows in view are laid out afresh on every frame, so a pushed change that changes a row's height shows at
 //! once.
 //!
-//! Keyboard focus needs two things the virtualization would otherwise take away:
+//! Keyboard focus across virtualized rows:
 //!
 //! - **A focused row stays drawn.** Each row's item carries a focus handle the list owns, one that never takes focus
 //!   itself but contains whichever of the row's controls holds it, and every row's handle is registered with the list
 //!   state, which keeps drawing the row that contains focus when it scrolls out of view (the cookbook's trap: a
 //!   control's handle kept in its element state ends with the row's last frame, and focus with it).
+//! - **The Sessions shortcut can reach a row before its first frame.** The list owns the open button's tab stop too,
+//!   so [`SessionList::focus_open_session`] can move focus in the key handler. A later frame has no say in where
+//!   focus goes if the user has already moved on.
 //! - **Tab walks the whole list.** GPUI's Tab order holds only what was painted, so when the keyboard moves focus into
 //!   a row the list scrolls its neighbors into view ([`SessionList::reveal_focused`]); the next Tab or Shift+Tab then
 //!   finds the next row painted (R-W4PPP). Only the keyboard: a click that focuses a
@@ -317,7 +320,16 @@ const ROW_OVERDRAW: f32 = 100.;
 /// lines. The list needs an estimate for every row to know how far it can scroll; a row's real height replaces it once
 /// the row is drawn, so the estimate only has to be close. Compact rows are about two thirds of it, and keep it all the
 /// same: a toggle of the density changes no row's estimate, and the rows drawn after it measure themselves.
-const ROW_HEIGHT_HINT: f32 = 50.;
+pub(crate) const ROW_HEIGHT_HINT: f32 = 50.;
+
+/// The virtual list needs the container to keep drawing a row while any of its controls has focus.
+/// The Sessions shortcut needs the button itself, including when the row has never been drawn.
+/// Only session rows track the open button, so a header gains no tab stop.
+#[derive(Clone)]
+struct RowFocus {
+    container: FocusHandle,
+    open: FocusHandle,
+}
 
 /// The session list view. The main view holds one for the window's life.
 ///
@@ -358,14 +370,14 @@ pub struct SessionList {
     /// The virtualized rows' state: their count, measured heights, scroll position and focus handles. Kept in step
     /// with the store by [`SessionList::sync_rows`] at the top of every frame; it holds no session data of its own.
     rows: ListState,
-    /// The displayed session and group keys, each with its item's focus handle:
+    /// The displayed session and group keys, each with its item's focus handles:
     /// how a frame tells whether the rows or their order changed, and what the item callback draws by index. That is
     /// the displayed order (pins first, as the order hold keeps it), which is also what the hold snapshots when the
     /// pointer takes it, not the helm's.
-    entries: Rc<[(String, FocusHandle)]>,
-    /// Each listed session's row focus handle (see the module docs), owned here so it outlives a frame in which the
-    /// row is not drawn and stays the same across rebuilds; dropped once the session is no longer listed.
-    row_focus: HashMap<String, FocusHandle>,
+    entries: Rc<[(String, RowFocus)]>,
+    /// Keep both handles across reorders and frames in which the row is offscreen. Drop them when the row leaves
+    /// the displayed order, including when a filter or a collapsed group hides it.
+    row_focus: HashMap<String, RowFocus>,
     /// The heading's Templates button's focus handle, owned here so it outlives a frame: the Templates dialog names it
     /// as its opening button, which gets focus back when the dialog closes only if it held focus as the dialog opened
     /// (R-DK175).
@@ -735,21 +747,24 @@ impl SessionList {
     /// gives them again: the frame that changed the width is laid out without them, and the next restores them.
     ///
     /// `keys` is `None` when the listing has the same sessions in the same order as `entries` (the caller compares, so
-    /// an unchanged frame allocates nothing). Returns whether it gave the estimates, which the caller follows with one
-    /// more frame: the first layout drops them right after this frame's sync, and nothing else may draw again soon.
+    /// an unchanged frame allocates nothing). Returns whether the caller has to ask for one more frame, since nothing
+    /// else may draw again soon. That is so when it gave the estimates (the first layout drops them right after this
+    /// frame's sync) and while [`Self::reveal_focused`] waits for a row's first frame.
     fn sync_rows(&mut self, keys: Option<Vec<String>>, window: &Window, cx: &App) -> bool {
         if let Some(keys) = keys {
             let listed: HashSet<&str> = keys.iter().map(String::as_str).collect();
             self.row_focus
                 .retain(|key, _| listed.contains(key.as_str()));
             let row_focus = &mut self.row_focus;
-            // Not a tab stop: the row's handle only contains its controls' focus, and never takes focus itself.
             self.entries = keys
                 .into_iter()
                 .map(|key| {
                     let handle = row_focus
                         .entry(key.clone())
-                        .or_insert_with(|| cx.focus_handle())
+                        .or_insert_with(|| RowFocus {
+                            container: cx.focus_handle(),
+                            open: cx.focus_handle().tab_stop(true),
+                        })
                         .clone();
                     (key, handle)
                 })
@@ -757,7 +772,9 @@ impl SessionList {
             let top = self.rows.logical_scroll_top();
             self.rows.splice_focusable(
                 0..self.rows.item_count(),
-                self.entries.iter().map(|(_, handle)| Some(handle.clone())),
+                self.entries
+                    .iter()
+                    .map(|(_, row)| Some(row.container.clone())),
             );
             self.rows.scroll_to(top);
             self.hinted_width = None;
@@ -776,8 +793,7 @@ impl SessionList {
             // focus move would scroll rows that are fully visible. The frame the caller asks for judges it instead.
             return true;
         }
-        self.reveal_focused(window, cx);
-        false
+        self.reveal_focused(window, cx)
     }
 
     /// Once per focus move the keyboard made, if focus is now inside a row: scroll a neighbor that is not fully in view
@@ -795,22 +811,31 @@ impl SessionList {
     /// the list before the click's release, which would then land on another element and be lost. The once-per-move
     /// check also keeps a wheel scroll after a Tab from being fought, since a wheel does not change the flag. Accepted
     /// edge case: Escape out of a menu opened at an edge row may scroll the list by up to a row.
-    fn reveal_focused(&mut self, window: &Window, cx: &App) {
+    ///
+    /// Returns whether the focused button isn't drawn yet, so this has to look again on the next frame.
+    fn reveal_focused(&mut self, window: &Window, cx: &App) -> bool {
         let focused = window.focused(cx);
         let seen = self.focus_seen.as_ref().and_then(WeakFocusHandle::upgrade);
         if focused == seen {
-            return;
+            return false;
+        }
+        // The Sessions shortcut can focus a button before its row is drawn. The last frame doesn't say then which row
+        // has focus, so judge its neighbors on the next one. If that doesn't draw the button either, focus goes home.
+        if focused.as_ref().is_some_and(|focused| {
+            !focused.is_rendered(window) && self.entries.iter().any(|(_, row)| row.open == *focused)
+        }) {
+            return true;
         }
         self.focus_seen = focused.as_ref().map(FocusHandle::downgrade);
         if !focus::last_input_was_keyboard(window, cx) {
-            return;
+            return false;
         }
         let Some(ix) = self
             .entries
             .iter()
-            .position(|(_, handle)| handle.contains_focused(window, cx))
+            .position(|(_, row)| row.container.contains_focused(window, cx))
         else {
-            return;
+            return false;
         };
         // Judged from the last layout, before any reveal in this pass moves the scroll position.
         let key = &self.entries[ix].0;
@@ -840,6 +865,7 @@ impl SessionList {
             // reveal when the rows differ in height.
             self.rows.scroll_to_reveal_item(ix);
         }
+        false
     }
 
     /// Scroll by what `control`, the drawn bounds of a control in a row, and its focus ring lack in the list's view.
@@ -895,7 +921,7 @@ impl SessionList {
             && self
                 .entries
                 .iter()
-                .any(|(key, row)| key == open && !row.contains_focused(window, cx))
+                .any(|(key, row)| key == open && !row.container.contains_focused(window, cx))
         {
             replace_yolo::reveal_again(open, cx);
         }
@@ -931,6 +957,81 @@ impl SessionList {
             self.rows.scroll_to_reveal_item(ix);
             cx.notify();
         }
+    }
+
+    /// A shortcut from the rail belongs to Sessions only while Sessions is showing. Check the drawn path too,
+    /// since the pane and notices beside the list have controls of their own.
+    pub(crate) fn sessions_sidebar_focused(&self, window: &Window, cx: &App) -> bool {
+        self.current
+            .read(cx)
+            .is_some_and(|current| !current.hosts_shown)
+            && window
+                .context_stack()
+                .iter()
+                .any(|context| context.contains(crate::actions::SESSIONS_CONTEXT))
+    }
+
+    /// Move directly to the open button in the displayed order. A hidden session leaves the user's filter and
+    /// collapsed groups alone. All gives the keyboard a way back into the list without changing either.
+    pub(crate) fn focus_open_session(
+        &mut self,
+        key: &str,
+        mark: &Mark,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let open = self.row_focus.get(key).map(|row| row.open.clone());
+        if let Some(open) = &open {
+            self.reveal_open_button(key, open, window, cx);
+        }
+        self.hide_hosts(cx);
+        focus::focus_control(open.as_ref().unwrap_or(&self.all_focus), mark, window, cx);
+    }
+
+    /// Reveal the open button, returning whether it was already visible enough to mark. Require the whole
+    /// button when it fits. In a viewport shorter than the button accept any visible part.
+    /// A tall row may have a question below it. The row can intersect the viewport while its button is hidden.
+    /// Put a row that is wholly out of view at the top, as [`Self::reveal_answer`] does.
+    fn reveal_open_button(
+        &mut self,
+        key: &str,
+        open: &FocusHandle,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let view = self.rows.viewport_bounds();
+        let Some(ix) = self.entries.iter().position(|(listed, _)| listed == key) else {
+            return false;
+        };
+        // Hosts replaces the list, so what was last drawn can be stale after a resize.
+        let hosts = self.current.current(cx).hosts_shown;
+        if !hosts
+            && self.row_in_view(key)
+            && let Some(button) = focus::control_bounds(open, window, cx)
+        {
+            // The outer row can scroll sideways independently of this list. A clipped rail
+            // alone is harmless. Only refuse M if the button itself needs revealing.
+            if button.top() >= view.top() && button.bottom() <= view.bottom()
+                || button.size.height > view.size.height && button.intersects(&view)
+            {
+                if button.left() >= px(0.) {
+                    return true;
+                }
+            } else {
+                self.scroll_to_control(button);
+            }
+        } else {
+            // Scrolling by the shortest distance could stop short even for a row that has been drawn,
+            // because the rows on the way to it may only have estimated heights.
+            self.rows.scroll_to(ListOffset {
+                item_ix: ix,
+                offset_in_item: px(0.),
+            });
+        }
+        // An unmounted button can be offscreen in both directions. Reveal both in one press.
+        crate::main_view::reveal_sidebar(window, cx);
+        cx.notify();
+        false
     }
 
     /// Bring `answer`, the drawn bounds of a button in `key`'s row, into the list's view, and return whether it was out
@@ -1183,7 +1284,8 @@ impl Render for SessionList {
             });
         }
         if self.sync_rows(keys, window, cx) {
-            cx.notify();
+            // A notify made while drawing is dropped, and an idle window may not draw again by itself (R-6A4K7).
+            window.defer(cx, |window, _| window.refresh());
         }
         self.reveal_yolo_question(selected.as_deref(), window, cx);
         let shared = self.current.current(cx).rows.clone();
@@ -1354,7 +1456,7 @@ impl Render for SessionList {
                         } else if let Some(header) = headers.get(key) {
                             groups::draw_header(
                                 header,
-                                focus,
+                                &focus.container,
                                 &shared,
                                 &pin_drag,
                                 &weak,
@@ -1426,7 +1528,7 @@ fn draw_row(
     pin_drag: &pin_drag::Shared,
     weak: &WeakEntity<SessionList>,
     key: &str,
-    focus: &FocusHandle,
+    focus: &RowFocus,
     selected: bool,
     marked: bool,
     group: Option<&str>,
@@ -1447,7 +1549,7 @@ fn draw_row(
     };
     let hover = row::RowHover::of(key, window, cx);
     // Two of the menu button's reveal reasons, which only the row knows: the pointer over it, focus inside it.
-    let row_active = hover.hovered(cx) || focus.contains_focused(window, cx);
+    let row_active = hover.hovered(cx) || focus.container.contains_focused(window, cx);
     let menu = menu::menu_button(shared, weak, key, &title, selected, row_active, window, cx);
     // A retired session draws no bell: closing one writes a read mark, and such a session supports Delete only.
     let bell = (!retired)
@@ -1663,8 +1765,7 @@ pub(crate) fn cancel_drag(window: &Window, cx: &mut App) {
 
 /// Resolve the list from the event's window. Scenes without a main view have no sidebar.
 fn window_list(window: &Window, cx: &App) -> Option<Entity<SessionList>> {
-    let root = window.root::<gpui_component::Root>()??;
-    let main = root.read(cx).view().clone().downcast::<MainView>().ok()?;
+    let main = MainView::for_window(window, cx)?;
     Some(main.read(cx).session_list().clone())
 }
 

@@ -70,8 +70,8 @@ itself in the session-list part.
 
 - R-Q4HRN: The **Hosts** control swaps session content for host management, keeping query, sort, selection and details
   choice; attention hosts stay visible when closed.
-- R-84SW3: All, a host avatar, an accepted quick-switcher pick or launcher handoff (Clone, Restart with…, Replace with…
-  included) returns to Sessions; a refused one does not.
+- R-84SW3: The Sessions focus shortcut from a session home, All, a host avatar, an accepted quick-switcher pick or
+  launcher handoff (Clone, Restart with…, Replace with… included) returns to Sessions; a refused one does not.
 - R-JB20V: Host and session reading, sounds and in-flight host work continue while Hosts conceals them; rail menus and
   host dialogs stay available over Sessions.
 - R-TK8NV: Hosts never opens by itself.
@@ -420,11 +420,12 @@ review
 
 ### R-84SW3: What returns from Hosts to Sessions
 
-All or a host avatar returns to Sessions, as does an accepted quick-switcher pick or New handoff: the session header's
-Clone, Restart with… and Replace with… are included, and so is the interrupted card's Replace with…. A refused handoff
-leaves the panel as it was.
+The Sessions focus shortcut from a session home, All or a host avatar returns to Sessions, as does an accepted
+quick-switcher pick or New handoff: the session header's Clone, Restart with… and Replace with… are included, and so is
+the interrupted card's Replace with…. A refused handoff leaves the panel as it was.
 
 enforced_by:
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::session_list_keys_leave_hosts_and_keep_a_hidden_selection,
 test:crates/gui/farhelm-gui/src/session_list/host_rail/tests.rs::choosing_all_or_a_host_returns_from_the_panel_to_sessions,
 test:crates/gui/farhelm-gui/src/session_list/quick_switcher/tests.rs::a_pick_leaves_the_hosts_panel_and_a_refused_widening_keeps_both_choices,
 test:crates/gui/farhelm-gui/src/session_list/order/tests.rs::the_new_action_leaves_the_hosts_panel_only_when_new_opens,

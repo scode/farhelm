@@ -51,6 +51,25 @@ fn release(cx: &mut VisualTestContext, at: Point<Pixels>, mods: Modifiers) {
     test_support::settle(cx);
 }
 
+/// A sweep owns the range until release. Letting go of Shift while still holding the mouse must not let M
+/// remove the focused row from that range.
+#[gpui::test]
+fn m_leaves_a_sweep_alone(cx: &mut TestAppContext) {
+    let (_fake, _list, cx) = open_list(cx, fleet(&["a", "b", "c", "d"]));
+    cx.update(|_, cx| crate::focus::set_click_focuses_controls(true, cx));
+    press(cx, "session-row-b", shift());
+    let at = drag_to(cx, "session-row-d", Modifiers::none());
+    assert_eq!(markers(cx), ["b", "c", "d"]);
+    assert_eq!(
+        test_support::focused_id(cx).as_deref(),
+        Some("session-row-b")
+    );
+    test_support::keys(cx, "m");
+    assert_eq!(markers(cx), ["b", "c", "d"]);
+    release(cx, at, Modifiers::none());
+    assert_eq!(markers(cx), ["b", "c", "d"]);
+}
+
 /// The press is the anchor, even when a different session is open. Moving back shrinks the range and returning to
 /// the source ends with that row alone. A later press outside the rows must not revive the original button click.
 #[gpui::test]

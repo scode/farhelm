@@ -5286,19 +5286,34 @@ mod tests {
     /// original row intact.
     #[farhelm_testtrace::test]
     async fn export_carries_effective_voice_preferences() {
+        check_voice_export("cmd-n", "bad\n", None).await;
+        // A newly reserved shortcut must leave a valid preamble alone.
+        for chord in ["cmd-b", "ctrl-shift-b", "cmd-,"] {
+            check_voice_export(chord, "Listen.", Some("Listen.")).await;
+        }
+    }
+
+    /// Compare what the live helm and a fresh import see. Putting the
+    /// original shortcut back into the file simulates an older export
+    /// made while that chord was still available.
+    async fn check_voice_export(chord: &str, preamble: &str, expected_preamble: Option<&str>) {
         let (_source_dir, source) = store().await;
         populate_source(&source);
-        exec(
-            &source,
-            "UPDATE preferences SET voice_shortcut = 'cmd-n', voice_preamble = 'bad' || char(10)",
-        );
+        source
+            .conn()
+            .lock()
+            .execute(
+                "UPDATE preferences SET voice_shortcut = ?1, voice_preamble = ?2",
+                [chord, preamble],
+            )
+            .expect("seed stored voice preferences");
         let raw = || read_preferences(&source.conn().lock()).expect("stored preferences");
         let stored = raw();
-        assert_eq!(stored.voice_shortcut.as_deref(), Some("cmd-n"));
-        assert_eq!(stored.voice_preamble.as_deref(), Some("bad\n"));
+        assert_eq!(stored.voice_shortcut.as_deref(), Some(chord));
+        assert_eq!(stored.voice_preamble.as_deref(), Some(preamble));
         let live = source.preferences().await.expect("live preferences");
         assert_eq!(live.voice_shortcut, None);
-        assert_eq!(live.voice_preamble, None);
+        assert_eq!(live.voice_preamble.as_deref(), expected_preamble);
 
         let bundle = source
             .export_config_bundle(ExportConfigRequest::default())
@@ -5316,6 +5331,19 @@ mod tests {
         let after = raw();
         assert_eq!(after.voice_shortcut, stored.voice_shortcut);
         assert_eq!(after.voice_preamble, stored.voice_preamble);
+
+        let old = rewrite(&bundle.bytes, |conn, _| {
+            assert_eq!(
+                conn.execute("UPDATE preferences SET voice_shortcut = ?1", [chord])
+                    .unwrap(),
+                1
+            );
+        });
+        assert_eq!(
+            refusal(load(&destination, &old).await).to_string(),
+            "the bundle's voice dictation shortcut is not valid",
+            "{chord}"
+        );
     }
 
     /// The dictation shortcut and preamble travel with other portable

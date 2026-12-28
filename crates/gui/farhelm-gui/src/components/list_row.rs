@@ -22,8 +22,8 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, ClickEvent, ElementId, InteractiveElement, IntoElement, MouseButton,
-    MouseDownEvent, ParentElement, Pixels, RenderOnce, Role, SharedString,
+    AnyElement, App, ClickEvent, ElementId, FocusHandle, InteractiveElement, IntoElement,
+    MouseButton, MouseDownEvent, ParentElement, Pixels, RenderOnce, Role, SharedString,
     StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder as _, px,
 };
 
@@ -41,6 +41,7 @@ pub struct ListRow {
     help: HoverHelp,
     role: Role,
     selected: bool,
+    focus: Option<FocusHandle>,
     content_indent: Pixels,
     paint_hover_fill: bool,
     lines: Vec<AnyElement>,
@@ -64,6 +65,7 @@ impl ListRow {
             help,
             role,
             selected: false,
+            focus: None,
             content_indent: px(0.),
             paint_hover_fill: true,
             lines: Vec::new(),
@@ -76,6 +78,12 @@ impl ListRow {
     /// rings under keyboard focus in the on-fill ink rather than the accent (the module docs say why).
     pub fn selected(mut self, selected: bool) -> Self {
         self.selected = selected;
+        self
+    }
+
+    /// Use a tab stop owned by the list so it can focus this button even before the row is drawn.
+    pub(crate) fn focus(mut self, handle: &FocusHandle) -> Self {
+        self.focus = Some(handle.clone());
         self
     }
 
@@ -120,11 +128,13 @@ impl ListRow {
 impl RenderOnce for ListRow {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let palette = theme::palette(cx);
-        let focus = focus::control_handle(
-            ElementId::Name(format!("{}-focus", self.id).into()),
-            window,
-            cx,
-        );
+        let focus = self.focus.unwrap_or_else(|| {
+            focus::control_handle(
+                ElementId::Name(format!("{}-focus", self.id).into()),
+                window,
+                cx,
+            )
+        });
         let ring = focus::shows_ring(&focus, window, cx);
         let (hover_fill, ring_color) = if self.selected {
             (palette.accent_fill_hover, palette.on_fill)

@@ -812,17 +812,23 @@ impl DirectAgentView {
 
     /// A review that can grant access lands on the question itself. Another Enter mustn't grant anything.
     /// Ordinary reviews still land on Submit.
-    pub(super) fn focus_dock(&self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(dock) = &self.dock else {
-            return;
-        };
-        let target = match (dock.form.stage(), dock.form.choice_on_screen(), &dock.input) {
-            (Stage::Review, ..) if dock.form.request().consequential => dock.body.clone(),
-            (Stage::Review, ..) => dock.submit.clone(),
-            (Stage::Fill, None, Some(input)) => input.state.focus_handle(cx),
-            (Stage::Fill, ..) => dock.body.clone(),
-        };
-        focus::focus_control(&target, &focus::Mark::take(cx), window, cx);
+    pub(super) fn dock_focus_target(&self, cx: &App) -> Option<FocusHandle> {
+        let dock = self.dock.as_ref()?;
+        Some(
+            match (dock.form.stage(), dock.form.choice_on_screen(), &dock.input) {
+                (Stage::Review, ..) if dock.form.request().consequential => dock.body.clone(),
+                (Stage::Review, ..) => dock.submit.clone(),
+                (Stage::Fill, None, Some(input)) => input.state.focus_handle(cx),
+                (Stage::Fill, ..) => dock.body.clone(),
+            },
+        )
+    }
+
+    /// Opening a form or changing steps puts the keyboard where returning home would.
+    fn focus_dock(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(target) = self.dock_focus_target(cx) {
+            focus::focus_control(&target, &focus::Mark::take(cx), window, cx);
+        }
     }
 
     // ---- Keys ------------------------------------------------------------------------------------------------------

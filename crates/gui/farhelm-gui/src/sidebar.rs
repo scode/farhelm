@@ -377,8 +377,12 @@ impl Sidebar {
     /// in `assets/sidebar-width.js` at reference commit `24bc0580`): the pane's floor and the sidebar's 1-pixel edge.
     pub fn floating_header(&mut self, window: &Window, cx: &App) -> Option<AnyElement> {
         let width = self.shown(window, cx);
-        header_floats(width, window)
-            .then(|| header::header(self.readout.clone(), window, cx).into_any_element())
+        header_floats(width, window).then(|| {
+            // Here the header is drawn outside the sidebar's own row, but its controls still belong to it.
+            header::header(self.readout.clone(), window, cx)
+                .key_context(crate::actions::SESSIONS_CONTEXT)
+                .into_any_element()
+        })
     }
 }
 
@@ -456,8 +460,10 @@ impl Render for Sidebar {
             .child(column)
             .child(layers::beside_edge("sidebar-help-edge", window, cx));
         // The column, then the divider's strip over the column's edge and reaching over the pane, its negative right
-        // margin handing those pixels back so the pane starts at the column's edge.
+        // margin handing those pixels back so the pane starts at the column's edge. The context goes around all of it,
+        // so the Sessions focus shortcut also returns home from the version readout and the divider (R-59R82).
         div()
+            .key_context(crate::actions::SESSIONS_CONTEXT)
             .flex()
             .flex_row()
             .flex_none()

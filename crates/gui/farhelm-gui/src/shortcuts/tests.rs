@@ -53,6 +53,9 @@ const CLOSE: &str = "keyboard-shortcuts-close";
 /// The `?` button's id.
 const HELP_BUTTON: &str = "app-help-toggle";
 
+/// The menu button shares the row, so the hint has to say which button takes M.
+const MARK_SESSION: &str = "Mark or unmark a session when its open button has focus";
+
 /// The real main view over the fake helm, shared with the other modules whose chords must open something from a
 /// focused terminal; [`MainWindow::terminal_live`] makes its terminal live.
 type Main<'a> = MainWindow<'a>;
@@ -127,18 +130,9 @@ fn owned(rows: &[(&str, &str, &str)]) -> Vec<(String, String, String)> {
 
 // ---- The table -----------------------------------------------------------------------------------------------------
 
-/// R-1W0T8, R-YHJA3, R-8SP9C: "Each shortcut is shown only in the form this client handles", "New appears only in the
-/// Mac desktop app", and the groups are Sessions, Launching and Terminal, with the quick-launch sequence keys. The
-/// decision that the overview shows Mac or Linux forms by the client it runs in, and that Linux has no New, was the
-/// GPUI migration's orchestrator's, decided on 2026-11-13. A wrong chord here teaches the user a key that does nothing.
-/// The old overview's rows and spellings are the spec for the rest (`keyboard_shortcuts.rs` and its browser test at
-/// reference commit `24bc0580`). Specified, with nothing marked and no number key assigned: Linux's table row for row
-/// in Ctrl+Shift forms (Delete on Backspace, text size on − and +, no New), and the Mac's the same rows in Command
-/// forms with New first under Sessions and Command+Shift for text size. The Terminal group opens with New and Close
-/// terminal tab, whose Mac chord is Delete session's Cmd+W (one chord, which closes the shown shell tab or deletes from
-/// the main terminal) and whose Linux chord is Ctrl+Shift+W. It ends with Paste via file upload (R-MV5XQ), the one
-/// chord that differs in more than its modifier family: Ctrl+Alt+V on Linux, whose Ctrl+Shift+V is Paste, and
-/// Command+Shift+V on a Mac.
+/// Check the whole table on both platforms (R-1W0T8, R-YHJA3, R-8SP9C, R-MV5XQ). The drift test below can
+/// catch a wrong chord but can't tell when a row disappears. In particular, both tables must explain where M
+/// works, and only the Mac table should advertise shortcuts for New and Settings.
 #[test]
 fn each_platform_shows_only_its_own_forms_with_new_on_the_mac_alone() {
     let none = Bindings::default();
@@ -163,6 +157,12 @@ fn each_platform_shows_only_its_own_forms_with_new_on_the_mac_alone() {
     ];
     let mut linux = owned(&[
         ("Sessions", "Quick switcher", "Ctrl+Shift+K"),
+        (
+            "Sessions",
+            "Move focus between the session and the list",
+            "Ctrl+Shift+B",
+        ),
+        ("Sessions", MARK_SESSION, "M"),
         ("Sessions", "Delete session", "Ctrl+Shift+Backspace"),
         ("Sessions", "Rename session", "Ctrl+Shift+L"),
         ("Sessions", "Focus approval dialog", "Ctrl+Shift+A"),
@@ -198,8 +198,15 @@ fn each_platform_shows_only_its_own_forms_with_new_on_the_mac_alone() {
 
     let mut mac = owned(&[
         ("Sessions", "New session", "⌘N"),
+        ("Sessions", "Open Settings", "⌘,"),
         ("Sessions", "Dictate a prompt", "Right Option"),
         ("Sessions", "Quick switcher", "⌘K"),
+        (
+            "Sessions",
+            "Move focus between the session and the list",
+            "⌘B",
+        ),
+        ("Sessions", MARK_SESSION, "M"),
         (
             "Sessions",
             "Delete session unless viewing an extra terminal tab",
@@ -292,6 +299,10 @@ fn runs(platform: Platform, name: &Name) -> Runs {
     let action = |action: &dyn Action| Runs::Action(action.boxed_clone());
     match name {
         Name::Words("New session") => action(&NewSession),
+        Name::Words("Open Settings") => action(&actions::OpenSettings),
+        Name::Words("Move focus between the session and the list") => {
+            action(&actions::ToggleSessionListFocus)
+        }
         Name::Words("New terminal tab") => action(&NewTerminalTab),
         // A Mac closes the shown shell tab with Delete's own chord, Cmd+W, which Delete's action handles by closing the
         // tab when one is shown (`main_view`'s `delete_or_close_tab`); Linux has a chord and an action of its own.
@@ -423,10 +434,12 @@ fn check_chord(platform: Platform, chord: Chord, runs: Runs, what: &str, cx: &gp
                         "{what} on {platform:?}: its row's chord here is not bound to {}",
                         action.name()
                     ),
-                    // A shortcut of the other platform alone (New, the Mac's; Close terminal tab, Linux's), whose
-                    // binding the keymap builds through a function the tests can call.
+                    // Use the same binding constructor the other platform installs.
                     None => {
                         let binding = match platform {
+                            Platform::Mac if action.partial_eq(&actions::OpenSettings) => {
+                                actions::open_settings_binding()
+                            }
                             Platform::Mac => actions::new_session_binding(),
                             Platform::Linux => actions::close_terminal_tab_binding(),
                         };
@@ -506,15 +519,16 @@ fn check_chord(platform: Platform, chord: Chord, runs: Runs, what: &str, cx: &gp
 /// platforms, with ⚡ marked and all ten number keys assigned so every row is drawn: every chord the table shows runs
 /// the action its row names. A shortcut matched by position agrees with its physical-key row (key and exact modifiers).
 /// Any other shortcut is bound to its action by this platform's installed keymap in Farhelm's context, and, for the
-/// other platform, its chord is that action's app-shortcut row in the terminal key table (New, the Mac's alone, and
+/// other platform, its chord is that action's app-shortcut row in the terminal key table (New and Settings on Mac, and
 /// Close terminal tab, Linux's alone, through their binding functions; Close terminal tab's Mac chord is Delete
 /// session's Cmd+W). Paste via file upload, which only a focused terminal or directly integrated agent's surface
 /// answers, is checked against the terminal's own row of the terminal key table on both platforms, and this platform's
 /// keymap must run it with a terminal focused. Quick launch is checked as bound to its action alone and inside a
-/// sequence. Menu hints and the approval card must spell the same chords as the dialog rows.
+/// sequence. Menu hints and the approval card must spell the same chords as the dialog rows. The mark key has no
+/// app-wide binding, so press the key the table shows on the focused session button and check the visible mark.
 #[gpui::test]
 fn every_chord_the_table_shows_runs_the_action_its_row_names(cx: &mut TestAppContext) {
-    test_support::install(cx);
+    let mut main = open_main(cx, fleet(Preferences::default()));
     let bindings = Bindings {
         marked: Some("deploy".to_owned()),
         keys: crate::templates::shortcuts::KEYS
@@ -522,7 +536,7 @@ fn every_chord_the_table_shows_runs_the_action_its_row_names(cx: &mut TestAppCon
             .map(|digit| (digit.to_owned(), format!("t{digit}")))
             .collect(),
     };
-    cx.update(|cx| {
+    main.cx.update(|_, cx| {
         for platform in [Platform::Mac, Platform::Linux] {
             let mut chords = 0;
             for section in sections(platform, &bindings, "right-option") {
@@ -564,6 +578,18 @@ fn every_chord_the_table_shows_runs_the_action_its_row_names(cx: &mut TestAppCon
             );
         }
     });
+
+    let (_, _, mark) = table(THIS_PLATFORM, &bindings)
+        .into_iter()
+        .find(|(_, name, _)| name == MARK_SESSION)
+        .expect("the Sessions group lists the mark key");
+    main.terminal_live();
+    keys(main.cx, actions::SESSION_LIST_FOCUS_CHORD);
+    assert_eq!(focused_id(main.cx).as_deref(), Some("session-row-a"));
+    assert!(!test_support::drawn(main.cx, "session-marked-a"));
+    keys(main.cx, &mark.to_ascii_lowercase());
+    assert_eq!(focused_id(main.cx).as_deref(), Some("session-row-a"));
+    assert!(test_support::drawn(main.cx, "session-marked-a"));
 }
 
 // ---- Opening from the chord -----------------------------------------------------------------------------------------

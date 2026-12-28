@@ -1,5 +1,5 @@
-//! The Keyboard shortcuts overview: a dialog listing every app-wide shortcut, the terminal's Paste via file upload, and
-//! the keys inside a quick-launch sequence, each in the one form this client handles, with the current ⚡ template and
+//! The Keyboard shortcuts overview lists every app-wide shortcut, the session row's mark key, the terminal's Paste via
+//! file upload and the keys inside a quick-launch sequence in this client's form, with the current ⚡ template and
 //! the assigned number keys. The terminal's other keys (Paste, Copy, Select All, Shift+PageUp and Shift+PageDown) are
 //! not listed.
 //!
@@ -150,8 +150,8 @@ fn wording(name: &Name) -> (String, Option<(String, &str)>) {
 enum Keys {
     /// A chord, in this platform's form.
     Chord(Chord),
-    /// Keys typed inside an armed quick-launch sequence, which no binding takes (the sequence's key capture reads
-    /// them), spelled as the old rows spelled them: "Space", "1–9, 0".
+    /// Keys read directly by the focused session button or an armed quick-launch sequence.
+    /// Their row names say where they work, since the keymap has no binding for them.
     Typed(&'static str),
     /// The pushed binding may be a lone modifier. It has no fixed keymap row.
     Voice(String),
@@ -171,8 +171,8 @@ struct Section {
     rows: Vec<Row>,
 }
 
-/// The overview's groups and rows on `platform`, with the ⚡ row and the assigned number keys from `bindings`: the old
-/// `rows`, row for row. Keys used only inside other dialogs are not listed (R-8SP9C).
+/// The overview's groups and rows on `platform`, with the ⚡ row and the assigned number keys from `bindings`.
+/// See R-8SP9C for which local keys belong here.
 ///
 /// Voice is configurable and Mac-only. Fixed app shortcuts generally use Command on a Mac and Ctrl+Shift on Linux.
 /// The old split between chords that follow the operating system and chords that follow the build (R-1W0T8) comes
@@ -210,10 +210,16 @@ fn sections(platform: Platform, bindings: &Bindings, voice: &str) -> Vec<Section
     let mut sessions = Vec::new();
     if mac {
         sessions.push(words("New session", app("N")));
+        sessions.push(words("Open Settings", app(",")));
         sessions.push(words("Dictate a prompt", Keys::Voice(voice_label(voice))));
     }
     sessions.extend([
         words("Quick switcher", app("K")),
+        words("Move focus between the session and the list", app("B")),
+        typed(
+            "Mark or unmark a session when its open button has focus",
+            "M",
+        ),
         words(
             if mac {
                 "Delete session unless viewing an extra terminal tab"
@@ -255,9 +261,7 @@ fn sections(platform: Platform, bindings: &Bindings, voice: &str) -> Vec<Section
         typed("In a sequence: cancel", "Escape"),
     ]);
 
-    // Paste via file upload is the one row only a focused terminal or directly integrated agent's surface answers
-    // (R-8SP9C lists it in the dialog although the dialog's other rows are app-wide). Its Linux chord is Ctrl+Alt+V,
-    // since Ctrl+Shift+V is Linux's Paste.
+    // Paste via file upload uses Ctrl+Alt+V on Linux, since Ctrl+Shift+V is Linux's Paste.
     let paste_via_file_upload = Keys::Chord(Chord {
         modifiers: ChordModifiers {
             command: mac,

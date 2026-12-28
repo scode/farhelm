@@ -67,8 +67,8 @@ use crate::actions::{
     TemplateNumberKey,
 };
 use crate::actions::{
-    CloseTerminalTab, DeleteSession, FocusApprovalCard, NewSession, NewTerminalTab, QuickSwitcher,
-    RenameSession, TemplateList,
+    CloseTerminalTab, DeleteSession, FocusApprovalCard, NewSession, NewTerminalTab, OpenSettings,
+    QuickSwitcher, RenameSession, TemplateList, ToggleSessionListFocus,
 };
 use crate::components::{Banner, Button, HoverHelp, Role, Tier};
 use crate::components::{scroll_from_controls, scroll_handle};
@@ -110,12 +110,22 @@ const MAIN_PANE_CHILD: usize = 1;
 /// The pane always fits the window, whose minimum width is more than the pane's floor, so all of it is then in view.
 /// Nothing moves when it already is, or in a window without a main view (a test's).
 pub(crate) fn reveal_main_pane(window: &Window, cx: &App) {
+    reveal_column(MAIN_PANE_CHILD, window, cx);
+}
+
+/// The sidebar is the first child of the same horizontal scroller (R-3WZ1J).
+pub(crate) fn reveal_sidebar(window: &Window, cx: &App) {
+    reveal_column(0, window, cx);
+}
+
+/// Ask the row to show one column without changing the saved sidebar width.
+fn reveal_column(index: usize, window: &Window, cx: &App) {
     let row = cx
         .try_global::<MainRows>()
         .and_then(|rows| rows.0.get(&window.window_handle().window_id()))
         .and_then(WeakEntity::upgrade);
     if let Some(row) = row {
-        row.read(cx).0.scroll_to_item(MAIN_PANE_CHILD);
+        row.read(cx).0.scroll_to_item(index);
     }
 }
 
@@ -166,6 +176,21 @@ pub struct MainView {
 }
 
 impl MainView {
+    /// Resolve page controls from the event's window. Notices and standalone scenes have no main view.
+    pub(crate) fn for_window(window: &Window, cx: &App) -> Option<Entity<Self>> {
+        let root = window.root::<gpui_component::Root>()??;
+        root.read(cx).view().clone().downcast::<Self>().ok()
+    }
+
+    /// The key interceptor needs the pane before the binding becomes indistinguishable from a menu action.
+    pub(crate) fn composing_in_window(window: &mut Window, cx: &mut App) -> bool {
+        let Some(main) = Self::for_window(window, cx) else {
+            return false;
+        };
+        let pane = main.read(cx).session_pane.clone();
+        SessionPane::surface_is_composing(&pane, window, cx)
+    }
+
     /// The main view, following the operating system's appearance, the layer manager, the connection, the notice
     /// center and the helm's stored appearance while it lives.
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -231,6 +256,53 @@ impl MainView {
     fn keyboard_held_elsewhere(&self, window: &mut Window, cx: &mut App) -> bool {
         layers::focus_layer_open(window, cx)
             || SessionPane::surface_is_composing(&self.session_pane, window, cx)
+    }
+
+    /// Recheck ownership at dispatch. The tree can still describe a menu that the gear press
+    /// just dismissed, or the page before a dialog opened.
+    fn open_settings(&mut self, _: &OpenSettings, window: &mut Window, cx: &mut Context<Self>) {
+        if !layers::focus_layer_open(window, cx) {
+            self.session_list
+                .update(cx, |list, cx| list.open_settings(window, cx));
+        }
+    }
+
+    /// Move focus within the open session, leaving selection, visits and marks alone. A card can be home,
+    /// and a direct agent forwards focus from its home to a sibling control. A header or approval button is
+    /// outside both destinations and keeps focus.
+    fn toggle_session_list_focus(&self, window: &mut Window, cx: &mut App) {
+        if self.keyboard_held_elsewhere(window, cx) {
+            return;
+        }
+        let Some(key) = self.session_pane.read(cx).open_key(cx) else {
+            return;
+        };
+        // A selection can change before its pane mounts. Never pair the new row with the old home.
+        if crate::local_state::selected(cx).as_ref() != Some(&key) {
+            return;
+        }
+        let Some(home) = crate::focus::drawn_home(window, cx) else {
+            return;
+        };
+        let mark = Mark::take(cx);
+        if home.is_focused(window)
+            || self
+                .session_pane
+                .read(cx)
+                .forwarded_home_focused(&home, window, cx)
+        {
+            reveal_sidebar(window, cx);
+            self.session_list.update(cx, |list, cx| {
+                list.focus_open_session(&key, &mark, window, cx);
+            });
+        } else if self
+            .session_list
+            .read(cx)
+            .sessions_sidebar_focused(window, cx)
+        {
+            reveal_main_pane(window, cx);
+            crate::focus::focus_control(&home, &mark, window, cx);
+        }
     }
 
     /// The Delete shortcut on `platform`: on a Mac, Cmd+W closes the open session's shown shell tab when one is shown
@@ -304,6 +376,7 @@ impl Render for MainView {
         let state = session::connection(cx)
             .map(|connection| connection.read(cx).state().clone())
             .unwrap_or(ChannelState::Connecting);
+        let layer_open = layers::focus_layer_open(window, cx);
         let body = if state == ChannelState::Connected {
             // Under its own key, apart from the pane's id, as the anchor's element state must be.
             let pane_anchor = Anchor::for_element("main-pane-anchor", window, cx);
@@ -327,6 +400,11 @@ impl Render for MainView {
                 .flex()
                 .flex_col()
                 .size_full()
+                // A menu disables the Mac command by keeping its handler off the overlay's path.
+                // Leave it on the page so the gear can dispatch before the next draw.
+                .when(layer_open, |body| {
+                    body.on_action(cx.listener(Self::open_settings))
+                })
                 .children(above_banners)
                 .children(
                     (!posted.is_empty()).then(|| notice_banners(posted, reveal_latest, window, cx)),
@@ -416,6 +494,13 @@ impl Render for MainView {
                     crate::focus::focus_approval_card(window, cx);
                 }
             }))
+            .on_action(cx.listener(|main, _: &ToggleSessionListFocus, window, cx| {
+                main.toggle_session_list_focus(window, cx);
+            }))
+            // Outside a layer the command must also work when focus rests on the window root.
+            .when(state == ChannelState::Connected && !layer_open, |ground| {
+                ground.on_action(cx.listener(Self::open_settings))
+            })
             // Taken whatever the switcher does with it, as a once-per-press shortcut's handler must be (`actions.rs`).
             // The switcher holds the list weakly, so that a pick can show the session it opened.
             .on_action({
