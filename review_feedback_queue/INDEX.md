@@ -48,10 +48,6 @@ consequences.
   dies during delivery, later clearing the credential on the host can leave an extra copy on the machine running
   Farhelm.
 
-- [`trailing-cleanup-loses-new-recipe-base.md`](trailing-cleanup-loses-new-recipe-base.md) — At the reviewed revision, a
-  recipe saved during cleanup could lose its base. Later changes protect ordinary saves on the same helm. No current
-  recurrence has been established.
-
 - [`trailing-sandbox-delete-late-base-change.md`](trailing-sandbox-delete-late-base-change.md) — If sandbox deletion
   times out and you change a recipe while cleanup continues, the snapshot protected at confirmation can be deleted.
 

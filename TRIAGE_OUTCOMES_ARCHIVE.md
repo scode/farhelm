@@ -84766,3 +84766,16 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Stop and Stop and suspend ask once about work and shells. The host refuses newly busy work without consent.
   Change `zusklpsnmokmnupyqvuwoprmtmvowntt`, bookmark `plan/confirm-stop-work/01-outcome`,
   [#7030](https://github.com/scode/farhelm/pull/7030/changes).
+
+## trailing-cleanup-loses-new-recipe-base.md
+
+- Outcome: `discard`
+- Assessment: A recipe saved while a sandbox's snapshots were being cleaned up could lose its base. Already fixed. Each
+  snapshot is now checked against the saved recipes and claimed in one step right before it is deleted
+  (`claim_tensorlake_snapshot_for_delete` in `crates/farhelm-helm/src/environment/recipes.rs`), and recipe saves respect
+  the claim. Checked on main (`18aa078e2`) by reading the code. R-NEGBF names configuration import as a remaining
+  exception, which this finding does not claim to hit. Bucket: `highest` at the reviewed commit.
+- Decision: Recorded on 2026-12-28 without asking, since it is already fixed by
+  [#6783](https://github.com/scode/farhelm/pull/6783/changes) (`95f7b4e62`).
+- Completion criteria: Remove the feedback file and index entry.
+- Execution: complete. Removed during triage.
