@@ -123,6 +123,11 @@ directory, `<slug>` a plan, `<claim>` the id `claim` prints.
 
 ## Reviewing
 
+`review-page` embeds `review.css` in the fragment. Keep that file beside `landing.py`. Serve the result as generated so
+every review gets the wider layout, numbered plan dividers and aligned approval cards. The badges on each “Approve +
+follow council” card show which recommendations it authorizes. They use the same colors and labels as the opinions in
+the blue box. Rating the advice in that box only records feedback.
+
 From a plain git clone of your own (never an executor's or the monitor's checkout), on a fresh `origin/main`:
 
 - `landing.py --checkout <clone> review-page --out <dir>/page.html --monitor-status '<status line>' --total <n> --council <council.json> [--efforts <efforts.json>] <summaries.json>...`

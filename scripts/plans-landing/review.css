@@ -1,0 +1,110 @@
+/* Use the comment column for reading until a comment actually needs it. The artifact places
+   comments beside their quotes from 72rem up. Keep its breakpoint and gutter in sync. */
+.ia-layout {
+  grid-template-columns: minmax(0, 76rem);
+}
+@media (min-width: 72rem) {
+  .ia-layout {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 76rem) minmax(21.5rem, 1fr);
+  }
+  .ia-layout:has(.ia-notes.empty) {
+    grid-template-columns: 1fr minmax(0, 76rem) 1fr;
+  }
+  .ia-layout .ia-notes.empty {
+    display: none;
+  }
+}
+
+.ia-page {
+  overflow-wrap: anywhere;
+  container-type: inline-size;
+}
+.tldr details, .review-plan > .callout:last-child {
+  margin-bottom: 0;
+}
+#overview h2 {
+  margin-top: 1.6rem;
+  padding: 0;
+  border: 0;
+}
+#overview td:first-child {
+  width: 29%;
+}
+#overview td:nth-child(3) {
+  white-space: nowrap;
+}
+
+/* Leave the literal slug alone for comment anchors. Jump links should reveal its divider too. */
+.review-plan {
+  margin-top: 3rem;
+  border-top: 4px solid var(--text);
+}
+.plan-divider {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 0.7rem 0;
+  font-size: 0.85rem;
+}
+.plan-divider strong {
+  text-transform: uppercase;
+  letter-spacing: 0.09em;
+}
+.review-plan > :is(h2, h3) {
+  scroll-margin-top: 4rem;
+  font-size: 1.55rem;
+  padding: 0;
+  margin: 0 0 0.6rem;
+  border: 0;
+}
+.plan-meta, .feedback-label {
+  font-size: 0.9rem;
+}
+.plan-summary {
+  font-size: 1.15rem;
+  margin-bottom: 0.25rem;
+}
+.plan-action, .feedback-label {
+  border-top: 1px solid var(--border-strong);
+  padding-top: 1rem;
+  margin-bottom: 0.65rem;
+  color: var(--text-2);
+}
+
+/* Keep the three targets in one row or one column. A two-plus-one wrap would give the
+   last action a different position depending on the window width. */
+.plan-choices {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.85rem;
+}
+@container (max-width: 54rem) {
+  .plan-choices {
+    grid-template-columns: 1fr;
+  }
+}
+.plan-choices .option {
+  padding: 0.9rem 2.6rem 0.9rem 1rem;
+  line-height: 1.4;
+  gap: 0.3rem;
+}
+/* Only the caption gets secondary text styling. Nested confidence badges belong to the shared theme. */
+.plan-choices .option > span {
+  font-size: 0.9rem;
+  color: var(--text-2);
+}
+.plan-choices .option.ia-choice:hover {
+  border-color: var(--accent);
+}
+.plan-choices .option.ia-selected {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent);
+}
+.plan-choices .option.ia-selected::after {
+  content: "✓";
+  font: bold 1rem var(--font-sans);
+  background: var(--text);
+  color: var(--bg);
+}
+.plan-choices .ia-pick-text {
+  margin-top: 0;
+}

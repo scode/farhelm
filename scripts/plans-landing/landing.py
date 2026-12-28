@@ -1114,6 +1114,11 @@ def _validate_council(council: object, expected: list[str], records: dict[str, s
     return validated
 
 
+def _council_badge(outcome: str) -> str:
+    """Use the same cue for a recommendation and the approval that authorizes it."""
+    return f'<span class="badge {COUNCIL_BADGES[outcome]}">{outcome}</span>'
+
+
 def _render_council(key: str, entry: dict) -> str:
     """Render the product council's opinion on one plan or effort, with a feedback picker of its own.
 
@@ -1125,11 +1130,11 @@ def _render_council(key: str, entry: dict) -> str:
     counts the same as a blank box: the decision stays unreviewed.
     """
     e = html.escape
-    title = '<span class="title">Council\'s opinion (changes nothing on its own)</span>'
+    title = '<span class="title">Council\'s opinion</span>'
     if "unavailable" in entry:
         return f'<div class="callout">{title}<p>No opinion on this one: {e(entry["unavailable"])}</p></div>'
     items = "".join(
-        f'<li><strong>{e(i["about"])}</strong> <span class="badge {COUNCIL_BADGES[i["outcome"]]}">{i["outcome"]}</span>'
+        f'<li><strong>{e(i["about"])}</strong> {_council_badge(i["outcome"])}'
         f'<br>{e(i["opinion"])}</li>'
         for i in entry["items"]
     )
@@ -1139,6 +1144,7 @@ def _render_council(key: str, entry: dict) -> str:
         f'<p><strong>Why:</strong> {e(entry["why"])}</p>'
         f'<p><strong>Where the members differed:</strong> {e(entry["differed"])}</p>'
         f'<details><summary>The members\' full answers</summary><pre>{e(entry["answers"])}</pre></details>'
+        '<p class="feedback-label"><strong>Rate the advice</strong> · Feedback only. This won’t approve the plan or request work.</p>'
         f'<div data-pick="council:{e(key)}" data-label="Council on {e(name)}" '
         'data-placeholder="What did the council get right or wrong? (optional)">'
         '<span data-value="agree">Agree</span>'
@@ -1193,10 +1199,35 @@ def _render_overview_table(
                 "</tr>"
             )
     return [
-        "<h2>At a glance</h2>",
+        '<div id="overview"><h2>At a glance</h2>',
         "<table><thead><tr><th>Plan</th><th>Effort</th><th>Attention</th><th>Summary</th></tr></thead>"
-        f"<tbody>{''.join(rows)}</tbody></table>",
+        f"<tbody>{''.join(rows)}</tbody></table></div>",
     ]
+
+
+def _approval_cards(has_opinion: bool) -> str:
+    """Keep the submission vocabulary stable even when the visible titles are shortened.
+
+    The artifact saves a choice by value and sends its data-label back to the reviewer. Keep the consequence
+    inside the click target so the explanation stays with the right action when the cards stack.
+    """
+    choices = [
+        ("approve", "Approve", "Approve", "Close this plan as it stands."),
+    ]
+    if has_opinion:
+        confident = _council_badge("confident")
+        tentative = _council_badge("tentative")
+        choices.extend([
+            ("approve-follow-council", "Approve and follow the council's recommendation",
+             "Approve + follow council", f"{confident} + {tentative}"),
+            ("approve-follow-council-confident", "Go with the council's opinion where they are confident",
+             "Approve + follow council", f"{confident} only"),
+        ])
+    return "".join(
+        f'<article class="option" data-value="{value}" data-label="{label}">'
+        f'<strong>{title}</strong><span>{effect}</span></article>'
+        for value, label, title, effect in choices
+    )
 
 
 def _render_plan(
@@ -1205,6 +1236,8 @@ def _render_plan(
     report_text: str,
     heading: str,
     *,
+    position: int,
+    count: int,
     has_council_opinion: bool = False,
 ) -> list[str]:
     """Render one landed plan's summary, decision callout, FYI leftovers, collapsed report and approve picker.
@@ -1222,9 +1255,13 @@ def _render_plan(
     decisions, fyis = _split_leftovers(plan)
     badges = _attention_badges(decisions, fyis)
     links = ", ".join(f'<a href="https://github.com/{e(repo)}/pull/{n}/changes">#{n}</a>' for n in plan["prs"])
+    back = '<a href="#overview">Back to overview ↑</a>' if count > 1 else ""
     parts = [
+        f'<section class="review-plan" aria-labelledby="plan-{e(slug)}">',
+        f'<div class="plan-divider"><strong>Plan {position} of {count}</strong>{back}</div>',
         f'<{heading} id="plan-{e(slug)}">{e(slug)}</{heading}>',
-        f'<p class="muted">{badges} {links} · {e(plan["summary"])}</p>',
+        f'<p class="plan-meta">{badges} {links}</p>',
+        f'<p class="plan-summary"><strong>{e(plan["summary"])}</strong></p>',
         f"<p>{e(plan['done'])}</p>",
     ]
     if decisions:
@@ -1240,19 +1277,10 @@ def _render_plan(
     url = f"https://github.com/{e(repo)}/blob/main/plans/reports/{e(slug)}.report.md"
     parts.append(f'<details><summary>Full report (<a href="{url}">on GitHub</a>)</summary>'
                  f"<pre>{e(report_text)}</pre></details>")
-    choices = ['<span data-value="approve">Approve</span>']
-    if has_council_opinion:
-        choices.append(
-            '<span data-value="approve-follow-council">'
-            "Approve and follow the council's recommendation</span>"
-        )
-        choices.append(
-            '<span data-value="approve-follow-council-confident">'
-            "Go with the council's opinion where they are confident</span>"
-        )
-    parts.append(f'<div data-pick="{e(slug)}" data-label="{e(slug)}" '
+    parts.append('<p class="plan-action"><strong>Your decision</strong> · Select one or leave blank for later.</p>')
+    parts.append(f'<div data-pick="{e(slug)}" data-label="{e(slug)}" class="options plan-choices" '
                  'data-placeholder="Follow-up, TODO, or question (optional)">'
-                 f"{''.join(choices)}</div>")
+                 f"{_approval_cards(has_council_opinion)}</div>")
     return parts
 
 
@@ -1335,7 +1363,7 @@ def review_page(plans: list[dict], reports: dict[str, str], repo: str, status: s
         if has_efforts else ""
     )
     council_help = (
-        "<p>When a plan has a council opinion, its picker also offers "
+        "<details><summary>How council choices work</summary><p>When a plan has a council opinion, its picker also offers "
         "<strong>Approve and follow the council's recommendation</strong> (approves the plan and carries out the "
         "council's recommendations for it) and <strong>Go with the council's opinion where they are confident</strong> "
         "(approves the plan and acts only on items where the council is confident, leaving tentative and deadlocked "
@@ -1343,29 +1371,25 @@ def review_page(plans: list[dict], reports: dict[str, str], repo: str, status: s
         "box can still adjust or override any of those (for example, excluding an item).</p>"
         "<p>The separate <strong>Council's opinion</strong> box and its Agree / Partly / Disagree / Skip picker still "
         "change nothing on their own; those answers are only logged to evaluate and improve the council. Pick Skip, or "
-        "leave that box blank, if you'd rather not judge one.</p>"
+        "leave that box blank, if you'd rather not judge one.</p></details>"
         if opinions else ""
     )
+    # Embed only our static stylesheet. The artifact serves a fragment and refreshes it in the open tab.
+    css = pathlib.Path(__file__).with_name("review.css").read_text(encoding="utf-8")
     parts = [
+        f"<style>{css}</style>",
         "<h1>Landed plans to review</h1>",
-        f"<p>The {len(validated_plans)} oldest of {e(total)} landed plans awaiting review, oldest first{order_note}.</p>",
+        f"<p>Showing {len(validated_plans)} of {e(total)} landed plans awaiting review, oldest first{order_note}.</p>",
         f'<div class="tldr">{tldr}'
-        "<p>Pick <strong>Approve</strong> on each plan you want to close (its work stays on main). Write in a plan's "
-        "box for a follow-up, TODO, or question; leave a plan untouched to keep it for later."
+        "<p>Approval ends tracking. The work stays on main. Use the plan’s text box for questions, follow-ups or exceptions."
         f"{effort_help}</p>{council_help}</div>",
     ]
     if len(validated_plans) > 1:
         parts.extend(_render_overview_table(grouped))
-        parts.append("<hr>")
+    # Number in display order, including plans brought together under one effort.
+    position = 0
     for effort, group_plans in grouped:
-        if effort is None:
-            plan = group_plans[0]
-            opinion = opinions.get(plan["slug"])
-            has_opinion = opinion is not None and "unavailable" not in opinion
-            parts.extend(_render_plan(repo, plan, reports[plan["slug"]], "h2", has_council_opinion=has_opinion))
-            if opinion is not None:
-                parts.append(_render_council(plan["slug"], opinion))
-        else:
+        if effort is not None:
             effort_slug, title = effort
             effort_summary = validated_efforts[effort_slug]
             effort_url = f"https://github.com/{e(repo)}/blob/main/efforts/{e(effort_slug)}.md"
@@ -1381,16 +1405,19 @@ def review_page(plans: list[dict], reports: dict[str, str], repo: str, status: s
                 f'<a href="{effort_url}">{e(title)}</a></h2>'
             )
             parts.append(f'<p class="muted">{lead}</p>')
-            for plan in group_plans:
-                opinion = opinions.get(plan["slug"])
-                has_opinion = opinion is not None and "unavailable" not in opinion
-                parts.extend(_render_plan(repo, plan, reports[plan["slug"]], "h3", has_council_opinion=has_opinion))
-                if opinion is not None:
-                    parts.append(_render_council(plan["slug"], opinion))
+        for plan in group_plans:
+            position += 1
+            opinion = opinions.get(plan["slug"])
+            has_opinion = opinion is not None and "unavailable" not in opinion
+            parts.extend(_render_plan(repo, plan, reports[plan["slug"]], "h3" if effort else "h2",
+                                      position=position, count=len(validated_plans), has_council_opinion=has_opinion))
+            if opinion is not None:
+                parts.append(_render_council(plan["slug"], opinion))
+            parts.append("</section>")
+        if effort is not None:
             parts.append(effort_picker(repo, effort_slug, title, effort_summary))
             if opinions:
                 parts.append(_render_council(f"effort:{effort_slug}", opinions[f"effort:{effort_slug}"]))
-        parts.append("<hr>")
     return "\n".join(parts) + "\n"
 
 
