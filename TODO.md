@@ -51,6 +51,34 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Plan follow-ups
 
+- Keep the launcher modal while it saves either Restart setup preference. Block edits, closing and another launch, pause
+  the Undo timer, and show a failure before releasing the form. Preserve the confirmed launch on success when still
+  valid. No additional Undo warning. From plan `launcher-choices-and-undo`. Plan: `plans/queue/modal-restart-save.md`.
+- Preserve cursor and selection as audio arrives. Put the cursor at the end on recall or return, restore the old draft
+  selection and make history navigation respect wrapped lines after editing or moving. From plan
+  `recall-prompt-attachments`. Plan: `plans/queue/prompt-edit-position.md`.
+- Explain why Stop refused, remove the reload advice and tell agents to ask the user about tabs before retrying. Explain
+  at both grants that Always allow survives refusal and later attempts may close tabs without asking. From plan
+  `agent-stop-card-live-tabs`. Plan: `plans/queue/explain-stop-permissions.md`.
+- Explain exactly which permissions already cover session management on a host, including broader grants and exceptions.
+  From plan `settings-switch-clicks`. Plan: `plans/queue/explain-stop-permissions.md`.
+- Identify filtered sessions at Quit and let users copy local drafts and interrupted or unconfirmed messages with
+  delivery status from Session unavailable. From plan `visible-quit-warnings`. Effort:
+  `efforts/direct-agent-experience.md`. Plan: `plans/queue/copy-unavailable-drafts.md`.
+- Check idle scrolling for Replace permission answers and host attention jumps, fixing confirmed failures only. Explain
+  how to reach the next session in Keyboard shortcuts. From plan `session-list-keys`. Effort:
+  `efforts/user-experience-tweaks.md`. Plan: `plans/queue/session-jump-visibility.md`.
+- Make the Sessions shortcut available across the session and return safely to unsent answers. Protect minimized answers
+  from an accidental Stop turn after approval. From plan `safe-approval-return`. Plan:
+  `plans/queue/safe-session-focus.md`.
+- When you dismiss a warning opened from an approval request, keep Enter from deleting interrupted dictation or
+  cancelling an editor with unsaved work. Return to a safe control in the editor or to the session. Keep the existing
+  protections for confirmations and menus. From plan `card-dialog-safe-focus-return`. Plan:
+  `plans/queue/safe-session-focus.md`.
+- Measure reuse of formatted chat history and timing information during streaming replies and ship only if it saves
+  substantial work, stays simple and preserves behavior. See the brief for comparisons and safeguards. From plan
+  `measure-codex-input`. Effort: `efforts/direct-agent-experience.md`. Plan: `plans/queue/reuse-chat-formatting.md`.
+
 ## Near term
 
 - **Let an agent create a host with "Start YOLO sessions without asking" already on.** Support agents being able to
