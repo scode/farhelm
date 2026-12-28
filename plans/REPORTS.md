@@ -22,7 +22,6 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`codex-model-confirm-and-notices`](reports/codex-model-confirm-and-notices.report.md) landed 2026-12-28 in #7058, #7061, #7062: Show the selected Codex model immediately, confirm switches for Restart, and handle startup notices
 - [`rank-usable-launcher-results`](reports/rank-usable-launcher-results.report.md) landed 2026-12-28 in #7081: Rank matching agents above unavailable folder choices in launcher search.
 - [`order-configuration-transfer-results`](reports/order-configuration-transfer-results.report.md) landed 2026-12-28 in #7097: Keep import results through picker cancellation and record transfer failures before a waiting close resumes.
-- [`invalidate-checkout-name-checks`](reports/invalidate-checkout-name-checks.report.md) landed 2026-12-28 in #7102: Reject stale checkout previews after a numbering reset, even on returning to the original destination.
 - [`guard-recording-send`](reports/guard-recording-send.report.md) landed 2026-12-28 in #7103: Keep a double-click on Continue from sending or cancelling a recording.
 - [`remember-skipped-tracking`](reports/remember-skipped-tracking.report.md) landed 2026-12-28 in #7098: Explain skipped conversation tracking after reopening a session.
 - [`absorb-upload-dismiss-clicks`](reports/absorb-upload-dismiss-clicks.report.md) landed 2026-12-28 in #7101: Keep repeated upload Dismiss clicks out of terminal and chat while accepting the next independent click.
