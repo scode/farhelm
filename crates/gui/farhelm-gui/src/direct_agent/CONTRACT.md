@@ -133,7 +133,8 @@ part's; how the surface keeps them is in `INTERNALS.md`.
   idle agent. An optional form keeps Answer on the line even between turns unless a permission request waits. Each
   undelivered prompt's warning quotes its start where available, says whether it might have reached the agent and counts
   the prompt's files. For a lasting refusal (R-48MNQ) the card holds no pulse or spinner handle and draws no spinner
-  even under reduced motion.
+  even under reduced motion. Inset each work summary and its expanded contents together where space permits. Keep reply
+  bullets aligned and preserve the narrow-pane failure indication.
 - R-XJGTX: Desktop side of R-Q52B9: transcript and editor follow shared terminal text size and its shortcut never
   reaches the editor.
 - R-99F5K: Beyond R-Z6HX9/R-EAST9/R-47Y29: on macOS, remote loopback links, tunnelable or not, require the remote-host
@@ -692,6 +693,9 @@ their rows in place live and across reconnects, while any other abnormal stop ro
 open at a normal end adds `N unfinished` until it finishes or the agent is gone, unless output may have been lost. A
 first group whose beginning is cut away says `partial`. Work outside any known turn gets no time.
 
+Inset each work summary and its expanded contents together where space permits. Keep reply bullets aligned and preserve
+the narrow-pane failure indication.
+
 In a pane too narrow for all of it, first replace several counts with one (`21 calls`), then cut that label with `…`,
 then shorten the failures to `N failed`, and last cut what follows them (`N unfinished`, `Turn 48s`). The accessible
 name always says everything, with whether the group is open.
@@ -992,6 +996,10 @@ test:transcript.rs::a_refusal_leaves_an_arriving_thought_whole,
 test:transcript.rs::a_refusal_leaves_the_reply_age_alone,
 test:transcript/work.rs::only_what_went_wrong_starts_open_inside_open_work,
 test:tests/work.rs::a_narrow_heading_keeps_its_failures_and_copies_everything,
+test:tests/work.rs::work_leaves_the_reply_bullets_in_one_column,
+test:tests/work.rs::an_open_group_reflows_as_one_on_resize_and_zoom,
+test:tests/work.rs::a_click_on_a_visible_url_beside_a_cut_stat_opens_the_drawer,
+test:tests/work.rs::the_whole_row_opens_work_and_reattach_keeps_the_reader_in_it,
 test:tests/work.rs::a_heading_names_its_state_counts_and_failures,
 test:transcript.rs::an_answered_ask_leaves_one_record_line, test:tests.rs::waiting_recordings_name_the_users_text_first,
 test:tests.rs::a_recording_copies_only_what_it_discloses, test:tests.rs::a_shortened_tool_path_opens_its_drawer,

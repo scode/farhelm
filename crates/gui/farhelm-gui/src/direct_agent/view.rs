@@ -8877,24 +8877,9 @@ impl DirectAgentView {
         let selected = self
             .selected_rows()
             .is_some_and(|selected| selected.contains(&index));
-        // What open work holds hangs off its heading by a thin line that goes on through the gaps between its rows.
-        // One cell is all it takes, because a narrow pane has few to spare.
-        let step = self.metrics.char_width();
-        div()
+        let target = div()
             .id(row_id(SELECTION_ID, row))
             .debug_selector(move || format!("{SELECTION_ID}-{index}"))
-            .pt(gap)
-            .when(row.nested, |line| {
-                line.relative().pl(step).child(
-                    div()
-                        .absolute()
-                        .top_0()
-                        .bottom_0()
-                        .left(px(PANE_PADDING) + (step / 2.).floor())
-                        .w(px(1.))
-                        .bg(tone_color(Tone::Dim).opacity(0.55)),
-                )
-            })
             .when(selected, |line| {
                 line.bg(theme::color(theme::TERMINAL.ansi[4]).opacity(0.35))
             })
@@ -8927,8 +8912,36 @@ impl DirectAgentView {
                     view.links
                         .released(index, event.position, event.modifiers, window, cx)
                 }),
-            )
-            .child(line)
+            );
+        if !row.nested && !matches!(row.text, RowText::Work(_)) {
+            return target.pt(gap).child(line);
+        }
+        // Only the spacer shrinks. The body reserves the pane floor including padding, gutter and guide.
+        // Give it a zero minimum to avoid probing each sentence for its intrinsic width (R-44AXK). Flex
+        // layout supplies this frame's remaining width for wrapping and title fitting even during resize.
+        // The target and tint span both children. The guide spans the gap above each member.
+        let step = self.metrics.char_width();
+        target.flex().child(div().w(step * 4.).min_w_0()).child(
+            div()
+                .w(crate::sidebar::MAIN_PANE_MIN_WIDTH)
+                .min_w_0()
+                .max_w_full()
+                .flex_grow(1.)
+                .flex_shrink_0()
+                .pt(gap)
+                .when(row.nested, |body| {
+                    body.relative().pl(step).child(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .bottom_0()
+                            .left(px(PANE_PADDING) + (step / 2.).floor())
+                            .w(px(1.))
+                            .bg(tone_color(Tone::Dim).opacity(0.55)),
+                    )
+                })
+                .child(line),
+        )
     }
 
     /// The control that opens and closes a line's long paths and link destinations, around the line itself. `key` and
