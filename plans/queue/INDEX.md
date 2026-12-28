@@ -12,7 +12,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [in-flight 94030a] `settings-switch-clicks.md` — Let people copy switch explanations without changing Settings or Host settings.
 - [complete] `modal-configuration-transfers.md` — Keep Settings modal during import and export and delete obsolete handling of simultaneous edits.
 - [in-flight 09cffb] `launcher-choices-and-undo.md` — Guard launcher tab changes, rank matching setups, explain replacement and restore unanswered setup questions on Undo.
-- [pending] `launcher-draft-exit-warning.md` — Warn before losing a first message.
+- [in-flight d6fd23] `launcher-draft-exit-warning.md` — Warn before losing a first message.
 - [complete] `mac-uninstall-app-path.md` — Point to the right Mac app during uninstall.
 - [in-flight b0462f] `helper-and-hook-guidance.md` — Explain which folder a helper will use.
 - [complete] `explain-installed-hooks.md` — Correct the conversation tracking guides.
