@@ -11,7 +11,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [pending] `visible-quit-warnings.md` — Warn only about unfinished input the user can find and would lose on exit or replacement. (after `recall-prompt-attachments.md`)
 - [in-flight 94030a] `settings-switch-clicks.md` — Let people copy switch explanations without changing Settings or Host settings.
 - [in-flight 9f8339] `modal-configuration-transfers.md` — Keep Settings modal during import and export and delete obsolete handling of simultaneous edits.
-- [pending] `launcher-choices-and-undo.md` — Guard launcher tab changes, rank matching setups, explain replacement and restore unanswered setup questions on Undo.
+- [in-flight 09cffb] `launcher-choices-and-undo.md` — Guard launcher tab changes, rank matching setups, explain replacement and restore unanswered setup questions on Undo.
 - [pending] `launcher-draft-exit-warning.md` — Warn before losing a first message.
 - [pending] `mac-uninstall-app-path.md` — Point to the right Mac app during uninstall.
 - [pending] `helper-and-hook-guidance.md` — Explain which folder a helper will use.
