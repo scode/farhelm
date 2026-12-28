@@ -674,9 +674,8 @@ impl Unavailability {
             Self::Connect(Unavailable::Malformed(_)) => "the reply was invalid",
             Self::Connect(Unavailable::Timeout) => "the connection timed out",
             Self::Connect(Unavailable::Closed) => "the connection closed before a reply arrived",
-            Self::Connect(Unavailable::NotAccepting | Unavailable::Io(_)) => {
-                "the connection failed"
-            }
+            Self::Connect(Unavailable::NotAccepting) => super::client::NOT_ACCEPTING,
+            Self::Connect(Unavailable::Io(_)) => "the connection failed",
             Self::Busy => "the terminal is busy",
             Self::Request(_) => "the terminal didn't answer a request",
             Self::Snapshot(SnapshotError::UnknownVersion(_)) => {
@@ -821,6 +820,15 @@ pub enum HostEvidence {
 }
 
 impl HostStatus {
+    /// Adoption refuses an unpinnable live child. A child pid without a
+    /// start identity therefore means the host already reported a reaped
+    /// child at adoption. A placeholder with no such history has pid zero.
+    /// This can explain a refusal even after contact is lost. It doesn't
+    /// say whether the final screen is ready (R-SMVSX).
+    pub(crate) fn reaped_at_adoption(&self) -> bool {
+        self.child_pid != 0 && self.child_start.is_none()
+    }
+
     /// A program that left its alternate screen showing can no longer
     /// redraw it. Only the exit record settles this, after the last output
     /// and any open synchronized update (R-SMVSX, R-7BF1B).
@@ -1922,6 +1930,8 @@ impl HostTerminal {
             .map_err(|error| unavailable(Unavailability::Request(error)))?;
         // A child the host has already reaped is exited only once the
         // stream's exit record is processed, after the output it left.
+        // HostStatus::reaped_at_adoption relies on this being the only
+        // successful adoption without a child start identity.
         let (liveness, child_start) = match child {
             Child::Running(root) => (Liveness::Running { child: Some(root) }, Some(root.start)),
             Child::Reaped => (Liveness::Running { child: None }, None),

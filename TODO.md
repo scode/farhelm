@@ -119,10 +119,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   prompt whose text remains in history. From plan `returned-prompt-missing-file-row`. Plan:
   `plans/queue/accurate-recall-hints.md`.
 
-- **Explain what holds up Delete.** When Farhelm still knows a tab's shell exited, say cleanup couldn't be confirmed.
-  When only the helper is known to be running but won't accept connections, name it and leave the agent's or shell's
-  status open. From plan `close-and-delete-frozen-shell-tabs`. Plan: `plans/queue/delete-refusal-messages.md`.
-
 ## Near term
 
 - **Let an agent create a host with "Start YOLO sessions without asking" already on.** Support agents being able to

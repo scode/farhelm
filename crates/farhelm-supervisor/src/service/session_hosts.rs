@@ -323,6 +323,9 @@ pub(super) enum RecordedHost {
         tab_id: Option<String>,
         socket: PathBuf,
         peer: HostProcess,
+        /// A short cause for hidden tabs, where we don't display the
+        /// socket or a diagnostic supplied by the other end.
+        problem: Option<&'static str>,
         why: String,
     },
 }
@@ -1137,6 +1140,7 @@ async fn classify(
                 Ok(RecordedHost::Unreadable {
                     socket,
                     peer,
+                    problem: cause.as_ref().map(Unavailability::tab_problem),
                     why,
                     tab_id,
                 })
@@ -1291,6 +1295,41 @@ impl SessionHosts {
         format!("Terminal {}", farhelm_proto::tab_numbers(&tabs)[index])
     }
 
+    /// Describe the shell independently of whether Delete can finish
+    /// cleanup. A fresh reply takes precedence over the old handle, but
+    /// a session tag alone doesn't tell us which tab answered.
+    fn held_shell_exited(&self, tab: &HostTab, status: &crate::hosts::HostStatus) -> bool {
+        if let Some(RecordedHost::Ours { tag, info, .. }) = self
+            .hosts
+            .iter()
+            .find(|host| host.socket() == tab.host.socket())
+        {
+            return matches!(&tag.role, HostRole::Tab { tab_id, .. } if *tab_id == tab.tab_id)
+                && info.child_exit.is_some();
+        }
+        tab.shell_reaped || status.reaped_at_adoption()
+    }
+
+    /// The caller adds the consequence and the recovery advice for
+    /// this kind of Delete. A known exit changes neither.
+    fn unconfirmed_cleanup(&self, tab: &HostTab) -> String {
+        format!(
+            "the shell in {} exited, but Farhelm couldn't confirm that cleanup finished",
+            self.refusal_tab_name(&tab.tab_id)
+        )
+    }
+
+    /// Keep the connection problem unless Delete has since reached
+    /// the terminal itself. In that case the old diagnosis (e.g. that
+    /// the terminal couldn't be identified) can be misleading.
+    fn held_cleanup_problem(&self, tab: &HostTab, reason: &crate::hosts::Unavailability) -> String {
+        let mut why = self.unconfirmed_cleanup(tab);
+        if !self.checked_by_tag(&tab.host) {
+            why.push_str(&format!(" ({})", reason.tab_problem()));
+        }
+        why
+    }
+
     /// The sweep's roots: the program of every answering host of the
     /// session that still runs it, pinned to its start identity over the
     /// connection (two `Info`s around reading the process,
@@ -1356,7 +1395,11 @@ impl SessionHosts {
                     }
                     // Another root that cannot be pinned would refuse even
                     // with consent. Keep checking before offering a warning.
-                    unverified = Some(why);
+                    unverified = Some(if self.held_shell_exited(tab, &status) {
+                        self.held_cleanup_problem(tab, reason)
+                    } else {
+                        why
+                    });
                 }
             }
             match status.pinned_child_root() {
@@ -1497,7 +1540,9 @@ impl SessionHosts {
     /// So its shell may still run, unseen by the user (R-FECXS). The refusal
     /// lasts until the reap's close of the tab has ended the host. A
     /// warning that covered the tabs does not cover this one, since the
-    /// user was not shown it.
+    /// user was not shown it. Even where Close saw the shell exit,
+    /// Delete still has to account for the helper and cleanup. Use
+    /// that exit only to explain what's left to check.
     pub(crate) fn untold(&self, unread: UnreadTabs) -> Option<Untold> {
         // A verified live shell outside the warning always needs a fresh
         // question. It outranks every host whose state is uncertain.
@@ -1505,14 +1550,20 @@ impl SessionHosts {
         let hidden_placeholder = |id: &str| {
             self.placeholder_tabs
                 .iter()
-                .any(|tab| tab.tab_id == id && !tab.host_ended && tab.finished())
+                .find(|tab| tab.tab_id == id && !tab.host_ended && tab.finished())
         };
-        let hidden = || {
-            Untold::Retryable(
+        let hidden = |tab: &HostTab, exited: bool, problem: Option<&str>| {
+            let mut why = if exited {
+                self.unconfirmed_cleanup(tab)
+            } else {
                 "Farhelm lost its connection to a terminal tab and cannot tell \
-             whether its shell is still running"
-                    .to_owned(),
-            )
+                 whether its shell is still running"
+                    .to_owned()
+            };
+            if let Some(problem) = problem {
+                why.push_str(&format!(" ({problem})"));
+            }
+            Untold::Retryable(why)
         };
         for host in &self.hosts {
             // A socket can answer again before the reap restores the
@@ -1528,7 +1579,7 @@ impl SessionHosts {
                 ..
             } = host
                 && info.child_exit.is_none()
-                && hidden_placeholder(tab_id)
+                && hidden_placeholder(tab_id).is_some()
             {
                 return Some(Untold::Live(
                     "a terminal tab that disappeared from the session still has a running shell"
@@ -1544,6 +1595,7 @@ impl SessionHosts {
                 socket,
                 why,
                 tab_id,
+                problem,
                 ..
             } = host
             else {
@@ -1569,7 +1621,24 @@ impl SessionHosts {
                 // A missing socket can hide a placeholder before the
                 // process search finds its host still running. The user
                 // never saw that tab in the warning (R-9BG71).
-                (Some(id), _) if hidden_placeholder(id) => retryable = Some(hidden()),
+                (Some(id), _) if let Some(tab) = hidden_placeholder(id) => {
+                    // A repaired record can be the first source of a
+                    // socket. Otherwise don't carry an exit across a
+                    // record that now points somewhere else.
+                    let same = tab.host.socket() == socket
+                        || matches!(
+                            tab.host.liveness(),
+                            Liveness::Unavailable {
+                                reason: crate::hosts::Unavailability::UnreadableTabRecord(_),
+                                ..
+                            }
+                        );
+                    retryable = Some(hidden(
+                        tab,
+                        same && (tab.shell_reaped || tab.host.status().reaped_at_adoption()),
+                        *problem,
+                    ));
+                }
                 (Some(_), UnreadTabs::EndKnown | UnreadTabs::End) => {}
                 (Some(id), UnreadTabs::Refuse) => {
                     // A failed open can leave only a record (R-QM9QE).
@@ -1593,14 +1662,19 @@ impl SessionHosts {
             }
         }
         for tab in self.tabs.iter().filter(|tab| !tab.host_ended) {
-            match tab.host.liveness() {
+            let status = tab.host.status();
+            match &status.liveness {
                 Liveness::Unavailable { reason, .. } if unread.refuse(tab) => {
                     debug!(tab = %tab.tab_id, %reason, "tab unreadable at Delete's consent check");
-                    let why = format!(
-                        "Farhelm can't tell whether the shell is still running because {} cannot be read ({})",
-                        self.refusal_tab_name(&tab.tab_id),
-                        reason.tab_problem()
-                    );
+                    let why = if self.held_shell_exited(tab, &status) {
+                        self.held_cleanup_problem(tab, reason)
+                    } else {
+                        format!(
+                            "Farhelm can't tell whether the shell is still running because {} cannot be read ({})",
+                            self.refusal_tab_name(&tab.tab_id),
+                            reason.tab_problem()
+                        )
+                    };
                     if unread == UnreadTabs::EndKnown {
                         return Some(Untold::Standing(why));
                     }
@@ -1613,7 +1687,7 @@ impl SessionHosts {
                         .adopted_process()
                         .is_some_and(|host| host.is_running().unwrap_or(true)) =>
                 {
-                    retryable = Some(hidden());
+                    retryable = Some(hidden(tab, self.held_shell_exited(tab, &status), None));
                 }
                 Liveness::Running { .. }
                 | Liveness::Exited { .. }
@@ -2162,7 +2236,7 @@ mod tests {
             start: running.start.wrapping_add(1),
             ..running
         };
-        let untold = |adopted, unread| {
+        let untold = |host, unread| {
             SessionHosts {
                 unrecorded_main_running: false,
                 damaged: Vec::new(),
@@ -2174,7 +2248,7 @@ mod tests {
                     tab_id: "t1".to_owned(),
                     created_ns: 0,
                     scoped: false,
-                    host: HostTerminal::gone_for_test(adopted),
+                    host,
                     shell_reaped: false,
                     end_failed: false,
                     host_ended: false,
@@ -2187,12 +2261,55 @@ mod tests {
             .untold(unread)
         };
         for unread in [UnreadTabs::Refuse, UnreadTabs::EndKnown] {
-            let refused = untold(running, unread);
+            let refused = untold(HostTerminal::gone_for_test(running), unread);
             assert!(
                 matches!(&refused, Some(Untold::Retryable(why)) if why.contains("lost its connection")),
                 "{unread:?}: {refused:?}"
             );
-            assert_eq!(untold(ended, unread), None, "{unread:?}");
+            assert_eq!(
+                untold(HostTerminal::gone_for_test(ended), unread),
+                None,
+                "{unread:?}"
+            );
+        }
+        // A frozen or gone handle can still tell us what the host reported at
+        // adoption. The exit explains the refusal without lifting it.
+        #[cfg(target_os = "linux")]
+        {
+            use crate::hosts::terminal::test_host::{TestHostSpec, adopt_test_host_with};
+            let (host, peer) = adopt_test_host_with(
+                TestHostSpec {
+                    exited: Some(0),
+                    ..Default::default()
+                },
+                crate::hosts::Adoption::Recovered,
+            )
+            .await;
+            peer.kill_child();
+            let frozen = host.unavailable_again(
+                crate::hosts::Unavailability::Connect(crate::hosts::Unavailable::NotAccepting),
+                Some(running),
+            );
+            assert_eq!(frozen.adopted_process(), Some(running));
+            let refused = untold(frozen, UnreadTabs::Refuse);
+            assert!(
+                matches!(&refused, Some(Untold::Retryable(why))
+                if why.contains("shell in a terminal tab exited") && why.contains("cleanup")
+                    && why.contains("helper process appeared to be running")),
+                "{refused:?}"
+            );
+            let gone = HostTerminal::gone(host.socket(), Some(&host));
+            assert_eq!(gone.adopted_process(), Some(running));
+            for unread in [UnreadTabs::Refuse, UnreadTabs::EndKnown] {
+                let refused = untold(gone.clone(), unread);
+                assert!(
+                    matches!(&refused, Some(Untold::Retryable(why))
+                    if why.contains("shell in a terminal tab exited") && why.contains("cleanup")),
+                    "{refused:?}"
+                );
+            }
+            host.abort();
+            peer.close().await;
         }
     }
 
@@ -2371,6 +2488,7 @@ mod tests {
                 socket: socket.clone(),
                 peer,
                 tab_id: Some(id.into()),
+                problem: None,
                 why: "busy".into(),
             }];
             assert_eq!(hosts.untold(UnreadTabs::EndKnown), None);
@@ -2388,13 +2506,14 @@ mod tests {
         hosts.placeholder_tabs.push(hidden);
         for policy in [UnreadTabs::Refuse, UnreadTabs::EndKnown] {
             assert!(
-                matches!(hosts.untold(policy), Some(Untold::Retryable(why)) if why.contains("lost its connection"))
+                matches!(hosts.untold(policy), Some(Untold::Retryable(why)) if why.contains("lost its connection") && why.contains("whether its shell is still running"))
             );
         }
         hosts.hosts = vec![RecordedHost::Unreadable {
             socket: socket.clone(),
             peer,
             tab_id: None,
+            problem: None,
             why: "busy".into(),
         }];
         for policy in [UnreadTabs::Refuse, UnreadTabs::EndKnown] {
@@ -2409,14 +2528,43 @@ mod tests {
             );
         }
         hosts.hosts.clear();
+        let problem =
+            crate::direct_agent::runtime::agent_connect_problem(&ConnectError::Unavailable {
+                reason: crate::hosts::Unavailable::NotAccepting,
+                peer: Some(peer),
+            });
         hosts.agent_hosts.push(RecordedAgentHost::Unreadable {
             socket,
             peer,
-            why: "busy".into(),
+            why: problem.clone(),
         });
         for policy in [UnreadTabs::Refuse, UnreadTabs::EndKnown] {
             assert!(
-                matches!(hosts.untold(policy), Some(Untold::Standing(why)) if why.contains("this session's agent"))
+                matches!(hosts.untold(policy), Some(Untold::Standing(why)) if why.contains("whether this session's agent is still running") && why.contains(&problem))
+            );
+        }
+    }
+
+    /// The agent and terminal should describe the same observation.
+    /// Neither a timeout nor an I/O error identifies a possible helper.
+    #[farhelm_testtrace::test]
+    fn only_a_candidate_justifies_mentioning_a_helper() {
+        use crate::hosts::{Unavailability, Unavailable};
+        let problem = Unavailable::NotAccepting.to_string();
+        assert_eq!(
+            problem,
+            Unavailability::Connect(Unavailable::NotAccepting).tab_problem()
+        );
+        assert!(
+            problem.contains("helper process appeared to be running")
+                && problem.contains("wasn't accepting connections")
+        );
+        for reason in [Unavailable::Timeout, Unavailable::Io("failed".into())] {
+            assert!(!reason.to_string().contains("helper"));
+            assert!(
+                !Unavailability::Connect(reason)
+                    .tab_problem()
+                    .contains("helper")
             );
         }
     }

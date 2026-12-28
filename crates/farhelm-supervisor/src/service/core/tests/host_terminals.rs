@@ -567,6 +567,8 @@ async fn guarded_delete_spares_a_hidden_tab_that_answers_again() {
         listed.tab_id = "t2".into();
         listed.host = sibling.clone();
         tabs.push(listed);
+        // Even an earlier checked exit loses to the live reply.
+        tabs[0].shell_reaped = true;
     }
     let path = crate::launch::tab_host_record_path(state.path(), "s1", "t1");
     let record = super::super::host_launch::LaunchHostRecord {
@@ -9627,6 +9629,154 @@ async fn closing_a_placeholder_rechecks_an_exit_after_a_failed_sweep() {
     assert!(runs(live.child_pid()) && !live.shutdown_seen());
     f.tab().host.abort();
     live.close().await;
+}
+
+/// Close saw the shell exit, but couldn't sweep its processes. Losing
+/// contact with the very same helper must leave Delete guarded without
+/// calling the shell's exit into question. A live sibling still wins.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test]
+async fn delete_explains_a_hidden_shells_exit_after_a_failed_sweep() {
+    use farhelm_proto::DeleteGuard;
+    let f = ClosingTab::new(
+        crate::scope::ScopeManager::disabled(),
+        FaultHooks {
+            tab_close_sweep_fault: Some(Arc::new(|stage| {
+                assert_eq!(stage, TabCloseSweep::BeforeEnd);
+                Err("first sweep failed".into())
+            })),
+            ..Default::default()
+        },
+    )
+    .await;
+    let (host, child) = f.start(Some(false)).await;
+    let _guard = KillHostOnDrop(host);
+    let mut conn = crate::hosts::HostConnection::connect(&f.socket)
+        .await
+        .unwrap();
+    assert_eq!(conn.peer(), Some(host));
+    assert_eq!(child.is_running(), Ok(true));
+    conn.start_read(Default::default()).await.unwrap();
+    conn.send_input(b"\x03").await.unwrap();
+    tokio::time::timeout(WAIT, async {
+        while !matches!(
+            conn.next_event().await.unwrap(),
+            crate::hosts::HostEvent::Exited { .. }
+        ) {}
+    })
+    .await
+    .unwrap_or_else(|_| {
+        panic!(
+            "waiting for shell exit, host {:?}, child {:?}",
+            host.is_running(),
+            child.is_running()
+        )
+    });
+    assert!(conn.info().await.unwrap().child_exit.is_some());
+    drop(conn);
+    let error = f.close().await.unwrap_err();
+    assert!(error.message.contains("couldn't clean up"), "{error:?}");
+    let tab = f.tab();
+    assert!(tab.shell_reaped && !tab.host_ended && tab.retry_at.is_some());
+    assert!(f.sup.session_tabs(&f.entry).is_empty());
+    assert!(!f.sup.has_open_tabs_for_stop(&f.entry));
+    std::fs::remove_file(&f.socket).unwrap();
+    assert_eq!(host.is_running(), Ok(true));
+    let reply = delete_with_force(&f.sup, &f.id, DeleteGuard::NoTabs, false).await;
+    let ControlMsg::Error {
+        kind: ErrorKind::DeleteNeedsUnconditional,
+        message,
+        ..
+    } = &reply
+    else {
+        panic!("{reply:?}");
+    };
+    assert!(
+        message.contains("shell in a terminal tab exited")
+            && message.contains("couldn't confirm that cleanup finished")
+            && message.contains("helper process appeared to be running")
+            && !message.contains("whether the shell")
+            && message.contains("nothing was deleted"),
+        "{message}"
+    );
+    assert_delete_advice(message, true);
+    assert_eq!(f.tab().retry_at, tab.retry_at);
+    assert!(f.record.exists() && f.sup.store.session(&f.id).await.unwrap().is_some());
+
+    let (sibling, peer) = adopt_test_host(None).await;
+    f.entry.session.host_tabs.lock().unwrap().push(HostTab {
+        tab_id: uuid::Uuid::new_v4().to_string(),
+        host: sibling.clone(),
+        shell_reaped: false,
+        failed_ends: 0,
+        retry_at: None,
+        ..tab
+    });
+    assert_eq!(f.sup.session_tabs(&f.entry).len(), 1);
+    assert!(runs(peer.child_pid()));
+    let reply = delete_with_force(&f.sup, &f.id, DeleteGuard::NoTabs, false).await;
+    assert!(
+        matches!(&reply, ControlMsg::Error { kind: ErrorKind::Conflict, message, .. }
+        if message.contains("1 terminal tab open") && !message.contains("cleanup")),
+        "{reply:?}"
+    );
+    assert!(runs(peer.child_pid()) && !peer.shutdown_seen());
+    assert_eq!(host.is_running(), Ok(true));
+    sibling.abort();
+    peer.close().await;
+}
+
+/// A runtime that never learned its peer can still get a checked
+/// answer at Delete. Only that tab's answer can explain its exit.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test]
+async fn delete_uses_only_the_held_tabs_own_exit() {
+    for same in [true, false] {
+        let f = ClosingTab::scopeless().await;
+        let mut tag = f.tag(false);
+        if !same && let crate::hosts::HostRole::Tab { tab_id, .. } = &mut tag.role {
+            *tab_id = uuid::Uuid::new_v4().to_string();
+        }
+        let peer = start_test_host(TestHostSpec {
+            socket: Some(f.socket.clone()),
+            tag: tag.encode().unwrap(),
+            exited: Some(0),
+            ..Default::default()
+        });
+        peer.kill_child();
+        let unnamed = HostTerminal::unnamed_at_for_test(
+            &f.socket,
+            crate::hosts::Unavailability::Unidentified("unknown".into()),
+        );
+        assert!(!unnamed.is_startup_placeholder() && unnamed.adopted_process().is_none());
+        f.entry.session.host_tabs.lock().unwrap()[0].host = unnamed;
+        let reply =
+            delete_with_force(&f.sup, &f.id, farhelm_proto::DeleteGuard::NoTabs, false).await;
+        let ControlMsg::Error {
+            kind: ErrorKind::DeleteNeedsUnconditional,
+            message,
+            ..
+        } = &reply
+        else {
+            panic!("{reply:?}");
+        };
+        assert_eq!(
+            message.contains("shell in a terminal tab exited"),
+            same,
+            "{message}"
+        );
+        assert_eq!(
+            message.contains("whether the shell is still running"),
+            !same,
+            "{message}"
+        );
+        if same {
+            assert!(!message.contains("couldn't be identified"), "{message}");
+        }
+        assert_delete_advice(message, true);
+        assert!(peer.connections() > 0 && !peer.shutdown_seen() && f.record.exists());
+        peer.close().await;
+    }
 }
 
 /// A failed first sweep of a live tab leaves the next attempt to the
