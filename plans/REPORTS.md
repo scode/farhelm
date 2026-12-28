@@ -4,7 +4,6 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 
 - [`settings-consent`](reports/settings-consent.report.md) landed 2026-12-26 in #6888: Keep explanations separate from consent.
 - [`replace-history`](reports/replace-history.report.md) landed 2026-12-26 in #6894: Explain conversation loss in Replace with.
-- [`confirm-adopt`](reports/confirm-adopt.report.md) landed 2026-12-26 in #6906: Explain what Adopt removes before proceeding.
 - [`confirm-takeover`](reports/confirm-takeover.report.md) landed 2026-12-26 in #6902: Explain credential removal before Take over.
 - [`forget-host`](reports/forget-host.report.md) landed 2026-12-26 in #6903: Explain what removing a host forgets.
 - [`uninstall-local-loss`](reports/uninstall-local-loss.report.md) landed 2026-12-26 in #6904: Explain which sessions disappear on uninstall.
