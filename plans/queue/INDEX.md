@@ -10,7 +10,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [complete] `delete-refusal-messages.md` — Distinguish an exited shell awaiting cleanup from an unreachable helper when Delete refuses.
 - [in-flight bc6a55] `visible-quit-warnings.md` — Warn only about unfinished input the user can find and would lose on exit or replacement. (after `recall-prompt-attachments.md`)
 - [in-flight 94030a] `settings-switch-clicks.md` — Let people copy switch explanations without changing Settings or Host settings.
-- [in-flight 9f8339] `modal-configuration-transfers.md` — Keep Settings modal during import and export and delete obsolete handling of simultaneous edits.
+- [complete] `modal-configuration-transfers.md` — Keep Settings modal during import and export and delete obsolete handling of simultaneous edits.
 - [in-flight 09cffb] `launcher-choices-and-undo.md` — Guard launcher tab changes, rank matching setups, explain replacement and restore unanswered setup questions on Undo.
 - [pending] `launcher-draft-exit-warning.md` — Warn before losing a first message.
 - [in-flight 7c801b] `mac-uninstall-app-path.md` — Point to the right Mac app during uninstall.
