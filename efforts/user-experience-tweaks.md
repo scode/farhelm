@@ -134,3 +134,17 @@ accepted both confident recommendations for Plan follow-ups.
   warning.
 - Ignore a click if a different folder, host or home choice replaces the pressed row in the Folder dropdown. Test a
   refresh during the click. Home and Local home both put `~` in Folder, so a wrong pick could be hard to spot.
+
+## Findings from session-jump-visibility
+
+Replace could focus Cancel below the bottom of the session list. The row fit until the YOLO question appeared, and the
+list needed another draw to scroll by the new height. With that draw requested after layout, all four answers appeared
+without further input in the window test.
+
+Clicking Details for a host below the fold could open Hosts without scrolling to the connection failure. On Linux, the
+clicked button took focus and then disappeared, which caused another draw. With Mac click behavior, focus stayed on the
+Hosts button and the jump stalled. Hosts now requests the draw needed to measure the row. The test covers both Details
+and a click on the attention row with each click behavior and host details turned off.
+
+No open question remains for these two jumps. A question or diagnostic taller than the available space still needs
+manual scrolling.

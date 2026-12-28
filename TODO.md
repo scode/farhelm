@@ -59,9 +59,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 - Identify filtered sessions at Quit and let users copy local drafts and interrupted or unconfirmed messages with
   delivery status from Session unavailable. From plan `visible-quit-warnings`. Effort:
   `efforts/direct-agent-experience.md`. Plan: `plans/queue/copy-unavailable-drafts.md`.
-- Check idle scrolling for Replace permission answers and host attention jumps, fixing confirmed failures only. Explain
-  how to reach the next session in Keyboard shortcuts. From plan `session-list-keys`. Effort:
-  `efforts/user-experience-tweaks.md`. Plan: `plans/queue/session-jump-visibility.md`.
 - Make the Sessions shortcut available across the session and return safely to unsent answers. Protect minimized answers
   from an accidental Stop turn after approval. From plan `safe-approval-return`. Plan:
   `plans/queue/safe-session-focus.md`.

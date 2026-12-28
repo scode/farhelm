@@ -358,8 +358,8 @@ linux/interrupted-upload-notices--dark.png 7245d6602ebc1ff13298f5fbba5406deb0079
 linux/interrupted-upload-notices--light.png c1a095d7562bb0f75fb8d0cff64ff07571be7c6e
 linux/kept-recording-notices--dark.png 56c4025610ef5a1a7871ad86e25e1464ec10dfe9
 linux/kept-recording-notices--light.png 5ba0b1f528cdced3ff8deb876014dc8851408a73
-linux/keyboard-shortcuts-dialog--dark.png cefdce1d175b8faab0788289d46e28df1946934f
-linux/keyboard-shortcuts-dialog--light.png 5c77d7cec7bf3d117679fac6408e49af450a8a1f
+linux/keyboard-shortcuts-dialog--dark.png cabfb5c4f155cb605e3c1f47e7be6705fa4f0139
+linux/keyboard-shortcuts-dialog--light.png 4d3518c3829e7910640d7a367b426aa6f363d19b
 linux/launch-progress--dark.png 72df0514b74606a0a842ccc7aca884e754c493cd
 linux/launch-progress--light.png 63167ae62f47458625922eb5f03e1c5bba433e26
 linux/launcher-agent-registration-deleted--dark.png e55bd2952a7ec118b3fa4707829251eb69220e5d

@@ -422,6 +422,7 @@ impl HostsPanel {
     fn take_reveal(
         &mut self,
         before: Option<FocusHandle>,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<(FocusHandle, Mark)> {
         let (host, mark) = self.reveal.take()?;
@@ -430,7 +431,9 @@ impl HostsPanel {
             return Some((now.clone(), mark));
         }
         self.reveal = Some((host, mark));
-        cx.notify();
+        // Request the next draw after layout (R-6A4K7). On Mac the click can leave focus
+        // on a control that stays drawn, so a focus change might never supply that draw.
+        window.defer(cx, |window, _| window.refresh());
         None
     }
 
@@ -576,7 +579,7 @@ impl Render for HostsPanel {
             .reveal
             .and_then(|(host, _)| self.toggles.get(&host).map(|(_, focus)| focus.clone()));
         let mut toggles = self.toggles(window, cx);
-        let reveal = self.take_reveal(before, cx);
+        let reveal = self.take_reveal(before, window, cx);
         let runs = self.runs.current(cx);
         let target = runs.failure_target;
         let operations = session::current_operations(cx);

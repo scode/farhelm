@@ -217,7 +217,11 @@ fn sections(platform: Platform, bindings: &Bindings, voice: &str) -> Vec<Section
         words("Quick switcher", app("K")),
         words("Move focus between the session and the list", app("B")),
         typed(
-            "Mark or unmark a session when its open button has focus",
+            if mac {
+                "Mark or unmark a session when its name has focus in the list. Press Option+Tab until you reach the next session. Tab also works when macOS Keyboard navigation is on."
+            } else {
+                "Mark or unmark a session when its name has focus in the list. Press Tab until you reach the next session."
+            },
             "M",
         ),
         words(

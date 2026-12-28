@@ -2959,22 +2959,48 @@ fn a_yolo_question_that_takes_focus_scrolls_its_row_into_view(cx: &mut TestAppCo
     assert_eq!(body["confirm_yolo"], json!(true));
 }
 
-/// The scroll into view takes two frames because the first judges the row by the height it had without the question:
-/// a row wholly in view then is left where it is, and only the next frame, which measures the row with the question
-/// under it, sees the question's foot past the list's bottom edge. Specified: with 60 idle sessions and s001 open, the
-/// Replace of the lowest row wholly inside the list's view is refused for YOLO; focus is on the question's Cancel, and
-/// Cancel lies wholly inside the list's view.
-#[gpui::test]
-fn a_yolo_question_below_its_rows_last_line_is_scrolled_into_view_too(cx: &mut TestAppContext) {
-    let (mut fake, cx, _) = sixty_idle_sessions(cx);
-    ask_yolo_on_the_lowest_row(&mut fake, cx);
-    assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
-    let list = test_support::bounds(cx, "session-rows");
-    let cancel = test_support::bounds(cx, "prompt-cancel");
-    assert!(
-        cancel.top() >= list.top() && cancel.bottom() <= list.bottom(),
-        "Cancel is in the list's view: {cancel:?} in {list:?}"
-    );
+/// The first reveal sees the row's old height and can leave it where it is. Once the list measures the row with
+/// the YOLO question under it, the answers would be below the fold. With no further input, the list must draw
+/// them in view with Cancel focused.
+#[test]
+fn a_yolo_question_below_its_rows_last_line_is_scrolled_into_view_too() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        use super::row_tests::node;
+
+        let (mut fake, cx, _) = sixty_idle_sessions(cx);
+        let (key, id) = replace_lowest_row(&mut fake, cx);
+        let item = format!("session-item-{key}");
+        let before = node_bounds(cx, &item);
+        let view = test_support::bounds(cx, "session-rows");
+        assert!(
+            before.top() >= view.top() && before.bottom() <= view.bottom(),
+            "the premise: the pending row fits before the reply: {before:?} in {view:?}"
+        );
+
+        refuse_for_yolo(&mut fake, cx, id);
+        // node_bounds enabled recording before the reply. Both frame and focused_id would draw again and could
+        // finish a scroll that the idle window never drew.
+        cx.update(|window, _| {
+            let nodes = window.driver_nodes();
+            let list = node(nodes, "session-rows").unwrap().bounds;
+            let row = node(nodes, &item).unwrap().bounds;
+            let cancel = node(nodes, "prompt-cancel").unwrap();
+            assert!(
+                before.top() + (cancel.bounds.top() - row.top()) >= view.bottom(),
+                "Cancel would start below the fold: {before:?}, {row:?}, {:?} in {view:?}",
+                cancel.bounds
+            );
+            assert!(cancel.flags.focused, "Cancel took focus");
+            for answer in ANSWERS {
+                assert!(inside(nodes, answer, &item), "{answer} belongs to {item}");
+                let bounds = node(nodes, answer).unwrap().bounds;
+                assert!(
+                    bounds.top() >= list.top() && bounds.bottom() <= list.bottom(),
+                    "{answer} should be wholly in view at idle: {bounds:?} in {list:?}"
+                );
+            }
+        });
+    });
 }
 
 /// The main view listing s000 to s059, all idle, with s001 open and the opening's own commands read.
@@ -3000,9 +3026,9 @@ fn sixty_idle_sessions(
     (fake, cx, keys)
 }
 
-/// Replace the lowest row the list's view holds whole and have the helm refuse it for YOLO, so that the question opens
-/// under that row: its foot can only end below the view. Returns the row's key.
-fn ask_yolo_on_the_lowest_row(fake: &mut FakeHelm, cx: &mut VisualTestContext) -> String {
+/// Leave a Replace pending on the lowest fully visible row. Return its key and command ID so the test can
+/// measure the row before the helm's YOLO refusal adds the question.
+fn replace_lowest_row(fake: &mut FakeHelm, cx: &mut VisualTestContext) -> (String, u64) {
     let list = test_support::bounds(cx, "session-rows");
     let lowest = frame(cx)
         .into_iter()
@@ -3028,9 +3054,7 @@ fn ask_yolo_on_the_lowest_row(fake: &mut FakeHelm, cx: &mut VisualTestContext) -
     let [(id, _, _)] = pending(fake)[..] else {
         panic!("one Replace was sent");
     };
-    refuse_for_yolo(fake, cx, id);
-    test_support::settle(cx);
-    lowest
+    (lowest, id)
 }
 
 /// Tab from the open YOLO question's Cancel to its "Start YOLO session anyway".
@@ -3062,7 +3086,8 @@ fn yolo_answer_in_view(cx: &mut VisualTestContext) -> (bool, bool) {
 #[gpui::test]
 fn enter_reveals_a_yolo_answer_below_a_row_still_in_view(cx: &mut TestAppContext) {
     let (mut fake, cx, _) = sixty_idle_sessions(cx);
-    let row = ask_yolo_on_the_lowest_row(&mut fake, cx);
+    let (row, id) = replace_lowest_row(&mut fake, cx);
+    refuse_for_yolo(&mut fake, cx, id);
     focus_the_yolo_answer(cx);
     let list = test_support::bounds(cx, "session-rows");
     let answer = test_support::bounds(cx, "prompt-confirm");
@@ -3100,7 +3125,8 @@ fn enter_reveals_a_yolo_answer_below_a_row_still_in_view(cx: &mut TestAppContext
 fn enter_reveals_a_yolo_answer_after_the_listing_changed(cx: &mut TestAppContext) {
     let (mut fake, cx, mut keys) = sixty_idle_sessions(cx);
     scroll_list(cx, px(1_000.));
-    ask_yolo_on_the_lowest_row(&mut fake, cx);
+    let (_, id) = replace_lowest_row(&mut fake, cx);
+    refuse_for_yolo(&mut fake, cx, id);
     focus_the_yolo_answer(cx);
     scroll_list(cx, px(-5_000.));
     keys.retain(|key| *key != "s003");
@@ -3533,7 +3559,13 @@ fn return_to_a_far_row(cx: &mut TestAppContext, focused: bool, short: bool) {
         drawn(cx, "prompt-confirm"),
         "the premise: the question is in the pane"
     );
-    let first = node_bounds(cx, "session-item-s000");
+    // Revealing the answers in a short window can scroll the first row out of the rendered set.
+    // Only the moved-on case starts there and needs its exact position for comparison.
+    let first = (!focused).then(|| node_bounds(cx, "session-item-s000"));
+    assert!(
+        !drawn(cx, "session-row-s059"),
+        "the premise: the list ends below the fold"
+    );
 
     let mut order = others.clone();
     order.push("s001");
@@ -3573,7 +3605,7 @@ fn return_to_a_far_row(cx: &mut TestAppContext, focused: bool, short: bool) {
         assert_eq!(focused_id(cx).as_deref(), Some("session-menu-s000"));
         assert_eq!(
             node_bounds(cx, "session-item-s000"),
-            first,
+            first.unwrap(),
             "the list did not scroll"
         );
     }
@@ -3618,9 +3650,15 @@ fn tab_through_a_row_too_tall_for_the_list(cx: &mut TestAppContext, asked_at_top
     if asked_at_top {
         test_support::click(cx, "session-row-s000");
         test_support::settle(cx);
+        test_support::click(cx, "session-menu-s001");
+        test_support::keys(cx, "escape");
+    } else {
+        // Revealing Cancel puts the menu above the fold. Walk back to it from the answer
+        // instead of sending a click to its offscreen coordinates.
+        focused_inside(cx, "prompt-cancel", "session-rows");
+        test_support::keys(cx, "shift-tab");
     }
-    test_support::click(cx, "session-menu-s001");
-    test_support::keys(cx, "escape");
+    focused_inside(cx, "session-menu-s001", "session-rows");
     assert!(
         drawn_inside(cx, "prompt-confirm", "session-item-s001"),
         "the premise: the question is on the row"

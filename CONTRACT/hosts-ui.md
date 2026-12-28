@@ -861,6 +861,7 @@ warning stays exposed across host reconnects. The switch keeps its setting.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/attention/tests.rs::details_opens_hosts_at_the_host_with_its_toggle_focused,
+test:crates/gui/farhelm-gui/src/hosts/tests.rs::attention_reveals_and_copies_only_the_chosen_hosts_connection_failure,
 test:crates/gui/farhelm-gui/src/hosts/tests.rs::reveal_focuses_a_far_rows_toggle_and_scrolls_it_into_view
 
 ### R-XJVWX: The amber edge
