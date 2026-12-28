@@ -231,6 +231,24 @@ Make these changes with the implementation. Reconcile summaries, details, enforc
   Compare a compact reply before and during hover and with the menu open at normal and narrow width. Demonstrate that a
   local browser and a tunnel cannot both open for one gesture.
 
+## Choose Model, Effort and Permissions in the prompt strip
+
+Use the [reviewed prompt strip](https://snippets.scode.org/s/farhelm-prompt-hovers/) at revision
+`1c60f5e9c358f522b68b448c4b4d58df23c54899` as the visual and interaction acceptance reference for `prompt-setting-help`.
+See also [Codex /permission](https://snippets.scode.org/s/farhelm-prompt-hovers/#permission),
+[Antigravity /permission](https://snippets.scode.org/s/farhelm-prompt-hovers/#antigravity-permission) and
+[Antigravity launched with YOLO](https://snippets.scode.org/s/farhelm-prompt-hovers/#antigravity-bypass). Require
+side-by-side review and real interaction tests. A menu that merely offers the right actions is insufficient.
+
+Use the running agent's model and effort offers. Keep the harness name inert. Hover shows the choices without taking
+focus. Click and keyboard selection use the same settings as the slash commands. Show the scope and risk before a
+permission change and apply it with one explicit selection. Keep names with spaces readable.
+
+Guarded and YOLO simplify launch across agents. In a running session choose the actual native settings. Keep Farhelm's
+conservative risk estimate separate from the agent's report and retain evidence of unrestricted access for the run. An
+Antigravity startup bypass can coexist with Default. Preserve the draft during a switch. Codex accepts overrides with
+the next turn and need not repeat them. Clear restores launch permissions. Keep existing model and effort persistence.
+
 ## Harness identity in the prompt strip
 
 I want to see which agent will take my prompt even before it reports settings. The same model can run under different

@@ -426,6 +426,9 @@ enforced_by: review
 
 No admission path and no permission-inheritance path reads the observed mode.
 
+For the distinction between launch intent, the harness's current settings and the risk the shield communicates, see
+R-QJB3P in `CONTRACT/launch-agent-options.md`.
+
 enforced_by: review
 
 ### R-KZ1EX: Agent identity colors

@@ -45,6 +45,10 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Immediate
 
+- **Choose Model, Effort and Permissions above the agent prompt.** Match the reviewed menus, share permission choices
+  with `/permission` and distinguish native settings from Farhelm's risk assessment. Effort:
+  `efforts/direct-agent-experience.md`. Plan: `plans/queue/prompt-setting-help.md`.
+
 ## Plan follow-ups
 
 - **Browse folders beside Folder in New.** Show progress, errors and results there. Open parent and child folders until
