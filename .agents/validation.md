@@ -1334,41 +1334,43 @@ systemd or SSH substrate ran.
   backend changes. Seconds, no network or vendor turns. A drive-failure stand-in verifies that both harnesses' frames
   are kept. Publication stand-ins check rollback after a failed write and recovery after an interrupted pair swap. The
   recorded agent screen fixtures selection independently checks the Rust guard.
-- `python3 -B scripts/test-run-harness-drift.py` — the drift runner's build and category discovery, default base
-  selection, refusal when any named harness has no matching case, removal of inherited `BROWSER` and session markers,
-  timeouts, verdicts and evidence against stand-ins, including cancellation without a failing drift verdict. A Grok case
-  needs a leading 2.x version in the final probe before the runner starts it. The tests also check the once-per-binary
-  upgrade step (`scripts/harness_upgrades.py`), including one result per CLI shared by the terminal and direct
-  integrations for Codex and Antigravity, recipes for exactly the harnesses registered across all categories, versions
-  around each updater, stdin closed, the fallback installer only after a failed updater, HTTPS throughout the download,
-  and a failed upgrade failing the run; and each updater's transient user scope against stand-ins whose workers detach
-  with `setsid` (a worker that finishes after the updater exits waited for, one still running at the deadline or behind
-  an overrunning updater stopped with it, SIGTERM stopping the scope before the cancellation ends the run, a signal as
-  the updater starts, no user manager failing without running anything, a scope that cannot be confirmed stopped ending
-  the run). The scope tests and the stand-in updater tests (versions around each updater, stdin closed, installer order)
-  need a systemd user manager and print `SKIPPED` without one, which is missing coverage. Run it when the runner or
-  upgrade recipes change. Seconds and zero vendor turns. The non-ignored e2e tests in `real_agent_capture::drift::tests`
-  check the reply and recall lines, fresh accepted hook evidence, matching resume arguments, captured conversation
-  selectors, and cleanup after a panicking check without starting a vendor CLI. The base module checks that only offered
-  terminal agents have live profiles. The `acp_base` guard checks coverage of directly integrated agents across
-  `acp_base` and `codex_direct`. The latter also checks that the trust evidence predates thread creation and that
-  Restart names the original root. The supervisor's status-line fixtures still exercise retired agents' permission
-  warnings. Tests in `real_agent_capture::drift::private_config::tests` check the private copy of a vendor's
-  configuration (hook files and the directories above them private, everything else linked, rewritten files copied back
-  only over an unchanged original, unconfirmed teardown skips write-back, and a failed replacement leaves later copies
-  eligible but fails the case) and guard that every agent with global hook files has a drift profile and hook paths that
-  copy can hold. The `browser_opener` tests check harness coverage, URL matching and independence from an inherited
-  `BROWSER`. The `credential_delivery` tests check endpoint coverage, clean-shell isolation and the local HTTP capture
-  stub. The `wrapper_prefix` tests check coverage of tracked terminal agents, the full start and resume commands behind
-  the wrapper and OMP's single `env` with both assignments. The `declared_command` tests check the same agent coverage,
+- `python3 -B scripts/test-run-harness-drift.py` — isolated proof dispatch, mixed-option refusal, exit status and
+  cancellation, the drift runner's build and category discovery, default base selection, refusal when any named harness
+  has no matching case, removal of inherited `BROWSER` and session markers, timeouts, verdicts and evidence against
+  stand-ins, including cancellation without a failing drift verdict. A Grok case needs a leading 2.x version in the
+  final probe before the runner starts it. The tests also check the once-per-binary upgrade step
+  (`scripts/harness_upgrades.py`), including one result per CLI shared by the terminal and direct integrations for Codex
+  and Antigravity, recipes for exactly the harnesses registered across all categories, versions around each updater,
+  stdin closed, the fallback installer only after a failed updater, HTTPS throughout the download, and a failed upgrade
+  failing the run; and each updater's transient user scope against stand-ins whose workers detach with `setsid` (a
+  worker that finishes after the updater exits waited for, one still running at the deadline or behind an overrunning
+  updater stopped with it, SIGTERM stopping the scope before the cancellation ends the run, a signal as the updater
+  starts, no user manager failing without running anything, a scope that cannot be confirmed stopped ending the run).
+  The scope tests and the stand-in updater tests (versions around each updater, stdin closed, installer order) need a
+  systemd user manager and print `SKIPPED` without one, which is missing coverage. Run it when the runner or upgrade
+  recipes change. Seconds and zero vendor turns. The non-ignored e2e tests in `real_agent_capture::drift::tests` check
+  the reply and recall lines, fresh accepted hook evidence, matching resume arguments, captured conversation selectors,
+  and cleanup after a panicking check without starting a vendor CLI. The base module checks that only offered terminal
+  agents have live profiles. The `acp_base` guard checks coverage of directly integrated agents across `acp_base` and
+  `codex_direct`. The latter also checks that the trust evidence predates thread creation and that Restart names the
+  original root. The supervisor's status-line fixtures still exercise retired agents' permission warnings. Tests in
+  `real_agent_capture::drift::private_config::tests` check the private copy of a vendor's configuration (hook files and
+  the directories above them private, everything else linked, rewritten files copied back only over an unchanged
+  original, unconfirmed teardown skips write-back, and a failed replacement leaves later copies eligible but fails the
+  case) and guard that every agent with global hook files has a drift profile and hook paths that copy can hold. The
+  `browser_opener` tests check harness coverage, URL matching and independence from an inherited `BROWSER`. The
+  `credential_delivery` tests check endpoint coverage, clean-shell isolation and the local HTTP capture stub. The
+  `wrapper_prefix` tests check coverage of tracked terminal agents, the full start and resume commands behind the
+  wrapper and OMP's single `env` with both assignments. The `declared_command` tests check the same agent coverage,
   command validation, the `{conversation}` slot and private configuration paths. Run them with
   `cargo nextest run -p farhelm --test e2e -E 'test(/^real_agent_capture::drift::/)'` when the drift test or persistent
   hook setup changes.
-- `python3 -B scripts/claude-host-proof/run.py` exercises one pending Write across host client replacement. It also
-  checks trust and executable refusals before loading the SDK. Opt in separately. Requires Linux x86_64, rootless
-  Podman, Python 3.11+, Rust and setup access to npm and the pinned Ubuntu image. The recorder captures both peers in a
-  network-disabled container. No login or paid prompts. `--scripted-only` uses a local Deno 2.x and no SDK for recovery,
-  eviction, bounds and helper death. Add `--ssh-localhost` to that command only on a disposable Linux worker with
+- `python3 -B scripts/run-harness-drift.py --claude-host-proof` exercises one pending Write across host client
+  replacement. It also checks trust and executable refusals before loading the SDK. Opt in separately. Requires Linux
+  x86_64, rootless Podman, Python 3.11+, Rust and setup access to npm and the pinned Ubuntu image. The recorder captures
+  both peers in a network-disabled container. No login or paid prompts. `--scripted-only` uses a local Deno 2.x and no
+  SDK for recovery, eviction, bounds and helper death. Use the separate
+  `python3 -B scripts/claude-host-proof/run.py --scripted-only --ssh-localhost` only on a disposable Linux worker with
   self-SSH to test client replacement across logout. Run
   `deno check --no-config --no-lock --no-npm --cached-only scripts/claude-host-proof/*.ts` after fixture changes. See
   `scripts/claude-host-proof/README.md` for limits.

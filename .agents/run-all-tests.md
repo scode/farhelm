@@ -161,14 +161,17 @@ second clippy run on floating stable is needed.
 - `python3 -B scripts/test-capture-agent-screens.py` (fixture URL privacy, terminal host ownership and cleanup when the
   control socket cannot be created, frame retention on drive failure, and rollback and recovery after a partial pair
   swap, using stand-ins with zero vendor turns)
-- `python3 -B scripts/test-run-harness-drift.py` (runner stand-ins verify category selection, refusal of unmatched named
-  harnesses, removal of inherited `BROWSER` and session markers, Grok Build's 2.x prerequisite, upgrade recipes matching
-  the live cases, one upgrade per binary across both Codex and both Antigravity integrations, HTTPS installer downloads,
-  timeouts, cancellation and verdict retention without vendor turns, and each updater's transient user scope stopping
-  detached workers. The upgrade tests need a systemd user manager and print `SKIPPED` without one.)
+- `python3 -B scripts/test-run-harness-drift.py` (runner stand-ins verify isolated proof dispatch, mixed-option refusal,
+  exit status and cancellation, category selection, refusal of unmatched named harnesses, removal of inherited `BROWSER`
+  and session markers, Grok Build's 2.x prerequisite, upgrade recipes matching the live cases, one upgrade per binary
+  across both Codex and both Antigravity integrations, HTTPS installer downloads, timeouts, cancellation and verdict
+  retention without vendor turns, and each updater's transient user scope stopping detached workers. The upgrade tests
+  need a systemd user manager and print `SKIPPED` without one.)
 - `deno test -A scripts/serve-page.ts` (legacy standalone server; agent pages use the `interactive-artifact` skill)
 - `deno check scripts/plans-landing/cross-review.ts` and `deno test -A scripts/plans-landing/cross-review.ts`
   (cross-plan hunk inventory, shared paths and rules, stale and partial coverage). Run when the script changes.
+- `deno check --no-config --no-lock --no-npm --cached-only scripts/claude-host-proof/*.ts` (types of the isolated Claude
+  host fixture, without running it. The experiment itself stays out of this sweep.)
 - `deno check scripts/spec-review-cost.ts` and `deno test -A scripts/spec-review-cost.ts` (review accounting, cache
   reads, context resets, repeated tool output, incomplete evidence and overlapping reviewers, with no live agents). Run
   when the script changes.
@@ -335,10 +338,11 @@ rerunning the check.
 ### Real agent drift
 
 The isolated Claude host experiment has its own opt-in. Leave it out of this sweep. With separate authorization run
-`python3 -B scripts/claude-host-proof/run.py` on Linux x86_64 with Python 3.11+, rootless Podman and setup access to npm
-and the pinned Ubuntu image. It checks fixture trust before importing the SDK. The scripted recovery, journal loss,
-input limits and helper death tests also run with `--scripted-only` and Deno 2.x. Add `--ssh-localhost` only for logout
-and adoption on a disposable Linux worker with self-SSH.
+`python3 -B scripts/run-harness-drift.py --claude-host-proof` on Linux x86_64 with Python 3.11+, rootless Podman and
+setup access to npm and the pinned Ubuntu image. It checks fixture trust before importing the SDK. The scripted
+recovery, journal loss, input limits and helper death tests also run with `--scripted-only` and Deno 2.x. Use
+`python3 -B scripts/claude-host-proof/run.py --scripted-only --ssh-localhost` only for logout and adoption on a
+disposable Linux worker with self-SSH.
 
 The `acp_mid_turn_prompt` category uses two Antigravity (Farhelm) YOLO sessions with two prompts each. It checks that a
 background command survives the second prompt and that cancelling the new turn stops it.

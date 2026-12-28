@@ -4,10 +4,10 @@ This developer fixture asks a local Messages endpoint for one Write and denies i
 show whether a subscription is eligible, how a request would be billed or what a classifier would decide. A subscription
 launch would have to refuse these endpoint and credential overrides.
 
-From the checkout root, opt in with `python3 -B scripts/claude-host-proof/run.py`. Use Linux x86_64 with rootless
-Podman, a Rust build environment and Python 3.11 or later. Setup builds the checkout's client and Farhelm and fetches
-Ubuntu by digest and three npm archives by exact version and integrity. No package installation or lifecycle scripts
-run. The Agent SDK and its matching Claude Code executable are subject to Anthropic's terms. The downloads are
+From the checkout root, opt in with `python3 -B scripts/run-harness-drift.py --claude-host-proof`. Use Linux x86_64 with
+rootless Podman, a Rust build environment and Python 3.11 or later. Setup builds the checkout's client and Farhelm and
+fetches Ubuntu by digest and three npm archives by exact version and integrity. No package installation or lifecycle
+scripts run. The Agent SDK and its matching Claude Code executable are subject to Anthropic's terms. The downloads are
 temporary. The runner checks the executable against the SDK manifest and prints the SHA-256 of each staged file.
 
 The runner mounts those files, the fixture modules and the two Rust binaries read-only. The disposable container has
@@ -20,9 +20,9 @@ checks a real helper refusal and uses an inert project module to test the gate s
 exercises the guard shared by preflight and SDK initialization. These checks establish only fixture policy. They do not
 test Claude's trust prompts, hooks or settings.
 
-For just the scripted peer use `python3 -B scripts/claude-host-proof/run.py --scripted-only` with Deno 2.x installed.
-That runs locally without Podman, the SDK or Claude. Both commands use the test recorder. An unavailable platform is
-unverified. An ignored test in the ordinary suite tells you nothing about either peer.
+For just the scripted peer use `python3 -B scripts/run-harness-drift.py --claude-host-proof --scripted-only` with Deno
+2.x installed. That runs locally without Podman, the SDK or Claude. Both commands use the test recorder. An unavailable
+platform is unverified. An ignored test in the ordinary suite tells you nothing about either peer.
 
 The test checks that initialization sent no prompt, waits for the callback, checkpoints its identity, drops the client
 and attaches a replacement to the same host. Only the replacement denies the Write. The provider must see one prompt and
@@ -41,6 +41,11 @@ On a disposable Linux worker with the repository's self-SSH bootstrap, run
 `python3 -B scripts/claude-host-proof/run.py --scripted-only --ssh-localhost`. One SSH session starts the host,
 checkpoints the question and logs out. A second session must find the same host and finish the denial. The worker owns
 the temporary directory across both sessions. This tests logout with a known checkpoint, not network failure mid-write.
+
+During a recorded test the runner forwards cancellation and waits for the recorder. Cancelling or timing out a
+scripted-only run stops the test client before its own cleanup. Its detached host and helper can stay until another
+Farhelm test run sweeps their `/tmp/fh-it.*` directory, at least five minutes later. Rerunning this proof does not sweep
+it.
 
 The runner removes its temporary directory and container on exit and keeps the recorder's evidence. If interrupted use
 the exact names it printed with `podman rm --force --ignore <container>` and `rm -r -- <staging-directory>`. The pinned

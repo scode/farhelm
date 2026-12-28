@@ -10,6 +10,7 @@ import re
 import runpy
 import signal
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -37,6 +38,82 @@ def no_upgrades(names, env, upgrade):
 
 
 class DriftRunnerTests(unittest.TestCase):
+    def test_proof_cancellation_waits_for_the_recorder(self):
+        """A runner-only cancellation during spawn must reach the recorder before staging cleanup."""
+        proof = runpy.run_path(str(Path(__file__).parent / "claude-host-proof/run.py"))
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            previous = signal.getsignal(sig)
+            with self.subTest(sig=sig), patch.object(subprocess, "Popen") as spawn:
+                def cancel(*_args, **_kwargs):
+                    signal.raise_signal(sig)
+                    return spawn.return_value
+
+                spawn.side_effect = cancel
+                recorder = spawn.return_value.__enter__.return_value
+                recorder.wait.return_value = 0
+                self.assertEqual(proof["record"]("synthetic", ["unused"]), 128 + sig)
+                recorder.send_signal.assert_called_once_with(sig)
+                recorder.wait.assert_called_once()
+                self.assertEqual(signal.getsignal(sig), previous)
+
+    def test_claude_host_proof_bypasses_the_installed_suite_and_preserves_exit_status(self):
+        """A separate opt-in must reach only the fixture, even when its prerequisites are unavailable.
+
+        Run a copy so an accidental handoff cannot start the real experiment. PATH contains only
+        the private directory, and even preparing the ordinary login environment would fail
+        because the stand-in session markers cannot be iterated.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            scripts = Path(directory) / "scripts"
+            proof = scripts / "claude-host-proof"
+            proof.mkdir(parents=True)
+            entry = scripts / "run-harness-drift.py"
+            entry.write_bytes(Path(__file__).with_name(entry.name).read_bytes())
+            (scripts / "agent_screen_host.py").write_text("OUTER_SESSION_MARKERS = None\n")
+            (scripts / "harness_upgrades.py").touch()
+            # Catch even a best-effort probe, login or upgrade whose failure the runner ignores.
+            vendor = Path(directory) / "claude"
+            vendor.write_text('#!/bin/sh\necho called > "$0.called"\nexit 1\n')
+            vendor.chmod(0o700)
+            (proof / "run.py").write_text(
+                "from pathlib import Path\n"
+                "import sys\n"
+                "print('proof', *sys.argv[1:])\n"
+                "sys.exit(int(Path(__file__).with_name('exit').read_text()))\n"
+            )
+            for flags, expected in [([], "proof"), (["--scripted-only"], "proof --scripted-only")]:
+                for status in (0, 77, 31):
+                    with self.subTest(flags=flags, status=status):
+                        (proof / "exit").write_text(str(status))
+                        result = subprocess.run(
+                            [sys.executable, "-B", str(entry), "--claude-host-proof", *flags],
+                            cwd=directory, env={"PATH": directory, "HOME": directory},
+                            capture_output=True, text=True, timeout=10,
+                        )
+                        self.assertEqual(result.stdout.strip(), expected, result.stderr)
+                        self.assertEqual(result.returncode, status, result.stderr)
+                        self.assertFalse(vendor.with_suffix(".called").exists())
+
+    def test_invalid_proof_options_start_neither_suite(self):
+        """A typo in a scripted check must never fall back to the user's installed agents."""
+        for args in [
+            ["--scripted-only"],
+            ["--category", "all", "--claude-host-proof"],
+            ["--claude-host-proof", "--harness", "claude"],
+            ["--list", "--claude-host-proof"],
+            ["--claude-host-proof", "--no-upgrade"],
+            ["--upgrade-only", "--claude-host-proof", "--scripted-only"],
+        ]:
+            with (
+                self.subTest(args=args),
+                patch.dict(globals_of_runner, {"child_environment": lambda env: self.fail("ordinary setup")}),
+                patch.object(os, "execv", side_effect=AssertionError("unexpected proof dispatch")),
+                contextlib.redirect_stderr(io.StringIO()),
+            ):
+                with self.assertRaises(SystemExit) as exited:
+                    runner["main"](args)
+                self.assertEqual(exited.exception.code, 2)
+
     def test_build_and_discovery_use_the_single_cargo_artifact_and_only_ignored_drift_tests(self):
         """A custom target directory must work and unrelated ignored live tests must never run."""
         artifact = {
