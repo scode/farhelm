@@ -313,6 +313,12 @@ impl PinDrag {
         self.targets = targets;
     }
 
+    /// A grip press or Shift press owns the marks even before it crosses the drag threshold.
+    /// The grip captured the marked set at the press, and a canceled sweep restores that set.
+    pub(super) fn dragging(&self) -> bool {
+        self.drag.is_some()
+    }
+
     /// Once a sweep has set marks, hold the source and endpoint in the same displayed order even while still.
     pub(super) fn sweeping(&self) -> bool {
         self.sweep_range().is_some()

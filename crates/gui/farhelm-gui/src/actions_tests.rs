@@ -27,11 +27,11 @@ use gpui::{
 use crate::actions::{
     CONTEXT, Captured, DecreaseTerminalTextSize, DeleteSession, HideApp, HideOtherApps,
     IncreaseTerminalTextSize, KeyOwner, MAC_MENU_CHORDS, MinimizeWindow, NewSession,
-    NextTerminalTab, PHYSICAL_KEYS, PhysicalKey, PreviousTerminalTab, QuickLaunch, QuickSwitcher,
-    Quit, RenameSession, ShowKeyboardShortcuts, TERMINAL_CONTEXT, TERMINAL_KEYS,
+    NextTerminalTab, OpenSettings, PHYSICAL_KEYS, PhysicalKey, PreviousTerminalTab, QuickLaunch,
+    QuickSwitcher, Quit, RenameSession, ShowKeyboardShortcuts, TERMINAL_CONTEXT, TERMINAL_KEYS,
     TEXT_INPUT_CONTEXT, THIS_PLATFORM, TemplateList, TemplateNumberKey, ToggleFullScreen,
-    arm_key_capture, disarm_key_capture, key_capture_armed, new_session_binding, owner_on,
-    physical_key_at, physical_on, terminal_key_owner,
+    ToggleSessionListFocus, arm_key_capture, disarm_key_capture, key_capture_armed,
+    new_session_binding, owner_on, physical_key_at, physical_on, terminal_key_owner,
 };
 use crate::components::{Button, HoverHelp, Role, TextInput, TextInputState};
 use crate::focus::{self, OnPress};
@@ -157,6 +157,8 @@ impl Render for Scene {
         let (probes, probe_held) = (self.probes.clone(), self.probe_held.clone());
         let (deletes, renames, switchers) = (self.ran.clone(), self.ran.clone(), self.ran.clone());
         let news = self.ran.clone();
+        let settings = self.ran.clone();
+        let list_focus = self.ran.clone();
         let (quick_launches, lists) = (self.ran.clone(), self.ran.clone());
         let (shortcuts, bigger, smaller, numbers) = (
             self.ran.clone(),
@@ -181,6 +183,10 @@ impl Render for Scene {
                 switchers.borrow_mut().push(action.name())
             })
             .on_action(move |action: &NewSession, _, _| news.borrow_mut().push(action.name()))
+            .on_action(move |action: &OpenSettings, _, _| settings.borrow_mut().push(action.name()))
+            .on_action(move |action: &ToggleSessionListFocus, _, _| {
+                list_focus.borrow_mut().push(action.name())
+            })
             .on_action(move |action: &QuickLaunch, _, _| {
                 quick_launches.borrow_mut().push(action.name())
             })
@@ -1972,6 +1978,47 @@ fn cmd_n_opens_new_on_the_mac_only_and_once_per_press(cx: &mut TestAppContext) {
         1,
         "a held Cmd+N ran New once"
     );
+}
+
+/// A held toggle would bounce focus back into the terminal, and a held Command+comma could reopen Settings
+/// just after it closed. Both must run once even with focus stationary. Linux binds only the toggle, and a
+/// program using plain Ctrl+B still gets it.
+#[gpui::test]
+fn list_focus_and_mac_settings_run_once_from_the_terminal(cx: &mut TestAppContext) {
+    for (platform, chord) in [(Platform::Mac, "cmd-b"), (Platform::Linux, "ctrl-shift-b")] {
+        assert_eq!(owner_on(platform, &down(parse(chord))), KeyOwner::App);
+        assert_eq!(
+            owner_on(platform, &down(parse("ctrl-b"))),
+            KeyOwner::Program
+        );
+    }
+    assert_eq!(
+        owner_on(Platform::Mac, &down(parse("cmd-,"))),
+        KeyOwner::App
+    );
+    assert_eq!(
+        owner_on(Platform::Linux, &down(parse("cmd-,"))),
+        KeyOwner::Program
+    );
+    let mut opened = open(cx);
+    opened.focus_terminal();
+    let mac = THIS_PLATFORM == Platform::Mac;
+    opened.cx.update(|_, cx| {
+        let bindings = cx.key_bindings();
+        assert_eq!(
+            bindings.borrow().bindings_for_action(&OpenSettings).count(),
+            usize::from(mac)
+        );
+        if !mac {
+            cx.bind_keys([crate::actions::open_settings_binding()]);
+        }
+    });
+    opened.hold(if mac { "cmd-b" } else { "ctrl-shift-b" });
+    opened.hold("cmd-,");
+    assert_eq!(opened.runs_of(ToggleSessionListFocus.name()), 1);
+    assert_eq!(opened.runs_of(OpenSettings.name()), 1);
+    assert!(opened.received.borrow().is_empty());
+    assert!(opened.reaches_terminal("ctrl-b"));
 }
 
 /// R-QAPWR: the ⚡ chord is Cmd+P on a Mac and Ctrl+Shift+P elsewhere, it works from a focused terminal, and

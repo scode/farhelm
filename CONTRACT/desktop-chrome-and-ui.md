@@ -54,6 +54,9 @@ keyboard-focus part; the session list's own rows and filters are in the session-
 
 - R-W8J6F: The Mac app's Window menu has no Close Window item. The main window's close button and Cmd+Q still close the
   app. These key actions apply only to presses and repeats that dictation has not consumed under R-6VHWT.
+- R-019J8: In the Mac main window, Settings… in the application menu and Command+comma open Settings as the gear does
+  (R-7GS15, R-JAXZF). Neither opens it behind another dialog or menu. The shortcut ignores repeats and composition and
+  yields to capture and dictation cancellation.
 - R-NHE74: The Mac app menu has an Open-Source Notices item opening one plain scrolling read-only window of the bundled
   code and font notices and those of the OpenCode, OMP and Muse marks; choosing it again brings that window forward.
   With Open-Source Notices active, Escape on Mac and Linux and Cmd+W on Mac close only that window. The main window's
@@ -175,8 +178,9 @@ keyboard-focus part; the session list's own rows and filters are in the session-
   and composition blocks it (one Linux exception in detail). These key actions apply only to presses and repeats that
   dictation has not consumed under R-6VHWT.
 - R-XAED1: Keyboard shortcuts is also available from the ? menu, whose item shows its shortcut.
-- R-8SP9C: Keyboard shortcuts lists every app-wide shortcut, paste via file upload, the quick-launch sequence keys and
-  (on macOS) the configured voice-dictation trigger in Sessions, Launching and Terminal groups (omissions in detail).
+- R-8SP9C: Keyboard shortcuts lists every app-wide shortcut, M on a focused session open button, paste via file upload,
+  the quick-launch sequence keys and (on macOS) the configured voice-dictation trigger in Sessions, Launching and
+  Terminal groups (omissions in detail).
 - R-YHJA3: In the Keyboard shortcuts dialog, New appears only in the Mac desktop app.
 - R-1W0T8: Each shortcut is shown only in the form this client handles, including shortcuts that follow the operating
   system, those that use Command only on Mac and the macOS-only configurable voice-dictation trigger (list in detail).
@@ -379,6 +383,11 @@ In the main window Cmd+W stays with the session (R-X3S14). In Open-Source Notice
 
 enforced_by: test:crates/gui/farhelm-gui/src/desktop/tests.rs::the_mac_menu_is_the_old_apps_with_no_close_window,
 test:crates/gui/farhelm-gui/src/desktop/tests.rs::closing_the_main_window_quits_and_closing_another_does_not
+
+### R-019J8: Opening Settings on Mac
+
+enforced_by: test:crates/gui/farhelm-gui/src/desktop/tests.rs::settings_menu_and_key_restore_page_focus,
+test:crates/gui/farhelm-gui/src/shortcuts/tests.rs::every_chord_the_table_shows_runs_the_action_its_row_names, review
 
 ### R-NHE74: The Open-Source Notices window
 
@@ -795,10 +804,12 @@ test:crates/gui/farhelm-gui/src/shortcuts/tests.rs::each_platform_shows_only_its
 
 ### R-1W0T8: One form per shortcut
 
-The quick switcher, the template list, ⚡, focusing a waiting approval card, terminal text size, terminal tab switching,
-paste via file upload and this dialog follow the operating system (Cmd on macOS, the Linux chord on Linux). New, Delete,
-Rename, the number keys and the sequence prefix use Command only in the Mac desktop app. The voice shortcut shows the
-configured key or chord on macOS (Right Option by default). Linux omits the row.
+The quick switcher, the template list, ⚡, focusing a waiting approval card, switching focus between the session and
+list, terminal text size, terminal tab switching, paste via file upload and this dialog follow the operating system (Cmd
+on macOS, the Linux chord on Linux). New, Delete, Rename, the number keys and the sequence prefix use Command only in
+the Mac desktop app. The voice shortcut shows the configured key or chord on macOS (Right Option by default). Linux
+omits the row. Only Mac shows Command+comma for Settings. Both platforms show M as local to the focused session open
+button.
 
 enforced_by: test:crates/gui/farhelm-gui/src/shortcuts/tests.rs::voice_shows_the_configured_shortcut_only_on_the_mac,
 test:crates/gui/farhelm-gui/src/shortcuts/tests.rs::each_platform_shows_only_its_own_forms_with_new_on_the_mac_alone

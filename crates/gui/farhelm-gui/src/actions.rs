@@ -146,6 +146,10 @@ pub const CONTEXT: &str = "Farhelm";
 /// the header and bottom bar. It has no bindings of its own.
 pub(crate) const SESSION_PANE_CONTEXT: &str = "SessionPane";
 
+/// The Sessions sidebar with its host rail, app header and divider. The focus shortcut can return home from any of
+/// their controls.
+pub(crate) const SESSIONS_CONTEXT: &str = "Sessions";
+
 /// The platform this build runs on, in the terms the terminal's input mapping uses.
 pub const THIS_PLATFORM: Platform = if cfg!(target_os = "macos") {
     Platform::Mac
@@ -222,6 +226,16 @@ pub(crate) const CLOSE_TERMINAL_TAB_LINUX: &str = "ctrl-shift-w";
 pub(crate) fn close_terminal_tab_binding() -> KeyBinding {
     KeyBinding::new(CLOSE_TERMINAL_TAB_LINUX, CloseTerminalTab, Some(CONTEXT))
 }
+
+const SESSION_LIST_FOCUS_MAC: &str = "cmd-b";
+const SESSION_LIST_FOCUS_LINUX: &str = "ctrl-shift-b";
+
+/// Plain Ctrl+B still belongs to the program on both platforms.
+pub(crate) const SESSION_LIST_FOCUS_CHORD: &str = if cfg!(target_os = "macos") {
+    SESSION_LIST_FOCUS_MAC
+} else {
+    SESSION_LIST_FOCUS_LINUX
+};
 
 /// R-54J4H uses Shift on both platforms, leaving Cmd+A for Select All.
 const FOCUS_APPROVAL_MAC: &str = "cmd-shift-a";
@@ -323,6 +337,13 @@ pub(crate) fn new_session_binding() -> KeyBinding {
     KeyBinding::new(NEW_SESSION_MAC, NewSession, Some(CONTEXT))
 }
 
+const OPEN_SETTINGS_MAC: &str = "cmd-,";
+
+/// As with New, the tests install the Mac binding on Linux too.
+pub(crate) fn open_settings_binding() -> KeyBinding {
+    KeyBinding::new(OPEN_SETTINGS_MAC, OpenSettings, Some(CONTEXT))
+}
+
 /// The quick-launch sequence prefix's chords (R-NJ651): Cmd+X on a Mac, Ctrl+Shift+X on
 /// Linux. Spelled once here, for its binding, its row in [`TERMINAL_KEYS`], the sequence's own key rules and the tests.
 pub(crate) const SEQUENCE_PREFIX_MAC: &str = "cmd-x";
@@ -396,6 +417,10 @@ actions!(
         RenameSession,
         /// Reach Copy ID even over an open dialog. Enter there answers nothing (R-54J4H).
         FocusApprovalCard,
+        /// Move between the displayed session home and Sessions without choosing a session.
+        ToggleSessionListFocus,
+        /// The gear, and on Mac also the application menu and Command+comma. Only the main window handles it.
+        OpenSettings,
         /// Remove an input method's unfinished text from the focused text field. No key is bound to it: an armed
         /// quick-launch sequence dispatches it on Linux for each key it is handed, since that key may be one the
         /// field's composition was waiting for (`templates::armed`).
@@ -572,6 +597,11 @@ pub fn install(cx: &mut App) {
         // session; it works from a focused terminal because its `TERMINAL_KEYS` row is an app shortcut.
         KeyBinding::new(RENAME_SESSION_CHORD, RenameSession, Some(CONTEXT)),
         KeyBinding::new(FOCUS_APPROVAL_CHORD, FocusApprovalCard, Some(CONTEXT)),
+        KeyBinding::new(
+            SESSION_LIST_FOCUS_CHORD,
+            ToggleSessionListFocus,
+            Some(CONTEXT),
+        ),
         // R-WTM2M. The main view hands it to the session list's quick switcher; it works from
         // a focused terminal because its `TERMINAL_KEYS` row is an app shortcut.
         KeyBinding::new(QUICK_SWITCHER_CHORD, QuickSwitcher, Some(CONTEXT)),
@@ -588,9 +618,8 @@ pub fn install(cx: &mut App) {
         KeyBinding::new(QUICK_LAUNCH_CHORD, QuickLaunch, Some(CONTEXT)),
     ]);
     if cfg!(target_os = "macos") {
-        // R-VM3S6: Cmd+N in the Mac app only. The main view hands it to the launcher's New; it
-        // works from a focused terminal because its `TERMINAL_KEYS` row is an app shortcut.
-        cx.bind_keys([new_session_binding()]);
+        // New (R-VM3S6) and Settings have keys only on Mac. Both work from a focused terminal.
+        cx.bind_keys([new_session_binding(), open_settings_binding()]);
         // Before the desktop module installs the Mac menu, which shows each item's chord only if it is bound by then.
         cx.bind_keys(MAC_MENU_CHORDS.iter().map(|(chord, bind)| bind(chord)));
     } else {
@@ -706,10 +735,25 @@ fn intercept(event: &KeystrokeEvent, window: &mut Window, cx: &mut App) {
         }
         cx.stop_propagation();
     } else if down.is_held
-        && (runs_once_per_press(&down.keystroke, &event.context_stack, cx)
+        && (once_per_press_binding(&down.keystroke, &event.context_stack, cx).is_some()
             || stray_repeat(&down.keystroke, &event.context_stack, window, cx))
     {
         cx.stop_propagation();
+    } else if !down.is_held
+        && (down.keystroke.modifiers.platform || down.keystroke.modifiers.control)
+        && let Some(name) = once_per_press_binding(&down.keystroke, &event.context_stack, cx)
+        && (name == ToggleSessionListFocus.name() || name == OpenSettings.name())
+    {
+        // The binding consumes the press before the pane's key listener sees it. Count it here, where we still
+        // know which pane had focus and can distinguish a key from the gear or the Mac menu.
+        intercepted_interaction(&event.context_stack, window, cx);
+        // Only the shortcut yields to composition. An accessibility click on the gear can
+        // leave marked text in the terminal until Settings takes focus.
+        if name == OpenSettings.name()
+            && crate::main_view::MainView::composing_in_window(window, cx)
+        {
+            cx.stop_propagation();
+        }
     }
 }
 
@@ -741,7 +785,7 @@ fn stray_repeat(
     agent_takes_it || !WALKING_KEYS.contains(&keystroke.key.as_str())
 }
 
-/// The pane's capture listener misses keys taken by the guard or dictation, and never sees a lone modifier.
+/// The pane's capture listener misses keys taken by the guard, dictation or bindings, and never sees a lone modifier.
 /// Reuse dictation's route to the pane for these presses. The key context at the press decides whether it counts
 /// there (R-0Y33Y), even when the recording started elsewhere.
 fn intercepted_interaction(path: &[KeyContext], window: &mut Window, cx: &mut App) {
@@ -1264,6 +1308,8 @@ const ONCE_PER_PRESS: &[&dyn Action] = &[
     &DeleteSession,
     &RenameSession,
     &FocusApprovalCard,
+    &ToggleSessionListFocus,
+    &OpenSettings,
     // A held Cmd+T or Ctrl+Shift+T opens one tab, and a held close chord closes one, rather than one per repeat.
     &NewTerminalTab,
     &CloseTerminalTab,
@@ -1311,21 +1357,23 @@ struct KeyInterceptor {
 
 impl Global for KeyInterceptor {}
 
-/// Whether `keystroke`, typed where the focused element's context stack is `context_stack`, would run a
-/// [`ONCE_PER_PRESS`] action: whether the binding GPUI tries first for it is bound to one. A deeper context's binding
+/// The name of the action GPUI tries first for this key, if listed in [`ONCE_PER_PRESS`]. A deeper context's binding
 /// for the same chord wins, as it does in GPUI's dispatch, and a `NoAction` row hides the bindings it suppresses.
 ///
 /// Matches the key alone, as GPUI does when no chord is pending. The listed shortcuts are single keys bound in
 /// [`CONTEXT`] or [`TERMINAL_CONTEXT`], neither of which holds a chord prefix (R-834EB forbids one in any context
 /// that contains a terminal), so there the press settles any pending chord before its repeats arrive. A deeper context
 /// that started a chord with one of them would have its repeats judged as if the chord were not there.
-fn runs_once_per_press(keystroke: &Keystroke, context_stack: &[KeyContext], cx: &App) -> bool {
+fn once_per_press_binding(
+    keystroke: &Keystroke,
+    context_stack: &[KeyContext],
+    cx: &App,
+) -> Option<&'static str> {
     let keymap = cx.key_bindings();
     let keymap = keymap.borrow();
     let (bindings, _) = keymap.bindings_for_input(std::slice::from_ref(keystroke), context_stack);
-    bindings
-        .first()
-        .is_some_and(|binding| once_per_press(binding.action()))
+    let action = bindings.first()?.action();
+    once_per_press(action).then(|| action.name())
 }
 
 // ---- The terminal's key table ----------------------------------------------------------------------------------------
@@ -1448,6 +1496,12 @@ pub const TERMINAL_KEYS: &[TerminalKey] = &[
         FOCUS_APPROVAL_LINUX,
         "focus a waiting approval",
     ),
+    app(
+        SESSION_LIST_FOCUS_MAC,
+        SESSION_LIST_FOCUS_LINUX,
+        "move focus between the session and Sessions",
+    ),
+    mac_app(OPEN_SETTINGS_MAC, "open Settings"),
     // The Mac app menu's chords (`MAC_MENU_CHORDS`); Linux has no menu bar.
     mac_app("cmd-q", "quit the app"),
     mac_app("cmd-h", "hide the app"),

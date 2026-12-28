@@ -181,6 +181,12 @@ const ACTION_GLYPH: f32 = 14.;
 const SETTINGS_HELP: &str = "Settings";
 
 impl SessionList {
+    /// The gear, menu and shortcut all name the gear as opener. The dialog remembers where focus actually was,
+    /// including when a Mac click leaves it in the terminal.
+    pub(crate) fn open_settings(&self, window: &mut Window, cx: &mut App) {
+        settings::open(&self.settings_focus, &Mark::take(cx), window, cx);
+    }
+
     /// The user pressed Hosts: show the Hosts panel in place of the list's column, or Sessions again if it shows. The
     /// query, the sort, the open session and the panel's own Details choice are untouched (R-Q4HRN: "opening or closing
     /// Hosts keeps the current query, sort, selected session and details choice"). Focus stays on Hosts (R-Q4HRN: "The
@@ -198,8 +204,8 @@ impl SessionList {
     /// Show Sessions in place of the Hosts panel, if the panel shows, without a focus move. The query, the sort and the
     /// open session are untouched. Every path that hides the panel goes through here, because the panel must hear of it
     /// ([`HostsPanel::hidden`]: the rail's warnings keep their own copy of whether Hosts shows): Hosts pressed again,
-    /// R-84SW3's returns to Sessions ("All or a host avatar returns to Sessions, as does an accepted quick-switcher
-    /// pick or New handoff"; [`Self::choose_host`], [`Self::picked_from_switcher`], [`super::open_new`], and
+    /// R-84SW3's returns to Sessions (the Sessions focus shortcut, All or a host avatar, an accepted quick-switcher
+    /// pick or New handoff, [`Self::choose_host`], [`Self::picked_from_switcher`], [`super::open_new`], and
     /// [`super::show_sessions`] for a quick launch from the page and the session pane's ways into the launcher). Unguarded:
     /// none of those runs while the window is inert, and a reset shows Sessions on its own.
     ///
@@ -1072,10 +1078,9 @@ pub(super) fn foot(
                 label("Settings"),
             ))
             .on_click(move |_, window, cx| {
-                // Taken in the handler, after the coordinator counted this press or key, so Settings opens for
-                // this press and not for one the user has since moved on from.
-                let mark = Mark::take(cx);
-                settings::open(&gear, &mark, window, cx);
+                // A Mac click need not focus the gear. Dispatch from it anyway, since focus can
+                // still be in the menu this click dismissed.
+                gear.dispatch_action(&crate::actions::OpenSettings, window, cx);
             }),
         )
         .child(parts.help.clone())

@@ -20,7 +20,7 @@
 
 use farhelm_proto::{BUILD_VERSION, is_development_build};
 use gpui::{
-    App, Div, Entity, InteractiveElement as _, IntoElement, ParentElement, Pixels,
+    App, Div, Entity, InteractiveElement as _, IntoElement as _, ParentElement, Pixels,
     StatefulInteractiveElement as _, Styled, Window, div, img, prelude::FluentBuilder as _, px,
 };
 
@@ -42,11 +42,7 @@ const WORDMARK_WIDTH: f32 = 284. * WORDMARK_HEIGHT / 72.;
 
 /// The header row. `readout` is the version readout while the desktop updater runs; without one the version is the
 /// plain build text.
-pub(super) fn header(
-    readout: Option<Entity<VersionReadout>>,
-    window: &Window,
-    cx: &App,
-) -> impl IntoElement {
+pub(super) fn header(readout: Option<Entity<VersionReadout>>, window: &Window, cx: &App) -> Div {
     title_band::row(
         header_row(readout, title_band::traffic_light_room(window), cx),
         Row::AppBar,

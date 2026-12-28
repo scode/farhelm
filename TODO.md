@@ -52,9 +52,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   neutral control where Enter neither submits nor discards. Keep safe cancellation available. Test each existing Discard
   button and exercise new cases and shared behavior from the keyboard. From plan `skip-discard-on-card-return`. Plan:
   `plans/queue/safe-approval-return.md`.
-- **Use the session list from the keyboard.** Let me move from a terminal to the current session in the list and back,
-  mark and unmark sessions without opening them, and keep my marks. Give Settings a Mac menu item and Command-comma.
-  Effort: `efforts/user-experience-tweaks.md`. Plan: `plans/queue/session-list-keys.md`.
 - **Browse folders beside Folder in New.** Show progress, errors and results there. Open parent and child folders until
   I choose Use. Put hidden folders last, restore focus safely and leave completion while typing for another decision.
   Effort: `efforts/user-experience-tweaks.md`. Plan: `plans/queue/browse-launch-folders.md`.

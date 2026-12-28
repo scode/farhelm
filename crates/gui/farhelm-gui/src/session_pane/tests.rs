@@ -488,6 +488,451 @@ fn a_filter_that_hides_the_open_session_keeps_its_stream_and_reselects_its_row(
 
 // ---- Focus ---------------------------------------------------------------------------------------------------------
 
+/// The list can take the keyboard without opening the row you Tab to. An editor with mode 1004 should
+/// see both focus changes, so an empty input stream would be just as wrong as leaking the shortcut.
+#[gpui::test]
+fn session_list_keys_keep_marks_and_return_to_the_terminal(cx: &mut TestAppContext) {
+    use crate::actions::SESSION_LIST_FOCUS_CHORD as TOGGLE;
+    use crate::test_support::{focused_id, press, release};
+
+    let mut fleet = open_main(cx, a_and_b());
+    fleet.go_live(0);
+    assert!(terminal_focused(fleet.cx));
+    fleet.opened.borrow_mut()[0].0.output(
+        serde_json::from_value(serde_json::json!({
+            "t":"state", "mouse":"off", "focus":true, "alt_screen":false,
+            "default_fg":null, "default_bg":null, "history_trimmed":false, "exit":null
+        }))
+        .unwrap(),
+    );
+    settle(fleet.cx);
+    let report = |focused| (GridInput::Focus { focused }, true);
+    assert_eq!(fleet.input(0), [report(true)]);
+    press(fleet.cx, TOGGLE, false);
+    press(fleet.cx, TOGGLE, true);
+    release(fleet.cx, TOGGLE);
+    assert_eq!(focused_id(fleet.cx).as_deref(), Some("session-row-a"));
+    keys(fleet.cx, "m");
+    assert!(fleet.drawn("session-marked-a"));
+    keys(fleet.cx, "tab");
+    assert_eq!(focused_id(fleet.cx).as_deref(), Some("session-menu-a"));
+    keys(fleet.cx, "m");
+    assert!(fleet.drawn("session-marked-a"));
+    keys(fleet.cx, "tab");
+    assert_eq!(focused_id(fleet.cx).as_deref(), Some("session-row-b"));
+    keys(fleet.cx, "m");
+    keys(fleet.cx, TOGGLE);
+    assert!(terminal_focused(fleet.cx));
+    assert_eq!(fleet.selected().as_deref(), Some("a"));
+    assert_eq!(fleet.attached(), ["a"]);
+    assert!(fleet.drawn("session-marked-a") && fleet.drawn("session-marked-b"));
+    keys(fleet.cx, "m");
+    assert_eq!(
+        fleet.input(0),
+        [report(false), report(true), letter("m", 77)]
+    );
+
+    keys(fleet.cx, TOGGLE);
+    assert_eq!(focused_id(fleet.cx).as_deref(), Some("session-row-a"));
+    keys(fleet.cx, "m");
+    assert!(!fleet.drawn("session-marked-a") && fleet.drawn("session-marked-b"));
+    keys(fleet.cx, "escape");
+    assert!(!fleet.drawn("session-marked-count"));
+}
+
+/// The menu owns the keyboard, but the gear is still clickable. A press and release in the
+/// same frame must open Settings even though the menu disabled the Mac command in that frame.
+#[gpui::test]
+fn session_list_keys_yield_to_layers_and_the_gear_still_opens(cx: &mut TestAppContext) {
+    use crate::actions::SESSION_LIST_FOCUS_CHORD as TOGGLE;
+    let mut fleet = open_main(cx, a_and_b());
+    fleet.go_live(0);
+    click(fleet.cx, "session-menu-a");
+    let menu = test_support::bounds(fleet.cx, "session-menu");
+    let gear = test_support::bounds(fleet.cx, "app-settings-toggle");
+    assert!(!menu.intersects(&gear));
+    let before = test_support::focused_handle(fleet.cx);
+    keys(fleet.cx, TOGGLE);
+    assert!(test_support::focused(fleet.cx, &before));
+    assert!(fleet.drawn("session-menu"));
+    fleet
+        .cx
+        .simulate_mouse_move(gear.center(), None, gpui::Modifiers::none());
+    settle(fleet.cx);
+    assert!(fleet.drawn("session-menu"));
+    fleet
+        .cx
+        .update(|window, cx| test_support::click_before_redraw(gear.center(), window, cx));
+    settle(fleet.cx);
+    let first = Some("settings-skip-session-confirmations");
+    assert_eq!(test_support::focused_id(fleet.cx).as_deref(), first);
+    keys(fleet.cx, TOGGLE);
+    assert_eq!(test_support::focused_id(fleet.cx).as_deref(), first);
+    keys(fleet.cx, "escape");
+    assert!(!test_support::any_open(fleet.cx));
+}
+
+/// A window manager can ignore the minimum width. Once the pane has scrolled the sidebar
+/// off the left edge, neither the toggle nor M should leave the user guessing which row has focus.
+#[gpui::test]
+fn session_list_keys_reveal_both_sides_of_a_narrow_window(cx: &mut TestAppContext) {
+    use crate::actions::SESSION_LIST_FOCUS_CHORD as TOGGLE;
+    let mut fleet = open_main(cx, a_and_b());
+    fleet.go_live(0);
+    let width = px(400.);
+    fleet.cx.simulate_resize(gpui::size(width, px(640.)));
+    settle(fleet.cx);
+    assert!(terminal_focused(fleet.cx));
+    let show_pane = |cx: &mut VisualTestContext| {
+        let pane = test_support::bounds(cx, "main-pane");
+        assert!(pane.right() > width);
+        cx.update(|window, cx| crate::main_view::reveal_main_pane(window, cx));
+        test_support::redraw(cx);
+        assert!(test_support::bounds(cx, "session-row-a").left() < px(0.));
+    };
+    show_pane(fleet.cx);
+    keys(fleet.cx, TOGGLE);
+    assert_eq!(
+        test_support::focused_id(fleet.cx).as_deref(),
+        Some("session-row-a")
+    );
+    assert!(test_support::bounds(fleet.cx, "session-row-a").left() >= px(0.));
+    show_pane(fleet.cx);
+    keys(fleet.cx, "m");
+    assert!(test_support::bounds(fleet.cx, "session-row-a").left() >= px(0.));
+    assert!(!fleet.drawn("session-marked-a"));
+    keys(fleet.cx, "m");
+    assert!(fleet.drawn("session-marked-a"));
+    keys(fleet.cx, TOGGLE);
+    assert!(terminal_focused(fleet.cx));
+    assert!(test_support::bounds(fleet.cx, "main-pane").right() <= width);
+}
+
+/// The last session has no rendered button yet. Focusing a container, or moving focus without
+/// scrolling, would leave the user unable to see which row the next M would mark.
+#[gpui::test]
+fn session_list_keys_reveal_an_unmounted_row(cx: &mut TestAppContext) {
+    let order = [
+        "a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p", "q", "r",
+        "s", "t", "u", "v", "w", "x", "y", "z",
+    ];
+    let mut fleet = open_main(
+        cx,
+        vec![
+            listing(&order, &order.map(session)),
+            preferences(&["z"], None),
+        ],
+    );
+    assert_eq!(fleet.attached(), ["z"]);
+    fleet.go_live(0);
+    assert!(terminal_focused(fleet.cx));
+    assert!(!fleet.drawn("session-row-z"));
+    keys(fleet.cx, crate::actions::SESSION_LIST_FOCUS_CHORD);
+    assert_eq!(
+        test_support::focused_id(fleet.cx).as_deref(),
+        Some("session-row-z")
+    );
+    let button = test_support::bounds(fleet.cx, "session-row-z");
+    let view = test_support::bounds(fleet.cx, "session-rows");
+    assert!(button.top() >= view.top() && button.bottom() <= view.bottom());
+    keys(fleet.cx, "m");
+    assert!(fleet.drawn("session-marked-z"));
+    keys(fleet.cx, "space");
+    assert!(terminal_focused(fleet.cx));
+    assert!(!fleet.drawn("session-marked-z"));
+}
+
+/// Resizing the sidebar leaves focus on its divider, which sits outside the list. The shortcut has to
+/// bring the user back to typing from there too (R-59R82).
+#[gpui::test]
+fn session_list_keys_return_from_the_sidebar_divider(cx: &mut TestAppContext) {
+    let mut fleet = open_main(cx, a_and_b());
+    fleet.go_live(0);
+    click(fleet.cx, "sidebar-divider");
+    assert_eq!(
+        test_support::focused_id(fleet.cx).as_deref(),
+        Some("sidebar-divider")
+    );
+    keys(fleet.cx, crate::actions::SESSION_LIST_FOCUS_CHORD);
+    assert!(terminal_focused(fleet.cx));
+}
+
+/// A row can keep its measured height after the list jumps past rows it has never drawn. The estimates for
+/// those are too small for ended sessions, so a scroll that adds them up stops above the open one. Its button
+/// is then not drawn, focus falls back to the terminal and the next M goes to the program. The row above the
+/// open one has to be drawn too, or Shift+Tab skips every session above it (R-W4PPP).
+#[gpui::test]
+fn session_list_keys_reveal_a_measured_row_past_unmeasured_ones(cx: &mut TestAppContext) {
+    use crate::actions::SESSION_LIST_FOCUS_CHORD as TOGGLE;
+    use crate::session_list::menu_tests::ended;
+    const ROWS: usize = 60;
+    const FAR: usize = 30;
+    let order: Vec<&'static str> = (0..ROWS)
+        .map(|index| &*Box::leak(format!("s{index}").into_boxed_str()))
+        .collect();
+    let rows: Vec<_> = order
+        .iter()
+        .enumerate()
+        .map(|(index, key)| match index {
+            0 | FAR => session(key),
+            _ => ended(key),
+        })
+        .collect();
+    let mut fleet = open_main(
+        cx,
+        vec![listing(&order, &rows), preferences(&[order[FAR]], None)],
+    );
+    fleet.go_live(0);
+    // Visit the far row, the first and the far row again. The first jump measures the far row, and the
+    // second leaves the rows between them without a height.
+    for (visit, index) in [FAR, 0, FAR].into_iter().enumerate() {
+        if visit > 0 {
+            fleet
+                .cx
+                .update(|_, cx| assert!(local_state::select(order[index], cx)));
+            settle(fleet.cx);
+            fleet.go_live(visit);
+        }
+        assert!(terminal_focused(fleet.cx), "visit {visit}");
+        keys(fleet.cx, TOGGLE);
+        if visit == 2 {
+            // Look before `focused_id` redraws. In an idle window the list has to ask for the frame that draws the
+            // row above.
+            let above = &*Box::leak(format!("session-row-{}", order[index - 1]).into_boxed_str());
+            assert!(fleet.drawn(above));
+        }
+        let row = &*Box::leak(format!("session-row-{}", order[index]).into_boxed_str());
+        assert_eq!(
+            test_support::focused_id(fleet.cx).as_deref(),
+            Some(row),
+            "visit {visit}"
+        );
+        let button = test_support::bounds(fleet.cx, row);
+        let view = test_support::bounds(fleet.cx, "session-rows");
+        assert!(
+            button.top() >= view.top() && button.bottom() <= view.bottom(),
+            "visit {visit}: {button:?} in {view:?}"
+        );
+        if visit == 2 {
+            keys(fleet.cx, "shift-tab");
+            let above = &*Box::leak(format!("session-menu-{}", order[index - 1]).into_boxed_str());
+            assert_eq!(test_support::focused_id(fleet.cx).as_deref(), Some(above));
+            // An estimate as tall as these rows would hide the first problem from this test.
+            let above = &*Box::leak(format!("session-row-{}", order[index - 1]).into_boxed_str());
+            let height = test_support::bounds(fleet.cx, row).top()
+                - test_support::bounds(fleet.cx, above).top();
+            assert!(height > px(crate::session_list::ROW_HEIGHT_HINT));
+        }
+        keys(fleet.cx, TOGGLE);
+    }
+}
+
+/// Hosts replaces the list. Its last measured height can put a previously visible session below
+/// the bottom of the window when the user comes back.
+#[gpui::test]
+fn session_list_keys_return_from_hosts_after_resize(cx: &mut TestAppContext) {
+    let order = [
+        "a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n",
+    ];
+    let mut fleet = open_main(
+        cx,
+        vec![
+            listing(&order, &order.map(session)),
+            preferences(&["j"], None),
+        ],
+    );
+    fleet.go_live(0);
+    fleet.cx.simulate_resize(gpui::size(px(1100.), px(1500.)));
+    settle(fleet.cx);
+    assert!(
+        fleet.drawn("session-row-j"),
+        "expected a measured row before opening Hosts"
+    );
+    let old = test_support::bounds(fleet.cx, "session-row-j");
+    assert!(old.bottom() <= test_support::bounds(fleet.cx, "session-rows").bottom());
+    assert!(old.top() > px(440.));
+    click(fleet.cx, "hosts-panel-toggle");
+    fleet.cx.simulate_resize(gpui::size(px(1100.), px(440.)));
+    settle(fleet.cx);
+    assert!(!fleet.drawn("session-rows"));
+    click(fleet.cx, "main-pane");
+    assert!(terminal_focused(fleet.cx));
+    keys(fleet.cx, crate::actions::SESSION_LIST_FOCUS_CHORD);
+    let row = test_support::bounds(fleet.cx, "session-row-j");
+    let view = test_support::bounds(fleet.cx, "session-rows");
+    assert!(row.top() >= view.top() && row.bottom() <= view.bottom());
+    assert_eq!(
+        test_support::focused_id(fleet.cx).as_deref(),
+        Some("session-row-j")
+    );
+}
+
+/// A screen reader can click without sending the native mouse press that ends composition.
+/// Only the key should yield to the input method. The menu and gear still open Settings.
+#[gpui::test]
+fn session_list_keys_settings_during_composition(cx: &mut TestAppContext) {
+    let mut fleet = open_main(cx, a_and_b());
+    fleet.go_live(0);
+    let terminal = fleet.cx.update(|_, cx| {
+        crate::focus::set_click_focuses_controls(false, cx);
+        if THIS_PLATFORM != Platform::Mac {
+            cx.bind_keys([crate::actions::open_settings_binding()]);
+        }
+        let set = fleet.pane.read(cx).mounted_set(cx).unwrap();
+        set.read(cx).shown().unwrap().clone()
+    });
+    for gear in [true, false] {
+        assert!(terminal_focused(fleet.cx));
+        terminal.update(fleet.cx, |terminal, _| terminal.mark_text("に"));
+        assert!(
+            fleet
+                .cx
+                .update(|window, cx| terminal.read(cx).is_composing(window))
+        );
+        keys(fleet.cx, "cmd-,");
+        assert!(
+            fleet
+                .cx
+                .update(|window, cx| terminal.read(cx).is_composing(window))
+        );
+        assert!(!test_support::any_open(fleet.cx));
+        if gear {
+            click(fleet.cx, "app-settings-toggle");
+        } else {
+            fleet
+                .cx
+                .cx
+                .update(|cx| cx.dispatch_action(&crate::actions::OpenSettings));
+            settle(fleet.cx);
+        }
+        assert_eq!(
+            test_support::focused_id(fleet.cx).as_deref(),
+            Some("settings-skip-session-confirmations")
+        );
+        keys(fleet.cx, "escape");
+        assert!(terminal_focused(fleet.cx));
+    }
+}
+
+/// An approval can own the keyboard without a dialog. Check it separately from the terminal's
+/// composition guard, which has to work before any approval appears.
+#[gpui::test]
+fn session_list_keys_respect_composition_and_approval_focus(cx: &mut TestAppContext) {
+    use crate::actions::{FOCUS_APPROVAL_CHORD, SESSION_LIST_FOCUS_CHORD as TOGGLE};
+    use crate::approvals::region_tests::{push, stop, waiting};
+    let mut state = a_and_b();
+    state.push(waiting(&[]));
+    let mut fleet = open_main(cx, state);
+    fleet.go_live(0);
+    let terminal = fleet.cx.update(|_, cx| {
+        let set = fleet.pane.read(cx).mounted_set(cx).unwrap();
+        set.read(cx).shown().unwrap().clone()
+    });
+    terminal.update(fleet.cx, |terminal, _| terminal.mark_text("に"));
+    assert!(
+        fleet
+            .cx
+            .update(|window, cx| terminal.read(cx).is_composing(window))
+    );
+    keys(fleet.cx, TOGGLE);
+    assert!(terminal_focused(fleet.cx));
+    assert!(
+        fleet
+            .cx
+            .update(|window, cx| terminal.read(cx).is_composing(window))
+    );
+    terminal.update(fleet.cx, |terminal, _| terminal.mark_text(""));
+    push(&mut fleet.helm, &[stop("r", "box")], &[]);
+    settle(fleet.cx);
+    keys(fleet.cx, FOCUS_APPROVAL_CHORD);
+    assert!(test_support::focus_in(fleet.cx, "approval-r-from-copy"));
+    keys(fleet.cx, TOGGLE);
+    assert!(test_support::focus_in(fleet.cx, "approval-r-from-copy"));
+    assert!(fleet.input(0).is_empty());
+}
+
+/// Count the originating press exactly once. A duplicate or a press attributed to the pane after
+/// returning from the sidebar would show up as a second, delayed signal.
+#[gpui::test]
+fn session_list_keys_count_only_the_press_in_the_waiting_pane(cx: &mut TestAppContext) {
+    use crate::actions::SESSION_LIST_FOCUS_CHORD as TOGGLE;
+    use crate::session_pane::{INTERACTION_GAP, interaction_tests::interactions, reads_waiting};
+    let mut fleet = open_main(
+        cx,
+        vec![
+            listing(&["a"], &[session("a").blocked()]),
+            preferences(&["a"], None),
+        ],
+    );
+    fleet
+        .cx
+        .update(|_, cx| crate::ticker::set_active_override(Some(true), cx));
+    fleet.go_live(0);
+    assert!(terminal_focused(fleet.cx));
+    assert!(fleet.cx.update(|_, cx| reads_waiting("a", cx)));
+    assert!(interactions(&mut fleet.helm).is_empty());
+    keys(fleet.cx, TOGGLE);
+    assert_eq!(
+        test_support::focused_id(fleet.cx).as_deref(),
+        Some("session-row-a")
+    );
+    assert_eq!(interactions(&mut fleet.helm), ["/api/sessions/a/attention"]);
+    keys(fleet.cx, TOGGLE);
+    assert!(terminal_focused(fleet.cx));
+    test_support::press(fleet.cx, TOGGLE, true);
+    test_support::release(fleet.cx, TOGGLE);
+    assert!(terminal_focused(fleet.cx));
+    test_support::advance(fleet.cx, INTERACTION_GAP * 2);
+    assert!(interactions(&mut fleet.helm).is_empty());
+
+    // Opening Settings moves focus out of the pane too. Count the press where it started.
+    if THIS_PLATFORM != Platform::Mac {
+        fleet
+            .cx
+            .update(|_, cx| cx.bind_keys([crate::actions::open_settings_binding()]));
+    }
+    assert!(terminal_focused(fleet.cx));
+    assert!(fleet.cx.update(|_, cx| reads_waiting("a", cx)));
+    keys(fleet.cx, "cmd-,");
+    assert!(fleet.drawn("settings-skip-session-confirmations"));
+    assert_eq!(interactions(&mut fleet.helm), ["/api/sessions/a/attention"]);
+    test_support::advance(fleet.cx, INTERACTION_GAP * 2);
+    assert!(interactions(&mut fleet.helm).is_empty());
+}
+
+/// Returning from Hosts may replace the entire sidebar. A filtered-out row still has an open
+/// terminal, and focusing All must leave the filter in place.
+#[gpui::test]
+fn session_list_keys_leave_hosts_and_keep_a_hidden_selection(cx: &mut TestAppContext) {
+    use crate::actions::SESSION_LIST_FOCUS_CHORD as TOGGLE;
+    let mut fleet = open_main(cx, a_and_b());
+    fleet.go_live(0);
+    answer_everything(&mut fleet.helm);
+    click(fleet.cx, "session-status-Waiting");
+    let (query, _) = one_query(&mut fleet.helm);
+    fleet
+        .helm
+        .push(change(carrying(filtered(&[], 2, 0), "a"), &[], &["b"]));
+    fleet.helm.reply(query.id, 204, None);
+    settle(fleet.cx);
+    assert!(!fleet.drawn("session-row-a"));
+    click(fleet.cx, "hosts-panel-toggle");
+    assert!(!fleet.drawn("session-status-Waiting"));
+    click(fleet.cx, "main-pane");
+    assert!(terminal_focused(fleet.cx));
+    keys(fleet.cx, TOGGLE);
+    assert_eq!(
+        test_support::focused_id(fleet.cx).as_deref(),
+        Some("host-rail-all")
+    );
+    assert!(fleet.drawn("session-status-Waiting"));
+    assert!(!fleet.drawn("session-row-a"));
+    assert!(crate::session_list::host_rail::tests::queries(&mut fleet.helm).is_empty());
+    keys(fleet.cx, TOGGLE);
+    assert!(terminal_focused(fleet.cx));
+    assert_eq!(fleet.attached(), ["a"]);
+}
+
 /// R-CAC7H: "Choosing a session, including the one already selected, focuses its terminal", taking
 /// focus from whatever holds it. The click rule is set so that a press on a row focuses the row, as on Linux: focus is
 /// then on a control, which home alone never takes it from, so only the choice can move it to the terminal.
@@ -6093,7 +6538,7 @@ mod voice {
 
     /// Mac bindings and physical rows must both yield to a hold.
     /// On the unbound side the Mac keymap opens the switcher and
-    /// Templates. Linux routes Command differently.
+    /// Templates or Settings, or focuses the session list. Linux routes Command differently.
     #[gpui::test]
     fn voice_cancel_precedes_command_shortcuts(cx: &mut TestAppContext) {
         let (cx, view, mic, _agent, _helm) = live_editor(cx, Some("right-command"), vec![]);
@@ -6101,7 +6546,10 @@ mod voice {
             platform: true,
             ..Default::default()
         };
-        for (index, (key, code)) in [("cmd-k", 40), ("cmd-1", 18)].into_iter().enumerate() {
+        for (index, (key, code)) in [("cmd-k", 40), ("cmd-1", 18), ("cmd-,", 43), ("cmd-b", 11)]
+            .into_iter()
+            .enumerate()
+        {
             let native_key = Some(gpui::NativeKey {
                 identity: gpui::NativeKeyIdentity::Mac(code),
                 shift: false,
@@ -6126,7 +6574,18 @@ mod voice {
                 cx.simulate_event(modifier(side, Default::default()));
                 settle(cx);
                 let opened = cx.update(|window, cx| crate::layers::focus_layer_open(window, cx));
-                assert_eq!(opened, side == 55 && THIS_PLATFORM == Platform::Mac);
+                let runs = side == 55 && THIS_PLATFORM == Platform::Mac;
+                assert_eq!(opened, runs && key != "cmd-b");
+                if key == "cmd-b" {
+                    if runs {
+                        assert_eq!(
+                            test_support::focused_id(cx).as_deref(),
+                            Some("session-row-a")
+                        );
+                        keys(cx, "cmd-b");
+                    }
+                    assert!(cx.update(|window, cx| view.read(cx).voice_focused(window, cx)));
+                }
                 assert_eq!(mic.starts.borrow().len(), index + 1);
                 assert!(mic.starts.borrow()[index].events.is_closed());
                 if opened {
@@ -8110,6 +8569,41 @@ mod recent {
             keys(self.cx, "x enter");
             assert!(self.cx.update(|_, cx| view.read(cx).holds_submitted_work()));
         }
+    }
+
+    /// The session home here forwards focus to an editor. Type on both sides of a visit to
+    /// the list to catch a return to the container or a stray edit from either shortcut.
+    #[gpui::test]
+    fn session_list_keys_return_to_the_prompt(cx: &mut TestAppContext) {
+        use crate::actions::SESSION_LIST_FOCUS_CHORD as TOGGLE;
+        let (mut fleet, agents) = conversations(cx, &[direct("a"), session("b")]);
+        fleet.ready_agent(&agents, 0);
+        let view = fleet.conversation().upgrade().unwrap();
+        assert!(
+            fleet
+                .cx
+                .update(|window, cx| view.read(cx).voice_focused(window, cx))
+        );
+        keys(fleet.cx, "x");
+        keys(fleet.cx, TOGGLE);
+        assert_eq!(
+            test_support::focused_id(fleet.cx).as_deref(),
+            Some("session-row-a")
+        );
+        keys(fleet.cx, "m");
+        keys(fleet.cx, TOGGLE);
+        assert!(
+            fleet
+                .cx
+                .update(|window, cx| view.read(cx).voice_focused(window, cx))
+        );
+        keys(fleet.cx, "m");
+        assert_eq!(
+            fleet.cx.update(|_, cx| view.read(cx).draft(cx)).as_deref(),
+            Some("xm")
+        );
+        assert!(fleet.drawn("session-marked-a"));
+        assert_eq!(agents.borrow().len(), 1);
     }
 
     /// When two hosts report the same bare ID, the strip must still follow the open session's

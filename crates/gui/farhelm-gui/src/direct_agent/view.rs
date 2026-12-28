@@ -2990,8 +2990,8 @@ impl DirectAgentView {
     // ---- What the session view and the set ask ---------------------------------------------------------------------
 
     /// The surface's focus handle, for the focus coordinator, as an attached terminal's is: the session view makes it
-    /// home and passes it to [`focus::choose_terminal`]. Focus that lands on it goes on to the prompt editor (see
-    /// "Focus" in the module docs). Never focus it any other way.
+    /// home and passes it to [`focus::choose_terminal`]. Focus goes on to the editor, an engaged form or the
+    /// transcript of a closed agent. Never focus it any other way.
     pub fn focus_handle(&self) -> &FocusHandle {
         &self.focus
     }
@@ -7845,28 +7845,31 @@ impl DirectAgentView {
 
     // ---- Focus and the pushed state --------------------------------------------------------------------------------
 
-    /// Focus landed on the view's own handle: hand it on, through the coordinator, which leaves it where it is while a
-    /// dialog holds focus. To the editor while one is drawn, or to the form in use in its place; once the agent takes no
-    /// more prompts, to the transcript's scroll stop, so the scroll keys read the transcript at once (the draft's chips,
-    /// drawn beside the closed line, are Tab stops after it, [`Self::closed_chips`]). An inert surface keeps none.
-    fn forward_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // Focus must never go to an element that is not drawn (R-8GH0R): an inert surface draws neither the editor nor
-        // the stop, and a closed one no editor (`composer`).
+    /// The Sessions shortcut needs to recognize home after focus has moved off the surface handle.
+    /// The editor and form sit outside the subtree that tracks it. The caller checks that this
+    /// surface is the drawn home before asking.
+    pub(crate) fn forwarded_home_focused(&self, window: &Window, cx: &App) -> bool {
+        self.forwarded_home(cx)
+            .is_some_and(|target| target.is_focused(window))
+    }
+
+    /// Share the destination in both directions. An automatically opened form leaves home in
+    /// the editor until the user takes it up. Only a closed agent makes the transcript stop home.
+    fn forwarded_home(&self, cx: &App) -> Option<FocusHandle> {
         if self.inert {
-            return;
-        }
-        if self.dock_engaged() {
-            self.focus_dock(window, cx);
-            return;
-        }
-        let target = if self.closed().is_some() {
+            None
+        } else if self.dock_engaged() {
+            self.dock_focus_target(cx)
+        } else if self.closed().is_some() {
             Some(self.transcript_stop.clone())
         } else {
-            self.composer
-                .as_ref()
-                .map(|composer| composer.state.focus_handle(cx))
-        };
-        if let Some(target) = target {
+            self.composer_focus(cx)
+        }
+    }
+
+    /// Hand focus on through the coordinator so a dialog holding the keyboard keeps it.
+    fn forward_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(target) = self.forwarded_home(cx) {
             focus::focus_control(&target, &focus::Mark::take(cx), window, cx);
         }
     }

@@ -2392,6 +2392,11 @@ retired: R-976QA
   going away is now an exception to the rule confirmed on 2026-11-10 that when focus is lost on the page it goes home to
   the terminal. Otherwise the next Tab or Enter meant for a card could reach the program. Source: plan
   `approval-card-focus-and-shortcut`.
+- 2026-12-28 (R-59R82, R-019J8, R-Y35VV, R-1W0T8, R-AM5N4) The maintainer chose Command+B on Mac and Ctrl+Shift+B on
+  Linux to move focus between Sessions and the session home, and Command+comma for Mac Settings. They accepted losing
+  Ctrl+Shift+B in Linux programs and reserving all three chords for Farhelm. A stored dictation shortcut on one falls
+  back to Right Option. A configuration using one for dictation is refused on import. See the keyboard decision in plan
+  `session-list-keys`.
 
 - 2026-12-26 (R-G2CDR, R-JEQ5E): two waiting forms can have the same agent and folder. The shared notice names the
   newest form's session and counts the others, so the user knows which form Open launcher will bring back. Source: the

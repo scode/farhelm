@@ -125,8 +125,9 @@
 //!   session open is not evidence, so nothing is sent until the user does something; nor is anything sent for events
 //!   elsewhere in the window, behind a dialog over the pane, or in another window. The listeners are passive: they run
 //!   in the capture phase, before the terminal (whose wheel handler stops propagation) sees the event, and take
-//!   nothing from it. Dictation can consume the shortcut and Escape before capture, and a lone modifier never
-//!   generates a key-down. For these presses the voice handlers check the pane's key context and report here too.
+//!   nothing from it. Dictation, the Sessions focus shortcut and Command+comma can take a key before capture,
+//!   and a lone modifier never generates a key-down. The interceptor checks the pane's context at the press
+//!   and reports here too.
 //!   All sources share one throttle per session, one signal every [`INTERACTION_GAP`], trailing edge: a burst
 //!   (a trackpad scroll, typing) costs one request now and at most one more at the end of the gap. The window's
 //!   activity and the open session are checked when the event happens; the trailing signal then goes for that session
@@ -1076,6 +1077,23 @@ impl SessionPane {
         Some((mounted.key.clone(), mounted.set.clone()?))
     }
 
+    /// The direct agent forwards home focus to controls outside the transcript scroller it tracks.
+    /// Match the drawn handle first. A mounted conversation can also sit behind a card or a shell tab.
+    pub(crate) fn forwarded_home_focused(
+        &self,
+        home: &FocusHandle,
+        window: &Window,
+        cx: &App,
+    ) -> bool {
+        let Some(set) = self.mounted_set(cx) else {
+            return false;
+        };
+        set.read(cx).main().direct_agent().is_some_and(|view| {
+            let view = view.read(cx);
+            view.focus_handle() == home && view.forwarded_home_focused(window, cx)
+        })
+    }
+
     /// The mounted set for tab shortcuts, including when a card has made it inert.
     fn mounted_set(&self, cx: &App) -> Option<Entity<TerminalSet>> {
         self.mounted
@@ -1144,10 +1162,11 @@ impl SessionPane {
             .and_then(|mounted| mounted.set.clone())
     }
 
-    /// The key of the session whose terminal the pane shows, under the current UI session.
-    fn open_key(&mut self, cx: &App) -> Option<String> {
+    /// The full key of the session the pane shows, including one showing only a card. Welcome can have a
+    /// focus home too, but it has no session to reveal in the list.
+    pub(crate) fn open_key(&self, cx: &App) -> Option<String> {
         self.mounted
-            .current(cx)
+            .read(cx)?
             .as_ref()
             .map(|mounted| mounted.key.clone())
     }

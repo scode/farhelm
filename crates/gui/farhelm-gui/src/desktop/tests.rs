@@ -17,8 +17,9 @@ use super::{
 };
 use crate::actions::{
     CopyTerminalSelection, DIRECT_AGENT_CONTEXT, DeleteSession, HideApp, HideOtherApps,
-    MinimizeWindow, OpenSourceNotices, Paste, PasteViaFileUpload, Quit, SelectAllInTerminal,
-    ShowAllApps, TERMINAL_CONTEXT, TERMINAL_KEYS, TEXT_INPUT_CONTEXT, ToggleFullScreen, ZoomWindow,
+    MinimizeWindow, OpenSettings, OpenSourceNotices, Paste, PasteViaFileUpload, Quit,
+    SelectAllInTerminal, ShowAllApps, TERMINAL_CONTEXT, TERMINAL_KEYS, TEXT_INPUT_CONTEXT,
+    ToggleFullScreen, ZoomWindow,
 };
 use crate::test_support;
 
@@ -73,10 +74,9 @@ fn item(name: &str, action: &'static str, os: Option<OsAction>) -> Item {
     Item::Action(name.to_string(), action, os_name(os))
 }
 
-/// Cmd+W must stay the open session's Delete and never become Close Window (R-X3S14, R-W8J6F), and the
-/// rest of the menu bar is the old app's (`desktop/menu.rs` at reference commit `24bc0580`, whose own test guarded the
-/// same description). Restoring a close item, or binding Cmd+W to anything but Delete, would let Cmd+W close the only
-/// window, which quits the app. So: the whole bar as installed, in order, with each item's action; no item named Close;
+/// Cmd+W must stay the open session's Delete and never become Close Window (R-X3S14, R-W8J6F). Settings must
+/// dispatch the main window's action. Restoring a close item, or binding Cmd+W to anything but Delete, would let
+/// Cmd+W close the only window, which quits the app. Check the whole bar in order, each item's action, no Close,
 /// and every binding of Cmd+W in the app's keymap (Kit's and Farhelm's, as at startup) runs Delete.
 ///
 /// The Edit items' actions are pinned too, because they decide what each item reaches and which chord it shows. Undo,
@@ -102,6 +102,8 @@ fn the_mac_menu_is_the_old_apps_with_no_close_window(cx: &mut TestAppContext) {
             (
                 "Window".to_string(),
                 vec![
+                    item("Settings…", OpenSettings.name(), None),
+                    Item::Separator,
                     item("Toggle Full Screen", ToggleFullScreen.name(), None),
                     Item::Separator,
                     item("Hide Farhelm", HideApp.name(), None),
@@ -232,8 +234,8 @@ fn the_mac_menu_is_the_old_apps_with_no_close_window(cx: &mut TestAppContext) {
     });
 }
 
-/// Every app or window command in the menu has an app-wide handler, so its item is enabled whatever holds focus and a
-/// click on it is never silently dropped. The Edit items are enabled exactly where their action is handled, which is
+/// The app and window commands except Settings have app-wide handlers. A window without the main view must
+/// leave Settings disabled. The Edit items are enabled exactly where their action is handled, which is
 /// what GPUI asks before macOS enables an item: in a focused text field every item but Paste via File Upload (Copy,
 /// Paste and Select All included, although they dispatch the terminal's actions, since the field hands them on to its
 /// own), while Paste via File Upload stays disabled there, since it uploads to a session's host and only a terminal or
@@ -314,7 +316,7 @@ fn the_menus_commands_are_handled_app_wide_and_the_edit_items_by_a_focused_field
     for (name, on) in available(cx) {
         // Paste via File Upload belongs to a terminal or a directly integrated agent's surface: a text field has no
         // host to upload to.
-        let expected = name != "Edit > Paste via File Upload";
+        let expected = name != "Edit > Paste via File Upload" && name != "Window > Settings…";
         assert_eq!(on, expected, "{name} in a focused text field");
     }
     let Some(handle) = button.borrow().clone() else {
@@ -329,8 +331,64 @@ fn the_menus_commands_are_handled_app_wide_and_the_edit_items_by_a_focused_field
         "the premise: the control, not the field, holds focus"
     );
     for (name, on) in available(cx) {
-        let expected = !name.starts_with("Edit");
+        let expected = !name.starts_with("Edit") && name != "Window > Settings…";
         assert_eq!(on, expected, "{name} with a control focused");
+    }
+}
+
+/// The Settings menu command and its key must both open the gear's Sessions page. Neither route focuses
+/// the gear, so one Escape must leave no dialog and return to the same terminal. Exercise the Mac binding
+/// on Linux too, and check menu availability the same way AppKit does while the dialog holds the keyboard.
+#[gpui::test]
+fn settings_menu_and_key_restore_page_focus(cx: &mut TestAppContext) {
+    use crate::session_list::{menu_tests::snapshot, tests::session};
+    use test_support::{any_open, focused_handle, focused_id, keys, settle};
+
+    let mut main = test_support::open_main(cx, snapshot(&[(session("a"), 1)], false));
+    main.terminal_live();
+    let command = main.cx.cx.update(|cx| {
+        if !cfg!(target_os = "macos") {
+            cx.bind_keys([crate::actions::open_settings_binding()]);
+            cx.set_menus(menu::menus());
+        }
+        cx.get_menus()
+            .expect("the Mac menus")
+            .into_iter()
+            .flat_map(|menu| menu.items)
+            .find_map(|item| match item {
+                OwnedMenuItem::Action { name, action, .. } if name == "Settings…" => Some(action),
+                _ => None,
+            })
+            .expect("the Settings command")
+    });
+    let terminal = focused_handle(main.cx);
+    for keyboard in [false, true] {
+        assert!(test_support::focused(main.cx, &terminal));
+        assert!(
+            main.cx
+                .cx
+                .update(|cx| cx.is_action_available(command.as_ref()))
+        );
+        if keyboard {
+            keys(main.cx, "cmd-,");
+        } else {
+            main.cx.cx.update(|cx| cx.dispatch_action(command.as_ref()));
+            settle(main.cx);
+        }
+        assert_eq!(
+            focused_id(main.cx).as_deref(),
+            Some("settings-skip-session-confirmations")
+        );
+        assert!(
+            !main
+                .cx
+                .cx
+                .update(|cx| cx.is_action_available(command.as_ref()))
+        );
+        keys(main.cx, "cmd-, escape");
+        assert!(!any_open(main.cx));
+        assert!(test_support::focused(main.cx, &terminal));
+        assert_eq!(main.program_input(), 0);
     }
 }
 

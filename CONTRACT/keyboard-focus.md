@@ -60,14 +60,21 @@ the test in R-8E0C9.
   composing, an armed shortcut capture consumes the key or a raised tunnel warning is open (known gap: how each kind
   announces itself, and which shortcuts reach the other kinds, is not settled).
 - R-Y35VV: While a terminal has focus, Tab, Escape, Enter and ordinary keys go to its program, even while an item waits,
-  except the configured voice shortcut, the approval-card shortcut (R-54J4H), the key that cancels a held recording and
-  its repeats (R-6VHWT), plain Escape during active dictation, the repeats of a key first pressed elsewhere, and the
-  keys R-REG31's half-second after-close guard takes (detail). During opening or listening, Escape cancels dictation and
-  arms the half-second guard. A kept recording takes no keys. Apart from the approval-card shortcut, a waiting item
-  takes none of a directly integrated agent's prompt editor's keys either. Its open slash-command menu and active
-  dictation still take their keys, while its own ask bar takes answer keys only when uncovered (not while an approval
-  card waits, R-N40W8; R-QHC43, R-6VHWT). A form open in the editor's place takes the keys R-YC4WY names. A nonblocking
-  form takes no keys until opened. A choice that could grant access needs a separate Submit.
+  except the configured voice shortcut, the approval-card shortcut (R-54J4H), the Sessions focus shortcut, the Mac
+  Settings shortcut, the key that cancels a held recording and its repeats (R-6VHWT), plain Escape during active
+  dictation, the repeats of a key first pressed elsewhere, and the keys R-REG31's half-second after-close guard takes
+  (detail). During opening or listening, Escape cancels dictation and arms the half-second guard. A kept recording takes
+  no keys. Apart from the approval-card shortcut, a waiting item takes none of a directly integrated agent's prompt
+  editor's keys either. Its open slash-command menu and active dictation still take their keys, while its own ask bar
+  takes answer keys only when uncovered (not while an approval card waits, R-N40W8; R-QHC43, R-6VHWT). A form open in
+  the editor's place takes the keys R-YC4WY names. A nonblocking form takes no keys until opened. A choice that could
+  grant access needs a separate Submit.
+- R-59R82: A fresh Command+B on Mac or Ctrl+Shift+B on Linux from the displayed session home shows Sessions, reveals the
+  open session's row and focuses its open button. If the row is absent, focus All hosts in the rail without activating
+  it. From the Sessions sidebar, including that rail, the same shortcut returns focus to the displayed session home. Do
+  nothing without a displayed session home, during composition or while a layer or approval card owns the keyboard.
+  Respect capture and dictation cancellation. Neither direction opens a session, changes filters or group expansion, or
+  clears marks.
 - R-2A0B1: An SSH question from a host's first connection attempt at startup may open its popover on the answer field,
   only before the first key or click after opening Farhelm.
 - R-AMC9A: SSH questions from later connection attempts wait in the sidebar, except a sign-in the user just started and
@@ -455,7 +462,8 @@ A waiting item never gets Escape from a focused terminal. Normally the press goe
 moves into a terminal or a directly integrated agent's prompt editor while a key is down, by any route but a click, that
 key's repeats never reach it, whatever the key. A fresh press counts at once, except as R-REG31 says, and a click ends
 the guard (R-TJPYT). Farhelm takes the approval-card shortcut (R-54J4H) from a focused terminal or prompt editor. The
-chord never reaches the program, whether or not a card waits.
+chord never reaches the program, whether or not a card waits. Farhelm also takes the Sessions focus shortcut and, on
+Mac, Command+comma from the terminal or prompt editor. Neither goes to the program.
 
 The terminal and the direct-agent editor give the configured voice shortcut to dictation (R-6VHWT). Dictation also takes
 the key that cancels a lone-modifier recording and its repeats before any app shortcut, permission answer, terminal or
@@ -481,6 +489,8 @@ enforced_by:
 test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::a_prompt_begun_as_a_form_arrives_stays_that_prompt,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::consent_requires_a_choice_and_an_explicit_submit,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::an_optional_question_leaves_stop_keys_alone,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::session_list_keys_keep_marks_and_return_to_the_terminal,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::session_list_keys_return_to_the_prompt,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::approval_shortcut_from_terminal,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::approval_shortcut_from_prompt_editor,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::a_batch_is_answered_by_keyboard_and_reviewed_before_it_goes,
@@ -491,6 +501,17 @@ test:crates/gui/farhelm-gui/src/actions_tests.rs::a_key_held_from_elsewhere_neve
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::enter_held_on_a_session_row_types_nothing_into_the_terminal_it_opens,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::enter_held_on_a_direct_agents_row_neither_sends_nor_answers,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::tab_held_into_a_prompt_editor_stops_there, review
+
+### R-59R82: Moving focus between the session and the list
+
+enforced_by: test:crates/gui/farhelm-gui/src/session_pane/tests.rs::session_list_keys_reveal_an_unmounted_row,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::session_list_keys_respect_composition_and_approval_focus,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::session_list_keys_leave_hosts_and_keep_a_hidden_selection,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::session_list_keys_keep_marks_and_return_to_the_terminal,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::session_list_keys_return_to_the_prompt,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::session_list_keys_return_from_the_sidebar_divider,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::session_list_keys_reveal_a_measured_row_past_unmeasured_ones,
+review
 
 ### R-2A0B1: The startup SSH question may open
 

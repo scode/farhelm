@@ -40,7 +40,9 @@ sessions-lifecycle, and the main pane in session-view.
   list moves. The heading keeps the height it had when the sweep started and its controls do nothing until the full bar
   is shown after release (R-XDAA9). Escape, a lost capture or the start row leaving restores the earlier marks.
 - R-XMZWD: Cmd+click (macOS) or Ctrl+click (Linux) toggles one row's mark, the open row included; Shift wins when both
-  modifiers are held.
+  modifiers are held. A fresh plain M on the focused session open button toggles the same mark without opening the
+  session, moving focus or clearing other marks. During a drag or sweep it does nothing. If the button is out of view,
+  reveal it and wait for another press.
 - R-TH1N5: A plain accepted row click opens that session and clears all marks; row controls keep their own actions.
 - R-4VTQM: The open row keeps its blue fill; a distinct side marker and tint identify marked rows.
 - R-Y811D: Marks belong to the window and are not saved.
@@ -50,8 +52,8 @@ sessions-lifecycle, and the main pane in session-view.
   non-authoritative reply does not.
 - R-14JB5: Escape clears marks only from the session list, without preventing default handling, and yields to a menu,
   dialog or terminal that owns the key, and to active voice dictation (R-2P4J5).
-- R-H7KEC: Quick switching and shortcuts keep their meaning: session shortcuts act only on the open session, whatever is
-  marked.
+- R-H7KEC: Quick switching keeps its meaning. Session shortcuts (R-SSWX3) act only on the open session, whatever is
+  marked. M acts only on the focused session open button (R-XMZWD).
 - R-YDSK5: Each row's own menu acts only on its own row (the combined marked menu of R-3VDST is not a row's own menu).
 - R-N7VQZ: Rename, Clone, Replace with and Restart with stay single-session; Restart and Replace run on several sessions
   only through Restart/Replace.
@@ -393,7 +395,7 @@ test:crates/gui/farhelm-gui/src/session_list/shift_drag_tests.rs::a_notice_moves
 
 ### R-XMZWD: Toggling one mark
 
-enforced_by:
+enforced_by: test:crates/gui/farhelm-gui/src/session_list/marking_tests.rs::plain_m_marks_only_the_focused_open_button,
 test:crates/gui/farhelm-gui/src/session_list/marking_tests.rs::shift_wins_and_both_toggle_keys_work_everywhere
 
 ### R-TH1N5: A plain click opens and clears
@@ -434,9 +436,9 @@ enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/marking_tests.rs::escape_in_the_list_clears_the_marks_and_goes_on,
 test:crates/gui/farhelm-gui/src/session_list/marking_tests.rs::escape_in_a_menu_keeps_the_marks
 
-### R-H7KEC: Shortcuts act on the open session
+### R-H7KEC: Session shortcuts and row marking
 
-enforced_by:
+enforced_by: test:crates/gui/farhelm-gui/src/session_list/marking_tests.rs::plain_m_marks_only_the_focused_open_button,
 test:crates/gui/farhelm-gui/src/session_list/marking_tests.rs::session_shortcuts_act_on_the_open_session_while_another_is_marked
 
 ### R-YDSK5: A row's menu acts on its row

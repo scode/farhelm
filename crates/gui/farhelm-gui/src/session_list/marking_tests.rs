@@ -507,7 +507,11 @@ fn focus_bar_control(list: &Entity<SessionList>, control: BarControl, cx: &mut V
 /// ([`focus::focus_control`]), so a test starts there on every platform.
 fn focus_row(list: &Entity<SessionList>, key: &str, cx: &mut VisualTestContext) {
     cx.update(|window, cx| {
-        let handle = list.read(cx).row_focus.get(key).cloned();
+        let handle = list
+            .read(cx)
+            .row_focus
+            .get(key)
+            .map(|row| row.container.clone());
         let handle = handle.expect("the premise: the row is listed");
         focus::focus_control(&handle, &Mark::take(cx), window, cx);
     });
@@ -534,6 +538,88 @@ fn top(cx: &mut VisualTestContext, selector: &'static str) -> f32 {
 }
 
 // ---- Gestures ------------------------------------------------------------------------------------------------------
+
+/// M leaves the open session alone. The row's other controls share the item's key handler, but only a fresh,
+/// unmodified press on the open button may toggle a mark. A screen reader must be able to distinguish that
+/// mark from the selected session.
+#[gpui::test]
+fn plain_m_marks_only_the_focused_open_button(cx: &mut TestAppContext) {
+    let (_fake, _list, cx) = open_list(cx, fleet(&["a", "b", "c"]));
+    cx.simulate_accessibility_activation();
+    cx.update(|_, cx| focus::set_click_focuses_controls(true, cx));
+    click_with(cx, "session-row-c", ctrl());
+    click_with(cx, "session-row-b", ctrl());
+    assert_eq!(markers(cx), ["b", "c"]);
+    assert_eq!(selected(cx).as_deref(), Some("a"));
+    assert_eq!(focused_id(cx).as_deref(), Some("session-row-b"));
+
+    let description = |cx: &mut VisualTestContext| {
+        let nodes = test_support::accessibility_tree(cx);
+        let open = nodes
+            .iter()
+            .find(|node| node["element_id"] == "session-row-b")
+            .unwrap();
+        open["aria"]["description"].as_str().unwrap().to_owned()
+    };
+    assert!(description(cx).starts_with("Marked."));
+    test_support::keys(cx, "shift-m");
+    assert_eq!(markers(cx), ["b", "c"]);
+    test_support::press(cx, "m", false);
+    assert_eq!(markers(cx), ["c"]);
+    assert!(!description(cx).starts_with("Marked."));
+    test_support::press(cx, "m", true);
+    assert_eq!(markers(cx), ["c"]);
+    test_support::release(cx, "m");
+    assert_eq!(focused_id(cx).as_deref(), Some("session-row-b"));
+    test_support::keys(cx, "m");
+    assert_eq!(markers(cx), ["b", "c"]);
+    assert_eq!(focused_id(cx).as_deref(), Some("session-row-b"));
+
+    test_support::click(cx, "session-menu-b");
+    assert!(drawn(cx, "session-menu"));
+    test_support::keys(cx, "escape");
+    assert_eq!(focused_id(cx).as_deref(), Some("session-menu-b"));
+    test_support::keys(cx, "m");
+    assert_eq!(markers(cx), ["b", "c"]);
+    assert_eq!(selected(cx).as_deref(), Some("a"));
+}
+
+/// Wheel scrolling keeps the focused row mounted. The user needs to see which session would change before M
+/// acts on it, even when the keyboard would be removing an existing mark.
+#[gpui::test]
+fn m_reveals_a_scrolled_away_button_before_toggling(cx: &mut TestAppContext) {
+    let (_fake, list, cx) = open_list(
+        cx,
+        fleet(&[
+            "a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p", "q",
+            "r", "s", "t", "u", "v", "w", "x", "y", "z",
+        ]),
+    );
+    cx.update(|_, cx| focus::set_click_focuses_controls(true, cx));
+    click_with(cx, "session-row-a", ctrl());
+    assert_eq!(markers(cx), ["a"]);
+    // A clipped button still intersects the view. A mere intersection check would mark it.
+    super::tests::scroll_list(cx, px(12.));
+    let view = test_support::bounds(cx, "session-rows");
+    let clipped = test_support::bounds(cx, "session-row-a");
+    assert!(clipped.top() < view.top() && clipped.intersects(&view));
+    assert_eq!(focused_id(cx).as_deref(), Some("session-row-a"));
+    test_support::keys(cx, "m");
+    assert!(test_support::bounds(cx, "session-row-a").top() >= view.top());
+    assert!(stored(&list, "a", cx));
+    super::tests::scroll_list(cx, px(5_000.));
+    assert_eq!(focused_id(cx).as_deref(), Some("session-row-a"));
+    let view = test_support::bounds(cx, "session-rows");
+    assert!(!test_support::bounds(cx, "session-row-a").intersects(&view));
+
+    test_support::keys(cx, "m");
+    let button = test_support::bounds(cx, "session-row-a");
+    assert!(button.top() >= view.top() && button.bottom() <= view.bottom());
+    assert!(stored(&list, "a", cx));
+    assert_eq!(focused_id(cx).as_deref(), Some("session-row-a"));
+    test_support::keys(cx, "m");
+    assert!(!stored(&list, "a", cx));
+}
 
 /// Why this matters: R-M35J3: Shift+click marks the range from the open session "without opening it"; R-XMZWD:
 /// Cmd+click (macOS) or Ctrl+click (Linux) toggles one row's mark, the open row included; and R-TH1N5: "a plain
