@@ -695,6 +695,8 @@ const STOP_OVERDUE_AFTER: Duration = Duration::from_secs(10);
 /// How long a change goes unanswered before the activity line shows it, and Escape can act on it. A responsive agent
 /// answers sooner, so the line never flickers by (R-0STE1).
 const UNANSWERED_AFTER: Duration = Duration::from_secs(1);
+/// Fast returns go straight back to the editor without flashing a progress label.
+const TAKE_BACK_AFTER: Duration = Duration::from_secs(1);
 
 /// What the activity line shows now ([`DirectAgentView::activity_state`]), in the parts its drawing and its accessible
 /// name take differently: the glyph and the two live times are drawn but left out of the name
@@ -4602,10 +4604,11 @@ impl DirectAgentView {
             if self.sending_newest().as_ref() != Some(id) {
                 return true;
             }
-            let dispatch = self
-                .outbox
-                .borrow_mut()
-                .take_back(id, || unreachable!("checked sending ID"));
+            let dispatch = self.outbox.borrow_mut().take_back_at(
+                id,
+                Some(cx.background_executor().now()),
+                || unreachable!("checked sending ID"),
+            );
             if dispatch {
                 self.stop(
                     StopTarget::Prompt {
@@ -4625,7 +4628,7 @@ impl DirectAgentView {
         let sent_since = self.sending_newest().is_some();
         if let Some(held) = &shown.held {
             if newest.as_ref() == Some(held) && !sent_since {
-                self.retract(held);
+                self.retract(held, cx.background_executor().now());
             }
             return true;
         }
@@ -4730,7 +4733,7 @@ impl DirectAgentView {
     /// Ask the supervisor to take back held prompt `id`, keeping its text and attachments to put back in the editor
     /// once the supervisor confirms (R-ATSYP, R-HCKBW). One the supervisor has already sent on is a silent no-op there,
     /// and the echo ends the wait here. Nothing else is cancelled in its place.
-    fn retract(&mut self, id: &str) {
+    fn retract(&mut self, id: &str, now: Instant) {
         if !self.can_stop() {
             return;
         }
@@ -4742,17 +4745,20 @@ impl DirectAgentView {
         else {
             return;
         };
-        let ask = self.outbox.borrow_mut().take_back(id, || Message {
-            text: prompt.text.clone(),
-            attachments: prompt.attachments.clone(),
-            names: prompt
-                .attachments
-                .iter()
-                .map(|path| HostText::from_host(chip_name(path)))
-                .collect(),
-            recordings: prompt.recordings.clone(),
-            place: None,
-        });
+        let ask = self
+            .outbox
+            .borrow_mut()
+            .take_back_at(id, Some(now), || Message {
+                text: prompt.text.clone(),
+                attachments: prompt.attachments.clone(),
+                names: prompt
+                    .attachments
+                    .iter()
+                    .map(|path| HostText::from_host(chip_name(path)))
+                    .collect(),
+                recordings: prompt.recordings.clone(),
+                place: None,
+            });
         if ask {
             self.offline_warning = None;
             self.send_stop(StopTarget::Queued {
@@ -9462,8 +9468,8 @@ impl DirectAgentView {
         })
     }
 
-    /// Whether the activity line has yet to show or to change for a stop or an unanswered change, with nothing else to
-    /// draw the frame that does. A turn whose time is unknown shows no count that would.
+    /// A stop, unanswered change or take-back can need a later frame even when
+    /// there's no turn timer to draw it, as during startup or an uncertain turn.
     fn line_waits_on_the_clock(&self) -> bool {
         let stop = self
             .stop_asked()
@@ -9480,7 +9486,16 @@ impl DirectAgentView {
             };
             self.drawn_since(unanswered.since) < limit
         });
-        self.is_live() && (stop || unanswered)
+        // A take-back during startup can be the only reason for a one-second tick.
+        // Once progress is visible it stays still until the next host event.
+        self.is_live()
+            && (stop
+                || unanswered
+                || self.outbox.borrow().entries.iter().any(|entry| {
+                    entry
+                        .taking_back_since()
+                        .is_some_and(|at| self.drawn_since(at) < TAKE_BACK_AFTER)
+                }))
     }
 
     /// How long work still open has run at this frame, or `None` while the stream isn't live. The end of the work
@@ -10434,17 +10449,92 @@ impl DirectAgentView {
             .child(self.folded_title(
                 title.named_by_parent(),
                 tone_color(Tone::Dim),
-                // The row's own name already ends with the status, so it gets no label here.
-                Some((
-                    RowStat {
-                        status: status.into(),
-                        ..RowStat::default()
-                    },
-                    div().id("status"),
-                )),
+                // After dispatch only the title remains on this line. Progress
+                // needs its own line at large text sizes.
+                (!status.is_empty()).then(|| {
+                    (
+                        RowStat {
+                            status: status.into(),
+                            ..RowStat::default()
+                        },
+                        div().id("status"),
+                    )
+                }),
                 None,
                 None,
             ))
+            .into_any_element()
+    }
+
+    /// A held prompt can outlast the attachment that asked the turn to stop.
+    /// Use the open turn even for Split (R-7SXR6) or after lost timing
+    /// (R-MG4R6). Neither tells us whether Stop succeeded.
+    fn turn_wait(&self, entry: Option<&super::outbox::Entry<Message>>) -> Option<&'static str> {
+        if !self.is_live()
+            || !self.ready()
+            || self.transcript.turn().is_none()
+            || self.transcript.root_permission_waits()
+            || self.blocking_question()
+            || self.outbox.borrow().opening()
+            || self
+                .unanswered
+                .as_ref()
+                .is_some_and(|u| matches!(u.change.kind, PendingKind::Clear { .. }))
+        {
+            return None;
+        }
+        let wait = "Waiting for the turn to end";
+        match self.transcript.meta().mid_turn_behavior {
+            MidTurnBehavior::Wait | MidTurnBehavior::Split => Some(wait),
+            // Under R-H7VBZ, queue position can't tell us the destination.
+            // A local take-back entry doesn't supply it either.
+            MidTurnBehavior::Steer => match entry {
+                Some(e) if e.steer_turn.is_some() => None,
+                Some(e) if e.queued_start() => Some(wait),
+                _ => Some("Messages for the next turn wait for this one to end"),
+            },
+        }
+    }
+
+    /// Use the same deadline whether the host still lists the prompt or
+    /// has already removed it for dispatch.
+    fn slow_take_back(&self, entry: &super::outbox::Entry<Message>) -> bool {
+        self.is_live()
+            && entry
+                .taking_back_since()
+                .is_some_and(|at| self.drawn_since(at) >= TAKE_BACK_AFTER)
+    }
+
+    /// Keep the original prompt and status together, even for a recording whose
+    /// duration has to share one measured line with the status. The explanation
+    /// can wrap below it within the same row and has its own accessible name.
+    fn waiting_status(
+        &self,
+        id: &str,
+        entry: Option<&super::outbox::Entry<Message>>,
+        queued: bool,
+        prompt: AnyElement,
+    ) -> AnyElement {
+        let taking_back = entry.is_some_and(|entry| self.slow_take_back(entry));
+        let waiting = if queued { self.turn_wait(entry) } else { None };
+        if waiting.is_none() && !taking_back {
+            return prompt;
+        }
+        div()
+            .w_full()
+            .child(prompt)
+            .when_some(waiting, |row, words| {
+                row.child(
+                    HostSentence::new(ElementId::Name(format!("direct-agent-wait-{id}").into()))
+                        .text(words),
+                )
+            })
+            .when(taking_back, |row| {
+                row.child(
+                    HostSentence::new(ElementId::Name(format!("direct-agent-return-{id}").into()))
+                        .text("Taking it back…"),
+                )
+            })
             .into_any_element()
     }
 
@@ -10454,7 +10544,12 @@ impl DirectAgentView {
     fn local_rows(&self) -> Vec<AnyElement> {
         let dim = tone_color(Tone::Dim);
         let mut rows = Vec::new();
+        let outbox = self.outbox.borrow();
         for held in self.transcript.held() {
+            let entry = outbox
+                .entries
+                .iter()
+                .find(|entry| entry.id == held.prompt_id);
             rows.push(
                 self.line(
                     "◌",
@@ -10462,41 +10557,61 @@ impl DirectAgentView {
                     dim,
                     // The supervisor lists a held prompt's attachments by host path alone, so a prompt of
                     // attachments alone is named after its file's last part, as a chip taken back would be.
-                    self.waiting_prompt(
-                        ElementId::Name(format!("{HELD_ID}-{}", held.prompt_id).into()),
-                        HELD_SUFFIX,
-                        &held.text,
-                        &held.attachments,
-                        &held.recordings,
-                        held.attachments
-                            .iter()
-                            .map(|path| HostText::from_host(chip_name(path))),
+                    self.waiting_status(
+                        &held.prompt_id,
+                        entry,
+                        true,
+                        self.waiting_prompt(
+                            ElementId::Name(format!("{HELD_ID}-{}", held.prompt_id).into()),
+                            HELD_SUFFIX,
+                            &held.text,
+                            &held.attachments,
+                            &held.recordings,
+                            held.attachments
+                                .iter()
+                                .map(|path| HostText::from_host(chip_name(path))),
+                        ),
                     ),
                     None,
                 )
                 .into_any_element(),
             );
         }
-        for entry in self
-            .outbox
-            .borrow()
-            .entries
-            .iter()
-            .filter(|entry| entry.sending())
-        {
+        for entry in &outbox.entries {
             let in_flight = &entry.payload;
+            // Dispatch can remove the row before the echo (R-6A50T).
+            // Keep the request identifiable without giving Escape a new
+            // target or counting the message as queued.
+            let (glyph, prefix, suffix) = if entry.sending() {
+                (Mark::Prompt.glyph(), SENDING_ID, "  sending…")
+            } else if self.slow_take_back(entry)
+                && !self
+                    .transcript
+                    .held()
+                    .iter()
+                    .any(|held| held.prompt_id == entry.id)
+            {
+                ("◌", "direct-agent-dispatched", "")
+            } else {
+                continue;
+            };
             rows.push(
                 self.line(
-                    Mark::Prompt.glyph(),
+                    glyph,
                     false,
                     dim,
-                    self.waiting_prompt(
-                        ElementId::Name(format!("{SENDING_ID}-{}", entry.id).into()),
-                        "  sending…",
-                        &in_flight.text,
-                        &in_flight.attachments,
-                        &in_flight.recordings,
-                        in_flight.names.iter().cloned(),
+                    self.waiting_status(
+                        &entry.id,
+                        Some(entry),
+                        false,
+                        self.waiting_prompt(
+                            ElementId::Name(format!("{prefix}-{}", entry.id).into()),
+                            suffix,
+                            &in_flight.text,
+                            &in_flight.attachments,
+                            &in_flight.recordings,
+                            in_flight.names.iter().cloned(),
+                        ),
                     ),
                     None,
                 )

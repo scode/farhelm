@@ -57,10 +57,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Plan follow-ups
 
-- **Show why queued messages are still waiting.** Keep the reason visible across reconnects while a stopped turn winds
-  down. Show progress on slow take-backs without treating the request as confirmed. From plan `stop-first-then-clear`.
-  Plan: `plans/queue/explain-queued-turn-waits.md`.
-
 - **Clear an obsolete /clear refusal when its cause ends.** Track which obstacle refused the command. Retire that
   refusal on idle, an answered permission or question, or completion of a setting change or clear. Preserve other
   warnings. From plan `stop-first-then-clear`. Plan: `plans/queue/retire-clear-refusals.md`.

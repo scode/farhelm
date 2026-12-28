@@ -664,6 +664,395 @@ fn a_reconnect_forgets_a_stop(cx: &mut TestAppContext) {
     assert!(h.says().starts_with("Working"), "{:?}", h.says());
 }
 
+// ---- What a message is waiting for ---------------------------------------------------------------------------------
+
+/// A new attachment can still see the reason for the wait, even though it can't know what became of Stop.
+/// Check the queue and the activity line independently. A permission question can take over the wait without
+/// changing either the queued message or the turn number.
+#[gpui::test]
+fn a_queued_message_keeps_its_reason_across_reconnect_but_not_its_stop_clock(
+    cx: &mut TestAppContext,
+) {
+    let mut h = harness(cx);
+    let running = || taking_prompts_mid_turn(snapshot(Vec::new(), turn_one(), Vec::new()));
+    h.attach(running());
+    h.choose();
+    assert_mid_turn_premise(&mut h, Some(1), false);
+    assert!(h.editor_focused());
+    keys(h.cx, "escape");
+    assert_eq!(h.sent(), [stop(1)]);
+    h.send(queue_updated(&["next"], 1));
+    assert!(h.says().starts_with("Stopping"));
+    let wait = "direct-agent-wait-1";
+    let words = "Waiting for the turn to end";
+    assert!(h.paints(words));
+    assert_eq!(
+        h.exposed(wait),
+        Some((Some(gpui::Role::Label), Some(words.into())))
+    );
+
+    h.fake().drop_proven_link();
+    settle(h.cx);
+    h.attach(holding(running(), &["next"]));
+    assert!(h.says().starts_with("Working"));
+    assert_eq!(test_support::label(h.cx, wait).as_deref(), Some(words));
+    h.send(Event::PermissionRequested(three_way_ask("r1", None)));
+    assert_eq!(h.held(), ["next"]);
+    assert_eq!(h.exposed(wait), None);
+    h.send(withdrawn());
+    assert_eq!(test_support::label(h.cx, wait).as_deref(), Some(words));
+    h.send(turn_one_done());
+    assert_eq!(h.held(), ["next"]);
+    assert_eq!(h.exposed(wait), None);
+
+    h.send(queue_updated(&[], 1));
+    h.send(echo("next", Some("1".into())));
+    h.send(Event::TurnStarted {
+        turn: 2,
+        started_at_ms: 2,
+    });
+    assert!(h.says().starts_with("Working"));
+    assert!(!h.paints(words));
+    assert!(h.sent().is_empty(), "no replay or new stop");
+}
+
+/// Lost output takes away elapsed time, not the turn boundary. A blocking form
+/// temporarily gives the same queued prompt a different reason to wait.
+#[gpui::test]
+fn a_queue_still_waits_for_an_uncertain_turn(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(holding(
+        snapshot(Vec::new(), turn_one(), Vec::new()),
+        &["next"],
+    ));
+    h.choose();
+    let words = "Waiting for the turn to end";
+    assert!(h.paints(words));
+    h.send(Event::QuestionRequested(drink("q1")));
+    assert_eq!(h.exposed("direct-agent-wait-1"), None);
+    h.send(settled(&drink("q1"), QuestionOutcome::Withdrawn));
+    h.send(Event::TurnUncertain { turn: 1 });
+    assert!(h.paints(words));
+    h.fake().drop_proven_link();
+    settle(h.cx);
+    let mut turn = turn_one().unwrap();
+    turn.uncertain = true;
+    h.attach(holding(
+        snapshot(Vec::new(), Some(turn), Vec::new()),
+        &["next"],
+    ));
+    assert!(h.paints(words));
+}
+
+/// At the minimum width the explanation and pending request must both fit
+/// below the queued prompt without covering each other or the activity line.
+#[test]
+fn a_slow_take_back_leaves_the_turn_wait_readable() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        let mut prompts = queue(&[""], 1);
+        prompts[0].attachments.push("/srv/voice.wav".into());
+        prompts[0]
+            .recordings
+            .push(farhelm_proto::direct_agent::PromptRecording {
+                attachment: 0,
+                duration_ms: 6_000,
+                instruction: None,
+            });
+        h.attach(holding_prompts(steering_turn(), prompts));
+        h.choose();
+        h.minimum_pane();
+        h.present();
+        keys(h.cx, "escape");
+        assert_eq!(h.sent(), [retract(1)]);
+        advance(h.cx, Duration::from_secs(1));
+        h.present();
+        let nodes = test_support::frame(h.cx);
+        let pane = node_bounds(&nodes, super::super::view::TRANSCRIPT_ID);
+        let mut top = pane.top();
+        for id in [
+            "direct-agent-held-1",
+            "direct-agent-wait-1",
+            "direct-agent-return-1",
+        ] {
+            let row = node_bounds(&nodes, id);
+            assert!(row.size.width > px(0.) && row.size.height > px(0.));
+            assert!(
+                row.left() >= pane.left() && row.right() <= pane.right(),
+                "{id} {row:?} in {pane:?}"
+            );
+            assert!(
+                row.top() >= top && row.bottom() <= pane.bottom(),
+                "{id} {row:?} below {top:?} in {pane:?}"
+            );
+            top = row.bottom();
+        }
+
+        // A recording's folded title has little room for a status at
+        // maximum zoom. Progress must still get a line of its own.
+        h.send(turn_one_done());
+        h.send(queue_updated(&[], 1));
+        h.send(Event::TurnStarted {
+            turn: 2,
+            started_at_ms: 2,
+        });
+        h.cx.update(|_, cx| text_size::step(30, cx));
+        h.present();
+        assert_eq!(
+            h.read(|view, _| view.text_size()).points(),
+            crate::terminal::TextSize::MAX
+        );
+        let nodes = test_support::frame(h.cx);
+        let title = node_bounds(&nodes, "direct-agent-dispatched-1");
+        let progress = node_bounds(&nodes, "direct-agent-return-1");
+        let pane = node_bounds(&nodes, super::super::view::TRANSCRIPT_ID);
+        assert!(title.bottom() <= progress.top() && progress.bottom() <= pane.bottom());
+        assert!(progress.left() >= pane.left() && progress.right() <= pane.right());
+        assert!(h.paints("Taking it back…"));
+    });
+}
+
+/// A new viewer can't tell a steer from a next-turn prompt. Asking for
+/// the message back doesn't supply that missing intent.
+#[gpui::test]
+fn a_queue_without_intent_explains_only_the_next_turn_policy(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(holding(steering_turn(), &["next"]));
+    h.choose();
+    let policy = "Messages for the next turn wait for this one to end";
+    assert!(h.paints(policy));
+    keys(h.cx, "escape");
+    assert_eq!(h.sent(), [retract(1)]);
+    assert!(h.paints(policy));
+}
+
+/// A steer can appear in a queue listing before the agent accepts it.
+/// The current turn isn't a reason for that message to wait.
+#[gpui::test]
+fn a_listed_steer_does_not_wait_for_the_next_turn(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(steering_turn());
+    h.choose();
+    h.submit("now");
+    assert!(matches!(
+        h.sent().as_slice(),
+        [(
+            DirectAgentInput::SendPrompt {
+                steer_turn: Some(1),
+                ..
+            },
+            true
+        )]
+    ));
+    let id = h.id_of("now");
+    h.send_ours(queue_updated(&["now"], 1));
+    assert_eq!(h.held(), ["now"]);
+    assert_eq!(h.exposed(&format!("direct-agent-wait-{id}")), None);
+}
+
+/// An explicit next-turn prompt waits even when Enter would steer the current turn.
+#[gpui::test]
+fn a_turn_wait_respects_mid_turn_delivery(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(steering_turn());
+    h.choose();
+    assert!(h.editor_focused());
+    h.type_in("later");
+    keys(h.cx, "ctrl-enter");
+    assert!(matches!(
+        h.sent().as_slice(),
+        [(
+            DirectAgentInput::SendPrompt {
+                intent: PromptIntent::Queue,
+                ..
+            },
+            true
+        )]
+    ));
+    let id = h.id_of("later");
+    h.send_ours(queue_updated(&["later"], 1));
+    assert_eq!(h.held(), ["later"]);
+    assert!(h.paints("Waiting for the turn to end"));
+
+    // The next turn can start before the agent accepts this prompt. The
+    // queue count follows the listing, the take-back follows the answer.
+    h.present();
+    keys(h.cx, "escape");
+    assert_eq!(
+        h.sent(),
+        [(
+            DirectAgentInput::Stop {
+                target: StopTarget::Queued {
+                    prompt_id: SENT_ID.into()
+                }
+            },
+            true
+        )]
+    );
+    h.send(turn_one_done());
+    h.send(queue_updated(&[], 1));
+    h.send(Event::TurnStarted {
+        turn: 2,
+        started_at_ms: 2,
+    });
+    advance(h.cx, Duration::from_secs(1));
+    let pending = format!("direct-agent-return-{id}");
+    assert_eq!(
+        test_support::label(h.cx, &pending).as_deref(),
+        Some("Taking it back…")
+    );
+    assert!(!h.paints("1 queued"));
+    assert!(h.in_flight().is_empty());
+    assert_eq!(h.draft_text(), "");
+    h.send(echo("later", Some(id)));
+    assert_eq!(h.exposed(&pending), None);
+    assert!(h.sent().is_empty());
+}
+
+/// Closing a run can leave an unanswered request in the outbox for
+/// recovery. Its progress must not compete with the recovery note.
+#[gpui::test]
+fn a_closed_run_no_longer_shows_a_take_back(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(holding(
+        snapshot(Vec::new(), turn_one(), Vec::new()),
+        &["next"],
+    ));
+    h.choose();
+    h.present();
+    keys(h.cx, "escape");
+    assert_eq!(h.sent(), [retract(1)]);
+    advance(h.cx, Duration::from_secs(1));
+    assert!(h.paints("Taking it back…"));
+    h.send(Event::Exited {
+        code: Some(0),
+        signal: None,
+    });
+    assert_eq!(h.exposed("direct-agent-return-1"), None);
+}
+
+/// The newest message gets the first Escape. Identical text rules out matching by text, and the second
+/// press must neither reset the first timer nor borrow its elapsed time. Only a host reply restores a draft.
+#[gpui::test]
+fn slow_take_backs_follow_each_message_until_the_host_answers(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.pin_timing();
+    h.cx.update(|_, cx| crate::ticker::set_reduced_motion(true, cx));
+    let starting = || in_phase(DirectAgentPhase::Starting, idle_snapshot());
+    let mut prompts = queue(&["same", "same"], 1);
+    prompts[1].attachments.push("/srv/notes".into());
+    h.attach(holding_prompts(starting(), prompts));
+    h.choose();
+    h.present();
+    assert!(h.editor_focused());
+    assert_eq!(h.held(), ["same", "same"]);
+    assert!(h.paints("2 queued"));
+    assert!(!h.paints("Waiting for the turn to end"));
+    assert_eq!(h.clock_handles(), (0, 0));
+    let first = "direct-agent-return-1";
+    let second = "direct-agent-return-2";
+    let progress = "Taking it back…";
+    keys(h.cx, "escape");
+    assert_eq!(h.sent(), [retract(2)]);
+    h.present();
+    assert_eq!(h.clock_handles(), (1, 0));
+    let generation = h.read(|view, _| view.transcript().generation());
+    advance(h.cx, Duration::from_millis(900));
+    assert!(!h.paints(progress));
+    h.cx.update(|_, cx| crate::render_count::reset(cx));
+    advance(h.cx, Duration::from_millis(100));
+    // Reading the frame redraws it. Check the clock woke this view before any read could do that for it.
+    assert!(h.cx.update(|_, cx| crate::render_count::count("direct-agent", cx)) > 0);
+    assert_eq!(test_support::label(h.cx, second).as_deref(), Some(progress));
+    assert_eq!(h.read(|view, _| view.transcript().generation()), generation);
+    assert_eq!(h.exposed(first), None);
+    h.present();
+    keys(h.cx, "escape");
+    assert_eq!(h.sent(), [retract(1)]);
+    assert_eq!(h.exposed(first), None);
+    assert_eq!(test_support::label(h.cx, second).as_deref(), Some(progress));
+    advance(h.cx, Duration::from_secs(1));
+    assert_eq!(test_support::label(h.cx, first).as_deref(), Some(progress));
+    assert_eq!(test_support::label(h.cx, second).as_deref(), Some(progress));
+    assert!(h.paints("2 queued"));
+    assert!(h.paints(&ACTIVITY_STARTING.shown()));
+    assert_eq!(h.draft_text(), "");
+    assert!(h.read(|view, _| view.chips()).is_empty());
+    assert!(h.sent().is_empty());
+
+    h.send(retracted(&["same"], 1, 2));
+    h.present();
+    assert_eq!(h.draft_text(), "same");
+    assert_eq!(h.read(|view, _| view.chips()), ["/srv/notes"]);
+    assert!(h.paints("1 queued"));
+    assert_eq!(h.exposed(second), None);
+    assert_eq!(test_support::label(h.cx, first).as_deref(), Some(progress));
+    h.fake().drop_proven_link();
+    settle(h.cx);
+    h.attach(holding(starting(), &["same"]));
+    assert_eq!(h.held(), ["same"]);
+    assert!(h.paints("1 queued"));
+    assert!(!h.paints(progress));
+    assert_eq!(h.clock_handles(), (0, 0));
+    assert_eq!(h.draft_text(), "same");
+    assert!(
+        h.sent().is_empty(),
+        "a reconnect cannot retry the take-back"
+    );
+}
+
+/// The host can list a prompt after Escape has already named its send. Keep the same pending request on
+/// the one remaining row. Delivery winning the race must not put the message back in the editor.
+#[gpui::test]
+fn a_slow_take_back_moves_from_sending_to_queued_then_loses_to_delivery(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(Vec::new(), turn_one(), Vec::new()));
+    h.choose();
+    assert!(h.editor_focused());
+    h.submit("next");
+    assert_eq!(h.sent(), [send_prompt("next")]);
+    let id = h.id_of("next");
+    let pending = format!("direct-agent-return-{id}");
+    h.present();
+    keys(h.cx, "escape");
+    assert_eq!(h.sent(), [take_back_if_waiting()]);
+    advance(h.cx, Duration::from_secs(1));
+    assert_eq!(
+        test_support::label(h.cx, &pending).as_deref(),
+        Some("Taking it back…")
+    );
+    assert!(h.painted().1.iter().any(|row| row == "next  sending…"));
+    h.send_ours(queue_updated(&["next"], 1));
+    let (texts, labels) = h.painted();
+    assert_eq!(
+        labels
+            .iter()
+            .filter(|name| name.starts_with("next  "))
+            .count(),
+        1
+    );
+    assert!(labels.iter().any(|name| name == "next  queued"));
+    assert!(texts.iter().any(|s| s.ends_with("1 queued")));
+    assert_eq!(
+        test_support::label(h.cx, &pending).as_deref(),
+        Some("Taking it back…")
+    );
+    assert_eq!(h.draft_text(), "");
+    h.send(queue_updated(&[], 1));
+    h.send(turn_one_done());
+    h.send(echo("next", Some(id)));
+    h.send(Event::TurnStarted {
+        turn: 2,
+        started_at_ms: 2,
+    });
+    h.present();
+    assert_eq!(h.exposed(&pending), None);
+    assert!(h.held().is_empty());
+    assert!(h.in_flight().is_empty());
+    assert_eq!(h.draft_text(), "");
+    assert!(h.sent().is_empty());
+}
+
 // ---- A change the agent doesn't answer -----------------------------------------------------------------------------
 
 /// Why: R-0STE1, R-ATSYP, R-TS3VJ. An unanswered change of a setting makes `/clear` refuse, and used to show nowhere. A
