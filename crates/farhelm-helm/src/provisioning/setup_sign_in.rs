@@ -25,7 +25,9 @@ use crate::AppState;
 use crate::access::RemoteRoute;
 use crate::diagnostic::CommandFailure;
 use crate::ssh::{SharedConnection, SshAccessKind};
-use crate::ssh_sign_in::{Attempt, BeforeQuestion, SignIn, SignInAccess, SignInNeeded};
+use crate::ssh_sign_in::{
+    Attempt, BeforeQuestion, SignIn, SignInAccess, SignInCancelled, SignInNeeded,
+};
 use crate::store::{HostId, HostRow};
 
 const CONNECT: Duration = Duration::from_secs(15);
@@ -86,7 +88,8 @@ impl SetupRoute {
     }
 }
 
-/// Automatic cancellation releases the retry opportunity. A real sign-in failure consumes it.
+/// Releasing an automatic check preserves the retry opportunity. The user's Cancel consumes it,
+/// even when a manual caller shares the check and gets a quiet cancellation.
 /// The listener logs failures, so it gets only the public explanation. SSH can echo an answer
 /// in the GUI completion's reason (R-9AFPY).
 #[derive(Clone, Debug)]
@@ -534,7 +537,14 @@ impl SetupSignIn {
                 _ = cancel => Err(anyhow::anyhow!("SSH sign-in was cancelled")),
                 result = wait => result,
             };
-            let (outcome, settlement) = match result {
+            // Only the relay can prove a live Cancel stopped SSH without connecting.
+            // Drafts and unsaved addresses keep their own failure reporting.
+            let cancelled = result
+                .as_ref()
+                .is_err_and(|error| error.is::<SignInCancelled>())
+                && route.entry.is_some()
+                && !route.is_unsaved_address();
+            let (mut outcome, settlement) = match result {
                 Ok(()) => (SshSignInOutcome::Ready, SetupSettlement::Ready),
                 Err(error) => (
                     SshSignInOutcome::Failed {
@@ -548,20 +558,28 @@ impl SetupSignIn {
                 // Take memory first: an automatic scan can drop its interest while holding it.
                 let mut memory = service.memory.lock().await;
                 let mut active = setup.active.lock().expect("SSH setup active mutex");
+                let check = active.get(&attempt.id);
+                // A manual caller can join right up to settlement. Only the window gets
+                // the quiet outcome. A shared check still consumes the automatic attempt.
+                if cancelled
+                    && check.is_some_and(|check| check.manual)
+                    && let SshSignInOutcome::Failed { reason } = outcome
+                {
+                    outcome = SshSignInOutcome::Cancelled { reason };
+                }
                 let mut completed = setup.completed.lock().expect("SSH setup completion mutex");
                 let now = Instant::now();
                 // A released attempt is already absent. Only a delivered
                 // manual request has a reader for the completion. A priority
                 // reservation during planning alone doesn't give it one.
                 if let Some(progress) = automatic
-                    && let Some(check) = active.get(&attempt.id)
+                    && let Some(check) = check
                     && !check.manual
                     && let SshSignInOutcome::Failed { reason } = &outcome
                 {
                     progress.publish_failure(&service, &mut memory, check, reason);
                 }
-                let manual_host = active
-                    .get(&attempt.id)
+                let manual_host = check
                     .filter(|active| active.automatic && active.prefers_manual)
                     .and_then(ActiveAttempt::host)
                     .filter(|_| matches!(&outcome, SshSignInOutcome::Ready));

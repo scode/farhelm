@@ -1,7 +1,6 @@
 //! Real local process and socket lifetimes, with a stand-in for the SSH client.
 
 use super::*;
-use std::os::unix::process::ExitStatusExt as _;
 use tokio::io::AsyncWriteExt as _;
 use tokio::time::timeout;
 
@@ -53,11 +52,10 @@ async fn cancellation_kills_the_owned_process_and_revokes_the_question() {
                         &mut |_| {},
                     )
                     .await;
-                assert!(result.unwrap_err().is::<SignInNeeded>());
-                assert_eq!(
-                    process.cancel().await.unwrap().signal(),
-                    Some(libc::SIGKILL)
-                );
+                assert!(result.unwrap_err().is::<CancelRequested>());
+                let cleanup = process.cancel().await;
+                assert!(cleanup.group_signalled);
+                assert_eq!(cleanup.status.unwrap().signal(), Some(libc::SIGKILL));
                 assert!(
                     process.helper.is_some(),
                     "the helper socket must stay open through reaping"
@@ -135,10 +133,9 @@ async fn a_silent_peer_expires_without_a_sign_in_question() {
     assert!(failure.timed_out);
     assert!(failure.snapshot.exit.is_none());
     assert!(questions.list().is_empty());
-    assert_eq!(
-        process.cancel().await.unwrap().signal(),
-        Some(libc::SIGKILL)
-    );
+    let cleanup = process.cancel().await;
+    assert!(cleanup.group_signalled);
+    assert_eq!(cleanup.status.unwrap().signal(), Some(libc::SIGKILL));
 }
 
 /// A sign-in relay with a stand-in for the SSH client, for the real inspection, interactive process and final socket
@@ -318,7 +315,7 @@ if mode == "early-exit":
     sys.exit(75)
 with socket.socket(socket.AF_UNIX) as connection:
     connection.connect(os.environ["FARHELM_SSH_ASKPASS_SOCKET"])
-    connection.sendall(struct.pack("!BH", 0, 5) + b"Code:")
+    connection.sendall(struct.pack("!BH", int(mode == "notice"), 5) + b"Code:")
     with connection.makefile("rb") as response:
         size = struct.unpack("!H", response.read(2))[0]
         answer = response.read(size)
@@ -802,6 +799,118 @@ async fn the_jump_helper_is_found_without_the_search_path() {
 }
 
 const CHECK: &str = "https://login.tailscale.com/a/fixture1";
+
+/// All three ways to cancel a setup sign-in need the same evidence. A sessions sign-in still freezes the host,
+/// and a setup caller that has already started work still needs the ordinary failure and its local diagnostic.
+#[farhelm_testtrace::test]
+async fn only_cancel_on_a_live_setup_question_can_confirm_cancellation() {
+    for (mode, connection) in [
+        ("cancel", SharedConnection::Provisioning),
+        ("notice", SharedConnection::Provisioning),
+        ("check", SharedConnection::Provisioning),
+        ("check", SharedConnection::Supervisor),
+    ] {
+        let stand_in = StandIn::new(mode);
+        let attempt = Attempt::for_host(17, connection);
+        let mut on_question = |_: bool| {};
+        let run = stand_in.establish(&attempt, TEST_WAIT, &mut on_question);
+        tokio::pin!(run);
+        let shown = stand_in.until_shown(run.as_mut(), |_| true).await;
+        assert_eq!(shown.notice, mode != "cancel");
+        assert_eq!(shown.link.as_deref(), (mode == "check").then_some(CHECK));
+        stand_in.reply(Answer::Cancel);
+        let error = timeout(TEST_WAIT, run).await.unwrap().unwrap_err();
+        assert_eq!(
+            error.is::<SignInCancelled>(),
+            connection == SharedConnection::Provisioning
+        );
+        assert!(error.is::<SignInNeeded>());
+        assert!(
+            error
+                .downcast_ref::<CommandFailure>()
+                .unwrap()
+                .detail()
+                .contains(QUESTION_CANCELLED)
+        );
+        assert!(!format!("{error:#?}").contains(CHECK));
+    }
+}
+
+/// A dropped reply sender, an expired deadline and a surviving setup socket can all coincide with a killed SSH
+/// client. None of them warrants ending the user's wait quietly.
+#[farhelm_testtrace::test(flavor = "current_thread")]
+async fn an_inconclusive_browser_check_stays_a_failure() {
+    for end in ["lost sender", "expired", "socket"] {
+        let stand_in = StandIn::new("check");
+        let attempt = Attempt::for_host(17, SharedConnection::Provisioning);
+        let mut on_question = |_: bool| {};
+        let run = stand_in.establish(&attempt, TEST_WAIT, &mut on_question);
+        tokio::pin!(run);
+        let shown = stand_in
+            .until_shown(run.as_mut(), |q| is_check(q, CHECK))
+            .await;
+        let _master;
+        match end {
+            "lost sender" => {
+                // Replacing the entry drops its original sender without delivering an answer.
+                drop(stand_in.questions.open(shown, Instant::now() + TEST_WAIT));
+            }
+            "expired" => {
+                // Both branches are ready when the relay next runs. Expiry takes precedence.
+                stand_in.reply(Answer::Cancel);
+                tokio::time::pause();
+                tokio::time::advance(QUESTION_LIFETIME + Duration::from_secs(1)).await;
+                tokio::time::resume();
+            }
+            _ => {
+                // The stand-in still reports a negative master check. The expanded path says otherwise.
+                _master = UnixListener::bind(stand_in.dir.path().join("master")).unwrap();
+                stand_in.reply(Answer::Cancel);
+            }
+        }
+        let error = timeout(TEST_WAIT, run).await.unwrap().unwrap_err();
+        assert!(error.is::<SignInNeeded>(), "{end}");
+        assert!(!error.is::<SignInCancelled>(), "{end}");
+        let detail = error.downcast_ref::<CommandFailure>().unwrap().detail();
+        assert_eq!(detail.contains(QUESTION_EXPIRED), end == "expired");
+        assert_eq!(detail.contains(QUESTION_CANCELLED), end == "socket");
+    }
+}
+
+/// Even after killpg succeeds the client can have exited on its own. Test the competing wait results directly
+/// so the test needn't win a scheduling race between the child and the sign-in task.
+#[farhelm_testtrace::test]
+fn cancellation_requires_a_matching_reap_and_unambiguous_socket_absence() {
+    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    let path = dir.path().join("master");
+    let killed = Cleanup {
+        group_signalled: true,
+        status: Some(ExitStatus::from_raw(libc::SIGKILL)),
+    };
+    assert!(killed.without_master(&path));
+    assert!(!killed.without_master(&dir.path().join("p%C")));
+    assert_eq!(killed.competing_exit(), None);
+    let fallback = Cleanup {
+        group_signalled: false,
+        ..killed
+    };
+    assert!(!fallback.without_master(&path));
+    assert_eq!(fallback.competing_exit(), None);
+    for group_signalled in [true, false] {
+        for status in [None, Some(0), Some(255 << 8), Some(libc::SIGTERM)] {
+            let status = status.map(ExitStatus::from_raw);
+            let cleanup = Cleanup {
+                group_signalled,
+                status,
+            };
+            assert!(!cleanup.without_master(&path));
+            assert_eq!(cleanup.competing_exit(), status);
+        }
+    }
+    std::fs::write(&path, "").unwrap();
+    // ENOTDIR is a failed inspection even though the lookup finds no socket.
+    assert!(!killed.without_master(&path.join("socket")));
+}
 
 fn is_check(question: &SshQuestion, link: &str) -> bool {
     question.notice && question.link.as_deref() == Some(link)

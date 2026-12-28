@@ -161,10 +161,11 @@ with (root / "launches").open("a") as launches:
 if (root / "offline").exists():
     print("fixture-network\x1b unreachable", file=sys.stderr)
     sys.exit(255)
-prompt = b"Verification code:"
+notice = (root / "notice").exists()
+prompt = b"Touch the key" if notice else b"Verification code:"
 with socket.socket(socket.AF_UNIX) as connection:
     connection.connect(os.environ["FARHELM_SSH_ASKPASS_SOCKET"])
-    connection.sendall(struct.pack("!BH", 0, len(prompt)) + prompt)
+    connection.sendall(struct.pack("!BH", int(notice), len(prompt)) + prompt)
     with connection.makefile("rb") as response:
         size = struct.unpack("!H", response.read(2))[0]
         answer = response.read(size)
@@ -319,7 +320,7 @@ master.touch()
             .unwrap()
     }
 
-    /// Exercise the same response finalization an ordinary Update or Uninstall uses after the host reply bound.
+    /// Only a pending reply that won the host reply deadline can start or join an interactive check.
     async fn activate(&self, pending: Pending) -> PendingSshSignIn {
         let reply = activate_pending_sign_in(&self.service, provisioning_error(pending.into()));
         assert_eq!(reply.status(), StatusCode::ACCEPTED);
@@ -926,12 +927,9 @@ async fn failed_setup_echo_reaches_the_completion_but_never_the_update_log() {
     }));
 }
 
-/// A cancelled question consumes the old skewed connection's attempt. An explicit Sessions sign-in
-/// can then reach an old supervisor again and open a fresh Update question.
-///
-/// The question here is shared: a manual Update joins it before the cancel, so this covers a shared check
-/// failing. An automatic-only check that fails also consumes the attempt, which
-/// `opt_out_preserves_a_failure_that_settled_before_the_scan` covers.
+/// Cancelling a shared question ends the manual Update quietly but still consumes the automatic
+/// attempt. Otherwise a fleet wake could immediately ask the question the user just cancelled.
+/// An explicit Sessions retry that reaches the old supervisor again gets a fresh attempt.
 #[farhelm_testtrace::test]
 async fn cancelling_an_automatic_setup_question_waits_for_a_new_incarnation() {
     let fixture = Fixture::new(true, false).await;
@@ -948,18 +946,20 @@ async fn cancelling_an_automatic_setup_question_waits_for_a_new_incarnation() {
     fixture
         .reply(&question, serde_json::json!({"action":"cancel"}))
         .await;
-    let SshSignInOutcome::Failed { reason } = fixture.completion(&question.attempt).await else {
-        panic!("cancellation must stop setup");
-    };
-    assert!(reason.contains("SSH sign-in stopped"));
-    assert!(reason.ends_with("). Try again."));
-    assert!(reason.contains("cancelled"));
+    assert!(matches!(
+        fixture.completion(&question.attempt).await,
+        SshSignInOutcome::Cancelled { .. }
+    ));
     // Following completion, a fleet change wake must still be unable to admit another attempt on this connection.
     let expected = *scans.borrow_and_update() + 1;
     fixture.harness.manager.events().bump();
     wait_for_automatic_scan(&mut scans, expected).await;
     assert_eq!(fixture.launches(), 1);
     assert_eq!(fixture.backend.probes.load(Ordering::Relaxed), 0);
+    assert_eq!(
+        fixture.service.view(fixture.host).await.unwrap().run_id,
+        None
+    );
 
     fixture.sessions.ready.store(false, Ordering::Relaxed);
     assert!(
@@ -1000,10 +1000,123 @@ async fn cancelling_an_automatic_setup_question_waits_for_a_new_incarnation() {
     fixture
         .reply(&resumed, serde_json::json!({"action":"cancel"}))
         .await;
+    // No manual caller joined this time. The automatic failure goes in Update progress.
+    let SshSignInOutcome::Failed { reason } = fixture.completion(&resumed.attempt).await else {
+        panic!("cancellation must stop automatic setup");
+    };
+    assert!(reason.contains("SSH sign-in stopped"));
+    assert!(reason.ends_with("). Try again."));
+    assert!(reason.contains("cancelled"));
+    let progress = fixture.service.view(fixture.host).await.unwrap();
+    assert_eq!(progress.run_id, Some(resumed.attempt));
+    assert_eq!(progress.status, RunStatus::Failed);
+    assert_eq!(progress.message, Some(reason));
+}
+
+/// A reservation gives Update priority on success, but until it publishes a pending reply
+/// there may be no manual waiter. Cancelling must leave the automatic failure visible.
+#[farhelm_testtrace::test]
+async fn preparing_update_alone_does_not_silence_automatic_cancellation() {
+    let fixture = Fixture::new(false, false).await;
+    fixture.enabled(true).await;
+    let question = fixture.question().await;
+    let prepared = fixture.prepare().await;
+    assert_eq!(prepared.attempt.id, question.attempt);
+    fixture
+        .reply(&question, serde_json::json!({"action":"cancel"}))
+        .await;
     assert!(matches!(
-        fixture.completion(&resumed.attempt).await,
+        fixture.completion(&question.attempt).await,
         SshSignInOutcome::Failed { .. }
     ));
+    let progress = fixture.service.view(fixture.host).await.unwrap();
+    assert_eq!(progress.run_id, Some(question.attempt));
+    assert_eq!(progress.status, RunStatus::Failed);
+}
+
+/// Uninstall can take ownership of an automatic security-key notice too. Cancelling it
+/// must end planning without making the automatic side report a second outcome in Hosts.
+#[farhelm_testtrace::test]
+async fn cancelling_a_shared_uninstall_notice_leaves_no_failed_update() {
+    let fixture = Fixture::new(false, false).await;
+    std::fs::write(fixture.root.path().join("notice"), []).unwrap();
+    fixture.enabled(true).await;
+    let question = fixture.question().await;
+    assert!(question.notice);
+    fixture.join_question("uninstall", &question).await;
+    fixture
+        .reply(&question, serde_json::json!({"action":"cancel"}))
+        .await;
+    assert!(matches!(
+        fixture.completion(&question.attempt).await,
+        SshSignInOutcome::Cancelled { .. }
+    ));
+    fixture.scan_after_wake().await;
+    assert_eq!(
+        fixture.service.view(fixture.host).await.unwrap().run_id,
+        None
+    );
+    assert_eq!(fixture.launches(), 1);
+}
+
+/// Re-run is discovery on the stored route and has no Update priority reservation.
+/// Its Cancel is quiet only if the setup master is gone when SSH stops.
+#[farhelm_testtrace::test]
+async fn cancelling_registered_setup_requires_an_absent_master() {
+    for connected in [false, true] {
+        let fixture = Fixture::new(false, false).await;
+        let pending = fixture
+            .service
+            .probe(ProbeRequest {
+                target: ProbeDestination::SshHost {
+                    host: fixture.host,
+                    destination: AUTH_DESTINATION.into(),
+                },
+                remote_farhelm: None,
+                remote_state_dir: None,
+                new_entry: None,
+            })
+            .await
+            .unwrap_err()
+            .downcast::<Pending>()
+            .unwrap();
+        let attempt = fixture.activate(pending).await.attempt;
+        let question = fixture.question().await;
+        assert_eq!(question.attempt, attempt);
+        assert!(!question.notice);
+        if connected {
+            std::fs::write(fixture.root.path().join("setup-master"), []).unwrap();
+        }
+        fixture
+            .reply(&question, serde_json::json!({"action":"cancel"}))
+            .await;
+        let outcome = fixture.completion(&attempt).await;
+        if connected {
+            assert!(matches!(outcome, SshSignInOutcome::Failed { .. }));
+        } else {
+            assert!(matches!(outcome, SshSignInOutcome::Cancelled { .. }));
+        }
+        assert_eq!(fixture.backend.probes.load(Ordering::Relaxed), 0);
+    }
+}
+
+/// Expiry leaves no setup master either. Without a live Cancel the manual request still
+/// needs a failure explaining why it stopped.
+#[farhelm_testtrace::test(flavor = "current_thread")]
+async fn an_expired_manual_update_question_reports_failure() {
+    let fixture = Fixture::new(false, false).await;
+    let attempt = fixture.activate(fixture.prepare().await).await.attempt;
+    let question = fixture.question().await;
+    assert_eq!(question.attempt, attempt);
+    tokio::time::pause();
+    // sleep-ok: cross the two-minute question deadline with the SSH helper still waiting.
+    tokio::time::advance(Duration::from_secs(121)).await;
+    tokio::time::resume();
+    let SshSignInOutcome::Failed { reason } = fixture.completion(&attempt).await else {
+        panic!("expiry must fail the pending Update");
+    };
+    assert!(reason.contains("expired"), "{reason}");
+    assert!(fixture.questions.list().is_empty());
 }
 
 /// An answer can arrive after Update finds the live question and before its 202 reaches the client.
@@ -1127,6 +1240,35 @@ async fn a_confirmed_update_signs_in_after_its_download() {
             .contains("planted failure in upload-farhelm")
     );
     assert_eq!(fixture.launches(), 2);
+}
+
+/// Once Update consumes its plan the same Cancel must fail the admitted run in Hosts.
+/// Use the batch planning seam so the only question belongs to the run.
+#[farhelm_testtrace::test]
+async fn cancelling_sign_in_after_update_confirmation_fails_the_run() {
+    let fixture = Fixture::new(false, false).await;
+    let plan = fixture.service.plan_update(fixture.host).await.unwrap();
+    let run = fixture
+        .service
+        .start_update(
+            fixture.host,
+            ProvisionRequest {
+                probe_id: plan.probe_id,
+            },
+        )
+        .await
+        .unwrap();
+    let question = fixture.question().await;
+    let progress = fixture.service.view(fixture.host).await.unwrap();
+    assert_eq!(progress.run_id.as_ref(), Some(&run.run_id));
+    assert_eq!(progress.status, RunStatus::Running);
+    fixture
+        .reply(&question, serde_json::json!({"action":"cancel"}))
+        .await;
+    let result = wait_finished(&fixture.service, fixture.host).await;
+    assert_eq!(result.run_id, Some(run.run_id));
+    assert_eq!(result.status, RunStatus::Failed);
+    assert!(result.message.unwrap().contains("cancelled"));
 }
 
 /// A shared answer can instead prepare an Uninstall confirmation. With no confirmation,
@@ -1421,7 +1563,7 @@ async fn racing_preparations_return_the_single_winning_setup_attempt() {
         .await;
     assert!(matches!(
         fixture.completion(&winning).await,
-        SshSignInOutcome::Failed { .. }
+        SshSignInOutcome::Cancelled { .. }
     ));
     assert_eq!(fixture.launches(), 1);
 }
@@ -1481,7 +1623,7 @@ async fn manual_reply_replaces_a_question_released_after_prepare() {
         .await;
     assert!(matches!(
         fixture.completion(&new.attempt).await,
-        SshSignInOutcome::Failed { .. }
+        SshSignInOutcome::Cancelled { .. }
     ));
 }
 
@@ -1532,8 +1674,8 @@ async fn opt_out_preserves_a_failure_that_settled_before_the_scan() {
     assert_eq!(fixture.launches(), 1);
 }
 
-/// A manually owned check can fail after the listener has observed opt-out.
-/// Re-enabling on the same connection must retain the observed failure and keep the manual retry surface.
+/// A manually owned check can be cancelled after the listener has observed opt-out.
+/// Re-enabling on the same connection must still count this as a failed automatic attempt.
 #[farhelm_testtrace::test]
 async fn opt_out_keeps_observing_the_failure_of_a_manually_owned_check() {
     let fixture = Fixture::new(false, false).await;
@@ -1572,7 +1714,7 @@ async fn opt_out_keeps_observing_the_failure_of_a_manually_owned_check() {
         .await;
     assert!(matches!(
         fixture.completion(&question.attempt).await,
-        SshSignInOutcome::Failed { .. }
+        SshSignInOutcome::Cancelled { .. }
     ));
 
     fixture.enabled(true).await;

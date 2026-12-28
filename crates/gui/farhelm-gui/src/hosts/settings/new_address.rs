@@ -81,6 +81,7 @@ impl HostSettingsDialog {
     ) {
         let dialog = cx.weak_entity();
         let waiting = Waiting::start(
+            setup_sign_in::Caller::Dialog,
             attempt.clone(),
             OpKey::host(&HostView::key(self.host)),
             Work::Save,

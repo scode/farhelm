@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 use std::os::unix::fs::{PermissionsExt as _, symlink};
+use std::os::unix::process::ExitStatusExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{ExitStatus, Stdio};
 use std::sync::{Arc, Mutex, Weak};
@@ -43,6 +44,17 @@ const TAILSCALE_CHECK: &str = "The host sent a Tailscale link and is waiting. Ap
 #[derive(Debug, thiserror::Error)]
 #[error("SSH sign-in needed")]
 pub(crate) struct SignInNeeded;
+
+/// The user cancelled a setup question and SSH stopped without leaving a shared connection.
+/// Keep SignInNeeded on the same error. Callers outside manual planning still report the failure as usual.
+#[derive(Debug, thiserror::Error)]
+#[error("SSH sign-in cancelled")]
+pub(crate) struct SignInCancelled;
+
+/// Cancel won the race with the question deadline and the child wait. SSH can still finish before the kill.
+#[derive(Debug, thiserror::Error)]
+#[error("SSH sign-in cancellation requested")]
+struct CancelRequested;
 
 /// A failure before the first question may carry bounded stderr through the ordinary connection diagnosis.
 #[derive(Debug, thiserror::Error)]
@@ -229,6 +241,9 @@ impl SignIn {
 
     /// Reuse a live shared connection, even one Farhelm did not start. If sharing is unavailable the ordinary client
     /// still gets its existing batch invocation and diagnostic. Every socket probe is local and bounded.
+    ///
+    /// A setup caller can distinguish a confirmed cancellation with `error.is::<SignInCancelled>()`. A Cancel
+    /// that raced with SSH and left the outcome uncertain gets the same failure as any other interrupted sign-in.
     pub(crate) async fn establish(
         &self,
         program: &Path,
@@ -254,7 +269,7 @@ impl SignIn {
             return Ok(());
         }
         let path = control_path(program, &args, deadline, connection).await?;
-        let gate = self.gate(path);
+        let gate = self.gate(path.clone());
         // The timer's own error says nothing the user can act on, so it is not kept as a cause (R-0GZCQ).
         let _turn = timeout_at(deadline, gate.lock())
             .await
@@ -330,18 +345,27 @@ impl SignIn {
         let status = match result {
             Ok(status) => status,
             Err(error) => {
-                let _ = process.cancel().await;
+                let stopped = process.cancel().await;
+                let requested = error.is::<CancelRequested>();
+                // A natural exit racing Cancel still belongs in the local diagnostic. Never present our own
+                // SIGKILL as an SSH failure or wait to settle the pipes after a timeout.
+                let exit = stopped.competing_exit().filter(|_| requested);
                 // The run loop only returns local errors here. Neither
                 // question text nor answers are part of those errors.
-                let cause = (!error.is::<SignInNeeded>() && !error.is::<BeforeQuestion>())
-                    .then(|| format!("{error:#}"));
-                let failure = if process.asked {
+                let cause =
+                    (!requested && !error.is::<SignInNeeded>() && !error.is::<BeforeQuestion>())
+                        .then(|| format!("{error:#}"));
+                let failure = if requested
+                    && connection == SharedConnection::Provisioning
+                    && stopped.without_master(&path)
+                {
+                    anyhow::Error::new(SignInNeeded).context(SignInCancelled)
+                } else if process.asked {
                     SignInNeeded.into()
                 } else {
                     error
                 };
-                // A local kill is no evidence of a natural exit by SSH.
-                let mut evidence = process.output.failure(&command, process.step, None).await;
+                let mut evidence = process.output.failure(&command, process.step, exit).await;
                 if let Some(cause) = cause {
                     evidence = evidence.with_cause(&cause);
                 }
@@ -752,13 +776,36 @@ impl Drop for SignInOutput {
 const QUESTION_EXPIRED: &str = "SSH sign-in question expired";
 const QUESTION_CANCELLED: &str = "SSH sign-in cancelled";
 
-/// Wait for the user to cancel an open notice. A notice accepts no answer, so any reply to it is a Cancel. Without a
-/// notice there is nothing to cancel, and this never ends.
-async fn cancelled(notice: &mut Option<QuestionLease<'_>>) {
+/// The client can exit while a proxy still receives the group signal. Conversely a failed
+/// group signal doesn't invalidate a status we collected from the client.
+struct Cleanup {
+    group_signalled: bool,
+    status: Option<ExitStatus>,
+}
+
+impl Cleanup {
+    /// Keep a competing exit or signal for the local diagnostic. Both cleanup paths can send SIGKILL.
+    fn competing_exit(&self) -> Option<ExitStatus> {
+        self.status
+            .filter(|status| status.signal() != Some(libc::SIGKILL))
+    }
+
+    /// A negative `ssh -O check` can also mean the check itself failed. Require the expanded socket name to be
+    /// absent while this attempt still holds its gate. Even a dangling symlink leaves that check inconclusive.
+    fn without_master(&self, path: &Path) -> bool {
+        self.group_signalled && self.status.is_some_and(|status| status.signal() == Some(libc::SIGKILL))
+        && path.is_absolute()
+        // Looking up the literal template tells us nothing about the socket SSH would have published.
+        && path.file_name().is_some_and(|name| !name.as_encoded_bytes().ends_with(b"%C"))
+        && std::fs::symlink_metadata(path)
+            .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+    }
+}
+
+/// Losing the sender ends the attempt too. Only a delivered Cancel records a decision by the user.
+async fn notice_reply(notice: &mut Option<QuestionLease<'_>>) -> Option<Answer> {
     match notice {
-        Some(notice) => {
-            let _ = (&mut notice.reply).await;
-        }
+        Some(notice) => (&mut notice.reply).await.ok(),
         None => std::future::pending().await,
     }
 }
@@ -786,20 +833,28 @@ impl InteractiveChild {
         }
     }
 
-    fn stop(&mut self) {
-        if let Some(pid) = self.child.id() {
-            // SAFETY: the child is still owned and unreaped, and setsid made its PID the group ID.
-            unsafe {
-                libc::killpg(pid as libc::pid_t, libc::SIGKILL);
-            }
+    /// An already reaped child gives us no group we can safely signal.
+    fn stop(&mut self) -> std::io::Result<()> {
+        let pid = self.child.id().ok_or(std::io::ErrorKind::NotFound)?;
+        // SAFETY: the child is still owned and unreaped, and setsid made its PID the group ID.
+        if unsafe { libc::killpg(pid as libc::pid_t, libc::SIGKILL) } == -1 {
+            return Err(std::io::Error::last_os_error());
         }
+        Ok(())
     }
 
     /// Reap the SSH client while the helper socket is still held. A live client can substitute an empty answer if
     /// its helper sees EOF before the group is signalled.
-    async fn cancel(&mut self) -> std::io::Result<ExitStatus> {
-        self.stop();
-        self.child.wait().await
+    async fn cancel(&mut self) -> Cleanup {
+        let group_signalled = self.stop().is_ok();
+        if !group_signalled {
+            // Still try to stop the client itself. That alone cannot confirm group cleanup.
+            let _ = self.child.start_kill();
+        }
+        Cleanup {
+            group_signalled,
+            status: self.child.wait().await.ok(),
+        }
     }
 
     /// Relay SSH's questions until it exits. `deadline` covers the time before the first question. A question replaces
@@ -808,6 +863,7 @@ impl InteractiveChild {
     /// Askpass holds a connection for each of its questions, which ends with it. A browser check has none: ssh only
     /// prints a link and waits. So its notice stays open across the loop, until ssh asks something else, prints another
     /// link or exits (R-REZPK). Nothing says when the user has approved it; ssh just goes on.
+    /// Only an explicit reply can return CancelRequested. The caller still owns stopping and reaping SSH.
     async fn run(
         &mut self,
         listener: UnixListener,
@@ -829,9 +885,12 @@ impl InteractiveChild {
                     }
                     return Err(error);
                 }
-                () = cancelled(&mut check) => {
+                answer = notice_reply(&mut check) => {
+                    if !matches!(answer, Some(Answer::Cancel)) {
+                        return Err(SignInNeeded.into());
+                    }
                     self.step = QUESTION_CANCELLED;
-                    return Err(SignInNeeded.into());
+                    return Err(CancelRequested.into());
                 }
                 Ok(()) = self.output.links.changed() => {
                     let link = self.output.links.borrow_and_update().clone();
@@ -896,7 +955,7 @@ impl InteractiveChild {
                     }
                     Ok(Answer::Cancel) => {
                         self.step = QUESTION_CANCELLED;
-                        return Err(SignInNeeded.into());
+                        return Err(CancelRequested.into());
                     }
                     Err(_) => return Err(SignInNeeded.into()),
                 },
@@ -948,7 +1007,7 @@ impl InteractiveChild {
 
 impl Drop for InteractiveChild {
     fn drop(&mut self) {
-        self.stop();
+        let _ = self.stop();
     }
 }
 

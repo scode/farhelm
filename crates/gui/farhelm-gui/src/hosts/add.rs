@@ -1170,6 +1170,7 @@ impl AddHostDialog {
         }
         let dialog = cx.weak_entity();
         let waiting = setup_sign_in::Waiting::start(
+            setup_sign_in::Caller::Dialog,
             attempt.clone(),
             self.key.clone(),
             replay.work(),

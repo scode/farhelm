@@ -2,6 +2,7 @@
 //! update badge, live work, the warning's lifecycle and Always update's newest choice), then in the real main view over
 //! the helm client's fake, where the sidebar's Hosts control opens and closes the panel, a refused Update and a reset
 //! meet the warning, and Always update's save fails, survives Hosts, is tried again and is retired by Settings.
+//! The last group checks what survives a cancelled planning sign-in, with Hosts both open and closed.
 
 use std::collections::HashSet;
 
@@ -9,8 +10,8 @@ use farhelm_helm_client::Method;
 use farhelm_helm_client::fake::{FakeCommand, FakeHelm};
 use farhelm_proto::provisioning::{ProvisioningOperation, ProvisioningView, RunStatus, StepStatus};
 use farhelm_proto::ui_channel::{
-    Collection, CollectionChanges, CollectionState, HostStateView, HostView, Preferences,
-    RefreshView,
+    Collection, CollectionChanges, CollectionState, HostStateView, HostView, KeyedEntry,
+    Preferences, RefreshView, SshSignInCompletion, SshSignInOutcome,
 };
 use gpui::{TestAppContext, VisualTestContext, px, size};
 use serde_json::json;
@@ -21,13 +22,16 @@ use super::{
 };
 use crate::focus::Mark;
 use crate::host_text::HostText;
+use crate::hosts::add::tests::work;
 use crate::hosts::progress::tests::step;
-use crate::hosts::tests::{connected, connecting, host, hosts, progress, run, skew};
+use crate::hosts::tests::{connected, connecting, host, hosts, posted, progress, run, skew};
 use crate::hosts::update::Urgency;
+use crate::hosts::{setup, setup_sign_in, uninstall, update};
+use crate::notices::Notice;
 use crate::operations::{OpKey, Work};
 use crate::session;
 use crate::session_list::tests::{listing, open_main, preferences_state};
-use crate::test_support::{click, meta, settle};
+use crate::test_support::{advance, any_open, click, label, meta, one_command, settle};
 
 use ProvisioningOperation::{Add, Uninstall, Update};
 use RunStatus::{Completed, Failed, Running};
@@ -482,6 +486,13 @@ fn snapshot_with(preferences: Preferences, runs: &[ProvisioningView]) -> Vec<Col
         }),
         hosts(&listed()),
         progress(runs),
+        // The store only applies changes to collections in the opening snapshot.
+        crate::sign_in::tests::questions(&[]),
+        CollectionState {
+            collection: Collection::SshSignInCompletions,
+            meta: meta(&[]),
+            entries: Vec::new(),
+        },
     ]
 }
 
@@ -1093,4 +1104,265 @@ fn a_newer_choice_in_settings_or_elsewhere_retires_the_failed_save(cx: &mut Test
     push_preferences(&mut helm, on, cx);
     push_preferences(&mut helm, off, cx);
     assert!(!save_failed(cx), "another client's choice came since");
+}
+
+// ---- Registered hosts waiting for a planning sign-in ------------------------------------------------------------
+
+/// Call the same handlers as the host menu. Add here means Re-run on the registered host,
+/// which probes again before deciding whether the saved preference skips confirmation.
+fn start_plan(
+    helm: &mut FakeHelm,
+    action: ProvisioningOperation,
+    cx: &mut VisualTestContext,
+) -> u64 {
+    let path = cx.update(|window, cx| {
+        let mark = Mark::take(cx);
+        match action {
+            Add => {
+                setup::rerun(&listed()[1], setup::asks_first(cx), mark, window, cx);
+                "/api/hosts/probe"
+            }
+            Update => {
+                update::start(2, mark, window, cx);
+                "/api/hosts/2/update"
+            }
+            Uninstall => {
+                uninstall::start(2, mark, window, cx);
+                "/api/hosts/2/uninstall"
+            }
+        }
+    });
+    settle(cx);
+    one_command(helm, Method::Post, path).0
+}
+
+/// A pending reply gives back the channel but keeps this host busy even between questions.
+fn wait_for_sign_in(
+    helm: &mut FakeHelm,
+    action: ProvisioningOperation,
+    cx: &mut VisualTestContext,
+) -> String {
+    let id = start_plan(helm, action, cx);
+    let attempt = format!("check-{id}");
+    helm.reply(id, 202, Some(json!({"attempt": attempt})));
+    settle(cx);
+    let expected = match action {
+        Add => Work::Probe,
+        Update => Work::UpdateHost,
+        Uninstall => Work::UninstallHost,
+    };
+    assert_eq!(work(&OpKey::host("2"), cx), Some(expected));
+    assert!(helm.commands().is_empty());
+    attempt
+}
+
+/// Publish through the collection so the wait has to match the attempt even when the push beats the reply.
+fn complete_sign_in(
+    helm: &mut FakeHelm,
+    attempt: &str,
+    outcome: SshSignInOutcome,
+    cx: &mut VisualTestContext,
+) {
+    helm.push(CollectionChanges {
+        collection: Collection::SshSignInCompletions,
+        meta: meta(&[attempt]),
+        upsert: vec![KeyedEntry {
+            key: attempt.into(),
+            value: json!(SshSignInCompletion {
+                attempt: attempt.into(),
+                outcome
+            }),
+        }],
+        remove: Vec::new(),
+    });
+    settle(cx);
+}
+
+/// A cancelled check still carries a diagnostic for address editors. A host action must ignore it.
+fn cancelled_sign_in() -> SshSignInOutcome {
+    SshSignInOutcome::Cancelled {
+        reason: "Sign-in stopped.".into(),
+    }
+}
+
+/// Update and a Re-run with confirmation skipped would go straight from a successful plan to a run.
+/// Cancelling during planning must leave every action available again, with only the ordinary Update
+/// badge, whether Hosts is showing or the user would have to rely on a notice or warning.
+#[gpui::test]
+fn cancelling_a_planning_sign_in_releases_the_host_quietly(cx: &mut TestAppContext) {
+    let (mut helm, cx) = main(cx, Preferences::default());
+    let key = OpKey::host("2");
+    for open in [false, true] {
+        if open {
+            click(cx, "hosts-panel-toggle");
+        }
+        assert_eq!(hosts_shown(cx), open);
+        for (action, skip) in [
+            (Uninstall, false),
+            (Update, false),
+            (Add, false),
+            (Add, true),
+        ] {
+            if action == Add {
+                push_preferences(
+                    &mut helm,
+                    Preferences {
+                        skip_host_setup_confirmation: Some(skip),
+                        ..Preferences::default()
+                    },
+                    cx,
+                );
+                assert_eq!(cx.update(|_, cx| setup::asks_first(cx)), !skip);
+            }
+            let attempt = wait_for_sign_in(&mut helm, action, cx);
+            complete_sign_in(&mut helm, &attempt, cancelled_sign_in(), cx);
+            assert_eq!(work(&key, cx), None, "{action:?}");
+            assert!(helm.commands().is_empty(), "no replay or submission");
+            assert!(!any_open(cx), "no confirmation or refusal");
+            assert_eq!(hosts_shown(cx), open);
+            assert_eq!(posted(cx), []);
+            assert_eq!(label(cx, "host-error-2"), None);
+            cx.update(|_, cx| {
+                let operations = session::current_operations(cx).unwrap();
+                assert!(operations.read(cx).failure(&key).is_none());
+                let status = host_status(&listed()[1], cx);
+                assert_eq!(status.live, None);
+                assert_eq!(status.update, Some(Urgency::Optional));
+                assert_eq!(status.warnings, super::Warnings::default());
+            });
+        }
+    }
+    advance(cx, setup_sign_in::ABANDON_AFTER);
+    assert_eq!(label(cx, "host-error-2"), None, "no leftover deadline");
+}
+
+/// The retry can share a host with both a failed run and a retained sign-in result.
+/// Only its own result releases its hold, and cancellation doesn't resolve the original failure.
+#[gpui::test]
+fn cancelling_a_retry_preserves_the_earlier_warning(cx: &mut TestAppContext) {
+    let (mut helm, cx) = main(cx, Preferences::default());
+    push_run(&mut helm, update_run("earlier", Failed), cx);
+    assert!(is_warned(2, cx));
+    let first = start_plan(&mut helm, Update, cx);
+    complete_sign_in(&mut helm, "early", cancelled_sign_in(), cx);
+    helm.reply(first, 202, Some(json!({"attempt": "early"})));
+    settle(cx);
+    assert_eq!(work(&OpKey::host("2"), cx), None);
+    assert!(is_warned(2, cx));
+    let next = wait_for_sign_in(&mut helm, Update, cx);
+    complete_sign_in(&mut helm, "early", cancelled_sign_in(), cx);
+    assert_eq!(work(&OpKey::host("2"), cx), Some(Work::UpdateHost));
+
+    // Even accepting the user's Cancel and removing the form doesn't establish that SSH stopped.
+    let mut question = crate::sign_in::tests::question("code", 2, "Verification code:", false);
+    question.attempt = next.clone();
+    question.purpose = farhelm_proto::ui_channel::SshConnectionPurpose::Setup;
+    let shown = crate::sign_in::tests::questions(&[question]);
+    helm.push(CollectionChanges {
+        collection: shown.collection,
+        meta: shown.meta,
+        upsert: shown.entries,
+        remove: Vec::new(),
+    });
+    settle(cx);
+    assert!(label(cx, "ssh-sign-in-send").is_some());
+    click(cx, "ssh-sign-in-cancel");
+    let (cancel, body) = one_command(&mut helm, Method::Post, "/api/ssh-questions/code");
+    assert_eq!(body, json!({"action": "cancel"}));
+    helm.push(CollectionChanges {
+        collection: Collection::SshQuestions,
+        meta: meta(&[]),
+        upsert: Vec::new(),
+        remove: vec!["code".into()],
+    });
+    helm.reply(cancel, 200, None);
+    settle(cx);
+    assert!(!any_open(cx));
+    assert_eq!(work(&OpKey::host("2"), cx), Some(Work::UpdateHost));
+    complete_sign_in(&mut helm, &next, cancelled_sign_in(), cx);
+    assert_eq!(work(&OpKey::host("2"), cx), None);
+    assert!(is_warned(2, cx));
+    assert_eq!(posted(cx), []);
+    assert!(helm.commands().is_empty());
+}
+
+/// An expired question and a missing completion both leave planning unfinished. Neither proves
+/// deliberate cancellation, so the user needs the reason even when the panel was closed.
+#[gpui::test]
+fn a_failed_or_missing_sign_in_result_still_reports_the_problem(cx: &mut TestAppContext) {
+    let (mut helm, cx) = main(cx, Preferences::default());
+    let attempt = wait_for_sign_in(&mut helm, Uninstall, cx);
+    let reason = "SSH sign-in expired.";
+    complete_sign_in(
+        &mut helm,
+        &attempt,
+        SshSignInOutcome::Failed {
+            reason: reason.into(),
+        },
+        cx,
+    );
+    assert!(matches!(posted(cx).as_slice(), [Notice::HostCommand(_)]));
+    click(cx, "hosts-panel-toggle");
+    assert_eq!(label(cx, "host-error-2").as_deref(), Some(reason));
+    click(cx, "hosts-panel-toggle");
+    let late = wait_for_sign_in(&mut helm, Update, cx);
+    advance(cx, setup_sign_in::ABANDON_AFTER);
+    assert!(is_warned(2, cx));
+    complete_sign_in(&mut helm, &late, cancelled_sign_in(), cx);
+    assert!(
+        is_warned(2, cx),
+        "late cancellation cannot undo the timeout"
+    );
+    click(cx, "hosts-panel-toggle");
+    assert_eq!(
+        label(cx, "host-error-2").as_deref(),
+        Some("SSH sign-in timed out. Try again.")
+    );
+}
+
+/// A reset loses the wait. Even if the helm still knows the result, only the generic notice
+/// can account for work from the previous UI session.
+#[gpui::test]
+fn a_reset_during_planning_sign_in_reports_the_gap(cx: &mut TestAppContext) {
+    let (mut helm, cx) = main(cx, Preferences::default());
+    let attempt = wait_for_sign_in(&mut helm, Update, cx);
+    helm.break_channel();
+    settle(cx);
+    helm.connect(snapshot(Preferences::default()));
+    settle(cx);
+    answer_trash_reads(&mut helm, cx);
+    complete_sign_in(&mut helm, &attempt, SshSignInOutcome::Ready, cx);
+    assert_eq!(posted(cx), [Notice::ConnectionLost]);
+    assert!(!is_warned(2, cx));
+    assert!(helm.commands().is_empty());
+}
+
+/// Only Ready replays planning. Once the returned plan is consumed, even a cancelled sign-in
+/// during the run is a failure the user must see in Hosts.
+#[gpui::test]
+fn a_ready_replay_can_still_fail_after_confirmation(cx: &mut TestAppContext) {
+    let (mut helm, cx) = main(cx, Preferences::default());
+    let attempt = wait_for_sign_in(&mut helm, Update, cx);
+    complete_sign_in(&mut helm, &attempt, SshSignInOutcome::Ready, cx);
+    let path = "/api/hosts/2/update";
+    let (replay, body) = one_command(&mut helm, Method::Post, path);
+    assert!(body.is_null());
+    helm.reply(replay, 200, Some(plan("p")));
+    settle(cx);
+    let (confirmation, body) = one_command(&mut helm, Method::Post, path);
+    assert_eq!(body, json!({"probe_id": "p"}));
+    push_run(&mut helm, update_run("confirmed", Running), cx);
+    helm.reply(
+        confirmation,
+        202,
+        Some(json!({"host_id": 2, "run_id": "confirmed"})),
+    );
+    settle(cx);
+    let mut failed = update_run("confirmed", Failed);
+    let reason = "SSH sign-in cancelled.";
+    failed.message = Some(reason.into());
+    push_run(&mut helm, failed, cx);
+    assert!(is_warned(2, cx));
+    click(cx, "hosts-panel-toggle");
+    assert_eq!(label(cx, "host-run-message-2").as_deref(), Some(reason));
 }
