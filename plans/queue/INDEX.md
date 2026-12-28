@@ -19,7 +19,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [complete] `guard-recording-send.md` — Keep a double-click on Continue from sending or cancelling a recording.
 - [in-flight b22e24] `tab-through-approval-requests.md` — Let Tab and Shift+Tab reach approval controls on a Mac with Keyboard navigation off.
 - [in-flight 120454] `skip-discard-on-card-return.md` — Skip immediate Discard actions when focus returns from an approval card.
-- [pending] `retain-covered-download-results.md` — Keep covered saves and undismissed failures in Downloads when the session view disappears.
+- [in-flight 5af66b] `retain-covered-download-results.md` — Keep covered saves and undismissed failures in Downloads when the session view disappears.
 - [pending] `name-interrupted-uploads.md` — Show every interrupted upload by name and distinguish uncertain delivery from files never sent.
 - [pending] `surface-sequence-choice-loss.md` — Reveal looser permissions before a template sequence launches and visibly report dropped model, effort or approval choices.
 - [pending] `linux-remote-localhost-link-card.md` — Explain where remote localhost links open on Linux approval cards and offer only Open and Deny.
