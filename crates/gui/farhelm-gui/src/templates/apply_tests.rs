@@ -529,6 +529,132 @@ fn command_templates_combine_yolo_in_a_batch_across_picks_and_over_hand_edits() 
     }
 }
 
+/// With Resume off the fold sees only the start command. A template can answer No for that
+/// launch, but picking it twice mustn't let the retained command through without an answer.
+#[test]
+fn a_start_only_no_cannot_clear_a_hidden_resume_warning() {
+    let fixture = Fixture::new();
+    let submit = |draft: &LaunchDraft| {
+        draft.create_body(Target {
+            hosts: &fixture.hosts,
+            catalog: Some(&fixture.catalog),
+            preview: Preview::Waiting,
+            recipes: &Recipes::Loading,
+            account: &Account::Reading,
+        })
+    };
+    let start = "claude {farhelm_args}  ";
+    let resume = "  claude --resume {conversation} {farhelm_args}";
+    let replacement = template(
+        "start",
+        TemplateFields {
+            command: Some(start.into()),
+            yolo: Some(false),
+            ..TemplateFields::default()
+        },
+    );
+    for prior in [None, Some(true), Some(false)] {
+        let mut draft = new_draft();
+        draft.choose_tab(Tab::Command);
+        draft.choose_command_agent(Some(LaunchHarness::Claude));
+        draft.edit_command("old {farhelm_args}".into());
+        draft.choose_command_resume(true);
+        draft.edit_command_resume(resume.into());
+        if let Some(answer) = prior {
+            draft.choose_command_yolo(answer);
+        }
+        draft.choose_command_resume(false);
+        draft.choose_command_resume(true);
+        assert_eq!(draft.command.yolo, prior);
+        draft.choose_command_resume(false);
+
+        for _ in 0..2 {
+            fixture
+                .apply(&mut draft, std::slice::from_ref(&replacement))
+                .unwrap();
+            let sent = submit(&draft).unwrap().command.unwrap();
+            assert_eq!(sent.command, start);
+            assert!(!sent.yolo);
+            assert_eq!(sent.resume, None);
+            let saved = super::save::Candidate::from_draft(&draft, &fixture.hosts);
+            assert_eq!(saved.fields.resume_command, None);
+
+            let mut restored = draft.clone();
+            restored.choose_command_resume(true);
+            assert_eq!(restored.command.resume, resume);
+            assert_eq!(restored.command.command, start);
+            if prior != Some(false) {
+                assert_eq!(restored.command.effective_yolo(), None);
+                assert!(submit(&restored).is_none());
+                assert_eq!(
+                    super::save::Candidate::from_draft(&restored, &fixture.hosts)
+                        .fields
+                        .yolo,
+                    None
+                );
+                restored.choose_command_yolo(true);
+            }
+            let sent = submit(&restored).unwrap().command.unwrap();
+            assert_eq!(sent.yolo, prior != Some(false));
+            assert_eq!(sent.resume.as_deref(), Some(resume));
+        }
+
+        // A deliberate hand answer covers the hidden command too. Custom's automatic Yes doesn't.
+        let mut manual = draft.clone();
+        // Pressing an already selected No doesn't report a change.
+        manual.choose_command_yolo(true);
+        manual.choose_command_yolo(false);
+        fixture
+            .apply(&mut manual, std::slice::from_ref(&replacement))
+            .unwrap();
+        manual.choose_command_resume(true);
+        assert!(!submit(&manual).unwrap().command.unwrap().yolo);
+        draft.choose_command_agent(Some(LaunchHarness::Custom));
+        draft.choose_command_resume(true);
+        assert_eq!(draft.command.effective_yolo(), Some(true));
+        draft.choose_command_agent(Some(LaunchHarness::Claude));
+        assert_eq!(submit(&draft).is_some(), prior == Some(false));
+    }
+}
+
+/// A replacement pair carries its own answer. Clearing the hidden line also retires the
+/// coverage gap, so the next toggle mustn't undo either template's decision.
+#[test]
+fn replacing_or_clearing_resume_retires_the_hidden_line() {
+    let fixture = Fixture::new();
+    let mut draft = new_draft();
+    draft.choose_tab(Tab::Command);
+    draft.choose_command_agent(Some(LaunchHarness::Claude));
+    draft.edit_command_resume("old {conversation} {farhelm_args}".into());
+    let fields = TemplateFields {
+        command: Some("claude {farhelm_args}".into()),
+        yolo: Some(false),
+        ..TemplateFields::default()
+    };
+    fixture
+        .apply(&mut draft, &[template("start", fields.clone())])
+        .unwrap();
+    let mut uncovered = draft.clone();
+    uncovered.choose_command_resume(true);
+    assert_eq!(uncovered.command.yolo, None, "the old line needs an answer");
+
+    for resume in [Some("new {conversation} {farhelm_args}".to_owned()), None] {
+        let mut replaced = draft.clone();
+        let pair = template(
+            "pair",
+            TemplateFields {
+                resume_command: Some(resume.clone()),
+                ..fields.clone()
+            },
+        );
+        fixture.apply(&mut replaced, &[pair]).unwrap();
+        assert_eq!(replaced.command.resume_on, resume.is_some());
+        assert_eq!(replaced.command.resume, resume.unwrap_or_default());
+        replaced.choose_command_resume(true);
+        assert_eq!(replaced.command.yolo, Some(false));
+    }
+}
+
 /// The launch kind applies before the agent type (R-DSP39), so a template that switches to Command and names an
 /// agent declares that agent for the command. The Agent tab's own choices are left alone.
 #[test]

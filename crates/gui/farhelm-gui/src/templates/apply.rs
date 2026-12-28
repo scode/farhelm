@@ -694,7 +694,7 @@ fn replay(
     }
     if fields.sets_command_fields() {
         // Even a template without an answer can invalidate an earlier No by adding a command (R-4WMR6).
-        draft.command.yolo = applied.yolo;
+        draft.apply_command_yolo(applied.yolo, fields.resume_command.is_some());
     }
     if let Some(resume) = &fields.resume_command {
         // Present text switches Resume on with it; an explicit null switches it off and empties the text, as the old

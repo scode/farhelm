@@ -317,6 +317,9 @@ pub struct CommandChoices {
     pub command: String,
     /// The explicit answer. A custom declaration supplies its effective answer without replacing this one.
     pub yolo: Option<bool>,
+    /// Resume was off when a template supplied No. The fold couldn't see the retained line,
+    /// so that answer is good for the start command only.
+    no_excludes_resume: bool,
     /// The optional declared agent type.
     pub agent: Option<LaunchHarness>,
     pub custom_agent: Option<String>,
@@ -863,6 +866,7 @@ impl LaunchDraft {
                 .agent
                 .is_some_and(LaunchHarness::uses_custom_catalog))
             .then_some(command.yolo),
+            no_excludes_resume: false,
             agent: command.agent,
             custom_agent: command.custom_agent.clone(),
             custom_registration: CustomRegistration::Loading,
@@ -1270,6 +1274,20 @@ impl LaunchDraft {
     /// can add a command without answering for it or leave a command it knows nothing about.
     pub fn choose_command_yolo(&mut self, yolo: bool) {
         self.command.yolo = Some(yolo);
+        self.command.no_excludes_resume = false;
+    }
+
+    /// Keep the fold's answer for the lines it saw. Only a hidden line needs extra bookkeeping.
+    /// A No that already covered both still covers the retained line, even across repeated picks.
+    /// A template that replaces or clears Resume leaves no hidden line to account for.
+    pub(crate) fn apply_command_yolo(&mut self, answer: Option<bool>, replaces_resume: bool) {
+        let command = &mut self.command;
+        command.no_excludes_resume = !replaces_resume
+            && !command.resume_on
+            && !command.resume.trim().is_empty()
+            && answer == Some(false)
+            && (command.yolo != Some(false) || command.no_excludes_resume);
+        command.yolo = answer;
     }
 
     /// The declared agent type; clearing it hides Resume but keeps the resume command's text.
@@ -1279,7 +1297,13 @@ impl LaunchDraft {
         self.command.custom_registration = CustomRegistration::Loading;
     }
 
+    /// Reopen the question before the retained command becomes part of the launch again.
+    /// Custom's implicit Yes can mask the explicit answer until the user switches agents.
     pub fn choose_command_resume(&mut self, on: bool) {
+        if on && self.command.no_excludes_resume {
+            self.command.yolo = None;
+            self.command.no_excludes_resume = false;
+        }
         self.command.resume_on = on;
     }
 
