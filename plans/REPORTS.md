@@ -125,3 +125,4 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`retire-clear-refusals`](reports/retire-clear-refusals.report.md) landed 2026-12-28 in #7083: Remove an obsolete /clear refusal without dismissing other warnings.
 - [`require-visible-escape-target`](reports/require-visible-escape-target.report.md) landed 2026-12-28 in #7082: Require an uncovered permission question before Escape can refuse it.
 - [`reveal-composing-line`](reports/reveal-composing-line.report.md) landed 2026-12-28 in #7090: Keep the active composition line visible without disrupting manual scrolling.
+- [`retire-adopted-host-warnings`](reports/retire-adopted-host-warnings.report.md) landed 2026-12-28 in #7091: Clear the previous machine’s setup and Update warnings on Adopt.
