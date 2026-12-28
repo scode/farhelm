@@ -1046,18 +1046,108 @@ fn a_delayed_tab_return_respects_input_since_the_template_pick(cx: &mut TestAppC
     assert!(helm.commands().is_empty());
 }
 
-/// The question still shows while setup saves, but the user already answered.
-/// Switching agents retires the launch. Undo after the save must neither
-/// repeat the question nor resume that launch.
+/// A Restart setup save makes Undo unavailable, so it must cost none of the user's
+/// eight seconds. Count from the press, even before the busy frame, and hold through
+/// presentation of a refusal. Neither banner button may act on the old frame.
+#[gpui::test]
+fn either_setup_save_pauses_undo_with_the_remaining_time(cx: &mut TestAppContext) {
+    use super::view_tests::{GROK, answer_read, grok_read, has_node};
+
+    for (answer, body, refused) in [
+        ("prompt-confirm", json!({"enabled": true}), true),
+        (
+            "prompt-alternative-0",
+            json!({"grok_hook_hint_dismissed": true}),
+            false,
+        ),
+    ] {
+        let mut app = cx.new_app();
+        let mut start = LaunchDraft::new(Some(1), "~".into(), None);
+        start.choose_harness(LaunchHarness::Goose, None, None);
+        start.choose_permissions(Some(LaunchPermission::Approve));
+        let (mut helm, cx) = launcher_on(&mut app, start);
+        assert!(super::launch_tests::creates(&mut helm, cx).is_empty());
+        test_support::click(cx, GROK);
+        let read = grok_read(&mut helm, cx);
+        answer_read(&mut helm, cx, read, Some(false));
+        assert!(has_node(cx, "hook-setup-consent"));
+        let warning = banner(cx).expect("Grok replaces Approve with Guarded");
+        test_support::advance(cx, Duration::from_secs(6));
+        // The folder check starts after 150 ms and shares the setup write's ordered
+        // reply lane. Answer it before pressing so only the save is outstanding.
+        let [check] = &helm.commands()[..] else {
+            panic!("expected only the initial folder check");
+        };
+        assert_eq!(check.path, "/api/browse-directory");
+        assert_eq!(check.body.as_ref().unwrap()["membership_only"], json!(true));
+        helm.reply(
+            check.id,
+            200,
+            Some(
+                json!({"cwd": "/home/user", "parent": "/home", "children": [], "truncated": false}),
+            ),
+        );
+        test_support::show_next_frame(cx);
+        let press = test_support::center(cx, answer);
+        let undo = test_support::center(cx, "launcher-escalation-undo");
+        let dismiss = test_support::center(cx, "launcher-escalation-dismiss");
+        cx.update(|window, cx| {
+            test_support::click_before_redraw(press, window, cx);
+            test_support::click_before_redraw(undo, window, cx);
+            test_support::click_before_redraw(dismiss, window, cx);
+        });
+        // Advancing the executor runs callbacks that borrow the app. Release the click
+        // handler's borrow first, without asking for a frame in between.
+        test_support::advance(cx, Duration::from_secs(1));
+        let sent = helm.commands();
+        let [write] = sent.as_slice() else {
+            panic!("expected one setup write for {answer}, got {sent:?}");
+        };
+        assert_eq!(write.body.as_ref(), Some(&body));
+        assert_eq!(draft(cx).agent.harness, Some(LaunchHarness::GrokBuild));
+        // On Linux the old buttons can also take focus. Leave both focus and
+        // the pointer off the banner so neither can mask a running deadline.
+        cx.simulate_mouse_move(press, None, Modifiers::none());
+        cx.simulate_click(press, Modifiers::none());
+        settle(cx);
+        assert!(!matches!(
+            test_support::focused_id(cx).as_deref(),
+            Some("launcher-escalation-undo" | "launcher-escalation-dismiss")
+        ));
+        test_support::advance(cx, Duration::from_secs(10));
+        assert_eq!(banner(cx).as_ref(), Some(&warning));
+        if refused {
+            helm.reply(write.id, 503, Some(json!("setup refused")));
+            settle(cx);
+            // Draw the failure but withhold the presentation callback.
+            assert!(has_node(cx, "hook-setup-save-error"));
+            test_support::advance(cx, Duration::from_secs(10));
+            assert_eq!(banner(cx).as_ref(), Some(&warning));
+        } else {
+            helm.reply(write.id, 204, None);
+        }
+        test_support::show_next_frame(cx);
+        assert_eq!(has_node(cx, "hook-setup-consent"), refused);
+        test_support::advance(cx, Duration::from_millis(1_500));
+        assert_eq!(banner(cx).as_ref(), Some(&warning), "two seconds were left");
+        test_support::advance(cx, Duration::from_millis(600));
+        assert_eq!(banner(cx), None, "the save must not reset the countdown");
+        assert!(helm.commands().is_empty());
+    }
+}
+
+/// A successful save settles the offer even when the draft cannot launch.
+/// Switching away and undoing the switch must neither ask again nor launch.
 #[gpui::test]
 fn undo_after_setup_save_does_not_repeat_the_offer(cx: &mut TestAppContext) {
     use super::view_tests::{GROK, answer_read, grok_read, has_node};
 
-    let (mut helm, cx) = launcher_on(cx, LaunchDraft::new(Some(1), "~".into(), None));
+    let (mut helm, cx) = launcher_on(cx, LaunchDraft::new(None, "~".into(), None));
     assert!(super::launch_tests::creates(&mut helm, cx).is_empty());
     test_support::click(cx, GROK);
     let read = grok_read(&mut helm, cx);
     answer_read(&mut helm, cx, read, Some(false));
+    assert_eq!(draft(cx).host, None, "without a host the form stays open");
     test_support::click(cx, "prompt-confirm");
     settle(cx);
     let writes = helm.commands();
@@ -1067,11 +1157,12 @@ fn undo_after_setup_save_does_not_repeat_the_offer(cx: &mut TestAppContext) {
     assert_eq!(write.path, "/api/agent-hook-setup/grok");
     assert_eq!(write.body, Some(json!({"enabled": true})));
     assert!(has_node(cx, "hook-setup-consent"));
-    click_in_body(cx, "launcher-harness-OpenCode");
-    assert_eq!(banner(cx).as_deref(), Some(OPENCODE_FROM_GUARDED));
     helm.reply(write.id, 204, None);
     settle(cx);
+    assert!(!has_node(cx, "hook-setup-consent"));
     assert!(helm.commands().is_empty());
+    click_in_body(cx, "launcher-harness-OpenCode");
+    assert_eq!(banner(cx).as_deref(), Some(OPENCODE_FROM_GUARDED));
     test_support::click(cx, "launcher-escalation-undo");
     settle(cx);
     assert_eq!(draft(cx).agent.harness, Some(LaunchHarness::GrokBuild));

@@ -359,6 +359,7 @@ impl Launcher {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let blocked = self.browse_blocked(cx);
+        let setup_held = self.hook_save_holds_form(cx);
         let read = self.browse.open.as_mut()?;
         if let Some(mark) = read.reveal.take() {
             let cancel = self.browse.cancel.clone();
@@ -380,6 +381,7 @@ impl Launcher {
             Role::Button,
         )
         .focus(&self.browse.cancel)
+        .busy(setup_held)
         .on_click(on_launcher(
             cx.weak_entity(),
             move |launcher, window, cx| {

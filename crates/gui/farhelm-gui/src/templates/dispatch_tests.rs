@@ -2892,34 +2892,15 @@ fn a_hook_setup_answer_before_the_template_shows_launches_nothing(cx: &mut TestA
     );
 }
 
-/// An agent button and the name its setup setting is kept under.
-const GROK_SETUP: (&str, &str) = ("launcher-harness-Grok Build 2.x", "grok");
-/// The same for the one agent with a setup setting whose form has a Model field.
-const ANTIGRAVITY_SETUP: (&str, &str) = ("launcher-harness-Antigravity", "antigravity");
-
-/// New on the given agent with its setup question on screen, and the catalog's last read failed.
-fn setup_question(
-    helm: &mut FakeHelm,
-    cx: &mut VisualTestContext,
-    (button, agent): (&'static str, &str),
-) {
-    cx.update(|window, cx| {
-        let mark = focus::Mark::take(cx);
-        launcher::view::open(codex_draft(), &mark, window, cx)
-    })
-    .expect("the premise: New opened");
-    settle(cx);
-    let (read, others) = held_catalog_read(helm, cx);
-    helm.reply(read, 500, None);
-    for command in others {
-        helm.reply(command.id, 200, None);
-    }
-    settle(cx);
-    test_support::click(cx, button);
+/// Open Grok's question after the initial catalog read failed. Retry can now leave a template waiting
+/// without the fake helm's ordered replies also holding back the read that opens the question.
+fn setup_question(helm: &mut FakeHelm, cx: &mut VisualTestContext) {
+    new_with_unread_models(helm, cx);
+    test_support::click(cx, "launcher-harness-Grok Build 2.x");
     let setup = helm
         .commands()
         .into_iter()
-        .find(|command| command.path == format!("/api/agent-hook-setup/{agent}"))
+        .find(|command| command.path == "/api/agent-hook-setup/grok")
         .expect("the premise: the agent's setup is read");
     helm.reply(setup.id, 200, Some(json!({"enabled": false})));
     settle(cx);
@@ -2930,22 +2911,24 @@ fn setup_question(
     );
 }
 
-/// The setting's write that "Set up and launch" sends, unanswered.
-fn save_setup(helm: &mut FakeHelm, cx: &mut VisualTestContext) -> u64 {
-    test_support::click(cx, "prompt-confirm");
+/// The two answers write different settings. Check which one went out before testing the hold or replying.
+fn setup_write(helm: &mut FakeHelm, answer: &str) -> u64 {
     let sent = helm.commands();
     let [write] = &sent[..] else {
         panic!("the premise: only the setting's write, not {sent:?}");
     };
-    assert!(
-        write.path.starts_with("/api/agent-hook-setup/"),
-        "{write:?}"
-    );
+    assert_eq!(write.method, farhelm_helm_client::Method::Put);
+    if answer == "prompt-confirm" {
+        assert_eq!(write.path, "/api/agent-hook-setup/grok");
+        assert_eq!(write.body, Some(json!({"enabled": true})));
+    } else {
+        assert_eq!(write.path, "/api/preferences");
+        assert_eq!(write.body, Some(json!({"grok_hook_hint_dismissed": true})));
+    }
     write.id
 }
 
-/// Open New on Codex as [`setup_question`] does, with everything its opening sent answered and the model list
-/// unread.
+/// Open New on Codex with everything its opening sent answered and the model list unread.
 fn new_with_unread_models(helm: &mut FakeHelm, cx: &mut VisualTestContext) {
     cx.update(|window, cx| {
         let mark = focus::Mark::take(cx);
@@ -3046,7 +3029,7 @@ fn enter_that_drops_a_template_and_a_launch_says_both_on_one_line(cx: &mut TestA
 fn launch_without_waits_until_a_dropped_template_was_shown(cx: &mut TestAppContext) {
     const ANSWER: &str = "prompt-alternative-1";
     let (mut helm, cx) = window(cx, Some("partial"));
-    setup_question(&mut helm, cx, GROK_SETUP);
+    setup_question(&mut helm, cx);
     launcher::view_tests::click_in_body(cx, "launcher-catalog-retry");
     // Also brings the permission buttons into view, for the click below.
     launcher::view_tests::click_in_body(cx, "launcher-permissions-YOLO");
@@ -3082,64 +3065,120 @@ fn launch_without_waits_until_a_dropped_template_was_shown(cx: &mut TestAppConte
     assert_eq!(body["cwd"], json!("/tmp"), "{body}");
 }
 
-/// The end of a save must not take away the news that a template was dropped, nor hide that the setting was saved.
-/// Specified: during "Set up and launch"'s save, `partial` is picked while the model list is read again, and typing in the
-/// Model field drops it; the save ends before that is on screen. Nothing is sent, and both lines show. Any other edit
-/// would retire the question first, and Grok Build 2.x has no such field, hence Antigravity.
+/// A shortcut reaches the main view even when the setup question holds focus. Neither write allows the
+/// draft to change, a sequence to arm or an unavailable-template refusal to replace the launcher's note.
+/// A refusal drawn but not yet shown still holds the draft. A fresh chord after presentation works again.
 #[gpui::test]
-fn a_finished_setup_save_says_that_a_template_was_dropped_too(cx: &mut TestAppContext) {
-    let (mut helm, cx) = window(cx, Some("partial"));
-    setup_question(&mut helm, cx, ANTIGRAVITY_SETUP);
-    let write = save_setup(&mut helm, cx);
-    launcher::view_tests::click_in_body(cx, "launcher-catalog-retry");
-    launcher::view_tests::click_in_body(cx, "launcher-model");
-    chord(cx);
-    assert_eq!(note(cx), None, "the premise: the template waits");
-    cx.simulate_input("m");
-    helm.reply(write, 204, None);
-    settle(cx);
-    let (_, sent) = held_catalog_read(&mut helm, cx);
-    assert!(sent.is_empty(), "nothing was launched: {sent:?}");
-    assert_eq!(note(cx).as_deref(), Some(DROPPED));
-    assert_eq!(
-        label(cx, "launcher-hook-setup-saved").as_deref(),
-        Some("Restart setup saved. Press Launch when you're ready.")
-    );
+fn template_shortcuts_do_nothing_during_either_setup_save(cx: &mut TestAppContext) {
+    for answer in ["prompt-confirm", "prompt-alternative-0"] {
+        let mut app = cx.new_app();
+        let (mut helm, cx) = window(&mut app, Some("partial"));
+        push(&mut helm, cx, bound(Some("partial"), &[("1", "partial")]));
+        setup_question(&mut helm, cx);
+        test_support::show_next_frame(cx);
+        let at = test_support::center(cx, answer);
+        let panel = test_support::center(cx, "launcher-save-template");
+        cx.update(|window, cx| {
+            test_support::click_before_redraw(at, window, cx);
+            crate::templates::quick_launch(window, cx);
+            test_support::click_before_redraw(panel, window, cx);
+        });
+        settle(cx);
+        let write = setup_write(&mut helm, answer);
+        assert!(!panel_open(cx));
+        chord(cx);
+        number_key(cx, 1);
+        keys(cx, SEQUENCE_PREFIX_CHORD);
+        assert!(!cx.update(|_, cx| super::armed::is_armed(cx)));
+        assert_eq!(launcher::view_tests::draft(cx).folder.value(), "/tmp");
+        push(
+            &mut helm,
+            cx,
+            templates(Availability::Unavailable {
+                error: "busy".into(),
+            }),
+        );
+        chord(cx);
+        assert_eq!(note(cx), None);
+        push(&mut helm, cx, templates(Availability::Available));
+        assert!(helm.commands().is_empty());
+
+        helm.reply(write, 503, Some(json!("setup refused")));
+        settle(cx);
+        // Reading the drawn frame doesn't present it. The ordinary chord helper presents first.
+        assert!(text(cx).contains("setup refused"));
+        cx.update(crate::templates::quick_launch);
+        assert_eq!(launcher::view_tests::draft(cx).folder.value(), "/tmp");
+        chord(cx);
+        assert_eq!(
+            launcher::view_tests::draft(cx).folder.value(),
+            "/srv/partial"
+        );
+    }
 }
 
-/// "Set up and launch" was given for the settings beside it, so it must not launch a template applied while it saves.
-/// Specified: `prompted` applies during the save; when the save ends nothing is sent, and the launcher says that the
-/// setting was saved and that the session's settings changed. The next press of Launch sends the template's prompt.
+/// Both setup writes must yield to an earlier template action even when the click reaches the old button.
+/// The panel stays open or the picked template applies, both answers say why they are disabled, and only
+/// a fresh press after the hold sends the write.
 #[gpui::test]
-fn a_template_applied_during_a_setup_save_stops_the_launch(cx: &mut TestAppContext) {
-    let (mut helm, cx) = window(cx, None);
-    mark_a_prompt_template(&mut helm, cx);
-    setup_question(&mut helm, cx, GROK_SETUP);
-    let write = save_setup(&mut helm, cx);
-    chord(cx);
-    assert_eq!(
-        launcher::view_tests::draft(cx).active_prompt(),
-        Some(PROMPT),
-        "the premise: the template applied"
-    );
-    helm.reply(write, 204, None);
-    settle(cx);
-    assert!(creates(&mut helm, cx).is_empty(), "nothing was launched");
-    assert_eq!(
-        label(cx, "launcher-hook-setup-saved").as_deref(),
-        Some(
-            "Restart setup saved, but your session settings changed while saving. Review them and press Launch again."
-        )
-    );
-    test_support::click(cx, "launcher-launch");
-    let sent = creates(&mut helm, cx);
-    let [create] = &sent[..] else {
-        panic!("one create, not {sent:?}");
-    };
-    assert_eq!(
-        create.body.clone().unwrap_or_default()["prompt"],
-        json!(PROMPT)
-    );
+fn either_setup_save_waits_for_the_template_panel_or_a_picked_template(cx: &mut TestAppContext) {
+    for panel in [true, false] {
+        for answer in ["prompt-confirm", "prompt-alternative-0"] {
+            let mut app = cx.new_app();
+            let (mut helm, cx) = window(&mut app, Some("partial"));
+            setup_question(&mut helm, cx);
+            if !panel {
+                launcher::view_tests::click_in_body(cx, "launcher-catalog-retry");
+            }
+            test_support::show_next_frame(cx);
+            assert!(!node(&frame(cx), answer).unwrap().disabled);
+            let at = test_support::center(cx, answer);
+            let save = test_support::center(cx, "launcher-save-template");
+            cx.update(|window, cx| {
+                if panel {
+                    test_support::click_before_redraw(save, window, cx);
+                } else {
+                    crate::templates::quick_launch(window, cx);
+                }
+                test_support::click_before_redraw(at, window, cx);
+            });
+            settle(cx);
+            let reason = if panel {
+                assert!(panel_open(cx));
+                "finish or cancel saving the template first."
+            } else {
+                assert_eq!(launcher::view_tests::draft(cx).folder.value(), "/tmp");
+                "wait for the model list to load first."
+            };
+            for (id, name) in [
+                ("prompt-confirm", "Set up and launch"),
+                ("prompt-alternative-0", "Don't ask again"),
+            ] {
+                assert!(node(&frame(cx), id).unwrap().disabled);
+                assert_eq!(label(cx, id), Some(format!("{name}: {reason}")));
+                test_support::click(cx, id);
+            }
+            if panel {
+                assert!(helm.commands().is_empty());
+                launcher::view_tests::click_in_body(cx, "save-template-cancel");
+                assert!(!panel_open(cx));
+            } else {
+                let (read, sent) = held_catalog_read(&mut helm, cx);
+                assert!(sent.is_empty(), "{sent:?}");
+                helm.reply(read, 200, Some(catalog()));
+                settle(cx);
+                assert_eq!(
+                    launcher::view_tests::draft(cx).folder.value(),
+                    "/srv/partial"
+                );
+            }
+            test_support::show_next_frame(cx);
+            assert!(helm.commands().is_empty(), "no replay");
+            test_support::click(cx, answer);
+            settle(cx);
+            setup_write(&mut helm, answer);
+        }
+    }
 }
 
 // ---- Number keys ----
@@ -4415,9 +4454,8 @@ fn number_keys_apply_to_the_open_launcher(cx: &mut TestAppContext) {
 
 // ---- Save as template's panel ----------------------------------------------------------------------------------------
 
-/// R-Y78T9: "while saving a template, the chord is consumed without changing the draft", and the old
-/// launcher swallowed the sequence prefix while its Save as template panel was open. A shortcut that edited the draft
-/// underneath the panel would launch later something the user did not see while saving.
+/// Save as template captures the draft when the panel opens. A shortcut that edited the draft
+/// underneath the panel could later launch something the user did not see while saving (R-Y78T9).
 /// Specified: with New open and Save as template's panel open, focus in its name field, the ⚡ chord and number key 1
 /// (both on `partial`) leave the draft without `partial`'s folder and send nothing; with the templates then unavailable,
 /// the chord says nothing either; the sequence prefix's action arms no sequence, from the panel's name field and, after

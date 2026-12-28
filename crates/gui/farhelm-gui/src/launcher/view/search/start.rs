@@ -119,7 +119,8 @@ impl Launcher {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if !command_pane_fits(window)
+        if self.hook_save_holds_form(cx)
+            || !command_pane_fits(window)
             || !self.search.text(cx).is_empty()
             || (self.save_panel.is_some() && matches!(key, SetupSource::Template(_)))
         {
@@ -340,6 +341,7 @@ impl Launcher {
             children.push(navigation_hint(palette));
         }
         let mut previous = None;
+        let setup_held = self.hook_save_holds_form(cx);
         for row in &rows {
             let recent = matches!(row, StartRow::Recent(..));
             let taken = row.result();
@@ -440,7 +442,7 @@ impl Launcher {
                     .compact()
                     .selected(selected)
                     .accessible_selection(active)
-                    .disabled(disabled)
+                    .disabled(disabled || setup_held)
                     .child(contents)
                     .on_click(move |_, window, cx| {
                         let _ = action.update(cx, |launcher, cx| {

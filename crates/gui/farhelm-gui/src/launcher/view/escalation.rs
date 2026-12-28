@@ -5,8 +5,8 @@
 //! that snapshot separate from the note beside the agent controls. A later edit can change
 //! the note while the banner still offers to restore the whole draft.
 //!
-//! The generation identifies both transitions and guards clicks and the ticker's deadline. Hover or
-//! focus pauses the deadline, but window inactivity doesn't (R-2HHWP).
+//! The generation identifies both transitions and guards clicks and the ticker's deadline. Hover,
+//! focus and a Restart setup save pause the deadline. Window inactivity doesn't (R-2HHWP).
 
 use std::time::{Duration, Instant};
 
@@ -25,8 +25,7 @@ use crate::launcher::draft::{Edit, Escalation, LaunchDraft};
 use crate::theme::{self, metrics};
 use crate::ticker;
 
-/// How long the banner shows, counted only while it is neither hovered nor holding focus: the old
-/// `permission-banner-lifetime 8s`.
+/// Time the banner can spend unheld, the old `permission-banner-lifetime 8s`.
 const SHOWS_FOR: Duration = Duration::from_secs(8);
 
 /// The width of the permission control's red outline, and of the banner's bottom edge: the old `outline: 4px solid` and
@@ -50,7 +49,7 @@ pub(super) struct EscalationBanner {
     /// The time left to show, as of the last time the count stopped or started.
     remaining: Duration,
     /// While counting: when the count last started, and the deadline that takes the banner away when it runs out.
-    /// `None` while the count stops (hovered or focused).
+    /// `None` while the banner is held.
     counting: Option<(Instant, ticker::Deadline)>,
     /// Whether the pointer is over the banner, as its hover listener last said.
     hovered: bool,
@@ -122,8 +121,9 @@ impl Launcher {
         banner.counting = Some((now, deadline));
     }
 
-    /// Stop the count, keeping the time left: dropping the deadline cancels it.
-    fn stop_escalation_count(&mut self, cx: &App) {
+    /// Drop the deadline and keep the time left. A Restart setup answer must do this
+    /// when it starts the save, since the deadline can fire before the next draw.
+    pub(super) fn stop_escalation_count(&mut self, cx: &App) {
         let now = cx.background_executor().now();
         if let Some(banner) = &mut self.escalation
             && let Some((started, _deadline)) = banner.counting.take()
@@ -134,13 +134,14 @@ impl Launcher {
         }
     }
 
-    /// Keep the count in step with what holds the banner: stopped while it is hovered or one of its buttons holds
-    /// focus, counting otherwise. Called while drawing, since focus moves without telling the launcher.
+    /// Resume only once the last hold ends. The save holds through presentation of a refusal,
+    /// and focus can move without telling the launcher, so recheck on each draw.
     fn follow_escalation_hold(&mut self, window: &Window, cx: &mut Context<Self>) {
         let Some(banner) = &self.escalation else {
             return;
         };
-        let held = banner.hovered
+        let held = self.hook_save_holds_form(cx)
+            || banner.hovered
             || banner.undo_focus.is_focused(window)
             || banner.dismiss_focus.is_focused(window);
         match (held, banner.counting.is_some()) {
@@ -157,9 +158,8 @@ impl Launcher {
             .take_if(|banner| banner.generation == generation)
     }
 
-    /// Undo: put back the draft from before the action, whatever was edited since, and go on in the search box, where
-    /// the old launcher put focus. Not while an answer's setting is being saved ([`Self::answer_saving`]), since the
-    /// earlier draft would take the place of the launch the user has just confirmed.
+    /// Restore the earlier draft and return to search. Undo would replace a confirmed launch
+    /// during a save and could take a Restart setup refusal away before the user saw it.
     fn undo_escalation(&mut self, generation: u64, window: &mut Window, cx: &mut Context<Self>) {
         if self.answer_saving(cx) {
             return;
@@ -210,9 +210,9 @@ impl Launcher {
         cx.notify();
     }
 
-    /// The banner's band, for the dialog frame's top band, while it shows: the warning glyph, the message, then Undo
-    /// and Dismiss. `holding` is the YOLO question's host write being out, while which Undo, like
-    /// every edit, waits.
+    /// Show the permission warning with Undo and Dismiss at the top of the dialog.
+    /// `holding` keeps Undo unavailable during a YOLO or Restart setup save.
+    /// Only Restart setup also holds Dismiss and pauses the countdown.
     ///
     /// The message interrupts a screen reader (R-2456G), since Undo is offered for a few seconds only. The band's alert
     /// role announces nothing by itself.
@@ -225,6 +225,7 @@ impl Launcher {
     ) -> Option<AnyElement> {
         self.follow_escalation_hold(window, cx);
         let banner = self.escalation.as_ref()?;
+        let setup_held = self.hook_save_holds_form(cx);
         // Undo restores a snapshot, including the writing that predates the switch.
         // Protect later edits even when they have nothing to do with permissions.
         let saved = &banner.escalation.undo;
@@ -319,6 +320,7 @@ impl Launcher {
                 )
                 .tier(Tier::Neutral)
                 .focus(&banner.dismiss_focus)
+                .busy(setup_held)
                 .on_click(on_launcher(
                     cx.weak_entity(),
                     move |launcher, window, cx| launcher.dismiss_escalation(generation, window, cx),

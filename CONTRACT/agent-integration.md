@@ -76,7 +76,10 @@ conversations are captured and resumed is the sessions-restart part.
   for the next launcher.
 - R-5BEXS: Both launch answers carry the displayed destination and stop/replace permission; an unavailable draft or
   changed destination needs a fresh press (other causes in detail), and the launcher says why (one exception in detail),
-  or that setup was saved if the answer saved it.
+  or that setup was saved if the answer saved it. While Save as template is open or a picked template waits for the
+  model list (R-4VP47), keep Set up and launch and Don't ask again unavailable. Explain why and require a fresh press.
+  While either saves, keep the launcher open, block edits and other launches, and pause Undo. Show a failure in the same
+  question before releasing the form. Cancel works as soon as the attempt settles.
 - R-3D40R: Don't ask again saves the agent's shared dismissal and leaves the draft open.
 - R-0WHNW: The launcher explains the lasting change setup makes to the agent's configuration.
 - R-SF10P: A live Grok or Antigravity (TUI) session whose launch did not request setup shows a nonmodal, focus-free hint
@@ -387,26 +390,27 @@ test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::hook_setup_launch_waits_
 Both answers carry the destination and any permission to stop or replace the source, as displayed with the answer. A
 fresh press is needed if the draft was unavailable to launch in that frame or is now, if that frame had not yet shown
 the last applied template (R-TZDNA), if the launcher has not yet shown that a waiting template was dropped, if the
-destination or the list of custom agents changed, if the user edited the form while the setting was being saved, or if
-the host's YOLO setting is still being saved. After "Launch without" the launcher then shows the reason beside Launch:
-the one Launch itself would show, or what changed or is still being saved. The one exception: while the line about a
-dropped template has not been shown yet, "Launch without" does nothing and the question stays. An answer pressed before
-the question's current words are on screen is not taken at all (R-45WFZ), and the question stays then too. After a
-successful save in such a case it says that Restart setup was saved and asks for a fresh press; if a dropped template,
-the list of custom agents or the YOLO setting was the cause, it says that too. An available sleeping host can still wake
-and prepare its folder or checkout.
+destination or the list of custom agents changed, or if the host's YOLO setting is still being saved. After "Launch
+without" the launcher then shows the reason beside Launch: the one Launch itself would show, or what changed or is still
+being saved. The one exception: while the line about a dropped template has not been shown yet, "Launch without" does
+nothing and the question stays. An answer pressed before the question's current words are on screen is not taken at all
+(R-45WFZ), and the question stays then too. After a successful save in such a case it says that Restart setup was saved
+and asks for a fresh press; if a dropped template, the list of custom agents or the YOLO setting was the cause, it says
+that too. An available sleeping host can still wake and prepare its folder or checkout.
 
 enforced_by: test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::hook_setup_success_can_resume_the_shown_host,
 test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::a_hook_setup_answer_keeps_the_replace_warning_it_showed,
-test:crates/gui/farhelm-gui/src/launcher/folder_default_tests.rs::hook_setup_reports_the_save_after_the_user_edits_the_destination,
+test:crates/gui/farhelm-gui/src/launcher/folder_default_tests.rs::hook_setup_does_not_launch_into_a_folder_that_arrived_during_the_save,
 test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::launch_without_says_what_launch_would,
 test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::launch_without_says_that_the_setup_changed,
 test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::a_changed_list_of_custom_agents_stops_a_setup_answer,
 test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::a_setup_answer_waits_for_a_yolo_save_and_says_so,
 test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::a_stopped_hook_setup_answer_names_the_replace_button,
 test:crates/gui/farhelm-gui/src/templates/dispatch_tests.rs::launch_without_waits_until_a_dropped_template_was_shown,
-test:crates/gui/farhelm-gui/src/templates/dispatch_tests.rs::a_finished_setup_save_says_that_a_template_was_dropped_too,
-test:crates/gui/farhelm-gui/src/templates/dispatch_tests.rs::a_template_applied_during_a_setup_save_stops_the_launch
+test:crates/gui/farhelm-gui/src/templates/dispatch_tests.rs::template_shortcuts_do_nothing_during_either_setup_save,
+test:crates/gui/farhelm-gui/src/templates/dispatch_tests.rs::either_setup_save_waits_for_the_template_panel_or_a_picked_template,
+test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::either_hook_setup_save_holds_the_launcher_from_the_press,
+test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::either_hook_setup_save_can_retry_only_after_showing_its_error
 
 ### R-3D40R: Don't ask again
 

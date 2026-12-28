@@ -234,8 +234,8 @@ pub(super) fn is_armed(cx: &App) -> bool {
 /// nothing while a dialog other than the launcher holds the keyboard"; under the launcher it arms the launcher's form),
 /// while the window is inert, before the main pane was drawn, or while a sequence is armed already. On the page a busy
 /// launcher or host change keeps the keys in a refused sequence. When only a waiting New form stands in the way,
-/// it comes back instead ([`crate::launcher::entry::quick_launch_or_waiting_new`]). In the open launcher the sequence
-/// only edits its draft, so a busy launcher does not prevent it.
+/// it comes back instead ([`crate::launcher::entry::quick_launch_or_waiting_new`]). In the open launcher a sequence
+/// edits the draft, so the prefix waits out Save as template and either Restart setup save (R-B589R).
 ///
 /// The ⚡ mark and the number keys are copied from the store here, once: R-BK6BT's "Bindings refresh when the prefix
 /// starts" and "Enter captures the bound names currently shown in the pill" hold because the pill and Enter both read
@@ -245,9 +245,7 @@ pub(super) fn is_armed(cx: &App) -> bool {
 pub(super) fn begin(anchor: Option<Anchor>, window: &mut Window, cx: &mut App) {
     let open = launcher::entry::open_launcher(window, cx);
     let in_launcher = open.is_some();
-    // While Save as template's panel is open the prefix changes nothing in the launcher (R-B589R: "the sequence prefix
-    // arms nothing"; the old launcher swallowed the prefix then).
-    let saving = open.is_some_and(|launcher| launcher.read(cx).save_panel_open());
+    let saving = open.is_some_and(|launcher| dispatch::shortcuts_blocked(&launcher, cx));
     if (layers::focus_layer_open(window, cx) && !in_launcher)
         || saving
         || is_armed(cx)

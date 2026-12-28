@@ -233,6 +233,9 @@ impl Launcher {
             })),
             move |edit, _, cx| {
                 let _ = on_edit.update(cx, |launcher, cx| {
+                    if launcher.hook_save_holds_form(cx) {
+                        return;
+                    }
                     let before = launcher.draft.target.clone();
                     match edit {
                         PlacementEdit::RunsOn(_) => unreachable!("only templates draw Runs on"),
@@ -553,7 +556,11 @@ impl Launcher {
     /// returns focus to where it was and reads the account again ([`reread_account`]). If that takes the focused
     /// button away, Open Settings → Recipes takes its place as the focus target. While a key is missing the setup
     /// button opens at that key (R-9BKQW), and otherwise at the top of the page.
-    pub(super) fn setup_line(&self, palette: &theme::Palette, cx: &App) -> Option<AnyElement> {
+    pub(super) fn setup_line(
+        &self,
+        palette: &theme::Palette,
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
         let (setup, words, ink) = self.setup_needed(palette, cx)?;
         let opener = self.open_setup.clone();
         let fix = match self.build_account() {
@@ -587,14 +594,19 @@ impl Launcher {
                         )
                         .tier(Tier::Neutral)
                         .focus(&opener)
-                        .on_click(move |_, window, cx| {
-                            let mark = Mark::take(cx);
-                            let section = setup.section.clone();
-                            let _ = match &fix {
-                                Some(link) => link.open(&opener, &mark, window, cx),
-                                None => settings::open_at(section, &opener, &mark, window, cx),
-                            };
-                        }),
+                        // Settings would cover the question before it could show a refusal.
+                        .busy(self.hook_save_holds_form(cx))
+                        .on_click(super::on_launcher(
+                            cx.weak_entity(),
+                            move |_, window, cx| {
+                                let mark = Mark::take(cx);
+                                let section = setup.section.clone();
+                                let _ = match &fix {
+                                    Some(link) => link.open(&opener, &mark, window, cx),
+                                    None => settings::open_at(section, &opener, &mark, window, cx),
+                                };
+                            },
+                        )),
                     ),
                 )
                 .into_any_element(),

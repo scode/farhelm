@@ -257,6 +257,9 @@ impl Launcher {
     /// the list; the next list shows every recent folder again, since picking is not typing. Local home first makes the
     /// local host the target, as picking it in the host list does.
     fn choose_folder(&mut self, choice: FolderChoice, window: &mut Window, cx: &mut Context<Self>) {
+        if self.hook_save_holds_form(cx) {
+            return;
+        }
         self.browse.forget_pending();
         self.folder_list.list.close(window, cx);
         self.folder_picked();
@@ -323,6 +326,7 @@ fn draw_folder_rows(
     let palette = theme::palette(cx);
     let list = list.role(Role::ListBox).aria_label("Folders");
     let choices = launcher.folder_choices(cx);
+    let setup_held = launcher.hook_save_holds_form(cx);
     let active = launcher.folder_list.list.highlighted;
     // Headings and rows are all the list's own children, so the scroll handle can bring any row into view.
     let mut children: Vec<AnyElement> =
@@ -392,6 +396,7 @@ fn draw_folder_rows(
         children.push(
             OptionRow::new(id, label, help, Role::ListBoxOption)
                 .in_popover()
+                .disabled(setup_held)
                 .selected(selected)
                 .child(content)
                 .on_click(move |_, window, cx| {

@@ -262,9 +262,8 @@ pub struct CheckoutUpdated {
 /// - **The look is Settings'.** The old launcher drew this field in its form's two columns (a 104-pixel label column,
 ///   `.create-session-form .checkout-root-field`) with its error in the warning color (`--warn-bright`) rather than
 ///   the danger color; the launcher adds those as builders here when it reuses the field.
-/// - **No outside gate.** The old host dialog also locked the field while the rest of the dialog was busy (its
-///   `disabled` prop). The host dialog does not port that lock (its module docs say why: saves under the host's key
-///   already refuse each other), so the field has no builder for it. An owner that does need one adds it here.
+/// - **Restart setup** holds the launcher's inline field with the rest of its form. The host dialog and
+///   Settings keep their own save rules.
 pub struct CheckoutField {
     target: Target,
     /// The words under the field: the caller's for a folder (the old field's `note`), the old wording for the command.
@@ -276,6 +275,7 @@ pub struct CheckoutField {
     pub(super) save_receipt: super::editing::SaveReceipt,
     /// Whether the latest read completed successfully. A pending read or a failure locks the field and both saves.
     loaded: bool,
+    held_by_launcher: bool,
     /// The load the rendered buttons belong to. A mouse event can reach the last frame after a fresh read has
     /// answered. The old Use default button must never clear a newer override that frame did not show.
     read_generation: u64,
@@ -343,6 +343,7 @@ impl CheckoutField {
             pinned_save: false,
             save_receipt: super::editing::SaveReceipt::default(),
             loaded: false,
+            held_by_launcher: false,
             read_generation: 0,
             comparison: None,
             actions: ActionFrame::default(),
@@ -393,7 +394,7 @@ impl CheckoutField {
                 self.comparison = changed_after_refusal.then_some(stored);
                 self.read_generation += 1;
                 self.loaded = true;
-                self.input.input().set_read_only(false, cx);
+                self.input.input().set_read_only(self.held_by_launcher, cx);
                 if changed_after_refusal {
                     cx.emit(CheckoutUpdated { saved_at: None });
                 }
@@ -403,9 +404,19 @@ impl CheckoutField {
         cx.notify();
     }
 
+    /// The launcher's hold is independent of this field's save and reload. Releasing it must
+    /// never let an edit race the read that establishes the comparison base (R-C4076).
+    pub(crate) fn hold_for_launcher(&mut self, held: bool, cx: &mut Context<Self>) {
+        self.held_by_launcher = held;
+        self.input
+            .input()
+            .set_read_only(held || !self.loaded || self.input.draft().is_saving(), cx);
+        cx.notify();
+    }
+
     /// Only failed reads can be retried. A queued second Retry must not leave two reads racing to replace the base.
     fn retry(&mut self, cx: &mut Context<Self>) {
-        if self.unreadable.take().is_none() {
+        if self.held_by_launcher || self.unreadable.take().is_none() {
             return;
         }
         Self::send_read(&self.target, self.window, cx);
@@ -492,7 +503,12 @@ impl CheckoutField {
         .tier(Tier::Neutral)
         // A successful clear replaces even an unsaved folder. Only a refusal keeps it.
         .discards(self.edit_state() == super::editing::EditState::Dirty)
-        .busy(!self.loaded || self.needs_review() || self.input.draft().is_saving())
+        .busy(
+            self.held_by_launcher
+                || !self.loaded
+                || self.needs_review()
+                || self.input.draft().is_saving(),
+        )
         .on_click(move |_, window, cx| {
             let _ = field.update(cx, |field, cx| {
                 if field
@@ -528,7 +544,8 @@ impl CheckoutField {
         cx: &mut Context<Self>,
     ) -> bool {
         let draft = self.input.draft();
-        if !self.loaded
+        if self.held_by_launcher
+            || !self.loaded
             || self.edit_revision() != revision
             || self.needs_review()
             || draft.is_saving()
@@ -721,7 +738,7 @@ impl Render for CheckoutField {
                 choices::retry_loading(id("retry"), "Retry", words.retry_help, move |cx| {
                     let _ = weak.update(cx, |field, cx| field.retry(cx));
                 })
-                .busy(saving),
+                .busy(saving || self.held_by_launcher),
             );
         } else if !self.pinned_save {
             let save = weak.clone();
@@ -735,7 +752,13 @@ impl Render for CheckoutField {
                 )
                 .tier(Tier::Primary)
                 // Busy, not disabled, so a clicked Save keeps focus through its save, as the old `aria-disabled` did.
-                .busy(!self.loaded || saving || self.comparison.is_some() || !draft.is_touched())
+                .busy(
+                    self.held_by_launcher
+                        || !self.loaded
+                        || saving
+                        || self.comparison.is_some()
+                        || !draft.is_touched(),
+                )
                 .on_click(move |_, window, cx| {
                     if let Some(&revision) = shown.shown_before_press(cx) {
                         let _ =
@@ -762,9 +785,11 @@ impl Render for CheckoutField {
                     Role::Button,
                 )
                 .tier(Tier::Neutral)
+                .busy(self.held_by_launcher)
                 .on_click(move |_, window, cx| {
                     let _ = field.update(cx, |field, cx| {
-                        if shown.shown_before_press(cx) == Some(&field.edit_revision())
+                        if !field.held_by_launcher
+                            && shown.shown_before_press(cx) == Some(&field.edit_revision())
                             && field.comparison.is_some()
                         {
                             // This press takes the button away. Send focus to the text the user kept (R-RW94D).
@@ -789,9 +814,11 @@ impl Render for CheckoutField {
                 )
                 .discards(true)
                 .tier(Tier::Ghost)
+                .busy(self.held_by_launcher)
                 .on_click(move |_, _, cx| {
                     let _ = weak.update(cx, |field, cx| {
-                        if action.shown_before_press(cx) == Some(&field.edit_revision())
+                        if !field.held_by_launcher
+                            && action.shown_before_press(cx) == Some(&field.edit_revision())
                             && field.loaded
                             && field.refusal().is_some()
                         {

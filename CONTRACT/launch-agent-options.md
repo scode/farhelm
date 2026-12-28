@@ -89,8 +89,9 @@ cards in agent-cli-approvals, and each harness's own models, efforts and permiss
   `agent template edit` keeps fields it was not told to change or clear and refuses the edit if they no longer fit.
 - R-2456G: When an agent switch or a template's reset to an agent's default makes the shown permission or an earlier
   permission in a direct sequence under R-5RZZ4 more dangerous, a red banner names both modes and why they changed, with
-  Undo and dismiss (timing and motion in detail). For that sequence, reveal the composed New form with the warning
-  before submission and require a fresh Launch after it appears. Undo restores the whole pre-sequence draft.
+  Undo and dismiss (pause Undo during either Restart setup save, timing and motion in detail). For that sequence, reveal
+  the composed New form with the warning before submission and require a fresh Launch after it appears. Undo restores
+  the whole pre-sequence draft.
 - R-5RZZ4: Danger order is chat/approve, then smart approve/Guarded, then YOLO/custom. Only a move to a later group
   triggers the banner, never a direct permission choice. A named template mode suppresses the warning only if named on
   or after the last agent switch with no subsequent default reset. A reset can trigger it even without a switch
@@ -512,9 +513,10 @@ and keeps the draft.
 For that direct sequence, reveal the composed New form with the warning before submission and require a fresh Launch
 after it appears. Dismiss never launches. Undo restores the whole pre-sequence draft (R-JAC03).
 
-The banner lasts about eight seconds from when shown, paused while hovered or focused, and is announced to screen
-readers. The permission control gets a thick red outline that fades after about two and a half seconds. Under reduced
-motion the banner does not slide, and the outline stays, without fading, for as long as the banner shows.
+The banner lasts about eight seconds from when shown, paused while hovered, focused or held by either Restart setup save
+(R-5BEXS), and is announced to screen readers. The permission control gets a thick red outline that fades after about
+two and a half seconds. Under reduced motion the banner does not slide, and the outline stays, without fading, for as
+long as the banner shows.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/launcher/escalation_tests.rs::an_escalating_switch_shows_the_banner_and_undo_restores_the_draft,
@@ -524,6 +526,7 @@ test:crates/gui/farhelm-gui/src/launcher/escalation_tests.rs::a_template_reset_w
 test:crates/gui/farhelm-gui/src/templates/apply_tests.rs::the_last_reset_compares_with_the_start_of_the_batch,
 test:crates/gui/farhelm-gui/src/templates/apply_tests.rs::a_reset_warns_even_in_restart_with,
 test:crates/gui/farhelm-gui/src/launcher/escalation_tests.rs::the_banner_shows_eight_seconds_unless_hovered_or_focused,
+test:crates/gui/farhelm-gui/src/launcher/escalation_tests.rs::either_setup_save_pauses_undo_with_the_remaining_time,
 test:crates/gui/farhelm-gui/src/launcher/escalation_tests.rs::dismiss_keeps_the_switch,
 test:crates/gui/farhelm-gui/src/launcher/escalation_tests.rs::under_reduced_motion_the_outline_lasts_as_long_as_the_banner,
 test:crates/gui/farhelm-gui/src/templates/apply_tests.rs::templates_that_return_to_the_first_agent_still_raise_the_banner,

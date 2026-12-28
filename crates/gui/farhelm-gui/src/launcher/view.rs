@@ -640,6 +640,13 @@ fn read_catalog(launcher: WeakEntity<Launcher>, window: AnyWindowHandle, cx: &mu
                 // row, since the model field keeps it by what the row stands for, not by position.
                 cx.notify();
                 launcher.save_wait_over();
+                // Even a refused batch releases the setup buttons. Do not accept a press
+                // that began while the model list still held them.
+                if !launcher.waiting_batches.is_empty()
+                    && let Some(inline) = launcher.hook_inline(cx)
+                {
+                    inline.wait_for_frame(cx);
+                }
                 std::mem::take(&mut launcher.waiting_batches)
             })
             .unwrap_or_default();
@@ -1007,6 +1014,8 @@ pub(crate) struct Launcher {
     /// plain line in the notices region, not as a refused launch (R-EZ7S8: an error that is not a refused launch, such
     /// as "Save as template" refusing a wrapper, keeps the plain line), until the draft changes.
     save_refusal: Option<String>,
+    /// Tracks the editors' read-only state. Admission itself always checks the live question.
+    setup_inputs_held: bool,
     _fields: Vec<Subscription>,
 }
 
@@ -1152,7 +1161,9 @@ impl Launcher {
         .into_iter()
         .map(|(state, which)| {
             // Install the raw baseline even for an empty field, before the first paste can arrive.
-            which.present(&draft, &opened).sync(state, window, cx);
+            which
+                .present(&draft, &opened)
+                .sync(state, false, window, cx);
             let input = state.clone();
             state.subscribe(window, cx, move |launcher: &mut Self, event, window, cx| {
                 match event {
@@ -1324,6 +1335,7 @@ impl Launcher {
             template_awaits_draw: false,
             save_panel: None,
             save_refusal: None,
+            setup_inputs_held: false,
             _fields: fields,
         }
     }
@@ -1495,9 +1507,9 @@ impl Launcher {
     /// of its own but what it says. Focus stays where it is, so a press never moves the user out of the field they are
     /// in; when the edits remove the control that held focus, focus goes to the search box rather than to the focus
     /// coordinator's closest remaining control (R-ESBSE, R-VYHXV; the coordinator decides that in the frame that draws
-    /// the edits, `focus::recover_in_layer_to`). Nothing happens while the open YOLO question's host write is out or
-    /// Save as template is open. The panel saves the draft it captured when opened. A write whose question an edit
-    /// already retired does not hold a batch back (`yolo_question`, "The hold outlives the question").
+    /// the edits, `focus::recover_in_layer_to`). A Restart setup save holds off picks through presentation of
+    /// any failure. Save as template keeps its captured draft. Only YOLO lets edits retire a question during
+    /// its write, and that retired question no longer holds a batch back.
     ///
     /// While the catalog read is out the batch waits for it, behind any batch already waiting, since the template rules
     /// need the catalog (the old app held shortcut batches while its catalog loaded, too). An edit made meanwhile drops
@@ -1509,7 +1521,10 @@ impl Launcher {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.yolo_question_in_flight(cx) || self.save_panel.is_some() {
+        if self.hook_save_holds_form(cx)
+            || self.yolo_question_in_flight(cx)
+            || self.save_panel.is_some()
+        {
             return;
         }
         // The user has moved on from an earlier edit's canceled launch. If this pick cancels one, it says so itself.
@@ -1685,6 +1700,46 @@ impl Launcher {
         self.refused.as_ref().map(|refused| &refused.words)
     }
 
+    /// These editors can have a lock of their own that outlasts a Restart setup save.
+    fn spelled_fields(&self) -> [(&TextInputState, Input); 8] {
+        [
+            (&self.folder, Input::Folder),
+            (&self.name, Input::Name),
+            (&self.conversation, Input::Conversation),
+            (&self.wrapper, Input::Wrapper),
+            (&self.prompt, Input::Prompt),
+            (&self.flags, Input::Flags),
+            (&self.command, Input::Command),
+            (&self.resume, Input::Resume),
+        ]
+    }
+
+    /// Set the editors read-only in the answer handler itself. Input methods can commit text to the
+    /// previous frame's focused field without a key-down (R-52JBW). As for other saves, the editor
+    /// keeps text, caret and selection but Kit forgets its local text undo history.
+    fn hold_setup_inputs(&mut self, held: bool, cx: &mut App) {
+        if self.setup_inputs_held == held {
+            return;
+        }
+        self.setup_inputs_held = held;
+        for (state, which) in self.spelled_fields() {
+            state.set_read_only(
+                held || which.present(&self.draft, &self.opened).read_only,
+                cx,
+            );
+        }
+        for state in [
+            &self.search,
+            &self.model_input,
+            &self.custom_model,
+            &self.custom_effort,
+            &self.checkout.repository,
+        ] {
+            state.set_read_only(held, cx);
+        }
+        self.checkout.hold_setup_field(held, cx);
+    }
+
     /// Put the text fields the draft can change on its own back in step with it (after Reset choices, or a template
     /// batch, which can set the name, the command and its resume command too). A pasted prefix and a loaded
     /// one can look identical while only the latter is locked. Compare the raw text and edit state too.
@@ -1695,19 +1750,13 @@ impl Launcher {
         self.drop_hidden_model(window, cx);
         self.prompt
             .set_placeholder(prompt_placeholder(self.draft.agent.harness), window, cx);
-        for (state, which) in [
-            (&self.folder, Input::Folder),
-            (&self.name, Input::Name),
-            (&self.conversation, Input::Conversation),
-            (&self.wrapper, Input::Wrapper),
-            (&self.prompt, Input::Prompt),
-            (&self.flags, Input::Flags),
-            (&self.command, Input::Command),
-            (&self.resume, Input::Resume),
-        ] {
-            which
-                .present(&self.draft, &self.opened)
-                .sync(state, window, cx);
+        for (state, which) in self.spelled_fields() {
+            which.present(&self.draft, &self.opened).sync(
+                state,
+                self.setup_inputs_held,
+                window,
+                cx,
+            );
         }
         let pairs = [
             (
@@ -2153,7 +2202,8 @@ impl Launcher {
         cx: &mut Context<Self>,
     ) {
         // Stop before a prerequisite can remember this press and launch after the read.
-        if self.browse_pending()
+        if self.hook_save_holds_form(cx)
+            || self.browse_pending()
             || self.custom_chips_changed(window, cx)
             || self.template_drop_unread()
         {
@@ -2475,10 +2525,10 @@ impl Launcher {
     /// Whether a setting that an answer changes is being saved: a permanent YOLO answer's, or hook setup's. Until the
     /// reply, the launcher has to stay open to receive it (R-JGR7C), and one press on Launch, Reset choices, Undo or Save
     /// as template must not throw away the launch just confirmed, so those do nothing. Each checks this itself besides
-    /// being drawn busy, because a click can reach it before the frame that draws it busy. The form's fields stay
-    /// editable: an edit there retires the question, and the save goes on without it (`yolo_question`).
+    /// being drawn busy, because a click can reach it before the frame that draws it busy. Only YOLO keeps
+    /// fields editable. Restart setup also holds the form until any refusal is shown (R-5BEXS).
     pub(super) fn answer_saving(&self, cx: &App) -> bool {
-        self.yolo_in_flight(cx) || self.hook_write_in_flight(cx)
+        self.yolo_in_flight(cx) || self.hook_save_holds_form(cx)
     }
 
     /// Browse and its search row must agree before either one changes the draft. A launch can
@@ -2618,13 +2668,19 @@ impl Launcher {
 // Drawing
 // ---------------------------------------------------------------------------------------------------------------------
 
-/// A click handler that runs `act` on the launcher, if it is still open.
+/// Run `act` if the launcher is still open and no Restart setup save holds the form.
+/// A click can reach the last frame's controls before the frame that shows the save.
+/// The inline question owns its own buttons, including Cancel as soon as the save settles.
 fn on_launcher(
     launcher: WeakEntity<Launcher>,
     act: impl Fn(&mut Launcher, &mut Window, &mut Context<Launcher>) + 'static,
 ) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
     move |_, window, cx| {
-        let _ = launcher.update(cx, |launcher, cx| act(launcher, window, cx));
+        let _ = launcher.update(cx, |launcher, cx| {
+            if !launcher.hook_save_holds_form(cx) {
+                act(launcher, window, cx);
+            }
+        });
     }
 }
 
@@ -3111,6 +3167,7 @@ impl Launcher {
                             )
                             .tier(Tier::Neutral)
                             .discards(true)
+                            .busy(self.hook_save_holds_form(cx))
                             .on_click(on_launcher(cx.weak_entity(), Launcher::clear_prompt)),
                         )
                         .into_any_element(),
@@ -3168,6 +3225,7 @@ impl Launcher {
                     Role::Button,
                 )
                 .tier(Tier::Neutral)
+                .busy(self.hook_save_holds_form(cx))
                 .on_click(on_launcher(cx.weak_entity(), Launcher::retry_catalog)),
             )
             .into_any_element()
@@ -3213,7 +3271,7 @@ impl Launcher {
             );
         }
         if Input::Command.present(&self.draft, &self.opened).read_only {
-            fields.push(shown_text::clear_button(
+            fields.push(self.clear_button(
                 "launcher-clear-command",
                 "Clear agent command",
                 "Clear agent command: remove this stored command before editing",
@@ -3251,14 +3309,19 @@ impl Launcher {
                     false,
                 ).disabled(self.draft.command.agent.is_some_and(LaunchHarness::uses_custom_catalog)))
                 .chosen(self.draft.command.effective_yolo())
-                .on_change(move |yolo, _, cx| {
-                    let _ = on_yolo.update(cx, |launcher, cx| {
-                        launcher.draft.choose_command_yolo(*yolo);
-                        launcher.changed(cx);
-                    });
-                })
-                .on_enter(move |window, cx| {
-                    let _ = on_enter.update(cx, |launcher, cx| launcher.press(window, cx));
+                .when(!self.hook_save_holds_form(cx), |group| {
+                    group.on_change(move |yolo, _, cx| {
+                        let _ = on_yolo.update(cx, |launcher, cx| {
+                            if launcher.hook_save_holds_form(cx) {
+                                return;
+                            }
+                            launcher.draft.choose_command_yolo(*yolo);
+                            launcher.changed(cx);
+                        });
+                    })
+                    .on_enter(move |window, cx| {
+                        let _ = on_enter.update(cx, |launcher, cx| launcher.press(window, cx));
+                    })
                 }),
                 palette,
             )
@@ -3359,6 +3422,7 @@ impl Launcher {
                     "launcher-command-agent-row",
                     "Agent type",
                     agent_select
+                        .disabled(self.hook_save_holds_form(cx))
                         .on_choose(move |value, window, cx| {
                             let agent = LaunchHarness::BUILT_INS
                                 .iter()
@@ -3369,6 +3433,9 @@ impl Launcher {
                                         && harness_label(*harness) == value.as_ref()
                                 });
                             let _ = on_agent.update(cx, |launcher, cx| {
+                                if launcher.hook_save_holds_form(cx) {
+                                    return;
+                                }
                                 if let Some(id) = value.strip_prefix("custom:") {
                                     launcher
                                         .draft
@@ -3416,8 +3483,12 @@ impl Launcher {
                                 Role::CheckBox,
                             )
                             .checked(self.draft.command.resume_on)
+                            .disabled(self.hook_save_holds_form(cx))
                             .on_toggle(move |on, _, cx| {
                                 let _ = on_resume.update(cx, |launcher, cx| {
+                                    if launcher.hook_save_holds_form(cx) {
+                                        return;
+                                    }
                                     launcher.draft.choose_command_resume(on);
                                     launcher.changed(cx);
                                 });
@@ -3449,7 +3520,7 @@ impl Launcher {
                     .into_any_element(),
                 );
                 if Input::Resume.present(&self.draft, &self.opened).read_only {
-                    fields.push(shown_text::clear_button(
+                    fields.push(self.clear_button(
                         "launcher-clear-resume",
                         "Clear resume command",
                         "Clear resume command: remove this stored resume command before editing",
@@ -3491,6 +3562,13 @@ impl Launcher {
 
 impl Render for Launcher {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Success, presentation of a refusal and the question's own Cancel all release the editors.
+        let held = self.hook_save_holds_form(cx);
+        let released = self.setup_inputs_held && !held;
+        self.hold_setup_inputs(held, cx);
+        if released {
+            self.resume_model_retry(window, cx);
+        }
         self.refresh_custom_capabilities(cx);
         // The folder check follows the folder and the host's connection as drawn (`folder_check`), and a managed
         // checkout's reads follow it the same way (`checkout`).
@@ -3524,7 +3602,9 @@ impl Render for Launcher {
         let weak = cx.weak_entity();
         let refusal = self.refusal(cx);
         let target = self.target(cx);
-        // While the YOLO question's host write is out, the launcher holds still (`yolo_question`).
+        // Both saves hold the footer. Only Restart setup holds the rest of the form.
+        // Busy buttons stay in the tab order. The choice controls only support disabled,
+        // which also takes them out of the tab order for the duration of the save.
         let holding = self.answer_saving(cx);
         let restart = matches!(self.draft.mode, Mode::RestartWith(_));
         // The footer below follows the live source. An open question keeps the failed run it was asked about, whose
@@ -3700,7 +3780,10 @@ impl Render for Launcher {
             let first_line = controls.recipe.map(|recipe| {
                 address_line(
                     host,
-                    recipe.address_segment().into_any_element(),
+                    recipe
+                        .disabled(self.hook_save_holds_form(cx))
+                        .address_segment()
+                        .into_any_element(),
                     "Recipe",
                     "launcher-recipe-row",
                     None,
@@ -3724,7 +3807,7 @@ impl Render for Launcher {
                     .child(row(
                         "launcher-container-host-row",
                         "Container host",
-                        control,
+                        control.disabled(self.hook_save_holds_form(cx)),
                         palette,
                     ))
                     .children(self.place_note(target, palette, cx))
@@ -3910,7 +3993,7 @@ impl Render for Launcher {
         let (on_tab, on_tab_enter) = (weak.clone(), weak.clone());
         let tabs = (!self.draft.holds(Field::LaunchKind)).then(|| {
             let shown_tab = self.draft.tab;
-            TabStrip::new(
+            let tabs = TabStrip::new(
                 "launcher-tabs",
                 "Launch kind",
                 HoverHelp::tooltip("Launch an agent, a shell, or a custom command"),
@@ -3926,14 +4009,24 @@ impl Render for Launcher {
                 HoverHelp::tooltip("Command: run a command line you type, as written"),
                 Tab::Command,
             ))
-            .chosen(shown_tab)
-            .on_choose(move |tab, window, cx| {
+            .chosen(shown_tab);
+            // TabStrip has no busy state. Keep the tabs focusable but give them no
+            // draft or launch action while the Restart setup question holds the form.
+            if self.hook_save_holds_form(cx) {
+                return tabs;
+            }
+            tabs.on_choose(move |tab, window, cx| {
                 let _ = on_tab.update(cx, |launcher, cx| {
-                    launcher.switch_tab(*tab, window, cx);
+                    if !launcher.hook_save_holds_form(cx) {
+                        launcher.switch_tab(*tab, window, cx);
+                    }
                 });
             })
             .on_enter(move |window, cx| {
                 let _ = on_tab_enter.update(cx, |launcher, cx| {
+                    if launcher.hook_save_holds_form(cx) {
+                        return;
+                    }
                     // A template can leave focus on the inactive tab. The strip has already
                     // chosen it, but the user hasn't seen what that tab would launch.
                     if launcher.draft.tab != shown_tab {

@@ -26,6 +26,7 @@ use farhelm_proto::custom_agents::CustomAgent;
 use farhelm_proto::launcher::{EFFORT_ORDER, compatible_efforts};
 use farhelm_proto::ui_channel::{PREFERENCES_KEY, Preferences};
 use farhelm_proto::{LaunchEffort, LaunchHarness, LaunchPermission};
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, Context, Div, InteractiveElement as _, IntoElement, ParentElement as _,
     Pixels, Stateful, StatefulInteractiveElement as _, Styled as _, Window, div, px,
@@ -166,6 +167,9 @@ impl Launcher {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.hook_save_holds_form(cx) {
+            return;
+        }
         self.draft.choose_effort(effort);
         self.notice = None;
         self.sync_fields(window, cx);
@@ -212,6 +216,9 @@ impl Launcher {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.hook_save_holds_form(cx) {
+            return;
+        }
         let mark = Mark::take(cx);
         self.draft.choose_permissions(permissions);
         self.notice = None;
@@ -524,6 +531,9 @@ impl Launcher {
             Some(harness) if harness.is_shell() => Some(LaunchPermission::Guarded),
             _ => self.displayed_permission(),
         };
+        // The question returns focus before the first unlocked frame. Disabling a group
+        // removes its options from the Tab order and invalidates that return target.
+        // Keep chips and segments mounted without their actions on held frames.
         let chips = shells
             .into_iter()
             .map(option)
@@ -535,35 +545,44 @@ impl Launcher {
                 || self.draft.agent.harness.map(HarnessChoice::BuiltIn),
                 |id| Some(HarnessChoice::Custom(id.clone())),
             ))
-            .on_change(move |harness, window, cx| {
-                let _ = on_change.update(cx, |launcher, cx| {
-                    if !launcher.custom_chips_changed(window, cx) {
-                        match harness {
-                            HarnessChoice::BuiltIn(harness) => {
-                                launcher.choose_harness(*harness, window, cx)
+            .when(!self.hook_save_holds_form(cx), |group| {
+                group
+                    .on_change(move |harness, window, cx| {
+                        let _ = on_change.update(cx, |launcher, cx| {
+                            if !launcher.hook_save_holds_form(cx)
+                                && !launcher.custom_chips_changed(window, cx)
+                            {
+                                match harness {
+                                    HarnessChoice::BuiltIn(harness) => {
+                                        launcher.choose_harness(*harness, window, cx)
+                                    }
+                                    HarnessChoice::Custom(id) => {
+                                        launcher.choose_custom_agent(id, window, cx)
+                                    }
+                                }
                             }
-                            HarnessChoice::Custom(id) => {
-                                launcher.choose_custom_agent(id, window, cx)
+                        });
+                    })
+                    .on_enter(move |window, cx| {
+                        let _ = on_enter.update(cx, |launcher, cx| {
+                            if launcher.hook_save_holds_form(cx) {
+                                return;
                             }
-                        }
-                    }
-                });
-            })
-            .on_enter(move |window, cx| {
-                let _ = on_enter.update(cx, |launcher, cx| {
-                    // The chip has already reconciled the draft. Even a first pick that gets
-                    // no banner can replace the Guarded segment the user saw with YOLO.
-                    let agent = &launcher.draft.agent;
-                    if let Some(harness) = agent.harness
-                        && !harness.is_shell()
-                        && danger(harness.request_permission(agent.permissions)) > danger(shown)
-                    {
-                        launcher.launch_revision += 1;
-                        cx.notify();
-                        return;
-                    }
-                    launcher.press_after_choice(window, cx);
-                });
+                            // The chip has already reconciled the draft. Even a first pick that gets
+                            // no banner can replace the Guarded segment the user saw with YOLO.
+                            let agent = &launcher.draft.agent;
+                            if let Some(harness) = agent.harness
+                                && !harness.is_shell()
+                                && danger(harness.request_permission(agent.permissions))
+                                    > danger(shown)
+                            {
+                                launcher.launch_revision += 1;
+                                cx.notify();
+                                return;
+                            }
+                            launcher.press_after_choice(window, cx);
+                        });
+                    })
             });
         div()
             .id("launcher-harness-row")
@@ -601,6 +620,7 @@ impl Launcher {
             }));
             let offered = efforts.clone();
             Select::new("launcher-effort", "Effort", help, Role::ComboBox)
+                .disabled(self.hook_save_holds_form(cx))
                 .options(options)
                 .chosen(chosen.map_or("default", LaunchEffort::as_cli_arg))
                 .on_choose(move |value, window, cx| {
@@ -631,14 +651,17 @@ impl Launcher {
                 })
                 .compact_segments()
                 .chosen(Some(chosen))
-                .on_change(move |effort, window, cx| {
-                    let _ = on_change.update(cx, |launcher, cx| {
-                        launcher.choose_effort(*effort, window, cx)
-                    });
-                })
-                .on_enter(move |window, cx| {
-                    let _ =
-                        on_enter.update(cx, |launcher, cx| launcher.press_after_choice(window, cx));
+                .when(!self.hook_save_holds_form(cx), |group| {
+                    group
+                        .on_change(move |effort, window, cx| {
+                            let _ = on_change.update(cx, |launcher, cx| {
+                                launcher.choose_effort(*effort, window, cx)
+                            });
+                        })
+                        .on_enter(move |window, cx| {
+                            let _ = on_enter
+                                .update(cx, |launcher, cx| launcher.press_after_choice(window, cx));
+                        })
                 })
                 .into_any_element()
         };
@@ -719,17 +742,21 @@ impl Launcher {
         }
         let shown = self.displayed_permission();
         let (on_change, on_enter) = (cx.weak_entity(), cx.weak_entity());
-        let group = group
-            .compact_segments()
-            .chosen(Some(shown))
-            .on_change(move |permission, window, cx| {
-                let _ = on_change.update(cx, |launcher, cx| {
-                    launcher.choose_permissions(*permission, window, cx)
-                });
-            })
-            .on_enter(move |window, cx| {
-                let _ = on_enter.update(cx, |launcher, cx| launcher.permission_enter(window, cx));
-            });
+        let group = group.compact_segments().chosen(Some(shown)).when(
+            !self.hook_save_holds_form(cx),
+            |group| {
+                group
+                    .on_change(move |permission, window, cx| {
+                        let _ = on_change.update(cx, |launcher, cx| {
+                            launcher.choose_permissions(*permission, window, cx)
+                        });
+                    })
+                    .on_enter(move |window, cx| {
+                        let _ = on_enter
+                            .update(cx, |launcher, cx| launcher.permission_enter(window, cx));
+                    })
+            },
+        );
         let controls = div()
             .flex()
             .flex_wrap()

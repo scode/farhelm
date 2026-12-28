@@ -295,6 +295,11 @@ impl Launcher {
     /// The field took focus, or the user reopened its list there: empty it for typing and open the list. Text that could
     /// not be applied stays, with its reason and the list filtered by it, so the user can correct it.
     pub(super) fn model_focused(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // Escape in an open list discards unapplied text. Focusing the read-only
+        // field during a save must not arm that edit.
+        if self.hook_save_holds_form(cx) {
+            return;
+        }
         self.model_field.highlighted = None;
         if !self.model_field.typed {
             self.model_field.error = None;
@@ -406,8 +411,11 @@ impl Launcher {
         {
             return;
         }
+        // A model choice can switch agents and retire the question. Keep the reason
+        // current, but wait to apply the text until the question releases the draft.
         if after == RetryAfter::CatalogAnswer
-            && self.model_input.focus_handle(cx).is_focused(window)
+            && (self.hook_save_holds_form(cx)
+                || self.model_input.focus_handle(cx).is_focused(window))
         {
             // Say that Enter applies the text only where it does. Text that also wants an agent goes on asking for one,
             // and with a row highlighted Enter picks that row, so nothing said about the text would be true.
@@ -428,6 +436,21 @@ impl Launcher {
             self.notice = self.notice.take().or(notice);
         }
         cx.notify();
+    }
+
+    /// Restore the focused editor or retry pending text before drawing the unlocked
+    /// form. The reply belongs to an earlier edit, so applying it cannot dismiss the
+    /// save acknowledgment or authorize a launch that was unavailable at the press.
+    pub(super) fn resume_model_retry(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.model_input.focus_handle(cx).is_focused(window) {
+            // Focus gained during the save left the display label in the editor.
+            // Keep pending input intact, but never let typing extend “Agent default”.
+            self.keep_chosen_model(window, cx);
+        } else {
+            let saved = self.hook_setup_saved;
+            self.retry_typed_model(RetryAfter::CatalogAnswer, window, cx);
+            self.hook_setup_saved = saved;
+        }
     }
 
     /// The user chose an agent type, by hand or with a template; `before` is the one the draft had. Text that could not be
@@ -502,6 +525,9 @@ impl Launcher {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.hook_save_holds_form(cx) {
+            return;
+        }
         if !self.model_list_open(window, cx) {
             self.model_focused(window, cx);
         }
@@ -589,6 +615,10 @@ impl Launcher {
     /// meaning typed text has, whether Enter or leaving the field asks (R-BFTM7). A choice closes the list. A refusal
     /// changes nothing but [`ModelField::error`].
     fn resolve_typed_model(&mut self, by: Resolving, window: &mut Window, cx: &mut Context<Self>) {
+        // Blur can run after the answer that caused it, including a press outside the field.
+        if self.hook_save_holds_form(cx) {
+            return;
+        }
         // The row that switches the list's contents names no model, so leaving on it resolves the text.
         if by == Resolving::Leaving && self.model_field.highlighted == Some(ModelOption::ShowAll) {
             self.model_field.highlighted = None;
@@ -661,6 +691,9 @@ impl Launcher {
     /// A row picked by a click or by Enter. Show-all only switches the list; every other row is a completed choice,
     /// which closes it and clears the last error.
     fn pick_model(&mut self, option: ModelOption, window: &mut Window, cx: &mut Context<Self>) {
+        if self.hook_save_holds_form(cx) {
+            return;
+        }
         match option {
             ModelOption::ShowAll => {
                 self.model_field.show_all = !self.model_field.show_all;
@@ -700,7 +733,7 @@ impl Launcher {
     }
 
     /// Close the list if it is open and drop the highlight, leaving typed text in the field.
-    fn hide_model_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn hide_model_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.model_field.list.close(window, cx);
         self.model_field.highlighted = None;
     }
@@ -859,6 +892,7 @@ fn draw_model_rows(
     let palette = theme::palette(cx);
     let list = list.role(Role::ListBox).aria_label("Model");
     let options = launcher.model_rows(cx);
+    let setup_held = launcher.hook_save_holds_form(cx);
     let active = launcher.model_highlight(&options, cx);
     let chosen = launcher.draft.agent.harness;
     let show_all = launcher.model_field.show_all;
@@ -923,6 +957,7 @@ fn draw_model_rows(
         children.push(
             OptionRow::new(id, label, HoverHelp::tooltip(help), Role::ListBoxOption)
                 .in_popover()
+                .disabled(setup_held)
                 .selected(selected)
                 .child(super::search::badged(
                     words,

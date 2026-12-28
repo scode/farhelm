@@ -27,7 +27,8 @@ the parent's `INTERNALS.md`.
   ownership, never retry intent, connection evidence, or caches.
 - R-VWK8B: Undo invalidates in-flight browse/preview work and retires the draft's create/replace authority.
 - R-188T6: Notice generations fence queued Undo, dismiss, and expiry; a new opening or prefill clears the notice.
-- R-V6FWR: The banner shows for 8 s counted while neither hovered nor focused (still counting while window-inactive).
+- R-V6FWR: The banner shows for 8 s, pausing while hovered, focused or held by either Restart setup save (R-5BEXS).
+  Window inactivity alone never pauses it.
 - R-HQQK0: When the notice's controls go away, focus returns through the launcher's existing focus helper.
 
 **Waking a host**
@@ -74,7 +75,7 @@ test:crates/gui/farhelm-gui/src/launcher/sandbox_view_tests.rs::the_waiting_sand
 ### R-ZZS4P: When the hook-setup answer continues
 
 enforced_by: test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::hook_setup_success_continues_the_launch_once,
-test:crates/gui/farhelm-gui/src/launcher/folder_default_tests.rs::hook_setup_reports_the_save_after_the_user_edits_the_destination
+test:crates/gui/farhelm-gui/src/launcher/folder_default_tests.rs::hook_setup_does_not_launch_into_a_folder_that_arrived_during_the_save
 
 ### R-ZS29Q: Launch without writes nothing
 
@@ -134,6 +135,7 @@ layer's one-shot transitions keyed on the banner's generation, and the eight sec
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/launcher/escalation_tests.rs::the_banner_shows_eight_seconds_unless_hovered_or_focused,
+test:crates/gui/farhelm-gui/src/launcher/escalation_tests.rs::either_setup_save_pauses_undo_with_the_remaining_time,
 review
 
 ### R-HQQK0: Focus after the notice

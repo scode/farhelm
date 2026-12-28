@@ -357,10 +357,15 @@ impl Launcher {
         )
         .tier(Tier::Neutral)
         .focus(&opener)
-        .on_click(move |_, window, cx| {
-            let mark = Mark::take(cx);
-            let _ = settings::open_at(Section::Recipes, &opener, &mark, window, cx);
-        });
+        // An existing build can keep running, but Settings must not cover a save error.
+        .busy(self.hook_save_holds_form(cx))
+        .on_click(super::on_launcher(
+            cx.weak_entity(),
+            move |_, window, cx| {
+                let mark = Mark::take(cx);
+                let _ = settings::open_at(Section::Recipes, &opener, &mark, window, cx);
+            },
+        ));
         Some(
             div()
                 .flex()

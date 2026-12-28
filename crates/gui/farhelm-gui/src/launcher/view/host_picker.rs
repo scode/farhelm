@@ -163,7 +163,7 @@ impl Launcher {
     /// Shift+Enter and Shift+Space (the shared key rule: a modified key is not an activation).
     fn host_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         // The picker's own arrow handling bypasses the button's busy check.
-        if self.browse_pending() {
+        if self.browse_pending() || self.hook_save_holds_form(cx) {
             return;
         }
         let modifiers = &event.keystroke.modifiers;
@@ -306,7 +306,7 @@ impl Launcher {
     /// Resolve the pick against the live menu. A row that vanished while the list was open cannot take a new target
     /// merely because that target now occupies its old position.
     fn pick_host_choice(&mut self, id: HostChoiceId, window: &mut Window, cx: &mut Context<Self>) {
-        if self.browse_pending() {
+        if self.browse_pending() || self.hook_save_holds_form(cx) {
             return;
         }
         match self
@@ -371,7 +371,7 @@ impl Launcher {
     /// list is driven by the button's keys and closes when the button loses focus, and on macOS a click does not focus a
     /// button (the old picker focused it on click for the same reason).
     fn host_clicked(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.browse_pending() {
+        if self.browse_pending() || self.hook_save_holds_form(cx) {
             return;
         }
         let mark = Mark::take(cx);
@@ -500,7 +500,7 @@ impl Launcher {
             HoverHelp::tooltip("Choose where to run the session.")
         };
         let button = Button::new("launcher-host", label, help, Role::ComboBox)
-            .busy(self.browse_pending())
+            .busy(self.browse_pending() || self.hook_save_holds_form(cx))
             .content(content)
             .tier(Tier::Ghost)
             // Report whether the list is open without painting its host mark and chevron on an accent fill.
@@ -590,6 +590,7 @@ impl Render for HostRows {
         };
         let launcher_ref = launcher.read(cx);
         let choices = launcher_ref.host_options(cx);
+        let setup_held = launcher_ref.hook_save_holds_form(cx);
         let active = launcher_ref.host_picker.active;
         let account = launcher_ref.account.settings().ok();
         if choices.is_empty() {
@@ -635,6 +636,7 @@ impl Render for HostRows {
             }
             rows.push(
                 self.choice_row(choice, selected, account, palette)
+                    .disabled(setup_held)
                     .into_any_element(),
             );
         }
