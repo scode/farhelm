@@ -787,6 +787,19 @@ fn written_fixtures() -> Vec<(&'static str, Vec<u8>)> {
     fixtures.push(("split", split_fixture()));
     fixtures.push(("codex-initial", codex_initial()));
     fixtures.push(("codex-switch", encode(codex_switch().checkpoint_body())));
+    // Pin the failure key as well as its visible warning. An adopter
+    // needs both to avoid showing the same failure twice.
+    let mut core = codex_switch();
+    stdout(
+        &mut core,
+        &line(json!({"method":"mcpServer/startupStatus/updated","params":{
+            "threadId":"019435b7-ae5c-7be2-b081-dc2e37731aa7",
+            "status":"failed","name":"search","environmentId":null,
+            "failureReason":"reauthenticationRequired","error":null
+        }})),
+        1200,
+    );
+    fixtures.push(("codex-mcp", encode(core.checkpoint_body())));
     fixtures
 }
 
@@ -2153,6 +2166,22 @@ fn a_switch_read_requires_one_matching_call_and_owner() {
     let mut orphan = saved;
     orphan["settings"]["sent"] = Value::Null;
     assert!(!valid(orphan));
+}
+
+/// Format 11 never wrote either field. Reject their presence even when
+/// applying the new reader's defaults would yield the same empty state.
+#[test]
+fn mcp_failures_require_format_twelve() {
+    let original =
+        body_of(&std::fs::read(golden_dir(FORMAT_V11).join("codex-initial.blob")).unwrap());
+    assert!(decode(&blob_in(FORMAT_V11, &original)).is_ok());
+    for key in ["mcp_failures", "early_mcp_failures"] {
+        for value in [Value::Null, json!([])] {
+            let mut body = original.clone();
+            body["driver"][key] = value;
+            assert!(decode(&blob_in(FORMAT_V11, &body)).is_err(), "{key}");
+        }
+    }
 }
 
 /// The supervisor cannot silently switch reviewers during adoption.

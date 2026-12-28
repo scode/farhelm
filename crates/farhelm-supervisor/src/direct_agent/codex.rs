@@ -9,6 +9,7 @@
 
 mod children;
 mod input;
+mod notices;
 mod open;
 mod policy;
 pub(crate) mod probe;
@@ -185,6 +186,16 @@ pub(super) struct CodexDriver {
     /// A later, safer report cannot undo an earlier loss of containment.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     early_failures: std::collections::BTreeMap<String, bool>,
+    /// Optional servers may retry. Their failures can be forgotten,
+    /// unlike an early permission violation above.
+    #[serde(default, skip_serializing_if = "notices::Failures::is_empty")]
+    mcp_failures: notices::Failures,
+    /// Uncommitted threads have no place in the current transcript.
+    /// Discard this set on refusal, including a cancelled clear.
+    #[serde(default, skip_serializing_if = "notices::Failures::is_empty")]
+    early_mcp_failures: notices::Failures,
+    /// A clear starts a new conversation on the same app-server stream.
+    /// Its first unknown update has already been reported if this is set.
     warned: bool,
 }
 
@@ -228,6 +239,9 @@ pub(super) fn state_fits_format(format: u16, saved: &Value) -> Result<(), String
         return Err("invalid Codex settings checkpoint".into());
     }
     if format < FORMAT_V12 {
+        if saved.get("mcp_failures").is_some() || saved.get("early_mcp_failures").is_some() {
+            return Err("Codex MCP failures require format 12".into());
+        }
         if settings.get("unverified").is_some()
             || settings.get("retry_model").is_some()
             || sent.get("before").is_some()
@@ -277,6 +291,8 @@ impl CodexDriver {
             child_read: None,
             requests: requests::Requests::default(),
             early_failures: Default::default(),
+            mcp_failures: Default::default(),
+            early_mcp_failures: Default::default(),
             warned: false,
         }
     }
@@ -402,6 +418,7 @@ impl CodexDriver {
         }
         state.settings.validate()?;
         state.validate_opening()?;
+        state.validate_mcp_failures()?;
         state.projection.validate()?;
         state.input.queue.restore()?;
         state.validate_switch()?;
@@ -570,6 +587,7 @@ impl CodexDriver {
         self.roster.gap();
         self.publish_roster(before, out);
         self.early_failures.clear();
+        self.early_mcp_failures = Default::default();
         if let Some(start) = self.pending.iter().find(|p| p.call == Call::TurnStart) {
             self.remember_start(start.id);
         }
@@ -733,6 +751,15 @@ impl CodexDriver {
         end_offset: u64,
     ) -> Result<(), String> {
         let thread = params["threadId"].as_str();
+        // The current root stays live during a clear. Only prospective
+        // roots need buffering before the ordinary thread filter.
+        if method == notices::STARTUP
+            && let Some(id) = thread
+            && Some(id) != self.root.as_deref()
+            && self.opening_thread()
+        {
+            self.early_mcp_failures.observe(id, params, None);
+        }
         if method == "thread/settings/updated"
             && (self.root.is_none() || thread != self.root.as_deref())
         {
@@ -767,6 +794,8 @@ impl CodexDriver {
             scan.observe(method, params)?;
         }
         match method {
+            notices::STARTUP if self.mcp_failures.observe(root, params, Some(out)) => {}
+            "warning" => out.notice(NoticeKind::Warning, notices::warning(params)),
             "thread/settings/updated" => {
                 let settings = &params["threadSettings"];
                 self.yolo |= plan.guarded && policy::unrestricted(&settings["sandboxPolicy"]);
@@ -806,6 +835,10 @@ impl CodexDriver {
                 .notification(self.run_tag, method, params, out) => {}
             _ if !self.warned => {
                 self.warned = true;
+                tracing::warn!(
+                    method = notices::method_label(method),
+                    "Unhandled Codex update"
+                );
                 out.notice(
                     NoticeKind::Info,
                     "Codex sent an update this version of Farhelm cannot display.".into(),
@@ -1210,6 +1243,7 @@ impl DirectAgentDriver for CodexDriver {
     fn on_end(&mut self, why: SessionEnd, _now_ms: u64, out: &mut Effects) {
         self.settings.abandon_switch(out);
         self.early_failures.clear();
+        self.early_mcp_failures = Default::default();
         self.failed_start = None;
         if matches!(
             self.phase(),

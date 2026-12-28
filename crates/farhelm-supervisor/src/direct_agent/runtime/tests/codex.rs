@@ -576,6 +576,60 @@ fn clearing() -> (DirectAgentHandle, CoreInstall, Value) {
     (handle, seen, reply)
 }
 
+/// The two failure sets must survive the same checkpoint. Repeat only
+/// the current root's failure after adoption. Otherwise a lost candidate
+/// could be reconstructed from the tail and the test would still pass.
+#[test]
+fn mcp_failures_survive_adoption_during_clear() {
+    let (handle, _, reply) = clearing();
+    let report = |thread: &str, name: &str| {
+        let update = json!({"method":"mcpServer/startupStatus/updated","params":{
+            "threadId":thread,"name":name,"environmentId":null,"status":"failed",
+            "error":"private error","failureReason":null
+        }});
+        format!("{update}\n")
+    };
+    let reports = report(OLD, "original") + &report(NEW, "candidate");
+    receive(&handle, reports.as_bytes());
+    let mut adopted = with_core(&handle, |core| {
+        let body = core.checkpoint_body();
+        assert!(!body.driver.to_string().contains("private error"));
+        restored_codex_core(body, core.offset())
+    });
+    adopted.reconcile(&adoption_info(adopted.offset(), None));
+    let check = |core: &Core, server: &str| {
+        let warnings: Vec<_> = core
+            .transcript_events()
+            .into_iter()
+            .filter_map(|event| match event {
+                DirectAgentOutput::Notice {
+                    kind: NoticeKind::Warning,
+                    text,
+                } => Some(text),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(warnings[0].contains(server));
+    };
+    check(&adopted, "original");
+    adopted.on_output(
+        adopted.offset(),
+        Stream::Stdout,
+        report(OLD, "original").as_bytes(),
+        11,
+    );
+    check(&adopted, "original");
+    adopted.on_output(
+        adopted.offset(),
+        Stream::Stdout,
+        format!("{reply}\n").as_bytes(),
+        12,
+    );
+    assert_eq!(adopted.driver.unconfirmed_conversation(), Some(NEW));
+    check(&adopted, "candidate");
+}
+
 /// Restart can take the old conversation during a clear. It takes
 /// the message for recall, never for automatic resend. A failed
 /// restart must leave the original queue intact, so either a Stop
@@ -827,26 +881,34 @@ async fn codex_refuses_a_failed_gateway_or_an_unguarded_opening() {
 /// The saved read has already reached the app server. A silent peer
 /// leaves just the overdue RPC timer to resolve the switch. The host's
 /// input position catches a duplicate read or a replayed start.
+/// An unrelated MCP failure must stay recorded across that timeout.
 #[tokio::test]
 async fn format_twelve_adopts_a_switch_read() {
-    let blob = golden_blob(12, "codex-switch");
-    let saved = checkpoint::decode(&blob).unwrap();
-    assert_eq!(saved.driver["pending"][0]["call"], "SwitchRead");
-    assert_eq!(saved.driver["pending"][0]["deadline_ms"], 61100);
-    let mut host = host("exec cat >/dev/null", blob).await;
-    host.config.kind = AgentKind::CodexDirect;
-    let handle = DirectAgentHandle::start(host.config.clone());
-    until_core(&handle, "expiration of the adopted settings read", |core| {
-        core.driver.save()["settings"]["unverified"]["model"] == "second"
-    })
-    .await;
-    with_core(&handle, |core| {
-        assert!(core.driver.queued("held"));
-        assert!(core.driver.open_work().turn.is_some());
-        assert!(core.driver.settled_config_overrides().is_none());
-    });
-    let info = close_runtime(&host, &handle).await;
-    assert_eq!(info.input_accepted, 0);
+    for name in ["codex-switch", "codex-mcp"] {
+        let blob = golden_blob(12, name);
+        let saved = checkpoint::decode(&blob).unwrap();
+        assert_eq!(saved.driver["mcp_failures"].is_array(), name == "codex-mcp");
+        assert_eq!(saved.driver["pending"][0]["call"], "SwitchRead");
+        assert_eq!(saved.driver["pending"][0]["deadline_ms"], 61100);
+        let mut host = host("exec cat >/dev/null", blob).await;
+        host.config.kind = AgentKind::CodexDirect;
+        let handle = DirectAgentHandle::start(host.config.clone());
+        until_core(&handle, "expiration of the adopted settings read", |core| {
+            core.driver.save()["settings"]["unverified"]["model"] == "second"
+        })
+        .await;
+        with_core(&handle, |core| {
+            assert_eq!(
+                core.driver.save()["mcp_failures"],
+                saved.driver["mcp_failures"]
+            );
+            assert!(core.driver.queued("held"));
+            assert!(core.driver.open_work().turn.is_some());
+            assert!(core.driver.settled_config_overrides().is_none());
+        });
+        let info = close_runtime(&host, &handle).await;
+        assert_eq!(info.input_accepted, 0);
+    }
 }
 
 /// End the original local turn without reporting its effective settings.
