@@ -1026,7 +1026,7 @@ impl LaunchDraft {
         Edit {
             notice,
             switched_agent,
-            escalation: (switched_agent && before.tab == Tab::Agent)
+            escalation: switched_agent
                 .then(|| self.escalation_since(&before))
                 .flatten(),
         }
@@ -1225,8 +1225,8 @@ impl LaunchDraft {
     }
 
     /// Compare the Agent choices for a hand switch or a template switch or reset (R-5RZZ4).
-    /// A hand switch checks its starting tab in `switch_agent`. A template also compares the
-    /// dormant Agent draft, keeping the original tab for Undo. An agent Farhelm no longer offers
+    /// Search and templates can both switch agents from Command. Compare the permission
+    /// the Agent tab kept, preserving the original tab for Undo. An agent Farhelm no longer offers
     /// counts with what its form shows: the permission the draft holds, or its own default while the draft holds none.
     /// Search can choose Guarded over an old Cursor, which never ran it, and reading that as Cursor's own YOLO would let
     /// the next agent start with YOLO unannounced. Only the batch knows if a template named

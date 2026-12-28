@@ -587,35 +587,172 @@ fn taking_a_recent_setup_of_another_agent_clears_the_banner(cx: &mut TestAppCont
     assert_eq!(banner(cx), None);
 }
 
-/// A model of another agent taken from the search box while the Command tab is open raises no banner: the switch
-/// starts from the Command tab, whose launch has no permission to escalate. Why: the draft's rule, and the old app,
-/// which judged the switch from the tab the user was on (old `capture_permission_switch`).
+/// A search pick from Command can loosen the permission kept on Agent.
+/// All three routes must show the same warning before launch. Undo needs
+/// the original Command editors, while Dismiss keeps the new agent.
 #[gpui::test]
-fn a_model_row_from_the_command_tab_raises_no_banner(cx: &mut TestAppContext) {
-    let (mut helm, cx) = launcher_on(cx, LaunchDraft::new(Some(1), "~".into(), None));
-    super::view_tests::answer_catalog(
+fn search_from_command_warns_and_restores_both_drafts(cx: &mut TestAppContext) {
+    use super::recents_view_tests::{answer_history, chosen, history, launched};
+    use super::view_tests::{answer_catalog, search_focused, search_text};
+
+    for (query, model) in [
+        ("harness:opencode", None),
+        ("model:catalog-demo", Some("catalog-demo")),
+        ("model:past-demo", Some("past-demo")),
+    ] {
+        let mut start = LaunchDraft::new(Some(1), "/tmp".into(), None);
+        start.choose_harness(LaunchHarness::Codex, None, None);
+        start.choose_permissions(Some(LaunchPermission::Guarded));
+        start.choose_tab(Tab::Command);
+        start.edit_command("run {farhelm_args}".into());
+        start.choose_command_agent(Some(LaunchHarness::Codex));
+        start.choose_command_resume(true);
+        start.edit_command_resume("resume {conversation}".into());
+        let (mut helm, cx) = launcher_on(cx, start);
+        if model == Some("past-demo") {
+            let past = chosen(LaunchHarness::OpenCode, model, None, None);
+            answer_history(&mut helm, cx, &history(vec![launched("/tmp", &past)]));
+        } else {
+            answer_catalog(
+                &mut helm,
+                cx,
+                Some(json!([
+                    {"id":"catalog-demo", "harness":"open_code", "efforts":[]}
+                ])),
+            );
+        }
+        let before = draft(cx);
+        assert_eq!(before.tab, Tab::Command);
+        assert_eq!(before.agent.harness, Some(LaunchHarness::Codex));
+        assert_eq!(before.agent.permissions, Some(LaunchPermission::Guarded));
+        assert_eq!(banner(cx), None);
+        for undo in [true, false] {
+            test_support::click(cx, "launcher-search-row");
+            search(cx, query);
+            let switched = draft(cx);
+            assert_eq!(switched.tab, Tab::Agent, "{query}");
+            assert_eq!(switched.agent.harness, Some(LaunchHarness::OpenCode));
+            assert_eq!(switched.agent.permissions, Some(LaunchPermission::Yolo));
+            assert_eq!(switched.agent.model.as_deref(), model);
+            assert_eq!(banner(cx).as_deref(), Some(OPENCODE_FROM_GUARDED));
+            assert!(search_focused(cx));
+            assert!(search_text(cx).is_empty());
+            assert!(super::launch_tests::creates(&mut helm, cx).is_empty());
+            if undo {
+                test_support::click(cx, "launcher-escalation-undo");
+                assert_eq!(draft(cx), before);
+                read(cx, |launcher, _, cx| {
+                    assert_eq!(
+                        launcher.command.text(cx).to_string(),
+                        before.command.command
+                    );
+                    assert_eq!(launcher.resume.text(cx).to_string(), before.command.resume);
+                });
+            } else {
+                test_support::click(cx, "launcher-escalation-dismiss");
+                assert_eq!(draft(cx), switched);
+            }
+            assert_eq!(banner(cx), None);
+        }
+    }
+}
+
+/// A same-agent model can clear effort without changing permissions.
+/// Its notice belongs to the retained choices, so Undo of a later
+/// escalation must bring it back when the user returns to Agent.
+#[gpui::test]
+fn undo_from_command_preserves_the_previous_model_notice(cx: &mut TestAppContext) {
+    use super::view_tests::{answer_catalog, name_of};
+    let mut start = LaunchDraft::new(Some(1), "~".into(), None);
+    start.choose_harness(LaunchHarness::Codex, None, None);
+    start.choose_permissions(Some(LaunchPermission::Guarded));
+    start.choose_effort(Some(farhelm_proto::LaunchEffort::High));
+    start.choose_tab(Tab::Command);
+    let (mut helm, cx) = launcher_on(cx, start);
+    answer_catalog(
         &mut helm,
         cx,
-        Some(serde_json::json!([{ "id": "pi-model", "harness": "pi", "efforts": [] }])),
+        Some(json!([
+            {"id":"full", "harness":"codex", "efforts":["high"]},
+            {"id":"limited", "harness":"codex", "efforts":["low"]}
+        ])),
     );
-    search(cx, "harness:codex");
-    search(cx, "perms:guarded");
-    test_support::click(cx, "launcher-tabs-Command");
-    let before = draft(cx);
-    assert!(
-        before.agent.permissions == Some(LaunchPermission::Guarded)
-            && before.agent.permissions_explicit
-            && before.tab == super::draft::Tab::Command,
-        "the premise: Guarded chosen deliberately, then the Command tab"
+    assert_eq!(draft(cx).tab, Tab::Command);
+    assert_eq!(
+        draft(cx).agent.effort,
+        Some(farhelm_proto::LaunchEffort::High)
     );
     test_support::click(cx, "launcher-search-row");
-    search(cx, "model:pi-model");
-    assert_eq!(
-        draft(cx).agent.harness,
-        Some(LaunchHarness::Pi),
-        "the premise: the switch"
-    );
+    search(cx, "model:limited");
+    assert_eq!(draft(cx).tab, Tab::Agent);
+    assert_eq!(draft(cx).agent.model.as_deref(), Some("limited"));
+    assert_eq!(draft(cx).agent.permissions, Some(LaunchPermission::Guarded));
+    assert_eq!(draft(cx).agent.effort, None);
     assert_eq!(banner(cx), None);
+    let notice = name_of(cx, "launcher-choice-notice").expect("effort was cleared");
+    test_support::click(cx, "launcher-tabs-Command");
+    test_support::click(cx, "launcher-search-row");
+    search(cx, "opencode");
+    assert_eq!(banner(cx).as_deref(), Some(OPENCODE_FROM_GUARDED));
+    assert_ne!(name_of(cx, "launcher-choice-notice"), Some(notice.clone()));
+    test_support::click(cx, "launcher-escalation-undo");
+    assert_eq!(draft(cx).tab, Tab::Command);
+    test_support::click(cx, "launcher-tabs-Agent");
+    assert_eq!(name_of(cx, "launcher-choice-notice"), Some(notice));
+}
+
+/// Undo returns to the declared Command agent. A setup read left behind
+/// by search must stay retired, and a fresh read must restore the offer.
+#[gpui::test]
+fn undo_to_command_rechecks_unanswered_setup(cx: &mut TestAppContext) {
+    use super::view_tests::{answer_read, grok_read, has_node};
+    let mut start = LaunchDraft::new(Some(1), "~".into(), None);
+    start.choose_harness(LaunchHarness::Codex, None, None);
+    start.choose_permissions(Some(LaunchPermission::Guarded));
+    let (mut helm, cx) = launcher_on(cx, start);
+    assert!(super::launch_tests::creates(&mut helm, cx).is_empty());
+    test_support::click(cx, "launcher-tabs-Command");
+    test_support::click(cx, "launcher-command-agent");
+    test_support::click(cx, "launcher-command-agent-option-Grok Build 2.x");
+    let original = grok_read(&mut helm, cx);
+    test_support::click(cx, "launcher-search-row");
+    search(cx, "opencode");
+    assert_eq!(banner(cx).as_deref(), Some(OPENCODE_FROM_GUARDED));
+    test_support::click(cx, "launcher-escalation-undo");
+    assert_eq!(draft(cx).tab, Tab::Command);
+    let fresh = grok_read(&mut helm, cx);
+    answer_read(&mut helm, cx, original, Some(false));
+    assert!(!has_node(cx, "hook-setup-consent"));
+    answer_read(&mut helm, cx, fresh, Some(false));
+    assert!(has_node(cx, "hook-setup-consent"));
+    assert!(super::launch_tests::creates(&mut helm, cx).is_empty());
+}
+
+/// Undo also restores the Agent choice hidden behind Command. Its old
+/// setup reply is stale, but returning to Agent must renew the offer.
+#[gpui::test]
+fn undo_restores_the_offer_parked_on_agent(cx: &mut TestAppContext) {
+    use super::view_tests::{answer_read, grok_read, has_node};
+    let (mut helm, cx) = launcher_on(cx, LaunchDraft::new(Some(1), "~".into(), None));
+    assert!(super::launch_tests::creates(&mut helm, cx).is_empty());
+    test_support::click(cx, "launcher-harness-Grok Build 2.x");
+    let old = grok_read(&mut helm, cx);
+    test_support::click(cx, "launcher-tabs-Command");
+    let before = draft(cx);
+    assert_eq!(before.tab, Tab::Command);
+    test_support::click(cx, "launcher-search-row");
+    search(cx, "opencode");
+    assert_eq!(banner(cx).as_deref(), Some(OPENCODE_FROM_GUARDED));
+    test_support::click(cx, "launcher-escalation-undo");
+    assert_eq!(draft(cx), before);
+    assert!(helm.commands().is_empty(), "Agent is still hidden");
+    test_support::click(cx, "launcher-tabs-Agent");
+    let fresh = grok_read(&mut helm, cx);
+    answer_read(&mut helm, cx, old, Some(false));
+    assert!(!has_node(cx, "hook-setup-consent"));
+    answer_read(&mut helm, cx, fresh, Some(false));
+    assert!(has_node(cx, "hook-setup-consent"));
+    assert!(super::launch_tests::creates(&mut helm, cx).is_empty());
 }
 
 /// Under reduced motion the permission control's outline stays while the banner shows, and goes when the banner does
