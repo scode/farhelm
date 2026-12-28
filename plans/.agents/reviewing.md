@@ -78,10 +78,11 @@ council's answer first. Include every decision and recommendation, even in a lar
 items. Save its findings in the local review directory.
 
 Ask the reader to describe what the user does, what appears where, what happens next, what could be lost or recovered
-and what each choice changes. Have it flag every assumption it had to supply. If it can only repeat the question or has
-to guess, verify the facts, rewrite the item and have a fresh reader check the revision. The council record's separate
-cold read cannot catch missing context in the page summary. When the maintainer asks for clarification, fix the item
-itself, check the other items for the same omission and keep the picker IDs stable.
+and what each choice changes. For each council bullet, ask it to say from that bullet alone whether following it
+requests any work and exactly what. Have it flag every assumption it had to supply. If it can only repeat the question
+or has to guess, verify the facts, rewrite the item and have a fresh reader check the revision. The council record's
+separate cold read cannot catch missing context in the page summary. When the maintainer asks for clarification, fix the
+item itself, check the other items for the same omission and keep the picker IDs stable.
 
 The page holds every report in `REPORTS.md`, oldest first, cut down to what the maintainer can act on; they made this
 concise form the default on 2026-10-23. Multi-plan pages open with an "At a glance" summary table linking to each plan
@@ -293,6 +294,22 @@ Write one record per plan you asked about and one per effort, with `draft` and a
 (`scripts/plans-landing/README.md` gives the shape). The page has the same reader as the rest of it, so say each opinion
 plainly and start with what the user would get. If the council disagrees with something you wrote, leave both. If it
 shows that you got a fact wrong, check it yourself and correct the fact.
+
+On every review page and in every walkthrough, start each council bullet with what following it would do. Put this in
+the visible heading or the first words of the opinion. Confidence answers a different question.
+
+- **Leave as landed — no follow-up.** Use this only when accepting the recommendation requires no further work.
+- **Change —** say what happens today and what would happen instead. If some behavior stays the same, separate it from
+  the change. For example, “Change — Today a returned message drops out of the waiting list and can disappear on reboot.
+  Let the user copy it after reboot too. Farhelm still won’t resend it automatically.”
+- **Follow-up —** name the work even when the app stays as landed, such as correcting a guide, adding tests,
+  investigating a risk or closing a TODO. Say explicitly that the app stays the same when that is settled.
+- **No agreement —** spell out the alternatives and say that neither council approval picks one.
+
+Check each bullet against what landed and any later fixes. “Keep” alone can mean either preserving existing behavior or
+building a way to retain something. Split independent recommendations, preserving their confidence. For effort advice
+say explicitly whether it adds work, waits for existing work, or changes direction. Never infer a request from a
+feedback rating.
 
 When the council stops because a model is missing, tell the maintainer which one and how it failed, and go on with the
 review. Give the plans it didn't finish an `unavailable` entry with the reason.
