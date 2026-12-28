@@ -20,7 +20,8 @@ The default is to ask the fewest questions that settle all of those items, with 
 each question (maintainer, 2026-12-24). In order:
 
 1. Prepare every item, which settles some of them without a question ("Preparing each item" in this file).
-2. Group the rest into questions ("Grouping items into questions").
+2. Group the rest into questions ("Grouping items into questions"), word them for someone who knows the product and not
+   the code, and have that checked ("Product terms first").
 3. Put the questions to the council and correct them where it shows a flaw ("The council's opinion").
 4. Ask on one page ("Presenting items on one page", "Asking for a decision").
 5. Save the answers, then record an outcome for each item ("Recording the outcome") and the feedback on the council.
@@ -91,13 +92,49 @@ implement it, broaden its scope, or create another TODO merely because the same 
 is covered, the uncovered part goes into a question. List the items settled this way on the page too, with their basis,
 but don't ask about them. When preparation leaves nothing to ask, there is no page: report all of these in conversation.
 
+## Product terms first
+
+This covers everything the maintainer reads during triage: the page, replies on it, and messages in conversation,
+progress reports included. The council's brief follows it too, because its wording ends up on the page. Assume the
+maintainer uses Farhelm and knows its main parts (the desktop app, the helm, the supervisor, hosts, sessions,
+sandboxes), and has read neither the feedback nor the code.
+
+Describe each problem in this order:
+
+1. **What you do**: where the user is in the app and what they click or type, with the names they see on screen (the
+   button, the dialog, what it asks).
+2. **What Farhelm does**: what happens next, as the user sees it.
+3. **What goes wrong**: what the user loses or is surprised by, and what has to coincide for it to happen.
+4. **How sure we are**: confirmed or not, how it was checked (by reading the code or by reproducing it), and what is
+   still unverified.
+
+Only then go into how it works inside, and only as far as the choice depends on it. Introduce any internal part by what
+it does. Function and type names, internal flags, buffer or schema numbers, private state names and rule IDs stay out of
+titles, questions, options and those four parts. A rule ID or a filename can follow as a reference. If a problem has no
+visible effect on the user, say so, name the part of Farhelm it is in, and explain what that part is for.
+
+A title names the situation, not the principle behind it. On 2026-12-28 a question about three different features was
+built around the principle they shared, whether a click or the moment an item's turn comes decides. The maintainer
+rejected it: "This is unreadable nonsense. You have to give more context. What are we even talking about? What is
+confirmed work? What user-facing flow are we talking about?" Split into one question per situation, all three were
+answered at once. One of them was titled "Replacing several sessions: should a terminal tab that opens late be closed
+too?"
+
+Before the questions go to the council, have a sub-agent that knows nothing about the work read only their text, with
+the options but without collapsed parts or references. Ask it, for each question, what the user is doing, what goes
+wrong, whether that is confirmed, and what each option would change for the user. Where it can't say or has to guess,
+rewrite and ask a new one. Do the same for any question you add or substantially reword later, before the maintainer
+sees it.
+
 ## Grouping items into questions
 
-Look for the principle several items share, such as what Farhelm owes the user in that kind of situation, and ask about
-the principle once. Aim for the fewest questions that settle every undecided item. Two limits:
+Look for items that put the user in the same kind of situation and raise the same choice there, and ask about it once.
+Aim for the fewest questions that settle every undecided item. Two limits:
 
-- Items belong together only when one answer, with its reason, really applies to all of them. Sharing a subsystem or a
-  bucket is not enough. An item that shares nothing with the others gets a question of its own.
+- Items belong together only when one answer, with its reason, really applies to all of them, and when one description
+  of what the user is doing and what goes wrong fits them all ("Product terms first"). Sharing a subsystem, a bucket or
+  an abstract principle is not enough. If you can only say what they have in common in abstract terms, ask separately,
+  even though that means more questions.
 - Every undecided item is in exactly one question, by name. Never drop one, or fold it in unmentioned, to get the number
   down.
 
@@ -162,21 +199,21 @@ stop and report why. Finish the page using the skill's completion procedure when
 maintainer ends triage.
 
 Order the questions by the highest bucket among their items, then by index order, and list the items settled without a
-question after them, collapsed. Write everything on the page at the level described in "Asking for a decision" in this
-file: assume the maintainer knows Farhelm's user-facing surfaces and overall architecture, and do not drop unintroduced
-internal details, code symbols, or rule IDs into the prose. Each question has, in this order:
+question after them, collapsed. Word everything as "Product terms first" in this file says. Each question has, in this
+order:
 
-1. A short plain-language title, the number of items it settles, and their buckets.
-2. What the feature is and what goes wrong for the user, with concrete examples from the items; what they have in
-   common; and any earlier ruling of the maintainer's on it.
+1. A short title that names the user's situation, the number of items it settles, and their buckets.
+2. What you do, what Farhelm does, what goes wrong and how sure we are, with concrete examples from the items; then any
+   earlier ruling of the maintainer's on it.
 3. Your recommendation with its reason, then the decision question as a picker with one choice per option. Each choice
    has a short label, the outcome it gives each item (`discard`, `fix spec`, `fix code`, `fix spec+code` or `other`; by
    item number where they differ), and a line on what it would change and roughly how much work it is. The recommended
    option comes first and is marked, "leave for later" comes last, and a free-text field follows, in which the
    maintainer can name exceptions by number. Nothing is preselected.
-4. Its items, numbered and each collapsed under a plain-language title. Inside: what goes wrong in this case, the
-   assessment with its evidence and what remains unverified, the bucket and why, and the feedback filename. Number items
-   through the whole page and never renumber them, so that a number means one item.
+4. Its items, numbered and each collapsed under a plain-language title. Inside: whatever of the four parts the question
+   hasn't said about this case, then the assessment with its evidence and what remains unverified, the bucket and why,
+   and the feedback filename. Number items through the whole page and never renumber them, so that a number means one
+   item.
 5. The council's opinion, marked as changing nothing: its outcome (confident, tentative or deadlocked), what it would
    pick, why, where the members differed, and what it would add beyond the options. Then a picker of its own with Agree,
    Partly, Disagree and Skip, and a free-text field.
@@ -215,23 +252,7 @@ separate command in `review_feedback_queue/AGENTS.md`, "Triage and execution are
 
 ## Asking for a decision
 
-Assume the maintainer knows Farhelm's user-facing surfaces and overall architecture (the desktop app, the helm, the
-supervisor, hosts, sessions, sandboxes, and so on), and has read neither the feedback nor the relevant code. Do not
-express items, questions, or options through incidental low-level details — function or type names, internal flags,
-schema or buffer numbers, rule IDs, or private state-machine names — and do not refer to anything beyond those
-high-level surfaces and architectural parts without introducing it first.
-
-Begin every question, and every item in it, with plain-language context for the thing under discussion: name the
-user-facing feature or operation before describing any internal details. If a finding does not map cleanly to a
-user-facing feature, name the high-level architectural part of Farhelm instead (for example, the helm's host connection
-tracking, the supervisor's session lifecycle, or the host registry) and explain its role. Then state the reported bug
-explicitly in user-facing terms: what goes wrong, under what trigger, and what the user observes or loses. Only after
-that context and bug statement, name the feedback filename and assess the finding's correctness with its expected versus
-actual behavior and practical consequence. An item in a shared question needs only what the question hasn't said. Give
-enough context to understand the assessment without opening the file or knowing internal symbols. Prefer the user's
-visible behavior and the architectural tradeoff throughout. Do not lead with terms such as “proven”, “unproven”,
-“refinement”, or other storage and implementation labels; translate them into what the user sees first, and introduce a
-lower-level detail only when it is genuinely needed to support the assessment or distinguish two choices.
+Word the question, its items and its options as "Product terms first" in this file says.
 
 Recommend an option with its reason, and record nothing until the user decides. A recommendation is not a decision;
 unresolved items stay undecided. The outcomes an option can give an item are:

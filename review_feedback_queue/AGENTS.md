@@ -258,8 +258,10 @@ Fence: during triage, “fix this”, “fix code”, “update the spec”, “
 record in `TRIAGE_OUTCOMES.md`, never permission to edit code, specifications, TODO entries or queue files; execution
 needs a separate command that names it. Unless the maintainer asks otherwise, ask the fewest questions that settle every
 item, each with the product council's opinion, on one `interactive-artifact` page and not in conversation
-(`review_feedback_queue/.agents/triage.md`, "Starting triage"). The council only advises: neither its opinion nor the
-maintainer's feedback on it decides an item.
+(`review_feedback_queue/.agents/triage.md`, "Starting triage"). Whatever the maintainer reads starts with what the user
+does, what Farhelm does and what goes wrong, and gets to internals only after that, as far as the choice needs them
+(`review_feedback_queue/.agents/triage.md`, "Product terms first"). The council only advises: neither its opinion nor
+the maintainer's feedback on it decides an item.
 
 ### Executing triage outcomes ("execute triage outcomes", "execute the recorded triage outcomes", "implement the approved fixes now", "start the execution phase")
 
