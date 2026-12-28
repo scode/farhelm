@@ -3,3 +3,4 @@
 One line per landed plan whose report the maintainer has not reviewed yet, oldest first. `plans/AGENTS.md` describes the review; only `scripts/plans-queue.py` changes this file. It is excluded from dprint so a line is never rewrapped.
 
 - [`recall-prompt-attachments`](reports/recall-prompt-attachments.report.md) landed 2026-12-28 in #7119: Recall sent and returned chat messages with their own files and recordings while keeping draft attachments separate.
+- [`name-interrupted-uploads`](reports/name-interrupted-uploads.report.md) landed 2026-12-28 in #7114: Show every interrupted upload by name and distinguish uncertain delivery from files never sent.
