@@ -5,7 +5,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [complete] `retain-refused-checkout-edits.md` — Keep refused checkout edits available for correction and show conflicting saved values before overwrite.
 - [complete] `retire-host-launch-refusals.md` — Clear seen host refusals when launching ends and keep unseen ones with retry advice.
 - [complete] `distinguish-cancelled-host-signin.md` — End cancelled Uninstall, Update and Re-run sign-ins quietly only after confirmed disconnection before confirmation or start.
-- [in-flight d5f746] `refresh-before-launcher-wake.md` — Require a fresh press when a host falls asleep before New or Clone can launch.
+- [complete] `refresh-before-launcher-wake.md` — Require a fresh press when a host falls asleep before New or Clone can launch.
 - [complete] `keep-refused-stop-questions.md` — Keep centered Stop and Suspend questions open when the action cannot start and explain deletion even on filtered rows.
 - [complete] `isolate-automatic-host-checks.md` — Keep all four interactive host checks available during automatic updates.
 - [complete] `keep-modal-window-controls.md` — Keep the window title bar usable over dialogs.
