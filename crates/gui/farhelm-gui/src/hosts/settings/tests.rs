@@ -1787,7 +1787,17 @@ fn a_refused_use_default_keeps_a_typed_override(cx: &mut TestAppContext) {
     );
     show(cx, Page::Checkouts);
     assert_eq!(folder_text(cx), "/old");
+    check_discard(cx, "checkout-folder-use-default", false);
     type_folder(cx, "/my edit");
+    // An accidental Enter after visiting a card must never send the clear. A deliberate
+    // press below still sends it and exercises the refusal path.
+    check_card_return(
+        cx,
+        Page::Checkouts,
+        "checkout-folder-use-default",
+        "checkout-folder-save",
+    );
+    assert!(helm.commands().is_empty());
     assert_eq!(folder_text(cx), "/my edit");
     refuse_clear(cx, &mut helm);
 
@@ -3260,6 +3270,105 @@ fn reach(cx: &mut VisualTestContext, id: &str) {
     panic!("Tab never reached {id}");
 }
 
+/// Check the drawn button's registration, including buttons that own their focus
+/// handle privately. A dangerous return target must still be usable by Tab.
+fn check_discard(cx: &mut VisualTestContext, id: &str, expected: bool) {
+    reach(cx, id);
+    let handle = crate::test_support::focused_handle(cx);
+    let discards = cx.update(|window, cx| focus::is_destructive(&handle, window, cx));
+    assert_eq!(discards, expected, "{id}");
+}
+
+/// A card beside Save or Close makes distance a poor way to choose a return target. On
+/// both paths back, a fresh Enter should leave the user on the selected page.
+fn check_card_return(cx: &mut VisualTestContext, page: Page, id: &str, near: &'static str) {
+    let at = bounds(cx, near).origin;
+    let card = crate::layers_tests::install_card(cx, Rc::new(move |_| Some(at)));
+    for escape in [true, false] {
+        check_discard(cx, id, true);
+        card.take_focus(cx);
+        if escape {
+            keys(cx, "escape");
+        } else {
+            card.disappear(cx);
+        }
+        assert_eq!(focused_id(cx).as_deref(), Some(page_button(page)), "{id}");
+        keys(cx, "enter");
+        assert_eq!(shown_page(cx), page);
+        assert_eq!(card.answers.get(), 0);
+    }
+}
+
+/// The open field saves on Enter. Both Cancel and switching away would drop
+/// the text, while Close asks first. A deliberate Cancel must still drop it.
+#[gpui::test]
+fn a_card_skips_connection_cancel_and_section_switches(cx: &mut TestAppContext) {
+    let (mut helm, cx) = open_build_box(cx);
+    let editor = dialog(cx);
+    for field in [Field::Destination, Field::Alias] {
+        let (edit, save) = match field {
+            Field::Destination => (
+                "host-settings-edit-destination",
+                "host-settings-destination-save",
+            ),
+            Field::Alias => ("host-settings-edit-alias", "host-settings-alias-save"),
+        };
+        click(cx, edit);
+        assert!(field_focused(cx, field));
+        let cancel = format!("{}-cancel", field.control());
+        check_discard(cx, &cancel, false);
+        check_discard(cx, page_button(Page::Permissions), false);
+        keys(cx, "escape");
+        assert_eq!(editing(cx), None);
+        assert_eq!(focused_id(cx).as_deref(), Some(edit));
+        keys(cx, "enter");
+        assert!(field_focused(cx, field));
+        select_all_text(cx);
+        keys(cx, "t y p e d");
+        let typed = |cx: &mut VisualTestContext| {
+            cx.update(|_, cx| editor.read(cx).input(field).draft().value().clone())
+        };
+        assert_eq!(typed(cx), "typed");
+        check_discard(cx, "host-settings-close", false);
+        check_discard(cx, "host-settings-footer-close", false);
+        for id in [cancel.as_str(), page_button(Page::Permissions)] {
+            check_card_return(cx, Page::Connection, id, save);
+            assert_eq!(editing(cx), Some(field));
+            assert_eq!(typed(cx), "typed");
+            assert!(helm.commands().is_empty());
+        }
+        reach(cx, &cancel);
+        keys(cx, "enter");
+        assert_eq!(editing(cx), None);
+    }
+}
+
+/// None hides an endpoint draft but keeps it for the next switch. If there
+/// is no other edit, both Close controls drop that writing without asking.
+#[gpui::test]
+fn a_card_skips_close_with_a_hidden_endpoint(cx: &mut TestAppContext) {
+    let (mut helm, cx) = open_build_box_with_catalog(cx);
+    choose_endpoint(cx, "host-credentials-claude-mode-None");
+    type_url(cx, false, "https://endpoint.invalid");
+    click_shown(cx, "host-credentials-claude-mode-API endpoint");
+    keys(cx, "left");
+    assert_eq!(drafted(cx), HostCredentialsView::default());
+    assert!(!drawn(cx, "host-credentials-discard"));
+    check_discard(cx, "host-settings-close", true);
+    check_card_return(
+        cx,
+        Page::Credentials,
+        "host-settings-footer-close",
+        "host-settings-footer-close",
+    );
+    choose_endpoint(cx, "host-credentials-claude-mode-None");
+    assert_eq!(
+        drafted(cx).claude.unwrap().base_url,
+        "https://endpoint.invalid"
+    );
+    assert!(helm.commands().is_empty());
+}
+
 /// Why this matters: the redesign shows one section at a time beside a sidebar, Settings' way, and keeps the old
 /// section order (R-MQYRV, R-G8CKR); a sidebar that drew sections out of order, or a page that drew another page's
 /// controls, would move settings away from where users know them. Specified: `build-box`'s dialog opens on Connection,
@@ -3405,6 +3514,7 @@ fn switching_pages_keeps_drafts_and_marks_unsaved_pages(cx: &mut TestAppContext)
 /// offer two Saves for one draft. Specified: with nothing changed the footer offers neither page's Discard or Save;
 /// after a GitHub token is chosen, the footer's Discard puts the choice back as stored; after a folder is typed, the
 /// footer's Discard empties the field again and the page is no longer marked unsaved; neither Discard sends anything.
+/// Both buttons must be skipped on return from an approval card.
 #[gpui::test]
 fn the_footers_discard_puts_back_what_the_host_stores(cx: &mut TestAppContext) {
     let (mut helm, cx) = open_build_box_with_catalog(cx);
@@ -3415,6 +3525,7 @@ fn the_footers_discard_puts_back_what_the_host_stores(cx: &mut TestAppContext) {
         "host-credentials-github",
         "host-credentials-github-option-ci-token",
     );
+    check_discard(cx, "host-credentials-discard", true);
     click(cx, "host-credentials-discard");
     assert_eq!(drafted(cx), HostCredentialsView::default(), "as stored");
     assert!(!drawn(cx, "host-settings-unsaved"), "nothing left unsaved");
@@ -3427,6 +3538,7 @@ fn the_footers_discard_puts_back_what_the_host_stores(cx: &mut TestAppContext) {
         label(cx, "host-settings-unsaved").as_deref(),
         Some("Checkouts has unsaved changes")
     );
+    check_discard(cx, "checkout-folder-discard", true);
     click(cx, "checkout-folder-discard");
     assert_eq!(folder_text(cx), "", "the typed folder went");
     assert_eq!(
@@ -3522,7 +3634,7 @@ fn use_default_sits_on_the_checkouts_card_heading(cx: &mut TestAppContext) {
 /// changes in Checkouts?" with focus on Keep editing; a click on the question's text leaves focus there (R-K8WN2), so
 /// the Enter after it keeps the dialog and the typed folder; with a GitHub token
 /// chosen too, the footer's Close asks "Discard unsaved changes in Checkouts and Credentials?", and Discard closes the
-/// dialog, sending nothing.
+/// dialog, sending nothing. The question's Discard must never receive focus back from a card.
 #[gpui::test]
 fn an_unsaved_folder_asks_before_a_close_discards_it(cx: &mut TestAppContext) {
     let (mut helm, cx) = open_build_box_with_catalog(cx);
@@ -3551,6 +3663,7 @@ fn an_unsaved_folder_asks_before_a_close_discards_it(cx: &mut TestAppContext) {
         label(cx, "prompt").as_deref(),
         Some("Discard unsaved changes in Checkouts and Credentials?")
     );
+    check_discard(cx, "prompt-confirm", true);
     click(cx, "prompt-confirm");
     assert!(!any_open(cx), "Discard closed the dialog");
     assert!(helm.commands().is_empty(), "nothing was sent");
@@ -4674,10 +4787,26 @@ fn type_remote_port(cx: &mut VisualTestContext, port: &str) {
     assert_eq!(tunnel_port(cx), port);
 }
 
+/// Removing the stored mapping drops no typing. Once the user edits a port,
+/// a card must skip Remove, including while the unfinished port is invalid.
+#[gpui::test]
+fn a_card_skips_removing_an_edited_tunnel(cx: &mut TestAppContext) {
+    let (mut helm, cx) = open_tunnels(cx);
+    let remove = "host-tunnel-1-remove";
+    check_discard(cx, remove, false);
+    type_remote_port(cx, "8x");
+    check_card_return(cx, Page::Tunnels, remove, "host-tunnels-save");
+    assert_eq!(tunnel_port(cx), "8x");
+    reach(cx, remove);
+    keys(cx, "enter");
+    assert!(!drawn(cx, remove));
+    assert!(helm.commands().is_empty());
+}
+
 /// First contact fixes which installation the entry stands for, and the draft was made before anyone knew. Once the
 /// host has reported its ID, even a push without one must not let this draft grant access. The page says that the host
 /// connected for the first time, not that it has a new identity, which would be a false alarm. The warning about shared
-/// hosts applies even when the list is empty.
+/// hosts applies even when the list is empty. A disabled Save still leaves a destructive Discard.
 ///
 /// [`a_replaced_host_freezes_the_tunnels_and_says_it_has_a_new_identity`] covers adoption, from one known ID to another.
 #[gpui::test]
@@ -4705,6 +4834,7 @@ fn tunnels_follow_pushes_until_edited_and_freeze_on_identity_change(cx: &mut Tes
         )
     );
     click(cx, "host-tunnels-save");
+    check_discard(cx, "host-tunnels-discard", true);
     click(cx, "host-tunnels-discard");
     assert!(!drawn(cx, "host-tunnels-save"));
     assert!(!drawn(cx, "host-tunnel-1-remove"));

@@ -2379,6 +2379,17 @@ impl Render for SettingsDialog {
             self.page_frame.clear();
             None
         };
+        // Search has no result to open while a page is visible. It stays put across section
+        // changes, unlike the switch where Settings opened. The credential and recipe editors
+        // register their own fields when they replace the page.
+        if pending.is_some()
+            || (!searching
+                && self.custom_editor().is_some_and(|editor| {
+                    editor.read(cx).edit_state(cx) == editing::EditState::Dirty
+                }))
+        {
+            focus::card_fallback(&self.search.focus_handle(cx), window, cx);
+        }
         let confirming = editor_footer
             .as_ref()
             .is_some_and(|(_, _, confirming)| *confirming);

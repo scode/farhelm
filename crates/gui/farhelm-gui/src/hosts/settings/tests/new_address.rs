@@ -249,6 +249,29 @@ fn a_new_address_asks_under_its_field_and_is_saved_after_the_answer(cx: &mut Tes
     assert!(helm.commands().is_empty(), "saved once");
 }
 
+/// When a push catches up with the address there is no longer a reason to
+/// ask about that draft on Close. Both exits now drop the masked answer
+/// immediately. A section switch keeps the sign-in and stays safe.
+#[gpui::test]
+fn a_sign_in_answer_alone_makes_close_and_cancel_destructive(cx: &mut TestAppContext) {
+    let (mut helm, cx) = asked(cx);
+    push_build_box(
+        &mut helm,
+        |host| host.destination = Some("newbox".into()),
+        cx,
+    );
+    let editor = dialog(cx);
+    assert!(!cx.update(|_, cx| editor.read(cx).connection_unsaved(cx)));
+    assert!(answer_focused(cx));
+    keys(cx, "4 2");
+    assert!(cx.update(|_, cx| editor.read(cx).has_sign_in_answer(cx)));
+    check_discard(cx, "host-settings-destination-cancel", true);
+    check_discard(cx, "host-settings-close", true);
+    check_discard(cx, "host-settings-footer-close", true);
+    check_discard(cx, page_button(Page::Permissions), false);
+    assert!(helm.commands().is_empty());
+}
+
 /// Why this matters: a sign-in the user cancelled or SSH refused must leave the host's address alone and the typed one
 /// ready to correct, with SSH's own words as the reason (R-17698, R-9AFPY). Specified: after a failed sign-in nothing is
 /// sent, the field stays open with "newbox" and the reason under it, and the host's other settings can be saved again;

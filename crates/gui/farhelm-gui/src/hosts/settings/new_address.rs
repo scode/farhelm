@@ -354,8 +354,7 @@ impl HostSettingsDialog {
         })
     }
 
-    /// The question drawn under the Destination field, for tests that answer it.
-    #[cfg(test)]
+    /// The Destination field owns this question even while another section hides it.
     pub(crate) fn destination_question(&self) -> Option<&Entity<SignInForm>> {
         self.sign_in
             .as_ref()

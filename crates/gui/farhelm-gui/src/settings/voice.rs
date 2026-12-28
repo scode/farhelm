@@ -464,6 +464,11 @@ impl Render for Preamble {
             HoverHelp::tooltip("Restore Farhelm's default preamble"),
             Role::Button,
         )
+        // Reset itself can be the unsaved edit. Pressing it again loses nothing.
+        .discards(
+            self.edit_state() == editing::EditState::Dirty
+                && draft.value() != DEFAULT_VOICE_PREAMBLE,
+        )
         .disabled(draft.is_saving())
         .on_click(move |_, window, cx| {
             let _ = weak.update(cx, |form, cx| {

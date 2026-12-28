@@ -215,10 +215,21 @@ impl Draft {
         Ok(save)
     }
 
-    /// The selected base with its own text, as a save sends it: an image or snapshot name trimmed, a container's
-    /// reference and user as typed (the helm judges those whole). The other bases' text is left out.
+    /// A valid size survives a switch even when hidden. Hiding an incomplete one resets all
+    /// three fields together, so even valid edits in the other two fields would be lost.
+    pub(super) fn resets_size(&self, base: Base) -> bool {
+        !self.base_with_text(base).requires_size() && self.size().is_err()
+    }
+
+    /// The selected base as Save sends it. The other bases' text is left out.
     pub(in crate::settings) fn recipe_base(&self) -> RecipeBase {
-        match self.base {
+        self.base_with_text(self.base)
+    }
+
+    /// Use the same base for previewing a choice and for Save. The helm judges a container's
+    /// reference and user as typed, while image and snapshot names are trimmed.
+    fn base_with_text(&self, base: Base) -> RecipeBase {
+        match base {
             Base::TensorlakeUbuntu => RecipeBase::ManagedUbuntu,
             Base::Image => RecipeBase::TensorlakeImage {
                 image: self.image.trim().to_string(),

@@ -172,6 +172,7 @@ pub struct RadioOption<V> {
     disabled: bool,
     glyph: Option<Glyph>,
     danger: bool,
+    discards: bool,
     description: Option<SharedString>,
     preview: Option<gpui::AnyElement>,
     badge: Option<SharedString>,
@@ -198,6 +199,7 @@ impl<V> RadioOption<V> {
             disabled: false,
             glyph: None,
             danger: false,
+            discards: false,
             description: None,
             preview: None,
             badge: None,
@@ -268,6 +270,13 @@ impl<V> RadioOption<V> {
     /// old YOLO fieldset's radio was not red. See the module docs.
     pub fn danger(mut self) -> Self {
         self.danger = true;
+        self
+    }
+
+    /// Skip this option on return from an approval card if choosing it erases unsaved text.
+    /// A warning color alone says nothing about whether the option resets other fields.
+    pub(crate) fn discards(mut self, discards: bool) -> Self {
+        self.discards = discards;
         self
     }
 
@@ -806,8 +815,14 @@ impl<V: Clone + PartialEq + 'static> RenderOnce for RadioGroup<V> {
             let (on_key, on_click) = (choice.clone(), choice.clone());
             // Keys are handled here; the shared click rule ignores the click GPUI makes from a released Enter or
             // Space on a focused element, which would choose a radio on Enter and press a segment twice.
-            let element = focus::track(element, &handles[index], focus::OnPress::Control)
-                .on_key_down(move |event, window, cx| on_key.key(index, event, window, cx));
+            let element = focus::track_button(
+                element,
+                &handles[index],
+                focus::OnPress::Control,
+                option.discards,
+                false,
+            )
+            .on_key_down(move |event, window, cx| on_key.key(index, event, window, cx));
             let on_click: super::Handler =
                 Rc::new(move |_, window, cx| on_click.choose(index, window, cx));
             options.push(super::activate_on_click(element, Some(on_click)).into_any_element());

@@ -189,6 +189,16 @@ pub(crate) enum Target {
 }
 
 impl Target {
+    /// Add has already closed. Cancel drops the fields that Back or a
+    /// refused setup could restore. A rerun has no draft to lose.
+    fn cancel(&self, help: &'static str) -> Answer {
+        let cancel = Answer::new("Cancel", HoverHelp::tooltip(help), Tier::Neutral);
+        match self {
+            Target::New { .. } | Target::Environment(_) => cancel.discard(),
+            Target::Registered { .. } => cancel,
+        }
+    }
+
     /// [`Target::New`]'s `from_agent`: whether the add began as an agent's request. A registered host's rerun and a
     /// sandbox never do, since only the user starts them.
     fn is_from_agent(&self) -> bool {
@@ -317,13 +327,10 @@ pub(crate) fn confirm(offer: Offer, window: &mut Window, cx: &mut App) {
         HoverHelp::tooltip("Run the setup steps shown above"),
         Tier::Primary,
     );
+    let cancel = offer.target.cancel("Cancel: change nothing on this host");
     let question = Question::new(title, set_up, offer)
         .summary("Farhelm is not running there yet")
-        .cancel_answer(Answer::new(
-            "Cancel",
-            HoverHelp::tooltip("Cancel: change nothing on this host"),
-            Tier::Neutral,
-        ))
+        .cancel_answer(cancel)
         .alternative(
             Answer::new(
                 "Set up, don't ask again",
@@ -401,13 +408,10 @@ fn confirm_creation(
         HoverHelp::tooltip(ui.create_help()),
         Tier::Primary,
     );
+    let cancel = offer.target.cancel(ui.cancel_help());
     let question = Question::new(title, create, offer)
         .summary(summary.size.clone())
-        .cancel_answer(Answer::new(
-            "Cancel",
-            HoverHelp::tooltip(ui.cancel_help()),
-            Tier::Neutral,
-        ));
+        .cancel_answer(cancel);
     let question = if back {
         question.alternative(
             Answer::new("Back", HoverHelp::tooltip(ui.back_help()), Tier::Neutral),

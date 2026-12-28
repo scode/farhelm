@@ -23,7 +23,7 @@ use super::{
 };
 use crate::components::{Button, HoverHelp, TextInput, TextInputEvent, TextInputState, Tier};
 use crate::drafts::DraftInput;
-use crate::focus::Mark;
+use crate::focus::{self, Mark};
 use crate::host_text::{HostSentence, HostText};
 use crate::operations::{NotStarted, OpKey, Outcome};
 use crate::prompt::{self, Answer, Inline, Question};
@@ -428,6 +428,7 @@ impl Editor {
                 Role::Button,
             )
             .tier(Tier::Ghost)
+            .discards(this.edit_state(cx) == crate::settings::editing::EditState::Dirty)
             .disabled(busy)
             .on_click(move |_, window, cx| {
                 let _ = weak.update(cx, |editor, cx| editor.leave(window, cx));
@@ -510,7 +511,13 @@ impl Editor {
 }
 
 impl Render for Editor {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Both exits drop the draft outright. Enter in either starting field leaves it alone,
+        // including a new credential for which the user has only typed a name.
+        let dirty = self.edit_state(cx) == crate::settings::editing::EditState::Dirty;
+        if dirty {
+            focus::card_fallback(&self.start(cx), window, cx);
+        }
         let palette = theme::palette(cx);
         let weak = cx.weak_entity();
         let busy = self.busy();
@@ -532,6 +539,7 @@ impl Render for Editor {
             )
             .tier(Tier::Neutral)
             .compact()
+            .discards(dirty)
             .disabled(busy)
             .on_click(move |_, window, cx| {
                 let _ = weak.update(cx, |editor, cx| editor.leave(window, cx));

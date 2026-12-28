@@ -1513,16 +1513,42 @@ impl HostSettingsDialog {
         if page == self.page {
             return;
         }
-        if self.page == Page::Connection
-            && self
-                .editing
-                .is_some_and(|field| !self.input(field).draft().is_saving())
-            && !self.signing_in()
-        {
+        if self.switch_cancels_field() {
             self.editing = None;
             self.launch_refused = None;
         }
         self.turn_to(page, cx);
+    }
+
+    /// Only an idle Connection editor goes away with its page. Use the same test
+    /// for the sidebar's buttons so a pending sign-in keeps its ordinary navigation.
+    fn switch_cancels_field(&self) -> bool {
+        self.page == Page::Connection
+            && self.editing.is_some()
+            && !self.field_saving()
+            && !self.signing_in()
+    }
+
+    /// An inline SSH answer belongs to the address edit, even if the address now
+    /// matches a push. Cancelling the edit also ends the sign-in.
+    fn has_sign_in_answer(&self, cx: &App) -> bool {
+        self.destination_question()
+            .is_some_and(|form| form.read(cx).has_answer(cx))
+    }
+
+    /// Close usually asks first. A masked answer or a URL kept outside the saved
+    /// selection can still be lost when there is nothing the question would name.
+    fn close_discards(&self, cx: &App) -> bool {
+        if !self.has_sign_in_answer(cx)
+            && !self
+                .credentials
+                .as_ref()
+                .is_some_and(|section| section.read(cx).has_url_edits())
+        {
+            return false;
+        }
+        let (saving, unsaved) = self.close_state(cx);
+        !saving && !unsaved.any()
     }
 
     /// Put `page` beside the sidebar, from its top, and leave everything else as it is. This is how the dialog itself
@@ -1730,6 +1756,7 @@ impl Render for HostSettingsDialog {
                 window.refresh();
             });
         }
+        let close_discards = self.close_discards(cx);
         let close = Button::new(
             "host-settings-footer-close",
             "Close",
@@ -1737,6 +1764,7 @@ impl Render for HostSettingsDialog {
             Role::Button,
         )
         .tier(Tier::Neutral)
+        .discards(close_discards)
         .on_click({
             let weak = weak.clone();
             move |_, window, cx| HostSettingsDialog::close(&weak, window, cx)
@@ -1745,7 +1773,7 @@ impl Render for HostSettingsDialog {
         let (title, heading, tile, body): (Line, _, _, AnyElement) = match self.view(cx) {
             Some(view) => {
                 let kind = HostKind::of(&view);
-                let navigation = self.navigation(kind, window, cx);
+                let navigation = self.navigation(kind, close_discards, window, cx);
                 let content = self.page_content(&view, kind, palette, window, cx);
                 let pane = frame::page_pane(
                     "host-settings-body",
@@ -1838,7 +1866,8 @@ impl Render for HostSettingsDialog {
                 HoverHelp::tooltip(CLOSE_HELP),
                 false,
                 move |_, window, cx| HostSettingsDialog::close(&weak, window, cx),
-            );
+            )
+            .close_discards(close_discards);
         if let Some(heading) = heading {
             frame = frame.heading(heading);
         }
@@ -1858,15 +1887,33 @@ impl HostSettingsDialog {
     fn navigation(
         &self,
         kind: HostKind,
+        close_discards: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let palette = theme::palette(cx);
         let scroll = scroll_handle("host-settings-navigation-scroll".into(), window, cx);
+        // Enter on the selected section does nothing. The address and alias fields
+        // themselves save on Enter. A visible SSH answer has its own return target.
+        let fallback = (close_discards || self.page_edited(self.page, cx))
+            && !(self.page == Page::Connection && self.has_sign_in_answer(cx));
+        let leaving_discards = self.switch_cancels_field() && self.connection_unsaved(cx);
         let buttons: Vec<_> = Page::ALL
             .into_iter()
             .filter(|page| page.offered(kind))
-            .map(|page| self.page_button(page, palette, cx))
+            .map(|page| {
+                let handle = focus::control_handle(
+                    format!("host-settings-section-{}-focus", page.key()),
+                    window,
+                    cx,
+                );
+                if fallback && page == self.page {
+                    focus::card_fallback(&handle, window, cx);
+                }
+                self.page_button(page, palette, cx)
+                    .focus(&handle)
+                    .discards(leaving_discards && page != self.page)
+            })
             .collect();
         let list = div()
             .id("host-settings-navigation-region")
@@ -2157,6 +2204,7 @@ impl HostSettingsDialog {
             .tier(Tier::Neutral)
             .compact()
             .disabled(saving)
+            .discards(!saving && (self.connection_unsaved(cx) || self.has_sign_in_answer(cx)))
             .focus(&self.cancel_focus)
             .on_click(on_dialog(cx.weak_entity(), HostSettingsDialog::cancel));
             div()

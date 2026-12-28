@@ -499,10 +499,9 @@ impl TensorlakeForm {
             .update(cx, |dialog, cx| dialog.close_later(confirm, window, cx));
     }
 
-    /// The name as typed, for the tests to read back a kept draft.
-    #[cfg(test)]
-    pub(super) fn name_typed(&self) -> String {
-        self.name.draft().value().clone()
+    /// Even whitespace that Continue would trim is writing that a switch to SSH would lose.
+    pub(super) fn name_typed(&self) -> &str {
+        self.name.draft().value()
     }
 
     /// Add host prepares account resources itself, a missing snapshot included. The pushed catalog only needs to

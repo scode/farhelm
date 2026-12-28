@@ -22,8 +22,8 @@ use serde_json::{Value, json};
 use crate::focus;
 use crate::hosts::HostQuestion;
 use crate::hosts::add::tests::{
-    alias, alias_focused, destination, dialog_key, error_line, one_probe, open_dialog,
-    open_rail_with, type_text, work,
+    alias, alias_focused, destination, dialog_key, error_line, interrupt_exit, one_probe,
+    open_dialog, open_rail_with, type_text, work,
 };
 use crate::hosts::tests::{
     answer, hosts_panel_shown, main_view, nothing_in_flight, posted, start_work, walk_back_to,
@@ -35,6 +35,27 @@ use crate::test_support::{
     any_open, click, focused, focused_id, frame, keys, label, meta, notice_words, one_command,
     settle,
 };
+
+/// There is no Back on an SSH offer. A refusal after a deliberate Set up
+/// proves the destination and alias survived both returns to the offer.
+#[gpui::test]
+fn a_card_keeps_the_new_host_offer(cx: &mut TestAppContext) {
+    let (mut helm, cx, _) = open_rail_with(cx, Vec::new());
+    probe_a_plan(&mut helm, cx);
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+    interrupt_exit(cx, &mut helm, "prompt-cancel", "prompt-return");
+    walk_back_to(cx, "prompt-confirm");
+    keys(cx, "enter");
+    let (id, _) = one_command(&mut helm, Method::Post, "/api/hosts/provision");
+    helm.reply(id, 409, Some(json!(USED)));
+    settle(cx);
+    assert_eq!(destination(cx), "dev@newbox");
+    assert_eq!(alias(cx), "newbox1");
+    walk_back_to(cx, "add-host-cancel");
+    keys(cx, "enter");
+    assert!(!any_open(cx));
+    assert!(helm.commands().is_empty());
+}
 
 /// The plan the fake helm offers: two steps, the first with two paths and an explanation, in the helm's own shape.
 const CONFIRMATION: &str = "Farhelm will set up dev@newbox (ubuntu, x86_64):\n- Create directories\n  \
@@ -1055,6 +1076,9 @@ fn re_run_probes_the_registered_destination_and_sets_up_under_the_hosts_key(
         Some("Set up host · build-box")
     );
     assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+    // A registered host's setup has no draft to lose.
+    let cancel = crate::test_support::focused_handle(cx);
+    assert!(!cx.update(|window, cx| focus::is_destructive(&cancel, window, cx)));
     click(cx, "prompt-confirm");
     assert!(!any_open(cx), "the question closed");
     let (setup, body) = one_command(&mut helm, Method::Post, "/api/hosts/provision");

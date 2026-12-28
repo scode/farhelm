@@ -137,15 +137,20 @@ impl TunnelRow {
     }
 
     /// The index is only for the accessible names. A Remove press belongs to the row's key,
-    /// even if another row takes its place before the release.
+    /// even if another row takes its place before the release. The owner supplies the saved
+    /// mapping because Host settings can receive a new list while the recipe baseline stays put.
     pub(crate) fn render(
         &self,
         index: usize,
         busy: bool,
+        saved: Option<&TunnelDraft>,
         cx: &App,
         remove: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Stateful<Div> {
         let number = index + 1;
+        // Removing a blank new row loses no writing. Compare the raw fields so even a
+        // partially typed port that couldn't be saved yet is protected on return from a card.
+        let discards = &self.draft(cx) != saved.unwrap_or(&TunnelDraft::default());
         let (prefix, listener, help) = match self.location {
             Location::Recipe => (
                 "recipe",
@@ -227,6 +232,7 @@ impl TunnelRow {
                 )
                 .accessible_name(format!("Remove tunnel {number}"))
                 .tier(Tier::Neutral)
+                .discards(discards)
                 .disabled(busy)
                 .on_click(remove),
             )

@@ -1589,6 +1589,84 @@ fn ssh_hosts_that_use_a_credential_are_named_as_host_text_and_hold_its_delete(
     assert_eq!(sent(&mut helm), [], "nothing was deleted");
 }
 
+/// Both exits discard immediately, even with just a name typed. A card must give the keyboard
+/// back to the current editor's first editable field. Enter there keeps both the text and the
+/// draft Save would send. The same exit on a clean editor can still take focus.
+#[gpui::test]
+fn a_card_skips_credential_exits_only_while_they_drop_writing(cx: &mut TestAppContext) {
+    for open in ["credentials-add-endpoint", "credential-edit-free"] {
+        for exit in ["credential-back", "credential-cancel"] {
+            let mut app = cx.new_app();
+            let (mut helm, cx, _) = open_rail(&mut app, &Preferences::default());
+            show_credentials(
+                &mut helm,
+                cx,
+                json!([entry("free", "endpoint_token", 1, &[])]),
+            );
+            press(cx, open);
+            let at = crate::test_support::bounds(cx, "credential-save").origin;
+            let card = crate::layers_tests::install_card(cx, std::rc::Rc::new(move |_| Some(at)));
+            reach(cx, exit);
+            card.take_focus(cx);
+            keys(cx, "escape");
+            assert_eq!(focused_id(cx).as_deref(), Some(exit));
+
+            let new = open == "credentials-add-endpoint";
+            if new {
+                fill(cx, "credential-name", "draft-name");
+            } else {
+                fill(cx, "credential-secret", "replacement");
+                // The Delete question's Cancel only dismisses that question. It stays safe
+                // even though the editor's own Cancel would drop the replacement.
+                press(cx, "credential-delete");
+                assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+                card.take_focus(cx);
+                keys(cx, "escape");
+                assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+                keys(cx, "enter");
+                assert!(!drawn(cx, "prompt"));
+                assert_eq!(secret(cx).1, "replacement");
+            }
+
+            for expires in [false, true] {
+                // Exercise a name-only edit before making Save available for the second return.
+                if new && expires {
+                    fill(cx, "credential-secret", "new-token");
+                }
+                let expected = match (new, expires) {
+                    (true, false) => "",
+                    (true, true) => "new-token",
+                    (false, _) => "replacement",
+                };
+                assert_eq!(secret(cx).1, expected);
+                reach(cx, exit);
+                card.take_focus(cx);
+                if expires {
+                    card.disappear(cx);
+                } else {
+                    keys(cx, "escape");
+                }
+                assert!(
+                    editor_start_focused(cx),
+                    "{open}, {exit}, expires={expires}"
+                );
+                keys(cx, "enter");
+                let current = editor(cx);
+                let name = cx.update(|_, cx| current.read(cx).edit_revision(cx).1);
+                assert_eq!(name, if new { "draft-name" } else { "free" });
+                assert_eq!(secret(cx), (expected.to_owned(), expected.to_owned()));
+                assert_eq!(card.answers.get(), 0);
+                assert!(sent(&mut helm).is_empty());
+            }
+            reach(cx, exit);
+            keys(cx, "enter");
+            assert!(!drawn(cx, "credential-editor"));
+            let (_, method, path, _) = one_command(&mut helm);
+            assert_eq!((method, path.as_str()), (Method::Get, "/api/credentials"));
+        }
+    }
+}
+
 /// Back and Cancel leave the credential editor without a recipe-style departure question, dropping its draft. A
 /// draft that survived would put a secret back in front of the next person to press Add. (Closing Settings with a
 /// typed secret is different: R-87W6Z, "Closing Settings includes the credential draft in the unsaved-changes

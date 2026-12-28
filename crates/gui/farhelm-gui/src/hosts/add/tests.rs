@@ -28,7 +28,9 @@ use crate::components::{Button, HoverHelp, Role};
 use crate::drafts::DraftInput;
 use crate::focus::{self, Mark};
 use crate::hosts::HostsPanel;
-use crate::hosts::tests::{aliased, connected, host, hosts, nothing_in_flight, start_work};
+use crate::hosts::tests::{
+    aliased, connected, host, hosts, nothing_in_flight, start_work, walk_back_to,
+};
 use crate::layers;
 use crate::operations::{OpKey, Work};
 use crate::test_support::{
@@ -197,7 +199,66 @@ pub(crate) fn error_line(cx: &mut VisualTestContext) -> Option<String> {
     label(cx, "add-host-error")
 }
 
+/// Keep the card clear of the centered form in the rail fixture's 1600×1000 window.
+pub(super) fn card_over_add(cx: &mut VisualTestContext) -> crate::layers_tests::Installed {
+    crate::layers_tests::install_card(
+        cx,
+        std::rc::Rc::new(|_| Some(gpui::point(px(1300.), px(700.)))),
+    )
+}
+
+/// Interrupt the focused exit both ways. Enter on the recovered control must
+/// leave the form open without answering the card or starting work at the helm.
+pub(in crate::hosts) fn interrupt_exit(
+    cx: &mut VisualTestContext,
+    helm: &mut FakeHelm,
+    exit: &str,
+    neutral: &str,
+) {
+    let card = card_over_add(cx);
+    for disappear in [false, true] {
+        walk_back_to(cx, exit);
+        card.take_focus(cx);
+        if disappear {
+            card.disappear(cx);
+        } else {
+            keys(cx, "escape");
+        }
+        assert_eq!(focused_id(cx).as_deref(), Some(neutral), "from {exit}");
+        keys(cx, "enter");
+        assert_eq!(focused_id(cx).as_deref(), Some(neutral));
+        assert_eq!(card.answers.get(), 0);
+        assert!(helm.commands().is_empty(), "Enter after leaving {exit}");
+    }
+}
+
 // ---- Before the probe is sent --------------------------------------------------------------------------------------
+
+/// Both SSH fields submit on Enter. Neither one is a safe substitute for
+/// Cancel or Close once there is a draft. Deliberate cancellation still works.
+#[gpui::test]
+fn a_card_never_discards_or_probes_the_ssh_draft(cx: &mut TestAppContext) {
+    let (mut helm, cx, _) = open_rail(cx);
+    open_dialog(cx);
+    walk_back_to(cx, "add-host-close");
+    let close = test_support::focused_handle(cx);
+    assert!(!cx.update(|window, cx| focus::is_destructive(&close, window, cx)));
+    keys(cx, "tab tab");
+    assert!(destination_focused(cx));
+    type_text(cx, "dev@newbox");
+    keys(cx, "tab tab");
+    assert!(alias_focused(cx));
+    type_text(cx, "newbox1");
+    for exit in ["add-host-cancel", "add-host-close"] {
+        interrupt_exit(cx, &mut helm, exit, "add-host-return");
+        assert_eq!(destination(cx), "dev@newbox");
+        assert_eq!(alias(cx), "newbox1");
+    }
+    walk_back_to(cx, "add-host-cancel");
+    keys(cx, "enter");
+    assert!(!any_open(cx));
+    assert!(helm.commands().is_empty());
+}
 
 /// R-0JSSM: "Adding a destination that is already a host entry (exactly as typed) is refused, naming that entry, before
 /// anything contacts it". The helm refuses it too, but only once the probe gets a planning slot; the app's own check
@@ -413,6 +474,17 @@ fn cancel_inline_ssh_sign_in_keeps_the_destination_and_alias(cx: &mut TestAppCon
         inline_answer_has_focus(cx),
         "the draft owns the visible question"
     );
+    // The same header now cancels only the SSH question. It keeps the host
+    // fields but will drop an answer as soon as the user starts typing one.
+    let field = test_support::focused_handle(cx);
+    walk_back_to(cx, "add-host-close");
+    let close = test_support::focused_handle(cx);
+    assert!(!cx.update(|window, cx| focus::is_destructive(&close, window, cx)));
+    test_support::request_focus(cx, &field);
+    assert!(inline_answer_has_focus(cx));
+    type_text(cx, "1234");
+    settle(cx);
+    assert!(cx.update(|window, cx| focus::is_destructive(&close, window, cx)));
     keys(cx, "escape");
     let (answer, sent) = one_command(
         &mut helm,
@@ -432,6 +504,33 @@ fn cancel_inline_ssh_sign_in_keeps_the_destination_and_alias(cx: &mut TestAppCon
     assert_eq!(alias(cx), "newbox1");
     assert_eq!(probe_work(cx), None);
     assert!(helm.commands().is_empty());
+}
+
+/// The check can ask its question after a return from an approval card, while focus rests on the
+/// host mark. Taking the mark's stop away would move focus to a nearby control such as Close,
+/// where Enter cancels the question. Focus stays, and Enter does nothing.
+#[gpui::test]
+fn a_question_leaves_focus_on_the_host_mark(cx: &mut TestAppContext) {
+    let (mut helm, cx, _add) = open_rail_for_setup(cx);
+    open_dialog(cx);
+    type_text(cx, "dev@newbox");
+    click(cx, "add-host-submit");
+    let (probe, _) = one_probe(&mut helm);
+    helm.reply(probe, 202, Some(json!({"attempt": "this-check"})));
+    settle(cx);
+    interrupt_exit(cx, &mut helm, "add-host-cancel", "add-host-return");
+
+    push_questions(&mut helm, &[inline_question("this-check")], &[]);
+    settle(cx);
+    assert!(
+        label(cx, "ssh-sign-in-cancel").is_some(),
+        "the premise: the question is shown"
+    );
+    assert!(!inline_answer_has_focus(cx));
+    assert_eq!(focused_id(cx).as_deref(), Some("add-host-return"));
+    keys(cx, "enter");
+    assert!(helm.commands().is_empty(), "the question is unanswered");
+    assert_eq!(destination(cx), "dev@newbox");
 }
 
 /// Releasing the setup operation must not expose Add to Enter at the end of a password. Dismissal leaves the

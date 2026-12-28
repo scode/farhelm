@@ -52,6 +52,7 @@ pub struct TabOption<V> {
     label: SharedString,
     help: HoverHelp,
     value: V,
+    discards: bool,
 }
 
 impl<V> TabOption<V> {
@@ -60,7 +61,15 @@ impl<V> TabOption<V> {
             label: label.into(),
             help,
             value,
+            discards: false,
         }
+    }
+
+    /// Some panels start afresh on every visit. Skip a tab that would drop
+    /// the current panel's writing on return from an approval card.
+    pub(crate) fn discards(mut self, discards: bool) -> Self {
+        self.discards = discards;
+        self
     }
 }
 
@@ -290,7 +299,13 @@ impl<V: Clone + PartialEq + 'static> RenderOnce for TabStrip<V> {
                 cx,
             );
             let (on_key, on_click) = (strip.clone(), strip.clone());
-            let mut element = focus::track(element, &handles[index], focus::OnPress::Control);
+            let mut element = focus::track_button(
+                element,
+                &handles[index],
+                focus::OnPress::Control,
+                tab.discards,
+                false,
+            );
             // First, so it takes Enter before the strip's own keys do.
             if let Some(on_enter) = self.on_enter.clone() {
                 let apply = strip.clone();
