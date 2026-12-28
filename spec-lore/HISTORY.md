@@ -9,6 +9,10 @@ where a later entry describes one of those decisions at more length, it repeats 
 
 ## Maintainer-confirmed decisions
 
+- 2026-12-28 (R-CEY1Z) The maintainer accepted that Restart can stop an agent it can't start again on a host where
+  `systemd-run` has disappeared but the user manager still answers. Source: triage outcome
+  `trailing-restart-stale-systemd-run.md`.
+
 - 2026-12-28 (R-WP6AH, R-CR7XB, R-0HQSX, R-WCVME, R-R5MY8, R-F8PMQ, R-9H18Q, R-4B1FS, R-2PHC8, R-BTHWQ, R-0CP42,
   R-3VXG8, R-HEN3Y) The maintainer narrowed the 2026-12-26 `quit-drafts` decision in `visible-quit-warnings`. A warning
   could name a session where the user could find no unfinished work. Quit, main-window close, Restart to update and

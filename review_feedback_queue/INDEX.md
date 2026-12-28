@@ -92,10 +92,6 @@ consequences.
   at a newer recording, a failed upload can bring an older recording back under the same Discard button and delete the
   wrong speech.
 
-- [`trailing-restart-stale-systemd-run.md`](trailing-restart-stale-systemd-run.md) — If the scope launcher moves or
-  disappears while the supervisor runs, Restart still stops the running agent before discovering that it cannot launch
-  the replacement.
-
 - [`rename-reverts-status-loss.md`](rename-reverts-status-loss.md) — With Skip enabled, a late rename reply can let
   Delete stop a running agent without the required question after Farhelm loses its status.
 

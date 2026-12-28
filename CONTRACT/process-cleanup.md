@@ -37,8 +37,8 @@ directory has vanished (R-2S528).
   Where supported, request `OOMPolicy=continue` independently of other scope options so systemd leaves survivors alone
   after a memory kill. Lack of that option does not prevent launch. Linux can still kill the agent or the entire group.
   When Farhelm's check finds no usable user manager, the action is refused visibly, with nothing started and nothing
-  stopped; a manager that fails after that check can still leave a session stopped or showing the error, or a new tab
-  closing by itself (detail).
+  stopped; a manager that fails after that check, or a `systemd-run` that has disappeared, can still leave a session
+  stopped or showing the error, or a new tab closing by itself (detail).
 - R-YQ043: For a launch or tab in a systemd scope, cleanup trusts the scope instead of scanning every process; a program
   that moved itself out of the scope, or carries the session's marker without ever having been in it, survives.
 - R-V41AF: The machine-wide sweep is omitted only when every listed containment condition holds; Delete with incomplete
@@ -175,9 +175,16 @@ check of the manager is never final: the next launch, Restart or tab open checks
 the running agent, and a tab open before it starts anything, even when an earlier check found the manager usable. A
 manager that fails between that check and the new launch can still leave the session stopped, with the failure shown, or
 a new tab closing by itself. A new session does not check a manager found usable earlier: one that has failed since is
-noticed only when the scope cannot be made, so the session can be left showing that error. Sessions and tabs that an
-earlier release started without a scope keep running under the limits of unscoped launches until they are restarted or
-closed. macOS has no scopes and is not affected.
+noticed only when the scope cannot be made, so the session can be left showing that error.
+
+Accepted gap: the repeated check asks the manager through `systemctl` and doesn't look again for `systemd-run`, which
+starts the scopes. If `systemd-run` has disappeared since the supervisor first found the manager usable, the check
+passes, and Restart stops the agent and can't start it again. New sessions and tabs fail there too until the program is
+back in its place. After a supervisor restart they are refused up front. Why: a host that has lost part of systemd is a
+broken host as well, and distributions ship both programs together.
+
+Sessions and tabs that an earlier release started without a scope keep running under the limits of unscoped launches
+until they are restarted or closed. macOS has no scopes and is not affected.
 
 For new scopes Farhelm asks systemd to leave the other processes running if Linux kills one for lack of memory. Farhelm
 checks support for `OOMPolicy=continue` separately from other options and omits it if unavailable. The check runs once,
