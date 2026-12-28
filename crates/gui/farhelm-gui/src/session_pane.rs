@@ -722,8 +722,8 @@ impl SessionPane {
             // The old card's question must stop refusing actions on the session the user just left.
             card::drop_question(cx);
             if let Some(previous) = mounted.take() {
-                // Only a change of selection within this UI session hands failures
-                // to Downloads. On reset, PerSession::current drops the old mount.
+                // This covers a change of selection. A reset drops the old mount
+                // in PerSession::current, so each surface hands off failures as it retires.
                 if let Some(set) = &previous.set {
                     set.update(cx, |set, cx| set.leave_session(cx));
                 }

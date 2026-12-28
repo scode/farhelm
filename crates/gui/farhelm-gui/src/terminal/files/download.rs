@@ -33,9 +33,9 @@
 //! to a notice too, with any failed save or copy it replaced there ([`FileLinks::dimmed`]).
 //! A result that gets no notice can still go unread. The downloads list keeps it when the window was
 //! inactive, a dialog was open, or another result took its place on the line. It also keeps a fading save
-//! obscured by a disconnect. Switching sessions in the sidebar hands off only undismissed failures (R-9XT34).
-//! Cancel silently removes the save and updates any progress still showing. A reset drops the request with the
-//! generic notice alone (R-1ZM6T). Quit drops it too.
+//! obscured by a disconnect. Switching sessions in the sidebar or a window reset hands off undismissed
+//! download failures (R-9XT34). Cancel silently removes the save and updates any progress still showing.
+//! A reset drops unfinished requests with the generic notice alone (R-1ZM6T). Quit drops them too.
 
 use std::rc::Rc;
 use std::time::Duration;
@@ -283,8 +283,8 @@ impl FileLinks {
         }
     }
 
-    /// A sidebar switch can drop the surface or park it for later. In either case Downloads
-    /// takes over failed saves. Even a parked tab must forget their notices, including for
+    /// Downloads takes over failed saves on a window reset or a sidebar switch, whether
+    /// the surface goes away or stays parked. Forget their pending notices, including for
     /// replaced failures whose rows the user may already have cleared (R-9XT34).
     pub(crate) fn leave_session(&mut self, cx: &mut Context<Self>) {
         let Some(status) = &mut self.status else {

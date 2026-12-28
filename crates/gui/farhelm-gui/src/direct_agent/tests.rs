@@ -19996,7 +19996,7 @@ fn a_newer_file_status_replaces_a_link_refusal(cx: &mut TestAppContext) {
 }
 
 impl Harness<'_> {
-    /// Leave a contents copy reading so the chat can be parked or dimmed before the host answers.
+    /// Leave a contents copy reading so the chat can change before the host answers.
     fn start_a_copy(&mut self) -> FakeAnswer<Vec<u8>> {
         self.on_a_mac();
         let file = self.reply_printing(&["notes/plan.md"]).remove(0);
@@ -20027,6 +20027,16 @@ impl Harness<'_> {
         assert!(reads.next().is_none());
         assert_eq!(self.file_status().as_deref(), Some("Copying…"));
         answer
+    }
+
+    /// Leave both transfers pending on the same path. Move off the link between clicks
+    /// so the copy gets its own disclosure.
+    fn start_save_and_copy(&mut self) -> (FakeAnswer<SavedDownload>, FakeAnswer<Vec<u8>>) {
+        self.on_a_mac();
+        let save = self.start_a_save();
+        let file = self.link_point(0, 0);
+        self.rest_on(gpui::point(px(PANE.0 - 40.), file.y));
+        (save, self.copy_plan_at(file))
     }
 
     /// Attach the chat, whose reply names `notes/plan.md`, and click that: one save, still unanswered.
@@ -20318,6 +20328,45 @@ impl Harness<'_> {
         assert!(self.read(|view, _| view.is_hidden()));
     }
 
+    /// GPUI's test app redraws dirty windows as each update ends. Leave the chat out of those
+    /// draws without calling `tab_hidden` so the replacement and the transfer can both settle
+    /// before the next chat frame. Two links distinguish the new reply from the old one
+    /// and let us catch a premature redraw restoring the probes.
+    fn finish_during_rewrite<T>(
+        &mut self,
+        transfer: FakeAnswer<T>,
+        outcome: Result<T, TransferError>,
+        expected: &str,
+    ) {
+        self.show(false);
+        assert!(self.read(|view, _| view.link_point(0, 0).is_some()));
+        self.send(DirectAgentOutput::AssistantTextDelta {
+            item_id: "reply".into(),
+            revision: next_revision(),
+            replace: true,
+            observed_at_ms: None,
+            text: "Updated https://one.example and https://two.example".into(),
+        });
+        let between_draws = |view: &DirectAgentView, cx: &gpui::App| {
+            assert_eq!(crate::local_state::selected(cx).as_deref(), Some("s1"));
+            assert!(!view.is_hidden());
+            assert!(!view.is_inert());
+            assert!(!view.links.is_drawn());
+            assert!(view.link_point(0, 0).is_none());
+        };
+        self.read(between_draws);
+        assert!(!transfer.abandoned());
+        transfer.answer(outcome);
+        settle(self.cx);
+        self.read(between_draws);
+        self.show(true);
+        self.present();
+        assert!(self.read(|view, _| view.link_point(0, 1).is_some()));
+        assert_eq!(self.file_status().as_deref(), Some(expected));
+        assert!(self.posted().is_empty());
+        assert!(self.waiting_downloads().is_empty());
+    }
+
     /// A retained chat comes back with the very same file links. Exercise the sidebar
     /// handoff separately from the tab switch so a stale line or notice can surface again.
     fn leave_and_return_to_chat(&mut self) {
@@ -20414,6 +20463,81 @@ fn a_disconnect_keeps_only_a_still_visible_chat_save(cx: &mut TestAppContext) {
             }
         }
     }
+}
+
+/// Rewriting a reply invalidates its links while the user is still reading the chat.
+/// A save finishing then leaves its path or its failure on the line without a banner.
+#[gpui::test]
+fn a_rewritten_reply_keeps_save_results_on_the_chat_line(cx: &mut TestAppContext) {
+    for (outcome, line) in [
+        (
+            Ok(SavedDownload {
+                path: "/Downloads/plan (1).md".into(),
+                open: farhelm_helm_client::OpenOutcome::NotAsked,
+            }),
+            "Saved to /Downloads/plan (1).md",
+        ),
+        (
+            Err(TransferError::Refused {
+                status: 502,
+                message: "the host went away".into(),
+            }),
+            "Download failed: the host went away, File: plan.md",
+        ),
+    ] {
+        let mut app = cx.new_app();
+        let mut h = harness(&mut app);
+        let save = h.start_a_save();
+        h.finish_during_rewrite(save, outcome, line);
+    }
+}
+
+/// A contents copy has its own completion path. Losing the link during a rewrite
+/// must still leave the reason on the chat's line, without a background notice.
+#[gpui::test]
+fn a_rewritten_reply_keeps_copy_errors_on_the_chat_line(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let copy = h.start_a_copy();
+    h.finish_during_rewrite(
+        copy,
+        Err(TransferError::Refused {
+            status: 502,
+            message: "read refused".into(),
+        }),
+        "Copy failed: read refused",
+    );
+}
+
+/// Behind a shell tab the same session stays selected and the chat also has no
+/// link probes. Here each failure needs a notice and no stale line on return.
+#[gpui::test]
+fn file_failures_behind_a_shell_tab_still_post_notices(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let (save, copy) = h.start_save_and_copy();
+    h.hide_chat_tab();
+    assert_eq!(
+        h.read(|_, cx| crate::local_state::selected(cx)).as_deref(),
+        Some("s1")
+    );
+    assert!(!h.read(|view, _| view.links.is_drawn()));
+    fail_hidden_copy(&mut h, copy);
+    assert!(!save.abandoned());
+    save.answer(Err(TransferError::Refused {
+        status: 502,
+        message: "save refused".into(),
+    }));
+    settle(h.cx);
+    assert_eq!(
+        h.posted(),
+        [
+            "Copying plan.md from Fix the widget failed: the host went away",
+            "Downloading plan.md from Fix the widget failed: save refused",
+        ]
+    );
+    h.show(true);
+    h.present();
+    assert_eq!(h.file_status(), None);
+    assert!(h.waiting_downloads().is_empty());
 }
 
 /// A replacement withdraws the previous reply's hit targets before redraw. The
@@ -20522,12 +20646,7 @@ fn leaving_chat_does_not_restore_a_dismissed_failure(cx: &mut TestAppContext) {
 #[gpui::test]
 fn leaving_chat_keeps_a_replaced_save_separate_from_a_copy_failure(cx: &mut TestAppContext) {
     let mut h = harness(cx);
-    h.on_a_mac();
-    let save = h.start_a_save();
-    let file = h.link_point(0, 0);
-    // Leave the path first so the copy gets its own disclosure.
-    h.rest_on(gpui::point(px(PANE.0 - 40.), file.y));
-    let copy = h.copy_plan_at(file);
+    let (save, copy) = h.start_save_and_copy();
     h.fail(save, "broken pipe");
     assert!(h.file_status().unwrap().contains("broken pipe"));
     assert!(h.waiting_downloads().is_empty());

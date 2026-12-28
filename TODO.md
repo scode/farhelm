@@ -56,12 +56,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   neutral control where Enter neither submits nor discards. Keep safe cancellation available. Test each existing Discard
   button and exercise new cases and shared behavior from the keyboard. From plan `skip-discard-on-card-return`. Plan:
   `plans/queue/safe-approval-return.md`.
-- **Keep undismissed download errors through a disconnect.** Move failures from terminal and chat tabs, including hidden
-  tabs, into Downloads once. Leave dismissed results, quitting and unknown outcomes alone. From plan
-  `retain-covered-download-results`. Plan: `plans/queue/preserve-download-errors.md`.
-- **Keep results in the chat you're reading.** Use its status line for download results and copy errors even when an
-  agent is rewriting its reply. Preserve background notices for chats you aren't reading. From plan
-  `retain-covered-download-results`. Plan: `plans/queue/preserve-download-errors.md`.
 - **Use the session list from the keyboard.** Let me move from a terminal to the current session in the list and back,
   mark and unmark sessions without opening them, and keep my marks. Give Settings a Mac menu item and Command-comma.
   Effort: `efforts/user-experience-tweaks.md`. Plan: `plans/queue/session-list-keys.md`.

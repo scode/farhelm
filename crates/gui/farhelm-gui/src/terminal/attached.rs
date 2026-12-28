@@ -2339,6 +2339,9 @@ impl AttachedTerminal {
                 files.covered(cx);
             }
             files.retire_copy();
+            // A reset loses the status line even on a tab hidden behind another.
+            // End the copy first so clearing the failure cannot restore its progress.
+            files.leave_session(cx);
         });
         // A reset ends even background uploads. The UI session takes active queues first. This view may
         // still have strip lines to pass to its replacement (R-6YTCT).
