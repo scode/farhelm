@@ -4,8 +4,8 @@ Status: open
 
 When I return to a session, I want to see what the agent is doing, who needs me and how long I've been waiting. Start
 with Antigravity (ACP). Once the basic experience works there, add direct Codex support to the same surface. Keep the
-existing terminal modes available. Prepare the [direct Claude design](#direct-claude-design) in parallel. Leave Claude
-implementation for a separate decision. Child conversation history stays out of scope.
+existing terminal modes available. Test the [direct Claude design](#direct-claude-design) before deciding whether to
+offer it. Child conversation history stays out of scope.
 
 **2026-12-24.** The maintainer considers the combined Mac walkthrough done. This settles the earlier requests below to
 wait for a visual review before planning Codex. Start with the
@@ -2616,6 +2616,12 @@ widths, including a pending child request while scrolled back. A passing protoco
 of boilerplate.
 
 ## Direct Claude design
+
+**2026-12-28.** Start the first two pieces under [Planning boundary for Claude](#planning-boundary-for-claude) together.
+First check whether a pending denial reaches Claude exactly once when the reader reconnects. Then test which launch
+settings reach the local provider and what survives a lost connection. Keep these checks in the manual drift workflow,
+isolated from installed agents and personal accounts. Record any missing remote evidence for follow-up. Decide on a
+complete conversation after reviewing the results. Subscription use and distribution still need a separate decision.
 
 **2026-12-22.** The maintainer asked for the same depth of preparation as for Codex. This is a proposal for later
 planning. It doesn't schedule work or change terminal Claude. The common constraints above still apply. In particular, a
