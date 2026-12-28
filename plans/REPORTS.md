@@ -18,7 +18,6 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`session-action-wording`](reports/session-action-wording.report.md) landed 2026-12-27 in #7011: Explain notifications, prompt limits, approvals and session actions.
 - [`settings-terminal-guidance`](reports/settings-terminal-guidance.report.md) landed 2026-12-27 in #7019: Clarify custom agent and file settings, terminal stalls and tunnel limits.
 - [`quit-drafts`](reports/quit-drafts.report.md) landed 2026-12-27 in #7028: Ask before quitting with unfinished messages.
-- [`check-paired-rule-citations`](reports/check-paired-rule-citations.report.md) landed 2026-12-27 in #7041: Check explicit file and rule pairs for stale paths.
 - [`stay-put-on-close-save`](reports/stay-put-on-close-save.report.md) landed 2026-12-27 in #7042: Keep the user's place when a closing Save stops and show the failure even during search.
 - [`remove-prompt-strip-exp`](reports/remove-prompt-strip-exp.report.md) landed 2026-12-27 in #7052: Remove `· exp` from the Farhelm prompt strip
 - [`remember-initial-window-size`](reports/remember-initial-window-size.report.md) landed 2026-12-27 in #7054: Remember maximizing immediately on first launch.
