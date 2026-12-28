@@ -807,10 +807,12 @@ class ReviewPage(unittest.TestCase):
             self.assertTrue(out.is_file())
 
     def _picker_choices(self, page: str, pick_id: str) -> list[tuple[str, str]]:
-        """Extract `(data-value, label)` pairs from the single `data-pick` element for `pick_id`."""
+        """Read the submitted labels, which can differ from the short titles on approval cards."""
         match = re.search(rf'<div data-pick="{re.escape(pick_id)}"[^>]*>(.*?)</div>', page)
         self.assertIsNotNone(match, f"missing picker {pick_id!r}")
-        return re.findall(r'<span data-value="([^"]+)">([^<]+)</span>', match.group(1))
+        choices = match.group(1)
+        cards = re.findall(r'<article class="option" data-value="([^"]+)" data-label="([^"]+)">', choices)
+        return cards or re.findall(r'<span data-value="([^"]+)">([^<]+)</span>', choices)
 
     def test_the_council_opinion_has_its_own_picker_after_each_decision(self):
         """The council's feedback box stays separate from plan decisions, while plans with an available council opinion
@@ -916,8 +918,7 @@ class ReviewPage(unittest.TestCase):
                 self.assertFalse(args.out.exists())
 
     def test_standalone_plan_with_available_council_opinion_gets_council_buttons_and_tldr(self):
-        """Standalone plans follow a separate rendering branch from effort-linked plans, so both must expose the same
-        council-following picker choices when an opinion is available and keep the TL;DR guidance in step.
+        """The visible action and submitted choice must agree. A mislabeled card could authorize unintended work.
 
         Specified: for a standalone plan with an available council opinion alongside a clean plan, `review_page` adds
         `approve-follow-council` and `approve-follow-council-confident` to the opinionated plan's picker only, keeps
@@ -948,6 +949,24 @@ class ReviewPage(unittest.TestCase):
                 ("approve", "Approve"),
                 ("approve-follow-council", "Approve and follow the council's recommendation"),
                 ("approve-follow-council-confident", "Go with the council's opinion where they are confident"),
+            ],
+        )
+        # The badges tell the reviewer which recommendations a click authorizes. Check the visible
+        # distinction against the action value even when this particular opinion is entirely confident.
+        confident = '<span class="badge green">confident</span>'
+        tentative = '<span class="badge amber">tentative</span>'
+        self.assertIn(f"<strong>gap</strong> {confident}", page)
+        self.assertEqual(
+            re.findall(
+                r'<article class="option" data-value="([^"]+)"[^>]*>'
+                r'<strong>([^<]+)</strong><span>(.*?)</span></article>',
+                page,
+            ),
+            [
+                ("approve", "Approve", "Close this plan as it stands."),
+                ("approve-follow-council", "Approve + follow council", f"{confident} + {tentative}"),
+                ("approve-follow-council-confident", "Approve + follow council", f"{confident} only"),
+                ("approve", "Approve", "Close this plan as it stands."),
             ],
         )
         self.assertEqual(self._picker_choices(page, "solo-clean"), [("approve", "Approve")])
