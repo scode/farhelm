@@ -9,6 +9,10 @@ where a later entry describes one of those decisions at more length, it repeats 
 
 ## Maintainer-confirmed decisions
 
+- 2026-12-28 (R-3J7J9, R-6V6DF) The maintainer's TODO in `guard-recording-send` supersedes the exception accepted on
+  2026-12-26. Either Send or Cancel can appear under the pointer after Continue. The second click must leave the
+  recording running even if the microphone is still opening.
+
 - 2026-12-28 (R-8DCBW, R-3Q5QY, R-N66ZJ, R-H223C) The maintainer settled the open question about title bars during
   dialogs. Moving a window to read what it covers should not require closing a dialog or losing a draft. Title-bar
   presses leave the quick switcher and Keyboard shortcuts open.

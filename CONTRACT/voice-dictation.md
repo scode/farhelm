@@ -50,8 +50,9 @@ connection for dictation.
   missing. While that isn't shown, a window notice names it and gives the same warning. Hide notice lasts until the
   recording stops again (including a cancelled continuation) or Farhelm restarts, unless the session is gone. If the
   session is gone, the notice still warns and offers to send it to the open session. A kept recording is never sent
-  unasked. A continued recording also stays local at ten minutes of audio, with no further continuation (R-MC1DX).
-  Farhelm saves it privately on this computer until delivery or discard.
+  unasked. Later clicks of a double-click cannot operate kept Discard, Continue or Send, or live Send or Cancel while
+  opening the microphone or listening. A continued recording also stays local at ten minutes of audio, with no further
+  continuation (R-MC1DX). Farhelm saves it privately on this computer until delivery or discard.
 - R-MC1DX: Send closes the microphone and uploads a WAV as a temporary prompt attachment. Until delivery, keep the local
   recording under R-3J7J9. If a listening microphone doesn't close within ten seconds of Send, send nothing, keep the
   recording and say so (R-3J7J9). If the upload fails, keep the recording with the reason, Send to retry and Discard. If
@@ -318,8 +319,8 @@ when a complete, unfiltered list lacks it (R-YAEY1, R-CTQCG). Remember that: a l
 nothing, but it doesn't bring the session back.
 
 Discard acts at once. The later clicks of a double-click press no Discard, Continue or Send on the bar or in a notice
-(R-6V6DF). After Continue, though, the live recording's own controls take the bar's place, and a later click that lands
-on their Send sends the recording (accepted).
+(R-6V6DF). While opening the microphone or listening, live Send and Cancel ignore later clicks of a double-click,
+including after Continue. A fresh first click acts immediately.
 
 Keep the copy private to the user, without an expiry or a total limit. An automatic limit would throw speech away.
 Quitting or a crash may lose about the last second, and a power loss more (accepted). If the disk can't take the
@@ -351,6 +352,7 @@ test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_cancel_announces_th
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_new_dictation_leaves_a_kept_recording_alone,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_a_press_on_one_recordings_bar_spares_the_next,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_double_click_on_the_kept_bar_acts_once,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_double_click_on_continue_leaves_the_microphone_open,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_double_click_on_a_notice_spares_the_next_recording,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_kept_audio_waits_without_a_limit,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_kept_buttons_wait_for_the_connection,

@@ -7041,6 +7041,90 @@ mod voice {
         ids
     }
 
+    /// Continue can put either live control under the second click, even before the microphone opens.
+    /// That click must leave both takes alone. A fresh Send combines them and a fresh Cancel keeps only
+    /// the earlier take, without waiting out a timer (R-3J7J9, R-6V6DF).
+    #[test]
+    fn voice_double_click_on_continue_leaves_the_microphone_open() {
+        for listening in [false, true] {
+            for button in ["voice-send", "voice-cancel"] {
+                crate::launcher::view_tests::with_real_text_system(|cx| {
+                    let (mut fleet, mic, mut transfers) = live(cx);
+                    fleet
+                        .cx
+                        .update(|_, cx| focus::set_click_focuses_controls(false, cx));
+                    fleet.cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+                    settle(fleet.cx);
+                    let folder = save_recordings(fleet.cx);
+                    lose_the_microphone(&mut fleet, &mic, 0);
+                    let before = kept(&mut fleet).unwrap();
+                    let at = test_support::center(fleet.cx, "voice-continue");
+                    click(fleet.cx, "voice-continue");
+                    settle(fleet.cx);
+                    assert_eq!(mic.starts.borrow()[1].remaining, MAX_SAMPLES - 2);
+                    if listening {
+                        ready(&mut fleet, &mic, 1);
+                        say(&mut fleet, &mic, 1, vec![3]);
+                    } else {
+                        assert!(fleet.cx.update(|_, cx| matches!(
+                            controller::status(cx).unwrap().phase,
+                            controller::Phase::Opening
+                        )));
+                    }
+
+                    // The terminal centers its controls along the bottom. Move the replacement
+                    // under the original click without depending on a particular font's metrics.
+                    let live_at = test_support::center(fleet.cx, button);
+                    let size = fleet.cx.update(|window, _| window.viewport_size());
+                    fleet.cx.simulate_resize(gpui::size(
+                        size.width + (at.x - live_at.x) * 2.,
+                        size.height + (at.y - live_at.y),
+                    ));
+                    settle(fleet.cx);
+                    assert!(
+                        test_support::bounds(fleet.cx, button).contains(&at),
+                        "{button}, listening={listening}"
+                    );
+                    assert!(!mic.starts.borrow()[1].stopped.get());
+                    test_support::click_again(fleet.cx, at);
+                    assert!(!mic.starts.borrow()[1].stopped.get());
+                    assert!(!mic.starts.borrow()[1].events.is_closed());
+                    assert_eq!(fleet.helm.recording_host(), Some(2));
+                    assert!(kept(&mut fleet).is_none());
+                    assert!(transfers.take().is_empty());
+
+                    click(fleet.cx, button);
+                    settle(fleet.cx);
+                    if button == "voice-cancel" {
+                        assert_eq!(kept(&mut fleet).as_ref(), Some(&before));
+                        assert_eq!(saved_audio(&folder, before.id), [1, 0, 2, 0]);
+                        assert!(transfers.take().is_empty());
+                    } else {
+                        assert_draining(&mut fleet, &mic, 1, &mut transfers);
+                        mic.starts.borrow()[1]
+                            .events
+                            .try_send(VoiceEvent::Finished {
+                                samples: vec![4],
+                                capped: false,
+                            })
+                            .unwrap();
+                        settle(fleet.cx);
+                        let expected = if listening {
+                            vec![1, 2, 3, 4]
+                        } else {
+                            vec![1, 2, 4]
+                        };
+                        let sent = transfers.take();
+                        assert!(
+                            matches!(sent.as_slice(), [FakeTransfer::Upload {source: UploadSource::Bytes(bytes), ..}] if *bytes == voice::wav(&expected)),
+                            "{sent:?}"
+                        );
+                    }
+                });
+            }
+        }
+    }
+
     /// A whole second press can land on the next recording's Discard or Send. Continue can reappear too,
     /// if the microphone fails to open. Only the first click acts, even when the second hits a working button.
     #[gpui::test]
