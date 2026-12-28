@@ -10,8 +10,8 @@
 //! type against the shared list of types to open, and opens it. No GUI code touches the file.
 //!
 //! The status line ports the old one message per terminal: "Downloading…" while a save runs, "Saved to …" when it is
-//! done (gone after [`SUCCESS_SHOWN`]), and a failure naming the file until the next press in the terminal or the next
-//! download there. It shares its place with a refused click's explanation, and the newer of the two shows: a refusal
+//! done (gone after [`SUCCESS_SHOWN`]), and a failure naming the file until dismissed, replaced or handed off.
+//! It shares its place with a refused click's explanation, and the newer of the two shows: a refusal
 //! clears the status ([`FileLinks::clear_status`]), and a new status tells the owner to put a refusal away
 //! ([`StatusShown`]), as the old message and refusal replaced each other in one element.
 //!
@@ -19,7 +19,7 @@
 //! precedence rather than showing whatever finished last (R-GJ3JZ, refining R-9XT34 and R-NY7J3):
 //!
 //! - A failure is the user's only explanation for a transfer that did nothing, so a success finishing behind it (an
-//!   earlier save, say) does not replace it; only the next press, download or copy does, or a newer failure.
+//!   earlier save, say) does not replace it.
 //! - When a success fades or a failure is pressed away while a save or the copy still runs, the line goes back to
 //!   "Downloading…" or "Copying…" rather than to nothing.
 //! - A click on the line puts it away and does nothing else ([`FileLinks::put_away`]). A progress line put away like
@@ -32,7 +32,8 @@
 //! the unavailable card reports in a notice (R-9XT34). A failure still on the line when that card goes up moves
 //! to a notice too, with any failed save or copy it replaced there ([`FileLinks::dimmed`]).
 //! A result that gets no notice can still go unread. The downloads list keeps it when the window was
-//! inactive, a dialog was open, or another result took its place on the line (R-9XT34).
+//! inactive, a dialog was open, or another result took its place on the line. It also keeps a fading save
+//! obscured by a disconnect. Switching sessions in the sidebar hands off only undismissed failures (R-9XT34).
 //! Cancel silently removes the save and updates any progress still showing. A reset drops the request with the
 //! generic notice alone (R-1ZM6T). Quit drops it too.
 
@@ -71,8 +72,8 @@ pub(super) struct Status {
     /// The failures the line replaced and the one it shows, oldest first. A host that drops away can fail all its
     /// transfers at once. The line shows only the last one, but [`FileLinks::dimmed`] reports them all.
     failures: Vec<Notice>,
-    /// A download to keep if another result replaces it. Empty for one already sent to the list,
-    /// so replacing it after the user has read it can't put it back.
+    /// The one chance to keep this download if another result replaces it or the pane goes away.
+    /// A pending notice can outlive the user's dismissal in Downloads, so it cannot supply this result.
     if_replaced: Option<Rc<EndedDownload>>,
     /// Takes a success away after [`SUCCESS_SHOWN`]; dropping it, with the status, cancels that.
     _fade: Option<ticker::Deadline>,
@@ -265,6 +266,48 @@ impl FileLinks {
         self.show(line, Leaves::AtPress, cx);
         if let Some(status) = &mut self.status {
             status.failures.push(notice);
+        }
+    }
+
+    /// A disconnect can hide a save for its entire fade. Keep the original outcome without
+    /// shortening the fade or posting a banner. The owner knows which tab was visible before
+    /// teardown, when asking it through `shown` may already be too late (R-9XT34).
+    pub(crate) fn covered(&mut self, cx: &mut Context<Self>) {
+        if let Some(status) = &mut self.status
+            && status.leaves == Leaves::Fading
+            && let Some(result) = status.if_replaced.take()
+        {
+            // Take it before the surface can disappear. A reconnect card can be drawn
+            // after the rail, so notify Downloads outside that draw (R-6A4K7).
+            cx.defer(move |cx| keep(result, cx));
+        }
+    }
+
+    /// A sidebar switch can drop the surface or park it for later. In either case Downloads
+    /// takes over failed saves. Even a parked tab must forget their notices, including for
+    /// replaced failures whose rows the user may already have cleared (R-9XT34).
+    pub(crate) fn leave_session(&mut self, cx: &mut Context<Self>) {
+        let Some(status) = &mut self.status else {
+            return;
+        };
+        let showing_save = matches!(status.failures.last(), Some(Notice::DownloadEnded(_)));
+        status
+            .failures
+            .retain(|notice| !matches!(notice, Notice::DownloadEnded(_)));
+        if !showing_save {
+            return;
+        }
+        if let Some(result) = status.if_replaced.take() {
+            keep(result, cx);
+        }
+        // A failed copy displaced by the save still belongs to this surface.
+        if let Some(Notice::CopyInterrupted(copy)) = status.failures.last()
+            && let Some(line) = copy.failure_line(SENTENCE_ID)
+        {
+            status.line = line;
+            cx.notify();
+        } else {
+            self.status_left(cx);
         }
     }
 

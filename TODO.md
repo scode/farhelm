@@ -75,12 +75,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   prompt whose text remains in history. From plan `returned-prompt-missing-file-row`. Plan:
   `plans/queue/accurate-recall-hints.md`.
 
-- **Keep unseen download results when the session view disappears.** Keep a fading save covered by involuntary
-  disconnection, including final name and open error, without a banner. Carry undismissed terminal and chat failures on
-  sidebar departure until Downloads opens and closes. Never recreate cleared failures, duplicate retained hidden tabs or
-  retain successes on voluntary switches. From plan `active-downloads-list`. Plan:
-  `plans/queue/retain-covered-download-results.md`.
-
 - **Name every interrupted upload in grouped banners.** Remove the three-name cutoff. Lead with count and outcome
   separately for files already sending and files never started. Keep arrival uncertain for the former and preserve the
   scroll limit. From plan `background-file-uploads`. Plan: `plans/queue/name-interrupted-uploads.md`.

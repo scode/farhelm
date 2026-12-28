@@ -2805,6 +2805,11 @@ impl DirectAgentView {
         self.dots = None;
     }
 
+    /// Leaving via the sidebar hands failures to Downloads even if this chat stays mounted.
+    pub(crate) fn leave_session(&mut self, cx: &mut Context<Self>) {
+        self.links.leave_session(cx);
+    }
+
     /// Draw the surface dimmed and inert, or stop, as an attached terminal does (`AttachedTerminal::set_inert`, the
     /// unavailable card's veil, R-WHJ9X): it keeps its stream and transcript and goes on drawing what arrives, under
     /// the scrim, but sends nothing, holds no focus and draws no editor, so focus it held goes home through the focus
@@ -2844,6 +2849,9 @@ impl DirectAgentView {
             // input against the last frame drawn, so a release can land before the scrim is, and would open a page or
             // a tunnel. The hover goes so that the next draw closes its display, which would otherwise float above the
             // veil and the card, and withdraws its file check, as when the pointer leaves the link.
+            if !self.hidden {
+                self.links.covered(cx);
+            }
             self.links.went_inert(cx);
             // The scrollbar goes with its drag, so it never reports the release.
             self.tables.let_go();
@@ -3264,6 +3272,12 @@ impl DirectAgentView {
     #[cfg(test)]
     pub(crate) fn start_test_copy(&self, cx: &mut App) {
         self.links.start_test_copy(cx);
+    }
+
+    /// Exercise parking with the transcript's own file status, independent of pointer admission.
+    #[cfg(test)]
+    pub(crate) fn start_test_save(&self, window: gpui::AnyWindowHandle, cx: &mut App) {
+        self.links.start_test_save(window, cx);
     }
 
     /// A point on the painted link for tests that switch tabs with the mouse button down.
@@ -4175,6 +4189,9 @@ impl DirectAgentView {
             return;
         }
         self.retired = true;
+        if !self.hidden && !self.inert {
+            self.links.covered(cx);
+        }
         self.links.retire_copy(cx);
         self.interrupt_voice(Stopped::Disconnected, cx);
         self.forget_stops();
@@ -11407,6 +11424,9 @@ impl Render for DirectAgentView {
         // steps redraws the whole pane, the transcript included.
         let active = ticker::is_active(window, cx);
         let card = self.recovery.as_ref().filter(|_| card);
+        if card.is_some() {
+            self.links.covered(cx);
+        }
         let spins = card.is_some_and(|recovery| !recovery.lasting_refusal()) && active;
         if spins != self.spinner.is_some() {
             self.spinner = spins.then(|| Spinner::start(window, cx));

@@ -210,11 +210,11 @@ enforced_by: review
 Beyond R-9XT34 and R-NY7J3: a terminal's saves and its copy share one status line (`files/download.rs`; a direct agent's
 surface uses the same line, R-Z6HX9), and they overlap, so the line keeps a precedence rather than showing whatever
 finished last. A success (a save's "Saved to", the copy's "Copied to clipboard" or its skipped notice) that finishes
-while a failure shows is not shown: the failure stays until the next press, download or copy. When a success fades, or a
-failure is pressed away, while the copy or a save still runs, the line says "Copying…" (the copy is named when both run)
-or "Downloading…" again rather than going blank. Cancelling a save changes the line only if it shows progress. It then
-says "Copying…" if the copy runs, "Downloading…" if another save runs, and otherwise goes. A refused click still clears
-the line outright.
+while a failure shows is not shown: the failure stays until the next press, download or copy unless a newer failure
+replaces it or it leaves the line under R-9XT34 or R-NY7J3. When a success fades, or a failure is pressed away, while
+the copy or a save still runs, the line says "Copying…" (the copy is named when both run) or "Downloading…" again rather
+than going blank. Cancelling a save changes the line only if it shows progress. It then says "Copying…" if the copy
+runs, "Downloading…" if another save runs, and otherwise goes. A refused click still clears the line outright.
 
 A click on this line, or on a refused click's explanation in its place, puts it away and reaches nothing under it: no
 link opens, nothing is selected, the program gets no press and focus stays. As an exception to R-6V6DF, that holds for a

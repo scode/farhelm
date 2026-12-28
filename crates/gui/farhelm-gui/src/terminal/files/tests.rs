@@ -3704,6 +3704,7 @@ fn cancel_from_another_session_abandons_only_its_save(cx: &mut TestAppContext) {
     assert_eq!(h.hidden_line().as_deref(), Some("Downloading…"));
     h.cancel_oldest(1);
     assert_eq!(h.hidden_line(), None);
+    assert!(h.waiting_results().is_empty());
 }
 
 /// The copy and the saves share a line but have independent lifetimes. Cancel must restore the copy's
@@ -3819,6 +3820,57 @@ impl Files<'_> {
             2,
             "the second click started its own save"
         );
+    }
+
+    /// Leave a successful save on the line, with no other report. The renamed file and failed
+    /// open distinguish the helm's result from anything reconstructed from the click.
+    fn fading_save(&mut self) {
+        self.on(Platform::Mac);
+        self.show(vec![row(6, "notes.txt", false)], None);
+        let on = self.at_cell(2, 6);
+        self.checked(on, "notes.txt", 10);
+        self.click_with(
+            on,
+            Modifiers {
+                platform: true,
+                ..Modifiers::none()
+            },
+        );
+        assert_eq!(self.last_save(), ("/work/notes.txt".to_owned(), true));
+        self.save(Ok(saved(
+            "/Downloads/notes (1).txt",
+            OpenOutcome::NotOpened("no app opens it".into()),
+        )));
+        assert_eq!(
+            self.status().as_deref(),
+            Some("Saved to /Downloads/notes (1).txt · not opened: no app opens it")
+        );
+        assert!(self.waiting_results().is_empty());
+        assert!(self.posted().is_empty());
+    }
+
+    /// This harness has no session list. Give the links the same departure signal and keep the
+    /// terminal alive so a later host outage can expose a stale pending notice.
+    fn leave_session(&mut self) {
+        let owner = self.owner.clone();
+        self.cx.update(|_, cx| {
+            let files = owner.read(cx).files().clone();
+            files.update(cx, FileLinks::leave_session);
+        });
+        settle(self.cx);
+    }
+
+    /// Acknowledge the one waiting result as the Downloads panel does on user close.
+    /// The panel tests exercise which rows qualify. Here the line still holds the same result.
+    fn acknowledge_result(&mut self) {
+        self.cx.update(|_, cx| {
+            let waiting = waiting(cx).unwrap();
+            let rows = waiting.read(cx).rows();
+            assert_eq!(rows.len(), 1);
+            let id = rows[0].key();
+            waiting.update(cx, |results, cx| results.seen(&HashSet::from([id]), cx));
+        });
+        assert!(self.waiting_results().is_empty());
     }
 
     /// End the save at `index`, whether or not its terminal is drawn.
@@ -4112,6 +4164,111 @@ fn a_save_that_ends_in_the_terminal_shown_posts_no_notice(cx: &mut TestAppContex
     assert!(h.waiting_results().is_empty());
 }
 
+/// The Downloads row for [`Files::fading_save`], including both the requested and published names.
+const WAITING_SAVE: &str = "Saved notes.txt from Build artifacts to /Downloads/notes (1).txt · not opened: no app opens it";
+
+/// The stream can drop independently of the download. Keep the save as soon as the reconnect
+/// card covers it. If the user reads it then, a second cover before the fade must not put it back.
+#[gpui::test]
+fn a_reconnect_keeps_a_fading_save(cx: &mut TestAppContext) {
+    let mut h = titled(cx, "Build artifacts");
+    h.fading_save();
+    h.fake().drop_link();
+    settle(h.cx);
+    let owner = h.owner.clone();
+    assert!(h.cx.update(|_, cx| owner.read(cx).reconnecting()));
+    assert_eq!(h.waiting_results(), [WAITING_SAVE]);
+    h.acknowledge_result();
+    h.set_inert(true);
+    advance(h.cx, Duration::from_secs(5));
+    assert!(h.waiting_results().is_empty());
+    assert!(h.posted().is_empty());
+}
+
+/// The host can disappear without a stream event first. Dimming alone must keep the result,
+/// even if the terminal becomes usable again after the fade.
+#[gpui::test]
+fn dimming_keeps_only_a_shown_fading_save(cx: &mut TestAppContext) {
+    let mut h = titled(cx, "Build artifacts");
+    h.fading_save();
+    h.set_inert(true);
+    assert_eq!(h.status(), None);
+    assert_eq!(h.waiting_results(), [WAITING_SAVE]);
+    advance(h.cx, Duration::from_secs(5));
+    h.set_inert(false);
+    assert_eq!(h.status(), None);
+    assert_eq!(h.waiting_results(), [WAITING_SAVE]);
+    assert!(h.posted().is_empty());
+}
+
+/// A card that arrives after the line went away covered nothing. Even an open error fades
+/// with the save and must not turn into a waiting failure.
+#[gpui::test]
+fn a_disconnect_after_the_fade_keeps_nothing(cx: &mut TestAppContext) {
+    let mut h = titled(cx, "Build artifacts");
+    h.fading_save();
+    advance(h.cx, Duration::from_secs(5));
+    assert_eq!(h.status(), None);
+    h.set_inert(true);
+    assert!(h.waiting_results().is_empty());
+    assert!(h.posted().is_empty());
+}
+
+/// All tabs get the host outage, including ones the user already left. Neither switching
+/// away voluntarily nor dimming that hidden terminal should add a saved result.
+#[gpui::test]
+fn dimming_a_hidden_tab_leaves_its_save_out_of_downloads(cx: &mut TestAppContext) {
+    let mut h = titled(cx, "Build artifacts");
+    h.fading_save();
+    h.hide();
+    assert!(h.hidden_line().is_some());
+    assert!(h.waiting_results().is_empty());
+    h.set_inert(true);
+    h.leave_session();
+    assert!(h.waiting_results().is_empty());
+    assert!(h.posted().is_empty());
+}
+
+/// A window reset drops the terminal and its timers. The completed save must already be
+/// in Downloads by then and the only notice on reconnect must be the connection loss.
+#[gpui::test]
+fn a_reset_keeps_a_fading_save(cx: &mut TestAppContext) {
+    let mut h = titled(cx, "Build artifacts");
+    h.fading_save();
+    h.helm.break_channel();
+    h.cx.run_until_parked();
+    assert_eq!(h.waiting_results(), [WAITING_SAVE]);
+    assert!(h.posted().is_empty());
+    h.helm.connect(vec![test_support::sessions(&["s1"])]);
+    h.cx.run_until_parked();
+    assert_eq!(h.waiting_results(), [WAITING_SAVE]);
+    assert_eq!(
+        h.cx.update(|_, cx| notices::posted(cx)),
+        [Notice::ConnectionLost]
+    );
+}
+
+/// Reset retires hidden terminals too. Neither those nor an already expired line
+/// lost a visible result when the window went away.
+#[gpui::test]
+fn a_reset_leaves_hidden_or_faded_saves_alone(cx: &mut TestAppContext) {
+    for hidden in [true, false] {
+        let mut app = cx.new_app();
+        let mut h = titled(&mut app, "Build artifacts");
+        h.fading_save();
+        if hidden {
+            h.hide();
+            assert!(h.hidden_line().is_some());
+        } else {
+            advance(h.cx, Duration::from_secs(5));
+            assert!(h.hidden_line().is_none());
+        }
+        h.helm.break_channel();
+        h.cx.run_until_parked();
+        assert!(h.waiting_results().is_empty());
+    }
+}
+
 /// A success can fade while another app is in front. The result must still be there when the
 /// user returns, under the numbered name the helm chose, with no duplicate banner (R-9XT34).
 #[gpui::test]
@@ -4221,18 +4378,126 @@ fn a_result_seen_before_replacement_stays_seen(cx: &mut TestAppContext) {
     );
     h.end(0, Ok(saved("notes.txt", OpenOutcome::NotAsked)));
     assert_eq!(h.waiting_results().len(), 1);
-    h.cx.update(|_, cx| {
-        let waiting = waiting(cx).unwrap();
-        let id = waiting.read(cx).rows()[0].key();
-        waiting.update(cx, |results, cx| results.seen(&HashSet::from([id]), cx));
-    });
-    assert!(h.waiting_results().is_empty());
+    h.acknowledge_result();
     assert_eq!(h.hidden_line().as_deref(), Some("Saved to notes.txt"));
     h.end(1, Ok(saved("notes (1).txt", OpenOutcome::NotAsked)));
     assert_eq!(
         h.waiting_results(),
         ["Saved notes.txt from Build artifacts to notes (1).txt"]
     );
+}
+
+/// A replaced failure already waits. Leaving must add only the newest failure, and take both
+/// out of the queue of notices a host outage would otherwise post on return.
+#[gpui::test]
+fn departure_transfers_each_failure_once(cx: &mut TestAppContext) {
+    let mut h = titled(cx, "Build artifacts");
+    h.start_two_saves();
+    for save in 0..2 {
+        h.end(save, Err(TransferError::Lost(format!("reason {save}"))));
+    }
+    assert!(h.status().unwrap().contains("reason 1"));
+    let replaced = h.waiting_results();
+    assert_eq!(replaced.len(), 1);
+    assert!(replaced[0].contains("reason 0"));
+    h.hide();
+    assert_eq!(h.waiting_results(), replaced, "hiding a tab is not leaving");
+    h.leave_session();
+    assert_eq!(h.hidden_line(), None);
+    let both = h.waiting_results();
+    assert_eq!(both.len(), 2);
+    assert_eq!(both[0], replaced[0]);
+    assert!(both[1].contains("reason 1"));
+    h.leave_session();
+    h.set_inert(true);
+    assert_eq!(h.waiting_results(), both);
+    assert!(h.posted().is_empty());
+}
+
+/// A failed download can still be on the line after the user has read it in Downloads.
+/// Departure must drop its pending notice even though there's no longer a row to move.
+#[gpui::test]
+fn departure_does_not_recreate_a_seen_failure(cx: &mut TestAppContext) {
+    let mut h = titled(cx, "Build artifacts");
+    h.start_a_save();
+    h.cx.deactivate_window();
+    assert!(
+        !h.cx
+            .update(|window, cx| crate::ticker::is_active(window, cx))
+    );
+    h.end(0, Err(TransferError::Lost("connection reset".into())));
+    h.acknowledge_result();
+    assert_eq!(h.hidden_line().as_deref(), Some(LOST_DOWNLOAD));
+    h.leave_session();
+    assert_eq!(h.hidden_line(), None);
+    h.set_inert(true);
+    assert!(h.waiting_results().is_empty());
+    assert!(h.posted().is_empty());
+}
+
+/// A press already dismissed this failure. Switching sessions cannot make it unread again.
+#[gpui::test]
+fn departure_leaves_a_dismissed_failure_alone(cx: &mut TestAppContext) {
+    let mut h = titled(cx, "Build artifacts");
+    h.start_a_save();
+    h.save(Err(TransferError::Lost("connection reset".into())));
+    assert_eq!(h.status().as_deref(), Some(LOST_DOWNLOAD));
+    let away = h.at_cell(40, 5);
+    h.rest_on(away);
+    h.click(away);
+    assert_eq!(h.status(), None);
+    h.leave_session();
+    assert!(h.waiting_results().is_empty());
+    assert!(h.posted().is_empty());
+}
+
+/// The copy and save can fail in either order. Only the save belongs in Downloads. A later
+/// outage must still report the copy once, even if the save replaced it on the line.
+fn leave_with_both_failures(cx: &mut TestAppContext, copy_first: bool) {
+    let mut h = titled(cx, "Build artifacts");
+    h.on(Platform::Mac);
+    h.start_a_save();
+    let on = h.at_cell(2, 6);
+    h.start_copy(on, "notes.txt");
+    let copy = "Copy failed: unreadable";
+    let save = "Download failed: disk full, File: notes.txt";
+    for copying in [copy_first, !copy_first] {
+        let error = TransferError::Refused {
+            status: 502,
+            message: if copying { "unreadable" } else { "disk full" }.into(),
+        };
+        if copying {
+            h.read_back(Err(error));
+            assert_eq!(h.status().as_deref(), Some(copy));
+        } else {
+            h.save(Err(error));
+            assert_eq!(h.status().as_deref(), Some(save));
+        }
+    }
+    let failed = "Downloading notes.txt from Build artifacts failed: disk full";
+    h.leave_session();
+    assert_eq!(h.hidden_line().as_deref(), Some(copy));
+    assert_eq!(h.waiting_results(), [failed]);
+    assert!(h.posted().is_empty());
+    h.set_inert(true);
+    assert_eq!(h.waiting_results(), [failed]);
+    assert_eq!(
+        h.posted(),
+        ["Copying notes.txt from Build artifacts failed: unreadable"]
+    );
+}
+
+/// The save that lost the line to a copy is already waiting. Remove only its pending notice.
+#[gpui::test]
+fn departure_keeps_a_copy_failure_on_the_line(cx: &mut TestAppContext) {
+    leave_with_both_failures(cx, false);
+}
+
+/// A save can replace a copy failure. Once the save leaves, restore the copy's line and
+/// keep its pending notice so a later outage still explains why nothing was copied.
+#[gpui::test]
+fn departure_restores_a_replaced_copy_failure(cx: &mut TestAppContext) {
+    leave_with_both_failures(cx, true);
 }
 
 /// Why: a tab behind another one still exists, so asking only whether the terminal is there would put the report on a
@@ -4466,6 +4731,7 @@ fn a_reset_ends_a_save_with_the_generic_notice_alone(cx: &mut TestAppContext) {
     h.helm.break_channel();
     h.cx.run_until_parked();
     assert!(h.pending().abandoned(), "the reset dropped the request");
+    assert!(h.waiting_results().is_empty(), "the save never finished");
     assert_eq!(h.posted(), [""; 0], "the save says nothing of its own");
     h.helm.connect(vec![test_support::sessions(&["s1"])]);
     h.cx.run_until_parked();

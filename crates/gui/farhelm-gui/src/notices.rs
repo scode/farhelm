@@ -626,6 +626,12 @@ pub(crate) enum CopyReason {
 }
 
 impl CopyReason {
+    /// Use the same words and escaping when the copy first fails and when a parked
+    /// surface restores the line after handing a newer failure to Downloads.
+    pub(crate) fn failure_line(&self, id: impl Into<ElementId>) -> HostSentence {
+        self.append(HostSentence::new(id).text("Copy failed: "))
+    }
+
     /// Both the line and the banner use the original reason, including its direction isolation.
     pub(crate) fn append(&self, line: HostSentence) -> HostSentence {
         match self {
@@ -659,6 +665,12 @@ impl InterruptedCopy {
     /// Dismiss follows this copy across redraws, independently of the words of its notice.
     pub(crate) fn key(&self) -> u64 {
         self.occurrence
+    }
+
+    /// A parked surface can show this failure again after a newer save moves to Downloads.
+    /// Cancellation on losing the surface has no line to restore.
+    pub(crate) fn failure_line(&self, id: impl Into<ElementId>) -> Option<HostSentence> {
+        self.reason.as_ref().map(|reason| reason.failure_line(id))
     }
 
     /// The visible and spoken words share the same escaped file, title and reason (R-V5WP6).
