@@ -3,7 +3,7 @@ summary = "A directly integrated agent's surface: the transcript view a session'
 depends = ["crates/farhelm-helm-client","crates/farhelm-proto","crates/farhelm-proto/src/direct_agent","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch","crates/gui/farhelm-grid-model","crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/desktop","crates/gui/farhelm-gui/src/focus","crates/gui/farhelm-gui/src/harness","crates/gui/farhelm-gui/src/launcher","crates/gui/farhelm-gui/src/layers","crates/gui/farhelm-gui/src/prompt","crates/gui/farhelm-gui/src/session_list","crates/gui/farhelm-gui/src/store","crates/gui/farhelm-gui/src/terminal","crates/gui/farhelm-input-mapping","crates/gui/farhelm-gui/src/voice"]
 wire_depends = ["crates/farhelm-helm/src/sessions","crates/farhelm-supervisor/src/direct_agent","crates/farhelm-supervisor/src/service"]
 implements = ["direct-agents","security","session-view","attachments","keyboard-focus","desktop-chrome-and-ui","file-links","terminal-links","open-url-and-tunnels","helm-connection","notifications-alerts","session-status-row","terminal-core","templates-quick-launch","harness-antigravity","harness-codex","checkouts","sessions-restart"]
-implements_rules = ["R-SD8RV", "R-DKAHM", "R-M0DN7", "R-6VHWT", "R-EF4P7", "R-2P4J5", "R-3J7J9", "R-MC1DX", "R-27FD6", "R-WSGMQ", "R-B37QE","R-P62NG","R-1ZYR9","R-MSEN9","R-CR7XB","R-R5MY8"]
+implements_rules = ["R-SD8RV", "R-DKAHM", "R-M0DN7", "R-6VHWT", "R-EF4P7", "R-2P4J5", "R-3J7J9", "R-MC1DX", "R-27FD6", "R-WSGMQ", "R-B37QE","R-P62NG","R-1ZYR9","R-MSEN9","R-CR7XB","R-R5MY8","R-YA7TT","R-QJB3P"]
 
 [[owns]]
 path = "crates/gui/farhelm-gui/src/direct_agent.rs"
@@ -65,15 +65,15 @@ part's; how the surface keeps them is in `INTERNALS.md`.
   and count the rest (closed case above). Unsaved copies go with the UI session (replay and editing gaps in detail).
   After a reconnect, use one separate note for unresolved stops, setting changes, `/clear` and take-backs. Quote
   refusals the reconnect would erase without guessing what they answered. Never retry. See detail for pending changes,
-  delivery, dismissal and run changes.
+  delivery, dismissal and run changes. Apply the same draft retirement rule to an acknowledged `/permission`.
 - R-48NJ4: An undecodable binary frame, a repeated ID in the undelivered list or a catch-up shape breach (one snapshot,
   then the complete prompt record and list before any live event or replay marker) is a protocol fault the surface
   restarts on the terminal's fault ladder, ending on a red "Agent stream error" band. If no snapshot arrives within 60 s
   the attempt fails and the stream reconnects. Quiet after the snapshot is no fault, but the surface never goes live
   without the whole record and list.
-- R-67S0N: Beyond R-TVR0D, all agent/host text renders via the host-text element. Tab writes a choice ID escaped.
-  Returned messages follow R-3K9DF. Show an escaped copy beside any draft with hidden characters. Table content escapes
-  tabs too.
+- R-67S0N: Beyond R-TVR0D, all agent/host text renders via the host-text element. Tab escapes a permission label or a
+  Model or Effort ID. Returned messages follow R-3K9DF. Show an escaped copy beside any draft with hidden characters.
+  Table content escapes tabs too.
 - R-MVNCQ: The experimental notice comes only from the session's launch harness being experimental, never from a
   harness's name.
 - R-P8XKC: In the editor Enter sends the prompt (completed attachments alone count) or runs a picked row or a typed
@@ -91,7 +91,7 @@ part's; how the surface keeps them is in `INTERNALS.md`.
   even when settings fill the strip. With `Steer`, keep the draft if the shown destination changed and require confirmed
   audio support before recording and again before auto-send. Keep the recording for manual submission if the voice
   checks below fail. A child permission request alone blocks voice auto-send but leaves manual starts, steering and
-  Queue available.
+  Queue available. Reserve the single-line `/permission` built-in and require the disclosed choice (R-51AQN).
 - R-F20D9: Fold each uninterrupted stretch of thoughts and tool calls in a turn into one initially closed work-group row
   showing live counts (or `Thinking` / `Tool details`) and an inline amber failure count, settling on a matching normal
   turn end with a known duration to `Worked for <compact>` for a single uncut group or `Turn <compact>` on the last
@@ -289,14 +289,14 @@ later refusal and the note stay independently readable beside the editor even wi
 
 The note saying a prompt is back in the editor (cut off, refused, or retracted alongside other returned prompts) retires
 once the editor holds neither text nor attachment chips (by editing, Ctrl+C, removing the last chip, or dispatching
-`/model` or `/effort`; during a history walk count the text and chips of the draft set aside, R-F8PMQ), when `/clear` is
-dispatched (even if attachment chips remain, since they belong to the next prompt, R-QHC43), or when leaving a history
-walk saves the put-back draft to history, including on Ctrl+C, a chip edit, an unchanged paste or a dispatched setting
-(leaving the set-aside draft out of the editor, R-F8PMQ; stepping back out of a walk with `Down` keeps the note).
-Uploads still under way do not hold the note. The note also retires when the closed status line replaces the editor
-(R-F20D9), even with a kept draft or visible chips. When that note also counted other prompts handed back, retiring it
-keeps that standalone count (and its lost-attachment count) rather than clearing the note. On a closed surface the
-standalone count omits the Up hint.
+`/model` or `/effort` or consuming an acknowledged `/permission` draft. During a history walk count the text and chips
+of the draft set aside, R-F8PMQ), when `/clear` is dispatched (even if attachment chips remain, since they belong to the
+next prompt, R-QHC43), or when leaving a history walk saves the put-back draft to history, including on Ctrl+C, a chip
+edit, an unchanged paste or a dispatched setting (leaving the set-aside draft out of the editor, R-F8PMQ; stepping back
+out of a walk with `Down` keeps the note). Uploads still under way do not hold the note. The note also retires when the
+closed status line replaces the editor (R-F20D9), even with a kept draft or visible chips. When that note also counted
+other prompts handed back, retiring it keeps that standalone count (and its lost-attachment count) rather than clearing
+the note. On a closed surface the standalone count omits the Up hint.
 
 A setting change sends no prompt and settles none. A refusal leaves every note about prompts alone. Dispatching the
 change can retire a put-back note only as above. A note naming a prompt beside a draft, one naming a possibly delivered
@@ -491,10 +491,10 @@ for assistive technology), and a command's refusal that quotes a typed value are
 text at layout line breaks. Expand layout tabs outside tables. In table content, including literal surplus lines, show
 tabs as visible escapes.
 
-Tab puts a choice ID in the editor escaped. A prompt put back is what went out, except for a first word R-3K9DF escapes.
-If any layout line of the current draft needs spelling out, show the whole draft as escaped host sentences below the
-editor, including for assistive technology. Keep a cue in view while the copy scrolls. This applies through edits, even
-after the user removes the slash.
+Tab escapes the permission label or the Model or Effort ID and retains the raw picked identity. A prompt put back is
+what went out, except for a first word R-3K9DF escapes. If any layout line of the current draft needs spelling out, show
+the whole draft as escaped host sentences below the editor, including for assistive technology. Keep a cue in view while
+the copy scrolls. This applies through edits, even after the user removes the slash.
 
 Use a `HostSentence` for the activity line's operation too. Take only the tool title's first layout line. Use the
 sentence's `accessible_name()` for the operation and leave the ticking seconds and the state glyph out of the line's
@@ -530,6 +530,9 @@ test:tests.rs::the_experimental_notice_names_no_agent, review
 
 ### R-P8XKC: Enter sends, Shift+Enter breaks the line
 
+A permission setting never answers a permission request. A blocking form prevents a live permission change, including a
+typed value. Preserve the draft and never fall through to sending it as text.
+
 These keys reach the editor only when dictation has not taken them (R-6VHWT).
 
 With `Steer`, Enter on a message during a turn addresses the turn shown. Keep the draft if the destination changed
@@ -547,12 +550,12 @@ for immediate send and queueing alike. When shown for a drawn menu, the hint say
 does it say what Enter and Tab do. Enter runs that row or holds back as R-51AQN says. On a typed part of a command whose
 menu went away without Escape it opens the menu again and does nothing else, where there is room. While a blocking form
 waits it says so instead (R-YC4WY). Otherwise Enter goes by what the draft is (R-51AQN). A picked row runs. A message
-that came back or was dictated goes to the agent. Typed text that is one line and exactly `/clear`, or `/model` or
-`/effort` with or without a value (trailing spaces aside), runs that command. Send any other text as typed, even a
-built-in's name with a line break (U+2028 and U+2029 included) or with spaces before its slash. A completed attachment
-alone is a prompt for Enter, sent as above. Enter in the editor never answers a permission request, even on a second
-press long after sending. Tab into the answers leaves none selected. Enter there requires a choice made with Up or Down
-(R-N40W8).
+that came back or was dictated goes to the agent. Typed text that is one line and exactly `/clear`, or `/model`,
+`/effort` or `/permission` with or without a value (trailing spaces aside), runs that command. Send any other text as
+typed, even a built-in's name with a line break (U+2028 and U+2029 included) or with spaces before its slash. A
+completed attachment alone is a prompt for Enter, sent as above. Enter in the editor never answers a permission request,
+even on a second press long after sending. Tab into the answers leaves none selected. Enter there requires a choice made
+with Up or Down (R-N40W8).
 
 From when the microphone opens until the user sends or cancels, or something interrupts it, show neither the ordinary
 nor the menu hint, visibly or to assistive technology: Escape then cancels the dictation (R-Y35VV). The steering hint
@@ -576,7 +579,8 @@ except on a consequential review (R-K1HWE). With focus in the permission answers
 Shift+Enter breaks a line in a plain text field or write-in. An optional question starts minimized. While it stays
 there, Enter, Queue, the slash menu and its shortcuts keep their ordinary meanings.
 
-enforced_by: test:tests/questions.rs::a_waiting_form_holds_back_a_prompt_and_a_clear,
+enforced_by: test:crates/gui/farhelm-gui/src/direct_agent/tests/slash_menu.rs::permission_reopens_before_consent,
+test:tests/questions.rs::a_waiting_form_holds_back_a_prompt_and_a_clear,
 test:tests/draft_kind.rs::enter_requests_choices_even_after_escape,
 test:tests/slash_menu.rs::a_request_for_choices_can_be_retried,
 test:tests/questions.rs::an_optional_form_leaves_steering_and_queue_available,

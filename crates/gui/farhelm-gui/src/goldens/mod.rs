@@ -1151,6 +1151,114 @@ static SCENES: &[Scene] = &[
         },
     },
     Scene {
+        name: "direct-agent-prompt-permission-codex-wide",
+        size: (1074., 944.),
+        draw: direct_agent::draw,
+        setup: |state, window, cx| {
+            window.set_driver_enabled(true);
+            direct_agent::setup(state, direct_agent::Frame::PermissionPreview, cx);
+        },
+    },
+    Scene {
+        name: "direct-agent-prompt-permission-codex-compact",
+        size: (414., 1004.),
+        draw: direct_agent::draw,
+        setup: |state, window, cx| {
+            window.set_driver_enabled(true);
+            direct_agent::setup(state, direct_agent::Frame::PermissionPreview, cx);
+        },
+    },
+    Scene {
+        name: "direct-agent-prompt-permission-bypass-wide",
+        size: (1074., 944.),
+        draw: direct_agent::draw,
+        setup: |state, window, cx| {
+            window.set_driver_enabled(true);
+            direct_agent::setup(state, direct_agent::Frame::PermissionBypass, cx);
+        },
+    },
+    Scene {
+        name: "direct-agent-prompt-permission-bypass-compact",
+        size: (414., 1004.),
+        draw: direct_agent::draw,
+        setup: |state, window, cx| {
+            window.set_driver_enabled(true);
+            direct_agent::setup(state, direct_agent::Frame::PermissionBypass, cx);
+        },
+    },
+    Scene {
+        name: "direct-agent-prompt-permission-slash-wide",
+        size: (1074., 944.),
+        draw: direct_agent::draw,
+        setup: |state, window, cx| {
+            window.set_driver_enabled(true);
+            direct_agent::setup(state, direct_agent::Frame::PermissionSlash, cx);
+        },
+    },
+    Scene {
+        name: "direct-agent-prompt-permission-slash-compact",
+        size: (414., 1004.),
+        draw: direct_agent::draw,
+        setup: |state, window, cx| {
+            window.set_driver_enabled(true);
+            direct_agent::setup(state, direct_agent::Frame::PermissionSlash, cx);
+        },
+    },
+    Scene {
+        name: "direct-agent-prompt-permission-agy-slash-wide",
+        size: (1074., 944.),
+        draw: direct_agent::draw,
+        setup: |state, window, cx| {
+            window.set_driver_enabled(true);
+            direct_agent::setup(state, direct_agent::Frame::PermissionAgySlash, cx);
+        },
+    },
+    Scene {
+        name: "direct-agent-prompt-permission-agy-slash-compact",
+        size: (414., 1004.),
+        draw: direct_agent::draw,
+        setup: |state, window, cx| {
+            window.set_driver_enabled(true);
+            direct_agent::setup(state, direct_agent::Frame::PermissionAgySlash, cx);
+        },
+    },
+    Scene {
+        name: "direct-agent-prompt-permission-pending-wide",
+        size: (1074., 944.),
+        draw: direct_agent::draw,
+        setup: |state, window, cx| {
+            window.set_driver_enabled(true);
+            direct_agent::setup(state, direct_agent::Frame::PermissionStaged, cx);
+        },
+    },
+    Scene {
+        name: "direct-agent-prompt-permission-pending-compact",
+        size: (414., 1004.),
+        draw: direct_agent::draw,
+        setup: |state, window, cx| {
+            window.set_driver_enabled(true);
+            direct_agent::setup(state, direct_agent::Frame::PermissionStaged, cx);
+        },
+    },
+    Scene {
+        name: "direct-agent-prompt-permission-unavailable",
+        size: (414., 680.),
+        draw: direct_agent::draw,
+        setup: |state, window, cx| {
+            window.set_driver_enabled(true);
+            direct_agent::setup(state, direct_agent::Frame::PermissionUnavailable, cx);
+        },
+    },
+    Scene {
+        name: "direct-agent-prompt-permission-no-match",
+        size: (414., 680.),
+        draw: direct_agent::draw,
+        setup: |state, window, cx| {
+            window.set_driver_enabled(true);
+            direct_agent::setup(state, direct_agent::Frame::PermissionNoMatch, cx);
+        },
+    },
+    Scene {
         name: "direct-agent-prompt-model-preview",
         size: (1074., 944.),
         draw: direct_agent::draw,

@@ -300,7 +300,7 @@ pub const MAX_SESSION_ID_BYTES: usize = 1024;
 /// defaults never travel here: the helm resolves them into a concrete launch
 /// bundle before it sends a create.
 ///
-/// `protocol_version_is_pinned_at_128` (renamed at every bump) and
+/// `protocol_version_is_pinned_at_129` (renamed at every bump) and
 /// `unknown_control_message_tag_fails_decode` below, plus the loop-level
 /// teardown test in the farhelm crate's e2e suite, pin the number and the
 /// fact that an unknown message tag is fatal rather than ignored.
@@ -311,7 +311,7 @@ pub const MAX_SESSION_ID_BYTES: usize = 1024;
 /// future bump records its reason in the commit that makes it, and in
 /// the module spec tree when it establishes a wire contract later readers
 /// need; this comment states only the rules in force.
-pub const PROTOCOL_VERSION: u32 = 128;
+pub const PROTOCOL_VERSION: u32 = 129;
 
 /// The supervisor database's current schema version: the one this build's
 /// supervisor creates, migrates older databases up to, and refuses to open
@@ -1344,6 +1344,10 @@ pub struct SessionInfo {
     /// Older peers omit it and older decoders ignore it, so no protocol bump is needed.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub screen_yolo: bool,
+    /// Direct agent evidence for this listing only. A cached reading
+    /// cannot establish current restrictions or authorize a command.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub permission_summary: Option<direct_agent::permissions::PermissionSummary>,
     pub id: String,
     pub title: String,
     /// Seconds since the Unix epoch when this session was created —
@@ -5250,6 +5254,30 @@ pub enum ControlMsg {
     /// freshly recomputed `restart_offer`) so a caller does not have to
     /// re-list to see it.
     SessionRestarted { req_id: u64, session: SessionInfo },
+    /// Read back only the offer on the requesting connection's existing
+    /// attachment. This is a precondition check, never a new viewer.
+    ReadPermissionOffer {
+        req_id: u64,
+        session_id: String,
+        binding: direct_agent::permissions::PermissionBinding,
+    },
+    PermissionOffered {
+        req_id: u64,
+        offer: Box<direct_agent::permissions::PermissionOffer>,
+    },
+    /// A separate operation keeps permission grants out of the opaque
+    /// direct stream. The supervisor consumes the revision on admission.
+    ChangePermission {
+        req_id: u64,
+        session_id: String,
+        change: direct_agent::permissions::PermissionChange,
+    },
+    /// The host saved the request. The agent can still refuse the change.
+    PermissionRecorded {
+        req_id: u64,
+        request: [u8; 16],
+        session: SessionInfo,
+    },
     /// Snapshot the target's display facts and whether any client has one of
     /// its terminals open. Full-authority only: session credentials must use
     /// the approved agent-request relay rather than inspecting targets directly.
@@ -5914,6 +5942,8 @@ impl ControlMsg {
             | ControlMsg::SessionDeletedOrSealed { req_id, .. }
             | ControlMsg::SessionRestarted { req_id, .. }
             | ControlMsg::ResumeGoalInspected { req_id, .. }
+            | ControlMsg::PermissionOffered { req_id, .. }
+            | ControlMsg::PermissionRecorded { req_id, .. }
             | ControlMsg::PromptTarget { req_id, .. }
             | ControlMsg::SessionPrompted { req_id }
             | ControlMsg::SessionRenamed { req_id, .. }
@@ -5953,6 +5983,8 @@ impl ControlMsg {
             | ControlMsg::DeleteSessionOrSeal { .. }
             | ControlMsg::RestartSession { .. }
             | ControlMsg::InspectResumeGoal { .. }
+            | ControlMsg::ReadPermissionOffer { .. }
+            | ControlMsg::ChangePermission { .. }
             | ControlMsg::PromptTargetInfo { .. }
             | ControlMsg::PromptSession { .. }
             | ControlMsg::RenameSession { .. }
@@ -6018,6 +6050,8 @@ impl ControlMsg {
             | ControlMsg::DeleteSessionOrSeal { req_id, .. }
             | ControlMsg::RestartSession { req_id, .. }
             | ControlMsg::InspectResumeGoal { req_id, .. }
+            | ControlMsg::ReadPermissionOffer { req_id, .. }
+            | ControlMsg::ChangePermission { req_id, .. }
             | ControlMsg::PromptTargetInfo { req_id, .. }
             | ControlMsg::PromptSession { req_id, .. }
             | ControlMsg::RenameSession { req_id, .. }
@@ -6061,6 +6095,8 @@ impl ControlMsg {
             | ControlMsg::SessionDeletedOrSealed { .. }
             | ControlMsg::SessionRestarted { .. }
             | ControlMsg::ResumeGoalInspected { .. }
+            | ControlMsg::PermissionOffered { .. }
+            | ControlMsg::PermissionRecorded { .. }
             | ControlMsg::PromptTarget { .. }
             | ControlMsg::SessionPrompted { .. }
             | ControlMsg::SessionRenamed { .. }
@@ -6156,6 +6192,10 @@ impl ControlMsg {
             ControlMsg::InspectResumeGoal { .. } => "InspectResumeGoal",
             ControlMsg::ResumeGoalInspected { .. } => "ResumeGoalInspected",
             ControlMsg::SessionRestarted { .. } => "SessionRestarted",
+            ControlMsg::ReadPermissionOffer { .. } => "ReadPermissionOffer",
+            ControlMsg::ChangePermission { .. } => "ChangePermission",
+            ControlMsg::PermissionOffered { .. } => "PermissionOffered",
+            ControlMsg::PermissionRecorded { .. } => "PermissionRecorded",
             ControlMsg::PromptTargetInfo { .. } => "PromptTargetInfo",
             ControlMsg::PromptTarget { .. } => "PromptTarget",
             ControlMsg::PromptSession { .. } => "PromptSession",
@@ -7065,6 +7105,7 @@ mod tests {
             terminal_missing: false,
             unsaved_conversation: None,
             screen_yolo: false,
+            permission_summary: None,
             claude_trust_prompt: false,
             unknown_authoritative: false,
             workspace_trust_prompt: false,
@@ -7111,6 +7152,20 @@ mod tests {
         });
         let mut info: SessionInfo = serde_json::from_value(value).expect("old sender");
         assert!(!info.screen_yolo);
+        assert_eq!(info.permission_summary, None);
+        assert!(
+            serde_json::to_value(&info)
+                .unwrap()
+                .get("permission_summary")
+                .is_none()
+        );
+        info.permission_summary = Some(direct_agent::permissions::PermissionSummary {
+            pending_elevation: true,
+            ..Default::default()
+        });
+        let decoded: SessionInfo =
+            serde_json::from_value(serde_json::to_value(&info).unwrap()).unwrap();
+        assert_eq!(decoded.permission_summary, info.permission_summary);
         assert!(
             serde_json::to_value(&info)
                 .unwrap()
@@ -7607,6 +7662,7 @@ mod tests {
             terminal_missing: false,
             unsaved_conversation: None,
             screen_yolo: false,
+            permission_summary: None,
             claude_trust_prompt: false,
             unknown_authoritative: false,
             workspace_trust_prompt: false,
@@ -8137,6 +8193,9 @@ mod tests {
     /// Version 128 requires the supervisor to honor Stop's work check.
     /// An older supervisor would ignore it and could kill an agent that
     /// started working since the user clicked Stop.
+    /// Version 129 separates a permission choice from ordinary viewer
+    /// input. An older supervisor accepts mode writes without checking
+    /// which viewer saw the offer.
     /// Pinning the value here makes an accidental re-bump (or a forgotten
     /// one, if a later change needed it) a loud test failure rather than
     /// a silent drift discovered only by two builds refusing to talk to each other.
@@ -8147,8 +8206,8 @@ mod tests {
     /// an edit per bump; this test and the literal-30 skew check below are
     /// the places the number itself is asserted.
     #[farhelm_testtrace::test]
-    fn protocol_version_is_pinned_at_128() {
-        assert_eq!(PROTOCOL_VERSION, 128);
+    fn protocol_version_is_pinned_at_129() {
+        assert_eq!(PROTOCOL_VERSION, 129);
     }
 
     /// An edit omits empty clears and carries only the requested removals.
@@ -9846,6 +9905,7 @@ mod tests {
             terminal_missing: false,
             unsaved_conversation: None,
             screen_yolo: false,
+            permission_summary: None,
             claude_trust_prompt: false,
             unknown_authoritative: false,
             workspace_trust_prompt: false,
@@ -10090,6 +10150,7 @@ mod tests {
             terminal_missing: false,
             unsaved_conversation: None,
             screen_yolo: false,
+            permission_summary: None,
             claude_trust_prompt: false,
             unknown_authoritative: false,
             workspace_trust_prompt: false,
@@ -10155,6 +10216,7 @@ mod tests {
             terminal_missing: false,
             unsaved_conversation: None,
             screen_yolo: false,
+            permission_summary: None,
             claude_trust_prompt: false,
             unknown_authoritative: false,
             workspace_trust_prompt: false,
@@ -10310,6 +10372,7 @@ mod tests {
             terminal_missing: false,
             unsaved_conversation: None,
             screen_yolo: false,
+            permission_summary: None,
             claude_trust_prompt: false,
             unknown_authoritative: false,
             workspace_trust_prompt: false,
@@ -10362,6 +10425,7 @@ mod tests {
             terminal_missing: false,
             unsaved_conversation: None,
             screen_yolo: false,
+            permission_summary: None,
             claude_trust_prompt: false,
             unknown_authoritative: false,
             workspace_trust_prompt: false,
@@ -10410,6 +10474,7 @@ mod tests {
             terminal_missing: false,
             unsaved_conversation: None,
             screen_yolo: false,
+            permission_summary: None,
             claude_trust_prompt: false,
             unknown_authoritative: false,
             workspace_trust_prompt: false,
@@ -10524,6 +10589,7 @@ mod tests {
             terminal_missing: false,
             unsaved_conversation: None,
             screen_yolo: false,
+            permission_summary: None,
             claude_trust_prompt: false,
             unknown_authoritative: false,
             workspace_trust_prompt: false,
@@ -11324,6 +11390,7 @@ mod tests {
                 terminal_missing: false,
                 unsaved_conversation: None,
                 screen_yolo: false,
+                permission_summary: None,
                 claude_trust_prompt: false,
                 unknown_authoritative: false,
                 workspace_trust_prompt: false,
@@ -11554,6 +11621,7 @@ mod tests {
                 terminal_missing: false,
                 unsaved_conversation: None,
                 screen_yolo: false,
+                permission_summary: None,
                 claude_trust_prompt: false,
                 unknown_authoritative: false,
                 workspace_trust_prompt: false,
@@ -11708,6 +11776,7 @@ mod tests {
                         terminal_missing: false,
                         unsaved_conversation: None,
                         screen_yolo: false,
+                        permission_summary: None,
                         claude_trust_prompt: false,
                         unknown_authoritative: false,
                         workspace_trust_prompt: false,
@@ -12335,6 +12404,7 @@ mod tests {
                 terminal_missing: false,
                 unsaved_conversation: None,
                 screen_yolo: false,
+                permission_summary: None,
                 claude_trust_prompt: false,
                 unknown_authoritative: false,
                 workspace_trust_prompt: false,

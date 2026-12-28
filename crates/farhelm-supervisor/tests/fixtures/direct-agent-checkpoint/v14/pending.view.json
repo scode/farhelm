@@ -1,0 +1,36 @@
+{
+  "snapshot": {
+    "conversation": 0,
+    "meta": {
+      "config_options": [
+        {
+          "category": "model",
+          "choices": [
+            {
+              "id": "pro",
+              "name": "Pro"
+            },
+            {
+              "id": "flash",
+              "name": "Flash"
+            }
+          ],
+          "current": "pro",
+          "id": "model",
+          "name": "Model"
+        }
+      ],
+      "mid_turn_behavior": "split"
+    },
+    "pending": {
+      "id": 2,
+      "kind": {
+        "t": "settings"
+      }
+    },
+    "phase": "ready",
+    "run": "unknown",
+    "t": "snapshot"
+  },
+  "status": "CoreStatus { run_id: None, phase: Ready, turn: None, waiting: false, exit: None, error: None, last_activity_ms: 0, conversation: Some(\"conv-1\"), yolo_latched: false, ended_before_opening: false, restart_settling: false, has_background_work: false, background_work_unknown: false }"
+}

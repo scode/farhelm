@@ -2705,6 +2705,7 @@ mod tests {
                 last_activity_ms: activity_ms,
                 conversation: None,
                 yolo_latched: false,
+                permission_summary: None,
                 ended_before_opening: false,
                 restart_settling: false,
                 has_background_work: false,

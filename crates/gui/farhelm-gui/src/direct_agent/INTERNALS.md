@@ -94,7 +94,8 @@ links are found and followed.
   menu, including their accessible names. Explain an idle pick's lifetime in both choice menus and the strip's
   accessible description (phase conditions in detail). Outside composition, plain Page Up and Page Down from the editor
   scroll an overflowing choice menu with a note without moving the highlight. An unverified pair never settles a setting
-  on reconnect. Clicks and `/clear` require the conversation shown uncovered. `/clear` keeps chips.
+  on reconnect. Clicks and `/clear` require the conversation shown uncovered. `/clear` keeps chips. For live permissions
+  require a fresh activation of a fully visible, unchanged offer.
 
 **Keys, attachments, drafts and copy**
 
@@ -791,6 +792,13 @@ test:tests/tables.rs::an_inert_table_has_no_controls, test:tests/reach.rs::leavi
 
 ### R-51AQN: The slash-command menu's lifecycle
 
+For permission choices these checks override the ordinary early-key, oversized-row and offscreen exceptions below. Match
+the whole immutable offer including binding, timing, risk and evidence. A change never redirects a pick. Enter on closed
+or restored text first reveals the menu. Require the same draft and complete selected row in the presented and drawn
+frames. Even after arrows, reveal a clipped choice without applying it. Never save a key to activate later or honor
+repeats. The strip checks its presented highlight independently of placement. Tab writes the escaped label while
+retaining the picked native identity. The command word alone selects no permission.
+
 Keep the draft's meaning beside its text (R-F8PMQ).
 
 - **Typed.** Without the menu Enter reads the text (R-P8XKC). Farhelm wins ties.
@@ -810,12 +818,12 @@ editor close the menu but keep picks (R-F20D9).
 
 Open on user edits of one-line drafts starting with `/`, never restoration. Enter reopens without sending if a typed
 fragment still matches after a close without Escape, there's room and no blocking form waits. Include unfinished values
-such as `/model p`. Whole offered commands and resolved choices take one Enter. A typed bare `/model` or `/effort` with
-optional trailing spaces is complete. With the menu closed, Enter on either requests choices even after Escape. Running
-a picked setting command also requests choices. Neither sends anything. Keep the draft and explain a blocking form,
-missing setting or choices, or (outside a history walk) too little room before filling anything. Otherwise fill in the
-command and open its choices. During a history walk fill only, without opening choices. Carry the gesture's mark
-(R-35JH4).
+such as `/model p`. Except for permission changes, whole offered commands and resolved choices take one Enter. A typed
+bare `/model` or `/effort` with optional trailing spaces is complete. With the menu closed, Enter on either requests
+choices even after Escape. Running a picked setting command also requests choices. Neither sends anything. Keep the
+draft and explain a blocking form, missing setting or choices, or (outside a history walk) too little room before
+filling anything. Otherwise fill in the command and open its choices. During a history walk fill only, without opening
+choices. Carry the gesture's mark (R-35JH4).
 
 Cap the never-focus popover (R-RWZ0K, R-9B0KF) above activity, request and editor together (R-JARBF, R-N40W8). Shift+Tab
 reaches the transcript without closing. Clicking refocuses the editor (R-7Q1B1, R-J71VR). Hover only shades (R-9GM3R).
@@ -837,8 +845,8 @@ labels.
 Enter, Tab and clicks share one check (R-G9KB0, R-TS3VJ, R-YT23K).
 
 - Require this opening, draft, attachment and row shown and drawn, highlighted for keys, wholly visible (top edge for
-  oversized rows). Keys honor arrow picks even offscreen (R-P2EH0). On mismatch a key only scrolls. Before presentation
-  for this draft, keys use their draw (R-5NHH8).
+  oversized rows). Keys honor ordinary arrow picks even offscreen (R-P2EH0). On mismatch a key only scrolls. Before
+  presentation for this draft, keys use their draw (R-5NHH8).
 - Without room treat it as closed except for Escape. If shown without room, Enter follows the draft until shown open.
   After automatic closure or room loss, Enter waits for the menu to disappear even across edits.
 - Clicks need the same row under the pointer through release, unchanged draft (Undo cancels), rows, placement and scroll
@@ -869,7 +877,9 @@ uncertain-send and upload notices apart across refreshes.
 Forms arriving over the menu wait on the activity line (R-YC4WY). Typing `/` puts away automatically opened forms. While
 a blocking one waits refuse `/clear` and bare requests for choices locally. The host refuses submitted setting values.
 
-enforced_by: test:tests.rs::a_clear_with_something_in_the_way_keeps_the_draft,
+enforced_by:
+test:crates/gui/farhelm-gui/src/direct_agent/tests/slash_menu.rs::permission_tab_never_adopts_a_new_revision,
+test:tests.rs::a_clear_with_something_in_the_way_keeps_the_draft,
 test:tests/draft_kind.rs::enter_requests_choices_even_after_escape,
 test:tests/slash_menu.rs::a_request_for_choices_can_be_retried,
 test:tests/slash_menu.rs::a_request_for_choices_waits_for_room,
@@ -1039,6 +1049,8 @@ test:tests.rs::a_set_aside_completed_agent_command_keeps_its_record_in_the_histo
 test:tests.rs::a_set_aside_typed_clear_still_runs_farhelms_clear
 
 ### R-K1HWE: Where the answer keys are read
+
+These shortcuts answer requests only. Live permission settings have their own presentation and repeat guards (R-51AQN).
 
 Beyond R-N40W8 and the GUI's R-AMSNJ, the surface's root `capture_key_down` reads `y`, `a`, `n` and the digits 1 to 9 as
 permission shortcuts only while an answer button has focus. In the editor they type. Alt or Option with one of those

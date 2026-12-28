@@ -43,7 +43,7 @@ container and sandbox specifics are in the environments parts.
 - R-6BT3F: After an older supervisor database is restored, a session whose agent still runs from a later Restart shows
   that agent and its real status, so Restart asks as usual. If something from a later Restart may still run but cannot
   be read, the session shows as unknown, not as ended. A directly integrated agent found this way shows as unknown until
-  it reports its status.
+  it reports its status. Restored state alone proves neither current checks nor live authority.
 
 **After a reboot**
 
@@ -254,6 +254,10 @@ stated in its setup plan.
 enforced_by: review
 
 ### R-6BT3F: An agent restarted after the restored backup
+
+Until live identity and evidence are established, show no green shield and offer no permission change. Trust
+current-format continuity only for the same running process and conversation with an uninterrupted journal. Keep
+evidence of possible unrestricted access on a gap.
 
 Farhelm drops the backup's status as soon as it finds a later launch of a directly integrated agent and keeps trying to
 reach it without a supervisor restart (R-N0Z5E).

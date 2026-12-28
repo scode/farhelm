@@ -65,6 +65,13 @@ pub(super) enum Action {
         /// request reaches the host. Its disappearance answers nothing here.
         pending_at_send: Option<u64>,
     },
+    /// A native permission change is acknowledged by its command
+    /// response or the same pending request in a fresh snapshot.
+    Permission {
+        request: [u8; 16],
+        choice: String,
+        conversation: u64,
+    },
     Clear(u64),
     Queued {
         id: String,
@@ -161,6 +168,22 @@ impl Actions {
     pub(super) fn clear(&mut self, chat: Chat<'_>) {
         self.acted(chat);
         self.track(Action::Clear(chat.conversation));
+    }
+
+    /// A reconnect can replace the command channel before the reply.
+    /// Keep its identity with the other interrupted actions across remounts.
+    pub(super) fn permission(&mut self, request: [u8; 16], choice: String, chat: Chat<'_>) {
+        self.acted(chat);
+        self.track(Action::Permission {
+            request,
+            choice,
+            conversation: chat.conversation,
+        });
+    }
+
+    pub(super) fn permission_answered(&mut self, request: [u8; 16]) {
+        self.items
+            .retain(|(_, action)| !matches!(action, Action::Permission { request: id, .. } if *id == request));
     }
 
     /// Only another choice of this option supersedes it. Track choices made during
@@ -478,6 +501,18 @@ impl Actions {
                         }
                     }
                     true
+                }
+                Action::Permission { request, choice, conversation } => {
+                    // After reconnect the effect can settle the uncertainty note.
+                    // It cannot acknowledge the command or consume the draft.
+                    !chat.transcript.meta().permissions.as_deref().is_some_and(|offer| {
+                        match &offer.pending {
+                            Some(pending) => pending.request == *request,
+                            None => *stage == Stage::Shown && chat.conversation == *conversation
+                                && offer.current.as_ref() == Some(&*choice)
+                                && offer.summary.source == farhelm_proto::direct_agent::permissions::PermissionEvidence::Reported,
+                        }
+                    })
                 }
                 Action::Clear(number) => {
                     if chat.conversation > *number {

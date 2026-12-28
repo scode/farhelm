@@ -3674,6 +3674,37 @@ mod tests {
             })
             .collect();
         let current_mode = modes[MAX_KEPT_LIST - 1].id.clone();
+
+        // The offer occupies its own budget even when the old mode and
+        // config lists are full. No prefix of it can authorize a choice.
+        use farhelm_proto::direct_agent::permissions::*;
+        let mut offer = PermissionOffer {
+            binding: Some(PermissionBinding {
+                viewer: [255; 16],
+                run: [255; 16],
+                conversation: u64::MAX,
+                revision: u64::MAX,
+            }),
+            scope: PermissionScope::Immediately,
+            choices: (0..MAX_PERMISSION_CHOICES)
+                .map(|i| PermissionChoice {
+                    id: format!("mode-{i}"),
+                    name: "mode".into(),
+                    explanation: None,
+                    risk: PermissionRisk::Unknown,
+                })
+                .collect(),
+            current: Some("mode-0".into()),
+            pending: None,
+            summary: PermissionSummary::default(),
+
+            restore_on_clear: None,
+            unavailable: None,
+        };
+        let remaining = MAX_PERMISSION_OFFER_BYTES - serde_json::to_vec(&offer).unwrap().len();
+        offer.choices[0].explanation = Some("\u{1}".repeat(remaining / 6));
+        offer.validate().unwrap();
+        assert!(serde_json::to_vec(&offer).unwrap().len() >= MAX_PERMISSION_OFFER_BYTES - 8);
         let config_options: Vec<ConfigOption> = (0..MAX_KEPT_LIST)
             .map(|option| {
                 let choices: Vec<ConfigChoice> = (0..MAX_KEPT_LIST)
@@ -3799,6 +3830,7 @@ mod tests {
                 phase: DirectAgentPhase::Ready,
                 run: farhelm_proto::FailedRun::Id([0xff; 16]),
                 meta: SessionMeta {
+                    permissions: Some(Box::new(offer.clone())),
                     modes,
                     current_mode: Some(current_mode.clone()),
                     config_options: config_options.clone(),
@@ -3844,6 +3876,11 @@ mod tests {
                 "{kind} modes"
             );
             assert_eq!(state.pending_questions, pending_questions, "{kind} modes");
+            assert_eq!(
+                state.meta.permissions.as_deref(),
+                Some(&offer),
+                "{kind} modes"
+            );
             assert_eq!(state.meta.context, None, "{kind} modes");
             assert_eq!(state.queued_prompts, queued_prompts, "{kind} modes");
             assert_eq!(

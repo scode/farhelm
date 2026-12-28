@@ -184,18 +184,29 @@ fn an_exited_sessions_card_says_exited_and_names_its_commands_program() {
 /// R-XJB4D, R-X3YRS: a directly integrated agent's protocol reporting a switch to a mode without asking is observed
 /// YOLO like a status-line reading, and the card was where the desktop once kept reading it as Guarded. The card must
 /// add the observation without dropping the launch facts, so the user still sees that the session started Guarded.
-/// Specified: a Guarded Antigravity (Farhelm) session's agent line reads `Antigravity (Farhelm) · Guarded` without the
-/// latch and `Antigravity (Farhelm) · Guarded, YOLO observed` with it.
+/// A missing report leaves current permissions unknown. A legacy latch
+/// alone gives a warning without attributing it to an observation.
 #[test]
 fn a_direct_agents_card_adds_yolo_observed_and_keeps_its_guarded_launch() {
     let row = local_session("d").launch(agent("antigravity-acp", json!("guarded")));
     assert_eq!(
         summary_of(&row).agent.accessible_name(),
-        "Antigravity (Farhelm) · Guarded"
+        "Antigravity (Farhelm) · Guarded · Current permissions are unknown"
     );
+    let row = row.screen_yolo();
     assert_eq!(
-        summary_of(&row.screen_yolo()).agent.accessible_name(),
-        "Antigravity (Farhelm) · Guarded, YOLO observed"
+        summary_of(&row).agent.accessible_name(),
+        "Antigravity (Farhelm) · Guarded · The agent may have run without permission checks"
+    );
+    let observed = farhelm_proto::direct_agent::permissions::PermissionSummary {
+        observed_unrestricted: true,
+        ..Default::default()
+    };
+    assert_eq!(
+        summary_of(&row.permission_summary(observed))
+            .agent
+            .accessible_name(),
+        "Antigravity (Farhelm) · Guarded · YOLO observed"
     );
 }
 

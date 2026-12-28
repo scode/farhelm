@@ -189,6 +189,9 @@ use super::prompts::{
     After, LossWarnings, MAX_UNREAD, PromptRecord, PromptState, Undelivered, UndeliveredList,
 };
 use agent_host::protocol::{ChildExit, Info, InputOutcome, StdinState, Stream};
+use farhelm_proto::direct_agent::permissions::{
+    PermissionBinding, PermissionChange, PermissionOffer, PermissionSummary,
+};
 use farhelm_proto::direct_agent::{
     ActiveTurn, DIRECT_AGENT_MAX_PROMPT_MESSAGE, DirectAgentInput, DirectAgentOutput,
     DirectAgentPhase, DirectAgentSnapshot, IfWaiting, NoticeKind, PendingChange, PendingKind,
@@ -618,6 +621,16 @@ pub(crate) struct Core {
     /// can describe the run without ever having seen its host (the initial
     /// checkpoint is one such), so the identity stays out of it.
     run_id: Option<FailedRun>,
+    /// The viewer, revision and offer do not survive adoption. A snapshot shown to another
+    /// attachment must not authorize an action from the preceding viewer.
+    permission_viewer: Option<[u8; 16]>,
+    permission_revision: u64,
+    last_offer: Option<Box<PermissionOffer>>,
+    /// Only adverse evidence and the last request identity survive adoption.
+    permission_history: Option<checkpoint::PermissionHistory>,
+    /// The receipt belongs to a particular input mark. An earlier save
+    /// already in flight cannot acknowledge this change.
+    saving_permission: Option<(u64, tokio::sync::oneshot::Sender<()>)>,
     plan: LaunchPlan,
     protocol: &'static str,
     driver: Box<dyn DirectAgentDriver>,
@@ -724,6 +737,9 @@ pub(crate) struct Core {
     /// an attach is refused (module docs, "Publishing a removal from the
     /// queue"). The restored queue itself says which removals stuck.
     unsaved_queue_change: Option<u64>,
+    /// Detach can race a save already in progress. Acknowledging the
+    /// choice does not cover the later withdrawal of its authority.
+    unsaved_expiry: Option<u64>,
     /// The recovery warnings this core was given when it replaced a live
     /// one ([`Self::warn_about_lost_input`], R-650Q4) for each lost
     /// message and each queued prompt the stored checkpoint missed.
@@ -800,6 +816,8 @@ pub(crate) struct CoreStatus {
     pub(crate) last_activity_ms: u64,
     pub(crate) conversation: Option<String>,
     pub(crate) yolo_latched: bool,
+    /// The list never needs an actionable offer or native identifiers.
+    pub(crate) permission_summary: Option<PermissionSummary>,
     /// Whether `error` is the report of an agent that ended before its
     /// session opened ([`ENDED_BEFORE_OPENING`]). Read from the run's own
     /// recorded reason, not from `error`, which carries the agent's last
@@ -844,6 +862,11 @@ impl Core {
             #[cfg(any(test, feature = "test-seams"))]
             wire_tap: None,
             run_id: None,
+            permission_viewer: None,
+            permission_revision: 0,
+            last_offer: None,
+            saving_permission: None,
+            permission_history: None,
             plan,
             protocol,
             driver,
@@ -873,6 +896,7 @@ impl Core {
             unsaved_input: None,
             reset_viewers: false,
             unsaved_queue_change: None,
+            unsaved_expiry: None,
             repeat_recovery_warnings: Vec::new(),
             unsaved_opening: None,
             before_clear: None,
@@ -922,6 +946,11 @@ impl Core {
             #[cfg(any(test, feature = "test-seams"))]
             wire_tap: None,
             run_id: None,
+            permission_viewer: None,
+            permission_revision: 0,
+            last_offer: None,
+            saving_permission: None,
+            permission_history: restored.permission_history,
             plan: restored.plan,
             record: restored.record,
             undelivered: restored.undelivered,
@@ -971,6 +1000,7 @@ impl Core {
             reset_viewers: false,
             next_input_seq,
             unsaved_queue_change: None,
+            unsaved_expiry: None,
             repeat_recovery_warnings: Vec::new(),
             unsaved_opening: None,
             deferred: false,
@@ -986,6 +1016,12 @@ impl Core {
         core.told_pending = core.driver.pending_change(&core.plan);
         let mut out = Effects::default();
         let ended = core.ended();
+        // A restored core has no viewer. Expire staged authority before
+        // replay or a remote prompt can use it, even if nobody attaches.
+        // A legacy driver can already have evidence that its next event
+        // replaces. Capture it before reconciliation, even without a viewer.
+        core.remember_warnings(core.live_offer().as_deref());
+        core.expire_viewer();
         core.driver
             .on_restored(restored.format, restored.unrecorded_loss, ended, &mut out);
         if !out.is_empty() {
@@ -994,6 +1030,12 @@ impl Core {
         }
         core.told_phase = core.direct_agent_phase();
         core.told_pending = core.driver.pending_change(&core.plan);
+        // A viewer attaches with the restored offer in its snapshot.
+        // As with phase and pending above, reading the next batch must
+        // not invent an update, especially after a recorded exit.
+        let baseline = core.live_offer();
+        core.remember_warnings(baseline.as_deref());
+        core.last_offer = baseline;
         core.pin_if_starting();
         Ok(core)
     }
@@ -2194,6 +2236,9 @@ impl Core {
         if self.deferred || !self.step_room() || self.driver.has_unsettled_restored() {
             return Err(NOT_READING_INPUT.to_string());
         }
+        if self.permission_unsaved() && !matches!(input, DirectAgentInput::Stop { .. }) {
+            return Err("Wait for Farhelm to save the permission change.".into());
+        }
         let mut accepted = None;
         if let DirectAgentInput::SendPrompt { prompt_id, .. } = &input {
             if self.record.get(prompt_id).is_some()
@@ -2246,10 +2291,155 @@ impl Core {
         Ok(())
     }
 
+    /// Only the runtime can bind an adapter's projection to a viewer.
+    /// Bounded history can repeat a name or a native ID across clears.
+    fn live_offer(&self) -> Option<Box<PermissionOffer>> {
+        let mut offer = self.driver.permission_offer(&self.plan)?;
+        // The first projection must already match the one read back
+        // after saving the warning. Otherwise this very offer fails
+        // the equality check when the viewer acts on it.
+        offer.summary.possible_bypass |= offer.summary.launch_bypass;
+        if let Some(history) = self.permission_history {
+            offer.summary.observed_unrestricted |= history.observed_unrestricted;
+            offer.summary.accepted_unrestricted |= history.accepted_unrestricted;
+            offer.summary.possible_bypass |= history.possible_bypass;
+        }
+        offer.binding = match (self.permission_viewer, self.run_id) {
+            (Some(viewer), Some(FailedRun::Id(run)))
+                if !self.ended() && offer.unavailable.is_none() =>
+            {
+                Some(PermissionBinding {
+                    viewer,
+                    run,
+                    conversation: self.conversation,
+                    revision: self.permission_revision,
+                })
+            }
+            _ => None,
+        };
+        // A bad list disables consent, but it cannot retract a risk
+        // report. Drop every unbounded field before publishing the warning.
+        if offer.validate().is_err() {
+            offer.binding = None;
+            offer.choices.clear();
+            offer.summary.risk = Default::default();
+            offer.summary.source = Default::default();
+            offer.current = None;
+            offer.pending = None;
+            offer.restore_on_clear = None;
+            offer.unavailable = Some("The agent sent invalid permission choices.".into());
+        }
+        Some(offer)
+    }
+
+    /// A snapshot can be the only evidence of past access, particularly
+    /// when the previous supervisor did not store a separate risk history.
+    /// Record it even when there is no metadata update to publish.
+    fn remember_warnings(&mut self, offer: Option<&PermissionOffer>) {
+        let Some(offer) = offer else { return };
+        let summary = offer.summary;
+        let mut history = self.permission_history.unwrap_or_default();
+        history.observed_unrestricted |= summary.observed_unrestricted;
+        history.accepted_unrestricted |= summary.accepted_unrestricted;
+        history.possible_bypass |= summary.possible_bypass;
+        if history != self.permission_history.unwrap_or_default() {
+            self.permission_history = Some(history);
+            self.dirty = true;
+        }
+    }
+
+    /// Compare after every step, including two changes in the same
+    /// publication batch. Returning to identical labels is a new offer.
+    fn note_offer(&mut self) {
+        self.publish_offer(false);
+    }
+
+    /// A write consumes even an unchanged offer. Publish the new
+    /// revision before stamping any metadata from that write.
+    fn publish_offer(&mut self, consumed: bool) {
+        let mut offer = self.live_offer();
+        if !consumed && offer == self.last_offer {
+            return;
+        }
+        self.permission_revision += 1;
+        if let Some(binding) = offer.as_mut().and_then(|o| o.binding.as_mut()) {
+            binding.revision = self.permission_revision;
+        }
+        self.remember_warnings(offer.as_deref());
+        self.last_offer = offer.clone();
+        let mut meta = self.driver.view().meta;
+        meta.permissions = offer;
+        self.fresh
+            .extend(fit_event(DirectAgentOutput::SessionMetaUpdated(meta)));
+    }
+
+    /// End authority synchronously with removal from the attachment map.
+    /// A staged pick is never restored, even if the host loses the expiry
+    /// checkpoint. A new viewer must see that it expired.
+    fn expire_viewer(&mut self) -> bool {
+        self.permission_viewer = None;
+        self.last_offer = None;
+        self.expire_staged_permission()
+    }
+
+    /// A takeover can stall while we save the withdrawal. The original
+    /// viewer still owns the session until a replacement actually attaches.
+    fn expire_staged_permission(&mut self) -> bool {
+        if !self.driver.expire_permission() {
+            return false;
+        }
+        // The same checkpoint carries both the withdrawal and its explanation
+        // to the next viewer, even if the command was already acknowledged.
+        self.notice(
+            NoticeKind::Warning,
+            "The permission change expired before it took effect. Check Permissions and choose again.".into(),
+        );
+        self.unsaved_expiry = Some(self.next_input_seq);
+        self.next_input_seq += 1;
+        self.urgent = true;
+        self.dirty = true;
+        true
+    }
+
     /// A prompt typed for a new conversation must never reach the
     /// previous one if the clear fails. Another agent's prompt goes
     /// through [`Self::on_input`] directly and waits for either outcome.
     fn on_viewer_input(&mut self, input: DirectAgentInput, now_ms: u64) -> Result<(), String> {
+        match &input {
+            DirectAgentInput::SetMode { .. } => {
+                return Err("Use Permissions to change this setting.".into());
+            }
+            DirectAgentInput::SetConfigOption { option_id, .. } => {
+                use farhelm_proto::direct_agent::ConfigCategory;
+                let meta = self.driver.view().meta;
+                if !meta.config_options.iter().any(|option| {
+                    option.id == *option_id
+                        && matches!(
+                            option.category,
+                            ConfigCategory::Model | ConfigCategory::Effort
+                        )
+                }) {
+                    return Err("Use the setting's own menu to change it.".into());
+                }
+            }
+            DirectAgentInput::NewConversation
+                if self
+                    .driver
+                    .permission_offer(&self.plan)
+                    .is_some_and(|o| o.restore_on_clear.is_some()) =>
+            {
+                // The raw restore requirement survives a malformed list.
+                // Never invite a review the viewer cannot complete.
+                return Err(match self.live_offer() {
+                    Some(offer) if offer.restore_on_clear.is_none() =>
+                        "The agent sent invalid permission choices. Start a new session instead of clearing.".into(),
+                    Some(offer) if offer.binding.is_some() =>
+                        "Type /clear to review the permissions for the new conversation.".into(),
+                    _ => "Permissions can't be changed right now. Try clearing later or start a new session.".into(),
+                });
+            }
+            _ => {}
+        }
         if matches!(input, DirectAgentInput::SendPrompt { .. })
             && matches!(
                 self.driver.pending_change(&self.plan),
@@ -2391,6 +2581,9 @@ impl Core {
     /// intent nor a retraction at or after `mark` is covered.
     pub(crate) fn recorded_through(&mut self, mark: u64) {
         self.record.recorded_through(mark);
+        if let Some((_, receipt)) = self.saving_permission.take_if(|(seq, _)| *seq < mark) {
+            let _ = receipt.send(());
+        }
         self.unsaved_losses.retain(|_, seq| *seq >= mark);
         if self.unsaved_input.is_some_and(|seq| seq < mark) {
             self.unsaved_input = None;
@@ -2402,6 +2595,9 @@ impl Core {
         }
         if self.unsaved_queue_change.is_some_and(|seq| seq < mark) {
             self.unsaved_queue_change = None;
+        }
+        if self.unsaved_expiry.is_some_and(|seq| seq < mark) {
+            self.unsaved_expiry = None;
         }
         if self.unsaved_opening.is_some_and(|seq| seq < mark) {
             self.unsaved_opening = None;
@@ -2451,12 +2647,18 @@ impl Core {
     /// ([`Self::unsaved_queue_change`]): viewers are shown nothing from
     /// that step on, and an attach is refused, until one does.
     pub(crate) fn queue_change_unsaved(&self) -> bool {
-        self.unsaved_queue_change.is_some()
+        self.unsaved_queue_change.is_some() || self.permission_unsaved()
+    }
+
+    /// Taking back a prompt delays queue publication but changes no
+    /// permission evidence, so the shield has a narrower save barrier.
+    fn permission_unsaved(&self) -> bool {
+        self.unsaved_expiry.is_some() || self.saving_permission.is_some()
     }
 
     /// The host can replay output on its own. What it cannot replay
-    /// is a viewer's input (including a take-back), another agent's
-    /// prompt or a change to the list of undelivered prompts.
+    /// is a viewer's input (including a take-back), the expiry of a
+    /// staged choice, another agent's prompt or an undelivered list change.
     fn needs_stop_checkpoint(&self) -> bool {
         self.unsaved_input.is_some() || self.queue_change_unsaved() || self.list_unsaved()
     }
@@ -2785,7 +2987,13 @@ impl Core {
 
     /// Fit the live append first. Only its first piece starts the retained
     /// item, even when the agent sent several frames' worth of text at once.
-    fn emit_with_boundary(&mut self, event: DirectAgentOutput, first_append: bool) {
+    fn emit_with_boundary(&mut self, mut event: DirectAgentOutput, first_append: bool) {
+        // Stamp the update before fitting it. A later step in this batch
+        // may have a different offer, even a different conversation.
+        // note_offer publishes a replacement if this step changed it.
+        if let DirectAgentOutput::SessionMetaUpdated(meta) = &mut event {
+            meta.permissions = self.last_offer.clone();
+        }
         // A phase change comes before the events of the step that made it,
         // except the move to ready, which comes after them (R-ZE9PQ). The
         // step that opens the session can also send a prompt (the launch's,
@@ -2875,6 +3083,7 @@ impl Core {
     /// moving on and the agent's own end change it too. It comes after the
     /// step's events, so the turn that hid a change is over by then.
     fn note_pending(&mut self) {
+        self.note_offer();
         let pending = self.driver.pending_change(&self.plan);
         if pending != self.told_pending {
             self.told_pending = pending.clone();
@@ -3219,8 +3428,28 @@ impl Core {
             // unless its output waits for room (`INTERNALS.md`, R-K32D7).
             conversation: view.conversation.filter(|_| !self.opening_unsaved()),
             yolo_latched: view.yolo_latched,
+            permission_summary: self.listed_permissions(),
             ended_before_opening: self.error.as_deref() == Some(ENDED_BEFORE_OPENING),
         }
+    }
+
+    /// Publish warnings immediately. A change awaiting a checkpoint
+    /// cannot make the shield safer, even if the adapter has already
+    /// switched back to a restricted mode.
+    fn listed_permissions(&self) -> Option<PermissionSummary> {
+        let mut summary = self.live_offer().map(|offer| offer.summary).or_else(|| {
+            self.permission_history.map(|history| PermissionSummary {
+                observed_unrestricted: history.observed_unrestricted,
+                accepted_unrestricted: history.accepted_unrestricted,
+                possible_bypass: history.possible_bypass,
+                ..Default::default()
+            })
+        })?;
+        if self.opening_unsaved() || self.permission_unsaved() || self.deferred || self.ended() {
+            summary.source = Default::default();
+            summary.risk = Default::default();
+        }
+        Some(summary)
     }
 
     /// Where the agent's protocol session stands, as viewers are told it
@@ -3267,7 +3496,10 @@ impl Core {
                 conversation: self.conversation,
                 phase: self.direct_agent_phase(),
                 run: self.run_id.unwrap_or(FailedRun::Unknown),
-                meta: view.meta,
+                meta: farhelm_proto::direct_agent::SessionMeta {
+                    permissions: self.live_offer(),
+                    ..view.meta
+                },
                 plan: view.plan,
                 turn: view.turn,
                 pending_permissions: view.pending_permissions,
@@ -3430,6 +3662,7 @@ impl Core {
             protocol: self.protocol.to_string(),
             driver: self.driver.save(),
             runtime: RuntimeV1Out {
+                permission_history: self.permission_history,
                 record: self.record.clone(),
                 undelivered: self.undelivered.clone(),
                 conversation: self.conversation,
@@ -4040,6 +4273,17 @@ impl DirectStatus {
     /// The agent's host is gone (`SessionInfo::terminal_missing`, R-NMG3V).
     pub(crate) fn host_missing(&self) -> bool {
         self.link == Link::Gone
+    }
+
+    /// Retain adverse evidence across a lost link. The last reading
+    /// can no longer vouch for the current state of the process.
+    pub(crate) fn permission_summary(&self) -> Option<PermissionSummary> {
+        let mut summary = self.core.as_ref()?.permission_summary?;
+        if self.link != Link::Connected {
+            summary.source = Default::default();
+            summary.risk = Default::default();
+        }
+        Some(summary)
     }
 
     /// The agent was switched to an unrestricted mode this run (R-3CZP5),
@@ -4874,6 +5118,11 @@ impl DirectAgentHandle {
                 "Farhelm is still saving the new conversation.",
             ));
         }
+        if core.permission_unsaved() {
+            return Err(NotServing::temporary(
+                "Farhelm is still saving a permission change.",
+            ));
+        }
         if core.queue_change_unsaved() {
             // Likewise a removal from the queue: the snapshot would already
             // list the queue without the removed prompts (module docs,
@@ -4892,7 +5141,19 @@ impl DirectAgentHandle {
         // The service holds the attachment lock across takeover.
         // The displaced input can still be alive until teardown,
         // but its outbox no longer owns any new refusal.
+        if core.expire_staged_permission() {
+            // Takeover can itself withdraw a staged choice. A snapshot
+            // must not publish that withdrawal ahead of the checkpoint.
+            self.shared.wake.notify_one();
+            return Err(NotServing::temporary(
+                "Farhelm is still saving a permission change.",
+            ));
+        }
         core.prompt_senders.clear();
+        core.permission_viewer = Some(*uuid::Uuid::new_v4().as_bytes());
+        let offer = core.live_offer();
+        core.remember_warnings(offer.as_deref());
+        core.last_offer = offer;
         Ok((
             core.snapshot(),
             state.viewers.subscribe(),
@@ -4919,6 +5180,127 @@ impl DirectAgentHandle {
         route: RefusalRoute,
     ) -> Result<(), String> {
         self.deliver(Some(seen), input, Some(route))
+    }
+
+    /// Called under the attachment lock between attach and insertion.
+    /// The install alone cannot distinguish two viewers of the same core.
+    pub(crate) fn permission_viewer(&self, seen: CoreInstall) -> Option<[u8; 16]> {
+        let state = self.shared.state.lock().expect("direct agent state lock");
+        if state.install != seen {
+            return None;
+        }
+        state.core.as_ref()?.permission_viewer
+    }
+
+    /// A displaced input may outlive its successor's snapshot. Its
+    /// destructor can revoke only the identity it originally received.
+    pub(crate) fn detach_viewer(&self, viewer: [u8; 16]) {
+        let mut state = self.shared.state.lock().expect("direct agent state lock");
+        if let Some(core) = state.core.as_mut()
+            && core.permission_viewer == Some(viewer)
+            && core.expire_viewer()
+        {
+            self.shared.wake.notify_one();
+        }
+    }
+
+    /// Read and admission use the same checks. No lock crosses an await.
+    /// The caller holds the service's attachment lock for this whole call.
+    fn with_offer<T>(
+        &self,
+        seen: CoreInstall,
+        binding: PermissionBinding,
+        use_offer: impl FnOnce(&mut Core, Box<PermissionOffer>) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let mut state = self.shared.state.lock().expect("direct agent state lock");
+        if state.closed
+            || state.install != seen
+            || self.shared.status.borrow().link != Link::Connected
+        {
+            return Err(SENT_BEFORE_READOPTION.into());
+        }
+        let core = state.core.as_mut().ok_or(SENT_BEFORE_READOPTION)?;
+        if core.opening_unsaved()
+            || core.queue_change_unsaved()
+            || core.deferred
+            || !core.step_room()
+            || core.driver.has_unsettled_restored()
+        {
+            return Err("The agent isn't accepting input right now. Try again in a moment.".into());
+        }
+        let offer = core
+            .live_offer()
+            .filter(|offer| {
+                offer.binding == Some(binding) && Some(offer.as_ref()) == core.last_offer.as_deref()
+            })
+            .ok_or("The permission choices changed. Open Permissions again.")?;
+        use_offer(core, offer)
+    }
+
+    pub(crate) fn permission_offer(
+        &self,
+        seen: CoreInstall,
+        binding: PermissionBinding,
+    ) -> Result<Box<PermissionOffer>, String> {
+        self.with_offer(seen, binding, |_, offer| Ok(offer))
+    }
+
+    /// Transfer the change to the checkpoint owner before releasing
+    /// admission. Success is delivered by recorded_through, never by
+    /// dropping the sender on a rebuild or a failed checkpoint.
+    pub(crate) fn change_permission(
+        &self,
+        seen: CoreInstall,
+        change: PermissionChange,
+    ) -> Result<tokio::sync::oneshot::Receiver<()>, String> {
+        let receipt = self.with_offer(seen, change.binding, |core, offer| {
+            if core
+                .permission_history
+                .and_then(|history| history.last_request)
+                == Some(change.request)
+                || !offer.permits(&change)
+            {
+                return Err("The permission choices changed. Open Permissions again.".into());
+            }
+            let now = now_ms();
+            let mut effects = Effects::observed(now);
+            let before = core.intents.len();
+            let original = matches!(
+                change.target,
+                farhelm_proto::direct_agent::permissions::PermissionTarget::RestoreOnClear
+            )
+            .then(|| core.settled_config_overrides())
+            .flatten();
+            core.driver
+                .change_permission(&change, &core.plan, &mut effects)?;
+            if let Some(pair) = original {
+                core.before_clear = Some(pair);
+            }
+            let (send, receive) = tokio::sync::oneshot::channel();
+            core.permission_history.get_or_insert_default().last_request = Some(change.request);
+            // Closing drops the receipt. The last save still needs to cover
+            // the user's input, even for a change with no staged pick to expire.
+            core.unsaved_input = Some(core.next_input_seq);
+            core.saving_permission = Some((core.next_input_seq, send));
+            core.next_input_seq += 1;
+            // Consume the revision even when labels are unchanged. Keep
+            // the projection on metadata emitted during this same step.
+            core.publish_offer(true);
+            core.apply(effects, now);
+            if matches!(
+                change.target,
+                farhelm_proto::direct_agent::permissions::PermissionTarget::Choose(_)
+            ) {
+                for intent in core.intents.iter_mut().skip(before) {
+                    intent.user_setting = true;
+                }
+            }
+            core.urgent = true;
+            Ok(receive)
+        })?;
+        refresh(&self.shared);
+        self.shared.wake.notify_one();
+        Ok(receipt)
     }
 
     /// Runtime-only tests can exercise the install fence without
@@ -5773,6 +6155,10 @@ fn close_shared(shared: &Shared) {
 /// caller wakes the task once the lock is released.
 fn mark_closed(state: &mut SharedState) {
     state.closed = true;
+    if let Some(core) = &mut state.core {
+        core.expire_viewer();
+        core.saving_permission = None;
+    }
     end_receivers(state);
 }
 

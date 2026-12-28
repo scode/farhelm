@@ -63,7 +63,8 @@ host text (`crates/gui/farhelm-gui/src/host_text.rs`), and the ticker with local
   spelled out and reads each complete spelling back as its character, for as long as that rule says. A direct agent's
   prompt editor shows a completed choice ID escaped and uses the raw ID the pick records (R-51AQN). A picked agent
   command goes out by raw name (R-QHC43). A returned message goes out as shown, with hidden characters in its first
-  slash word escaped. A draft with hidden characters has an escaped copy beside it.
+  slash word escaped. A draft with hidden characters has an escaped copy beside it. For permission choices escape the
+  label instead of the ID.
 - R-9KBGZ: A compared identity shows only visible (graphic) ASCII other than `<`, `(` and `)` as itself (spaces are
   escaped); its compact form is named in full.
 - R-V21EK: A host value drawn alone is its own text element or a `HostSentence` of its own; where it wraps on an
@@ -189,6 +190,9 @@ test:crates/farhelm/src/render.rs::a_hidden_selector_in_a_cell_is_escaped_and_an
 
 ### R-3K9DF: Escaped to show, raw to edit
 
+A permission completion displays the escaped label. The action retains the native ID and offer separately. Never recover
+an ID by parsing the completion.
+
 Host text yields only its escaped spellings for display and accessibility, its raw value for editing and operations, and
 its plain stretches (`HostText::plain_stretches`). The two escaped spellings match except for abbreviated identities and
 shortened paths, both named in full. Raw values keep their bytes, and an escaped spelling never becomes a saved value.
@@ -214,6 +218,7 @@ agent's transcript can act on a link exactly as drawn (R-Z6HX9, R-2VP7A): its te
 or checking, never for drawing. A value whose spelling is not the shared escaping, such as an identity, has none.
 
 enforced_by:
+test:crates/gui/farhelm-gui/src/direct_agent/tests/slash_menu.rs::permission_names_require_an_exact_unique_label_and_live_identity,
 test:crates/gui/farhelm-gui/src/templates/editor_tests.rs::a_hidden_character_pasted_into_a_field_shows_at_once_and_saves_raw,
 test:crates/gui/farhelm-gui/src/templates/editor_tests.rs::saving_trims_the_model_in_the_write_and_the_editor,
 test:crates/gui/farhelm-gui/src/host_text.rs::every_spoofing_string_is_shown_escaped_and_kept_raw_for_editing,

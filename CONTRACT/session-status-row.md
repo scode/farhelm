@@ -44,28 +44,26 @@ part; each harness's own status reading is in its harness part.
   and the click action, and may clip in a short window (accepted gap in detail).
 - R-XJB4D: The card's agent line keeps the stored launch facts and adds "YOLO observed" on observed evidence (a
   status-line reading, or a directly integrated agent's protocol evidence, R-X3YRS); the actions-menu header shows only
-  the stored launch.
+  the stored launch. Keep accepted choices, possible bypass and unknown access distinct.
 
 **Permission marks**
 
 - R-B7Q33: Every row except a shell's has one permission mark: amber slashed shield (YOLO), green plain shield (guarded,
-  approval mode, or asserted not YOLO), amber question mark (unclassified legacy command); shells show `$_` or `%_`.
+  approval mode, or asserted not YOLO), amber question mark (unclassified legacy command); shells show `$_` or `%_`. A
+  direct agent requires positive current evidence for green (R-QJB3P).
 - R-PE5YE: Permission-mark hover and screen-reader text name the launch mode, or say it is an unchecked launch-time
   assertion, or that the command was never classified.
 - R-X68AF: A guarded hover names the mode and its meaning, shows the stored command under Launched with, and lists what
   can loosen it (list in detail); a directly integrated agent's permission hovers and details-bar command also name the
-  model, effort and mode Farhelm requested at launch.
+  model, effort and mode Farhelm requested at launch. The prompt strip has a shorter disclosure (detail).
 - R-DH80T: A custom-mode hover says the flags are the user's, unchecked by Farhelm and counted as YOLO, and shows the
   flags and the full stored command.
 - R-5TBDD: The launcher's permission choice has a separate ? button with the same help, opening the docs section on
   permission modes.
-- R-X3YRS: A definite no-checks status reading for Claude, Grok, Muse or Cursor, or a direct agent's reported switch to
-  unrestricted access, escalates non-YOLO shields to YOLO. This includes a Codex (Farhelm) root reporting unrestricted
-  access even when that fails the run, and switches counted as made after lost output or once the user stopped waiting
-  for an answer. Hover and screen-reader text name the source (detail).
-- R-P951M: Observed YOLO latches for the rest of the agent run and never makes a shield safer. Restart, Replace and
-  resume clear it. A supervisor restart clears it until definite evidence, including a direct agent's checkpoint
-  recording unrestricted access (R-30RW7).
+- R-X3YRS: A definite no-checks reading for Claude, Grok, Muse or Cursor or an unrestricted direct root report latches a
+  warning. Distinguish observation, acceptance, possible bypass and missing evidence even on a YOLO launch.
+- R-P951M: Observed YOLO latches for the run. Restart, Replace and resume start a new run. Direct root evidence survives
+  supervisor recovery and clear.
 - R-SGT28: Status-line permission reading is advisory and best effort: a missed or late reading is outside the
   guarantee, and it cannot see allow rules, hooks or policy (accepted).
 - R-9K96Q: The observed permission mode is display only: host YOLO guards, spawned-session permission inheritance and
@@ -312,6 +310,9 @@ test:crates/gui/farhelm-gui/src/session_list/summary_tests.rs::an_exited_session
 
 ### R-XJB4D: Observed YOLO on the card, not in the menu
 
+Reserve “YOLO observed” for actual evidence. A request, inferred switch or unverified restriction can warrant a warning
+without establishing an observation.
+
 "YOLO observed" is added when the permission shield has observed evidence (a status-line reading, or a directly
 integrated agent's protocol evidence, R-X3YRS), including when the launch was already YOLO. The actions-menu header
 describes only the stored launch, with no observed evidence.
@@ -322,6 +323,9 @@ test:crates/gui/farhelm-gui/src/session_list/summary_tests.rs::a_direct_agents_c
 review
 
 ### R-B7Q33: One permission mark per row
+
+For direct agents use the amber slashed shield unless R-QJB3P establishes current checks. The launch-only rules below
+cover terminals and legacy commands.
 
 Bash and Zsh rows instead show their own terminal-window marks, `$_` and `%_`, in the inherited grey, with a hover that
 names the shell. An amber slashed shield means the session's launch is treated as YOLO by the session-creation part's
@@ -345,6 +349,9 @@ test:crates/gui/farhelm-gui/src/session_list/row_marks_tests.rs::an_agent_launch
 test:crates/gui/farhelm-gui/src/session_list/row_marks_tests.rs::a_command_or_legacy_description_names_the_assertion_and_the_command
 
 ### R-X68AF: The guarded hover
+
+Only the prompt strip's Permissions menu may omit the command, launch model and effort, and full caveat list. Separate
+known launch intent from evidence, warn that actual access can vary and point to the session shield for launch details.
 
 Every guarded hover names the agent's mode and its meaning, shows the actual stored command under **Launched with**, and
 explains that allow rules, hooks, plugins, always-allow answers, sandbox settings and in-session switches can loosen it,
@@ -374,23 +381,28 @@ enforced_by: review
 
 ### R-X3YRS: Observed YOLO escalates the shield
 
+For direct sessions, name the evidence in hover and accessible text separately from launch facts. A reported
+unrestricted root, authorized or conflicting, latches an observed warning. An accepted unrestricted choice latches its
+own warning. Pending elevation warns immediately without proving use. Preserve possible bypass on missing answers. A
+child cannot establish root access. A new trustworthy reading can resolve uncertainty alone.
+
 Hover and screen-reader text name the observed mode and say it was seen on screen, ahead of the existing description,
 while keeping the launch mode and command. Command launches with a declared agent type are included; legacy sessions and
 the other agents are not read. The supervisor's run-scoped latch (`screen_yolo`) is the evidence; its lifetime and wire
 field are the supervisor's rules.
 
-A directly integrated agent has no status line to read: its protocol reports the mode, and a switch to an unrestricted
-mode during the run latches the same evidence for the rest of that run, as does a switch to one the user asked for that
-was still unanswered when output was lost (R-2G0T3) or when the user stopped waiting for it (R-HCKBW). Its hover and
-screen-reader text say the agent reported such a switch over its protocol, or was asked for one that Farhelm never
-received confirmation of, and keep the launch description.
+For legacy inference a directly integrated agent has no status line to read: its protocol reports the mode, and a switch
+to an unrestricted mode during the run latches the same evidence for the rest of that run, as does a switch to one the
+user asked for that was still unanswered when output was lost (R-2G0T3) or when the user stopped waiting for it
+(R-HCKBW). Its hover and screen-reader text say the agent reported such a switch over its protocol, or was asked for one
+that Farhelm never received confirmation of, and keep the launch description.
 
 For Codex (Farhelm), the opening reply or a root settings update reporting unrestricted access latches the warning even
 though it also fails a Guarded run (R-072SE). A child's update or an inability to verify Guarded alone gives no such
 evidence.
 
 When the user requests a switch to an unrestricted mode in Antigravity (Farhelm), count a bare acknowledgment or a
-successful reply listing the mode option without a current value as a reported switch for the shield unless a later
+successful reply listing the mode option without a current value as a possible bypass for the shield unless a later
 pending change supersedes it (R-3CZP5). A replacement menu that drops the mode option gives no such evidence. This
 inference never confirms Guarded.
 
@@ -402,11 +414,14 @@ review
 
 ### R-P951M: Observed YOLO latches for the run
 
+Preserve the direct run's warning history through a supervisor restart, a switch back and a new conversation on the same
+run. Keep conservative inferences distinct from observations.
+
 Once observed, YOLO stays for the rest of the agent run: a recognized non-YOLO mode, an unreadable or obscured status
 line, or an unrecognized mode cannot clear it. The observation never makes the shield safer than its launch choice.
-Restart, Replace and resume start a new run with no observed evidence; a supervisor restart also clears it until new
-definite samples arrive. A checkpoint reporting the direct agent's current unrestricted mode is itself a definite sample
-(R-30RW7). This includes the unrestricted report that ended a Guarded Codex (Farhelm) run.
+Restart, Replace and resume start a new run with no observed evidence; for terminal agents a supervisor restart clears
+it until new definite samples arrive. A checkpoint reporting the direct agent's current unrestricted mode is itself a
+definite sample (R-30RW7). This includes the unrestricted report that ended a Guarded Codex (Farhelm) run.
 
 Why: it errs toward safety; restoring a safer shield would risk leaving it there if a later switch back to YOLO went
 unnoticed.

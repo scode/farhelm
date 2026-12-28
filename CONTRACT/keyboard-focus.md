@@ -188,7 +188,8 @@ the test in R-8E0C9.
   hover only shades a row for clicking.
 - R-N1BTB: While a submenu is open its parent item stays highlighted too; the keyboard focus ring is on the focused item
   only.
-- R-G9FHQ: Keys typed before a menu finishes appearing apply in order, as if typed slowly.
+- R-G9FHQ: Keys typed before a menu finishes appearing apply in order, as if typed slowly. For a live permission setting
+  an early Enter only reveals the choice.
 - R-8Y6EZ: In every menu, an item with a submenu opens it beside the item as soon as the pointer rests on it, with no
   delay.
 - R-714H9: Focus stays on a submenu's parent item until the pointer moves into the submenu or Right or Enter moves it in
@@ -1006,9 +1007,13 @@ test:crates/gui/farhelm-gui/src/session_list/menu_tests.rs::hovering_switches_su
 
 ### R-G9FHQ: Keys typed early apply in order
 
-None are dropped or reordered.
+Preserve key order. A live permission setting needs a fresh Enter after the whole highlighted choice and its warning
+appear (R-51AQN).
 
-enforced_by: review
+Other keys keep their ordinary behavior.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/direct_agent/tests/slash_menu.rs::permission_fast_arrow_and_held_enter_need_a_new_press
 
 ### R-8Y6EZ: Submenus open on hover at once
 

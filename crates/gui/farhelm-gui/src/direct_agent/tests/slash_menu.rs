@@ -15,6 +15,723 @@ fn commands(names: &[&str]) -> SessionMeta {
     }
 }
 
+/// Keep the native ID distinct from the command text so a test cannot
+/// accidentally pass by forwarding the typed label as authority.
+fn live_permission() -> SessionMeta {
+    use farhelm_proto::direct_agent::permissions::*;
+    let mut meta = commands(&[]);
+    meta.permissions = Some(Box::new(PermissionOffer {
+        binding: Some(PermissionBinding {
+            viewer: [1; 16],
+            run: [2; 16],
+            conversation: 3,
+            revision: 4,
+        }),
+        scope: PermissionScope::NextTurn,
+        choices: vec![PermissionChoice {
+            id: "native".into(),
+            name: "Full access".into(),
+            explanation: Some("May edit any file".into()),
+            risk: PermissionRisk::Unrestricted,
+        }],
+        current: None,
+        pending: None,
+        summary: Default::default(),
+
+        restore_on_clear: None,
+        unavailable: None,
+    }));
+    meta
+}
+
+/// An unsuccessful response or an unrelated success must leave the
+/// command available for correction, without sending a prompt.
+#[test]
+fn permission_reply_must_confirm_this_request() {
+    for status in [409, 200] {
+        crate::launcher::view_tests::with_real_text_system(|cx| {
+            let mut h = harness(cx);
+            h.open_menu(live_permission(), "/permission Full access");
+            advance(h.cx, Duration::from_millis(500));
+            h.present();
+            keys(h.cx, "enter");
+            let (id, _) = test_support::one_command(
+                &mut h.helm,
+                farhelm_helm_client::Method::Post,
+                "/api/sessions/s1/permissions",
+            );
+            h.helm
+                .reply(id, status, Some(serde_json::json!("different")));
+            settle(h.cx);
+            h.present();
+            assert_eq!(h.draft_text(), "/permission Full access");
+            assert!(test_support::label(h.cx, REFUSAL_ID).is_some());
+            assert!(h.sent().is_empty());
+        });
+    }
+}
+
+/// A reconnect retires the command channel. An old answer cannot
+/// clear the draft or silence the notice on the replacement viewer.
+#[test]
+fn permission_snapshot_before_reply_keeps_the_note() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        h.open_menu(live_permission(), "/permission Full access");
+        advance(h.cx, Duration::from_millis(500));
+        h.present();
+        keys(h.cx, "enter");
+        let (id, body) = test_support::one_command(
+            &mut h.helm,
+            farhelm_helm_client::Method::Post,
+            "/api/sessions/s1/permissions",
+        );
+        reattach_undrawn(
+            &mut h,
+            advertising(snapshot(vec![], None, vec![]), live_permission()),
+        );
+        h.present();
+        h.helm.reply(id, 200, Some(body["request"].clone()));
+        settle(h.cx);
+        h.present();
+        assert!(
+            test_support::label(h.cx, crate::direct_agent::view::ACTION_NOTE_ID)
+                .is_some_and(|words| words.contains("permission change"))
+        );
+        assert_eq!(h.draft_text(), "/permission Full access");
+        assert!(h.sent().is_empty());
+        let mut meta = live_permission();
+        let offer = meta.permissions.as_mut().unwrap();
+        offer.current = Some("native".into());
+        offer.summary.source =
+            farhelm_proto::direct_agent::permissions::PermissionEvidence::Reported;
+        h.send(DirectAgentOutput::SessionMetaUpdated(meta));
+        h.present();
+        assert_eq!(
+            test_support::label(h.cx, crate::direct_agent::view::ACTION_NOTE_ID),
+            None
+        );
+        assert_eq!(h.draft_text(), "/permission Full access");
+    });
+}
+
+/// Saving an immediate change must never promise a turn boundary.
+#[test]
+fn permission_timing_depends_on_scope_and_dispatch() {
+    use farhelm_proto::direct_agent::permissions::*;
+    let mut offer = live_permission().permissions.unwrap();
+    offer.pending = Some(PendingPermissionChange {
+        request: [5; 16],
+        choice: "native".into(),
+        dispatched: false,
+    });
+    assert!(slash::next_turn(&offer));
+    offer.scope = PermissionScope::Immediately;
+    assert!(!slash::next_turn(&offer));
+    offer.scope = PermissionScope::NextTurn;
+    offer.pending.as_mut().unwrap().dispatched = true;
+    assert!(!slash::next_turn(&offer));
+}
+
+/// An empty filter result keeps the evidence visible and cannot
+/// authorize the first row by wrapping from an empty selection.
+#[test]
+fn permission_empty_filter_has_no_selected_row() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        h.open_menu(live_permission(), "/permission nothing");
+        h.present();
+        assert!(h.menu_open());
+        keys(h.cx, "down enter");
+        assert!(h.helm.commands().is_empty());
+        assert!(h.sent().is_empty());
+        assert_eq!(h.draft_text(), "/permission nothing");
+    });
+}
+
+/// The mode is still advertised while the agent is busy. A missing
+/// binding must explain that wait on every route without running a prompt.
+#[test]
+fn permission_unavailable_explains_the_wait() {
+    const REASON: &str = "Wait for the current turn to finish.";
+    for route in ["typed", "slash", "strip"] {
+        crate::launcher::view_tests::with_real_text_system(|cx| {
+            let mut h = harness(cx);
+            let mut meta = live_permission();
+            let offer = meta.permissions.as_mut().unwrap();
+            offer.binding = None;
+            offer.unavailable = Some(REASON.into());
+            if route == "strip" {
+                h.attach(advertising(snapshot(vec![], None, vec![]), meta));
+                h.choose();
+                h.type_in("Keep this");
+                h.present();
+                let at =
+                    h.cx.debug_bounds("direct-agent-setting-Permissions")
+                        .unwrap()
+                        .center();
+                h.click_at(at);
+            } else {
+                h.open_menu(meta, "/permission Full access");
+            }
+            h.present();
+            advance(h.cx, Duration::from_millis(500));
+            h.present();
+            if route == "typed" {
+                keys(h.cx, "enter");
+            } else {
+                let prefix = if route == "strip" { "strip-" } else { "" };
+                let row = format!("{prefix}{}-choice-permission-0--native", slash::MENU_ID);
+                assert!(
+                    test_support::frame(h.cx)
+                        .iter()
+                        .any(|node| node.element_id.as_deref() == Some(row.as_str())
+                            && node.disabled)
+                );
+                h.click_row(&row);
+            }
+            h.present();
+            // Disabled rows stay open with their explanation. An exact typed
+            // command also needs a refusal at the editor.
+            let id = match route {
+                "strip" => "permission-evidence",
+                "slash" => "direct-agent-pick-note",
+                _ => REFUSAL_ID,
+            };
+            let note = test_support::label(h.cx, id).unwrap_or_default();
+            assert!(note.contains(REASON), "{route}: {note}");
+            assert!(h.helm.commands().is_empty());
+            assert!(h.sent().is_empty());
+        });
+    }
+}
+
+/// The startup bypass overrides a mode's ordinary risk for both the
+/// visible badge and its spoken explanation.
+#[test]
+fn permission_bypass_overrides_the_spoken_estimate() {
+    let mut meta = live_permission();
+    let offer = meta.permissions.as_mut().unwrap();
+    offer.summary.launch_bypass = true;
+    offer.choices[0].risk = farhelm_proto::direct_agent::permissions::PermissionRisk::Restricted;
+    let rows = slash::entries(slash::query("/permission ").unwrap(), &meta);
+    let words = rows[0]
+        .permission_words(crate::host_text::HostSentence::new("bypass"))
+        .unwrap()
+        .accessible_name();
+    assert!(words.contains("YOLO at launch"), "{words}");
+    assert!(!words.contains("restricted access"), "{words}");
+}
+
+/// A launch bypass is independent of a later observation. The shield
+/// and both menus must tell the user about both sources of risk.
+#[test]
+fn permission_bypass_keeps_observed_warning() {
+    let mut offer = live_permission().permissions.unwrap();
+    offer.summary.launch_bypass = true;
+    offer.summary.observed_unrestricted = true;
+    let warning = crate::permission::permission_warning(offer.summary, false).unwrap();
+    assert!(
+        warning.contains("YOLO observed") && warning.contains("Skip permissions"),
+        "{warning}"
+    );
+    assert!(
+        slash::permission_note(&offer)
+            .accessible_name()
+            .contains(warning)
+    );
+}
+
+/// A restrictive current report cannot erase stronger evidence about
+/// this run. Both permission menus use this accessible description.
+#[test]
+fn permission_note_preserves_each_shield_warning() {
+    use farhelm_proto::direct_agent::permissions::*;
+    let mut offer = live_permission().permissions.unwrap();
+    offer.current = Some("read-only".into());
+    for index in 0..5 {
+        offer.summary = PermissionSummary {
+            launch_bypass: index == 4,
+            source: PermissionEvidence::Reported,
+            risk: PermissionRisk::Restricted,
+            observed_unrestricted: index == 0,
+            accepted_unrestricted: index == 1,
+            possible_bypass: index == 2,
+            pending_elevation: index == 3,
+        };
+        let reason = crate::permission::permission_warning(offer.summary, false).unwrap();
+        let note = slash::permission_note(&offer).accessible_name();
+        assert!(
+            note.contains(reason) && note.contains("read-only"),
+            "{note}"
+        );
+    }
+}
+
+/// A blocked send or clear leaves the draft alone. Once the permission
+/// command finishes, neither action should still appear to be blocked.
+#[test]
+fn permission_answer_retires_only_the_wait() {
+    for draft in ["next message", "/clear"] {
+        crate::launcher::view_tests::with_real_text_system(|cx| {
+            let mut h = harness(cx);
+            h.open_menu(live_permission(), "/permission Full access");
+            advance(h.cx, Duration::from_millis(500));
+            h.present();
+            keys(h.cx, "enter");
+            let (id, body) = test_support::one_command(
+                &mut h.helm,
+                farhelm_helm_client::Method::Post,
+                "/api/sessions/s1/permissions",
+            );
+            h.replace_and_enter(draft);
+            h.present();
+            let note = if draft == "/clear" {
+                CLEAR_REFUSAL_ID
+            } else {
+                REFUSAL_ID
+            };
+            assert!(
+                test_support::label(h.cx, note)
+                    .is_some_and(|words| words.contains("Wait for the permission change")),
+                "{draft}"
+            );
+            h.helm.reply(id, 200, Some(body["request"].clone()));
+            settle(h.cx);
+            h.present();
+            assert_eq!(test_support::label(h.cx, note), None);
+            assert_eq!(h.draft_text(), draft);
+            assert!(h.sent().is_empty());
+        });
+    }
+}
+
+/// A second Enter cannot resubmit the command or a prompt. Only the
+/// matching acknowledgment consumes the unchanged slash draft.
+#[test]
+fn permission_waits_for_the_helm() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        h.open_menu(live_permission(), "/permission Full access");
+        advance(h.cx, Duration::from_millis(500));
+        h.present();
+        keys(h.cx, "enter enter");
+        assert!(h.sent().is_empty());
+        let (id, body) = test_support::one_command(
+            &mut h.helm,
+            farhelm_helm_client::Method::Post,
+            "/api/sessions/s1/permissions",
+        );
+        assert_eq!(body["target"]["choose"], "native");
+        assert_eq!(
+            h.read(|v, cx| v.draft(cx)).as_deref(),
+            Some("/permission Full access")
+        );
+        // The stream can publish the saved choice before the HTTP reply.
+        let mut meta = live_permission();
+        meta.permissions
+            .as_mut()
+            .unwrap()
+            .binding
+            .as_mut()
+            .unwrap()
+            .revision += 1;
+        h.send(DirectAgentOutput::SessionMetaUpdated(meta));
+        h.helm.reply(id, 200, Some(body["request"].clone()));
+        settle(h.cx);
+        h.present();
+        assert_eq!(test_support::label(h.cx, REFUSAL_ID), None);
+        assert!(h.read(|v, cx| v.draft(cx)).unwrap_or_default().is_empty());
+    });
+}
+
+/// After Escape a completed label must show the offer again. An
+/// acknowledgment arriving while the user writes cannot eat the edit.
+#[test]
+fn permission_reopens_before_consent() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        h.open_menu(live_permission(), "/permission Full access");
+        keys(h.cx, "escape enter");
+        assert!(h.helm.commands().is_empty());
+        h.present();
+        assert!(test_support::drawn(h.cx, slash::MENU_ID));
+        advance(h.cx, Duration::from_millis(500));
+        keys(h.cx, "enter");
+        let (id, body) = test_support::one_command(
+            &mut h.helm,
+            farhelm_helm_client::Method::Post,
+            "/api/sessions/s1/permissions",
+        );
+        h.type_in("!");
+        h.helm.reply(id, 200, Some(body["request"].clone()));
+        settle(h.cx);
+        assert_eq!(
+            h.read(|v, cx| v.draft(cx)).as_deref(),
+            Some("/permission Full access!")
+        );
+    });
+}
+
+/// Strip and slash disclose the same target and risk. The strip's
+/// command has no claim on the ordinary message in the editor.
+#[test]
+fn permission_strip_keeps_the_message() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        h.attach(advertising(
+            snapshot(vec![], None, vec![]),
+            live_permission(),
+        ));
+        h.choose();
+        h.type_in("Keep this");
+        h.present();
+        let at =
+            h.cx.debug_bounds("direct-agent-setting-Permissions")
+                .unwrap()
+                .center();
+        h.rest_on(at);
+        advance(h.cx, Duration::from_millis(300));
+        h.present();
+        assert!(h.editor_focused());
+        assert_eq!(
+            test_support::label(h.cx, "permission-keys").as_deref(),
+            Some("Click to choose · /permission")
+        );
+        h.click_at(at);
+        h.present();
+        advance(h.cx, Duration::from_millis(500));
+        h.present();
+        assert!(
+            test_support::label(h.cx, "permission-keys")
+                .is_some_and(|s| s.contains("Enter Select"))
+        );
+        let row = format!("strip-{}-choice-permission-0--native", slash::MENU_ID);
+        let words = test_support::label(h.cx, &row).unwrap();
+        for part in [
+            "Full access",
+            "native",
+            "Unrestricted",
+            "Your next new prompt",
+            "Expires on disconnect",
+            "later turns",
+        ] {
+            assert!(words.contains(part), "{words}");
+        }
+        h.click_row(&row);
+        let (id, body) = test_support::one_command(
+            &mut h.helm,
+            farhelm_helm_client::Method::Post,
+            "/api/sessions/s1/permissions",
+        );
+        assert_eq!(body["target"]["choose"], "native");
+        h.helm.reply(id, 200, Some(body["request"].clone()));
+        settle(h.cx);
+        assert_eq!(h.read(|v, cx| v.draft(cx)).as_deref(), Some("Keep this"));
+        assert!(h.sent().is_empty());
+    });
+}
+
+/// Unlike ordinary command completion, an early Enter must wait for
+/// a presented warning. No deferred activation may run on the next frame.
+#[test]
+fn permission_requires_a_fresh_enter_after_presentation() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        h.attach(advertising(
+            snapshot(vec![], None, vec![]),
+            live_permission(),
+        ));
+        h.choose();
+        h.type_in("/permission Full access");
+        h.enter_before_next_frame();
+        h.present();
+        h.menu_stands_still();
+        assert!(h.helm.commands().is_empty());
+        assert!(h.sent().is_empty());
+        keys(h.cx, "enter");
+        test_support::one_command(
+            &mut h.helm,
+            farhelm_helm_client::Method::Post,
+            "/api/sessions/s1/permissions",
+        );
+    });
+}
+
+/// Completing the command or a fragment must not grant anything. Even a
+/// byte-identical label on a replacement offer needs a new selection.
+#[test]
+fn permission_tab_never_adopts_a_new_revision() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        let mut meta = live_permission();
+        h.open_menu(meta.clone(), "/per");
+        keys(h.cx, "tab");
+        h.present();
+        h.menu_stands_still();
+        assert_eq!(h.draft_text(), "/permission ");
+        assert!(
+            !test_support::label(h.cx, "permission-keys")
+                .unwrap()
+                .contains("Enter")
+        );
+        keys(h.cx, "enter");
+        h.present();
+        assert!(test_support::label(h.cx, REFUSAL_ID).is_some_and(|s| s.contains("arrow keys")));
+        assert!(h.helm.commands().is_empty());
+        h.type_in("Ful");
+        h.present();
+        h.menu_stands_still();
+        keys(h.cx, "enter");
+        assert!(h.helm.commands().is_empty());
+        keys(h.cx, "tab");
+        assert_eq!(h.draft_text(), "/permission Full access");
+        h.present();
+        h.menu_stands_still();
+        meta.permissions
+            .as_mut()
+            .unwrap()
+            .binding
+            .as_mut()
+            .unwrap()
+            .revision += 1;
+        meta.permissions.as_mut().unwrap().choices[0].id = "replacement".into();
+        h.send(DirectAgentOutput::SessionMetaUpdated(meta));
+        h.present();
+        assert!(!test_support::drawn(h.cx, slash::MENU_ID));
+        assert!(
+            test_support::label(h.cx, REFUSAL_ID).is_some_and(|s| s.contains("choices changed"))
+        );
+        keys(h.cx, "enter");
+        h.present();
+        h.menu_stands_still();
+        assert!(test_support::drawn(h.cx, slash::MENU_ID));
+        keys(h.cx, "enter");
+        assert!(h.helm.commands().is_empty());
+        assert!(h.sent().is_empty());
+        assert_eq!(h.draft_text(), "/permission Full access");
+        keys(h.cx, "down");
+        h.present();
+        h.menu_stands_still();
+        keys(h.cx, "enter");
+        let (_, body) = test_support::one_command(
+            &mut h.helm,
+            farhelm_helm_client::Method::Post,
+            "/api/sessions/s1/permissions",
+        );
+        assert_eq!(body["target"]["choose"], "replacement");
+    });
+}
+
+/// Both entry points must wait for the new highlight, even if the
+/// second row already fit on screen. A repeat after the frame is shown
+/// is still part of that first press.
+#[test]
+fn permission_fast_arrow_and_held_enter_need_a_new_press() {
+    for strip in [false, true] {
+        crate::launcher::view_tests::with_real_text_system(|cx| {
+            let mut h = harness(cx);
+            let mut meta = live_permission();
+            let offer = meta.permissions.as_mut().unwrap();
+            let mut second = offer.choices[0].clone();
+            second.id = "second".into();
+            second.name = "Second".into();
+            offer.choices.push(second);
+            if strip {
+                h.attach(advertising(snapshot(vec![], None, vec![]), meta));
+                h.choose();
+                h.present();
+                let at =
+                    h.cx.debug_bounds("direct-agent-setting-Permissions")
+                        .unwrap()
+                        .center();
+                h.click_at(at);
+            } else {
+                h.open_menu(meta, "/permission ");
+            }
+            h.present();
+            h.menu_stands_still();
+            keyboard(&mut h, "down", false);
+            keyboard(&mut h, "enter", false);
+            h.present();
+            h.menu_stands_still();
+            assert!(h.helm.commands().is_empty(), "fast Enter on strip={strip}");
+            keyboard(&mut h, "enter", true);
+            assert!(h.helm.commands().is_empty(), "repeat on strip={strip}");
+            keys(h.cx, "enter");
+            let (_, body) = test_support::one_command(
+                &mut h.helm,
+                farhelm_helm_client::Method::Post,
+                "/api/sessions/s1/permissions",
+            );
+            assert_eq!(body["target"]["choose"], "second");
+        });
+    }
+}
+
+/// Scrolling away after an arrow pick hides its risk. Enter may bring
+/// it back into view but only another press can authorize that choice.
+#[test]
+fn permission_arrow_does_not_authorize_an_offscreen_choice() {
+    for (strip, partial) in [(false, true), (false, false), (true, true), (true, false)] {
+        crate::launcher::view_tests::with_real_text_system(|cx| {
+            let mut h = harness(cx);
+            let mut meta = live_permission();
+            let offer = meta.permissions.as_mut().unwrap();
+            for i in 0..16 {
+                let mut choice = offer.choices[0].clone();
+                choice.id = format!("id-{i}");
+                choice.name = format!("Choice {i}");
+                offer.choices.push(choice);
+            }
+
+            let (menu, prefix) = if strip {
+                h.attach(advertising(snapshot(vec![], None, vec![]), meta));
+                h.choose();
+                h.present();
+                let at =
+                    h.cx.debug_bounds("direct-agent-setting-Permissions")
+                        .unwrap()
+                        .center();
+                h.click_at(at);
+                ("prompt-setting-menu", "strip-")
+            } else {
+                h.open_menu(meta, "/permission ");
+                (slash::MENU_ID, "")
+            };
+            h.present();
+            keys(h.cx, "down");
+            h.present();
+            h.menu_stands_still();
+            let selected = format!("{prefix}{}-choice-permission-0--id-0", slash::MENU_ID);
+            let viewport = h.element_bounds(menu);
+            let row = h.element_bounds(&selected);
+            assert!(row.top() >= viewport.top() && row.bottom() <= viewport.bottom());
+            // Take the warning out of view by a measured amount. The row
+            // heights differ across the two controls and font backends.
+            let delta = if partial {
+                f32::from(viewport.top() - row.top()) - 12.
+            } else {
+                -800.
+            };
+            h.cx.simulate_event(wheel_at(viewport.center(), delta));
+            h.present();
+            h.menu_stands_still();
+            let clipped = h.element_bounds(&selected);
+            assert!(clipped.top() < viewport.top(), "{clipped:?} {viewport:?}");
+            assert_eq!(clipped.bottom() > viewport.top(), partial);
+            keys(h.cx, "enter");
+            h.present();
+            h.menu_stands_still();
+            assert!(
+                h.helm.commands().is_empty(),
+                "strip={strip}, partial={partial}"
+            );
+            let revealed = h.element_bounds(&selected);
+            assert!(
+                revealed.top() >= viewport.top() - px(0.5)
+                    && revealed.bottom() <= viewport.bottom() + px(0.5),
+                "{revealed:?} {viewport:?}"
+            );
+            keys(h.cx, "enter");
+            let (_, body) = test_support::one_command(
+                &mut h.helm,
+                farhelm_helm_client::Method::Post,
+                "/api/sessions/s1/permissions",
+            );
+            assert_eq!(body["target"]["choose"], "id-0");
+        });
+    }
+}
+
+/// A native ID can resemble a different row's display name. Typed
+/// consent uses the whole label only. Tab and explicit picks keep
+/// the original ID, and a newer offer cannot inherit the pick.
+#[test]
+fn permission_names_require_an_exact_unique_label_and_live_identity() {
+    use farhelm_proto::direct_agent::permissions::*;
+    use slash::Run;
+    let binding = PermissionBinding {
+        viewer: [1; 16],
+        run: [2; 16],
+        conversation: 3,
+        revision: 4,
+    };
+    let mut meta = commands(&["permission"]);
+    assert!(matches!(slash::typed("/permission", &meta), Run::Refuse(_)));
+    let rows = slash::entries(slash::query("/permission").unwrap(), &meta);
+    assert!(matches!(
+        rows.as_slice(),
+        [Entry::Builtin(Builtin::Permission), Entry::Agent { .. }]
+    ));
+    assert_eq!(rows[1].run(&meta), Run::Prompt("/permission".into()));
+    meta.permissions = Some(Box::new(PermissionOffer {
+        binding: Some(binding),
+        scope: PermissionScope::NextTurn,
+        choices: [
+            ("full", "Full access"),
+            ("approve", "Accept edits"),
+            ("other", "Accept edits"),
+        ]
+        .into_iter()
+        .map(|(id, name)| PermissionChoice {
+            id: id.into(),
+            name: name.into(),
+            explanation: None,
+            risk: PermissionRisk::Unknown,
+        })
+        .collect(),
+        current: None,
+        pending: None,
+        summary: Default::default(),
+
+        restore_on_clear: None,
+        unavailable: None,
+    }));
+    for name in [
+        "full",
+        "Full acc",
+        "Accept edits",
+        "Full  access",
+        "\"Full access\"",
+        "1",
+    ] {
+        assert!(
+            matches!(
+                slash::typed(&format!("/permission {name}"), &meta),
+                Run::Refuse(_)
+            ),
+            "{name}"
+        );
+    }
+    assert_eq!(
+        slash::typed("/permission   FULL access  ", &meta),
+        Run::Permission {
+            binding,
+            id: "full".into()
+        }
+    );
+    let rows = slash::entries(slash::query("/permission edits").unwrap(), &meta);
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[1].completion(), "/permission Accept edits");
+    assert_eq!(
+        rows[1].run(&meta),
+        Run::Permission {
+            binding,
+            id: "other".into()
+        }
+    );
+    meta.permissions
+        .as_mut()
+        .unwrap()
+        .binding
+        .as_mut()
+        .unwrap()
+        .revision += 1;
+    assert!(!rows[1].offered(&meta));
+    assert!(matches!(rows[1].run(&meta), Run::Refuse(_)));
+}
+
 impl Harness<'_> {
     /// Show the menu over an idle conversation so a mistaken /clear would actually run.
     fn open_menu(&mut self, meta: SessionMeta, draft: &str) {

@@ -97,8 +97,8 @@ keyboard-focus part, and how a question freezes what it showed is in the prompt'
   launches that retire a session, and Restart with act only on the action and consent already shown.
 - R-NX2GG: A control the screen still shows after its target changed may be used, as long as the helm refuses what is no
   longer valid or the result is trivially undone (accepted).
-- R-P2EH0: Enter acts on the item highlighted with the arrow keys in a scrollable list even when the list has scrolled
-  it partly or wholly out of view, except for a direct agent's permission options (R-N40W8).
+- R-P2EH0: Enter honors an arrow selection even after scrolling, except for a direct agent's permission answers
+  (R-N40W8) and live permission settings (R-51AQN).
 - R-QH32R: Scrolling changes nothing else: a highlighted choice no longer offered is still refused as stale, and a
   disabled or held one is refused as it would be in view.
 
@@ -394,11 +394,16 @@ enforced_by: review
 
 ### R-P2EH0: Enter on an arrow-key highlight
 
+For a live permission change, show the entire choice, scope and risk again before accepting a fresh Enter, even after an
+arrow pick. The ordinary rule below applies to other settings.
+
 An exception to R-G9KB0's out-of-view rule: an item the user highlighted with the arrow keys is their explicit choice.
 The GUI does not prove after layout that the highlighted row is still visible before acting on it. For a direct agent's
 permission request, an option scrolled even partly out of view must be shown again before Enter can answer it (R-7Q1B1).
 
-enforced_by: test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::an_arrow_pick_scrolled_out_of_view_still_runs,
+enforced_by:
+test:crates/gui/farhelm-gui/src/direct_agent/tests/slash_menu.rs::permission_arrow_does_not_authorize_an_offscreen_choice,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::an_arrow_pick_scrolled_out_of_view_still_runs,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::ask_arrows_reveal_the_pick_and_enter_checks_it_after_reconnect_and_resize,
 review
 

@@ -899,8 +899,21 @@ async fn format_twelve_adopts_a_switch_read() {
 /// writes anything rules out reinitialization as its source.
 #[tokio::test]
 async fn format_thirteen_codex_golden_checkpoints_are_adopted() {
-    adopts_switch_read(13).await;
-    let blob = golden_blob(13, "codex-context");
+    adopts_context_and_switch(13).await;
+}
+
+/// Keep the same no-replay guarantee when the host understands
+/// permission history but has received no permission command.
+#[tokio::test]
+async fn format_fourteen_codex_golden_checkpoints_are_adopted() {
+    adopts_context_and_switch(14).await;
+}
+
+/// A silent host cannot supply fresh evidence. Everything visible here
+/// must come from the saved turn and its original settings.
+async fn adopts_context_and_switch(format: u16) {
+    adopts_switch_read(format).await;
+    let blob = golden_blob(format, "codex-context");
     let mut host = host("exec cat >/dev/null", blob).await;
     host.config.kind = AgentKind::CodexDirect;
     let handle = DirectAgentHandle::start(host.config.clone());

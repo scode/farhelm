@@ -158,7 +158,9 @@ struct Setting {
     command: Option<slash::Builtin>,
     label: &'static str,
     value: HostText,
-    timed: bool,
+    timing: Option<&'static str>,
+    launch_bypass: bool,
+    permission_current: Option<HostText>,
 }
 
 impl Setting {
@@ -172,7 +174,16 @@ impl Setting {
     }
 
     fn sentence(&self) -> HostSentence {
-        HostSentence::new(self.value_id()).host(&self.value)
+        self.value_words(HostSentence::new(self.value_id()))
+    }
+
+    /// Keep Farhelm's launch warning outside the agent's text isolates
+    /// in the visible, measured and spoken forms of the same value.
+    fn value_words(&self, mut words: HostSentence) -> HostSentence {
+        if self.launch_bypass {
+            words = words.text("YOLO · ");
+        }
+        words.host(&self.value)
     }
 
     /// The room the value takes when it is drawn whole, in whole pixels.
@@ -193,10 +204,17 @@ impl Setting {
 
     /// What assistive technology hears for the pair, with the whole value however little of it is drawn.
     fn accessible_name(&self) -> SharedString {
-        HostSentence::new(self.pair_id())
-            .text(format!("{}: ", self.label))
-            .host(&self.value)
-            .accessible_name()
+        let mut words =
+            self.value_words(HostSentence::new(self.pair_id()).text(format!("{}: ", self.label)));
+        if self.label == PERMISSIONS
+            && let Some(timing) = self.timing
+        {
+            words = words.text(format!(". {timing}."));
+            if let Some(current) = &self.permission_current {
+                words = words.text(" Current mode: ").host(current);
+            }
+        }
+        words.accessible_name()
     }
 }
 
@@ -375,7 +393,6 @@ pub(super) struct Strip {
     pick: Option<Pick>,
     agent: slash::AgentOrigin,
     settings: Vec<Setting>,
-    qualifier: Option<&'static str>,
     description: Option<SharedString>,
     /// `2 queued`, or nothing.
     queued: Option<String>,
@@ -399,8 +416,8 @@ pub(super) struct StripFit {
     /// Use the smaller control text for the count before cutting the command or any setting.
     queued_small: bool,
     spacing: Option<Spacing>,
-    /// The status of the model and effort, if the strip has room to paint it.
-    qualifier: Option<&'static str>,
+    /// Pending permissions and model choices have independent lifetimes.
+    show_timing: bool,
     /// The width of each value, and of the label over it in a stacked strip.
     cells: Vec<Pixels>,
     /// The size of the values and the count unless it uses the smaller control text.
@@ -757,15 +774,21 @@ impl Strip {
                 ..StripFit::default()
             };
         }
-        let qualifier = self.qualifier.map_or(px(0.), |words| {
-            text_width(
-                window,
-                UI_FONT,
-                words.into(),
-                SMALL_SIZE,
-                gpui::FontWeight::MEDIUM,
-            )
-        });
+        let timing = self
+            .settings
+            .iter()
+            .filter_map(|setting| setting.timing)
+            .fold(px(0.), |width, words| {
+                width
+                    + px(LABEL_GAP)
+                    + text_width(
+                        window,
+                        UI_FONT,
+                        words.into(),
+                        SMALL_SIZE,
+                        gpui::FontWeight::MEDIUM,
+                    )
+            });
         let around =
             |spacing: Spacing| {
                 let count = self.settings.len() as f32;
@@ -774,13 +797,7 @@ impl Strip {
                     + count * spacing.after
                     + spacing.tail)
             };
-        let with_status = |spacing: Spacing| {
-            around(spacing)
-                + self.qualifier.map_or(px(0.), |_| {
-                    (qualifier + px(LABEL_GAP))
-                        * self.settings.iter().filter(|s| s.timed).count() as f32
-                })
-        };
+        let with_status = |spacing: Spacing| around(spacing) + timing;
         let sum = |widths: &[Pixels]| widths.iter().fold(px(0.), |sum, width| sum + *width);
 
         if width > px(STACK_AT) || width == px(0.) {
@@ -804,7 +821,7 @@ impl Strip {
                         stacked: false,
                         queued_small: false,
                         spacing: Some(spacing),
-                        qualifier: self.qualifier,
+                        show_timing: true,
                         cells,
                         text: secondary,
                         height: row,
@@ -849,7 +866,7 @@ impl Strip {
                     stacked: true,
                     queued_small,
                     spacing: Some(spacing),
-                    qualifier: self.qualifier,
+                    show_timing: true,
                     cells: whole,
                     text,
                     height: stack,
@@ -864,12 +881,10 @@ impl Strip {
             .iter()
             .fold(pick.min(PICK_MIN), |sum, (label, _)| sum + *label);
         let mut available = room - with_status(TIGHT) - end(measured.queued_small);
-        let qualifier = if available < minimum + extra(above, TIGHT) {
+        let show_timing = available >= minimum + extra(above, TIGHT);
+        if !show_timing {
             available = room - around(TIGHT) - end(measured.queued_small);
-            None
-        } else {
-            self.qualifier
-        };
+        }
         let excess = minimum + extra(above, TIGHT) - available;
         let agent = above.and_then(|agent| agent.shortened(excess, text, window));
         available -= extra(agent, TIGHT);
@@ -881,7 +896,7 @@ impl Strip {
             stacked: true,
             queued_small: true,
             spacing: Some(TIGHT),
-            qualifier,
+            show_timing,
             cells: share(available - pick, &wanted),
             text,
             height: stack,
@@ -1104,8 +1119,10 @@ fn ribbon(
     let mut pairs = Vec::with_capacity(settings.len() + 1);
     let last = settings.len().saturating_sub(1);
     for (index, setting) in settings.iter().enumerate() {
-        let qualifier = fit.qualifier.filter(|_| setting.timed);
-        let another = settings[index + 1..].iter().any(|s| s.timed);
+        let qualifier = setting.timing.filter(|_| fit.show_timing);
+        let another = settings[index + 1..]
+            .iter()
+            .any(|s| s.timing.is_some() && s.label != PERMISSIONS);
         let label = div()
             .flex_none()
             .whitespace_nowrap()
@@ -1216,7 +1233,9 @@ fn ribbon(
             .when_some(qualifier, |target, words| {
                 target.child(
                     div()
-                        .id(if another {
+                        .id(if setting.label == PERMISSIONS {
+                            "direct-agent-permission-timing"
+                        } else if another {
                             "direct-agent-model-timing"
                         } else {
                             "direct-agent-selection"
@@ -1361,19 +1380,66 @@ impl DirectAgentView {
                 Some(slash::Builtin::Effort),
                 effort_id.map(|id| choice_label(effort, id)),
             ),
-            (PERMISSIONS, None, self.current_mode()),
+            match meta.permissions.as_deref() {
+                Some(offer) => {
+                    let value = offer
+                        .pending
+                        .as_ref()
+                        .map(|p| p.choice.as_str())
+                        .or(offer.current.as_deref())
+                        .map_or("Unknown", |id| slash::permission_label(offer, id))
+                        .to_owned();
+                    (
+                        PERMISSIONS,
+                        Some(slash::Builtin::Permission),
+                        Some(HostText::from_host(value)),
+                    )
+                }
+                None => (PERMISSIONS, None, self.current_mode()),
+            },
         ]
         .into_iter()
         .filter_map(|(label, command, value)| {
+            let show_selection = if split {
+                (label == MODEL && model_id != current_model)
+                    || (label == EFFORT && effort_id != current_effort)
+            } else {
+                label == EFFORT || (label == MODEL && effort_id.is_none())
+            };
             Some(Setting {
+                launch_bypass: label == PERMISSIONS
+                    && meta
+                        .permissions
+                        .as_ref()
+                        .is_some_and(|o| o.summary.launch_bypass),
                 command,
                 label,
                 value: value?,
-                timed: if split {
-                    (label == MODEL && model_id != current_model)
-                        || (label == EFFORT && effort_id != current_effort)
+                permission_current: meta
+                    .permissions
+                    .as_deref()
+                    .filter(|_| label == PERMISSIONS)
+                    .and_then(|offer| {
+                        offer
+                            .current
+                            .as_deref()
+                            .map(|id| HostText::from_host(slash::permission_label(offer, id)))
+                    }),
+                timing: if label == PERMISSIONS {
+                    meta.permissions
+                        .as_deref()
+                        .filter(|offer| offer.pending.is_some())
+                        .map(|offer| {
+                            if slash::next_turn(offer) {
+                                "Next turn"
+                            } else {
+                                "Pending"
+                            }
+                        })
+                } else if show_selection {
+                    selection.and_then(|pick| pick.qualifier)
                 } else {
-                    label == EFFORT || (label == MODEL && effort_id.is_none())
+                    None
                 },
             })
         })
@@ -1438,7 +1504,6 @@ impl DirectAgentView {
             pick,
             agent: self.agent,
             settings,
-            qualifier: selection.and_then(|pick| pick.qualifier),
             description,
             queued,
             hint,

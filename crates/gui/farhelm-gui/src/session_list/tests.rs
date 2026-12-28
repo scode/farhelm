@@ -74,6 +74,7 @@ pub(crate) struct Fixture {
     /// Whether the supervisor observed a mode without checks (`screen_yolo`): the agent's status line, or a direct
     /// agent's reported switch.
     screen_yolo: bool,
+    permission_summary: Option<farhelm_proto::direct_agent::permissions::PermissionSummary>,
     /// Whether the supervisor sees Claude's "trust this folder?" question on the agent's screen now
     /// (`claude_trust_prompt`).
     claude_trust_prompt: bool,
@@ -129,6 +130,7 @@ pub(crate) fn session(key: &'static str) -> Fixture {
         host_name: None,
         launch: None,
         screen_yolo: false,
+        permission_summary: None,
         claude_trust_prompt: false,
         workspace_trust_prompt: false,
         terminal_missing: false,
@@ -327,6 +329,16 @@ impl Fixture {
         self.screen_yolo = true;
         self
     }
+
+    /// Supply protocol evidence separately so a legacy latch cannot
+    /// accidentally count as an observed switch in a test.
+    pub(crate) fn permission_summary(
+        mut self,
+        summary: farhelm_proto::direct_agent::permissions::PermissionSummary,
+    ) -> Self {
+        self.permission_summary = Some(summary);
+        self
+    }
     /// The session at Claude's "trust this folder?" question, as the supervisor reports it while the question is on the
     /// agent's screen.
     pub(crate) fn at_claude_trust_question(mut self) -> Self {
@@ -416,6 +428,9 @@ impl Fixture {
             value["launch"] = launch.clone();
         }
         value["screen_yolo"] = json!(self.screen_yolo);
+        if let Some(summary) = self.permission_summary {
+            value["permission_summary"] = json!(summary);
+        }
         value["claude_trust_prompt"] = json!(self.claude_trust_prompt);
         value["workspace_trust_prompt"] = json!(self.workspace_trust_prompt);
         if self.terminal_missing {

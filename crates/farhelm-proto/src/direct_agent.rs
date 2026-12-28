@@ -216,6 +216,8 @@ macro_rules! bound {
     };
 }
 
+pub mod permissions;
+
 // ---- What keeps a `/clear` from running ----------------------------------------------------------------------------
 
 /// What stands in the way of a `/clear` on a ready agent.
@@ -1217,6 +1219,10 @@ pub struct UnverifiedSelection {
 /// The session's current choices, commands, prompt policy and optional context reading.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionMeta {
+    /// Present only when the running adapter provides permission evidence.
+    /// Launch settings alone never supply a live choice.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub permissions: Option<Box<permissions::PermissionOffer>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub modes: Vec<ModeInfo>,
     /// The current mode's ID, when the agent has modes.
@@ -1676,6 +1682,9 @@ impl SessionMeta {
             && ContextUsage::new(context.used, context.size).is_none()
         {
             return Err(bound!("invalid context window usage"));
+        }
+        if let Some(offer) = &self.permissions {
+            offer.validate()?;
         }
         check_list("modes", self.modes.len())?;
         for mode in &self.modes {

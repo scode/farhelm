@@ -683,6 +683,10 @@ fn api_router(state: Arc<AppState>) -> Router {
             axum::routing::delete(sessions::close_tab),
         )
         .route(
+            "/api/sessions/{id}/permissions",
+            axum::routing::post(sessions::change_permission),
+        )
+        .route(
             "/api/sessions/{id}/stop",
             axum::routing::post(sessions::stop_session),
         )

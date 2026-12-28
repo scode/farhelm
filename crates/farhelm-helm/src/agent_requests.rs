@@ -3099,6 +3099,7 @@ async fn agent_prompt(
         },
         launch: shown.launch,
         screen_yolo: shown.screen_yolo,
+        permission_summary: shown.permission_summary,
         attached,
         prompt: prompt.to_string(),
     };
@@ -6366,6 +6367,7 @@ mod tests {
             terminal_missing: false,
             unsaved_conversation: None,
             screen_yolo: false,
+            permission_summary: None,
             claude_trust_prompt: false,
             unknown_authoritative: false,
             workspace_trust_prompt: false,
@@ -8120,6 +8122,12 @@ mod tests {
             let mut shown = session_info("target", SessionStatus::Running);
             shown.title = "fresh target title".into();
             shown.screen_yolo = true;
+            shown.permission_summary = Some(
+                farhelm_proto::direct_agent::permissions::PermissionSummary {
+                    possible_bypass: true,
+                    ..Default::default()
+                },
+            );
             let (client, peer, mut received, stop) = prompt_peer(shown.clone(), false);
             let (h, local) =
                 spliced_local_fleet(client, vec![session("asker", 1), shown.clone()]).await;
@@ -8152,6 +8160,7 @@ mod tests {
                 target,
                 launch,
                 screen_yolo,
+                permission_summary,
                 attached,
                 prompt,
             } = card.action
@@ -8163,6 +8172,7 @@ mod tests {
             assert!(target.host_name.is_some());
             assert_eq!(launch, shown.launch);
             assert!(screen_yolo && attached);
+            assert_eq!(permission_summary, shown.permission_summary);
             assert_eq!(prompt, PROMPT);
             assert!(
                 received.try_recv().is_err(),

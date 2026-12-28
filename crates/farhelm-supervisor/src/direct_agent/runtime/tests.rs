@@ -4431,6 +4431,560 @@ fn serving(core: Core) -> DirectAgentHandle {
     handle
 }
 
+/// Replacing a viewer does not replace the runtime. Delayed destruction
+/// of the first input must leave the new viewer in control, while dropping
+/// the current one must revoke its authority before the next attachment.
+#[test]
+fn permission_authority_ends_with_its_own_viewer() {
+    let handle = serving(idle_with_history());
+    let (_, _, first, _) = handle.attach().unwrap();
+    let old = handle.permission_viewer(first).unwrap();
+    let (_, _, second, _) = handle.attach().unwrap();
+    assert_eq!(first, second);
+    let current = handle.permission_viewer(second).unwrap();
+    assert_ne!(current, old);
+    handle.detach_viewer(old);
+    assert_eq!(handle.permission_viewer(second), Some(current));
+    handle.detach_viewer(current);
+    assert_eq!(handle.permission_viewer(second), None);
+}
+
+/// A peer could still send the old mode operation or a configuration
+/// write without opening Permissions. Neither may reach the native queue.
+#[test]
+fn permission_changes_cannot_use_generic_viewer_input() {
+    let handle = serving(idle_with_history());
+    let (_, _, seen, _) = handle.attach().unwrap();
+    let before = with_core(&handle, |core| core.input_mark());
+    for input in [
+        DirectAgentInput::SetMode {
+            mode_id: "edit".into(),
+        },
+        DirectAgentInput::SetConfigOption {
+            option_id: "mode".into(),
+            value: "edit".into(),
+        },
+    ] {
+        assert!(
+            handle
+                .viewer_input(seen, input)
+                .unwrap_err()
+                .starts_with("Use ")
+        );
+        assert_eq!(with_core(&handle, |core| core.input_mark()), before);
+    }
+}
+
+/// Use an already open conversation for every unrelated driver operation.
+/// Only the bounded permission projection and staging are synthetic, so
+/// the tests exercise the runtime's real attachment and checkpoint fences.
+mod permission_tests {
+    use super::*;
+    use crate::direct_agent::driver::{DriverView, StepBound};
+    use farhelm_proto::direct_agent::permissions::*;
+
+    struct Offering {
+        base: Box<dyn DirectAgentDriver>,
+        offer: Arc<Mutex<PermissionOffer>>,
+    }
+
+    impl DirectAgentDriver for Offering {
+        fn permission_offer(&self, _: &LaunchPlan) -> Option<Box<PermissionOffer>> {
+            Some(Box::new(self.offer.lock().unwrap().clone()))
+        }
+        fn change_permission(
+            &mut self,
+            change: &PermissionChange,
+            _: &LaunchPlan,
+            _: &mut Effects,
+        ) -> Result<(), String> {
+            let PermissionTarget::Choose(id) = &change.target else {
+                unreachable!()
+            };
+            self.offer.lock().unwrap().pending = Some(PendingPermissionChange {
+                request: change.request,
+                choice: id.clone(),
+                dispatched: false,
+            });
+            Ok(())
+        }
+        fn expire_permission(&mut self) -> bool {
+            self.offer
+                .lock()
+                .unwrap()
+                .pending
+                .take_if(|pick| !pick.dispatched)
+                .is_some()
+        }
+
+        // Keep the underlying round trip and session status intact.
+        fn settled_config_overrides(&self) -> Option<crate::store::DirectConfigOverrides> {
+            self.base.settled_config_overrides()
+        }
+        fn prior_choices(&self) -> Option<crate::store::DirectConfigOverrides> {
+            self.base.prior_choices()
+        }
+        fn config_accepted_at(&self) -> u64 {
+            self.base.config_accepted_at()
+        }
+        fn begin(&mut self, plan: &LaunchPlan, out: &mut Effects) {
+            self.base.begin(plan, out)
+        }
+        fn on_line(
+            &mut self,
+            line: &[u8],
+            unsent: Option<&[OutboundKind]>,
+            plan: &LaunchPlan,
+            now_ms: u64,
+            out: &mut Effects,
+            end_offset: u64,
+        ) {
+            self.base
+                .on_line(line, unsent, plan, now_ms, out, end_offset)
+        }
+        fn on_input(
+            &mut self,
+            input: DirectAgentInput,
+            plan: &LaunchPlan,
+            now_ms: u64,
+            out: &mut Effects,
+        ) -> Result<(), String> {
+            self.base.on_input(input, plan, now_ms, out)
+        }
+        fn on_gap(
+            &mut self,
+            unsent: &[OutboundKind],
+            plan: &LaunchPlan,
+            now_ms: u64,
+            out: &mut Effects,
+        ) {
+            self.base.on_gap(unsent, plan, now_ms, out)
+        }
+        fn on_dropped(
+            &mut self,
+            head: &[u8],
+            unsent: &[OutboundKind],
+            plan: &LaunchPlan,
+            now_ms: u64,
+            out: &mut Effects,
+        ) {
+            self.base.on_dropped(head, unsent, plan, now_ms, out)
+        }
+        fn on_end(&mut self, why: SessionEnd, now_ms: u64, out: &mut Effects) {
+            self.base.on_end(why, now_ms, out)
+        }
+        fn on_undelivered(&mut self, kind: OutboundKind, out: &mut Effects) {
+            self.base.on_undelivered(kind, out)
+        }
+        fn prompt_ledger(&self) -> String {
+            self.base.prompt_ledger()
+        }
+        fn set_initial_id(&mut self, id: String) {
+            self.base.set_initial_id(id)
+        }
+        fn on_prompt_written(&mut self, id: &str, ignore_through: Option<u64>) {
+            self.base.on_prompt_written(id, ignore_through)
+        }
+        fn on_replay_start(&mut self, end: u64) {
+            self.base.on_replay_start(end)
+        }
+        fn forget_prompt(&mut self, id: &str) {
+            self.base.forget_prompt(id)
+        }
+        fn prompt_turn(&self, id: &str) -> Option<u64> {
+            self.base.prompt_turn(id)
+        }
+        fn restore_prompts(&mut self, restored: &mut checkpoint::Restored) -> Result<(), String> {
+            self.base.restore_prompts(restored)
+        }
+        fn step_bound(&self) -> StepBound {
+            self.base.step_bound()
+        }
+        fn on_restored(
+            &mut self,
+            format: u16,
+            unrecorded_loss: bool,
+            ended: bool,
+            out: &mut Effects,
+        ) {
+            // Reconciliation can retire the only evidence a legacy
+            // checkpoint carried. The runtime must have seen it already.
+            self.offer.lock().unwrap().summary.observed_unrestricted = false;
+            self.base.on_restored(format, unrecorded_loss, ended, out)
+        }
+        fn has_unsettled_restored(&self) -> bool {
+            self.base.has_unsettled_restored()
+        }
+        fn settle_restored(&mut self, now_ms: u64, out: &mut Effects) {
+            self.base.settle_restored(now_ms, out)
+        }
+        fn phase(&self) -> DriverPhase {
+            self.base.phase()
+        }
+        fn open_work(&self) -> OpenWork {
+            self.base.open_work()
+        }
+        fn pending_change(&self, plan: &LaunchPlan) -> Option<PendingChange> {
+            self.base.pending_change(plan)
+        }
+        fn queued_prompts(&self) -> Vec<QueuedPrompt> {
+            self.base.queued_prompts()
+        }
+        fn queued(&self, prompt_id: &str) -> bool {
+            self.base.queued(prompt_id)
+        }
+        fn view(&self) -> DriverView {
+            self.base.view()
+        }
+        fn after_supervisor_restart(&mut self) -> bool {
+            self.base.after_supervisor_restart()
+        }
+        fn save(&self) -> serde_json::Value {
+            self.base.save()
+        }
+    }
+
+    /// A valid report and a separately mutable list let one agent event
+    /// change both the risk evidence and the availability of the command.
+    pub(super) fn offering() -> (DirectAgentHandle, Arc<Mutex<PermissionOffer>>) {
+        let mut core = idle_with_history();
+        core.run_id = Some(FailedRun::Id([2; 16]));
+        let offer = Arc::new(Mutex::new(PermissionOffer {
+            binding: None,
+            scope: PermissionScope::NextTurn,
+            choices: vec![PermissionChoice {
+                id: "full".into(),
+                name: "Full access".into(),
+                risk: PermissionRisk::Unrestricted,
+                explanation: None,
+            }],
+            current: Some("read".into()),
+            pending: None,
+            summary: PermissionSummary {
+                risk: PermissionRisk::Restricted,
+                source: PermissionEvidence::Reported,
+                ..Default::default()
+            },
+
+            restore_on_clear: None,
+            unavailable: None,
+        }));
+        core.driver = Box::new(Offering {
+            base: core.driver,
+            offer: offer.clone(),
+        });
+        (serving(core), offer)
+    }
+
+    /// The old format has no independent permission history. Even if
+    /// adoption emits no changes, a later restrictive report cannot erase
+    /// the evidence the first viewer saw in its snapshot.
+    #[test]
+    fn permission_adoption_remembers_legacy_warnings() {
+        let saved = checkpoint::decode(include_bytes!(
+            "../../../tests/fixtures/direct-agent-checkpoint/v13/mid-turn.blob"
+        ))
+        .unwrap();
+        assert!(saved.permission_history.is_none());
+        let (base, protocol) = crate::direct_agent::restore_driver(
+            AgentKind::AntigravityAcp,
+            &saved.protocol,
+            saved.driver.clone(),
+        )
+        .unwrap();
+        let (_, offer) = offering();
+        offer.lock().unwrap().summary.observed_unrestricted = true;
+        let driver = Box::new(Offering {
+            base,
+            offer: offer.clone(),
+        });
+        let core = Core::restore(saved, 0, driver, protocol).unwrap();
+        assert!(core.permission_history.unwrap().observed_unrestricted);
+        let handle = serving(core);
+        offer.lock().unwrap().summary.possible_bypass = true;
+        handle.attach().unwrap();
+        let mut current = offer.lock().unwrap();
+        current.summary.observed_unrestricted = false;
+        current.summary.possible_bypass = false;
+        drop(current);
+        with_core(&handle, |core| {
+            core.publish_offer(true);
+            let summary = core.listed_permissions().unwrap();
+            assert!(summary.observed_unrestricted && summary.possible_bypass);
+            let history = core.checkpoint_body().runtime.permission_history.unwrap();
+            assert!(history.observed_unrestricted && history.possible_bypass);
+        });
+    }
+
+    /// Recording the launch warning changes history on the first read.
+    /// The same attachment must still be able to use that first offer
+    /// even when no more events will arrive until a choice is made.
+    #[test]
+    fn permission_first_bypass_offer_remains_usable() {
+        for at_attach in [true, false] {
+            let (handle, offer) = offering();
+            offer.lock().unwrap().summary.launch_bypass = at_attach;
+            let (_, _, seen, _) = handle.attach().unwrap();
+            if !at_attach {
+                offer.lock().unwrap().summary.launch_bypass = true;
+                with_core(&handle, |core| core.note_offer());
+            }
+            let binding = with_core(&handle, |core| core.live_offer().unwrap().binding.unwrap());
+            handle.permission_offer(seen, binding).unwrap();
+        }
+    }
+
+    /// A staged grant belongs to one viewer. The replacement must wait for
+    /// its withdrawal, even when the first checkpoint has already succeeded.
+    #[test]
+    fn permission_takeover_waits_for_expiry() {
+        let (handle, offer) = offering();
+        let (_, _, seen, _) = handle.attach().unwrap();
+        let binding = with_core(&handle, |core| core.live_offer().unwrap().binding.unwrap());
+        handle.permission_offer(seen, binding).unwrap();
+        let change = PermissionChange {
+            request: [3; 16],
+            binding,
+            target: PermissionTarget::Choose("full".into()),
+        };
+        let mut receipt = handle.change_permission(seen, change.clone()).unwrap();
+        assert!(handle.change_permission(seen, change.clone()).is_err());
+        with_core(&handle, |core| core.recorded_through(core.input_mark()));
+        receipt.try_recv().unwrap();
+        assert!(handle.permission_offer(seen, binding).is_err());
+        assert!(handle.attach().is_err());
+        assert!(offer.lock().unwrap().pending.is_none());
+        assert!(handle.attach().is_err());
+        with_core(&handle, |core| core.recorded_through(core.input_mark()));
+        publish(&handle);
+        // No replacement has attached yet. The first viewer must be able
+        // to act on the revised offer even if the second never retries.
+        let renewed = with_core(&handle, |core| core.live_offer().unwrap().binding.unwrap());
+        assert_eq!(renewed.viewer, binding.viewer);
+        assert_ne!(renewed.revision, binding.revision);
+        handle.permission_offer(seen, renewed).unwrap();
+        let (DirectAgentOutput::Snapshot(snapshot), _, _, _) = handle.attach().unwrap() else {
+            unreachable!()
+        };
+        assert!(snapshot.transcript.iter().any(|event| matches!(event,
+            DirectAgentOutput::Notice { kind: NoticeKind::Warning, text } if text.contains("permission change expired")
+        )));
+        let fresh = with_core(&handle, |core| core.live_offer().unwrap().binding.unwrap());
+        assert_ne!(fresh.viewer, binding.viewer);
+        assert!(handle.change_permission(seen, change.clone()).is_err());
+        assert!(
+            handle
+                .change_permission(
+                    seen,
+                    PermissionChange {
+                        binding: fresh,
+                        ..change
+                    }
+                )
+                .is_err()
+        );
+    }
+
+    /// Closing ends the wait for an answer. Even when the driver has
+    /// dispatched the request, the last save must cover the user's input.
+    #[test]
+    fn permission_close_preserves_the_save_mark() {
+        let (handle, offer) = offering();
+        let (_, _, seen, _) = handle.attach().unwrap();
+        let binding = with_core(&handle, |core| {
+            core.recorded_through(core.input_mark());
+            assert!(!core.needs_stop_checkpoint());
+            core.live_offer().unwrap().binding.unwrap()
+        });
+        let mut receipt = handle
+            .change_permission(
+                seen,
+                PermissionChange {
+                    request: [4; 16],
+                    binding,
+                    target: PermissionTarget::Choose("full".into()),
+                },
+            )
+            .unwrap();
+        offer.lock().unwrap().pending.as_mut().unwrap().dispatched = true;
+        handle.close();
+        assert!(matches!(
+            receipt.try_recv(),
+            Err(tokio::sync::oneshot::error::TryRecvError::Closed)
+        ));
+        with_core(&handle, |core| {
+            assert!(!core.permission_unsaved());
+            assert!(core.needs_stop_checkpoint());
+            core.recorded_through(core.input_mark());
+            assert!(!core.needs_stop_checkpoint());
+        });
+    }
+
+    /// No attachment survives adoption. A remote prompt can arrive
+    /// before the first new viewer, so the restored driver must already
+    /// have lost its staged choice. Dispatched work still needs its reply.
+    #[test]
+    fn permission_restore_expires_only_undispatched_choices() {
+        for dispatched in [false, true] {
+            let (_, offer) = offering();
+            offer.lock().unwrap().pending = Some(PendingPermissionChange {
+                request: [4; 16],
+                choice: "full".into(),
+                dispatched,
+            });
+            let adopt = |original: &mut Core| {
+                let saved =
+                    checkpoint::decode(&checkpoint::encode(original.checkpoint_body())).unwrap();
+                let (base, protocol) = crate::direct_agent::restore_driver(
+                    AgentKind::AntigravityAcp,
+                    &saved.protocol,
+                    saved.driver.clone(),
+                )
+                .unwrap();
+                let driver = Box::new(Offering {
+                    base,
+                    offer: offer.clone(),
+                });
+                Core::restore(saved, original.offset(), driver, protocol).unwrap()
+            };
+            let mut core = adopt(&mut idle_with_history());
+            assert_eq!(offer.lock().unwrap().pending.is_some(), dispatched);
+            assert_eq!(core.permission_unsaved(), !dispatched);
+            let DirectAgentOutput::Snapshot(snapshot) = core.snapshot() else {
+                unreachable!()
+            };
+            assert_eq!(snapshot.transcript.iter().any(|event| matches!(event,
+                DirectAgentOutput::Notice { kind: NoticeKind::Warning, text } if text.contains("permission change expired")
+            )), !dispatched);
+            if !dispatched {
+                // A second adoption from the saved withdrawal must show the
+                // warning exactly once even though no staged choice remains.
+                let restored = adopt(&mut core);
+                let DirectAgentOutput::Snapshot(replayed) = restored.snapshot() else {
+                    unreachable!()
+                };
+                assert_eq!(replayed.transcript.iter().filter(|event| matches!(event,
+                    DirectAgentOutput::Notice { kind: NoticeKind::Warning, text } if text.contains("permission change expired")
+                )).count(), 1);
+                assert!(core.on_input(identified("early"), 5).is_err());
+                let handle = serving(core);
+                assert!(handle.attach().is_err());
+                with_core(&handle, |core| core.recorded_through(core.input_mark()));
+                handle.attach().unwrap();
+                assert!(offer.lock().unwrap().pending.is_none());
+            }
+        }
+    }
+
+    /// A hidden restore target cannot authorize a generic clear.
+    /// Offer an alternative when no typed confirmation is possible.
+    #[test]
+    fn permission_clear_requires_a_reviewable_restore() {
+        let (handle, offer) = offering();
+        let (_, _, seen, _) = handle.attach().unwrap();
+        let mut modes = offer.lock().unwrap();
+        modes.restore_on_clear = Some(modes.choices[0].clone());
+        modes.unavailable = Some("Busy".into());
+        drop(modes);
+        let clear = || {
+            handle
+                .viewer_input(seen, DirectAgentInput::NewConversation)
+                .unwrap_err()
+        };
+        assert!(clear().contains("Try clearing later"));
+        let mut modes = offer.lock().unwrap();
+        modes.unavailable = None;
+        modes.choices[0].id.clear();
+        drop(modes);
+        assert!(clear().contains("Start a new session"));
+    }
+
+    /// A malformed list disables writes without erasing negative evidence.
+    /// A plain prompt retraction, in contrast, has no bearing on the shield.
+    #[test]
+    fn permission_invalid_offer_latches_unrestricted_report() {
+        let (handle, offer) = offering();
+        handle.attach().unwrap();
+        with_core(&handle, |core| {
+            core.unsaved_queue_change = Some(core.input_mark());
+            assert!(core.listed_permissions().unwrap().guarded(false));
+            let mut invalid = offer.lock().unwrap();
+            invalid.choices[0].id.clear();
+            drop(invalid);
+            core.note_offer();
+            assert!(!core.listed_permissions().unwrap().guarded(false));
+            let mut invalid = offer.lock().unwrap();
+            invalid.summary.observed_unrestricted = true;
+            drop(invalid);
+            core.note_offer();
+            let disabled = core.live_offer().unwrap();
+            assert!(disabled.binding.is_none() && disabled.choices.is_empty());
+            assert!(disabled.unavailable.is_some());
+            assert!(core.permission_history.unwrap().observed_unrestricted);
+            let mut repaired = offer.lock().unwrap();
+            repaired.choices[0].id = "new".into();
+            repaired.summary.observed_unrestricted = false;
+            drop(repaired);
+            core.note_offer();
+            assert!(core.listed_permissions().unwrap().observed_unrestricted);
+        });
+    }
+}
+
+/// Give connection tests the same controllable driver as the save
+/// and takeover tests without starting a separate host process.
+pub(crate) fn permission_runtime() -> DirectAgentHandle {
+    permission_tests::offering().0
+}
+
+/// The test runtime has no background writer. Wait for admission to
+/// wake it before simulating either a covering save or a lost sender.
+pub(crate) async fn finish_permission_save(handle: &DirectAgentHandle, saved: bool) {
+    tokio::time::timeout(WAIT, handle.shared.wake.notified())
+        .await
+        .expect("permission change woke runtime");
+    with_core(handle, |core| {
+        assert!(core.saving_permission.is_some());
+        if saved {
+            core.recorded_through(core.input_mark());
+        }
+    });
+    if !saved {
+        handle.close();
+    }
+}
+
+/// A save already on its way to the host when a choice arrives cannot
+/// acknowledge it. Until the covering save, neither a fresh snapshot nor
+/// a new prompt may get ahead of the choice.
+#[test]
+fn permission_receipt_waits_for_the_covering_checkpoint() {
+    let handle = serving(idle_with_history());
+    let (_, _, seen, _) = handle.attach().unwrap();
+    let (send, mut receipt) = tokio::sync::oneshot::channel();
+    with_core(&handle, |core| {
+        let earlier = core.input_mark();
+        core.saving_permission = Some((earlier, send));
+        core.next_input_seq += 1;
+        core.recorded_through(earlier);
+        assert!(core.queue_change_unsaved());
+    });
+    assert!(matches!(
+        receipt.try_recv(),
+        Err(tokio::sync::oneshot::error::TryRecvError::Empty)
+    ));
+    assert!(handle.attach().is_err());
+    assert!(
+        handle
+            .viewer_input(seen, DirectAgentInput::NewConversation)
+            .unwrap_err()
+            .contains("save the permission change")
+    );
+    with_core(&handle, |core| core.recorded_through(core.input_mark()));
+    receipt.try_recv().unwrap();
+    handle.attach().unwrap();
+}
+
 /// A prompt can start a turn before the runtime publishes its next status.
 /// Stop has to see that turn in the core while the listing still says Idle.
 /// Unlike Restart, it leaves the runtime open for the transcript.
@@ -12283,6 +12837,12 @@ async fn adopts_golden_mid_turn(format: u16, name: &str) {
     })
     .await;
     let (snapshot, _, _, _) = handle.attach().expect("attach");
+    if name == "permission-history" {
+        // A silent host cannot supply these facts again after adoption.
+        let evidence = handle.status().permission_summary().unwrap();
+        assert!(evidence.observed_unrestricted && evidence.possible_bypass);
+        assert!(!evidence.accepted_unrestricted);
+    }
     assert!(said(&transcript_of(&snapshot)).contains("I'll edit lib.rs."));
     let DirectAgentOutput::Snapshot(state) = &snapshot else {
         panic!("a snapshot")
@@ -12715,6 +13275,14 @@ async fn format_thirteen_acp_golden_checkpoints_are_adopted() {
     adopts_acp_goldens(13).await;
 }
 
+/// Adding permission history must preserve outstanding ACP requests
+/// and must not make a host repeat a launch or a clear.
+#[tokio::test(flavor = "multi_thread")]
+async fn format_fourteen_acp_golden_checkpoints_are_adopted() {
+    adopts_acp_goldens(14).await;
+    adopts_golden_mid_turn(14, "permission-history").await;
+}
+
 /// Exercise every ACP fixture introduced through the split turn.
 async fn adopts_acp_goldens(format: u16) {
     adopts_golden_launches_and_clears(format).await;
@@ -12921,14 +13489,14 @@ async fn a_saved_switch_cannot_be_ahead_of_its_checkpoint() {
 async fn an_unreadable_checkpoint_leaves_the_host_alone() {
     let host = host(
         "exec cat >/dev/null",
-        b"FHDA\x00\x0efrom the future".to_vec(),
+        b"FHDA\x00\x0ffrom the future".to_vec(),
     )
     .await;
     let handle = DirectAgentHandle::start(host.config.clone());
     until(&handle, "the refusal", |status| {
         matches!(
             &status.link,
-            Link::Unavailable { stopped: Some(Stopped::NewerCheckpoint), reason, .. } if reason.contains("format 14")
+            Link::Unavailable { stopped: Some(Stopped::NewerCheckpoint), reason, .. } if reason.contains("format 15")
         )
     })
     .await;
@@ -13127,7 +13695,7 @@ async fn a_host_that_becomes_unusable_ends_its_viewers() {
     let stored = takeover
         .checkpoint(
             info.end,
-            b"FHDA\x00\x0efrom the future".to_vec(),
+            b"FHDA\x00\x0ffrom the future".to_vec(),
             &mut |_| {},
         )
         .await

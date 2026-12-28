@@ -1222,6 +1222,9 @@ struct RecoveryNote {
     quoted: bool,
 }
 
+const PERMISSION_CHANGED: &str =
+    "Permission choices changed. Select a choice again or edit the command.";
+
 /// The missing command or setting can come back after a reconnect. Enter will check again.
 pub(super) const PICK_WITHDRAWN_TEXT: &str = "The agent isn't offering that choice right now.";
 
@@ -1230,6 +1233,12 @@ pub(super) const PICK_WITHDRAWN_TEXT: &str = "The agent isn't offering that choi
 /// (R-P8XKC, R-QHC43). Shift+Enter still breaks the line, which ends the one-line `/` draft the menu reads, so the hint
 /// leaves it out.
 pub(super) const SLASH_KEYS_TEXT: &str = "Enter runs · Tab completes · Esc closes";
+
+// Keep the reason specific to the attempted action. These notices
+// expire with the command, independently of any delivery warning.
+const PERMISSION_SEND_WAIT: &str = "Wait for the permission change before sending.";
+const PERMISSION_PICK_WAIT: &str = "Wait for the previous permission change.";
+const PERMISSION_COMMAND_WAIT: &str = "Wait for the permission change.";
 
 /// Describe the last attempt. A resize can make room before the next key.
 const CHOICES_ROOM_TEXT: &str =
@@ -1362,6 +1371,7 @@ enum ViewRefusal {
     Static(&'static str),
     /// A value command's refusal (`/model`, `/effort`), which can quote what the user typed.
     Slash(slash::Refusal),
+    Permission(HostText),
 }
 
 impl ViewRefusal {
@@ -1369,6 +1379,7 @@ impl ViewRefusal {
     fn sentence(&self) -> HostSentence {
         match self {
             ViewRefusal::Static(words) => refusal_sentence(*words),
+            ViewRefusal::Permission(reason) => HostSentence::new(REFUSAL_ID).host(reason),
             ViewRefusal::Slash(refusal) => refusal.sentence(REFUSAL_ID),
         }
     }
@@ -2792,6 +2803,9 @@ pub struct DirectAgentView {
     /// the store's other updates. Whether the bar can be answered is always read from the store
     /// ([`approval_card_open`]), since a key can arrive before this is brought up to date.
     approvals_open: bool,
+    /// The authenticated command lane answers separately from the stream.
+    /// A replacement snapshot retires the old viewer and its reply.
+    permission_request: Option<[u8; 16]>,
     /// Counts the snapshots this view has applied: the identity of the connection whose state the transcript shows.
     /// An answer may only act on a request drawn from the current one ([`RenderedAsk::connection`]).
     connection: u64,
@@ -3062,6 +3076,7 @@ impl DirectAgentView {
             history: None,
             rendered_ask: None,
             approvals_open: approval_card_open(cx),
+            permission_request: None,
             connection: 0,
             drawn_connection: None,
             shown_connection: 0,
@@ -4186,6 +4201,11 @@ impl DirectAgentView {
         // Retire it before an input event can reach handlers on the old frame.
         if snapshot || (was_open && self.closed().is_some()) {
             self.slash.interrupt(cx);
+        } else if self.slash.obsolete_permissions(self.transcript.meta()) {
+            self.slash.interrupt(cx);
+            if self.permission_request.is_none() {
+                self.refusal = Some(ViewRefusal::Static(PERMISSION_CHANGED));
+            }
         }
         match (was_open, self.closed().is_none()) {
             (true, false) => {
@@ -4237,6 +4257,7 @@ impl DirectAgentView {
             // A new connection's state: whatever the ask bar drew from the last one no longer says what an answer
             // means, even when the snapshot carries the same request and option IDs (R-N40W8).
             self.connection += 1;
+            self.finish_permission_wait();
             // A rebuild may lay the rows out differently, so a selection by row no longer names what was selected, and
             // the last layout no longer says where a reader's rows went.
             self.selection = None;
@@ -4922,15 +4943,66 @@ impl DirectAgentView {
             return;
         };
         let state = composer.state.clone();
-        let Some(target) = self.slash_target(None, window, cx) else {
+        let Some(target) = self.slash_target(None, false, window, cx) else {
             return;
         };
         let draft = &self.slash.draft;
         let meta = self.transcript.meta();
         let run = if let Target::Row(entry) = target {
-            entry.run(meta)
+            // The highlight on a filtered list is only a suggestion.
+            // Enter selects it by name only when the whole label is
+            // unambiguous. Arrow and Tab picks retain their own identity.
+            if matches!(
+                &entry,
+                Entry::Choice {
+                    command: slash::Builtin::Permission,
+                    ..
+                }
+            ) && !draft
+                .kind
+                .pick()
+                .is_some_and(|pick| pick.same_action(&entry))
+            {
+                // Tab on the command word only opens the choices. It
+                // cannot authorize a suggested row with an empty filter.
+                let typed = slash::typed(&draft.text, meta);
+                // The bare command already opened this list. Repeating the
+                // fill would leave Enter silent over an apparent selection.
+                let typed = if matches!(typed, Run::Fill(_)) {
+                    if entry.permission_disabled() {
+                        entry.run(meta)
+                    } else {
+                        Run::Refuse(slash::Refusal::NoChoice(
+                            slash::Builtin::Permission,
+                            String::new(),
+                        ))
+                    }
+                } else {
+                    typed
+                };
+                if matches!(typed, Run::Permission { .. }) && typed != entry.run(meta) {
+                    self.refusal = Some(ViewRefusal::Static(PICK_WITHDRAWN_TEXT));
+                    cx.notify();
+                    return;
+                }
+                typed
+            } else {
+                entry.run(meta)
+            }
         } else {
             let run = draft.kind.run(&draft.text, meta);
+            if matches!(run, Run::Permission { .. }) {
+                if self.blocking_question() {
+                    self.refusal = Some(ViewRefusal::Static(question_dock::QUESTION_FIRST_TEXT));
+                    cx.notify();
+                } else if self.slash.lacks_room(window) {
+                    self.refusal = Some(ViewRefusal::Static(CHOICES_ROOM_TEXT));
+                    cx.notify();
+                } else {
+                    self.follow_slash(true, window, cx);
+                }
+                return;
+            }
             // A menu can close with its pane. Sending the filter here would also
             // send its attachments, even though the user was aiming at a command.
             if draft.kind == DraftKind::Typed
@@ -4998,6 +5070,11 @@ impl DirectAgentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.permission_request.is_some() {
+            self.refusal = Some(ViewRefusal::Static(PERMISSION_SEND_WAIT));
+            cx.notify();
+            return;
+        }
         if !self.recordings.is_empty() {
             // Unmarking a composition can be the last edit before Enter. Keep its
             // text too, so retrying a refused send can't apply the shift twice.
@@ -5969,6 +6046,9 @@ impl DirectAgentView {
             self.copy_selection(cx);
             return;
         }
+        // Leave plain Enter repeats to the composer. Its capture listener
+        // records the held bit for Submitted. Stopping the raw key here
+        // would let a submission arrive without that evidence.
         // A Mac leaves Ctrl+Enter unbound. Linux can deliver it as Kit's
         // secondary Enter action instead (caught on the same root below).
         if self.steers()
@@ -6454,6 +6534,25 @@ impl DirectAgentView {
         Some(shown)
     }
 
+    /// A suggested row is not a choice. Advertise Enter only for a
+    /// live pick or an exact unique name that resolves to this row.
+    pub(super) fn permission_enter_selects(&self, entry: &Entry) -> bool {
+        let meta = self.transcript.meta();
+        let draft = &self.slash.draft;
+        let run = entry.run(meta);
+        matches!(run, Run::Permission { .. })
+            && (draft
+                .kind
+                .pick()
+                .is_some_and(|pick| pick.same_action(entry))
+                || slash::typed(&draft.text, meta) == run)
+    }
+
+    /// The editor can occupy only one pane of a split window.
+    pub(super) fn slash_width(&self) -> Option<Pixels> {
+        self.slash.anchor_width()
+    }
+
     /// The session's agent as the slash-command menu marks and names its commands ([`slash::AgentOrigin`]).
     pub(super) fn slash_agent(&self) -> slash::AgentOrigin {
         self.agent
@@ -6538,7 +6637,7 @@ impl DirectAgentView {
         let Some(state) = self.composer_state() else {
             return;
         };
-        let Some(Target::Row(entry)) = self.slash_target(Some(entry), window, cx) else {
+        let Some(Target::Row(entry)) = self.slash_target(Some(entry), false, window, cx) else {
             return;
         };
         self.run_slash(entry.run(self.transcript.meta()), &state, window, cx);
@@ -6561,6 +6660,9 @@ impl DirectAgentView {
                 written: false,
             };
         }
+        if self.refusal == Some(ViewRefusal::Static(PERMISSION_CHANGED)) {
+            self.refusal = None;
+        }
         if self.clear_refusal == Some(ClearRefusal::Static(PICK_WITHDRAWN_TEXT)) {
             self.clear_refusal = None;
         }
@@ -6573,6 +6675,7 @@ impl DirectAgentView {
     fn slash_target(
         &mut self,
         click: Option<&Entry>,
+        completing: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<Target> {
@@ -6583,7 +6686,7 @@ impl DirectAgentView {
             return None;
         }
         self.sync_draft(cx);
-        let target = self.slash.target(click, window, cx)?;
+        let target = self.slash.target(click, completing, window, cx)?;
         if let Some(row) = click {
             let editor = self.composer_state()?.focus_handle(cx);
             if !editor.is_focused(window) {
@@ -6596,6 +6699,26 @@ impl DirectAgentView {
             Target::Draft | Target::Unhighlighted => self.slash.draft.kind.pick(),
         };
         if row.is_some_and(|row| !row.offered(self.transcript.meta())) {
+            if row.and_then(Entry::permission_offer).is_some() {
+                // Keep the old identity. A fresh catalog opens with no highlight
+                // even when a different choice now has the very same name.
+                let available = self
+                    .transcript
+                    .meta()
+                    .permissions
+                    .as_ref()
+                    .is_some_and(|o| !o.choices.is_empty());
+                if available && matches!(target, Target::Draft) && !self.blocking_question() {
+                    self.follow_slash(true, window, cx);
+                }
+                self.refusal = Some(ViewRefusal::Static(if available {
+                    PERMISSION_CHANGED
+                } else {
+                    "The agent no longer offers permission choices."
+                }));
+                cx.notify();
+                return None;
+            }
             self.clear_refusal = Some(ClearRefusal::Static(PICK_WITHDRAWN_TEXT));
             cx.notify();
             return None;
@@ -6679,6 +6802,10 @@ impl DirectAgentView {
                 self.keep_draft(cx);
                 return;
             }
+            Run::Permission { binding, id } => {
+                self.change_permission(binding, id, true, window, cx);
+                return;
+            }
             Run::NewConversation => Some(DirectAgentInput::NewConversation),
             Run::SetConfig { option_id, value } => {
                 Some(DirectAgentInput::SetConfigOption { option_id, value })
@@ -6706,6 +6833,166 @@ impl DirectAgentView {
         cx.notify();
     }
 
+    /// Both menus authorize one exact live offer. Keep the editor intact
+    /// until the helm acknowledges this request. Edits made while waiting
+    /// belong to a new draft, even on the same attachment.
+    fn change_permission(
+        &mut self,
+        binding: farhelm_proto::direct_agent::permissions::PermissionBinding,
+        id: String,
+        slash: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        use farhelm_helm_client::{ApiPath, Method};
+        use farhelm_proto::direct_agent::permissions::{PermissionChange, PermissionTarget};
+        let request = *uuid::Uuid::new_v4().as_bytes();
+        let change = PermissionChange {
+            request,
+            binding,
+            target: PermissionTarget::Choose(id.clone()),
+        };
+        let refuse = |view: &mut Self, reason, cx: &mut Context<Self>| {
+            view.refusal = Some(ViewRefusal::Static(reason));
+            cx.notify();
+            false
+        };
+        if self.permission_request.is_some() {
+            return refuse(self, PERMISSION_PICK_WAIT, cx);
+        }
+        if !self.conversation_shown()
+            || !self.conversation_uncovered()
+            || self.inert
+            || self.hidden
+            || !self.is_live()
+            || self.attachment.is_none()
+            || self.handle.is_none()
+            || self.closed().is_some()
+            || !self.ready()
+        {
+            return refuse(self, NOT_SHOWN_TEXT, cx);
+        }
+        if self.dock_open()
+            || self.blocking_question()
+            || self.transcript.ask().is_some()
+            || approval_card_open(cx)
+        {
+            return refuse(
+                self,
+                "Answer the waiting request before changing permissions.",
+                cx,
+            );
+        }
+        let live = self.transcript.meta().permissions.as_deref();
+        if live.is_some_and(|offer| {
+            offer.binding == Some(binding)
+                && slash::permission_available(offer)
+                && offer.pending.is_none()
+                && offer.current.as_ref() == Some(&id)
+        }) {
+            return refuse(self, "This is already the current setting.", cx);
+        }
+        if !live.is_some_and(|offer| offer.permits(&change)) {
+            return refuse(
+                self,
+                "This choice is unavailable. Check the current permissions.",
+                cx,
+            );
+        }
+        let (Ok(path), Ok(body)) = (
+            ApiPath::api(&["sessions", &self.target.session, "permissions"]),
+            serde_json::to_value(change),
+        ) else {
+            return refuse(self, NOT_CONNECTED_TEXT, cx);
+        };
+        let draft = slash.then(|| self.slash.draft.clone());
+        let weak = cx.weak_entity();
+        let win = window.window_handle();
+        let sent = crate::operations::send(
+            Method::Post,
+            path,
+            Some(body),
+            "POST /api/sessions/[session]/permissions",
+            cx,
+            move |result, cx| {
+                let _ = win.update(cx, |_, window, cx| {
+                    let _ = weak.update(cx, |view, cx| {
+                        view.permission_reply(request, draft, result, window, cx);
+                    });
+                });
+            },
+        );
+        if !sent {
+            return refuse(self, NOT_CONNECTED_TEXT, cx);
+        }
+        self.permission_request = Some(request);
+        self.actions
+            .borrow_mut()
+            .permission(request, id, self.chat());
+        if slash {
+            self.voice_generation = self.voice_generation.wrapping_add(1);
+        }
+        self.refusal = None;
+        cx.notify();
+        true
+    }
+
+    /// A snapshot retires the original viewer just as a reply ends
+    /// its wait. Neither can dismiss an unrelated refusal or the note
+    /// about a change whose outcome is still unknown.
+    fn finish_permission_wait(&mut self) {
+        self.permission_request = None;
+        if matches!(
+            self.refusal,
+            Some(ViewRefusal::Static(
+                PERMISSION_SEND_WAIT | PERMISSION_PICK_WAIT | PERMISSION_COMMAND_WAIT
+            ))
+        ) {
+            self.refusal = None;
+        }
+        if self.clear_refusal == Some(ClearRefusal::Static(PERMISSION_COMMAND_WAIT)) {
+            self.clear_refusal = None;
+        }
+    }
+
+    /// A successful HTTP status alone cannot retire a draft. The reply
+    /// must identify the request still outstanding for this viewer.
+    fn permission_reply(
+        &mut self,
+        request: [u8; 16],
+        draft: Option<Kept>,
+        result: Result<Option<serde_json::Value>, HostText>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.permission_request != Some(request) {
+            return;
+        }
+        self.finish_permission_wait();
+        self.actions.borrow_mut().permission_answered(request);
+        match result {
+            Ok(Some(answer)) if answer == serde_json::json!(request) => {
+                if let Some(draft) = draft
+                    && draft == self.slash.draft
+                    && let Some(state) = self.composer_state()
+                    && state.text(cx).as_ref() == draft.text
+                    && !state.holds_marked_text(window, cx)
+                {
+                    state.set_text("", window, cx);
+                    self.end_history_walk(HistoryExit::Setting, cx);
+                    self.follow_slash(false, window, cx);
+                }
+            }
+            Err(reason) => self.refusal = Some(ViewRefusal::Permission(reason)),
+            _ => {
+                self.refusal = Some(ViewRefusal::Static(
+                    "Couldn't confirm the permission change. Check Permissions before continuing.",
+                ))
+            }
+        }
+        cx.notify();
+    }
+
     /// The strip and slash menu share readiness, refusal and reconnect accounting.
     /// Success means only that the attachment took the input. The host supplies
     /// every change to the displayed setting, including the first pending mark.
@@ -6724,6 +7011,9 @@ impl DirectAgentView {
             cx.notify();
             false
         };
+        if self.permission_request.is_some() {
+            return refuse(self, PERMISSION_COMMAND_WAIT, cx);
+        }
         if let Some(closed) = self.closed() {
             return refuse(self, closed.line(), cx);
         }
@@ -6987,11 +7277,27 @@ impl DirectAgentView {
         if !self.slash.is_open(window, cx) || self.slash.lacks_room(window) {
             return false;
         }
-        let entry = match self.slash_target(None, window, cx) {
+        let entry = match self.slash_target(None, true, window, cx) {
             Some(Target::Row(row)) => row,
             Some(Target::Draft) => return false,
             Some(Target::Unhighlighted) | None => return true,
         };
+        if matches!(
+            &entry,
+            Entry::Choice {
+                command: slash::Builtin::Permission,
+                ..
+            }
+        ) && !self
+            .slash
+            .draft
+            .kind
+            .pick()
+            .is_some_and(|pick| pick.same_action(&entry))
+            && self.slash.shown().is_some_and(|s| s.entries.len() > 1)
+        {
+            return true;
+        }
         let text = entry.completion();
         follow_instructions(&mut self.recordings, &self.slash.draft.text, &text);
         state.set_text_at_end(text.clone(), window, cx);
@@ -12044,6 +12350,9 @@ impl DirectAgentView {
                     ConfigCategory::Effort => "The effort change may not have gone through.",
                     ConfigCategory::Other => "The setting change may not have gone through.",
                 },
+                Action::Permission { .. } => {
+                    "The permission change may not have gone through. Check Permissions."
+                }
                 Action::Clear(_) => "/clear may not have gone through.",
                 Action::Queued { label, .. } => {
                     details.push(("Queued: ", label.clone()));

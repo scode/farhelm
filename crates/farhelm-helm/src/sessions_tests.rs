@@ -1131,6 +1131,7 @@ async fn create_session_request_with_omitted_dimensions_uses_80x24_defaults() {
                     terminal_missing: false,
                     unsaved_conversation: None,
                     screen_yolo: false,
+                    permission_summary: None,
                     claude_trust_prompt: false,
                     unknown_authoritative: false,
                     workspace_trust_prompt: false,
@@ -1253,6 +1254,7 @@ async fn a_yolo_create_on_a_host_that_asks_is_refused_until_confirmed() {
                         terminal_missing: false,
                         unsaved_conversation: None,
                         screen_yolo: false,
+                        permission_summary: None,
                         claude_trust_prompt: false,
                         unknown_authoritative: false,
                         workspace_trust_prompt: false,
@@ -1476,6 +1478,7 @@ async fn structured_tilde_create_replay_keeps_all_three_path_facts_distinct() {
                         terminal_missing: false,
                         unsaved_conversation: None,
                         screen_yolo: false,
+                        permission_summary: None,
                         claude_trust_prompt: false,
                         unknown_authoritative: false,
                         workspace_trust_prompt: false,
@@ -1621,6 +1624,7 @@ async fn a_custom_agent_create_remembers_its_wrapper_for_that_registration() {
                         terminal_missing: false,
                         unsaved_conversation: None,
                         screen_yolo: false,
+                        permission_summary: None,
                         claude_trust_prompt: false,
                         unknown_authoritative: false,
                         workspace_trust_prompt: false,
@@ -1809,6 +1813,7 @@ async fn a_successful_structured_launch_remembers_its_permissions_choice() {
                         terminal_missing: false,
                         unsaved_conversation: None,
                         screen_yolo: false,
+                        permission_summary: None,
                         claude_trust_prompt: false,
                         unknown_authoritative: false,
                         workspace_trust_prompt: false,
@@ -2074,6 +2079,7 @@ async fn create_session_forwards_the_bodys_extras_to_the_supervisor() {
                     terminal_missing: false,
                     unsaved_conversation: None,
                     screen_yolo: false,
+                    permission_summary: None,
                     claude_trust_prompt: false,
                     unknown_authoritative: false,
                     workspace_trust_prompt: false,
@@ -3887,6 +3893,132 @@ async fn await_late_success(
     })
     .await
     .unwrap_or_else(|_| panic!("{action:?} did not advance past {previous}"))
+}
+
+/// Once a permission write reaches the host, losing the window must
+/// neither free the activity guard early nor drop the warning. A listing
+/// already in flight cannot undo the warning and the late reply cannot
+/// roll back a concurrent tab change.
+#[farhelm_testtrace::test]
+async fn a_late_permission_reply_survives_an_older_refresh() {
+    use farhelm_proto::{ControlMsg, TabInfo, direct_agent::permissions::*};
+    use tower::ServiceExt;
+
+    let mut fixture = ActionHost::new().await;
+    let h = &fixture.helm;
+    let host = fixture.host;
+    let before = h.fleet.host_requests(host);
+    let stale = h.fleet.hold_next_list(host);
+    h.manager.refresh_now(host);
+    h.fleet.await_host_requests(host, before + 1).await;
+    let _next = h.fleet.hold_next_list(host);
+    let binding = PermissionBinding {
+        viewer: [1; 16],
+        run: [2; 16],
+        conversation: 1,
+        revision: 7,
+    };
+    let change = PermissionChange {
+        request: [3; 16],
+        binding,
+        target: PermissionTarget::Choose("full".into()),
+    };
+    let path = h.local_session_uri("/api/sessions/sess-1/permissions");
+    let request = axum::http::Request::post(path)
+        .header("host", "127.0.0.1:7433")
+        .header("content-type", "application/json")
+        .body(axum::body::Body::from(serde_json::to_vec(&change).unwrap()))
+        .unwrap();
+    let router = h.router();
+    let mut call = tokio::spawn(async move { router.oneshot(request).await.unwrap() });
+    let read = tokio::select! {
+        early = &mut call => panic!("permission preflight refused: {early:?}"),
+        request = fixture.peer.recv() => request,
+    };
+    let ControlMsg::ReadPermissionOffer {
+        req_id,
+        binding: seen,
+        session_id,
+    } = read
+    else {
+        panic!("expected an offer read, got {read:?}");
+    };
+    assert_eq!(seen, binding);
+    assert_eq!(session_id, "sess-1");
+    fixture
+        .peer
+        .send(&ControlMsg::PermissionOffered {
+            req_id,
+            offer: Box::new(PermissionOffer {
+                binding: Some(binding),
+                scope: PermissionScope::NextTurn,
+                choices: vec![PermissionChoice {
+                    id: "full".into(),
+                    name: "Full access".into(),
+                    explanation: None,
+                    risk: PermissionRisk::Unrestricted,
+                }],
+                current: None,
+                pending: None,
+                summary: Default::default(),
+
+                restore_on_clear: None,
+                unavailable: None,
+            }),
+        })
+        .await;
+    let write = tokio::select! {
+        early = &mut call => panic!("permission write refused: {early:?}"),
+        request = fixture.peer.recv() => request,
+    };
+    let ControlMsg::ChangePermission {
+        req_id,
+        change: sent,
+        session_id,
+    } = write
+    else {
+        panic!("expected a permission write, got {write:?}");
+    };
+    assert_eq!(sent, change);
+    assert_eq!(session_id, "sess-1");
+    call.abort();
+    assert!(call.await.is_err_and(|error| error.is_cancelled()));
+    fixture
+        .set_tabs(vec![TabInfo {
+            id: "new".into(),
+            number: None,
+        }])
+        .await;
+    let running = || h.manager.activity().snapshot(host).in_flight;
+    assert_eq!(running(), 1);
+    let mut events = h.manager.events().subscribe();
+    let mut session = rest_harness::session("sess-1", 100);
+    session.permission_summary = Some(PermissionSummary {
+        launch_bypass: true,
+        pending_elevation: true,
+        ..Default::default()
+    });
+    fixture
+        .peer
+        .send(&ControlMsg::PermissionRecorded {
+            req_id,
+            request: change.request,
+            session,
+        })
+        .await;
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while running() != 0 {
+            events.changed().await.unwrap();
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("permission reply pending with {} mutations", running()));
+    stale.send(()).expect("the stale listing is held");
+    h.fleet.await_host_requests(host, before + 2).await;
+    let row = listed_session(h, LateOperation::TITLE).await;
+    assert!(row.permission_summary.unwrap().pending_elevation);
+    assert!(row.permission_summary.unwrap().launch_bypass);
+    assert_eq!(row.tabs[0].id, "new");
 }
 
 /// After a disconnect there is no caller left to receive the new tab's
@@ -7263,6 +7395,7 @@ async fn replace_of_a_live_raw_session_creates_a_new_id_and_removes_the_old() {
             terminal_missing: false,
             unsaved_conversation: None,
             screen_yolo: false,
+            permission_summary: None,
             claude_trust_prompt: false,
             unknown_authoritative: false,
             workspace_trust_prompt: false,
@@ -7560,6 +7693,7 @@ async fn a_create_reply_that_replays_the_source_id_is_refused_before_any_delete(
                     terminal_missing: false,
                     unsaved_conversation: None,
                     screen_yolo: false,
+                    permission_summary: None,
                     claude_trust_prompt: false,
                     unknown_authoritative: false,
                     workspace_trust_prompt: false,
@@ -8376,6 +8510,7 @@ async fn a_delete_failure_after_a_successful_create_reports_both_ids_and_leaves_
             terminal_missing: false,
             unsaved_conversation: None,
             screen_yolo: false,
+            permission_summary: None,
             claude_trust_prompt: false,
             unknown_authoritative: false,
             workspace_trust_prompt: false,
@@ -8908,6 +9043,7 @@ async fn a_delete_lost_after_the_supervisor_applied_it_reports_an_unknown_outcom
             terminal_missing: false,
             unsaved_conversation: None,
             screen_yolo: false,
+            permission_summary: None,
             claude_trust_prompt: false,
             unknown_authoritative: false,
             workspace_trust_prompt: false,
@@ -9356,6 +9492,7 @@ async fn a_replace_retried_with_the_same_intent_key_after_a_delete_failure_creat
             terminal_missing: false,
             unsaved_conversation: None,
             screen_yolo: false,
+            permission_summary: None,
             claude_trust_prompt: false,
             unknown_authoritative: false,
             workspace_trust_prompt: false,
@@ -9592,6 +9729,7 @@ async fn a_replace_with_override_keeps_the_source_folder_and_removes_the_source(
             terminal_missing: false,
             unsaved_conversation: None,
             screen_yolo: false,
+            permission_summary: None,
             claude_trust_prompt: false,
             unknown_authoritative: false,
             workspace_trust_prompt: false,
@@ -9729,6 +9867,7 @@ async fn a_replace_with_body_forwards_its_initial_prompt_to_the_create() {
             terminal_missing: false,
             unsaved_conversation: None,
             screen_yolo: false,
+            permission_summary: None,
             claude_trust_prompt: false,
             unknown_authoritative: false,
             workspace_trust_prompt: false,
@@ -10096,6 +10235,7 @@ async fn a_replace_with_override_whose_delete_fails_after_a_successful_create_re
             terminal_missing: false,
             unsaved_conversation: None,
             screen_yolo: false,
+            permission_summary: None,
             claude_trust_prompt: false,
             unknown_authoritative: false,
             workspace_trust_prompt: false,
@@ -10341,6 +10481,7 @@ async fn a_replace_with_create_reply_that_replays_the_source_id_is_refused_befor
                     terminal_missing: false,
                     unsaved_conversation: None,
                     screen_yolo: false,
+                    permission_summary: None,
                     claude_trust_prompt: false,
                     unknown_authoritative: false,
                     workspace_trust_prompt: false,
@@ -10540,6 +10681,7 @@ async fn get_session_passes_a_non_empty_tabs_list_through() {
     let harness = rest_harness::helm_listing(vec![farhelm_proto::SessionInfo {
         terminal_missing: false,
         screen_yolo: false,
+        permission_summary: None,
         claude_trust_prompt: false,
         unknown_authoritative: false,
         workspace_trust_prompt: false,
@@ -10894,6 +11036,7 @@ async fn restart_session_passes_consent_through_and_returns_the_session() {
                     terminal_missing: false,
                     unsaved_conversation: None,
                     screen_yolo: false,
+                    permission_summary: None,
                     claude_trust_prompt: false,
                     unknown_authoritative: false,
                     workspace_trust_prompt: false,
@@ -11777,6 +11920,7 @@ async fn rename_session_forwards_the_title_verbatim() {
             terminal_missing: false,
             unsaved_conversation: None,
             screen_yolo: false,
+            permission_summary: None,
             claude_trust_prompt: false,
             unknown_authoritative: false,
             workspace_trust_prompt: false,
@@ -11968,6 +12112,7 @@ async fn rename_session_missing_title_is_422_but_an_explicit_empty_title_is_acce
                         terminal_missing: false,
                         unsaved_conversation: None,
                         screen_yolo: false,
+                        permission_summary: None,
                         claude_trust_prompt: false,
                         unknown_authoritative: false,
                         workspace_trust_prompt: false,
@@ -12413,6 +12558,7 @@ async fn a_create_prepared_against_a_replaced_connection_reaches_no_supervisor()
                     terminal_missing: false,
                     unsaved_conversation: None,
                     screen_yolo: false,
+                    permission_summary: None,
                     claude_trust_prompt: false,
                     unknown_authoritative: false,
                     workspace_trust_prompt: false,
@@ -15507,6 +15653,7 @@ async fn a_stale_sessions_detail_is_served_from_the_cache_and_marked_stale() {
                 sessions: vec![farhelm_proto::SessionInfo {
                     terminal_missing: false,
                     screen_yolo: false,
+                    permission_summary: None,
                     claude_trust_prompt: false,
                     unknown_authoritative: false,
                     workspace_trust_prompt: false,
@@ -15597,6 +15744,7 @@ async fn filterable_fleet() -> (rest_harness::Harness, store::HostId, store::Hos
                 farhelm_proto::SessionInfo {
                     terminal_missing: false,
                     screen_yolo: false,
+                    permission_summary: None,
                     claude_trust_prompt: false,
                     unknown_authoritative: false,
                     workspace_trust_prompt: false,
@@ -15634,6 +15782,7 @@ async fn filterable_fleet() -> (rest_harness::Harness, store::HostId, store::Hos
                     farhelm_proto::SessionInfo {
                         terminal_missing: false,
                         screen_yolo: false,
+                        permission_summary: None,
                         claude_trust_prompt: false,
                         unknown_authoritative: false,
                         workspace_trust_prompt: false,

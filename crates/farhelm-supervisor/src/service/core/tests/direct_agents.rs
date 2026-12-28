@@ -1264,6 +1264,7 @@ fn a_direct_agent_s_evidence_follows_its_runtime_and_concludes_nothing_unread() 
         last_activity_ms: 0,
         conversation: None,
         yolo_latched: false,
+        permission_summary: None,
         ended_before_opening: false,
         restart_settling: false,
         has_background_work: false,
@@ -1370,6 +1371,7 @@ fn a_direct_agent_s_yolo_latch_is_the_listing_s_yolo_marker() {
         last_activity_ms: 0,
         conversation: None,
         yolo_latched,
+        permission_summary: None,
         ended_before_opening: false,
         restart_settling: false,
         has_background_work: false,
@@ -1383,6 +1385,31 @@ fn a_direct_agent_s_yolo_latch_is_the_listing_s_yolo_marker() {
     assert!(status(Some(core(true))).yolo_latched());
     assert!(!status(Some(core(false))).yolo_latched());
     assert!(!status(None).yolo_latched());
+
+    // A lost link must withdraw positive evidence even when the
+    // process and its last reading are still in memory. Keep the
+    // independent warning for an accepted unrestricted turn.
+    use farhelm_proto::direct_agent::permissions::{
+        PermissionEvidence, PermissionRisk, PermissionSummary,
+    };
+    let mut reading = core(false);
+    reading.permission_summary = Some(PermissionSummary {
+        source: PermissionEvidence::Reported,
+        risk: PermissionRisk::Restricted,
+        ..Default::default()
+    });
+    let mut live = status(Some(reading));
+    assert!(live.permission_summary().unwrap().guarded(false));
+    live.link = Link::Connecting;
+    assert!(!live.permission_summary().unwrap().guarded(false));
+    live.core
+        .as_mut()
+        .unwrap()
+        .permission_summary
+        .as_mut()
+        .unwrap()
+        .accepted_unrestricted = true;
+    assert!(live.permission_summary().unwrap().accepted_unrestricted);
 }
 
 /// Why: in the app's version layout a directly integrated agent's window
@@ -1475,6 +1502,7 @@ async fn the_hold_wait_takes_a_witnessed_exit_whatever_became_of_the_runtime() {
         last_activity_ms: 0,
         conversation: None,
         yolo_latched: false,
+        permission_summary: None,
         ended_before_opening: false,
         restart_settling: false,
         has_background_work: false,
@@ -1839,6 +1867,7 @@ async fn a_direct_restart_resumes_no_conversation_its_kind_refuses() {
             last_activity_ms: 0,
             conversation: Some("pi:{".to_string()),
             yolo_latched: false,
+            permission_summary: None,
             ended_before_opening: false,
             restart_settling: false,
             has_background_work: false,
@@ -3099,7 +3128,7 @@ async fn a_recorded_error_allows_delete_only_for_the_verified_agent_with_an_unre
             owner,
             generation,
             "exit 127",
-            (cause != Stopped::MissingCheckpoint).then(|| b"FHDA\x00\x0efrom the future".to_vec()),
+            (cause != Stopped::MissingCheckpoint).then(|| b"FHDA\x00\x0ffrom the future".to_vec()),
         )
         .await;
         let row = failed_direct_row(&socket);
@@ -3339,7 +3368,7 @@ async fn restart_refuses_a_host_the_runtime_stopped_retrying() {
 
     let state = StateDir::new();
     let stored =
-        stored_direct_session(&state, b"FHDA\x00\x0efrom the future".to_vec(), Some("s1")).await;
+        stored_direct_session(&state, b"FHDA\x00\x0ffrom the future".to_vec(), Some("s1")).await;
     let runtime = published_runtime(&stored.sup, &stored.id).await;
     until(&runtime, "the runtime to stop retrying", |status| {
         matches!(
@@ -3947,6 +3976,7 @@ fn restart_refuses_a_runtime_that_cannot_tell_yet() {
         last_activity_ms: 0,
         conversation: None,
         yolo_latched: false,
+        permission_summary: None,
         ended_before_opening: false,
         restart_settling: false,
         has_background_work: false,
@@ -4022,7 +4052,7 @@ fn stop_names_the_ways_out_for_a_host_the_runtime_stopped_retrying() {
         )
     };
     let newer = refusal(
-        "the checkpoint is in format 14, which this build cannot read",
+        "the checkpoint is in format 15, which this build cannot read",
         Stopped::NewerCheckpoint,
     );
     assert!(
@@ -4158,11 +4188,11 @@ fn a_refusal_offers_delete_exactly_where_delete_ends_the_host() {
     // The checkpoint decides these; the host carries this session's tag. The
     // first must stay a newer format than this build writes.
     assert!(matches!(
-        checkpoint_refusal(&Unreadable::Format(14)),
+        checkpoint_refusal(&Unreadable::Format(15)),
         Stopped::NewerCheckpoint
     ));
     for unreadable in [
-        Unreadable::Format(14),
+        Unreadable::Format(15),
         Unreadable::Format(12),
         Unreadable::Format(0),
         Unreadable::Format(9),
@@ -4262,7 +4292,7 @@ fn a_refusal_offers_delete_exactly_where_delete_ends_the_host() {
                 "not json",
                 "too many modes",
                 "panic",
-                "format 14",
+                "format 15",
             ] {
                 assert!(!refusal.contains(diagnostic), "{what}: {refusal}");
             }
@@ -6520,6 +6550,7 @@ fn idle_core_status() -> crate::direct_agent::runtime::CoreStatus {
         last_activity_ms: 0,
         conversation: Some("s1".to_string()),
         yolo_latched: false,
+        permission_summary: None,
         ended_before_opening: false,
         restart_settling: false,
         has_background_work: false,
@@ -11378,7 +11409,7 @@ async fn check_delete_after_a_permanent_refusal(follow_up: bool) {
     use crate::service::status::entry_info;
     use farhelm_proto::DeleteGuard;
 
-    let newer = b"FHDA\x00\x0efrom the future".to_vec();
+    let newer = b"FHDA\x00\x0ffrom the future".to_vec();
     for (generation, checkpoint, cause, reason) in [
         (
             1,
@@ -13992,7 +14023,7 @@ async fn an_unreadable_old_host_refuses_the_restart_and_delete_ends_it() {
     let left = FailedRestart::leaving(
         &state,
         &last_words_agent("last words"),
-        b"FHDA\x00\x0efrom the future".to_vec(),
+        b"FHDA\x00\x0ffrom the future".to_vec(),
         "s1",
     )
     .await;

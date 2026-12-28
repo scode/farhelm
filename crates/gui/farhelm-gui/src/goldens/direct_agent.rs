@@ -129,6 +129,15 @@ pub(super) enum Frame {
     PromptSwitch,
     /// The real setting previews at the two baseline pane widths.
     ModelPreview,
+    /// The same offer in two controls. A startup bypass must remain
+    /// visible even when the native mode itself is restrictive.
+    PermissionPreview,
+    PermissionStaged,
+    PermissionUnavailable,
+    PermissionNoMatch,
+    PermissionBypass,
+    PermissionSlash,
+    PermissionAgySlash,
     /// Focus on a different row must leave the reported check in place.
     ModelKeyboard,
     /// An agent can report a model without advertising any choices.
@@ -177,7 +186,12 @@ impl Frame {
     fn draft(self) -> Option<&'static str> {
         match self {
             Self::PromptOpening => Some(""),
-            Self::ModelPreview
+            Self::PermissionNoMatch | Self::PermissionSlash | Self::PermissionAgySlash => Some(""),
+            Self::PermissionPreview
+            | Self::PermissionStaged
+            | Self::PermissionUnavailable
+            | Self::PermissionBypass
+            | Self::ModelPreview
             | Self::ModelKeyboard
             | Self::ModelUnavailable
             | Self::ModelDuringWork
@@ -228,12 +242,21 @@ pub(super) fn setup(state: &SceneState, frame: Frame, cx: &mut App) {
     let (transfers, served) = FakeTransfers::new();
     connection.update(cx, |connection, _| connection.serve_transfers(served));
     let sessions = match frame {
-        Frame::ModelPreview
+        Frame::PermissionPreview
+        | Frame::PermissionStaged
+        | Frame::PermissionUnavailable
+        | Frame::PermissionNoMatch
+        | Frame::PermissionSlash
+        | Frame::ModelPreview
         | Frame::ModelKeyboard
         | Frame::ModelUnavailable
         | Frame::ModelDuringWork
         | Frame::CodexEffort => direct_sessions_for(farhelm_proto::LaunchHarness::CodexDirect),
-        Frame::EffortPreview | Frame::AntigravityModel | Frame::ScrolledModels => {
+        Frame::PermissionBypass
+        | Frame::PermissionAgySlash
+        | Frame::EffortPreview
+        | Frame::AntigravityModel
+        | Frame::ScrolledModels => {
             direct_sessions_for(farhelm_proto::LaunchHarness::AntigravityAcp)
         }
         Frame::PromptSwitch | Frame::PromptUnconfirmed => {
@@ -346,7 +369,41 @@ pub(super) fn advance(state: &SceneState, window: &mut Window, cx: &mut App) -> 
     if fixture.staged.replace(true) {
         if matches!(
             frame,
-            Frame::ModelPreview
+            Frame::PermissionNoMatch | Frame::PermissionSlash | Frame::PermissionAgySlash
+        ) {
+            window.simulate_next_frame(cx);
+            // Restoring a draft deliberately leaves the menu closed.
+            // Send a user edit after the focused editor has registered.
+            if !fixture.presented.replace(true) {
+                assert!(window.driver_insert_text(
+                    if frame == Frame::PermissionNoMatch {
+                        "/permission nowhere"
+                    } else {
+                        "/permission "
+                    },
+                    cx
+                ));
+                return true;
+            }
+            if !fixture.settled.replace(true) {
+                state.advance_clock.set(Some(Duration::from_millis(500)));
+                return true;
+            }
+            assert!(
+                window
+                    .driver_nodes()
+                    .iter()
+                    .any(|n| n.element_id.as_deref() == Some("direct-agent-slash"))
+            );
+            return false;
+        }
+        if matches!(
+            frame,
+            Frame::PermissionPreview
+                | Frame::PermissionStaged
+                | Frame::PermissionUnavailable
+                | Frame::PermissionBypass
+                | Frame::ModelPreview
                 | Frame::ModelKeyboard
                 | Frame::ModelUnavailable
                 | Frame::ModelDuringWork
@@ -360,6 +417,14 @@ pub(super) fn advance(state: &SceneState, window: &mut Window, cx: &mut App) -> 
             if !fixture.presented.replace(true) {
                 window.simulate_next_frame(cx);
                 let id = if matches!(
+                    frame,
+                    Frame::PermissionPreview
+                        | Frame::PermissionStaged
+                        | Frame::PermissionUnavailable
+                        | Frame::PermissionBypass
+                ) {
+                    "direct-agent-setting-Permissions"
+                } else if matches!(
                     frame,
                     Frame::ModelPreview
                         | Frame::ModelKeyboard
@@ -387,7 +452,7 @@ pub(super) fn advance(state: &SceneState, window: &mut Window, cx: &mut App) -> 
                     }),
                     cx,
                 );
-                if frame == Frame::ModelKeyboard {
+                if matches!(frame, Frame::ModelKeyboard | Frame::PermissionStaged) {
                     for event in crate::test_support::click_at(at) {
                         window.dispatch_event(event, cx);
                     }
@@ -406,7 +471,9 @@ pub(super) fn advance(state: &SceneState, window: &mut Window, cx: &mut App) -> 
                     state.advance_clock.set(Some(Duration::from_millis(100)));
                     return true;
                 }
-                if frame == Frame::ModelKeyboard && !fixture.scrolled.replace(true) {
+                if matches!(frame, Frame::ModelKeyboard | Frame::PermissionStaged)
+                    && !fixture.scrolled.replace(true)
+                {
                     window.simulate_next_frame(cx);
                     window.dispatch_event(
                         gpui::PlatformInput::KeyDown(gpui::KeyDownEvent {
@@ -537,6 +604,89 @@ pub(super) fn advance(state: &SceneState, window: &mut Window, cx: &mut App) -> 
     true
 }
 
+/// Synthetic reports exercise both timing policies without contacting
+/// a provider. The three immediate choices omit an unadvertised Auto.
+fn permission_fixture(
+    codex: bool,
+    bypass: bool,
+) -> farhelm_proto::direct_agent::permissions::PermissionOffer {
+    use farhelm_proto::direct_agent::permissions::*;
+    let rows = if codex {
+        [
+            (
+                "Read-only",
+                "Read files without requesting more access.",
+                PermissionRisk::Restricted,
+            ),
+            (
+                "Workspace write",
+                "Write in the workspace. Review requests outside it automatically.",
+                PermissionRisk::Restricted,
+            ),
+            (
+                "Full access",
+                "Can change or delete files outside the workspace without asking.",
+                PermissionRisk::Unrestricted,
+            ),
+        ]
+    } else {
+        [
+            (
+                "Default",
+                if bypass {
+                    "Use the default mode."
+                } else {
+                    "Your permission rules still apply."
+                },
+                PermissionRisk::Restricted,
+            ),
+            (
+                "Accept edits",
+                "Allow workspace edits without asking.",
+                PermissionRisk::Unknown,
+            ),
+            (
+                "Plan",
+                "Access limits are unconfirmed.",
+                PermissionRisk::Unknown,
+            ),
+        ]
+    };
+    PermissionOffer {
+        binding: Some(PermissionBinding {
+            viewer: [1; 16],
+            run: [2; 16],
+            conversation: 1,
+            revision: 1,
+        }),
+        scope: if codex {
+            PermissionScope::NextTurn
+        } else {
+            PermissionScope::Immediately
+        },
+        choices: rows
+            .into_iter()
+            .map(|(name, reason, risk)| PermissionChoice {
+                id: name.into(),
+                name: name.into(),
+                explanation: Some(reason.into()),
+                risk,
+            })
+            .collect(),
+        current: Some(rows[usize::from(codex)].0.into()),
+        pending: None,
+        summary: PermissionSummary {
+            launch_bypass: bypass,
+            source: PermissionEvidence::Reported,
+            risk: PermissionRisk::Restricted,
+            ..Default::default()
+        },
+
+        restore_on_clear: None,
+        unavailable: None,
+    }
+}
+
 const WAV: &str = "/workspace/.local/share/farhelm/supervisor/sessions/63e7bce0-32a6-47ee-9543-a81718f25d2a/attachments/recordings/voice-1.wav";
 
 /// The expanded scene needs the same source line for its fold key, including the Markdown markers.
@@ -557,7 +707,14 @@ fn conversation(frame: Frame, cx: &App) -> Event {
         return trace.snapshot(at);
     }
     match frame {
-        Frame::ModelPreview
+        Frame::PermissionPreview
+        | Frame::PermissionStaged
+        | Frame::PermissionUnavailable
+        | Frame::PermissionBypass
+        | Frame::PermissionNoMatch
+        | Frame::PermissionSlash
+        | Frame::PermissionAgySlash
+        | Frame::ModelPreview
         | Frame::ModelKeyboard
         | Frame::ModelUnavailable
         | Frame::ModelDuringWork
@@ -567,7 +724,12 @@ fn conversation(frame: Frame, cx: &App) -> Event {
         | Frame::ScrolledModels => {
             let codex = matches!(
                 frame,
-                Frame::ModelPreview
+                Frame::PermissionPreview
+                    | Frame::PermissionStaged
+                    | Frame::PermissionUnavailable
+                    | Frame::PermissionNoMatch
+                    | Frame::PermissionSlash
+                    | Frame::ModelPreview
                     | Frame::ModelKeyboard
                     | Frame::ModelUnavailable
                     | Frame::ModelDuringWork
@@ -609,6 +771,36 @@ fn conversation(frame: Frame, cx: &App) -> Event {
                         name: name.into(),
                     })
                     .collect();
+            }
+            if matches!(
+                frame,
+                Frame::PermissionPreview
+                    | Frame::PermissionStaged
+                    | Frame::PermissionUnavailable
+                    | Frame::PermissionBypass
+                    | Frame::PermissionNoMatch
+                    | Frame::PermissionSlash
+                    | Frame::PermissionAgySlash
+            ) {
+                use farhelm_proto::direct_agent::permissions::PendingPermissionChange;
+                let mut offer = permission_fixture(codex, frame == Frame::PermissionBypass);
+                // Keep a wire-only ID out of the evidence line.
+                offer.choices[usize::from(codex)].id = "native-current".into();
+                offer.current = Some("native-current".into());
+                if frame == Frame::PermissionStaged {
+                    offer.pending = Some(PendingPermissionChange {
+                        request: [3; 16],
+                        choice: "Full access".into(),
+                        dispatched: false,
+                    });
+                    offer.summary.pending_elevation = true;
+                } else if frame == Frame::PermissionUnavailable {
+                    offer.summary = Default::default();
+                    offer.current = None;
+                    offer.binding = None;
+                    offer.unavailable = Some("Wait for the current turn to finish.".into());
+                }
+                meta.permissions = Some(Box::new(offer));
             }
             if frame == Frame::ModelUnavailable {
                 // With no other setting this highlight must also fit the
