@@ -70,10 +70,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   disabled-hooks-restart-promises-availability.md. From plan `claude-settings-flag-clash`. Plan:
   `plans/queue/remember-skipped-tracking.md`.
 
-- **Keep the active composition line visible in growing text boxes.** Scroll the surrounding form minimally on
-  input-method composition, revision and cancellation as on edits. Allow manual scrolling between edits. Leave
-  cursor-only navigation alone. From plan `question-box-scroll-cursor`. Plan: `plans/queue/reveal-composing-line.md`.
-
 - **Remove the old machine's failed-run warnings on Adopt.** Clear obsolete step advice from failed setup and Update
   runs too. Keep the failure explanation and any newer run that began before Adopt completed. From plan
   `host-setup-update-and-uninstall-follow-ups`. Plan: `plans/queue/retire-adopted-host-warnings.md`.

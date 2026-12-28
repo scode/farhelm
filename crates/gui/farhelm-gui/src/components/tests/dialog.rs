@@ -984,6 +984,125 @@ fn a_growing_dialog_field_reveals_the_typing_line_until_it_scrolls_internally() 
     });
 }
 
+/// Wheel over the body's padding so the dialog gets the event even when the field scrolls internally.
+fn scroll_away_from_draft_end(
+    cx: &mut VisualTestContext,
+    field: &TextInputState,
+) -> gpui::Bounds<gpui::Pixels> {
+    let body = bounds(cx, "form-body");
+    let before = draft_bounds(cx, field);
+    let position = point(body.left() + px(4.), body.center().y);
+    assert!(body.contains(&position) && !before.contains(&position));
+    cx.simulate_event(ScrollEvent {
+        position,
+        delta: ScrollDelta::Pixels(point(px(0.), px(30.))),
+        modifiers: Modifiers::none(),
+        ..Default::default()
+    });
+    crate::test_support::settle(cx);
+    let manual = draft_bounds(cx, field);
+    assert!(
+        manual.top() > before.top()
+            && manual.bottom() - crate::theme::metrics::GROWING_LINE_HEIGHT > body.bottom(),
+        "{manual:?} in {body:?}"
+    );
+    manual
+}
+
+/// A dialog with no subscriber must follow the marked text as it wraps and the original line when Linux
+/// cancels it. While the mark stays put, the user can scroll away and move the caret without losing their place.
+#[test]
+fn a_dialog_follows_composition_changes_but_not_caret_moves() {
+    use crate::theme::metrics::GROWING_LINE_HEIGHT;
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let (cx, field) = open_growing_field(cx);
+        let body = bounds(cx, "form-body");
+        let one = draft_bounds(cx, &field);
+        let inset = (one.size.height - GROWING_LINE_HEIGHT) / 2.;
+        let mark = |cx: &mut VisualTestContext, text: &str| {
+            cx.update(|window, cx| field.compose_for_test(Some(text), window, cx));
+            crate::test_support::settle(cx);
+            cx.update(|window, cx| {
+                assert!(field.is_composing(window, cx));
+                assert_eq!(field.text(cx).as_ref(), text);
+                assert_eq!(field.selected_range(cx), text.len()..text.len());
+            });
+            let draft = draft_bounds(cx, &field);
+            let gap = body.bottom() - (draft.bottom() - inset);
+            assert!(
+                (gap - focus::REVEAL_MARGIN).abs() <= px(2.),
+                "{draft:?} in {body:?}, gap {gap:?}"
+            );
+            draft
+        };
+
+        // Keep both the byte length and the selection unchanged across a revision that adds visual rows.
+        let narrow = " ééé".repeat(80) + "a";
+        let wide = " WWWWWW".repeat(80) + "a";
+        assert_eq!(narrow.len(), wide.len());
+        let first = mark(cx, &narrow);
+        assert!(first.size.height > one.size.height && first.top() < one.top());
+        let manual = scroll_away_from_draft_end(cx, &field);
+        redraw(cx);
+        assert_eq!(draft_bounds(cx, &field), manual);
+        // Place the selection directly. Kit treats the end of the mark as the cursor for arrow dispatch.
+        for end in [narrow.len() - 1, narrow.len()] {
+            cx.update(|_, cx| field.select_ranges_for_test(std::slice::from_ref(&(end..end)), cx));
+            crate::test_support::settle(cx);
+            assert!(cx.update(|window, cx| field.is_composing(window, cx)));
+            assert_eq!(cx.update(|_, cx| field.selected_range(cx)), end..end);
+            assert_eq!(draft_bounds(cx, &field), manual);
+        }
+        let revised = mark(cx, &wide);
+        assert!(
+            revised.size.height > first.size.height && revised.top() + one.size.height < body.top(),
+            "{first:?} to {revised:?} in {body:?}"
+        );
+
+        cx.update(|window, cx| field.cancel_composition_for_test(window, cx));
+        crate::test_support::settle(cx);
+        cx.update(|window, cx| {
+            assert!(field.focus_handle(cx).is_focused(window));
+            assert!(!field.is_composing(window, cx));
+            assert!(field.text(cx).is_empty());
+            assert_eq!(field.selected_range(cx), 0..0);
+        });
+        let cancelled = draft_bounds(cx, &field);
+        let gap = cancelled.top() + inset - body.top();
+        assert!(
+            (gap - focus::REVEAL_MARGIN).abs() <= px(2.),
+            "{cancelled:?} in {body:?}, gap {gap:?}"
+        );
+    });
+}
+
+/// Replacing marked text from the dialog owner ends composition without a user edit.
+/// Keep both values equally tall so layout can't hide an unwanted jump to the new caret.
+#[test]
+fn replacing_marked_text_leaves_the_dialog_where_the_user_scrolled() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let (cx, field) = open_growing_field(cx);
+        let marked = ["row"; GROWING_MAX_ROWS].join("\n");
+        cx.update(|window, cx| field.compose_for_test(Some(&marked), window, cx));
+        crate::test_support::settle(cx);
+        assert!(cx.update(|window, cx| field.is_composing(window, cx)));
+        let manual = scroll_away_from_draft_end(cx, &field);
+        let body = bounds(cx, "form-body");
+        assert!(manual.top() + crate::theme::metrics::GROWING_LINE_HEIGHT < body.top());
+
+        let replacement = ["new"; GROWING_MAX_ROWS].join("\n");
+        cx.update(|window, cx| field.set_text(replacement.clone(), window, cx));
+        crate::test_support::settle(cx);
+        cx.update(|window, cx| {
+            assert!(field.focus_handle(cx).is_focused(window));
+            assert!(!field.is_composing(window, cx));
+            assert_eq!(field.text(cx).as_ref(), replacement);
+            assert_eq!(field.selected_range(cx), 0..0);
+        });
+        assert_eq!(draft_bounds(cx, &field), manual);
+    });
+}
+
 /// Scrolling away from the insertion point lets the user read earlier lines. Neither redraws, caret moves nor a
 /// replacement from the dialog owner should undo that scroll. The next edit should reveal even the first line of
 /// a box that extends past both ends of the viewport.
@@ -993,25 +1112,9 @@ fn a_dialog_keeps_the_users_scroll_until_the_next_edit() {
         let (cx, field) = open_growing_field(cx);
         paste_rows(cx, &field, "row");
         let body = bounds(cx, "form-body");
-        let before = draft_bounds(cx, &field);
-        // Wheel over the body's padding, outside the editor's own scroll handler.
-        let position = point(body.left() + px(4.), body.center().y);
-        assert!(body.contains(&position) && !before.contains(&position));
-        cx.simulate_event(ScrollEvent {
-            position,
-            delta: ScrollDelta::Pixels(point(px(0.), px(30.))),
-            modifiers: Modifiers::none(),
-            ..Default::default()
-        });
-        crate::test_support::settle(cx);
-        let manual = draft_bounds(cx, &field);
+        let manual = scroll_away_from_draft_end(cx, &field);
         let row = crate::theme::metrics::GROWING_LINE_HEIGHT;
-        assert!(
-            manual.top() > before.top()
-                && manual.top() + row < body.top()
-                && manual.bottom() - row > body.bottom(),
-            "{manual:?} in {body:?}"
-        );
+        assert!(manual.top() + row < body.top(), "{manual:?} in {body:?}");
         crate::test_support::advance(cx, std::time::Duration::from_secs(1));
         redraw(cx);
         assert_eq!(draft_bounds(cx, &field), manual);

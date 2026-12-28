@@ -2370,6 +2370,51 @@ fn a_wrapping_escaped_answer_keeps_the_typing_line_in_view() {
     }
 }
 
+/// Plain marked text has no escaped copy to trigger a reveal. Each wrap should put the last line at the
+/// bottom, and cancelling before commit should bring the original last line back at the top.
+#[test]
+fn the_form_follows_plain_composition_through_cancellation() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = Harness::waiting(cx);
+        let fields = vec![
+            optional(text("name", "Which name?")),
+            choice("size", "Which size?", &["Size"; 20]),
+        ];
+        let state = answer_at_edge(&mut h, fields);
+        let row = node_bounds(&test_support::frame(h.cx), DOCK_INPUT_ID)
+            .size
+            .height;
+        let answer = "first\nlast";
+        h.paste_text(answer);
+        let original = check_answer_end(&mut h, &state, answer);
+
+        // Each word costs six bytes either way. Even in a monospaced field the second takes twice the cells.
+        let mut marked = original;
+        for mark in [" ééé".repeat(72), " abcdef".repeat(72)] {
+            h.cx.update(|window, cx| state.compose_for_test(Some(&mark), window, cx));
+            let field = check_answer_end(&mut h, &state, &format!("{answer}{mark}"));
+            assert!(h.cx.update(|window, cx| state.is_composing(window, cx)));
+            assert!(!h.has_element("direct-agent-question-hidden-0"));
+            assert!(
+                field.size.height > marked.size.height,
+                "no wrap from {marked:?} to {field:?}"
+            );
+            marked = field;
+        }
+        // Removing the mark would hide the caret above the body. Enough options follow that the scroll
+        // offset will still be legal there, so only an explicit reveal can put it back in view.
+        let frame = test_support::frame(h.cx);
+        let body = node_bounds(&frame, DOCK_BODY_ID);
+        let last = node_bounds(&frame, &format!("{DOCK_ROW_ID}-1-19"));
+        let removed = marked.size.height - original.size.height;
+        assert!(
+            removed > body.size.height && last.bottom() - body.bottom() > removed,
+            "removed {removed:?}, body {body:?}, last {last:?}"
+        );
+        check_cancelled_answer(&mut h, &state, answer, row);
+    });
+}
+
 /// Cancelling a composition can remove the whole escaped answer without a change event. By the time the form
 /// sees the shorter text the field no longer reports a composition, but the last row still needs revealing,
 /// this time at the top of the viewport.
@@ -2402,24 +2447,36 @@ fn cancelling_a_composition_keeps_the_typing_line_in_view() {
         assert!(removed > body.size.height);
         assert!(last.bottom() - body.bottom() > removed);
 
-        h.cx.update(|window, cx| state.compose_for_test(Some(""), window, cx));
-        settle(h.cx);
-        let frame = test_support::frame(h.cx);
-        h.cx.update(|window, cx| {
-            assert!(!state.is_composing(window, cx));
-            assert!(state.focus_handle(cx).is_focused(window));
-            assert_eq!(state.text(cx).as_ref(), answer.as_str());
-            assert_eq!(state.selected_range(cx).end, answer.len());
-        });
-        assert!(!h.has_element("direct-agent-question-hidden-0"));
-        let field = node_bounds(&frame, DOCK_INPUT_ID);
-        let body = node_bounds(&frame, DOCK_BODY_ID);
-        let gap = field.bottom() - row - body.top();
-        assert!(
-            gap >= px(0.) && gap <= focus::REVEAL_MARGIN + px(2.),
-            "answer {field:?} in {body:?}, row {row:?}, gap {gap:?}"
-        );
+        check_cancelled_answer(&mut h, &state, &answer, row);
     });
+}
+
+/// Both kinds of cancellation leave the caret at the end of the original answer. Measure that row from
+/// the bottom of the box so revealing the start of a multiline answer would fail the check.
+fn check_cancelled_answer(
+    h: &mut Harness<'_>,
+    state: &crate::components::TextInputState,
+    answer: &str,
+    row: gpui::Pixels,
+) {
+    h.cx.update(|window, cx| state.compose_for_test(Some(""), window, cx));
+    settle(h.cx);
+    let frame = test_support::frame(h.cx);
+    h.cx.update(|window, cx| {
+        assert!(!state.is_composing(window, cx));
+        assert!(state.focus_handle(cx).is_focused(window));
+        assert_eq!(state.text(cx).as_ref(), answer);
+        assert_eq!(state.selected_range(cx).end, answer.len());
+    });
+    assert!(!h.has_element("direct-agent-question-hidden-0"));
+    let field = node_bounds(&frame, DOCK_INPUT_ID);
+    let body = node_bounds(&frame, DOCK_BODY_ID);
+    let gap = field.bottom() - row - body.top();
+    assert!(
+        gap >= px(0.) && gap <= focus::REVEAL_MARGIN + px(2.),
+        "answer {field:?} in {body:?}, row {row:?}, gap {gap:?}"
+    );
+    assert!(h.sent().is_empty());
 }
 
 /// Why: with a choice and a text both filled in, a user can take the text for a replacement of the choice. The words
