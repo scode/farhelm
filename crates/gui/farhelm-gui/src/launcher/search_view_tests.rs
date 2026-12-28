@@ -2184,7 +2184,7 @@ fn unavailable_templates_are_the_reason_in_the_results(cx: &mut TestAppContext) 
 // ---- Rows from the launch history ----------------------------------------------------------------------------------
 
 /// The helm's history answer holding no launches and the one saved folder `path`.
-fn saved_folder(path: &str) -> serde_json::Value {
+pub(super) fn saved_folder(path: &str) -> serde_json::Value {
     let mut answer = history(Vec::new());
     answer["folders"] = serde_json::json!([{
         "host": 1,
@@ -2293,11 +2293,11 @@ fn search_result<'a>(
 }
 
 /// In either layout Enter must leave the folder alone for a suffix-only match. A real project match
-/// below it can take Enter, even though the newer unrelated setup stays first in history.
+/// below it can take Enter, unless a pending Browse makes that setup unavailable.
 #[gpui::test]
 fn enter_on_farhelm_only_changes_projects_for_a_match_beyond_the_suffix(cx: &mut TestAppContext) {
     for wide in [true, false] {
-        for project in [false, true] {
+        for (project, pending) in [(false, false), (true, false), (true, true)] {
             let mut launches = vec![launched(
                 "/unrelated",
                 &chosen(LaunchHarness::AntigravityAcp, None, None, None),
@@ -2316,17 +2316,30 @@ fn enter_on_farhelm_only_changes_projects_for_a_match_beyond_the_suffix(cx: &mut
             }
             assert_eq!(test_support::drawn(cx, "launcher-command-pane"), wide);
             assert_eq!(draft(cx).folder.value(), "/tmp");
+            if pending {
+                // Present the resized form before pressing Browse. Keep the explicit request
+                // unanswered through Enter so a settled read can't pass for a disabled setup.
+                test_support::show_next_frame(cx);
+                test_support::click(cx, "launcher-browse");
+                super::browse_tests::asked(&mut helm, cx, "/tmp");
+                test_support::click(cx, "launcher-search-row");
+                assert!(super::view_tests::has_node(cx, "launcher-browse-pending"));
+            }
             assert!(search_focused(cx));
             type_in(cx, "farhelm");
             let nodes = test_support::frame(cx);
+            let preferred = project && !pending;
             let weak = search_result(
                 &nodes,
-                if project { 0 } else { 2 },
+                if preferred { 0 } else { 2 },
                 "Recent setup: /unrelated · ",
             );
-            assert!(!weak.disabled);
+            assert_eq!(weak.disabled, pending);
             assert_eq!(weak.selected, Some(false));
-            let (index, label, harness, folder) = if project {
+            if pending {
+                assert!(search_result(&nodes, 3, "Recent setup: /farhelm-live · ").disabled);
+            }
+            let (index, label, harness, folder) = if preferred {
                 (
                     1,
                     "Recent setup: /farhelm-live · ",

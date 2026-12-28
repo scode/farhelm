@@ -12,7 +12,8 @@
 //!
 //! What stays with each read is everything that differs: building and sending its request (`operations::send`),
 //! decoding the answer, checking which installation it came from, and what an accepted answer changes besides itself.
-//! Browse (`browse`) is not one of these: every press sends, and nothing waits for a read that is out.
+//! Browse (`browse`) is a deliberate read. Repeat presses do nothing while it waits. Cancel retires
+//! the request immediately, so another press needn't wait for the discarded reply.
 
 use crate::ticker;
 

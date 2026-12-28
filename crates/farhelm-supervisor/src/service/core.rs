@@ -6777,7 +6777,9 @@ impl Supervisor {
         }
     }
 
-    /// Return the sorted bounded prefix of one already-scanned candidate set.
+    /// Give ordinary folders first claim on both reply budgets. Sort by
+    /// path bytes within each group, using only the child's own name to
+    /// decide whether it's hidden (including when the child is a symlink).
     ///
     /// This intentionally does not promise a globally stable prefix for a
     /// directory larger than [`DIRECTORY_BROWSE_SCAN_CAP`]. The caller may
@@ -6791,7 +6793,11 @@ impl Supervisor {
         parent: Option<&str>,
         mut truncated: bool,
     ) -> (Vec<String>, bool) {
-        candidates.sort_unstable();
+        let hidden = |path: &str| {
+            path.rsplit_once('/')
+                .is_some_and(|(_, name)| name.starts_with('.'))
+        };
+        candidates.sort_unstable_by(|a, b| hidden(a).cmp(&hidden(b)).then_with(|| a.cmp(b)));
         let mut children = Vec::new();
         for child in candidates {
             if children.len() == DIRECTORY_BROWSE_CAP {
@@ -22938,41 +22944,44 @@ pub(crate) mod tests {
         );
     }
 
-    /// Sorting applies after scanning, so it can make a capped reply stable
-    /// for one candidate set but cannot recover entries an exhausted
-    /// filesystem enumeration never returned. These pure inputs isolate the
-    /// former guarantee from `read_dir`'s deliberately unspecified order.
+    /// Dot names alone could fill either reply budget under byte ordering.
+    /// Both cuts must keep the visible children first, even under a hidden
+    /// parent. Reverse the same scanned set because `read_dir` can return
+    /// either order and the picker cannot recover an omitted folder.
     #[farhelm_testtrace::test]
     fn sorted_scanned_candidates_apply_item_and_byte_limits() {
-        let item_candidates: Vec<_> = (0..=DIRECTORY_BROWSE_CAP)
-            .map(|index| format!("/fixture/item-{index:03}"))
-            .collect();
-        let mut reversed_items = item_candidates.clone();
-        reversed_items.reverse();
-        let (items_forward, items_forward_truncated) =
-            Supervisor::select_directory_browse_children(item_candidates, "/fixture", None, false);
-        let (items_reverse, items_reverse_truncated) =
-            Supervisor::select_directory_browse_children(reversed_items, "/fixture", None, false);
-        assert_eq!(items_forward, items_reverse);
-        assert_eq!(items_forward.len(), DIRECTORY_BROWSE_CAP);
-        assert!(items_forward_truncated && items_reverse_truncated);
+        let cwd = "/.fixture";
+        let escaped = r#"\\\""#.repeat(60);
+        for component in ["item", escaped.as_str()] {
+            let mut expected = vec![format!("{cwd}/Z"), format!("{cwd}/a.b")];
+            expected
+                .extend((0..DIRECTORY_BROWSE_CAP).map(|i| format!("{cwd}/.{component}-{i:03}")));
 
-        let escaped_component = r#"\\\""#.repeat(100);
-        let byte_candidates: Vec<_> = (0..DIRECTORY_BROWSE_CAP)
-            .map(|index| format!("/fixture/{escaped_component}-{index:03}"))
-            .collect();
-        let mut reversed_bytes = byte_candidates.clone();
-        reversed_bytes.reverse();
-        let (bytes_forward, bytes_forward_truncated) =
-            Supervisor::select_directory_browse_children(byte_candidates, "/fixture", None, false);
-        let (bytes_reverse, bytes_reverse_truncated) =
-            Supervisor::select_directory_browse_children(reversed_bytes, "/fixture", None, false);
-        assert_eq!(bytes_forward, bytes_reverse);
-        assert!(
-            bytes_forward.len() < DIRECTORY_BROWSE_CAP,
-            "the encoded-byte cap, rather than the item cap, must select this prefix"
-        );
-        assert!(bytes_forward_truncated && bytes_reverse_truncated);
+            let select =
+                |paths| Supervisor::select_directory_browse_children(paths, cwd, None, false);
+            let (children, truncated) = select(expected.clone());
+            let (reversed, reversed_truncated) = select(expected.iter().rev().cloned().collect());
+            assert!(truncated && reversed_truncated);
+            assert_eq!(children, reversed);
+            assert_eq!(children, expected[..children.len()]);
+            if component == "item" {
+                assert_eq!(children.len(), DIRECTORY_BROWSE_CAP);
+            } else {
+                assert!(children.len() < DIRECTORY_BROWSE_CAP);
+                assert!(
+                    Supervisor::directory_listing_wire_bytes(cwd, None, &children)
+                        <= DIRECTORY_BROWSE_RESPONSE_BYTES
+                );
+                assert!(
+                    Supervisor::directory_listing_wire_bytes(
+                        cwd,
+                        None,
+                        &expected[..=children.len()]
+                    ) > DIRECTORY_BROWSE_RESPONSE_BYTES,
+                    "the next hidden name must exceed the encoded reply budget"
+                );
+            }
+        }
     }
 
     /// A reply deadline must not free capacity that its blocking filesystem

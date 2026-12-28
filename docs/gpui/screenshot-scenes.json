@@ -1886,7 +1886,7 @@
     },
     {
       "id": "app-launcher-browse",
-      "title": "Browse pressed with /usr in the folder field: one level of the host's folder listed at the end of the body, scrolled into view, with Use /usr, its parent and one row per subfolder",
+      "title": "Browse pressed with /usr in the folder field: one level of the host's folder listed in Destination under the address, scrolled into view, with Cancel browsing, Use /usr, its parent and one row per subfolder",
       "reference": null,
       "mockup": false,
       "start": [

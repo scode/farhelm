@@ -202,6 +202,14 @@ impl DialogFrame {
         self
     }
 
+    /// Ignore the later clicks of a double-click on Close. For a header whose Close first puts away one part of the
+    /// dialog: the second click would land on the same button after it had come to mean closing the whole dialog, and
+    /// drop the draft (R-6V6DF).
+    pub(crate) fn close_first_click_only(mut self) -> Self {
+        self.close = self.close.map(|close| close.first_click_only(true));
+        self
+    }
+
     /// Keep a click on Close from first dismissing an inline panel by blurring its field.
     /// The release must still see the panel that the user meant to dismiss.
     pub(crate) fn close_keeps_focus_on_press(mut self, keep: bool) -> Self {

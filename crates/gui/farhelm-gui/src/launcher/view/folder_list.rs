@@ -149,7 +149,7 @@ impl Launcher {
         choices
     }
 
-    /// The folder field took focus: open the list, with nothing highlighted.
+    /// Open with nothing highlighted. Only a pick or an edit cancels a pending Browse.
     pub(super) fn folder_focused(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.folder_list.list.highlighted = None;
         if !self.folder_list.list.is_open(window, cx) {
@@ -257,6 +257,7 @@ impl Launcher {
     /// the list; the next list shows every recent folder again, since picking is not typing. Local home first makes the
     /// local host the target, as picking it in the host list does.
     fn choose_folder(&mut self, choice: FolderChoice, window: &mut Window, cx: &mut Context<Self>) {
+        self.browse.forget_pending();
         self.folder_list.list.close(window, cx);
         self.folder_picked();
         match choice {

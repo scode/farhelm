@@ -51,10 +51,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Plan follow-ups
 
-- **Browse folders beside Folder in New.** Show progress, errors and results there. Open parent and child folders until
-  I choose Use. Put hidden folders last, restore focus safely and leave completion while typing for another decision.
-  Effort: `efforts/user-experience-tweaks.md`. Plan: `plans/queue/browse-launch-folders.md`.
-
 ## Near term
 
 - **Let an agent create a host with "Start YOLO sessions without asking" already on.** Support agents being able to

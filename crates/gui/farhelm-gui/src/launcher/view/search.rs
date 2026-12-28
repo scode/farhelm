@@ -9,7 +9,7 @@
 //! - **Typing** opens the pane's results or, in a narrow window, a non-focusing popover. Focus stays in the field,
 //!   which preselects the row an exact word names ([`crate::launcher::search::Results::default`]).
 //!   Up and Down move the highlighted row, wrapping, and the list keeps it in view. Escape, or a press outside, closes
-//!   the results and keeps what was typed; Escape with them closed is the dialog's (it closes the launcher).
+//!   the results and keeps what was typed. With results closed, the dialog handles Escape (R-N11WK).
 //! - **Enter** on an empty field takes the highlighted setup or template, or the main action if none is highlighted.
 //!   Either choice must have reached the screen. If narrowing removes the pick and Enter beats presentation of
 //!   the new action, Enter takes nothing and explains the loss (R-WHFSN). With text, Enter reopens closed results,
@@ -247,10 +247,10 @@ impl Launcher {
         let history = self.recent_history(cx);
         // Empty unless the query is `gh:` (`checkout`).
         let repositories = self.search_repositories(cx);
-        let recents_held = self.draft.holds(Field::Destination);
+        let destination_held = self.draft.holds(Field::Destination);
         search(&Inputs {
-            folder_fixed: recents_held || self.draft.target.is_some(),
-            recents_held,
+            folder_fixed: destination_held || self.draft.target.is_some(),
+            recents_held: destination_held || self.browse_pending(),
             query: &query,
             tab: self.draft.tab,
             harness: self.draft.agent.harness,
@@ -547,10 +547,25 @@ impl Launcher {
                 environment_refusal(row)
                     .map(|words| HostSentence::new("launcher-refusal-reason").text(words))
             })
+            // The Browse row edits Folder before it starts a read. Refuse it before that edit.
+            .or_else(|| {
+                (matches!(row, Row::BrowsePath(_)) && self.browse_blocked(cx))
+                    .then(|| HostSentence::new("launcher-held-choice").text(super::BROWSE_BLOCKED))
+            })
     }
 
     /// Use the same words in a held row's help and in the refusal if a keyboard pick or an outdated row reaches it.
     fn held_row_reason(&self, row: &Row) -> Option<String> {
+        // A plain folder pick cancels the read, just as it does in Folder's dropdown.
+        // Switching hosts or destinations, restoring a setup and starting another read still wait.
+        if self.browse_pending()
+            && matches!(
+                row,
+                Row::Host { .. } | Row::Github(_) | Row::Recent { .. } | Row::BrowsePath(_)
+            )
+        {
+            return Some(super::BROWSE_PENDING.into());
+        }
         let field = self.held_by_row(row)?;
         let mode = if matches!(self.draft.mode, Mode::ReplaceWith { .. }) {
             "replace"
@@ -650,6 +665,7 @@ impl Launcher {
                 self.choose_permissions(Some(permission.permission()), window, cx)
             }
             Row::UsePath(path) => {
+                self.browse.forget_pending();
                 // A folder taken from search is a pick, not typing: the folder list shows every recent folder again.
                 self.folder_picked();
                 self.draft.edit_folder(path);
@@ -662,10 +678,11 @@ impl Launcher {
                 self.draft.edit_folder(path);
                 self.sync_fields(window, cx);
                 self.changed(cx);
-                self.browse(window, cx);
+                self.browse(cx);
             }
             // A saved folder is the host's history, and stays bound to its installation.
             Row::Folder(path) => {
+                self.browse.forget_pending();
                 self.folder_picked();
                 self.take_history_folder(path, cx);
                 self.sync_fields(window, cx);

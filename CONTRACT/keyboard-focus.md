@@ -37,7 +37,8 @@ the test in R-8E0C9.
 - R-6V6DF: After the user dismisses, answers or submits something, a fresh press or click is ordinary input, subject to
   R-9K1CK, R-REG31, the pause before a permission request takes an answer (R-N40W8) and the later clicks of a
   double-click, which answer no question, agent permission request, agent form action or approval card (R-45WFZ,
-  R-N40W8, R-6DGH0), close no further tab (R-Z8SP5), cancel no further download (R-XWERQ), press no Discard, Continue or
+  R-N40W8, R-6DGH0), close no further tab (R-Z8SP5), put away nothing more and don't close the launcher after its
+  header's Close put away one part of it (detail), cancel no further download (R-XWERQ), press no Discard, Continue or
   Send on a kept recording's bar or notice and no live Send or Cancel while opening the microphone or listening
   (R-3J7J9) and reach nothing under the file status line or refused-click explanation that the first click put away
   (R-GJ3JZ) or the upload messages it dismissed in a terminal or chat (R-EDBS2).
@@ -347,6 +348,10 @@ A fresh press after a dismissal, answer or submission is not swallowed as part o
 press or click doesn't answer a waiting permission request (R-N40W8), except that Escape's stop can refuse it (R-ATSYP).
 Keys still go to the prompt editor. The later clicks of a double-click still count as the user moving on (R-8E0C9).
 
+The launcher's header Close puts away search results, a highlighted item, Save as template or the folder browser before
+it closes the launcher and discards the draft. The later clicks of a double-click on it neither put away another part
+nor close the launcher.
+
 enforced_by: test:crates/gui/farhelm-gui/src/layers/downloads/tests.rs::a_double_click_cancels_only_one_download,
 test:crates/gui/farhelm-gui/src/focus_tests.rs::enter_after_answering_a_question_reaches_the_terminal,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::an_emptied_editor_pauses_the_answers,
@@ -356,6 +361,7 @@ test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_double_click_never_answ
 test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::a_double_click_never_submits_declines_or_cancels_a_form_but_steps_stay_fast,
 test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::a_double_click_never_answers_an_approval_card,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_double_click_on_a_close_button_closes_one_tab,
+test:crates/gui/farhelm-gui/src/launcher/browse_tests.rs::the_header_close_cancels_a_pending_read_and_keeps_the_form,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_double_click_on_the_kept_bar_acts_once,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_double_click_on_continue_leaves_the_microphone_open,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_double_click_on_a_notice_spares_the_next_recording,

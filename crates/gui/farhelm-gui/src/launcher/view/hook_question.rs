@@ -530,15 +530,27 @@ fn ask(
 ) -> Inline<HookAnswer> {
     let enabling = launcher.clone();
     let dismissing = launcher.clone();
+    // Picking an agent can bring this question up during Browse. Each answer except
+    // Cancel would launch or write a setting without going through the footer.
+    let available = |answer: Answer| {
+        let owner = launcher.clone();
+        answer.disabled_while(move |cx| {
+            owner
+                .upgrade()?
+                .read(cx)
+                .browse_pending()
+                .then_some(super::BROWSE_PENDING)
+        })
+    };
     let question = Question::new(
         format!("Set up Restart for {}?", agent.name()),
-        Answer::new(
+        available(Answer::new(
             "Set up and launch",
             HoverHelp::tooltip(
                 "Turn on automatic Restart setup for this agent on all hosts, then launch.",
             ),
             Tier::Primary,
-        ),
+        )),
         HookAnswer {
             agent,
             shown_launch: None,
@@ -546,23 +558,23 @@ fn ask(
     )
     .summary(HostSentence::new("hook-setup-consent").text(agent.consent()))
     .fallible_alternative(
-        Answer::new(
+        available(Answer::new(
             "Don't ask again",
             HoverHelp::tooltip(
                 "Dismiss this prompt and the session hint. You can show them again in Settings.",
             ),
             Tier::Neutral,
-        ),
+        )),
         move |answer, attempt, window, cx| {
             save(answer, attempt, pick, &dismissing, false, window, cx)
         },
     )
     .alternative(
-        Answer::new(
+        available(Answer::new(
             "Launch without",
             HoverHelp::tooltip("Launch now and ask again next time"),
             Tier::Neutral,
-        ),
+        )),
         move |answer, window, cx| {
             continue_launch(
                 &launcher,
