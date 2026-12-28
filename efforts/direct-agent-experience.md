@@ -3969,3 +3969,10 @@ keyboard-to-display latency.
 the confident follow-ups in Plan follow-ups. Name filtered sessions by title and host when known, and let people copy
 local drafts and recoverable messages from Session unavailable with their delivery status. Leave tracking hidden
 sessions, conflicting launch reports and partial answers out of this step.
+
+## Review of direct-agent-web-labels
+
+[#7122](https://github.com/scode/farhelm/pull/7122/changes) and
+[#7125](https://github.com/scode/farhelm/pull/7125/changes) let you check and open links in replies. Approved as landed.
+On Mac, a failed lookup for a localhost link can leave only Copy link. We have no evidence that this happens often
+enough to justify extra retry logic. Continue with the chat display experiment agreed above.
