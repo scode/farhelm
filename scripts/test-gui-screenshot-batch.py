@@ -112,6 +112,12 @@ def scenes(ported: bool = False, mockup: bool = False) -> dict:
     }
 
 
+def section(text: str, scene_id: str) -> str:
+    """Limit assertions to one scene so a picture or label in a different row can't satisfy them."""
+    start = text.index(f'<section id="{scene_id}"')
+    return text[start:text.index("</section>", start)]
+
+
 class Page(unittest.TestCase):
     """The page's labels, built from fixture captures."""
 
@@ -143,14 +149,9 @@ class Page(unittest.TestCase):
         return batch.build_page(self.out, kw.pop("scenes", scenes()), REFERENCE, self.ref, captures,
                                 kw.pop("touched", []), kw.pop("copy_refs", False))
 
-    def section(self, text: str, scene_id: str) -> str:
-        """One scene's whole section, header included."""
-        start = text.index(f'<section id="{scene_id}"')
-        return text[start:text.index("</section>", start)]
-
     def gpui_cell(self, text: str, scene_id: str) -> str:
         """The GPUI-app half of a scene's section, so a label in the header cannot satisfy an assertion."""
-        sec = self.section(text, scene_id)
+        sec = section(text, scene_id)
         return sec[sec.index("<h4>GPUI app</h4>"):sec.index("<h4>Old app</h4>")]
 
     def test_an_unported_reference_scene_says_so_and_still_shows_the_old_app(self) -> None:
@@ -158,17 +159,17 @@ class Page(unittest.TestCase):
         beside the old picture."""
         text = self.build()
         self.assertIn('<p class="missing">not yet ported</p>', self.gpui_cell(text, "rename-dialog"))
-        self.assertIn("rename--light--narrow.png", self.section(text, "rename-dialog"))
+        self.assertIn("rename--light--narrow.png", section(text, "rename-dialog"))
 
     def test_a_scene_the_old_app_could_not_show_names_the_reason(self) -> None:
         """Some old-app scenes could not be captured (native menus); the page says why instead of showing a hole."""
-        sec = self.section(self.build(), "native-app-menu")
+        sec = section(self.build(), "native-app-menu")
         self.assertIn("not captured: the browser cannot show it", sec)
 
     def test_an_app_capture_sits_next_to_its_reference_with_its_variant_and_real_size(self) -> None:
         """The label carries the variant the batch asked for and the measured pixels, so a window that opened at
         another size than asked is visible on the page."""
-        sec = self.section(self.build(), "app-main-window")
+        sec = section(self.build(), "app-main-window")
         self.assertIn("captures/app-main-window--light--wide.png", sec)
         self.assertIn("light wide (1600x1000)", sec)
         self.assertIn('alt="light wide (1600x1000)"', sec)
@@ -215,13 +216,13 @@ class Page(unittest.TestCase):
 
     def test_a_mockup_is_labelled_a_mockup(self) -> None:
         """Mockups never count as evidence that something is built."""
-        sec = self.section(self.build(scenes=scenes(mockup=True)), "app-main-window")
+        sec = section(self.build(scenes=scenes(mockup=True)), "app-main-window")
         self.assertIn("MOCKUP", sec)
         self.assertIn('class="mockup"', sec)
 
     def test_a_ported_scene_is_not_labelled_unported(self) -> None:
         """Marking a reference scene ported is how an area records progress; the page must reflect it."""
-        sec = self.section(self.build(scenes=scenes(ported=True)), "main-running-session")
+        sec = section(self.build(scenes=scenes(ported=True)), "main-running-session")
         self.assertNotIn("not yet ported", sec)
 
     def test_touched_scenes_come_first_and_only_once(self) -> None:
@@ -279,10 +280,11 @@ class SceneList(unittest.TestCase):
     """The scene list's validation, on the committed list and on broken fixtures."""
 
     def test_the_committed_scene_list_is_well_formed(self) -> None:
-        """The capture and the page trust the committed list; every rule `validate_scenes` checks holds for it, the
-        goldens included, which come from the committed golden manifest now that the pictures are not in the tree."""
-        listed = json.loads(batch.SCENE_LIST.read_text(encoding="utf-8"))
-        self.assertEqual(batch.validate_scenes(listed, batch.manifest_goldens(batch.GOLDEN_MANIFEST)), [])
+        """Both commands must see one section per committed golden as the manifest grows and shrinks."""
+        listed = batch.load_scenes()
+        paths = batch.goldens_tool().read_manifest(batch.GOLDEN_MANIFEST)
+        names = {Path(path).stem.rpartition("--")[0] for path in paths}
+        self.assertEqual([entry["golden"] for entry in listed["foundation_goldens"]], sorted(names))
 
     def test_the_fixture_is_well_formed(self) -> None:
         """The baseline for the broken cases below: each one breaks exactly one rule."""
@@ -297,7 +299,8 @@ class SceneList(unittest.TestCase):
             "duplicate scene id 'app-main-window'": lambda s: s["app_scenes"].append(dict(s["app_scenes"][0])),
             "reference 'nope' is not a listed reference scene": lambda s: s["app_scenes"][0].update(reference="nope"),
             "steps must be a list of non-empty lists of strings": lambda s: s["app_scenes"][0].update(steps=["wait"]),
-            "foundation golden needs golden and title": lambda s: s["foundation_goldens"].append({"title": "x"}),
+            "duplicate foundation golden override 'dialog'": lambda s: s["foundation_goldens"].append(
+                {"golden": "dialog"}),
             "golden 'tooltip' is listed but not in the golden manifest": lambda s: s["foundation_goldens"].append(
                 {"golden": "tooltip", "title": "t", "reference": None}),
             "duplicate app variant light wide": lambda s: s["app_variants"].append(dict(s["app_variants"][0])),
@@ -315,8 +318,33 @@ class SceneList(unittest.TestCase):
             breaks(listed)
             problems = batch.validate_scenes(listed, {"dialog"})
             self.assertTrue(any(expected in p for p in problems), (expected, problems))
-        problems = batch.validate_scenes(scenes(), {"dialog", "buttons"})
-        self.assertIn("golden 'buttons' is in the golden manifest but not listed in foundation_goldens", problems)
+
+    def test_malformed_overrides_are_reported(self) -> None:
+        """A typo in optional metadata would silently drop the title or pairing when the defaults kick in."""
+        for overrides, expected in (
+            (None, "must be a list"),
+            ([None], "non-empty golden name"),
+            ([{"title": "x"}], "non-empty golden name"),
+            ([{"golden": []}], "non-empty golden name"),
+            ([{"golden": "dialog", "titel": "x"}], "unknown fields"),
+            ([{"golden": "dialog", "title": None}], "title must be"),
+            ([{"golden": "dialog", "title": "  "}], "title must be"),
+            ([{"golden": "dialog", "reference": "nope"}], "reference 'nope' is not a listed reference scene"),
+            ([{"golden": "dialog", "reference": []}], "reference [] is not a listed reference scene"),
+        ):
+            with self.subTest(overrides=overrides):
+                listed = dict(scenes(), foundation_goldens=overrides)
+                problems = batch.validate_scenes(listed, {"dialog"})
+                self.assertTrue(any(expected in p for p in problems), problems)
+
+    def test_a_manifest_only_golden_reserves_its_section_id(self) -> None:
+        """A new golden must not make an existing app or reference anchor ambiguous."""
+        for key in ("app_scenes", "reference_scenes"):
+            with self.subTest(key=key):
+                listed = scenes()
+                listed[key][-1]["id"] = "golden-buttons"
+                problems = batch.validate_scenes(listed, {"dialog", "buttons"})
+                self.assertEqual(problems, ["duplicate scene id 'golden-buttons'"])
 
     def test_each_bad_sizes_or_sizes_why_is_reported(self) -> None:
         """`sizes` drops a scene from whole variants, so a malformed one would lose captures without a failure to show
@@ -724,6 +752,58 @@ class Capture(unittest.TestCase):
         self.assertEqual(len(record["stop_failures"]), 2)
         self.assertTrue(batch.capture_failed(record))
 
+    def load_fixture(self, listed: dict) -> dict:
+        """Use the same scene expansion as both commands, with this capture's private manifest."""
+        path = self.manifest.with_name("scenes.json")
+        path.write_text(json.dumps(listed), encoding="utf-8")
+        return batch.load_scenes(path, self.manifest)
+
+    def test_titles_and_old_app_pairings_are_independent(self) -> None:
+        """An override can supply either detail alone, and a batch with no overrides still shows every golden."""
+        listed = scenes()
+        del listed["foundation_goldens"]
+        default = {"golden": "dialog", "title": "dialog"}
+        self.assertEqual(self.load_fixture(listed)["foundation_goldens"], [default])
+        for fields in ({"title": "Dialog frame"}, {"reference": "rename-dialog"}, {"reference": None}):
+            with self.subTest(fields=fields):
+                listed["foundation_goldens"] = [{"golden": "dialog", **fields}]
+                self.assertEqual(self.load_fixture(listed)["foundation_goldens"], [{**default, **fields}])
+
+    def test_a_new_manifest_name_reaches_the_touched_section_once(self) -> None:
+        """Adding pictures alone must put every platform and theme on the page, counted and moved as one scene.
+
+        The embedded double hyphen belongs to the name. Dropping it would also break the touched id.
+        """
+        pictures = ["linux/tip--open--light.png", "linux/tip--open--dark.png", "macos/tip--open--dark.png"]
+        for path in pictures:
+            tiny_png(self.goldens / path, 4, 3)
+        self.list_goldens("linux/dialog--light.png", "linux/dialog--dark.png", *pictures)
+        fixture = scenes()
+        listed = self.load_fixture(fixture)
+        self.assertEqual(listed["foundation_goldens"], [
+            fixture["foundation_goldens"][0], {"golden": "tip--open", "title": "tip--open"},
+        ])
+        record = self.capture(scenes=listed)
+        self.assertFalse(batch.capture_failed(record), record)
+        key = "golden-tip--open"
+        text, unknown = batch.build_page(self.out, listed, REFERENCE, self.out, record, [key], False)
+        self.assertEqual(unknown, [])
+        self.assertIn("0 of 3 reference scenes ported; 1 app scene; 2 foundation goldens.", text)
+        anchor = f'<section id="{key}"'
+        self.assertEqual(text.count(anchor), 1)
+        self.assertLess(text.index(anchor), text.index('<section id="app-main-window"'))
+        tip = section(text, key)
+        self.assertIn("<h3>tip--open ", tip)
+        self.assertIn("no old-app counterpart", tip)
+        for platform, theme in (("linux", "light"), ("linux", "dark"), ("macos", "dark")):
+            rel = record["goldens"]["tip--open"][platform][theme]
+            self.assertTrue((self.out / rel).is_file())
+            self.assertIn(f'src="{rel}"', tip)
+            self.assertIn(f"golden, {platform}, {theme} (4x3)", tip)
+        dialog = section(text, "golden-dialog")
+        self.assertIn("Dialog frame", dialog)
+        self.assertIn("old-app/rename--light--narrow.png", dialog)
+
     def test_goldens_of_every_platform_are_copied_wherever_the_batch_runs(self) -> None:
         """Goldens are files, not renders, so a Mac batch shows the Linux goldens (labelled as such) and does not fail
         for lacking its own; the batch's exit status then means something on a Mac too."""
@@ -738,8 +818,8 @@ class Capture(unittest.TestCase):
         self.assertTrue((self.out / "captures/golden-dialog--macos--dark.png").exists())
         self.assertFalse(batch.capture_failed(record))
 
-    def test_a_golden_no_platform_has_is_an_error(self) -> None:
-        """A listed golden the manifest names for no platform must show as a failure, not as an empty cell."""
+    def test_a_theme_missing_on_every_platform_is_an_error(self) -> None:
+        """A missing theme must show as a failure even when the other theme has a picture."""
         self.list_goldens("linux/dialog--light.png")
         record = self.capture()
         self.assertIn("names no platform's dialog--dark.png", record["errors"]["golden-dialog"][0])

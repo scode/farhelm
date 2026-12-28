@@ -13,15 +13,15 @@ committed on main (`.agents/docs-media.md`).
 
 `capture` needs the GPUI app's build environment and what `scripts/gui-agent.py` needs to run it (on Linux a headless
 Mutter and lavapipe; on a Mac the logged-in GUI session, where the app opens a real window). It writes PNGs and
-`captures.json` under OUT_DIR, which must not hold an earlier capture. `page` needs only Python: it reads OUT_DIR's
-captures, the committed scene list (`docs/gpui/screenshot-scenes.json`) and the reference set, and writes
+`captures.json` under OUT_DIR, which must not hold an earlier capture. `page` needs only Python. It reads OUT_DIR's
+captures, the scene list (`docs/gpui/screenshot-scenes.json`), the golden manifest and the reference set to write
 OUT_DIR/index.html. Splitting them lets the capture run on a build machine and the page be made wherever the reference
 pictures are. `all` runs both.
 
 The scene list names every reference scene (by its id in the reference `scenes.json`) and whether the GPUI app shows it
-yet, plus two kinds of new-app capture: app scenes, which drive the running app with bridge commands and screenshot the
-window, and the foundation goldens (the references the manifest `crates/gui/farhelm-gui/tests/goldens.txt` names),
-shown beside the reference scene they relate to. The goldens are copies, so every platform's are shown wherever the
+yet. It also defines the app scenes, which drive the running app with bridge commands and screenshot the window.
+Every foundation golden in `crates/gui/farhelm-gui/tests/goldens.txt` gets a section. The scene list can give it a
+title and pair it with an old-app scene. The goldens are copies, so every platform's are shown wherever the
 batch runs: from `FARHELM_GOLDENS_DIR` when it is set, as on a machine that cannot reach the storage repository, and
 otherwise from what `scripts/gui-goldens.py fetch` writes. App scenes are captured once
 per app variant the list names (a theme and a window size): the bridge has no theme or resize command, so each variant
@@ -132,8 +132,8 @@ def goldens_tool():
 
 
 def manifest_goldens(manifest: Path) -> set[str]:
-    """The golden names the manifest lists for any platform (`<platform>/<name>--<theme>.png`)."""
-    return {name.split("/")[1].split("--")[0] for name in goldens_tool().read_manifest(manifest)}
+    """Group all platforms and themes under one name. Only the last `--` separates the theme from the name."""
+    return {path.split("/")[1].rsplit("--", 1)[0] for path in goldens_tool().read_manifest(manifest)}
 
 
 def validate_scenes(scenes: dict, goldens: set[str]) -> list[str]:
@@ -141,12 +141,12 @@ def validate_scenes(scenes: dict, goldens: set[str]) -> list[str]:
 
     The page's sections are keyed by scene id, so ids must be unique across app scenes, goldens (`golden-<name>`) and
     reference scenes. A `reference` must name a listed reference scene, or the page would show "unknown reference
-    scene" only once someone looks. Every golden the manifest names must be listed and every listed golden in the
-    manifest, so the page shows the whole foundation set. An app scene's `sizes` must name sizes the variants have and
-    come with its `sizes_why` ([`size_problems`]), or a typo would drop a scene from every variant without a word.
+    scene" only once someone looks. Even goldens with no override reserve their section ids.
+    An app scene's `sizes` must name sizes the variants have and come with its `sizes_why` ([`size_problems`]),
+    or a typo would drop a scene from every variant without a word.
     """
     problems: list[str] = []
-    for key in ("reference_commit", "app_variants", "app_scenes", "foundation_goldens", "reference_scenes"):
+    for key in ("reference_commit", "app_variants", "app_scenes", "reference_scenes"):
         if key not in scenes:
             problems.append(f"missing top-level key {key!r}")
     if problems:
@@ -188,22 +188,38 @@ def validate_scenes(scenes: dict, goldens: set[str]) -> list[str]:
         elif owned := owned_options(start):
             problems.append(f"app scene {entry['id']}: start may not set {', '.join(owned)}, which the batch sets")
         problems += size_problems(entry, {size for _, size in variants})
-    for entry in scenes["foundation_goldens"]:
-        if not {"golden", "title"} <= set(entry):
-            problems.append(f"foundation golden needs golden and title: {entry}")
-    for entry in scenes["app_scenes"] + scenes["foundation_goldens"]:
+
+    # A misspelled optional field would silently leave the default title or an empty old-app cell.
+    overrides = scenes.get("foundation_goldens", [])
+    if not isinstance(overrides, list):
+        problems.append("foundation_goldens must be a list of overrides")
+        overrides = []
+    seen = set()
+    for entry in overrides:
+        if not isinstance(entry, dict) or not isinstance(entry.get("golden"), str) or not entry["golden"].strip():
+            problems.append(f"foundation golden needs a non-empty golden name: {entry}")
+            continue
+        name = entry["golden"]
+        if name in seen:
+            problems.append(f"duplicate foundation golden override {name!r}")
+        seen.add(name)
+        if name not in goldens:
+            problems.append(f"golden {name!r} is listed but not in the golden manifest")
+        if unknown := entry.keys() - {"golden", "title", "reference"}:
+            problems.append(f"golden {name!r}: unknown fields {sorted(unknown)}")
+        if "title" in entry and not (isinstance(entry["title"], str) and entry["title"].strip()):
+            problems.append(f"golden {name!r}: title must be a non-empty string")
+
+    for entry in scenes["app_scenes"] + overrides:
+        if not isinstance(entry, dict):
+            continue
         ref = entry.get("reference")
         if ref is not None and ref not in reference_ids:
             name = entry.get("id") or entry.get("golden")
             problems.append(f"{name}: reference {ref!r} is not a listed reference scene")
-    listed_goldens = {e.get("golden") for e in scenes["foundation_goldens"]}
-    for name in sorted(goldens - listed_goldens):
-        problems.append(f"golden {name!r} is in the golden manifest but not listed in foundation_goldens")
-    for name in sorted(n for n in listed_goldens - goldens if n is not None):
-        problems.append(f"golden {name!r} is listed but not in the golden manifest")
     section_ids = (
         [e.get("id") for e in scenes["app_scenes"]]
-        + [f"golden-{e.get('golden')}" for e in scenes["foundation_goldens"]]
+        + [f"golden-{name}" for name in goldens]
         + reference_ids
     )
     for dup in sorted({i for i in section_ids if section_ids.count(i) > 1}, key=str):
@@ -260,11 +276,19 @@ def captured_at(entry: dict, size: str) -> bool:
 
 
 def load_scenes(path: Path = SCENE_LIST, manifest: Path = GOLDEN_MANIFEST) -> dict:
-    """The committed scene list, refused with every problem listed when it is not well formed."""
+    """Give capture and page the same complete list, even when the scene file has no golden overrides.
+
+    Validate before indexing by name so a second override can't silently replace the first.
+    """
     scenes = json.loads(path.read_text(encoding="utf-8"))
-    problems = validate_scenes(scenes, manifest_goldens(manifest))
+    goldens = manifest_goldens(manifest)
+    problems = validate_scenes(scenes, goldens)
     if problems:
         raise SystemExit("gui-screenshot-batch: the scene list is not well formed:\n  " + "\n  ".join(problems))
+    overrides = {entry["golden"]: entry for entry in scenes.get("foundation_goldens", [])}
+    scenes["foundation_goldens"] = [
+        {"golden": name, "title": name, **overrides.get(name, {})} for name in sorted(goldens)
+    ]
     return scenes
 
 
@@ -454,7 +478,7 @@ def capture(
     The goldens are copied rather than re-rendered, from `goldens` (a directory `scripts/gui-goldens.py fetch` wrote,
     laid out as `<platform>/<file>`), for every platform's picture the manifest names: `scripts/check-gui-goldens.py`
     is what proves them current, and a batch is not a gate. Because they are copies, every platform's goldens are shown
-    wherever the batch runs, each labelled with its platform; a golden that no platform has, and a picture the manifest
+    wherever the batch runs, each labelled with its platform; a theme that no platform has, and a picture the manifest
     names that `goldens` lacks, are errors. Each variant is its own app
     run per group of scenes that share `start` options ([`start_groups`]), each in its own fresh directory under `runs`
     (a new directory under /tmp by default); `start` runs inside the `try`,

@@ -949,18 +949,11 @@
           "click",
           "id:settings-section-tensorlake"
         ],
+        ["wait", "id:tensorlake-experimental"],
+        ["scroll", "down", "400", "--on", "id:settings-body"],
         [
           "wait",
-          "--text",
-          "No key saved"
-        ],
-        [
-          "scrollintoview",
           "id:tensorlake-ssh-key-create"
-        ],
-        [
-          "wait",
-          "--idle"
         ]
       ]
     },
@@ -1003,15 +996,10 @@
         "0"
       ],
       "steps": [
-        [
-          "click",
-          "id:tensorlake-ssh-key-command-copy"
-        ],
-        [
-          "wait",
-          "--text",
-          "Command copied"
-        ]
+        ["scroll", "down", "100", "--on", "id:settings-body"],
+        ["wait", "--idle"],
+        ["click", "id:tensorlake-ssh-key-command-copy"],
+        ["wait", "id:tensorlake-ssh-key-copied"]
       ]
     },
     {
@@ -2241,13 +2229,13 @@
     },
     {
       "id": "app-settings-credentials",
-      "title": "Settings at Credentials on a helm with nothing saved: the Not encrypted on disk warning, the Tensorlake API key form and the empty GitHub token and API endpoint token lists (the reference also had a third list, agent subscription logins, which Farhelm no longer offers)",
+      "title": "Credentials on a helm with nothing saved, showing the storage warning and Tensorlake API key form",
       "reference": "settings-credentials",
       "mockup": false,
       "start": ["--sessions", "1", "--scripted-hosts"],
       "steps": [
         ["click", "id:settings-section-credentials"],
-        ["wait", "--text", "GitHub tokens"],
+        ["wait", "id:credentials-storage-warning"],
         ["wait", "--gone", "Loading credentials…"],
         ["hover", "id:settings-heading"]
       ]
@@ -2284,6 +2272,7 @@
       "mockup": false,
       "start": ["--sessions", "1", "--scripted-hosts"],
       "steps": [
+        ["scrollintoview", "id:settings-section-claude"],
         ["click", "id:settings-section-claude"],
         ["wait", "--text", "Answer Claude's"],
         ["wait", "500"],
@@ -2292,13 +2281,14 @@
     },
     {
       "id": "app-settings-notifications",
-      "title": "Settings at Notifications: the Sounds switches at their defaults above the ntfy alerts form over the helm's defaults",
+      "title": "Notifications with the Sounds switches at their defaults",
       "reference": "settings-notifications",
       "mockup": false,
       "start": ["--sessions", "1", "--scripted-hosts"],
       "steps": [
+        ["scrollintoview", "id:settings-section-notifications"],
         ["click", "id:settings-section-notifications"],
-        ["wait", "--text", "Enable ntfy alerts"],
+        ["wait", "id:settings-sound-waiting"],
         ["wait", "500"],
         ["hover", "id:settings-heading"]
       ]
@@ -2399,7 +2389,7 @@
       "start": ["--sessions", "1", "--scripted-hosts"],
       "steps": [
         ["click", "id:host-settings-section-permissions"],
-        ["wait", "--text", "Open local-network links without asking"],
+        ["wait", "id:host-yolo-without-asking"],
         ["scroll", "down", "3000", "--on", "id:host-settings-body"],
         ["wait", "--text", "Allow agents on this host to open localhost and private-network links"],
         ["hover", "id:host-settings-status"],

@@ -896,14 +896,15 @@ systemd or SSH substrate ran.
   yet ported" and pictures the batch did not take say "not captured in this batch", mockups are labelled, a capture sits
   next to its reference scene with its variant and real size, touched scenes come first and once, unknown touched ids
   and a failed capture, start or stop are shown, each golden labelled with its platform, a reference scene missing from
-  the committed scene list (`docs/gpui/screenshot-scenes.json`) is flagged, the list's validation (and the committed
-  list passing it against the golden manifest), and the output being outside the checkout and new. Reading PNGs is
+  the committed scene list (`docs/gpui/screenshot-scenes.json`) is flagged, manifest-only goldens included in capture
+  and page order, optional titles and pairings, stale or duplicate overrides and generated section id conflicts, the
+  committed list checked against the golden manifest, and the output being outside the checkout and new. Reading PNGs is
   checked against every row filter and for an opaque RGB picture (librsvg's output) read back as RGBA, and cropping a
   Linux capture's window frame against a framed picture and pictures without that frame (left uncropped and reported),
   and a region crop preserving the selected pixels and the source. The capture step runs against a fake `gui-agent.py`:
   one app run per variant with its theme, size (on Linux, larger by the frame, cropped back to the variant's size) and
   lock, `stop` after every `start` that made a run directory (also a failed or interrupted one), a failed start (also
-  with no app scenes), a failed or timed-out step, a failed `stop`, a golden the manifest names for no platform or a
+  with no app scenes), a failed or timed-out step, a failed `stop`, a theme the manifest names for no platform or a
   named picture the fetched directory lacks failing the batch, every platform's goldens copied wherever the batch runs,
   and run directories removed when clean and kept when not, and scenes with their own `start` options getting an app run
   of their own while the rest share the list's `app_start`, and a scene whose `sizes` limits it run only at those sizes,

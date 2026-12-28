@@ -49,8 +49,8 @@ non-zero when any capture failed or any app run did not start or did not stop cl
   from the directory `FARHELM_GOLDENS_DIR` names when it is set (fetched elsewhere and copied over, on a machine that
   cannot reach the storage repository), and otherwise fetches them first with `scripts/gui-goldens.py fetch`. They are
   copies, so every platform's goldens are shown wherever the batch runs, each labelled with its platform (only Linux has
-  goldens so far); a golden the manifest names for no platform, and a picture the manifest names that the directory
-  lacks, are failed captures. `scripts/check-gui-goldens.py` is what proves them current.
+  goldens so far); a theme missing on every platform or a listed picture missing from the directory counts as a failed
+  capture. `scripts/check-gui-goldens.py` is what proves them current.
 - A capture this batch did not make says "not captured in this batch", and a failed one says "capture failed" with the
   reason; neither is "not yet ported", which only the scene list's own state decides.
 - A mockup is labelled MOCKUP and never counts as evidence that something is built.
@@ -75,9 +75,17 @@ before the screenshot, for a scene that needs another app run than `app_start`'s
 scene limited to some window sizes its `sizes` and `sizes_why`) and `foundation_goldens`. When an area ports a scene, it
 adds the app scene that shows it and marks the reference scene ported once that scene's subject is complete. Both
 `capture` and `page` refuse a list that is not well formed (duplicate ids, a reference to an unlisted scene, malformed
-steps or variants, `start` options the batch sets itself, a malformed `sizes` or one without its `sizes_why`, a golden
-the golden manifest names but the list lacks, or a listed one the manifest does not name), and the page flags any
-reference scene the list forgot.
+steps or variants, `start` options the batch sets itself, a malformed `sizes` or one without its `sizes_why`, or an
+invalid golden override). The page flags any reference scene the list forgot.
+
+Both commands read the golden manifest. Each distinct name gets one section, `golden-<name>`, in name order. Only the
+platform directory and final theme suffix are stripped, so double hyphens in the name survive. Adding a golden to the
+manifest is enough to include every listed platform and theme.
+
+Use the optional `foundation_goldens` list to give a section a more descriptive `title` or pair it with an old app scene
+by `reference`. Each entry names its `golden`. Omit the title to display the name, or omit the reference to show the
+golden on its own. A golden can have only one entry. Remove it if the golden leaves the manifest. Both commands reject
+unknown references and section ids that collide, including ids generated from the manifest.
 
 The scenes that share start options share one app run per variant and run in list order, so each scene's steps begin
 where the one before it left the app (the Delete scene closes the menu the row-menu scene opened, the rename scene
