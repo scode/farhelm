@@ -5,7 +5,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [landing 1f7246] `bind-held-prompts-to-clear.md` — Return held messages when a reconnect skips the conversation opened by /clear.
 - [landing 8ee32f] `reopen-bare-command-choices.md` — Let Enter reopen /model and /effort choices after Escape.
 - [complete] `remember-skipped-tracking.md` — Explain skipped conversation tracking after reopening a session.
-- [complete] `report-ssh-output-before-exit.md` — Explain early host output on direct and container SSH session failures.
+- [landing 2338d1] `report-ssh-output-before-exit.md` — Explain early host output on direct and container SSH session failures.
 - [complete] `explain-ssh-probe-output.md` — Show early SSH output in Setup, Update and Uninstall reports.
 - [complete] `test-session-greeting-timeout.md` — Test greeting timeout and diagnostic privacy through the full SSH session connection.
 - [complete] `order-configuration-transfer-results.md` — Keep import results through picker cancellation and record transfer failures before a waiting close resumes.
