@@ -37,7 +37,11 @@ it until too late.
 ## What is worth doing
 
 7. **Weigh inherent complexity, not lines of code.** A long, simple change can be fine. A short one that adds subtle
-   states or interactions can be expensive.
+   states or interactions can be expensive. Before deciding how to handle two actions finishing out of order, ask why
+   the user needs to do both at once. For a short operation, recommend making it modal or blocking conflicting actions
+   until the user sees the result. For example, if Settings waits for an export to finish before allowing another edit,
+   we never have to decide which failure to show first. Point out which code and tests that lets us delete. Follow
+   `.agents/spec-compliance-review.md`, "Short UI operations". Only the maintainer can grant an exception.
 8. **Don't invest in rare problems with small consequences** unless the fix is extremely simple. The question is how
    likely it is and how bad it is. A problem that needs two unlikely things at once is rare. So is a slightly rough
    upgrade from a version several months old.
