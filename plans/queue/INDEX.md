@@ -15,7 +15,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [in-flight 1f76f9] `contain-modal-input-focus.md` — Keep input-method text inside the active dialog, question or menu.
 - [in-flight 4579a9] `scroll-dialog-messages.md` — Make long dialog messages scrollable from the keyboard by default.
 - [in-flight 198b10] `rank-usable-launcher-results.md` — Rank matching agents above unavailable folder choices in launcher search.
-- [in-flight b2da15] `explain-disconnected-stop.md` — Explain when Escape or Ctrl+C could not send Stop because chat was disconnected.
+- [complete] `explain-disconnected-stop.md` — Explain when Escape or Ctrl+C could not send Stop because chat was disconnected.
 - [in-flight 0ce7ad] `explain-queued-turn-waits.md` — Explain why messages are still queued and show when a take-back is pending.
 - [in-flight 34b3bb] `retire-clear-refusals.md` — Remove an obsolete /clear refusal without dismissing other warnings.
 - [in-flight 0c09ac] `require-visible-escape-target.md` — Require an uncovered permission question before Escape can refuse it.
