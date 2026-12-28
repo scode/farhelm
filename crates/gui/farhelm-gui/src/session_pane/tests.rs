@@ -5125,6 +5125,8 @@ mod voice {
     /// Send counts from the press, not from the upload that follows once the
     /// recorder has delivered its last audio. A `/clear` in that gap ends the
     /// conversation the prompt was for, so it may not send itself.
+    /// A warning over Remove must leave that recovered recording in the
+    /// editor too, even on the next Enter.
     #[gpui::test]
     fn voice_clear_while_the_last_audio_drains_sends_nothing(cx: &mut TestAppContext) {
         let (cx, view, mic, mut agent, _helm, mut transfers) = live_chat(cx);
@@ -5153,6 +5155,17 @@ mod voice {
             Some(farhelm_proto::voice::DEFAULT_VOICE_PREAMBLE)
         );
         assert!(test_support::label(cx, "voice-kept-status").is_none());
+
+        cx.update(|_, cx| focus::set_click_focuses_controls(true, cx));
+        test_support::focus_without_pressing(cx, "direct-agent-chip-0");
+        crate::layers_tests::cancel_card_warning(cx);
+        keys(cx, "enter");
+        settle(cx);
+        assert_eq!(dictated_prompts(&mut agent), [""; 0]);
+        assert_eq!(
+            view.read_with(cx, |view, _| view.chips()),
+            ["/srv/voice.wav"]
+        );
     }
 
     /// The fresh conversation makes the view attach again, which closes the
@@ -7725,6 +7738,45 @@ mod voice {
         assert_eq!(one_upload(&mut transfers).0, "a");
     }
 
+    /// An interrupted recording has two Discard buttons as the user switches sessions.
+    /// After dismissing a card's warning over either one, a fresh Enter reaches the
+    /// current terminal and the same audio remains available for deliberate discard.
+    #[gpui::test]
+    fn card_warning_skips_recording_discard(cx: &mut TestAppContext) {
+        let (mut fleet, mic, mut transfers) = live(cx);
+        fleet.cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+        let folder = save_recordings(fleet.cx);
+        lose_the_microphone(&mut fleet, &mic, 0);
+        let id = kept(&mut fleet).unwrap().id;
+        let notice = format!("voice-notice-discard-{id}");
+        for (index, button) in [(0, "voice-discard"), (1, notice.as_str())] {
+            if index == 1 {
+                click(fleet.cx, "session-row-b");
+                settle(fleet.cx);
+                fleet.go_live(index);
+            }
+            test_support::focus_without_pressing(fleet.cx, button);
+            crate::layers_tests::cancel_card_warning(fleet.cx);
+            assert!(terminal_focused(fleet.cx));
+            keys(fleet.cx, "enter");
+            settle(fleet.cx);
+            let input = fleet.input(index);
+            assert!(
+                matches!(
+                    input.as_slice(),
+                    [(GridInput::Key { key, .. }, true)] if key == "Enter"
+                ),
+                "after {button}: {input:?}"
+            );
+            assert_eq!(kept(&mut fleet).unwrap().id, id);
+            assert_eq!(saved_audio(&folder, id), [1, 0, 2, 0]);
+        }
+        assert!(transfers.take().is_empty());
+        test_support::focus_without_pressing(fleet.cx, &notice);
+        keys(fleet.cx, "enter");
+        assert!(fleet.cx.update(|_, cx| recordings::waiting(cx).is_empty()));
+    }
+
     /// A banner restyles its actions. Discard must still be unsafe for a card return there
     /// and on the original bar. Continue, by contrast, should keep its place (R-XY93X).
     #[gpui::test]
@@ -7738,22 +7790,8 @@ mod voice {
         push(&mut fleet.helm, &[stop("r", "box")], &[]);
         settle(fleet.cx);
 
-        // Release outside the button to focus it without sending, continuing or discarding.
         let visit = |cx: &mut VisualTestContext, button: &str| {
-            let at = frame(cx)
-                .iter()
-                .find(|node| node.element_id.as_deref() == Some(button))
-                .expect("recording action")
-                .bounds
-                .center();
-            cx.simulate_mouse_down(at, gpui::MouseButton::Left, gpui::Modifiers::none());
-            cx.simulate_mouse_up(
-                gpui::point(px(1.), px(1.)),
-                gpui::MouseButton::Left,
-                gpui::Modifiers::none(),
-            );
-            settle(cx);
-            assert!(test_support::focus_in(cx, button), "{button}");
+            test_support::focus_without_pressing(cx, button);
             keys(cx, crate::actions::FOCUS_APPROVAL_CHORD);
             assert!(test_support::focus_in(cx, "approval-r-from-copy"));
         };
@@ -8130,11 +8168,15 @@ mod voice {
         assert_kept(&mut fleet, reason);
     }
 
-    /// In the chat view a kept recording goes through the same Send as anywhere
-    /// else. It becomes an attachment of the prompt with the audio intact.
-    #[gpui::test]
-    fn voice_kept_recording_sends_from_the_chat_view(cx: &mut TestAppContext) {
-        let (cx, _view, mic, _agent, _helm, mut transfers) = live_chat(cx);
+    /// Leave audio on the chat bar through the same interruption as a real unplug.
+    pub(super) fn interrupt_chat_recording(cx: &mut VisualTestContext) {
+        let mic = Rc::new(Mic::default());
+        cx.update(|_, cx| voice::install(mic.clone(), cx));
+        interrupt_chat_mic(cx, &mic);
+    }
+
+    /// Keep the original input device when a test already has a live chat fixture.
+    fn interrupt_chat_mic(cx: &mut VisualTestContext, mic: &Mic) {
         assert!(cx.update(controller::press));
         cx.update(controller::release);
         for event in [
@@ -8147,6 +8189,14 @@ mod voice {
         settle(cx);
         let words = test_support::label(cx, "voice-kept-status").unwrap();
         assert!(words.starts_with("Unplugged."), "{words}");
+    }
+
+    /// In the chat view a kept recording goes through the same Send as anywhere
+    /// else. It becomes an attachment of the prompt with the audio intact.
+    #[gpui::test]
+    fn voice_kept_recording_sends_from_the_chat_view(cx: &mut TestAppContext) {
+        let (cx, _view, mic, _agent, _helm, mut transfers) = live_chat(cx);
+        interrupt_chat_mic(cx, &mic);
         assert!(transfers.take().is_empty());
         click(cx, "voice-kept-send");
         settle(cx);
@@ -8444,9 +8494,15 @@ mod voice {
 /// has to decide which owner to keep, including while a query for the new selection is still on its way.
 mod recent {
     use super::*;
+    use crate::actions::SESSION_LIST_FOCUS_CHORD as TOGGLE;
     use crate::direct_agent::{
         DirectAgentView,
-        tests::{deliver, snapshot},
+        question::tests::{answer, choice, request, wrote},
+        tests::{deliver, keyboard_event, questions::settled, snapshot},
+        view::{
+            ASK_GUARD, TRANSCRIPT_STOP_ID,
+            question_dock::{DOCK_BODY_ID, DOCK_ID, DOCK_INPUT_ID},
+        },
     };
     use crate::session_list::{
         selection,
@@ -8454,7 +8510,10 @@ mod recent {
     };
     use farhelm_helm_client::fake::terminal::{FakeDirectAgent, FakeDirectAgentRequest};
     use farhelm_helm_client::terminal::DirectAgentAttach;
-    use farhelm_proto::direct_agent::DirectAgentOutput;
+    use farhelm_proto::direct_agent::{
+        DirectAgentInput, DirectAgentOutput, QuestionAction, QuestionFieldKind, QuestionOutcome,
+        QuestionRequest,
+    };
     use gpui::WeakEntity;
     use serde_json::json;
 
@@ -8478,6 +8537,16 @@ mod recent {
 
     /// Like open_main, with both kinds of stream installed before the startup selection can attach.
     fn conversations<'a>(cx: &'a mut TestAppContext, rows: &[Fixture]) -> (Fleet<'a>, Agents) {
+        conversations_with_registry(cx, rows, None)
+    }
+
+    /// Stop needs an authoritative host in the opening snapshot. A later push to a
+    /// collection missing at connection time would leave the button unavailable.
+    fn conversations_with_registry<'a>(
+        cx: &'a mut TestAppContext,
+        rows: &[Fixture],
+        hosts: Option<CollectionState>,
+    ) -> (Fleet<'a>, Agents) {
         let (mut helm, connection) = started(cx);
         let opened = serve_terminals(&connection, cx);
         let agents = Agents::default();
@@ -8492,7 +8561,9 @@ mod recent {
             })
         });
         let order: Vec<_> = rows.iter().map(|row| row.key).collect();
-        helm.connect(vec![listing(&order, rows), preferences(&order[..1], None)]);
+        let mut snapshot = vec![listing(&order, rows), preferences(&order[..1], None)];
+        snapshot.extend(hosts);
+        helm.connect(snapshot);
         cx.run_until_parked();
         let (main, cx) = test_support::open_view(cx, MainView::new);
         let pane = cx.update(|_, cx| main.read(cx).session_pane().clone());
@@ -8575,7 +8646,6 @@ mod recent {
     /// the list to catch a return to the container or a stray edit from either shortcut.
     #[gpui::test]
     fn session_list_keys_return_to_the_prompt(cx: &mut TestAppContext) {
-        use crate::actions::SESSION_LIST_FOCUS_CHORD as TOGGLE;
         let (mut fleet, agents) = conversations(cx, &[direct("a"), session("b")]);
         fleet.ready_agent(&agents, 0);
         let view = fleet.conversation().upgrade().unwrap();
@@ -8604,6 +8674,442 @@ mod recent {
         );
         assert!(fleet.drawn("session-marked-a"));
         assert_eq!(agents.borrow().len(), 1);
+    }
+
+    /// The header and transcript are in the session even though neither is its typing target.
+    /// The header shortcut must also bring Sessions back if Hosts has replaced it.
+    #[gpui::test]
+    fn session_list_keys_from_header_and_transcript(cx: &mut TestAppContext) {
+        let (mut fleet, agents) = conversations(cx, &[direct("a"), session("b")]);
+        fleet.ready_agent(&agents, 0);
+        let view = fleet.conversation().upgrade().unwrap();
+        let editor = fleet
+            .cx
+            .update(|_, cx| view.read(cx).composer_focus(cx).unwrap());
+        assert!(test_support::focused(fleet.cx, &editor));
+        keys(fleet.cx, "shift-tab");
+        assert_eq!(
+            test_support::focused_id(fleet.cx).as_deref(),
+            Some(TRANSCRIPT_STOP_ID)
+        );
+        visit_sessions(fleet.cx);
+        keys(fleet.cx, TOGGLE);
+        assert!(test_support::focused(fleet.cx, &editor));
+
+        fleet
+            .cx
+            .update(|_, cx| focus::set_click_focuses_controls(true, cx));
+        click(fleet.cx, "hosts-panel-toggle");
+        click(fleet.cx, "session-header-restart-options");
+        assert!(test_support::any_open(fleet.cx));
+        keys(fleet.cx, "escape");
+        assert_eq!(
+            test_support::focused_id(fleet.cx).as_deref(),
+            Some("session-header-restart-options")
+        );
+        assert!(!fleet.drawn("session-rows"));
+        visit_sessions(fleet.cx);
+        click(fleet.cx, "session-row-b");
+        assert_eq!(fleet.selected().as_deref(), Some("b"));
+        fleet.go_live(0);
+        assert!(terminal_focused(fleet.cx));
+    }
+
+    /// Check the outbound move separately. Two ignored presses would otherwise look like a round trip.
+    #[track_caller]
+    fn visit_sessions(cx: &mut VisualTestContext) {
+        keys(cx, TOGGLE);
+        assert_eq!(
+            test_support::focused_id(cx).as_deref(),
+            Some("session-row-a")
+        );
+    }
+
+    /// Open through Answer so the user has taken up the form regardless of editor idle time.
+    fn open_question(
+        fleet: &mut Fleet<'_>,
+        agents: &Agents,
+        mut form: QuestionRequest,
+    ) -> QuestionRequest {
+        form.blocking = false;
+        deliver(
+            &mut agents.borrow_mut()[0].0,
+            DirectAgentOutput::QuestionRequested(form.clone()),
+        );
+        settle(fleet.cx);
+        click(fleet.cx, "direct-agent-question-answer");
+        form
+    }
+
+    /// A choice with a write-in has two distinct places to return to. Ordinary session selection
+    /// focuses the choices, so returning via the session's home would lose the insertion point.
+    fn write_in(fleet: &mut Fleet<'_>, agents: &Agents) -> (QuestionRequest, TextInputState) {
+        let mut field = choice("format", "Which format?", &["CSV", "JSON"]);
+        let QuestionFieldKind::Choice { other, .. } = &mut field.kind else {
+            unreachable!()
+        };
+        *other = true;
+        let form = open_question(fleet, agents, request("export", vec![field]));
+        assert_eq!(
+            test_support::focused_id(fleet.cx).as_deref(),
+            Some(DOCK_BODY_ID)
+        );
+        keys(fleet.cx, "tab");
+        assert!(test_support::focus_in(fleet.cx, DOCK_INPUT_ID));
+        let view = fleet.conversation().upgrade().unwrap();
+        let input = fleet
+            .cx
+            .update(|_, cx| view.read(cx).question_input_state().unwrap());
+        fleet.cx.simulate_input("TSV");
+        settle(fleet.cx);
+        assert_eq!(fleet.cx.update(|_, cx| input.text(cx).to_string()), "TSV");
+        (form, input)
+    }
+
+    /// The form treats simulated keys without native identity as input method commits.
+    /// Give it a fresh physical press so a misplaced Enter really could send the answers.
+    fn question_key(cx: &mut VisualTestContext, key: &'static str) {
+        cx.update(|window, cx| window.dispatch_event(keyboard_event(key, false), cx));
+        settle(cx);
+        test_support::release(cx, key);
+    }
+
+    /// Two choices require review. Use an ordinary form because one that could grant access
+    /// already puts focus on the review body to prevent an extra Enter from submitting.
+    fn review_answers(fleet: &mut Fleet<'_>, agents: &Agents) {
+        let form = request(
+            "export",
+            vec![
+                choice("format", "Which format?", &["CSV", "JSON"]),
+                choice("scope", "Which rows?", &["All", "Selected"]),
+            ],
+        );
+        open_question(fleet, agents, form);
+        for pick in ["1", "2"] {
+            assert_eq!(
+                test_support::focused_id(fleet.cx).as_deref(),
+                Some(DOCK_BODY_ID)
+            );
+            question_key(fleet.cx, pick);
+            question_key(fleet.cx, "enter");
+        }
+        assert!(
+            submit_button(fleet.cx).flags.focused,
+            "Review should focus Submit"
+        );
+    }
+
+    /// The button's ID changes when the guard expires. Look it up on the current frame.
+    #[track_caller]
+    fn submit_button(cx: &mut VisualTestContext) -> gpui::DriverNode {
+        frame(cx)
+            .into_iter()
+            .find(|node| {
+                node.element_id
+                    .as_deref()
+                    .is_some_and(|id| id.starts_with("direct-agent-question-act-submit-"))
+            })
+            .expect("Submit is drawn")
+    }
+
+    /// Check both the landing and what Enter does once the guard can no longer mask a submission.
+    #[track_caller]
+    fn assert_neutral_question(fleet: &mut Fleet<'_>, agents: &Agents) {
+        assert_eq!(test_support::focused_id(fleet.cx).as_deref(), Some(DOCK_ID));
+        test_support::advance(fleet.cx, ASK_GUARD);
+        assert!(
+            submit_button(fleet.cx).flags.click,
+            "Submit is available after the guard"
+        );
+        question_key(fleet.cx, "enter");
+        assert_eq!(test_support::focused_id(fleet.cx).as_deref(), Some(DOCK_ID));
+        assert!(agents.borrow_mut()[0].0.received().is_empty());
+    }
+
+    /// Discard is outside the question. Skipping it must preserve the recording
+    /// without sending the reviewed answers through ordinary home forwarding.
+    #[gpui::test]
+    fn card_warning_protects_both_recording_and_review(cx: &mut TestAppContext) {
+        let (mut fleet, agents) = conversations(cx, &[direct("a")]);
+        fleet.ready_agent(&agents, 0);
+        fleet
+            .cx
+            .update(|_, cx| focus::set_click_focuses_controls(true, cx));
+        super::voice::interrupt_chat_recording(fleet.cx);
+        review_answers(&mut fleet, &agents);
+        test_support::focus_without_pressing(fleet.cx, "voice-discard");
+        crate::layers_tests::cancel_card_warning(fleet.cx);
+        assert_neutral_question(&mut fleet, &agents);
+        assert!(test_support::label(fleet.cx, "voice-kept-status").is_some());
+    }
+
+    /// A blocking form can open by itself with the agent's choice already selected. Until the user takes it
+    /// up, home is still the editor behind it, where a fresh Enter would send that choice (R-P8XKC). After
+    /// a warning over Discard the keyboard must rest on the transcript instead.
+    #[gpui::test]
+    fn card_warning_leaves_an_untouched_question_unanswered(cx: &mut TestAppContext) {
+        let (mut fleet, agents) = conversations(cx, &[direct("a")]);
+        fleet.ready_agent(&agents, 0);
+        fleet
+            .cx
+            .update(|_, cx| focus::set_click_focuses_controls(true, cx));
+        super::voice::interrupt_chat_recording(fleet.cx);
+        let mut field = choice("format", "Which format?", &["CSV", "JSON"]);
+        let QuestionFieldKind::Choice { default, .. } = &mut field.kind else {
+            unreachable!()
+        };
+        *default = Some("opt-0".into());
+        deliver(
+            &mut agents.borrow_mut()[0].0,
+            DirectAgentOutput::QuestionRequested(request("export", vec![field])),
+        );
+        settle(fleet.cx);
+        assert!(fleet.drawn(DOCK_ID), "the form opened by itself");
+        test_support::focus_without_pressing(fleet.cx, "voice-discard");
+        crate::layers_tests::cancel_card_warning(fleet.cx);
+        assert_eq!(
+            test_support::focused_id(fleet.cx).as_deref(),
+            Some(TRANSCRIPT_STOP_ID)
+        );
+        test_support::advance(fleet.cx, ASK_GUARD);
+        assert!(
+            submit_button(fleet.cx).flags.click,
+            "the selected choice can be sent"
+        );
+        question_key(fleet.cx, "enter");
+        assert!(agents.borrow_mut()[0].0.received().is_empty());
+        assert!(test_support::label(fleet.cx, "voice-kept-status").is_some());
+    }
+
+    /// Skip changes which header actions can lose work on one press.
+    fn skip_confirmations(fleet: &mut Fleet<'_>) {
+        let prefs = preferences_state(farhelm_proto::ui_channel::Preferences {
+            visit_history: vec!["a".into()],
+            welcome_seen: Some(true),
+            skip_session_confirmations: Some(true),
+            ..Default::default()
+        });
+        fleet.helm.push(CollectionChanges {
+            collection: Collection::Preferences,
+            meta: prefs.meta,
+            upsert: prefs.entries,
+            remove: Vec::new(),
+        });
+        settle(fleet.cx);
+    }
+
+    /// Without a form, Delete can still lose the prompt. The usual home would
+    /// send it, so exercise a fresh Enter on the transcript instead.
+    #[gpui::test]
+    fn card_warning_preserves_an_unsent_prompt(cx: &mut TestAppContext) {
+        let (mut fleet, agents) = conversations(cx, &[direct("a")]);
+        fleet.ready_agent(&agents, 0);
+        skip_confirmations(&mut fleet);
+        fleet
+            .cx
+            .update(|_, cx| focus::set_click_focuses_controls(true, cx));
+        fleet.cx.simulate_input("keep this draft");
+        settle(fleet.cx);
+        test_support::focus_without_pressing(fleet.cx, "session-header-delete");
+        crate::layers_tests::cancel_card_warning(fleet.cx);
+        assert_eq!(
+            test_support::focused_id(fleet.cx).as_deref(),
+            Some(TRANSCRIPT_STOP_ID)
+        );
+        question_key(fleet.cx, "enter");
+        let view = fleet.conversation().upgrade().unwrap();
+        assert_eq!(
+            fleet.cx.update(|_, cx| view.read(cx).draft(cx)).as_deref(),
+            Some("keep this draft")
+        );
+        assert!(agents.borrow_mut()[0].0.received().is_empty());
+    }
+
+    /// A waiting agent can stop without another question even at default settings.
+    /// When Delete and Replace also skip confirmation, avoid them too. Going home
+    /// would submit the reviewed answers, so each detour must end on the frame.
+    #[gpui::test]
+    fn card_warning_skips_unconfirmed_header_actions(cx: &mut TestAppContext) {
+        let row = direct("a")
+            .status(json!({"state": "waiting"}))
+            .restart_offer("resume");
+        let (mut fleet, agents) = conversations_with_registry(
+            cx,
+            &[row],
+            Some(crate::session_list::menu_tests::plain_hosts()),
+        );
+        fleet.ready_agent(&agents, 0);
+        fleet
+            .cx
+            .update(|_, cx| focus::set_click_focuses_controls(true, cx));
+        review_answers(&mut fleet, &agents);
+        test_support::focus_without_pressing(fleet.cx, "session-header-delete");
+        crate::layers_tests::cancel_card_warning(fleet.cx);
+        assert!(test_support::focus_in(fleet.cx, "session-header-delete"));
+        for id in ["session-header-stop", "session-header-restart"] {
+            test_support::focus_without_pressing(fleet.cx, id);
+            crate::layers_tests::cancel_card_warning(fleet.cx);
+            assert_neutral_question(&mut fleet, &agents);
+        }
+
+        skip_confirmations(&mut fleet);
+        for caret in [
+            "session-header-restart-options",
+            "session-header-replace-options",
+        ] {
+            click(fleet.cx, caret);
+            assert!(test_support::focus_in(fleet.cx, &format!("{caret}-plain")));
+            crate::layers_tests::cancel_card_warning(fleet.cx);
+            assert!(test_support::focus_in(fleet.cx, &format!("{caret}-with")));
+            keys(fleet.cx, "escape");
+        }
+        for id in ["session-header-delete", "session-header-replace"] {
+            test_support::focus_without_pressing(fleet.cx, id);
+            crate::layers_tests::cancel_card_warning(fleet.cx);
+            assert_neutral_question(&mut fleet, &agents);
+        }
+
+        // An unsent prompt forces a separate question even when Skip is on.
+        fleet.cx.update(|_, cx| {
+            let mut draft = crate::drafts::PromptDraft::default();
+            draft.draft.text = "keep this prompt".into();
+            crate::drafts::keep_prompt("a", draft, cx);
+        });
+        test_support::redraw(fleet.cx);
+        test_support::focus_without_pressing(fleet.cx, "session-header-replace");
+        crate::layers_tests::cancel_card_warning(fleet.cx);
+        assert!(test_support::focus_in(fleet.cx, "session-header-replace"));
+    }
+
+    /// On review, both restoring the old button and going home would put Enter on Submit.
+    /// A visit to Sessions from that button must return to the neutral question frame.
+    #[gpui::test]
+    fn session_list_keys_return_from_submit_to_the_question_frame(cx: &mut TestAppContext) {
+        let (mut fleet, agents) = conversations(cx, &[direct("a")]);
+        fleet.ready_agent(&agents, 0);
+        review_answers(&mut fleet, &agents);
+        visit_sessions(fleet.cx);
+        keys(fleet.cx, TOGGLE);
+        assert_neutral_question(&mut fleet, &agents);
+    }
+
+    /// A newly pressed Enter on the neutral frame sends nothing, even with a complete answer.
+    /// In the write-in itself it must still submit exactly what the user finished typing.
+    #[gpui::test]
+    fn session_list_keys_return_to_the_current_answer(cx: &mut TestAppContext) {
+        let (mut fleet, agents) = conversations(cx, &[direct("a")]);
+        fleet.ready_agent(&agents, 0);
+        let (form, input) = write_in(&mut fleet, &agents);
+        keys(fleet.cx, "escape");
+        assert_eq!(
+            test_support::focused_id(fleet.cx).as_deref(),
+            Some(DOCK_BODY_ID)
+        );
+        visit_sessions(fleet.cx);
+        keys(fleet.cx, TOGGLE);
+        assert_neutral_question(&mut fleet, &agents);
+
+        fleet.cx.update(|window, cx| {
+            focus::focus_control(&input.focus_handle(cx), &focus::Mark::take(cx), window, cx)
+        });
+        settle(fleet.cx);
+        assert!(test_support::focus_in(fleet.cx, DOCK_INPUT_ID));
+        fleet
+            .cx
+            .update(|window, cx| input.compose_for_test(Some("X"), window, cx));
+        settle(fleet.cx);
+        assert!(fleet.cx.update(|window, cx| input.is_composing(window, cx)));
+        keys(fleet.cx, TOGGLE);
+        assert!(fleet.cx.update(|window, cx| input.is_composing(window, cx)));
+        assert!(test_support::focus_in(fleet.cx, DOCK_INPUT_ID));
+        fleet
+            .cx
+            .update(|window, cx| input.compose_for_test(None, window, cx));
+        settle(fleet.cx);
+        // Leave the caret inside the answer. Restoring it at the end would send TSVX2.
+        assert_eq!(fleet.cx.update(|_, cx| input.text(cx).to_string()), "TSVX");
+        keys(fleet.cx, "left");
+        visit_sessions(fleet.cx);
+        keys(fleet.cx, TOGGLE);
+        assert!(
+            fleet
+                .cx
+                .update(|window, cx| input.focus_handle(cx).is_focused(window))
+        );
+        keys(fleet.cx, "2 enter");
+        let sent = agents.borrow_mut()[0].0.received();
+        let [
+            FakeDirectAgentRequest::Input {
+                input:
+                    DirectAgentInput::RespondQuestion {
+                        request_id,
+                        action: QuestionAction::Submit,
+                        content,
+                        ..
+                    },
+                delivered: true,
+            },
+        ] = sent.as_slice()
+        else {
+            panic!("expected one submission, got {sent:?}");
+        };
+        assert_eq!(request_id, &form.request_id);
+        assert_eq!(content, &[answer("format", wrote("TSV2X"))]);
+    }
+
+    /// A form can disappear while the keyboard stays on the list. Neither withdrawal nor
+    /// Minimize should let an old field take focus from the prompt or resurrect the form.
+    #[gpui::test]
+    fn session_list_keys_do_not_reopen_a_question(cx: &mut TestAppContext) {
+        let (mut fleet, agents) = conversations(cx, &[direct("a")]);
+        fleet.ready_agent(&agents, 0);
+        let (form, _) = write_in(&mut fleet, &agents);
+        let view = fleet.conversation().upgrade().unwrap();
+        // A Mac-style click can minimize the form without moving focus off the session row.
+        fleet
+            .cx
+            .update(|_, cx| focus::set_click_focuses_controls(false, cx));
+        for withdraw in [false, true] {
+            assert!(test_support::focus_in(fleet.cx, DOCK_INPUT_ID));
+            visit_sessions(fleet.cx);
+            if withdraw {
+                deliver(
+                    &mut agents.borrow_mut()[0].0,
+                    settled(&form, QuestionOutcome::Withdrawn),
+                );
+                settle(fleet.cx);
+            } else {
+                click(fleet.cx, "direct-agent-question-minimize");
+            }
+            assert!(!fleet.drawn(DOCK_ID));
+            assert_eq!(
+                test_support::focused_id(fleet.cx).as_deref(),
+                Some("session-row-a")
+            );
+            keys(fleet.cx, TOGGLE);
+            assert!(
+                fleet
+                    .cx
+                    .update(|window, cx| view.read(cx).voice_focused(window, cx))
+            );
+            keys(fleet.cx, "enter");
+            assert!(!fleet.drawn(DOCK_ID));
+            assert!(agents.borrow_mut()[0].0.received().is_empty());
+            assert_eq!(fleet.drawn("direct-agent-question-answer"), !withdraw);
+            if !withdraw {
+                click(fleet.cx, "direct-agent-question-answer");
+                keys(fleet.cx, "tab");
+                assert_eq!(
+                    fleet.cx.update(|_, cx| view
+                        .read(cx)
+                        .question_input_state()
+                        .unwrap()
+                        .text(cx)
+                        .to_string()),
+                    "TSV"
+                );
+            }
+        }
     }
 
     /// When two hosts report the same bare ID, the strip must still follow the open session's

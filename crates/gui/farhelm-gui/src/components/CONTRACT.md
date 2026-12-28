@@ -80,8 +80,9 @@ host text (`crates/gui/farhelm-gui/src/host_text.rs`), and the ticker with local
 - R-NJES0: Component constructors require a label, hover help and an accessibility role.
 - R-XWXS5: A constructor's visible description counts as its hover help.
 - R-XY93X: Danger-tier buttons, danger menu items, Discard buttons that throw away a kept recording or unsaved edits,
-  and any other control that immediately throws away unsaved writing register as destructive for focus return from an
-  approval card (R-EN4P4), regardless of label or style.
+  Stop turn when stopping would withdraw an unsent answer (even on a minimized form), and any other control that
+  immediately throws away unsaved writing, a file attached to an unsent prompt or an unsent answer, including a choice,
+  register as destructive for focus return from an approval card (R-EN4P4), regardless of label or style.
 - R-1A6DV: Options driven by their owning field (`OptionRow`) never take focus.
 - R-EC8PY: Launcher and quick switcher option rows keep focus on their field as the selection moves.
 - R-0X2W3: A pointer control whose action its owner offers by keyboard may take no focus (today `MarkToggle` and
@@ -312,13 +313,23 @@ field and in an unsaved-changes question. In Settings the question returns to Ke
 (R-BTVHC). The mark leaves the Mac Tab order alone (R-HHRNV).
 
 This includes Cancel, ‹ Credentials and header Close when they immediately drop writing. A Cancel that preserves the
-draft, or an exit that first asks whether to discard it, does not count on that basis.
+draft, or an exit that first asks whether to discard it, does not count on that basis. Count an unsent choice or a file
+attached to an unsent prompt as well as text, even where the file alone doesn't call for a confirmation (R-CR7XB,
+R-MSEN9). The mark does not add a confirmation to Stop turn.
 
 enforced_by: test:crates/gui/farhelm-gui/src/layers_tests.rs::a_card_expiring_over_delete_returns_to_cancel,
 test:crates/gui/farhelm-gui/src/settings/tests.rs::a_card_skips_discard_in_settings,
 test:crates/gui/farhelm-gui/src/sign_in/tests.rs::a_card_returns_to_the_ssh_question_without_sending_revealing_or_cancelling,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::a_card_skips_controls_that_clear_an_optional_answer,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::a_card_skips_decline_and_cancel_after_typing,
+test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::card_warning_skips_unconfirmed_marked_actions,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::card_warning_skips_unconfirmed_header_actions,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::card_warning_protects_both_recording_and_review,
+test:crates/gui/farhelm-gui/src/session_pane/card_tests.rs::card_warning_preserves_an_attachment_on_the_recovery_card,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::a_card_preserves_a_choice_without_writing,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::approval_return_skips_stop_turn_with_unsent_answers,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::stop_turn_counts_a_displaced_write_in,
+test:crates/gui/farhelm-gui/src/templates/leave_tests.rs::a_card_warning_skips_delete_in_an_edited_template,
 test:crates/gui/farhelm-gui/src/session_list/rename/tests.rs::a_card_leaves_an_edited_name_neither_saved_nor_discarded,
 test:crates/gui/farhelm-gui/src/feedback/tests.rs::a_card_skips_both_exits_while_feedback_has_edits,
 test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::a_card_keeps_the_launcher_draft,

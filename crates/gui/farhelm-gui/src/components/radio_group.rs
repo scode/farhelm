@@ -819,8 +819,10 @@ impl<V: Clone + PartialEq + 'static> RenderOnce for RadioGroup<V> {
                 element,
                 &handles[index],
                 focus::OnPress::Control,
-                option.discards,
-                false,
+                focus::ButtonFocus {
+                    discards: option.discards,
+                    ..Default::default()
+                },
             )
             .on_key_down(move |event, window, cx| on_key.key(index, event, window, cx));
             let on_click: super::Handler =

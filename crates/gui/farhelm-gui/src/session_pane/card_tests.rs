@@ -1226,6 +1226,42 @@ fn skipped_confirmations_replace_from_the_card_at_once(cx: &mut TestAppContext) 
     assert!(!drawn(main.cx, "prompt-confirm"));
 }
 
+/// Replace can strand an attachment without asking even though text would
+/// force a question. After a card warning a fresh Enter must leave the file
+/// alone, but deliberately choosing Replace should still send at once.
+#[gpui::test]
+fn card_warning_preserves_an_attachment_on_the_recovery_card(cx: &mut TestAppContext) {
+    use crate::drafts::{PromptDraft, keep_prompt};
+    use crate::host_text::HostText;
+
+    let mut main = open_main(
+        cx,
+        snapshot(&[(interrupted("b"), 0), (missing_chat(), 0)], true),
+    );
+    main.cx.update(|_, cx| {
+        crate::focus::set_click_focuses_controls(true, cx);
+        keep_prompt(
+            "a",
+            PromptDraft {
+                attachments: vec![(HostText::from_host("notes"), "/srv/notes".into())],
+                ..Default::default()
+            },
+            cx,
+        );
+    });
+    test_support::click(main.cx, "session-row-a");
+    lifecycle(&mut main.helm);
+    test_support::focus_without_pressing(main.cx, "session-card-replace");
+    crate::layers_tests::cancel_card_warning(main.cx);
+    test_support::keys(main.cx, "enter");
+    assert_eq!(sent(&mut main.helm), []);
+    test_support::click(main.cx, "session-card-replace");
+    assert_eq!(
+        sent(&mut main.helm),
+        [replace("a", DeleteGuard::NothingAlive)]
+    );
+}
+
 /// With no Restart, the last opportunity to recover an unsent draft can be after
 /// cancelling Replace. Both the header and the card must ask even with Skip on and
 /// no open tab. The card still copies the original text without a live surface.

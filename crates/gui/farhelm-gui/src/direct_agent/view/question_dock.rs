@@ -59,6 +59,7 @@ pub(crate) const DOCK_BOTH_ID: &str = "direct-agent-question-both";
 pub(crate) const DOCK_KEYS_ID: &str = "direct-agent-question-keys";
 pub(crate) const DOCK_BLOCKED_ID: &str = "direct-agent-question-blocked";
 pub(crate) const STOP_TURN_ID: &str = "direct-agent-stop-turn";
+pub(crate) const DOCK_CONTROLS_ID: &str = "direct-agent-question-controls";
 
 /// How long the editor has to have been left alone before a form may open in its place. Someone between two words is
 /// still typing.
@@ -156,10 +157,10 @@ pub(super) struct Dock {
     return_to_text: bool,
     /// Focus can reach a new field before it has bounds. Its first draw gets one chance to reveal it.
     input_unseen: bool,
-    /// Tracks focus anywhere in the dock. Also a neutral return from a card, outside the Tab order.
+    /// Tracks focus anywhere in the form. A neutral return from a card or Sessions, outside the Tab order.
     frame: FocusHandle,
-    /// The buttons at the end of the activity line. Never focused itself: it says whether one of them has the keyboard,
-    /// where Escape does what it does in the editor ([`DirectAgentView::controls_escape`]).
+    /// The activity line's buttons and their neutral return target. Escape here does what it does
+    /// in the editor ([`DirectAgentView::controls_escape`]), even when the form is minimized.
     controls: FocusHandle,
     /// The scrolling body, which is also where the arrows, Space and the digits act on the options.
     body: FocusHandle,
@@ -227,18 +228,6 @@ impl Dock {
             refused: false,
             said,
         }
-    }
-
-    /// Whether Skip or Clear selection would erase writing. A step has at most one text box. On a
-    /// single screen Clear affects it only for a write-in, never for text beside a separate choice.
-    /// Even an unfinished number counts, so check the raw text before validation.
-    fn clears_writing(&self) -> bool {
-        self.input.as_ref().is_some_and(|input| {
-            let field = input.field;
-            !self.form.field(field).required
-                && (!self.form.single_screen() || self.form.write_in(field))
-                && self.form.has_writing_at(field)
-        })
     }
 
     /// The form went out of view or its buttons changed meaning: what the user saw of it before no longer counts.
@@ -809,7 +798,7 @@ impl DirectAgentView {
         }
     }
 
-    /// Only a detour to permission answers returns to the optional text box. Choosing the session
+    /// The permission answers remember a visit from the optional text box. Choosing the session
     /// itself still puts the user on the choices of a mixed step (R-40VYY).
     pub(super) fn return_from_answers(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(dock) = &self.dock
@@ -820,6 +809,27 @@ impl DirectAgentView {
         } else {
             self.forward_focus(window, cx);
         }
+    }
+
+    /// The Sessions shortcut can return to the same text box for as long as its step stays
+    /// mounted. Otherwise use the frame. Home can land on Submit, and even the scrolling
+    /// body accepts Enter. Leave a form the user hasn't taken up to normal home forwarding.
+    pub(crate) fn sessions_return_target(
+        &self,
+        previous: Option<&FocusHandle>,
+        cx: &App,
+    ) -> Option<FocusHandle> {
+        let dock = self
+            .dock
+            .as_ref()
+            .filter(|dock| !self.inert && dock.engaged)?;
+        Some(
+            dock.input
+                .as_ref()
+                .map(|input| input.state.focus_handle(cx))
+                .filter(|field| previous == Some(field))
+                .unwrap_or_else(|| dock.frame.clone()),
+        )
     }
 
     /// A review that can grant access lands on the question itself. Another Enter mustn't grant anything.
@@ -928,7 +938,7 @@ impl DirectAgentView {
         true
     }
 
-    /// Escape with focus on one of the buttons beside the form's line, where it does the same as in the editor
+    /// Escape in the control group beside the form's line, where it does the same as in the editor
     /// (R-ATSYP). `true` takes it. Focus goes to the editor with the form.
     pub(super) fn controls_escape(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if !self
@@ -1221,7 +1231,11 @@ impl DirectAgentView {
     /// form away and take waiting prompts back first, as Escape does (R-ATSYP), and the way into the form or out of it.
     /// A request keeps a closed form on its strip. An open one can still be minimized.
     /// An optional question may outlive that turn. Then only Answer or Minimize remains.
-    pub(super) fn dock_controls(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn dock_controls(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         if self.inert {
             return None;
         }
@@ -1234,6 +1248,7 @@ impl DirectAgentView {
                 .tier(Tier::Neutral)
         };
         let view = cx.weak_entity();
+        let withdraws_answers = drafts::has_unsent_answers(&self.target.session, cx);
         let stop = button(
             STOP_TURN_ID,
             "Stop turn",
@@ -1245,6 +1260,7 @@ impl DirectAgentView {
                 ),
             ]),
         )
+        .discards(withdraws_answers)
         .busy(!self.is_live())
         .on_click(move |_, _, cx| {
             let _ = view.update(cx, |view, cx| view.stop_turn_shown(cx));
@@ -1272,6 +1288,7 @@ impl DirectAgentView {
             })
         };
         let controls = div()
+            .id(DOCK_CONTROLS_ID)
             .flex_none()
             .flex()
             .gap(px(6.))
@@ -1280,7 +1297,26 @@ impl DirectAgentView {
                 (self.transcript.turn().is_some() || dock.form.request().blocking).then_some(stop),
             )
             .children((!asked || dock.open).then_some(toggle));
-        Some(focus::track(controls, &dock.controls, focus::OnPress::Keep).into_any_element())
+        // Stop is outside the form frame and stays on the activity line even when that
+        // frame is gone. Its own group keeps Enter harmless in either presentation.
+        let controls = if withdraws_answers || dock.controls.is_focused(window) {
+            crate::components::return_stop(
+                controls,
+                DOCK_CONTROLS_ID,
+                &dock.controls,
+                Role::Group,
+                "Question controls".into(),
+                Ring {
+                    ink: Some(theme::DARK.accent),
+                    ..Ring::default()
+                },
+                window,
+                cx,
+            )
+        } else {
+            focus::track(controls, &dock.controls, focus::OnPress::Keep)
+        };
+        Some(controls.into_any_element())
     }
 
     /// Host text over as many lines as it has, each escaped (R-TVR0D).
@@ -1355,9 +1391,12 @@ impl DirectAgentView {
             cx,
         );
         let height = self.pane_height - self.strip_fit.height(self.pad_strip());
-        // Cancel question and Decline answer without the user's text. They keep their handles
+        // Cancel question and Decline lose every step's answers. They keep their handles
         // while a card blocks submission and become live again when the guard expires.
-        let abandons_writing = !dock.form.request().submit_only && dock.form.has_writing();
+        let has_input = dock.form.has_input();
+        if dock.engaged {
+            focus::card_home(&self.focus, &dock.frame, window, cx);
+        }
         let frame = div()
             .id(DOCK_ID)
             .debug_selector(|| DOCK_ID.into())
@@ -1382,12 +1421,12 @@ impl DirectAgentView {
             )
             .children(self.dock_steps(cx))
             .child(region)
-            .child(self.dock_footer(abandons_writing, window, cx)?);
+            .child(self.dock_footer(has_input, window, cx)?);
         // Include the steps and buttons. An ordinary review opens with focus on Submit.
         let frame = scroll_from_controls(frame, &dock.scroll);
         // Home forwards to the body or field, where Enter can advance or submit. The frame itself
         // has no Enter action, even after the answer guard expires. Keep its ring until focus leaves.
-        let frame = if abandons_writing || dock.clears_writing() || dock.frame.is_focused(window) {
+        let frame = if has_input || dock.frame.is_focused(window) {
             crate::components::return_stop(
                 frame,
                 DOCK_ID,
@@ -1586,7 +1625,8 @@ impl DirectAgentView {
                                     HoverHelp::tooltip("Leave this without an answer"),
                                     Role::Button,
                                 )
-                                .discards(dock.clears_writing())
+                                // Clear leaves a separate text box on the same screen alone.
+                                .discards(dock.form.has_input_at(field))
                                 .on_dark(true)
                                 .compact()
                                 .tier(Tier::Neutral)
@@ -1899,7 +1939,7 @@ impl DirectAgentView {
     /// look like a dead key. The field itself is marked.
     fn dock_footer(
         &self,
-        abandons_writing: bool,
+        has_input: bool,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
@@ -1979,7 +2019,7 @@ impl DirectAgentView {
         let mut buttons: Vec<AnyElement> = Vec::new();
         if !dock.form.request().submit_only {
             for act in [Act::Cancel, Act::Decline] {
-                buttons.push(self.act_button_with(act, ready, card_waits, abandons_writing, cx));
+                buttons.push(self.act_button_with(act, ready, card_waits, has_input, cx));
             }
         }
         if batch && (review || dock.form.step() > 0) {
@@ -1991,7 +2031,7 @@ impl DirectAgentView {
             if !dock.form.field(dock.form.step()).required {
                 buttons.push(
                     go(Go::Skip, "skip", "Skip", "Leave this one without an answer")
-                        .discards(dock.clears_writing())
+                        .discards(dock.form.has_input_at(dock.form.step()))
                         .into_any_element(),
                 );
             }

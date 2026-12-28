@@ -673,6 +673,12 @@ pub(crate) fn draw(
         })
     } else {
         let replace = availability.get(SessionAction::Replace);
+        let discards = !asking
+            && replace.is_available()
+            && session::current_store(cx).is_some_and(|store| {
+                let skipped = menu::skips_questions(store.read(cx).collections());
+                replace::discards_work(key, row, skipped, cx)
+            });
         Button::new(
             "session-card-replace",
             "Replace",
@@ -687,6 +693,7 @@ pub(crate) fn draw(
         // Escape can return there, even though the other controls are unavailable.
         .busy(replace.is_focusable_wait())
         .disabled(!asking && !replace.is_available() && !replace.is_focusable_wait())
+        .discards(discards)
         .expanded(asking)
         .on_click(move |_, window, cx| {
             if !asking && let Some(target) = action.as_ref().and_then(ShownAction::shown) {

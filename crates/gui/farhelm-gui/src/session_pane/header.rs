@@ -237,6 +237,31 @@ impl Action {
         }
     }
 
+    /// The split button and its plain menu item can both end the conversation.
+    /// A later host activity or goal check might still ask, but the user can't count
+    /// on that when focus returns. Only Delete and Replace lose the prompt as well.
+    fn discards_work(
+        self,
+        key: &str,
+        row: &SessionRow,
+        skipped: bool,
+        environment: bool,
+        cx: &App,
+    ) -> bool {
+        match self {
+            Action::Stop => !stop::asks(row, skipped) && crate::drafts::has_unsent_answers(key, cx),
+            Action::Restart => {
+                !restart::asks(row, skipped) && crate::drafts::has_unsent_answers(key, cx)
+            }
+            Action::Replace => replace::discards_work(key, row, skipped, cx),
+            Action::Delete => {
+                !delete::asks_row(row, environment, skipped, delete::Asks::UnlessSkipped)
+                    && crate::drafts::unfinished_session(key, cx)
+            }
+            Action::Clone => false,
+        }
+    }
+
     /// Delete is the one destructive action, so it alone is in the danger tier; the rest are neutral.
     fn tier(self) -> Tier {
         match self {
@@ -456,6 +481,7 @@ impl Header {
 
 /// What the top row draws for the open session, read from the store and the operation store now.
 struct Shown<'a> {
+    key: &'a str,
     /// The session's row as the store holds it, listed or carried outside the list.
     row: &'a SessionRow,
     action: ShownAction<menu::Actionable>,
@@ -603,6 +629,7 @@ impl SessionPane {
                 Control::Environment => SessionAction::Suspend,
             }));
         let shown = Shown {
+            key,
             availability,
             stopping: stop::in_flight(key, cx)
                 || environment
@@ -1058,7 +1085,7 @@ impl Drawn<'_> {
                 );
             }
             let asking = self.open == Some(Control::Action(action));
-            let button = action_button(action, self.shown, asking, condensed, &self.pane);
+            let button = action_button(action, self.shown, asking, condensed, &self.pane, cx);
             // Each action is its own anchor, exactly as wide as its button, as the old `.restart-offer` wrappers were,
             // so its question hangs under it.
             let main = div().relative().flex_none().child(button).children(
@@ -1114,6 +1141,7 @@ fn action_button(
     asking: bool,
     condensed: bool,
     pane: &WeakEntity<SessionPane>,
+    cx: &App,
 ) -> Button {
     let pane = pane.clone();
     let captured = shown.action.clone();
@@ -1157,7 +1185,16 @@ fn action_button(
     } else {
         resting_label
     };
+    let withdraws = availability.is_available()
+        && action.discards_work(
+            shown.key,
+            row,
+            shown.skipped,
+            shown.environment.is_some(),
+            cx,
+        );
     let mut button = Button::new(action.id(), label, help.below(), Role::Button)
+        .discards(withdraws)
         .tier(action.tier())
         .toolbar()
         .condensed(condensed.then_some(Condensed::Words))
@@ -1561,6 +1598,14 @@ impl Render for CaretMenu {
             self.action.clear();
             return panel;
         };
+        let discards = plain.is_available()
+            && self.split.action().discards_work(
+                &target.key,
+                &target.row,
+                target.skips_questions,
+                target.environment_delete.is_some(),
+                cx,
+            );
         let captured = self.action.capture_with(
             target,
             availability.snapshot(),
@@ -1615,6 +1660,7 @@ impl Render for CaretMenu {
                 Line::Sentence(sentence) => item.description_sentence(sentence),
             };
             item.disabled(unavailable)
+                .discards(!with && discards)
                 .focus(&self.items[if with { WITH } else { PLAIN }])
                 .on_click(move |_, window, cx| {
                     if let Some(target) = captured.shown() {

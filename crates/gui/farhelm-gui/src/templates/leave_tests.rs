@@ -521,6 +521,23 @@ fn assert_focused_delete(cx: &mut VisualTestContext, label: &str, enabled: bool)
     assert_eq!(delete.flags.click, enabled);
 }
 
+/// A warning opened from a card mustn't hand Enter back to Delete. Even with Undo,
+/// deleting the stored template would lose the model picked in the editor.
+#[gpui::test]
+fn a_card_warning_skips_delete_in_an_edited_template(cx: &mut TestAppContext) {
+    let (mut helm, cx) = open_header(cx, &templates(), None);
+    open_unsaved(&mut helm, cx);
+    focus_delete(cx, "Delete", true);
+    crate::layers_tests::cancel_card_warning(cx);
+    assert!(name_focused(cx));
+    keys(cx, "enter");
+    assert!(helm.commands().is_empty());
+    assert_eq!(draft(cx).fields.model, Some(Some("gpt-6-luna".into())));
+    focus_delete(cx, "Delete", true);
+    keys(cx, "enter");
+    finish_delete(&mut helm, "codex-deep", &without("codex-deep"), cx);
+}
+
 /// A fresh key may delete the new target only after presentation. Check the stored name and the end of the
 /// write first, since a pending save or the old editor's name could reject the key for an unrelated reason.
 fn delete_once_shown(

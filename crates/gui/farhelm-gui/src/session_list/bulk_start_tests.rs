@@ -834,6 +834,26 @@ fn keep_draft(key: &str, cx: &mut gpui::App) {
     assert_eq!(crate::drafts::prompt_text(key, cx), Some("private prompt"));
 }
 
+/// A listing that says the previous run ended can arrive while the conversation
+/// has a live form. An immediate marked Restart must respect that answer too.
+#[gpui::test]
+fn card_warning_skips_marked_restart(cx: &mut TestAppContext) {
+    // Keep a live terminal open. The failed session's own home is a recovery card.
+    let row = session("b")
+        .ended_failed_direct(&"ab".repeat(16))
+        .restart_offer("resume");
+    let (mut fake, _list, cx) = open_list(cx, snapshot(&[(session("a"), 0), (row, 0)], true));
+    requests(&mut fake);
+    super::bulk_tests::keep_answer(cx, "b");
+    mark(cx, &["session-row-b"]);
+    assert_eq!(selected(cx).as_deref(), Some("a"));
+    test_support::focus_without_pressing(cx, START_ID);
+    crate::layers_tests::cancel_card_warning(cx);
+    assert!(test_support::terminal_focused(cx));
+    test_support::keys(cx, "enter");
+    assert!(!fake.commands().iter().any(starts));
+}
+
 /// With Skip on, only the replacement loses its draft. Ask before either request, identify
 /// the loss without quoting the text, and let Cancel keep both drafts and both marks.
 #[gpui::test]

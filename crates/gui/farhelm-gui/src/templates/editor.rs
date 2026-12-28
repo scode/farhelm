@@ -1251,7 +1251,9 @@ impl Editor {
                 .text_color(theme::color(palette.fg_1))
                 .child("Sets"),
         );
-        let mut has_discard = departure.discards;
+        // Delete can lose even a change made entirely with buttons, with no edited field
+        // below to register the fallback for it.
+        let mut has_discard = departure.discards || (self.previous.is_some() && self.dirty());
         for field in Field::ALL.into_iter().filter(|field| field.is_set(fields)) {
             let discards = self.writing.is_none() && self.removal_discards(field, cx);
             has_discard |= discards;
@@ -1543,6 +1545,8 @@ impl Editor {
             };
             Button::new("templates-delete", label, HoverHelp::tooltip(help).below(), Role::Button)
                 .tier(Tier::Danger)
+                // Undo restores the stored template only. Permanent deletion asks first.
+                .discards(kind == DeleteKind::Restorable && (self.dirty() || departure.discards))
                 .busy(busy)
                 .on_click(move |_, window, cx| {
                     let (Some((name, kind)), Some(field)) = (action.shown(), name_focus.as_ref()) else {

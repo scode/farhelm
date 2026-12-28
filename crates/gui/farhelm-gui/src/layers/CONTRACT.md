@@ -169,9 +169,12 @@ bell, the host rail's notices and downloads panels, status sounds).
   (R-613A0), or a layer opened from a focused card control closes after that card has gone, focus returns to the topmost
   open dialog or menu, or with none open to where the user came from or home, never to a destructive control (detail).
   When a return skips an editor’s discard action, focus lands on a field or neutral control where Enter neither submits
-  nor discards edits. If Enter at home would submit or discard the writing, use a neutral control in the same editor.
-  When a dialog or warning opened from a card closes over a confirmation or menu, follow the same safe order (including
-  R-BTVHC for inline questions), even if the card remains or never held focus, however opened or closed (R-DK175).
+  nor discards edits. If Enter at home would submit or discard the writing or an unsent answer, use a neutral control in
+  the same editor. Provide a neutral target for the group containing Stop turn outside the form frame too, even when the
+  only answer is a choice. When a dialog or warning opened from a card closes over a confirmation or menu, follow the
+  same safe order (including R-BTVHC for inline questions), even if the card remains or never held focus, however opened
+  or closed (R-DK175). Use the same safe order when a warning opened from a card would return to a control that discards
+  unsaved work, withdraws unsent answers or deletes a kept recording, including in an editor or on the page.
 - R-P1QYF: Escape on an approval card returns focus to where the user came from, or to a safe control or home when that
   is gone or destructive (R-EN4P4), without answering a card or closing a layer behind it. Without a focus-taking layer,
   active dictation still takes Escape first (R-X7RG1).
@@ -736,17 +739,31 @@ questions), then the closest qualifying control. A named replacement goes ahead 
 editor marks it as neutral. Only if none qualifies does focus go to the container.
 
 With no such layer, focus returns to the page control the user came from, or home when that control is gone or
-destructive. When skipping a control that discards writing, use a neutral control in the same editor if Enter at home
-would submit or discard the writing.
+destructive. When skipping a control that discards writing or withdraws an unsent answer, use a neutral control in the
+same editor if Enter at home would submit or discard the writing or an unsent answer. Provide a neutral target for the
+group containing Stop turn outside the form frame too, even when the only answer is a choice.
 
 When a dialog or warning opened from a card closes over a confirmation or menu, follow the same safe order (including
-R-BTVHC for inline questions), even if the card remains or never held focus, however opened or closed (R-DK175).
+R-BTVHC for inline questions), even if the card remains or never held focus, however opened or closed (R-DK175). Use the
+same safe order when a warning opened from a card would return to a control that discards unsaved work, withdraws unsent
+answers or deletes a kept recording, including in an editor or on the page. Keep a safe opener, including a control on
+the card itself if it is still there and ordinary return to it is safe.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/layers_tests.rs::a_press_on_an_approval_card_answers_it_and_leaves_the_quick_switcher_open,
 test:crates/gui/farhelm-gui/src/layers_tests.rs::focus_on_an_approval_card_outlives_the_dialog_and_goes_home_with_the_card,
 test:crates/gui/farhelm-gui/src/layers_tests.rs::answering_a_card_returns_to_the_questions_prior_control,
 test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::a_card_warning_returns_safely_while_its_opener_survives,
+test:crates/gui/farhelm-gui/src/settings/credential_tests.rs::card_warning_skips_settings_cancel,
+test:crates/gui/farhelm-gui/src/layers_tests.rs::card_warning_keeps_a_focused_card_over_an_editor,
+test:crates/gui/farhelm-gui/src/templates/leave_tests.rs::a_card_warning_skips_delete_in_an_edited_template,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::card_warning_skips_recording_discard,
+test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::card_warning_skips_unconfirmed_marked_actions,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::card_warning_skips_unconfirmed_header_actions,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::card_warning_protects_both_recording_and_review,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::card_warning_leaves_an_untouched_question_unanswered,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::a_card_preserves_a_choice_without_writing,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::approval_return_skips_stop_turn_with_unsent_answers,
 test:crates/gui/farhelm-gui/src/layers_tests.rs::a_card_dialog_returns_safely_when_the_prior_control_goes,
 test:crates/gui/farhelm-gui/src/layers_tests.rs::a_card_dialog_skips_a_neutral_discard,
 test:crates/gui/farhelm-gui/src/layers_tests.rs::a_card_dialog_over_inline_replace_returns_home,

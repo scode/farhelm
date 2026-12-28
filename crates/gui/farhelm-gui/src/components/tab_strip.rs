@@ -303,8 +303,10 @@ impl<V: Clone + PartialEq + 'static> RenderOnce for TabStrip<V> {
                 element,
                 &handles[index],
                 focus::OnPress::Control,
-                tab.discards,
-                false,
+                focus::ButtonFocus {
+                    discards: tab.discards,
+                    ..Default::default()
+                },
             );
             // First, so it takes Enter before the strip's own keys do.
             if let Some(on_enter) = self.on_enter.clone() {

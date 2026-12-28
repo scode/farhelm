@@ -5370,6 +5370,8 @@ struct Draft {
     outer: FocusHandle,
     copy: FocusHandle,
     copying_available: Rc<Cell<bool>>,
+    saving_available: Rc<Cell<bool>>,
+    cancel_discards: Rc<Cell<bool>>,
     cancel: FocusHandle,
     save: FocusHandle,
     rest: FocusHandle,
@@ -5411,10 +5413,12 @@ impl Render for Draft {
             })
             .child(
                 button("cancel", &self.cancel)
-                    .discards(true)
+                    .discards(self.cancel_discards.get())
                     .on_click(move |_, _, _| discarded.set(true)),
             )
-            .child(button("save", &self.save).on_click(|_, _, _| panic!("saved the draft")))
+            .when(self.saving_available.get(), |row| {
+                row.child(button("save", &self.save).on_click(|_, _, _| panic!("saved the draft")))
+            })
     }
 }
 
@@ -5426,6 +5430,8 @@ impl Draft {
             outer: cx.update(|_, cx| cx.focus_handle()),
             copy: handle(cx),
             copying_available: Rc::new(Cell::new(true)),
+            saving_available: Rc::new(Cell::new(true)),
+            cancel_discards: Rc::new(Cell::new(true)),
             cancel: handle(cx),
             save: handle(cx),
             rest: cx.update(|_, cx| cx.focus_handle()),
@@ -5670,6 +5676,74 @@ fn a_card_expiring_after_the_prior_control_vanishes_returns_to_cancel(cx: &mut T
     assert!(cx.debug_bounds("copy").is_none());
     card.disappear(cx);
     assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+}
+
+/// Dismiss the tunnel warning as if the user clicked Tunnel and open on a card. A click
+/// leaves the keyboard where it was, so the caller can put focus on the control at risk
+/// without needing a platform that offers the button. Leave the next Enter to the caller.
+pub(crate) fn cancel_card_warning(cx: &mut VisualTestContext) {
+    let warning = open_card_warning(cx);
+    keys(cx, "escape");
+    assert!(!is_open(cx, warning));
+    // The uncovered form arms its answer guard on presentation. A later press
+    // should reach that frame, not the retiring warning.
+    crate::test_support::show_next_frame(cx);
+}
+
+/// Keep the real warning open so a test can change the editor underneath it.
+fn open_card_warning(cx: &mut VisualTestContext) -> LayerId {
+    let warning = cx.update(|window, cx| {
+        let mark = Mark::take(cx);
+        let id = crate::terminal::tunnels::ask_consent(&mark, window, cx)
+            .expect("the tunnel warning opened");
+        layers::opened_from_approval_card(id, window, cx);
+        id
+    });
+    settle(cx);
+    assert!(cx.update(|window, cx| layers::top_is_above_approval_region(window, cx)));
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+    warning
+}
+
+/// With Copy and Save gone, Cancel is the only remaining button. Preserve ordinary
+/// recovery when it keeps the draft and use the neutral field when it would lose it.
+#[gpui::test]
+fn card_warning_checks_the_neighbor_of_a_lost_opener(cx: &mut TestAppContext) {
+    for discards in [true, false] {
+        let mut app = cx.new_app();
+        let (cx, _card, _, _) = card_over_page(&mut app);
+        let (_, draft) = Draft::open(cx);
+        let warning = open_card_warning(cx);
+        draft.copying_available.set(false);
+        draft.saving_available.set(false);
+        draft.cancel_discards.set(discards);
+        redraw(cx);
+        assert!(cx.debug_bounds("copy").is_none());
+        keys(cx, "escape");
+        assert!(!is_open(cx, warning));
+        if discards {
+            draft.check_return(cx);
+        } else {
+            assert!(focused(cx, &draft.cancel));
+        }
+        app.quit();
+    }
+}
+
+/// A safe opener on the card takes precedence over the editor underneath. Only
+/// leaving the card should need the editor's fallback for an unsafe Cancel.
+#[gpui::test]
+fn card_warning_keeps_a_focused_card_over_an_editor(cx: &mut TestAppContext) {
+    let (cx, card, _, _) = card_over_page(cx);
+    let (_, draft) = Draft::open(cx);
+    request_focus(cx, &draft.cancel);
+    assert!(focused(cx, &draft.cancel));
+    card.take_focus(cx);
+    cancel_card_warning(cx);
+    assert!(focused(cx, &card.allow));
+    keys(cx, "escape");
+    draft.check_return(cx);
+    assert_eq!(card.answers.get(), 0);
 }
 
 /// Report the same origin for a click that leaves focus underneath as for keyboard activation

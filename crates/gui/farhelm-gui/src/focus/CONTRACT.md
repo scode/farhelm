@@ -73,7 +73,7 @@ stack's trap and restore, and the record of who opened what. Actions and keymap
 - R-MGT79: Area code never defers a focus move with `window.defer`. From the action it calls `focus::focus_in_layer` in
   the open dialog or menu, which waits for the frame, or `focus::focus_control` on the page, which moves focus at once.
 - R-60DWB: A dialog or menu opened from a button does not focus that button first; closing follows R-DK175, including
-  safe return from a card's dialog or warning over a confirmation or menu (R-EN4P4).
+  safe returns under R-EN4P4.
 - R-BW0PR: `focus::move_within_control` scrolls nothing.
 - R-4XB1H: A keyboard or app focus move scrolls opted-in containers around the control by the least distance.
 - R-3ZXYP: Give `focus::reveal_bounds` last-drawn window bounds. For a drawn control it scrolls opted-in regions
@@ -280,7 +280,7 @@ enforced_by: review
 
 Opening a dialog or menu from a button (a session row's menu toggle) does not first focus that button. Subject to
 R-DK175's exceptions, closing returns focus to the button only if it held focus when the layer opened. A Mac click
-leaves a button unfocused. For a card's dialog or warning closing over a confirmation or menu use R-EN4P4.
+leaves a button unfocused. For the safe returns from a card's dialog or warning specified in R-DK175, use R-EN4P4.
 
 Why: a focus move made first costs a whole-window refresh and is refused from inside another dialog.
 
@@ -288,6 +288,8 @@ enforced_by:
 test:crates/gui/farhelm-gui/src/focus_tests.rs::a_menu_opened_by_a_click_that_focuses_nothing_returns_focus_where_it_was,
 test:crates/gui/farhelm-gui/src/focus_tests.rs::a_menu_opened_by_a_click_that_focuses_its_toggle_returns_focus_to_the_toggle,
 test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::a_card_warning_returns_safely_while_its_opener_survives,
+test:crates/gui/farhelm-gui/src/settings/credential_tests.rs::card_warning_skips_settings_cancel,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::card_warning_skips_recording_discard,
 test:crates/gui/farhelm-gui/src/focus_tests.rs::a_dialog_returns_focus_to_its_named_button_only_if_the_button_held_focus
 
 ### R-BW0PR: Moves inside a control scroll nothing

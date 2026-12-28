@@ -771,6 +771,16 @@ pub(crate) fn question(
         .cloned()
 }
 
+/// Both Quit and Stop turn can lose answers to forms outside the dock, including an
+/// optional form displaced by a blocking one. Only the conversation can retire them
+/// on withdrawal or exit. The session listing can still describe the previous run.
+pub(crate) fn has_unsent_answers(session: &str, cx: &App) -> bool {
+    cx.try_global::<PromptDrafts>()
+        .filter(|drafts| drafts.ui == session::current_ui_session(cx))
+        .and_then(|drafts| drafts.questions.get(session))
+        .is_some_and(|forms| forms.iter().any(|draft| draft.form.has_input()))
+}
+
 /// A question that was settled must lose its answers even if it was behind another form at the time.
 pub(crate) fn retain_questions(
     session: &str,
@@ -1071,18 +1081,19 @@ pub(crate) fn unfinished(cx: &App) -> Vec<String> {
     keys.sort_unstable();
     keys.dedup();
     keys.into_iter()
-        .filter(|key| {
-            !drafts.gone(key, cx)
-                && (drafts.loss(key, true, cx)
-                    // The listing can still describe the previous run after Restart. Only the
-                    // conversation can retire its answers on withdrawal or exit (retain_questions).
-                    || drafts
-                        .questions
-                        .get(*key)
-                        .is_some_and(|forms| forms.iter().any(|draft| draft.form.has_input())))
-        })
+        .filter(|key| unfinished_session(key, cx))
         .cloned()
         .collect()
+}
+
+/// Quit and focus return both count attachment-only drafts. Replace uses
+/// [`replacement_loss`] to decide whether to ask (R-MSEN9).
+pub(crate) fn unfinished_session(key: &str, cx: &App) -> bool {
+    cx.try_global::<PromptDrafts>()
+        .filter(|drafts| drafts.ui == session::current_ui_session(cx))
+        .is_some_and(|drafts| {
+            !drafts.gone(key, cx) && (drafts.loss(key, true, cx) || has_unsent_answers(key, cx))
+        })
 }
 
 /// Replace strands text under the old session key. Attachments alone are exempt

@@ -461,7 +461,7 @@ impl Render for Sidebar {
             .child(layers::beside_edge("sidebar-help-edge", window, cx));
         // The column, then the divider's strip over the column's edge and reaching over the pane, its negative right
         // margin handing those pixels back so the pane starts at the column's edge. The context goes around all of it,
-        // so the Sessions focus shortcut also returns home from the version readout and the divider (R-59R82).
+        // so the Sessions focus shortcut also works from the version readout and the divider (R-59R82).
         div()
             .key_context(crate::actions::SESSIONS_CONTEXT)
             .flex()

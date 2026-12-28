@@ -419,7 +419,7 @@ pub(super) fn asks(target: &menu::Actionable, pressed: Asks) -> bool {
 ///
 /// Every argument must come from the frame the user pressed in, the preference included: the answer decides whether
 /// that press alone is the user's consent (R-MSEN9).
-pub(super) fn asks_row(
+pub(crate) fn asks_row(
     row: &SessionRow,
     is_environment: bool,
     skips_questions: bool,
