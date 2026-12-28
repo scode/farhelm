@@ -57,12 +57,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Plan follow-ups
 
-- **Retire launch refusals once seen and the launch ends.** For setup, Update and removal, clear the line at launch
-  completion if Hosts showed it or the window notice was dismissed. Otherwise keep both, put the line in past tense with
-  retry advice and clear on dismissal or opening then closing Hosts. Preserve unrelated errors. Check
-  launch-refusal-line-outlives-launch.md for the separate Retry and Adopt cases. From plan `host-setup-questions-hold`.
-  Plan: `plans/queue/retire-host-launch-refusals.md`.
-
 - **Distinguish cancelled SSH sign-in from failed host changes.** For Uninstall, Update and Re-run, suppress failure
   notices, red lines and warning marks only on deliberate cancellation confirmed disconnected before confirmation or
   start. Report expiry, uncertainty, failure and cancellation after confirmation. Retain unrelated scope in

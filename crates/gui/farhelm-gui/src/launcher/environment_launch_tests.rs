@@ -799,13 +799,28 @@ fn a_reset_during_the_wait_leaves_nothing_behind(cx: &mut TestAppContext) {
 /// operation key clears on the 202 while the launch goes on for minutes, so the launcher's busy state is what holds the
 /// host registry's side back. Specified: after the 202, while the run runs, Add host's submission sends no probe and
 /// says why, a host's Update sends nothing, host2's Remove sends no removal, and host2's menu names the launch as what
-/// its Retry waits for (R-X9EF2); once the run ends, a launch no longer counts as in flight.
+/// its Retry waits for (R-X9EF2). The Update refusal holds through the handoff
+/// to the run. Its last push alone changes the advice to try again (R-1AZV3).
 #[gpui::test]
 fn host_changes_wait_for_the_whole_environment_create(cx: &mut TestAppContext) {
     let (mut helm, cx) = window(cx);
     let create = launch_container(&mut helm, cx);
+    let update_line = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            let lines = crate::hosts::setup::panel_lines(cx);
+            assert_eq!(lines.len(), 1);
+            lines[0].accessible_name().to_string()
+        })
+    };
+    let blocked = format!("Update host2: {}", crate::hosts::LAUNCH_IN_FLIGHT);
+    assert!(cx.update(|_, cx| crate::hosts::launch_in_flight(cx)));
+    cx.update(|window, cx| crate::hosts::update::start(2, Mark::take(cx), window, cx));
+    settle(cx);
+    assert_eq!(helm.commands(), []);
+    assert_eq!(update_line(cx), blocked);
     accept(&mut helm, cx, &create);
     assert!(cx.update(|_, cx| crate::hosts::launch_in_flight(cx)));
+    assert_eq!(update_line(cx), blocked);
 
     // A right press on the avatar opens the host's menu.
     let avatar = test_support::center(cx, "host-rail-host-2");
@@ -865,6 +880,16 @@ fn host_changes_wait_for_the_whole_environment_create(cx: &mut TestAppContext) {
         run("failed", Some("Not launched. no room"), false),
     );
     assert!(!cx.update(|_, cx| crate::hosts::launch_in_flight(cx)));
+    assert_eq!(
+        update_line(cx),
+        "Update host2: didn't start because a session was launching. Try again."
+    );
+    assert!(
+        !helm
+            .commands()
+            .iter()
+            .any(|command| command.path.starts_with("/api/hosts"))
+    );
 }
 
 /// R-778KG: progress shows "Preparing <recipe> on <host>…", "Creating a <recipe> container on <host>…" and the later

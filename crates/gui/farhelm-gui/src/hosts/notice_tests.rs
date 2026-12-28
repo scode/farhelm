@@ -608,10 +608,15 @@ fn choosing_another_command_takes_the_notice_away(cx: &mut TestAppContext) {
     click(cx, "host-menu-retry");
     assert_eq!(posted(cx), []);
     click(cx, "hosts-panel-toggle");
-    assert!(
-        label(cx, "hosts-remove-not-started").is_some(),
-        "the premise: the message outlived the Retry"
+    assert_eq!(
+        label(cx, "hosts-remove-not-started").as_deref(),
+        Some("Remove build-box: didn't start because a session was launching. Try again."),
+        "the Retry withdrew the notice without acknowledging the message"
     );
+    back_to_sessions(cx);
+    click(cx, "hosts-panel-toggle");
+    assert!(hosts_panel_shown(cx));
+    assert_eq!(label(cx, "hosts-remove-not-started"), None);
 }
 
 /// R-1AZV3: a notice that outlives its message sends the user to a row that says nothing.
@@ -687,4 +692,190 @@ fn a_notice_goes_when_another_hosts_command_replaces_its_line(cx: &mut TestAppCo
     click(cx, "host-rail-add");
     assert!(any_open(cx), "the premise: Add host opened");
     assert_eq!(posted(cx), [about(2)]);
+}
+
+/// A refusal is never a queued command. MainView can send unrelated housekeeping
+/// when switching panels, so check the host routes specifically at each boundary.
+fn no_host_command(helm: &mut FakeHelm) {
+    for command in helm.commands() {
+        assert!(
+            !command.path.starts_with("/api/hosts"),
+            "unexpected {command:?}"
+        );
+        helm.reply(command.id, 200, None);
+    }
+}
+
+/// Inspect the only line while Hosts stays closed. Opening it to read the
+/// message would count as seeing it and change what completion should do.
+fn hidden_line(cx: &mut VisualTestContext) -> String {
+    assert!(!hosts_panel_shown(cx));
+    cx.update(|_, cx| {
+        let lines = setup::panel_lines(cx);
+        assert_eq!(lines.len(), 1);
+        lines[0].accessible_name().to_string()
+    })
+}
+
+/// Hosts can be hidden before either operation replies. Showing the refusal
+/// counts through that whole wait, even if the last launch fails.
+#[gpui::test]
+fn a_seen_refusal_waits_for_the_last_launch(cx: &mut TestAppContext) {
+    let (mut helm, cx) = main(cx);
+    let launch = start_work(&mut helm, cx, Work::Launch, OpKey::new_launch());
+    let restart = start_work(&mut helm, cx, Work::Restart, OpKey::session("a"));
+    rerun(2, cx);
+    no_host_command(&mut helm);
+    assert_eq!(posted(cx), [about(2)]);
+    click(cx, "notice-open-host-2");
+    let blocked = format!("Re-run build-box: {LAUNCH_IN_FLIGHT}");
+    assert_eq!(label(cx, "hosts-setup-not-started"), Some(blocked.clone()));
+    back_to_sessions(cx);
+    helm.reply(launch, 200, None);
+    settle(cx);
+    assert!(cx.update(|_, cx| super::launch_in_flight(cx)));
+    assert_eq!(posted(cx), []);
+    assert_eq!(hidden_line(cx), blocked);
+    helm.reply(restart, 409, Some(json!(REFUSED)));
+    settle(cx);
+    assert!(!cx.update(|_, cx| super::launch_in_flight(cx)));
+    assert_eq!(posted(cx), []);
+    click(cx, "hosts-panel-toggle");
+    assert!(hosts_panel_shown(cx));
+    assert_eq!(label(cx, "hosts-setup-not-started"), None);
+    no_host_command(&mut helm);
+}
+
+/// The only explanation for a press from Sessions must survive until a visit
+/// to Hosts. A later launch can't change the explanation back to a live wait.
+#[gpui::test]
+fn an_unseen_update_waits_for_one_hosts_visit(cx: &mut TestAppContext) {
+    let (mut helm, cx) = main(cx);
+    for open in ["notice-open-host-2", "hosts-panel-toggle"] {
+        let launch = start_work(&mut helm, cx, Work::Launch, OpKey::new_launch());
+        press(cx, |mark, window, cx| update::start(2, mark, window, cx));
+        no_host_command(&mut helm);
+        let sequence = removal_banner(cx, false);
+        helm.reply(launch, 200, None);
+        settle(cx);
+        assert_eq!(removal_banner(cx, false), sequence);
+        let later = start_work(&mut helm, cx, Work::Launch, OpKey::new_launch());
+        click(cx, open);
+        assert!(hosts_panel_shown(cx));
+        assert_eq!(posted(cx), []);
+        assert_eq!(
+            label(cx, "hosts-update-not-started").as_deref(),
+            Some("Update build-box: didn't start because a session was launching. Try again.")
+        );
+        back_to_sessions(cx);
+        click(cx, "hosts-panel-toggle");
+        assert!(hosts_panel_shown(cx));
+        assert_eq!(label(cx, "hosts-update-not-started"), None);
+        back_to_sessions(cx);
+        helm.reply(later, 200, None);
+        settle(cx);
+        assert_eq!(posted(cx), []);
+        no_host_command(&mut helm);
+        settle(cx);
+    }
+}
+
+/// Update all has a banner of its own. Dismissing it acknowledges the press
+/// without hiding why the command is still unavailable during the launch.
+#[gpui::test]
+fn dismiss_update_all_before_or_after_completion(cx: &mut TestAppContext) {
+    let (mut helm, cx) = main(cx);
+    for early in [true, false] {
+        let launch = start_work(&mut helm, cx, Work::Launch, OpKey::new_launch());
+        press(cx, |mark, window, cx| {
+            update::start_all(&[2, 3], mark, window, cx)
+        });
+        assert_eq!(posted(cx), [Notice::UpdateAllNotStarted]);
+        no_host_command(&mut helm);
+        if !early {
+            helm.reply(launch, 200, None);
+            settle(cx);
+            assert_eq!(posted(cx), [Notice::UpdateAllNotStarted]);
+        }
+        let expected = if early {
+            format!("Update all: {LAUNCH_IN_FLIGHT}")
+        } else {
+            "Update all: didn't start because a session was launching. Try again.".into()
+        };
+        assert_eq!(hidden_line(cx), expected);
+        click(cx, "notice-dismiss-UpdateAllNotStarted");
+        assert_eq!(posted(cx), []);
+        assert!(!hosts_panel_shown(cx));
+        if early {
+            assert_eq!(hidden_line(cx), expected);
+            helm.reply(launch, 200, None);
+            settle(cx);
+        }
+        assert_eq!(posted(cx), []);
+        click(cx, "hosts-panel-toggle");
+        assert!(hosts_panel_shown(cx));
+        assert_eq!(label(cx, "hosts-update-not-started"), None);
+        back_to_sessions(cx);
+        no_host_command(&mut helm);
+        settle(cx);
+    }
+}
+
+/// Remove and Update use separate lines but their notices compare equal.
+/// A delayed Dismiss from the first frame must leave the newer post alone.
+/// Dismissing the actual replacement acknowledges only its own line.
+#[gpui::test]
+fn only_the_shown_host_notice_acknowledges_its_line(cx: &mut TestAppContext) {
+    let (mut helm, cx) = main(cx);
+    let launch = start_work(&mut helm, cx, Work::Launch, OpKey::new_launch());
+    press(cx, |mark, window, cx| remove::start(2, &mark, window, cx));
+    let first = removal_banner(cx, false);
+    let old = posted(cx).pop().unwrap();
+    press(cx, |mark, window, cx| update::start(2, mark, window, cx));
+    let next = removal_banner(cx, false);
+    assert!(next > first);
+    cx.update(|_, cx| super::dismiss_notice(first, &old, cx));
+    settle(cx);
+    assert_eq!(removal_banner(cx, false), next);
+    helm.reply(launch, 200, None);
+    settle(cx);
+    assert_eq!(removal_banner(cx, false), next);
+    assert_eq!(
+        hidden_line(cx),
+        "Update build-box: didn't start because a session was launching. Try again."
+    );
+    click(cx, "notice-dismiss-host-2");
+    assert_eq!(posted(cx), []);
+    click(cx, "hosts-panel-toggle");
+    assert_eq!(label(cx, "hosts-update-not-started"), None);
+    assert_eq!(
+        label(cx, "hosts-remove-not-started").as_deref(),
+        Some("Remove build-box: didn't start because a session was launching. Try again.")
+    );
+    no_host_command(&mut helm);
+}
+
+/// Reconnecting to the same hosts must not turn the interrupted launch into a
+/// completed refusal that can follow the user into the next UI session.
+#[gpui::test]
+fn a_reset_drops_launch_refusals(cx: &mut TestAppContext) {
+    let (mut helm, cx) = main(cx);
+    start_work(&mut helm, cx, Work::Launch, OpKey::new_launch());
+    rerun(2, cx);
+    press(cx, |mark, window, cx| remove::start(3, &mark, window, cx));
+    assert_eq!(posted(cx), [about(2), about(3)]);
+    no_host_command(&mut helm);
+    helm.break_channel();
+    settle(cx);
+    helm.connect(vec![hosts(&reference_hosts())]);
+    settle(cx);
+    assert!(cx.update(|_, cx| listed(2, cx).is_some() && listed(3, cx).is_some()));
+    assert!(
+        !posted(cx)
+            .iter()
+            .any(|post| post == &about(2) || post == &about(3))
+    );
+    assert!(
+        cx.update(|_, cx| setup::panel_lines(cx).is_empty() && remove::panel_lines(cx).is_empty())
+    );
 }

@@ -77,7 +77,11 @@ itself in the session-list part.
 - R-TK8NV: Hosts never opens by itself.
 - R-1AZV3: While Hosts is closed, a host setup or host command that was refused, didn't start, didn't finish in time or
   has to be chosen again posts a notice, if its message shows only in Hosts; the notice's button opens Hosts. A refusal
-  that raises the host warning mark (R-6V03Q) posts none.
+  that raises the host warning mark (R-6V03Q) posts none. When launches stop blocking host changes, clear a launch
+  refusal at the top of Hosts for setup (including Re-run), Update (including Update all) or removal if Hosts showed it
+  or the user dismissed its notice. Otherwise keep any notice still posted for it, put the line in past tense with retry
+  advice and clear it on dismissal of that notice or at the end of the next Hosts visit. The usual replacement and
+  withdrawal rules still apply (detail). Leave unrelated errors alone.
 - R-VQBJT: Hosts has one header row with the host count, an unpersisted details switch, the secondary add action and
   Update all.
 - R-NBDPZ: Every expanded host row shows phase words (Connected included); actions open from the row or avatar menu;
@@ -448,6 +452,13 @@ user starts another command on that host, when the host is gone, or on a reset. 
 all hosts, so work on another host, or opening Add host, can clear it. A warning mark left by an earlier setup, Update
 or uninstall doesn't hold a notice back (R-6V03Q).
 
+For these setup, Update and removal lines, showing the line in Hosts or dismissing its notice while a launch still
+blocks the action counts even if Hosts is closed when the wait ends. Clear that line then. Otherwise any notice still
+posted for it stays and the line explains that the action did not start because a session was starting and suggests
+trying again. Dismissing that notice clears the line. Opening Hosts withdraws the notice and keeps the explanation until
+the user leaves Hosts. Automatic withdrawal does not count as dismissal. The ordinary replacement and withdrawal rules
+still apply. A later launch never revives an earlier refusal.
+
 Why: Hosts never opens by itself (R-TK8NV), so a message drawn only there would go unseen.
 
 enforced_by:
@@ -458,6 +469,15 @@ test:crates/gui/farhelm-gui/src/hosts/setup/tests.rs::the_setup_notice_goes_with
 test:crates/gui/farhelm-gui/src/hosts/notice_tests.rs::a_late_result_posts_a_notice_that_opens_the_hosts_row,
 test:crates/gui/farhelm-gui/src/hosts/notice_tests.rs::a_removal_still_running_past_its_reply_posts_a_notice,
 test:crates/gui/farhelm-gui/src/hosts/notice_tests.rs::a_command_held_back_by_a_launch_posts_a_notice,
+test:crates/gui/farhelm-gui/src/launcher/environment_launch_tests.rs::host_changes_wait_for_the_whole_environment_create,
+test:crates/gui/farhelm-gui/src/launcher/wake_tests.rs::a_wake_refusal_reveals_the_draft_without_a_create,
+test:crates/gui/farhelm-gui/src/hosts/notice_tests.rs::a_seen_refusal_waits_for_the_last_launch,
+test:crates/gui/farhelm-gui/src/hosts/notice_tests.rs::an_unseen_update_waits_for_one_hosts_visit,
+test:crates/gui/farhelm-gui/src/hosts/notice_tests.rs::dismiss_update_all_before_or_after_completion,
+test:crates/gui/farhelm-gui/src/hosts/notice_tests.rs::only_the_shown_host_notice_acknowledges_its_line,
+test:crates/gui/farhelm-gui/src/hosts/notice_tests.rs::a_reset_drops_launch_refusals,
+test:crates/gui/farhelm-gui/src/hosts/setup/tests.rs::a_deferred_add_refusal_can_outlive_its_launch,
+test:crates/gui/farhelm-gui/src/hosts/remove/tests.rs::an_open_panel_retires_only_the_launch_refusal,
 test:crates/gui/farhelm-gui/src/hosts/notice_tests.rs::a_refusal_that_raises_the_warning_posts_no_notice,
 test:crates/gui/farhelm-gui/src/hosts/notice_tests.rs::nothing_is_posted_while_hosts_shows,
 test:crates/gui/farhelm-gui/src/hosts/notice_tests.rs::choosing_another_command_takes_the_notice_away,

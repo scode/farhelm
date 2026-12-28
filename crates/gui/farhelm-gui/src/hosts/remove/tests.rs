@@ -1358,3 +1358,45 @@ fn an_unsaved_dont_ask_again_for_removal_posts_a_notice(cx: &mut TestAppContext)
     assert_eq!(focused_id(cx).as_deref(), Some("settings-skip-host-remove"));
     assert_eq!(posted(cx), []);
 }
+
+/// A press while Hosts is already visible counts as seen. Its launch refusal
+/// must clear before another press, but a refusal caused by a busy host has
+/// no such dependency on the next launch.
+#[gpui::test]
+fn an_open_panel_retires_only_the_launch_refusal(cx: &mut TestAppContext) {
+    use crate::hosts::tests::{hosts_panel_shown, main_view, posted};
+    let preferences = farhelm_proto::ui_channel::Preferences {
+        skip_host_remove_confirmation: Some(true),
+        ..Default::default()
+    };
+    let (mut helm, cx) = main_view(cx, preferences, Vec::new());
+    click(cx, "hosts-panel-toggle");
+    assert!(hosts_panel_shown(cx));
+    let launch = start_work(&mut helm, cx, OpKey::new_launch(), Work::Launch);
+    cx.update(|window, cx| super::start(2, &Mark::take(cx), window, cx));
+    settle(cx);
+    assert_eq!(sent(&mut helm), []);
+    assert_eq!(posted(cx), []);
+    assert_eq!(
+        label(cx, "hosts-remove-not-started").as_deref(),
+        Some(LAUNCH_REFUSAL)
+    );
+    helm.reply(launch, 200, None);
+    settle(cx);
+    assert_eq!(label(cx, "hosts-remove-not-started"), None);
+    assert_eq!(sent(&mut helm), []);
+
+    let save = start_work(&mut helm, cx, OpKey::host("2"), Work::Save);
+    cx.update(|window, cx| super::start(2, &Mark::take(cx), window, cx));
+    settle(cx);
+    let busy = format!("Remove build-box: Not started: {}", NotStarted::BUSY_REASON);
+    assert_eq!(label(cx, "hosts-remove-not-started"), Some(busy.clone()));
+    assert_eq!(sent(&mut helm), []);
+    helm.reply(save, 200, None);
+    settle(cx);
+    let launch = start_work(&mut helm, cx, OpKey::new_launch(), Work::Launch);
+    helm.reply(launch, 200, None);
+    settle(cx);
+    assert_eq!(label(cx, "hosts-remove-not-started"), Some(busy));
+    assert_eq!(sent(&mut helm), []);
+}

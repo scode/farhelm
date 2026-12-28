@@ -91,7 +91,7 @@ use super::listed;
 use super::offers;
 use super::refusal;
 use super::setup::UNDO_NOTE;
-use super::status::{self, About};
+use super::status::{self, About, LineEvent, RefusalLine};
 use crate::assets;
 use crate::components::{HoverHelp, Tier};
 use crate::environment_ui::{ProviderUi, tensorlake_unconfirmed};
@@ -729,7 +729,7 @@ const BUSY_LEAD_IN: &str = "Not started: ";
 /// for the window notice that leads to it ([`has_line`]).
 #[derive(Default)]
 struct PanelLines {
-    not_started: Option<(EntityId, i64, HostSentence)>,
+    not_started: Option<RefusalLine>,
     stop_asking: Option<(EntityId, HostSentence)>,
 }
 
@@ -743,27 +743,40 @@ fn show(cx: &mut App, change: impl FnOnce(&mut PanelLines)) {
 }
 
 /// Say that `removal` was not started, for `why`: inside the confirmation by failing its `attempt`, or, for a Remove
-/// that asked nothing, on the panel's line, which is announced while Hosts is closed. The words are the same in both
-/// places, under an id of each place's own.
+/// that asked nothing, on the panel's line, which is announced while Hosts is closed. Only the
+/// panel's line changes when launches finish. The question retains its own refusal.
 fn not_started(removal: &Removal, why: Refusal, attempt: Option<Attempt>, cx: &mut App) {
-    let line = |id: &'static str| {
+    let action = |id: &'static str| {
         HostSentence::new(SharedString::from(id))
             .text(format!("{} ", removal.label()))
             .host(&removal.name)
-            .text(format!(": {}", why.words()))
     };
     if let Some(attempt) = attempt {
-        attempt.failed(line("host-remove-not-started"), cx);
+        attempt.failed(
+            action("host-remove-not-started").text(format!(": {}", why.words())),
+            cx,
+        );
         return;
     }
-    let Some(store) = super::current_operations_id(cx) else {
-        return;
+    let action = action("hosts-remove-not-started");
+    let (line, during_launch) = match why {
+        Refusal::Busy => (action.text(format!(": {}", why.words())), false),
+        Refusal::LaunchInFlight => (action, true),
     };
-    let line = line("hosts-remove-not-started");
-    show(cx, |lines| {
-        lines.not_started = Some((store, removal.host, line))
-    });
-    status::announce(About::Host(removal.host), cx);
+    if let Some(line) = RefusalLine::new(About::Host(removal.host), line, during_launch, cx) {
+        show(cx, |lines| lines.not_started = Some(line));
+    }
+}
+
+/// The removal slot may name a different host than the one in the setup slot.
+pub(super) fn update_line(event: LineEvent, cx: &mut App) {
+    if let Some(line) = cx
+        .try_global::<PanelLines>()
+        .and_then(|lines| lines.not_started.as_ref())
+        && let Some(change) = line.change(event, cx)
+    {
+        show(cx, |lines| change(&mut lines.not_started));
+    }
 }
 
 /// Redraw the Hosts panel whenever its removal lines change, for as long as it keeps the subscription: the global
@@ -783,8 +796,8 @@ pub(super) fn panel_lines(cx: &App) -> Vec<HostSentence> {
     let not_started = lines
         .not_started
         .as_ref()
-        .filter(|(store, _, _)| Some(*store) == current)
-        .map(|(_, _, line)| line.clone());
+        .filter(|line| line.current(cx))
+        .map(RefusalLine::sentence);
     let stop_asking = lines
         .stop_asking
         .as_ref()
@@ -796,8 +809,7 @@ pub(super) fn panel_lines(cx: &App) -> Vec<HostSentence> {
 /// Whether the panel's line says that a Remove of `about` was not started: what a window notice leads to, judged as
 /// [`panel_lines`] judges the line.
 pub(super) fn has_line(about: About, cx: &App) -> bool {
-    let current = super::current_operations_id(cx);
     cx.try_global::<PanelLines>()
         .and_then(|lines| lines.not_started.as_ref())
-        .is_some_and(|(store, host, _)| Some(*store) == current && About::Host(*host) == about)
+        .is_some_and(|line| line.current(cx) && line.about == about)
 }

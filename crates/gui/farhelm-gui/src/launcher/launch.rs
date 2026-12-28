@@ -309,11 +309,14 @@ pub(super) fn unidentified(cx: &App) -> &[Unidentified] {
         .map_or(&[], Vec::as_slice)
 }
 
-/// Tell a waiting form when it can launch again. Neither the end of a hidden preparation nor the end of a run
-/// accepted with a 202 has to settle an operation in the store.
-pub(super) fn observe_slot(cx: &mut gpui::Context<Launcher>) -> gpui::Subscription {
+/// Tell waiting forms and Hosts to check the launch again. Neither the end of a hidden
+/// preparation nor the end of a run accepted with a 202 has to settle an operation in the store.
+pub(crate) fn observe_slot<V: 'static>(
+    cx: &mut gpui::Context<V>,
+    changed: impl Fn(&mut V, &mut gpui::Context<V>) + 'static,
+) -> gpui::Subscription {
     let slot = slot(cx);
-    cx.observe(&slot, |launcher, _, cx| launcher.follow_launch(cx))
+    cx.observe(&slot, move |view, _, cx| changed(view, cx))
 }
 
 /// What `launcher` waits for as the current UI session's busy launcher, or `None` if it is not that; without making the

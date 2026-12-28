@@ -1707,3 +1707,42 @@ fn the_unsaved_dont_ask_again_notice_goes_once_the_choice_is_on(cx: &mut TestApp
     settle(cx);
     assert_eq!(posted(cx), []);
 }
+
+/// A skipped Restart can release the last reservation in the same turn as
+/// Set up. The deferred fallback must explain the missed press even though
+/// there won't be another launch reply to retire the active wording.
+#[gpui::test]
+fn a_deferred_add_refusal_can_outlive_its_launch(cx: &mut TestAppContext) {
+    let (mut helm, cx) = main_view(cx, Default::default(), Vec::new());
+    let offer = cx.update(|_, cx| reference_offer(cx.focus_handle(), focus::Mark::take(cx)));
+    keys(cx, "tab");
+    cx.update(|window, cx| {
+        assert!(focus::has_moved_on(&offer.mark, cx));
+        let operations = session::current_operations(cx).unwrap();
+        let key = OpKey::session("a");
+        operations.update(cx, |ops, cx| ops.hold(&key, Work::Restart, cx).unwrap());
+        assert!(crate::hosts::launch_in_flight(cx));
+        super::submit(offer, window.window_handle(), cx);
+        assert!(
+            super::panel_lines(cx).is_empty(),
+            "the fallback is deferred"
+        );
+        operations.update(cx, |ops, cx| ops.release(&key, cx));
+        assert!(!crate::hosts::launch_in_flight(cx));
+    });
+    settle(cx);
+    assert!(!any_open(cx));
+    assert_eq!(posted(cx), [Notice::HostSetupNotStarted]);
+    assert_eq!(helm.commands(), [], "no provisioning after the hold ended");
+    click(cx, OPEN_HOSTS);
+    assert_eq!(posted(cx), []);
+    assert_eq!(
+        label(cx, "hosts-setup-not-started").as_deref(),
+        Some("Add host: didn't start because a session was launching. Try again.")
+    );
+    click(cx, "hosts-panel-toggle");
+    assert!(!hosts_panel_shown(cx));
+    click(cx, "hosts-panel-toggle");
+    assert!(hosts_panel_shown(cx));
+    assert_eq!(label(cx, "hosts-setup-not-started"), None);
+}

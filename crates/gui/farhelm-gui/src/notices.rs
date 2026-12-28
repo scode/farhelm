@@ -935,14 +935,19 @@ pub fn entity(cx: &App) -> Option<Entity<Notices>> {
 
 /// Post `notice` at the end of the stack. A repeated report stays a single entry and becomes the latest post.
 pub fn post(notice: Notice, cx: &mut App) {
-    if let Some(notices) = entity(cx) {
-        notices.update(cx, |notices, cx| {
-            notices.posted.retain(|(_, posted)| posted != &notice);
-            notices.post_sequence += 1;
-            notices.posted.push((notices.post_sequence, notice));
-            cx.notify();
-        });
-    }
+    post_with_sequence(notice, cx);
+}
+
+/// Keep a dismissal tied to the report the user saw, even if another post compares equal.
+pub(crate) fn post_with_sequence(notice: Notice, cx: &mut App) -> Option<u64> {
+    let notices = entity(cx)?;
+    Some(notices.update(cx, |notices, cx| {
+        notices.posted.retain(|(_, posted)| posted != &notice);
+        notices.post_sequence += 1;
+        notices.posted.push((notices.post_sequence, notice));
+        cx.notify();
+        notices.post_sequence
+    }))
 }
 
 /// A rename or a change of which form waits first is no new post. Preserve the position and sequence
