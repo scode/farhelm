@@ -238,6 +238,23 @@ pub(crate) struct Frozen {
     pub(crate) guard: SessionStopRequest,
 }
 
+/// The centered Stop as drawn by the screenshot fixtures, with the same answers as a real dialog.
+#[cfg(test)]
+pub(crate) fn question(
+    key: &str,
+    row: &SessionRow,
+    guard: SessionStopRequest,
+    environment: Option<(ProviderUi, i64)>,
+) -> Question<Frozen> {
+    question_for(
+        key,
+        row,
+        guard,
+        environment,
+        &prompt::Presentation::Centered,
+    )
+}
+
 /// A Stop question names what ends, warns about work at risk, then quotes the session title on
 /// a line of its own. Its answer is "Confirm stop" in the danger tier, and its
 /// Cancel says in its help what Cancel keeps, as the old row's did. For an environment session that permits plain Stop
@@ -245,11 +262,12 @@ pub(crate) struct Frozen {
 /// running, and the question offers Stop and suspend between Cancel and Confirm stop, sending it at once with the
 /// question's preconditions (`super::environment::stop_and_suspend`). A launch on that host holds the alternate
 /// answer while leaving Confirm stop available.
-pub(crate) fn question(
+fn question_for(
     key: &str,
     row: &SessionRow,
     guard: SessionStopRequest,
     environment: Option<(ProviderUi, i64)>,
+    presentation: &prompt::Presentation,
 ) -> Question<Frozen> {
     let title = HostText::from_host(row.info.title.as_str());
     let stop = environment::stop_target(row);
@@ -300,12 +318,21 @@ pub(crate) fn question(
             Tier::Neutral,
         ))
         .keeps_focus_on_empty_click();
-    match environment {
-        Some((ui, host)) => question.alternative(
-            environment::stop_and_suspend_answer(stop, host, ui),
-            move |frozen, _, cx| environment::stop_and_suspend(&frozen.key, host, frozen.guard, cx),
-        ),
-        None => question,
+    let Some((ui, host)) = environment else {
+        return question;
+    };
+    // R-X70QV determines how to wire the extra answer. Both presentations reuse the primary answer's Stop guards.
+    let answer = environment::stop_and_suspend_answer(stop, host, ui);
+    match presentation {
+        prompt::Presentation::Anchored(_) => question.alternative(answer, move |frozen, _, cx| {
+            let _ = environment::stop_and_suspend(&frozen.key, host, frozen.guard, cx);
+        }),
+        prompt::Presentation::Centered => {
+            question.fallible_alternative(answer, move |frozen, attempt, _, cx| {
+                let result = environment::stop_and_suspend(&frozen.key, host, frozen.guard, cx);
+                finish_attempt(result, attempt, cx);
+            })
+        }
     }
 }
 
@@ -356,7 +383,7 @@ impl SessionList {
 pub(crate) fn begin<'a>(
     target: &'a menu::Actionable,
     cx: &mut App,
-) -> Option<impl Fn() -> Question<Frozen> + 'a> {
+) -> Option<impl Fn(&prompt::Presentation) -> Question<Frozen> + 'a> {
     let (key, row) = (&target.key, &target.row);
     if target.stop != environment::StopDisposition::Plain
         || plain_allowed(key, row.host, cx).is_err()
@@ -377,7 +404,9 @@ pub(crate) fn begin<'a>(
         return None;
     }
     let environment = target.environment.map(|shown| (shown.ui, shown.host));
-    Some(move || question(key, row, guard, environment))
+    Some(move |presentation: &prompt::Presentation| {
+        question_for(key, row, guard, environment, presentation)
+    })
 }
 
 /// A Stop question beside its row or its header button was confirmed: send the Stop it froze. The question has closed,
@@ -390,8 +419,13 @@ pub(crate) fn confirm(frozen: Frozen, _: &mut Window, cx: &mut App) {
 /// stays up with the reason, since the session's row, where the note goes, may be scrolled away or filtered out
 /// (R-GYPW2, R-X70QV). Otherwise it closes as soon as the request is on its way: what the helm answers belongs to the
 /// row, as after any other Stop.
-fn confirm_centered(frozen: Frozen, attempt: Attempt, _: &mut Window, cx: &mut App) {
-    match send(&frozen, cx) {
+pub(crate) fn confirm_centered(frozen: Frozen, attempt: Attempt, _: &mut Window, cx: &mut App) {
+    finish_attempt(send(&frozen, cx), attempt, cx);
+}
+
+/// A local refusal is safe to retry. Once sent, even a failed reply must never rearm the old consent.
+pub(super) fn finish_attempt(result: Result<(), String>, attempt: Attempt, cx: &mut App) {
+    match result {
         Ok(()) => attempt.succeeded(cx),
         Err(reason) => attempt.failed(reason, cx),
     }
@@ -399,19 +433,26 @@ fn confirm_centered(frozen: Frozen, attempt: Attempt, _: &mut Window, cx: &mut A
 
 /// Send the Stop `frozen` describes through the operation store, and keep what its reply says on the row. Whether it is
 /// sent does not depend on finding the session's row, which a filter may have hidden. When nothing is sent it returns
-/// the reason, for a question that is still open to show; the session keeps it too, as a note on its row: that its host
-/// no longer allows a plain Stop, or that another request for the session is in flight ([`super::bulk::not_sent`]).
+/// the reason for the open question. The session keeps a note too when the host rules out plain Stop, another
+/// operation holds the session key or Farhelm cannot send the request.
 /// The two are worded apart: the question says that the session wasn't stopped and may tell the user to close it, while
 /// the note stands beside the session's own controls.
 pub(crate) fn send(frozen: &Frozen, cx: &mut App) -> Result<(), String> {
     let key = &frozen.key;
     plain_allowed(key, frozen.host, cx)?;
     start(key, frozen.guard, |_| {}, cx).map_err(|refused| {
-        let reason = match (&refused, environment::deleting_reason(key, cx)) {
-            // The help for a deletion under way has no final period, and the one for a failed deletion has.
-            (NotStarted::Busy(_), Some(deleting)) => format!("{}.", deleting.trim_end_matches('.')),
-            (NotStarted::Busy(_), None) => format!("Not stopped: {}", NotStarted::BUSY_REASON),
-            (NotStarted::Retired | NotStarted::Path(_), _) => NOT_SENT.to_owned(),
+        let reason = match &refused {
+            NotStarted::Busy(_) => format!("Not stopped: {}", NotStarted::BUSY_REASON),
+            NotStarted::Retired | NotStarted::Path(_) => {
+                super::bulk::leave_line(
+                    key,
+                    Work::Stop,
+                    "Stop",
+                    "Farhelm couldn't send the request.",
+                    cx,
+                );
+                NOT_SENT.to_owned()
+            }
         };
         super::bulk::not_sent(key, Work::Stop, "Stop", refused, cx);
         reason
@@ -434,22 +475,29 @@ const NEEDS_SUSPEND: &str =
 /// or reveal an environment while a Stop question waits. Never reinterpret the user's answer as permission to freeze the
 /// host.
 ///
-/// Bulk Stop makes the same check through its own `Target::stop_exclusion`, because it words and counts what it leaves
-/// out, not because of filtered rows: neither check looks for the row.
+/// A deletion rules out Stop even with a free session key. Check before trying the key so a busy
+/// refusal can't hide the advice to retry a failed deletion in Hosts. A failed registry refresh
+/// can leave an old host entry in the store, so resolve the host before trusting its phase.
 fn plain_allowed(key: &str, host: i64, cx: &mut App) -> Result<(), String> {
     let Some(store) = session::current_store(cx) else {
         return Err(NOT_SENT.to_owned());
     };
-    let (note, reason) = match environment::stop_disposition(host, store.read(cx).collections()) {
-        environment::StopDisposition::Plain => return Ok(()),
-        environment::StopDisposition::StopAndSuspend(_) => {
+    let collections = store.read(cx).collections();
+    let (note, reason) = match (
+        environment::stop_disposition(host, collections),
+        environment::deleting_on_host(host, collections),
+    ) {
+        (environment::StopDisposition::Unresolved(help), _) => (help, STOP_UNRESOLVED_IN_QUESTION),
+        (_, Some(deleting)) => (deleting.help, deleting.help),
+        (environment::StopDisposition::Plain, None) => return Ok(()),
+        (environment::StopDisposition::StopAndSuspend(_), None) => {
             ("Use Stop and suspend for this session.", NEEDS_SUSPEND)
         }
-        environment::StopDisposition::Unresolved(help) => (help, STOP_UNRESOLVED_IN_QUESTION),
     };
     // Nothing started. Explain the refusal beside any slow Delete that may still take the session away.
     super::bulk::leave_line(key, Work::Stop, "Stop", note, cx);
-    Err(reason.to_owned())
+    // The deletion help has a final period only for a failed deletion. The question always needs one.
+    Err(format!("{}.", reason.trim_end_matches('.')))
 }
 
 /// [`send`] for a caller that has to know what happened: the bulk Stop (`super::bulk`), which shows a refused start on

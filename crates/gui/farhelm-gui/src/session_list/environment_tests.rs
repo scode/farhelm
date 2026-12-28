@@ -830,12 +830,223 @@ fn a_centered_stop_that_cannot_be_sent_stays_up_and_says_why(cx: &mut TestAppCon
     );
 }
 
+/// Take the session key only once the question has opened. Release it before presenting the refusal so that
+/// the caller can test whether Cancel and Escape work immediately and a second press on the same answer waits.
+pub(crate) fn refuse_centered_answer(
+    fake: &mut FakeHelm,
+    cx: &mut VisualTestContext,
+    key: &str,
+    answer: &'static str,
+    action: &str,
+) {
+    let layer = cx
+        .update(|window, cx| crate::layers::top_layer(window, cx))
+        .unwrap();
+    assert!(drawn(cx, answer));
+    cx.update(|_, cx| super::bulk::hold(key, Work::Rename, cx).unwrap());
+    test_support::click(cx, answer);
+    test_support::settle(cx);
+    assert!(pending(fake).is_empty(), "{action} while busy");
+    assert_eq!(
+        cx.update(|window, cx| crate::layers::top_layer(window, cx)),
+        Some(layer)
+    );
+    let lead = match action {
+        "Stop" => "Not stopped:".to_owned(),
+        _ => format!("{action} didn't start because"),
+    };
+    assert_eq!(
+        label_of(cx, "prompt-reason"),
+        Some(format!(
+            "{lead} another operation was in progress. Try again."
+        ))
+    );
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+    cx.update(|_, cx| super::bulk::release(key, cx));
+    test_support::settle(cx);
+    assert_eq!(cx.update(|_, cx| super::outcome::in_flight(key, cx)), None);
+    let line = cx
+        .update(|_, cx| super::outcome::current_line(key, cx))
+        .unwrap();
+    let reason = line
+        .bulk_skip
+        .as_deref()
+        .unwrap_or_else(|| line.message.raw());
+    assert!(
+        reason.ends_with("not started, another operation was in progress. Try again."),
+        "{action}: {reason}"
+    );
+}
+
+/// Once sent, even a refusal belongs to the session. Retrying from the same confirmation could repeat work
+/// the helm already did. Check the exact request while the fake is still withholding its answer.
+pub(crate) fn retry_centered_answer(
+    fake: &mut FakeHelm,
+    cx: &mut VisualTestContext,
+    key: &str,
+    answer: &'static str,
+    path: &str,
+    expected: Value,
+) {
+    // Unlike click(), raw input reaches the question before the refusal goes on screen. The session key is
+    // already free, so only the question itself can stop this click.
+    let at = test_support::center(cx, answer);
+    cx.simulate_click(at, gpui::Modifiers::none());
+    test_support::settle(cx);
+    assert!(
+        pending(fake).is_empty(),
+        "{path} before the refusal was shown"
+    );
+    assert!(drawn(cx, "prompt-refusal"));
+    test_support::show_next_frame(cx);
+    assert!(
+        pending(fake).is_empty(),
+        "{path} replayed without a fresh press"
+    );
+    test_support::click(cx, answer);
+    test_support::settle(cx);
+    let (id, body) = one(fake, Method::Post, path);
+    assert_eq!(body, expected);
+    assert!(!drawn(cx, "prompt"));
+    fake.reply(id, 409, Some(json!("Refused by the host.")));
+    test_support::settle(cx);
+    assert!(!drawn(cx, "prompt"));
+    assert!(pending(fake).is_empty());
+    let line = cx
+        .update(|_, cx| super::outcome::current_line(key, cx))
+        .unwrap();
+    assert_eq!(line.message.raw(), "Refused by the host.");
+}
+
+/// A menu's activity read can outlive its row. Both delayed questions and both answers in an immediate container
+/// Stop question must explain a local refusal in place. A fresh press sends just the original request, including
+/// the guard against stopping an agent that came back while the question was open.
+#[gpui::test]
+fn centered_session_answers_retry_only_after_showing_the_refusal(cx: &mut TestAppContext) {
+    let host = environment_host(Provider::Container, connected());
+    let guard = json!({"refuse_if_tabs_open": false, "refuse_if_agent_running": true, "refuse_if_working": true});
+    for (answer, action, path) in [
+        ("prompt-confirm", "Stop", "/api/sessions/z/stop"),
+        (
+            "prompt-alternative-0",
+            "Stop and suspend",
+            "/api/sessions/z/stop-and-suspend",
+        ),
+    ] {
+        let mut app = cx.new_app();
+        let (mut fake, cx) = centered_stop(&mut app, &host);
+        hide_z(&mut fake, cx);
+        refuse_centered_answer(&mut fake, cx, "z", answer, action);
+        retry_centered_answer(&mut fake, cx, "z", answer, path, guard.clone());
+    }
+
+    const KEY: &str = "11111111-1111-4111-8111-111111111111:fh-0123abcd";
+    for (item, action, path, expected) in [
+        (
+            "session-menu-suspend",
+            "Suspend",
+            "/api/hosts/2/suspend",
+            Value::Null,
+        ),
+        (
+            "session-menu-stop-and-suspend",
+            "Stop and suspend",
+            "/api/sessions/11111111-1111-4111-8111-111111111111%3Afh-0123abcd/stop-and-suspend",
+            guard,
+        ),
+    ] {
+        let mut app = cx.new_app();
+        let (mut fake, cx) = open(
+            &mut app,
+            &[(session("a"), 0), (ended(KEY), 1)],
+            false,
+            &host,
+        );
+        pending(&mut fake);
+        choose(
+            cx,
+            "session-menu-11111111-1111-4111-8111-111111111111:fh-0123abcd",
+            item,
+        );
+        let (read, _) = one(&mut fake, Method::Get, "/api/sessions?host=2");
+        fake.push(change(filtered(&["a"], 2, 1), &[], &[KEY]));
+        test_support::settle(cx);
+        assert!(!cx.update(|_, cx| {
+            crate::session::current_store(cx)
+                .unwrap()
+                .read(cx)
+                .collections()
+                .get::<SessionRow>(KEY)
+                .is_some()
+        }));
+        fake.reply(
+            read,
+            200,
+            Some(listing(&[session("a"), session(KEY)], false)),
+        );
+        test_support::settle(cx);
+        assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+        // A deletion starting after the read must disable the answer even without the row.
+        push_host(
+            &mut fake,
+            &environment_host(Provider::Container, deleting(None)),
+            cx,
+        );
+        assert_eq!(
+            hover_help(cx, "prompt-confirm").as_deref(),
+            Some("This session's container is being deleted, so its actions are unavailable")
+        );
+        test_support::click(cx, "prompt-confirm");
+        test_support::settle(cx);
+        assert!(pending(&mut fake).is_empty());
+        push_host(&mut fake, &host, cx);
+        refuse_centered_answer(&mut fake, cx, KEY, "prompt-confirm", action);
+        retry_centered_answer(&mut fake, cx, KEY, "prompt-confirm", path, expected);
+    }
+}
+
+/// An invalid session route fails before dispatch. Both Stop choices must explain that failure on
+/// the session as well as in the question, even though the operation store never started a request.
+#[gpui::test]
+fn invalid_stop_routes_leave_a_reason(cx: &mut TestAppContext) {
+    let (mut fake, cx) = centered_stop(cx, &environment_host(Provider::Container, connected()));
+    for suspend in [false, true] {
+        let reason = cx
+            .update(|_, cx| {
+                if suspend {
+                    super::environment::stop_and_suspend("", 2, Default::default(), cx)
+                } else {
+                    super::stop::send(
+                        &super::stop::Frozen {
+                            key: String::new(),
+                            host: 2,
+                            guard: Default::default(),
+                        },
+                        cx,
+                    )
+                }
+            })
+            .unwrap_err();
+        assert!(reason.contains("couldn't send"), "{reason}");
+        let line = cx
+            .update(|_, cx| super::outcome::current_line("", cx))
+            .unwrap();
+        // Operations stores the combined action's prefix in the message. The view adds it for plain Stop.
+        let expected = if suspend {
+            "Stop and suspend: Farhelm couldn't send the request."
+        } else {
+            "Farhelm couldn't send the request."
+        };
+        assert_eq!(line.message.raw(), expected);
+        assert!(pending(&mut fake).is_empty());
+    }
+}
+
 /// The question borrows the reason that the session's unavailable buttons give as hover help, which has no final period
 /// for a deletion under way and has one for a failed deletion. In a dialog both must read as sentences.
 ///
-/// Specified: with z listed below the list's view and another request for it in flight, Confirm stop in the centered
-/// question sends nothing and shows the reason with exactly one final period, while z's container is being deleted and
-/// after that deletion failed.
+/// Filter z out of the store before the host changes. A free key must still refuse Stop, and a busy key must not
+/// obscure the deletion or the remedy. The session keeps the same reason even though it has no row to draw it on.
 #[gpui::test]
 fn a_centered_stop_of_a_deleting_environment_gives_its_reason_as_a_sentence(
     cx: &mut TestAppContext,
@@ -850,31 +1061,59 @@ fn a_centered_stop_of_a_deleting_environment_gives_its_reason_as_a_sentence(
             "Deleting this session's container failed, so its actions are unavailable. Open Hosts to retry deleting it.",
         ),
     ] {
-        let (mut fake, cx) = centered_stop(cx, &environment_host(Provider::Container, connected()));
-        push_host(
-            &mut fake,
-            &environment_host(Provider::Container, deleting(failure)),
-            cx,
-        );
-        cx.update(|_, cx| {
-            let operations = crate::session::current_operations(cx).unwrap();
-            operations.update(cx, |operations, cx| {
-                operations
-                    .hold(&OpKey::session("z"), Work::TabOpen, cx)
-                    .unwrap()
-            });
-        });
-        test_support::click(cx, "prompt-confirm");
-        test_support::settle(cx);
-        assert!(pending(&mut fake).is_empty());
-        let shown: Vec<_> = texts_within(&frame(cx), "prompt")
-            .into_iter()
-            .map(|text| text.text.to_string())
-            .collect();
-        assert!(
-            shown.iter().any(|text| text == reason),
-            "{reason:?} in {shown:?}"
-        );
+        for (filtered_out, busy) in [(false, true), (true, false), (true, true)] {
+            let mut app = cx.new_app();
+            let (mut fake, cx) = centered_stop(
+                &mut app,
+                &environment_host(Provider::Container, connected()),
+            );
+            if filtered_out {
+                hide_z(&mut fake, cx);
+            }
+            push_host(
+                &mut fake,
+                &environment_host(Provider::Container, deleting(failure)),
+                cx,
+            );
+            if busy {
+                cx.update(|_, cx| super::bulk::hold("z", Work::TabOpen, cx).unwrap());
+            }
+            assert_eq!(
+                cx.update(|_, cx| super::outcome::in_flight("z", cx)),
+                busy.then_some(Work::TabOpen)
+            );
+            let help = if failure.is_some() {
+                reason
+            } else {
+                reason.trim_end_matches('.')
+            };
+            assert_eq!(
+                hover_help(cx, "prompt-alternative-0").as_deref(),
+                Some(help)
+            );
+            test_support::click(cx, "prompt-alternative-0");
+            test_support::settle(cx);
+            assert!(pending(&mut fake).is_empty());
+            test_support::click(cx, "prompt-confirm");
+            test_support::settle(cx);
+            assert!(pending(&mut fake).is_empty());
+            let shown: Vec<_> = texts_within(&frame(cx), "prompt")
+                .into_iter()
+                .map(|text| text.text.to_string())
+                .collect();
+            assert!(
+                shown.iter().any(|text| text == reason),
+                "{reason:?} in {shown:?}"
+            );
+            let line = cx
+                .update(|_, cx| super::outcome::current_line("z", cx))
+                .unwrap();
+            assert_eq!(line.work, Work::Stop);
+            assert_eq!(
+                line.message.raw().trim_end_matches('.'),
+                reason.trim_end_matches('.')
+            );
+        }
     }
 }
 
@@ -1663,7 +1902,7 @@ pub(crate) const STOP_AND_SUSPEND_NOTICE: &str = "Stop and suspend did not finis
 /// and questions that lead to this request.
 pub(crate) fn send_stop_and_suspend(fake: &mut FakeHelm, cx: &mut VisualTestContext) -> u64 {
     cx.update(|_, cx| {
-        super::environment::stop_and_suspend("a", 2, Default::default(), cx);
+        super::environment::stop_and_suspend("a", 2, Default::default(), cx).unwrap();
     });
     test_support::settle(cx);
     one(fake, Method::Post, "/api/sessions/a/stop-and-suspend").0
@@ -1734,6 +1973,58 @@ fn both_post_stop_markers_offer_only_checked_suspend(cx: &mut TestAppContext) {
     }
 }
 
+/// A refused recovery must keep the original warning and remedy. The next press in the same question can suspend
+/// the host but must never repeat Stop. A complete removal or a channel reset still retires the question.
+#[gpui::test]
+fn a_refused_recovery_keeps_the_suspend_offer(cx: &mut TestAppContext) {
+    let host = environment_host(Provider::Sandbox, connected());
+    for end in ["remove", "reset", "retry"] {
+        let mut app = cx.new_app();
+        let (mut fake, cx) = open(&mut app, &[(session("a"), 0)], false, &host);
+        pending(&mut fake);
+        let id = send_stop_and_suspend(&mut fake, cx);
+        fake.reply_marked(
+            id,
+            409,
+            vec![HelmMarker::StopAndSuspendCleanupIncomplete],
+            Some(json!("Cleanup incomplete.")),
+        );
+        test_support::settle(cx);
+        test_support::click(cx, "session-recover-suspend-a");
+        let (read, _) = one(&mut fake, Method::Get, "/api/sessions?host=2");
+        fake.reply(read, 200, Some(listing(&[session("a")], false)));
+        test_support::settle(cx);
+        assert_eq!(label_of(cx, "prompt").as_deref(), Some("Suspend sandbox?"));
+        refuse_centered_answer(&mut fake, cx, "a", "prompt-confirm", "Suspend");
+        assert_eq!(
+            label_of(cx, "session-outcome-a").as_deref(),
+            Some(
+                "Cleanup incomplete. · Suspend: not started, another operation was in progress. Try again."
+            )
+        );
+        assert!(drawn(cx, "session-recover-suspend-a"));
+        match end {
+            "remove" => fake.push(change(
+                super::tests::listing_meta(&[], 0, false),
+                &[],
+                &["a"],
+            )),
+            "reset" => fake.break_channel(),
+            "retry" => retry_centered_answer(
+                &mut fake,
+                cx,
+                "a",
+                "prompt-confirm",
+                "/api/hosts/2/suspend",
+                Value::Null,
+            ),
+            _ => unreachable!(),
+        }
+        test_support::settle(cx);
+        assert!(!drawn(cx, "prompt"), "{end}");
+    }
+}
+
 /// A host change started elsewhere can hold recovery even with no session request outstanding.
 /// The help names that phase so the user knows what they are waiting for.
 #[gpui::test]
@@ -1766,8 +2057,8 @@ fn suspend_recovery_explains_a_host_transition(cx: &mut TestAppContext) {
 /// can leave the session busy when it is confirmed. The question then closed as if the sandbox were suspended
 /// (R-08Z5Q).
 ///
-/// Specified: with other work on the session at the answer, Confirm sends nothing and the row says Suspend was not
-/// started.
+/// With other work on the session at the answer, the anchored question closes, Confirm sends nothing and the
+/// row says Suspend was not started.
 #[gpui::test]
 fn a_suspend_confirmed_on_a_busy_session_says_it_was_not_started(cx: &mut TestAppContext) {
     let host = environment_host(Provider::Sandbox, connected());
@@ -1835,17 +2126,22 @@ fn a_pending_launch_holds_suspend_recovery(cx: &mut TestAppContext) {
 /// without a word (R-08Z5Q). No press can reach it in a test, since the question refuses even a stale click, so this
 /// sends the answer itself.
 ///
-/// Specified: with a launch to the sandbox under way, an answered Stop and suspend sends nothing and the row says a
-/// session is still starting there.
+/// With a launch to the sandbox under way, an answered Stop and suspend sends nothing. Both the caller and the
+/// row get the explanation that a session is still starting there.
 #[gpui::test]
 fn an_answered_stop_and_suspend_that_meets_a_launch_says_why_it_waits(cx: &mut TestAppContext) {
     let host = environment_host(Provider::Sandbox, connected());
     let (mut fake, cx) = open(cx, &[(session("a"), 0)], false, &host);
     pending(&mut fake);
     crate::launcher::launch_tests::launch_to(&mut fake, cx, host.id);
-    cx.update(|_, cx| {
-        super::environment::stop_and_suspend("a", 2, SessionStopRequest::default(), cx);
+    let reason = cx.update(|_, cx| {
+        super::environment::stop_and_suspend("a", 2, SessionStopRequest::default(), cx)
+            .expect_err("the launch still holds the host")
     });
+    assert!(
+        reason.contains("A session is still starting on this host."),
+        "{reason}"
+    );
     test_support::settle(cx);
     assert!(
         fake.commands()

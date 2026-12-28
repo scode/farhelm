@@ -820,7 +820,14 @@ impl SessionPane {
         match action {
             Action::Stop => {
                 if let Some(ask) = stop::begin(target, cx) {
-                    self.ask(asking, ask, stop::confirm, window, cx);
+                    self.ask_or(
+                        asking,
+                        ask,
+                        stop::confirm,
+                        Some(stop::confirm_centered),
+                        window,
+                        cx,
+                    );
                 }
             }
             Action::Restart => {
@@ -890,10 +897,11 @@ impl SessionPane {
                     mark: &mark,
                 };
                 pane.update(cx, |pane, cx| {
-                    pane.ask(
+                    pane.ask_or(
                         asking,
-                        || environment::question(&asked, ui),
+                        |_| environment::question(&asked, ui),
                         environment::confirm,
+                        Some(environment::confirm_centered),
                         window,
                         cx,
                     )
@@ -958,18 +966,42 @@ impl SessionPane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        self.ask_or(asking, |_| question(), on_confirm, None, window, cx)
+    }
+
+    /// When the button is absent, Stop and Suspend can keep the dialog open on a local
+    /// refusal. Pick the presentation before building the question because an extra
+    /// answer, too, must be one-shot beside a button and retryable in that dialog.
+    fn ask_or<T: Clone + 'static>(
+        &mut self,
+        asking: Asking,
+        question: impl FnOnce(&prompt::Presentation) -> Question<T>,
+        on_confirm: impl FnOnce(T, &mut Window, &mut App) + 'static,
+        centered: Option<fn(T, prompt::Attempt, &mut Window, &mut App)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let Asking { control, key, mark } = asking;
         // Suspend can wait for an activity read. Its answer must still belong to the session shown in the pane.
         if self.open_key(cx).as_deref() != Some(key) {
             return false;
         }
-        let question = question().returns_home_on_escape();
+        let presentation = self.header.anchors.get(&control).cloned().map_or(
+            prompt::Presentation::Centered,
+            prompt::Presentation::Anchored,
+        );
+        let question = question(&presentation).returns_home_on_escape();
         let subject = Subject::session(key, cx);
-        let asked = match self.header.anchors.get(&control).cloned() {
-            Some(anchor) => {
+        let asked = match (presentation, centered) {
+            (prompt::Presentation::Anchored(anchor), _) => {
                 prompt::ask_anchored(question, anchor, subject, mark, on_confirm, window, cx)
             }
-            None => prompt::ask(question, subject, mark, on_confirm, window, cx),
+            (prompt::Presentation::Centered, Some(confirm)) => {
+                prompt::ask_fallible(question, subject, mark, confirm, window, cx)
+            }
+            (prompt::Presentation::Centered, None) => {
+                prompt::ask(question, subject, mark, on_confirm, window, cx)
+            }
         };
         let Some(layer) = asked else {
             return false;

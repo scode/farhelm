@@ -97,7 +97,7 @@ use crate::hosts::identity::{phase, row_host_name};
 use crate::hosts::offers::{HostKind, lifecycle_change, lifecycle_changing};
 use crate::launcher::launch::host_lifecycle_refusal;
 use crate::operations::{self, Command, NotStarted, OpKey, Outcome, Settled, Work};
-use crate::prompt::{Answer, Question};
+use crate::prompt::{Answer, Attempt, Question};
 use crate::session::{self, PerSession};
 
 /// The badge's and the details bar's hover help for a suspended environment, the old `.status-badge`'s tooltip.
@@ -292,6 +292,15 @@ pub(super) fn machine_deleting(row: &SessionRow, collections: &Collections) -> b
     collections
         .get::<HostView>(&HostView::key(row.host))
         .is_some_and(|host| matches!(host.state, HostStateView::Deleting { .. }))
+}
+
+/// A Stop question or queued bulk Stop can outlive the session's row under a filter.
+/// Look up deletion by the captured host so both still see a failure awaiting Retry.
+pub(super) fn deleting_on_host(host: i64, collections: &Collections) -> Option<Deleting> {
+    collections
+        .get::<HostView>(&HostView::key(host))
+        .and_then(Environment::of_host)
+        .and_then(Environment::deleting)
 }
 
 /// Why `key`'s commands are refused because its environment is being deleted ([`Deleting::help`]), or `None` for a
@@ -546,7 +555,7 @@ pub(crate) fn begin_shown(
         },
     };
     if verb == Verb::Resume {
-        send(asked, cx);
+        let _ = send(asked, cx);
         return;
     }
     // Stop and suspend also asks wherever an ordinary Stop of the clicked row would.
@@ -563,12 +572,12 @@ pub(crate) fn begin_shown(
             // Nothing else may redraw if the question does not open (the user moved on), and the control must not
             // stay drawn as reading.
             window.refresh();
-            if let Some(refusal) = lifecycle_refusal(asked.host, cx) {
+            if let Some(refusal) = suspend_refusal(asked.host, cx) {
                 explain(&asked, refusal, cx);
                 return;
             }
             if !asks {
-                send(asked, cx);
+                let _ = send(asked, cx);
             } else if !ask(asked.clone(), ui, window, cx) {
                 could_not_ask(&asked, cx);
             }
@@ -696,6 +705,16 @@ pub(crate) fn lifecycle_refusal(host: i64, cx: &App) -> Option<&'static str> {
     })
 }
 
+/// A session question can survive a filter change or the start of environment deletion.
+/// Give the same provider help on both suspension answers even when the row is gone.
+fn suspend_refusal(host: i64, cx: &App) -> Option<&'static str> {
+    let deleting = session::current_store(cx)
+        .and_then(|store| deleting_on_host(host, store.read(cx).collections()));
+    deleting
+        .map(|state| state.help)
+        .or_else(|| lifecycle_refusal(host, cx))
+}
+
 /// The Suspend or Stop and suspend question for `asked`, in `ui`'s words: titled "Suspend sandbox?" or "Stop and
 /// suspend sandbox?", its line the question and the provider's Suspend help, its answer in the danger tier, and Cancel
 /// saying what it keeps running (the old `Controls`' question).
@@ -713,7 +732,7 @@ pub(crate) fn question(asked: &Asked, ui: ProviderUi) -> Question<Asked> {
             HoverHelp::tooltip(ui.suspend_action(asked.stops)),
             Tier::Danger,
         )
-        .disabled_while(move |cx| lifecycle_refusal(host, cx)),
+        .disabled_while(move |cx| suspend_refusal(host, cx)),
         asked.clone(),
     )
     .line(format!(
@@ -734,9 +753,15 @@ pub(crate) fn question(asked: &Asked, ui: ProviderUi) -> Question<Asked> {
     }
 }
 
-/// An environment question was confirmed: send the request it froze.
+/// An anchored question has closed. Its session retains the reason if dispatch fails.
 pub(crate) fn confirm(asked: Asked, _: &mut Window, cx: &mut App) {
-    send(asked, cx);
+    let _ = send(asked, cx);
+}
+
+/// A centered question can outlive its row. Settle every attempt at dispatch, before the
+/// helm can reply, so a later failure never invites a second press on the same consent.
+pub(crate) fn confirm_centered(asked: Asked, attempt: Attempt, _: &mut Window, cx: &mut App) {
+    super::stop::finish_attempt(send(asked, cx), attempt, cx);
 }
 
 /// What an environment session's Stop question adds after the ordinary consequence, in `ui`'s words: what plain Stop
@@ -757,13 +782,18 @@ pub(super) fn stop_and_suspend_answer(target: StopTarget, host: i64, ui: Provide
         HoverHelp::tooltip(ui.suspend_action(Some(target))),
         Tier::Danger,
     )
-    .disabled_while(move |cx| lifecycle_refusal(host, cx))
+    .disabled_while(move |cx| suspend_refusal(host, cx))
 }
 
 /// Send `key`'s Stop and suspend of its environment on host `host` with `guard`, the preconditions its Stop question
 /// froze: at once, with no activity read, since the user has just answered a question that said what it suspends, as
 /// the old answer went.
-pub(super) fn stop_and_suspend(key: &str, host: i64, guard: SessionStopRequest, cx: &mut App) {
+pub(super) fn stop_and_suspend(
+    key: &str,
+    host: i64,
+    guard: SessionStopRequest,
+    cx: &mut App,
+) -> Result<(), String> {
     send(
         Asked {
             key: key.to_owned(),
@@ -774,13 +804,13 @@ pub(super) fn stop_and_suspend(key: &str, host: i64, guard: SessionStopRequest, 
             work_warning: None,
         },
         cx,
-    );
+    )
 }
 
 /// Resume `host` from `key`'s suspended card, with no question, as Resume always goes: for an environment session's own
 /// host and for an ordinary host the card offers to resume alike.
 pub(crate) fn resume(key: &str, host: i64, cx: &mut App) {
-    send(
+    let _ = send(
         Asked {
             key: key.to_owned(),
             host,
@@ -804,7 +834,7 @@ pub(super) fn command(asked: &Asked) -> Result<Command, PathError> {
             Work::StopAndSuspend,
             Method::Post,
             ApiPath::api(&["sessions", &asked.key, "stop-and-suspend"])?,
-            // Both booleans and the optional run string always encode.
+            // Keep the Stop guards from the original question, including any failed run (R-5939G).
             Some(json!(asked.guard)),
             "POST /api/sessions/[session]/stop-and-suspend",
         ),
@@ -844,41 +874,60 @@ fn explain(asked: &Asked, reason: &str, cx: &mut App) {
 }
 
 /// Say on `asked`'s session that its Suspend's question could not open ([`moved_on`]), unless choosing it again could
-/// not work either. An environment that is being deleted by now gives that as the reason. One that was suspended or
+/// not work either. The caller already checked for deletion on the captured host. A session that was suspended or
 /// stopped meanwhile needs no line, since the row shows that already.
 fn could_not_ask(asked: &Asked, cx: &mut App) {
-    if let Some(deleting) = deleting_reason(&asked.key, cx) {
-        explain(asked, deleting, cx);
-    } else if !of_key(&asked.key, cx).is_some_and(|env| env.resumable() || env.changing()) {
+    if !of_key(&asked.key, cx).is_some_and(|env| env.resumable() || env.changing()) {
         explain(asked, &moved_on(asked.verb.name()), cx);
     }
 }
 
-/// Send `asked` through the operation store on its session's key. Nothing is sent for a session with a request in flight
-/// or on a host that a launch or a change of its own rules out now ([`lifecycle_refusal`]), and its row says which. An
-/// open question already refuses its answer for the host's reason, so the check here only backs that up. It does not
-/// know about work on the session itself, which can start while the question is open.
-fn send(asked: Asked, cx: &mut App) {
-    if let Some(refusal) = lifecycle_refusal(asked.host, cx) {
+/// Return success as soon as the operation store accepts the request. A centered question can retry only
+/// a local refusal. Keep that reason on the session too, alongside any existing recovery or slow Delete notice.
+/// The host check backs up the disabled answer, while the session key can become busy independently.
+fn send(asked: Asked, cx: &mut App) -> Result<(), String> {
+    let verb = asked.verb;
+    let label = verb.name();
+    let refusal = match verb {
+        Verb::Resume => lifecycle_refusal(asked.host, cx),
+        Verb::StopAndSuspend | Verb::Suspend => suspend_refusal(asked.host, cx),
+    };
+    if let Some(refusal) = refusal {
         explain(&asked, refusal, cx);
-        return;
+        return Err(format!(
+            "{label} didn't start. {}.",
+            refusal.trim_end_matches('.')
+        ));
     }
     let command = command(&asked);
-    let (key, verb) = (asked.key.clone(), asked.verb);
-    match super::start_request(
-        &OpKey::session(&asked.key),
-        command,
-        cx,
-        move |settled, cx| {
-            settle(&asked, settled, cx);
-        },
-    ) {
-        Ok(()) | Err(NotStarted::Retired) => {}
-        Err(NotStarted::Path(_)) => {
-            tracing::warn!("an environment request whose ids cannot be path segments was not sent");
+    let key = asked.key.clone();
+    super::start_request(&OpKey::session(&key), command, cx, move |settled, cx| {
+        settle(&asked, settled, cx)
+    })
+    .map_err(|refused| match refused {
+        NotStarted::Busy(_) => {
+            bulk::not_sent(&key, work(verb), label, refused, cx);
+            format!("{label} didn't start because {}", NotStarted::BUSY_REASON)
         }
-        Err(refused) => bulk::not_sent(&key, work(verb), verb.name(), refused, cx),
-    }
+        NotStarted::Retired | NotStarted::Path(_) => {
+            if matches!(refused, NotStarted::Path(_)) {
+                tracing::warn!(
+                    "an environment request whose ids cannot be path segments was not sent"
+                );
+            }
+            let reason = format!("Farhelm couldn't send the {label} request.");
+            if verb != Verb::Resume {
+                bulk::leave_line(
+                    &key,
+                    work(verb),
+                    label,
+                    "Farhelm couldn't send the request.",
+                    cx,
+                );
+            }
+            reason
+        }
+    })
 }
 
 /// The store already holds an ordinary failure. Only helm markers distinguish a completed Stop from one whose

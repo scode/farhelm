@@ -152,7 +152,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 
 use farhelm_helm_client::Collections;
-use farhelm_proto::ui_channel::{Availability, Collection, HostView, SessionRow};
+use farhelm_proto::ui_channel::{Availability, Collection, SessionRow};
 use farhelm_proto::{DeleteGuard, FailedRun, SessionStopRequest};
 use gpui::{
     AnyWindowHandle, App, AppContext as _, Context, ElementId, EntityId, FontWeight,
@@ -161,7 +161,9 @@ use gpui::{
 };
 
 use super::bulk_environment::AskedEnv;
-use super::environment::{Deleting, Environment, StopDisposition, Verb, stop_disposition};
+use super::environment::{
+    Deleting, Environment, StopDisposition, Verb, deleting_on_host, stop_disposition,
+};
 use super::environment_delete::{self, Lane};
 use super::status::{self, EndedWords, Live};
 use super::{SessionList, delete, marking, menu, outcome, replace, restart, retired, stop};
@@ -202,10 +204,9 @@ pub(super) fn not_started(key: &str, work: Work, label: &str, cx: &mut App) {
     leave_line(key, work, label, &reason, cx);
 }
 
-/// Report that the user's own action on one session was `refused` by the operation store. A confirmed question has closed
-/// by now (only a centered Stop's stays up, and shows the reason too), so a log line alone would look as if the action
-/// had worked (R-08Z5Q). The controls refuse a busy session before they ask, but work can still start while the question
-/// is open: a drag begun before it, released over it, sends its move.
+/// Report a refused start on the session even when a centered Stop, Suspend or Stop and suspend question
+/// also shows the reason (R-08Z5Q). An anchored question has already closed. The controls refuse a busy
+/// session before they ask, but a drag begun earlier can still send its move while the question is open.
 ///
 /// Only a busy session gets the line ([`not_started`]). The store's other refusals mean an inert window, which every
 /// control already shows, and a key no helm serves.
@@ -1271,11 +1272,7 @@ impl Target {
         if !matches!(self.guard, Guard::Stop(_)) {
             return None;
         }
-        if let Some(deleting) = collections
-            .get::<HostView>(&HostView::key(self.host))
-            .and_then(Environment::of_host)
-            .and_then(Environment::deleting)
-        {
+        if let Some(deleting) = deleting_on_host(self.host, collections) {
             return Some(Exclusion::Deleting(deleting));
         }
         match stop_disposition(self.host, collections) {
