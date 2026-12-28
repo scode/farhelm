@@ -6,5 +6,4 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`direct-agent-web-labels`](reports/direct-agent-web-labels.report.md) landed 2026-12-28 in #7122, #7125: Open Markdown web links from their labels in Farhelm replies, including Cmd-click through a tunnel on Mac.
 - [`launcher-choices-and-undo`](reports/launcher-choices-and-undo.report.md) landed 2026-12-28 in #7153, #7154, #7155, #7156: Guard launcher tab changes, rank matching setups, explain replacement and restore unanswered setup questions on Undo.
 - [`launcher-draft-exit-warning`](reports/launcher-draft-exit-warning.report.md) landed 2026-12-28 in #7157: Warn before losing a first message.
-- [`safe-approval-return`](reports/safe-approval-return.report.md) landed 2026-12-28 in #7161, #7162, #7163: Return safely from an approval request.
 - [`tunnel-field-labels`](reports/tunnel-field-labels.report.md) landed 2026-12-28 in #7165: Make tunnel settings easier to edit.
