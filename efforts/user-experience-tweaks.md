@@ -78,3 +78,15 @@ The Add button now explains the 32-tunnel limit. Take that into account when con
 settings and terminal messages also explain agent choices, file handling and stalls.
 
 Approved 2026-12-28. The effort stays open under the same decision.
+
+## Review of agent-command-guidance
+
+[#7005](https://github.com/scode/farhelm/pull/7005/changes),
+[#7015](https://github.com/scode/farhelm/pull/7015/changes), [#7017](https://github.com/scode/farhelm/pull/7017/changes)
+
+Approved 2026-12-28. A helper can use a folder supplied directly or by a later template even when an earlier template
+requested a new checkout. Keep that behavior, test both ways of supplying the folder and correct the manual and rule.
+Explain in the guides that turning off conversation tracking setup leaves existing hooks installed. They can still
+report conversation IDs. Neither choice changes permissions or removes files.
+
+The effort stays open. The choice of which usability fixes to take on next is separate.
