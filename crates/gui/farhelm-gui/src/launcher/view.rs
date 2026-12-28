@@ -746,7 +746,7 @@ impl FailedRunPin {
 /// The source permission this frame offers, with whether its action was available, whether it wakes the host first,
 /// and which launch revision it showed. Only Replace with and Restart with have one. A press there ends the source's
 /// current run and chooses what follows it. The warning alone can't tell a refused action from a ready one, a launch
-/// on a connected host from one that starts a suspended host and its charges, or a launch before a template or
+/// on a connected host from one that starts a suspended host and its charges, or a launch before a template, tab switch or
 /// permission increase from the one after it (R-XRNS6).
 #[derive(Clone, Copy, PartialEq)]
 struct SourceAction {
@@ -784,7 +784,7 @@ pub(crate) struct Launcher {
     /// This launcher's own entity, to tell its launch in the slot from another's (`launch::another_busy`).
     id: EntityId,
     source_frame: ActionFrame<SourceAction>,
-    /// Advance on template application and when Enter chooses an agent with higher permissions.
+    /// Advance on template application and when Enter switches tabs or chooses an agent with higher permissions.
     /// Even if two edits end at the same settings, a press that predates the last one can't launch them.
     launch_revision: u64,
     /// The [`Self::launch_revision`] each frame showed.
@@ -1976,7 +1976,8 @@ impl Launcher {
         self.press_current(false, window, cx);
     }
 
-    /// Enter on a tab, chip or segment can complete a refused draft and launch it in one gesture.
+    /// Enter on a chip or segment can complete a refused draft and launch it in one gesture.
+    /// A tab reaches here only when it was already selected. Switching tabs needs a fresh press.
     /// GPUI redraws a dirty window before dispatching the key. If a background update made the action
     /// available, that new snapshot still needs presentation. The choice itself runs synchronously
     /// just before this call, so the snapshot still describes the draft before that choice.
@@ -2054,9 +2055,9 @@ impl Launcher {
         )
     }
 
-    /// A template can apply as the model list arrives (R-TZDNA), and an agent choice can raise
-    /// permissions (R-YPHS5). Both require a press after presentation. Until either happens,
-    /// this check leaves ordinary Enter launches alone, even before the first frame.
+    /// Require a press after presentation when a template applies (R-TZDNA) or Enter switches
+    /// tabs or raises permissions through an agent choice (R-YPHS5). Revision zero leaves
+    /// ordinary Enter launches alone, even before the first frame.
     fn shows_launch_revision(&self, shown: Option<&u64>) -> bool {
         self.launch_revision == 0 || shown == Some(&self.launch_revision)
     }
@@ -3784,6 +3785,7 @@ impl Render for Launcher {
             .children(self.folder_problem_line(palette, cx));
         let (on_tab, on_tab_enter) = (weak.clone(), weak.clone());
         let tabs = (!self.draft.holds(Field::LaunchKind)).then(|| {
+            let shown_tab = self.draft.tab;
             TabStrip::new(
                 "launcher-tabs",
                 "Launch kind",
@@ -3800,15 +3802,23 @@ impl Render for Launcher {
                 HoverHelp::tooltip("Command: run a command line you type, as written"),
                 Tab::Command,
             ))
-            .chosen(self.draft.tab)
+            .chosen(shown_tab)
             .on_choose(move |tab, window, cx| {
                 let _ = on_tab.update(cx, |launcher, cx| {
                     launcher.switch_tab(*tab, window, cx);
                 });
             })
             .on_enter(move |window, cx| {
-                let _ =
-                    on_tab_enter.update(cx, |launcher, cx| launcher.press_after_choice(window, cx));
+                let _ = on_tab_enter.update(cx, |launcher, cx| {
+                    // A template can leave focus on the inactive tab. The strip has already
+                    // chosen it, but the user hasn't seen what that tab would launch.
+                    if launcher.draft.tab != shown_tab {
+                        launcher.launch_revision += 1;
+                        cx.notify();
+                        return;
+                    }
+                    launcher.press_after_choice(window, cx);
+                });
             })
         });
         if self.draft.tab != Tab::Agent || self.draft.holds(Field::AgentType) {

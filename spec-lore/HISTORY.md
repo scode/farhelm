@@ -34,6 +34,9 @@ where a later entry describes one of those decisions at more length, it repeats 
   text about a charge or a permission should never authorize it. For every switch that saves at once in Settings or Host
   settings, only the switch and its short label take clicks. The explanation stays selectable. An intentional click
   needs no extra confirmation. See `product-council/decisions/2026-12-28-settings-consent-review.md`.
+- 2026-12-28 (R-YPHS5) A command template can leave focus on the Agent tab while the user sees Command. The maintainer
+  chose a separate launch press whenever Enter switches tabs in either direction, even for a safe choice or on a host
+  that skips the YOLO question. See `launcher-choices-and-undo`.
 
 - 2026-12-28 (R-3J7J9, R-6V6DF) The maintainer's TODO in `guard-recording-send` supersedes the exception accepted on
   2026-12-26. Either Send or Cancel can appear under the pointer after Continue. The second click must leave the
