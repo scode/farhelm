@@ -8,7 +8,6 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`recipe-delete-keeps-snapshots`](reports/recipe-delete-keeps-snapshots.report.md) landed 2026-12-27 in #6940: Keep usable Tensorlake snapshots on Cancel and restore survivors after failed recipe deletion.
 - [`recover-waiting`](reports/recover-waiting.report.md) landed 2026-12-27 in #6951: Recover waiting messages after a host reboot.
 - [`mac-activation`](reports/mac-activation.report.md) landed 2026-12-27 in #6956: Use the first Mac click only to activate Farhelm.
-- [`direct-agent-codex`](reports/direct-agent-codex.report.md) landed 2026-12-27 in #6988, #6990, #6995, #6996, #6998, #7000, #7002: Add experimental Codex (Farhelm) using the host's existing sign-in, with steering, explicit Queue, supported decisions, pinned subagents, recovery, atomic `/clear`, and Restart, exposed after launch and recovery checks pass.
 - [`container-sandbox-guidance`](reports/container-sandbox-guidance.report.md) landed 2026-12-27 in #7008: Explain container and sandbox setup, deletion and Resume.
 - [`launcher-labels`](reports/launcher-labels.report.md) landed 2026-12-27 in #7006: Match launcher, template and accessibility labels to the controls.
 - [`agent-command-guidance`](reports/agent-command-guidance.report.md) landed 2026-12-27 in #7005, #7015, #7017: Clarify agent command help, restart guidance and checkout errors.
