@@ -135,3 +135,4 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`guard-recording-send`](reports/guard-recording-send.report.md) landed 2026-12-28 in #7103: Keep a double-click on Continue from sending or cancelling a recording.
 - [`remember-skipped-tracking`](reports/remember-skipped-tracking.report.md) landed 2026-12-28 in #7098: Explain skipped conversation tracking after reopening a session.
 - [`absorb-upload-dismiss-clicks`](reports/absorb-upload-dismiss-clicks.report.md) landed 2026-12-28 in #7101: Keep repeated upload Dismiss clicks out of terminal and chat while accepting the next independent click.
+- [`guard-implied-template-kind`](reports/guard-implied-template-kind.report.md) landed 2026-12-28 in #7100: Reject commands added to implicit agent templates and explain when to recreate the template.

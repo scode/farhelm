@@ -2,7 +2,6 @@
 
 One line per plan that has not landed, in queue order, oldest first. `plans/AGENTS.md` describes the states; only `scripts/plans-queue.py` changes them, and planning PRs add new `[pending]` (or, when the maintainer asks, `[held]`) lines, at the end unless the maintainer places them elsewhere. A landed plan moves to `plans/REPORTS.md` until the maintainer has reviewed its report. This file is excluded from dprint so a line is never rewrapped.
 
-- [landing dbdffd] `guard-implied-template-kind.md` — Reject commands added to implicit agent templates and explain when to recreate the template.
 - [landing a8aa55] `recheck-retained-resume-consent.md` — Require the YOLO answer to cover a retained resume command when Resume is restored.
 - [complete] `recall-prompt-attachments.md` — Recall sent and returned chat messages with their own files and recordings while keeping draft attachments separate.
 - [pending] `accurate-recall-hints.md` — Show the Up hint for returned messages only when the editor can browse history.
