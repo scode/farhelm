@@ -14,7 +14,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [complete] `route-capture-admission.md` — Expose conversation report admission rules to agent checks.
 - [in-flight 0781b0] `route-conversation-pins.md` — Expose conversation pin rules to the supervisor store.
 - [in-flight 4e252a] `route-launcher-search.md` — Expose search rules to the launcher view.
-- [pending] `contain-modal-input-focus.md` — Keep input-method text inside the active dialog, question or menu.
+- [in-flight 1f76f9] `contain-modal-input-focus.md` — Keep input-method text inside the active dialog, question or menu.
 - [pending] `scroll-dialog-messages.md` — Make long dialog messages scrollable from the keyboard by default.
 - [pending] `rank-usable-launcher-results.md` — Rank matching agents above unavailable folder choices in launcher search.
 - [pending] `explain-disconnected-stop.md` — Explain when Escape or Ctrl+C could not send Stop because chat was disconnected.
