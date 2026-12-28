@@ -64,6 +64,13 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Plan follow-ups
 
+- **Keep switch explanations safe to copy.** In Settings and Host settings, let only the switch and its short label
+  toggle a setting that saves immediately. Make its explanation selectable. From plan `settings-consent`. Plan:
+  `plans/queue/settings-switch-clicks.md`.
+- **Keep Settings on Export & import until the operation finishes.** Make both configuration transfers modal in Farhelm.
+  Remove the code, rules and tests needed only because other Settings actions could overlap them. From plan
+  `order-configuration-transfer-results`. Plan: `plans/queue/modal-configuration-transfers.md`.
+
 - **Recall each message with its own attachments.** Keep uploads and voice recordings for returned and sent prompts,
   including file-only entries. Up must restore the right files, preserve draft attachments separately and name any
   unavailable file. Resolve returned-prompt-loses-its-files.md and up-swaps-prompt-attachments.md together. From plan
