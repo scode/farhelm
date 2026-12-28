@@ -83,7 +83,9 @@ links are found and followed.
 
 - R-51AQN: Beyond R-QHC43, Enter without a menu follows the draft (typed, picked or a returned or dictated message).
   Only Escape drops unwritten picks on close. Open the never-focus menu on one-line `/` edits, running a picked setting
-  command or Enter on a fragment after dismissal without Escape (limits in detail). Freeze rows except one late batch of
+  command or Enter on a matching fragment after dismissal without Escape. Enter on typed bare `/model` or `/effort`,
+  trailing spaces included, requests choices even after Escape. Keep the draft and explain missing choices, a waiting
+  blocking form or too little room (history and presentation limits in detail). Freeze rows except one late batch of
   agent commands. Keep origin marks, headers, pills and accessible prefixes. Highlight the pick, nothing if absent. With
   no pick, prefer exact match, current choice or first row. One check covers Enter, Tab and clicks (visibility, 400 ms
   and early keys in detail). Refuse withdrawn rows. The menu delays forms (R-YC4WY). Escape cancels dictation first.
@@ -785,10 +787,13 @@ half-second guard (R-REG31). Outside presses, Ctrl+C, history, a new attachment'
 editor close the menu but keep picks (R-F20D9).
 
 Open on user edits of one-line drafts starting with `/`, never restoration. Enter reopens without sending if a typed
-fragment still matches after a close without Escape, there's room and no blocking form waits. Include unfinished choices
-(`/model `, `/model p`). Whole offered commands and resolved choices take one Enter. Running a picked `/model` or
-`/effort` fills it in. Open choices even after dismissal unless short of room, walking history or awaiting a blocking
-form. Carry the gesture's mark (R-35JH4).
+fragment still matches after a close without Escape, there's room and no blocking form waits. Include unfinished values
+such as `/model p`. Whole offered commands and resolved choices take one Enter. A typed bare `/model` or `/effort` with
+optional trailing spaces is complete. With the menu closed, Enter on either requests choices even after Escape. Running
+a picked setting command also requests choices. Neither sends anything. Keep the draft and explain a blocking form,
+missing setting or choices, or (outside a history walk) too little room before filling anything. Otherwise fill in the
+command and open its choices. During a history walk fill only, without opening choices. Carry the gesture's mark
+(R-35JH4).
 
 Cap the never-focus popover (R-RWZ0K, R-9B0KF) above activity, request and editor together (R-JARBF, R-N40W8). Shift+Tab
 reaches the transcript without closing. Clicking refocuses the editor (R-7Q1B1, R-J71VR). Hover only shades (R-9GM3R).
@@ -840,9 +845,12 @@ present). `/clear` keeps chips and follows newest rows. Snapshots alone never se
 uncertain-send and upload notices apart across refreshes.
 
 Forms arriving over the menu wait on the activity line (R-YC4WY). Typing `/` puts away automatically opened forms. While
-a blocking one waits refuse `/clear` and list choices, which the host refuses.
+a blocking one waits refuse `/clear` and bare requests for choices locally. The host refuses submitted setting values.
 
 enforced_by: test:tests.rs::a_clear_with_something_in_the_way_keeps_the_draft,
+test:tests/draft_kind.rs::enter_requests_choices_even_after_escape,
+test:tests/slash_menu.rs::a_request_for_choices_can_be_retried,
+test:tests/slash_menu.rs::a_request_for_choices_waits_for_room,
 test:tests.rs::a_saved_steer_can_come_back_beside_a_newer_draft,
 test:tests/slash_menu.rs::the_open_menu_keeps_its_choices_and_current_mark,
 test:tests/slash_menu.rs::the_menu_distinguishes_the_pick_from_the_current_choice,

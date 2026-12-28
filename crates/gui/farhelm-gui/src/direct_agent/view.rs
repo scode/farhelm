@@ -1235,6 +1235,10 @@ pub(super) const PICK_WITHDRAWN_TEXT: &str = "The agent isn't offering that choi
 /// leaves it out.
 pub(super) const SLASH_KEYS_TEXT: &str = "Enter runs · Tab completes · Esc closes";
 
+/// Describe the last attempt. A resize can make room before the next key.
+const CHOICES_ROOM_TEXT: &str =
+    "There wasn't room to show the choices. Make the window taller and try again.";
+
 /// A command refused while the agent is still starting: like a prompt it needs a ready agent, but unlike one it is not
 /// queued (R-51AQN), since a setting or a new conversation asked for before the agent was up may no longer be wanted.
 pub(crate) const NOT_READY_TEXT: &str =
@@ -1353,7 +1357,8 @@ enum HandOver {
 /// Why the editor refused the last submission or command, kept as its cause rather than as drawn text so that a later
 /// change can tell which refusal it answers: the agent becoming ready (or its run ending) and the app reconnecting
 /// retire the fixed notes that asked for exactly that, and a setting the agent advertises later retires the command
-/// refusal that said it was missing ([`slash::Refusal::settled`]). Every other refusal stays until a prompt sent, a
+/// refusal that said it was missing ([`slash::Refusal::settled`]). The room warning belongs to one draft.
+/// Every other refusal stays until a prompt sent, a
 /// command run or another refusal replaces it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum ViewRefusal {
@@ -3690,8 +3695,11 @@ impl DirectAgentView {
             }
         }
         // Whatever kept `/clear` from running went with the agent, and so did the editor to follow the line's advice in
-        // and to dismiss it with.
+        // and to dismiss it with. The advice to make room for a setting's choices has no editor to try again in either.
         if self.closed().is_some() {
+            if self.refusal == Some(ViewRefusal::Static(CHOICES_ROOM_TEXT)) {
+                self.refusal = None;
+            }
             self.offline_stop = OfflineStop::default();
             self.offline_warning = None;
             self.clear_refusal = None;
@@ -4406,6 +4414,12 @@ impl DirectAgentView {
                 }
                 cx.notify();
                 return;
+            }
+            // Enter belongs to the draft even if the next frame will have
+            // room again. Retire the hidden list before any refusal can
+            // leave its old default waiting for the retry (R-51AQN).
+            if intent == PromptIntent::Default && run.requests_choices(&draft.text) {
+                self.slash.close(window, cx);
             }
             run
         };
@@ -5700,6 +5714,9 @@ impl DirectAgentView {
             None => return false,
         };
         (self.slash.draft, self.history) = walk.show(&entries);
+        if self.refusal == Some(ViewRefusal::Static(CHOICES_ROOM_TEXT)) {
+            self.refusal = None;
+        }
         state.set_text(self.slash.draft.text.clone(), window, cx);
         // A walk is not an edit, so it never opens the menu (R-51AQN); nor may a menu already registered but hidden
         // for lack of room (`slash::MENU_MIN_ROOM`) come back over the entry once there is room again.
@@ -5835,9 +5852,12 @@ impl DirectAgentView {
         self.slash_shown(cx)
     }
 
-    /// An edit, a picked setting or Enter over a fragment can open a menu.
+    /// An edit, a request for setting choices or Enter over a fragment can open a menu.
     /// Remember whether it matched, so Enter knows what a later close meant.
     fn follow_slash(&mut self, may_open: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.refusal == Some(ViewRefusal::Static(CHOICES_ROOM_TEXT)) {
+            self.refusal = None;
+        }
         self.slash.change(
             may_open,
             self.transcript.meta(),
@@ -6000,6 +6020,14 @@ impl DirectAgentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // The parser checks availability even for a bare command. A waiting form
+        // takes precedence over a missing setting, but submitted values still go
+        // to the host for its own check (R-P8XKC).
+        if self.blocking_question() && run.requests_choices(&self.slash.draft.text) {
+            self.refusal = Some(ViewRefusal::Static(question_dock::QUESTION_FIRST_TEXT));
+            cx.notify();
+            return;
+        }
         let input = match run {
             Run::Prompt(text) => {
                 return self.send_prompt(text, PromptIntent::Default, state, window, cx);
@@ -6014,21 +6042,19 @@ impl DirectAgentView {
             // Not ready, or closed: the checks below say why nothing can run now.
             Run::Refuse(_) => None,
             Run::Fill(text) => {
-                // Enter on a picked /model or /effort asks for its choices, even if the
-                // menu closed. Leave the arrows to a history walk and the space to a
-                // waiting form. A later Enter can still bring the choices back.
-                let reopen = self.slash.draft.reopen || self.slash.draft.kind.pick().is_some();
-                let offer_choices = reopen
-                    && self.history.is_none()
-                    && !self.blocking_question()
-                    && !self.slash.lacks_room(window);
+                // Leave even the exact trailing spaces alone on refusal.
+                if self.history.is_none() && self.slash.lacks_room(window) {
+                    self.refusal = Some(ViewRefusal::Static(CHOICES_ROOM_TEXT));
+                    cx.notify();
+                    return;
+                }
+                self.refusal = None;
                 state.set_text_at_end(text.clone(), window, cx);
                 self.slash.draft = Kept {
                     text,
                     ..Kept::default()
                 };
-                self.follow_slash(offer_choices, window, cx);
-                self.slash.draft.reopen |= reopen;
+                self.follow_slash(self.history.is_none(), window, cx);
                 // Kept once the menu followed the new text, so the kept pick is not the row that filled it. A fill is
                 // the view's change, not an edit, so a history walk goes on over it, and what is kept then is the draft
                 // the walk set aside, not the filled entry (`keep_draft`, R-F8PMQ).

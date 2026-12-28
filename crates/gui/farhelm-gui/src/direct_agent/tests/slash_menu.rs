@@ -634,6 +634,252 @@ fn a_fragment_after_a_cover_goes_as_text_without_room() {
     });
 }
 
+/// Refusing a bare command must preserve the exact draft and its files.
+/// Receiving the missing list or losing the question isn't permission to
+/// open a menu. The refusal goes away on its own, but opening the menu
+/// takes another Enter.
+#[gpui::test]
+fn a_request_for_choices_can_be_retried(cx: &mut TestAppContext) {
+    use farhelm_proto::direct_agent::QuestionOutcome;
+    let offered = models_with("Pro", &[("Pro", "Pro"), ("Lite", "Lite")]);
+    for (meta, waiting, reason) in [
+        (
+            SessionMeta::default(),
+            false,
+            "This agent doesn't have a model setting.",
+        ),
+        (
+            models_with("Pro", &[]),
+            false,
+            "This agent doesn't list any model choices.",
+        ),
+        (offered.clone(), true, QUESTION_FIRST_TEXT),
+    ] {
+        let mut app = cx.new_app();
+        let mut h = harness(&mut app);
+        h.attach(advertising(
+            snapshot(Vec::new(), turn_one(), Vec::new()),
+            meta,
+        ));
+        h.choose();
+        h.attach_file(real_file(), "/srv/keep");
+        assert_eq!(h.read(|v, _| v.chips()), ["/srv/keep"]);
+        assert!(h.editor_focused());
+        h.type_in("/model");
+        h.present();
+        assert!(test_support::drawn(h.cx, slash::MENU_ID));
+        keys(h.cx, "escape");
+        let form = questions::drink("q1");
+        if waiting {
+            h.send(DirectAgentOutput::QuestionRequested(form.clone()));
+            h.present();
+            assert!(h.control(questions::ANSWER_ID).is_some());
+        }
+        assert!(h.editor_focused());
+        assert!(!h.menu_open());
+        keys(h.cx, "enter");
+        h.present();
+        assert_eq!(
+            test_support::label(h.cx, REFUSAL_ID).as_deref(),
+            Some(reason)
+        );
+        assert_eq!(h.draft_text(), "/model");
+        assert!(h.editor_focused());
+        assert!(!h.menu_open());
+        assert!(h.sent().is_empty());
+        assert_eq!(h.read(|v, _| v.chips()), ["/srv/keep"]);
+        if waiting {
+            h.send(questions::settled(&form, QuestionOutcome::Withdrawn));
+        } else {
+            h.send(DirectAgentOutput::SessionMetaUpdated(offered.clone()));
+        }
+        h.present();
+        assert_eq!(test_support::label(h.cx, REFUSAL_ID), None);
+        assert!(!h.menu_open());
+        assert!(h.editor_focused());
+        keys(h.cx, "enter");
+        h.present();
+        assert!(h.sent().is_empty());
+        assert_eq!(h.menu_rows(), ["Pro · current", "Lite"]);
+        assert!(h.editor_focused());
+        keys(h.cx, "down enter");
+        assert_eq!(h.sent(), [set_config("model", "Lite")]);
+        assert_eq!(h.read(|v, _| v.chips()), ["/srv/keep"]);
+        app.quit();
+    }
+}
+
+/// A resize can hide a choice while the user still sees it. Wait for
+/// presentation before refusing, and don't let a later resize alone
+/// reveal a default the next Enter could accidentally run.
+#[test]
+fn a_request_for_choices_waits_for_room() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        let draft = "/model   ";
+        h.open_menu(
+            models_with("Pro", &[("Pro", "Pro"), ("Lite", "Lite")]),
+            draft,
+        );
+        assert_eq!(
+            h.read(|v, _| v.presented_highlight(draft)),
+            Some(choice_row("Pro"))
+        );
+        hide_for_lack_of_room(&mut h);
+        h.enter_before_next_frame();
+        assert!(h.sent().is_empty());
+        assert_eq!(h.draft_text(), draft);
+        assert_eq!(test_support::label(h.cx, REFUSAL_ID), None);
+        h.present();
+        assert!(h.editor_focused());
+        keys(h.cx, "enter");
+        h.present();
+        assert!(h.sent().is_empty());
+        assert_eq!(h.draft_text(), draft);
+        assert!(h.editor_focused());
+        assert!(
+            test_support::label(h.cx, REFUSAL_ID)
+                .unwrap()
+                .contains("taller")
+        );
+        h.resize(PANE.1);
+        h.present();
+        assert!(!h.menu_open());
+        assert!(h.editor_focused());
+        keys(h.cx, "enter");
+        h.present();
+        assert_eq!(test_support::label(h.cx, REFUSAL_ID), None);
+        assert!(h.sent().is_empty());
+        assert_eq!(
+            h.read(|v, _| v.presented_highlight("/model ")),
+            Some(choice_row("Pro"))
+        );
+        assert!(h.editor_focused());
+        keys(h.cx, "down enter");
+        assert_eq!(h.sent(), [set_config("model", "Lite")]);
+    });
+}
+
+/// The room note tells the user to make the window taller and press Enter
+/// again. Once the agent exits there is no editor to do that in, so the note
+/// must go with it rather than give useless advice beside the ended session.
+#[test]
+fn the_room_note_leaves_with_the_editor() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        h.open_menu(models_with("Pro", &[("Pro", "Pro")]), "/model");
+        hide_for_lack_of_room(&mut h);
+        h.present();
+        keys(h.cx, "enter");
+        h.present();
+        assert!(
+            test_support::label(h.cx, REFUSAL_ID)
+                .expect("the premise: the note is up")
+                .contains("taller")
+        );
+        h.send(DirectAgentOutput::Exited {
+            code: Some(0),
+            signal: None,
+        });
+        h.present();
+        assert!(!h.has_element(COMPOSER_ID), "the editor is gone");
+        assert_eq!(test_support::label(h.cx, REFUSAL_ID), None);
+        assert!(h.sent().is_empty());
+    });
+}
+
+/// When another refusal takes precedence over room, the hidden list
+/// must still go. Otherwise growing the pane can turn a retry into a
+/// submission, even if the growth was drawn just before the first Enter.
+#[test]
+fn a_refused_request_retires_hidden_choices() {
+    use farhelm_proto::direct_agent::QuestionOutcome;
+    for waiting in [false, true] {
+        crate::launcher::view_tests::with_real_text_system(|cx| {
+            let mut h = harness(cx);
+            let meta = models_with("Pro", &[("Pro", "Pro"), ("Lite", "Lite")]);
+            h.attach(advertising(
+                snapshot(Vec::new(), turn_one(), Vec::new()),
+                meta.clone(),
+            ));
+            h.choose();
+            assert!(h.editor_focused());
+            h.type_in("/model ");
+            h.present();
+            assert_eq!(
+                h.read(|v, _| v.presented_highlight("/model ")),
+                Some(choice_row("Pro"))
+            );
+            hide_for_lack_of_room(&mut h);
+            let form = questions::drink("q1");
+            if waiting {
+                h.send(DirectAgentOutput::QuestionRequested(form.clone()));
+            } else {
+                h.send(DirectAgentOutput::SessionMetaUpdated(SessionMeta::default()));
+            }
+            h.present();
+            assert!(h.menu_open());
+            assert!(!test_support::drawn(h.cx, slash::MENU_ID));
+            if !waiting {
+                h.resize(PANE.1);
+                assert!(test_support::drawn(h.cx, slash::MENU_ID));
+            }
+            h.enter_before_next_frame();
+            h.present();
+            assert_eq!(h.draft_text(), "/model ");
+            assert_eq!(
+                test_support::label(h.cx, REFUSAL_ID).as_deref(),
+                Some(if waiting {
+                    QUESTION_FIRST_TEXT
+                } else {
+                    "This agent doesn't have a model setting."
+                })
+            );
+            if waiting {
+                h.send(questions::settled(&form, QuestionOutcome::Withdrawn));
+                h.resize(PANE.1);
+            } else {
+                h.send(DirectAgentOutput::SessionMetaUpdated(meta));
+            }
+            h.present();
+            assert!(!h.menu_open());
+            assert!(h.editor_focused());
+            keys(h.cx, "enter");
+            h.present();
+            assert!(h.sent().is_empty());
+            assert_eq!(
+                h.read(|v, _| v.presented_highlight("/model ")),
+                Some(choice_row("Pro"))
+            );
+            keys(h.cx, "down enter");
+            assert_eq!(h.sent(), [set_config("model", "Lite")]);
+        });
+    }
+}
+
+/// A history walk owns the arrows even in a tall pane. Don't recommend
+/// resizing to open choices that can't open until the user leaves history.
+#[test]
+fn filling_a_setting_in_history_needs_no_room() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        h.walk_onto_a_cleared_model_command("my long draft");
+        let anchor = test_support::bounds(h.cx, slash::ANCHOR_ID);
+        h.resize(PANE.1 - f32::from(anchor.top()) + 20.);
+        h.present();
+        assert!(test_support::bounds(h.cx, slash::ANCHOR_ID).top() < px(slash::MENU_MIN_ROOM));
+        assert!(h.editor_focused());
+        keys(h.cx, "enter");
+        assert_eq!(h.draft_text(), "/model ");
+        assert!(!h.menu_open());
+        assert!(!h.has_element(REFUSAL_ID));
+        keys(h.cx, "down");
+        assert_eq!(h.draft_text(), "my long draft");
+        assert!(!h.has_element(REFUSAL_ID));
+        assert!(h.sent().is_empty());
+    });
+}
+
 /// The user can start typing before the agent reports any settings. When the kept
 /// list has no choices, either way of asking for them must open the new list at once.
 #[gpui::test]
