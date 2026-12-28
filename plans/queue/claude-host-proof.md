@@ -324,21 +324,50 @@ processes and teardown.
 
 No release note needed.
 
-## Blocked
+## Decisions
 
-Blocked on 2026-12-28 (claim 7027fc).
+### 2026-12-28: answer to a blocked question
 
-Farhelm cannot yet promise that a direct Claude session will send prompts only to the intended service. In an isolated
-test, synthetic prompts reached a second local endpoint. No real account or external service received them. The proposed
-integration remains unavailable.
+The question, as the executor put it:
 
-The approved study uses a separate helper and dummy data. If a viewer disconnects while Claude waits for permission to
-write a file, the user loses sight of the question. In the first test, a replacement client recovered that question and
-denied the write once. We still need to check whether a reconnect after missing part of the conversation could show a
-stale question or apply an answer twice. The remaining launch study calls for further attempts to redirect prompts and
-credentials, which I cannot carry out. That leaves routing unverified even if the recovery tests pass.
+> Blocked on 2026-12-28 (claim 7027fc).
+>
+> Farhelm cannot yet promise that a direct Claude session will send prompts only to the intended service. In an isolated
+> test, synthetic prompts reached a second local endpoint. No real account or external service received them. The
+> proposed integration remains unavailable.
+>
+> The approved study uses a separate helper and dummy data. If a viewer disconnects while Claude waits for permission to
+> write a file, the user loses sight of the question. In the first test, a replacement client recovered that question
+> and denied the write once. We still need to check whether a reconnect after missing part of the conversation could
+> show a stale question or apply an answer twice. The remaining launch study calls for further attempts to redirect
+> prompts and credentials, which I cannot carry out. That leaves routing unverified even if the recovery tests pass.
+>
+> Should we narrow the study to denial, recovery and defensive startup checks, or pause the whole study? I recommend
+> narrowing it. That preserves useful evidence about pending decisions after a disconnect while leaving the subscription
+> route unavailable. Pausing avoids more work on a design whose routing guarantee remains unresolved. Neither choice
+> authorizes real accounts, billing tests or a product launch.
 
-Should we narrow the study to denial, recovery and defensive startup checks, or pause the whole study? I recommend
-narrowing it. That preserves useful evidence about pending decisions after a disconnect while leaving the subscription
-route unavailable. Pausing avoids more work on a design whose routing guarantee remains unresolved. Neither choice
-authorizes real accounts, billing tests or a product launch.
+The maintainer's answer:
+
+Answered on 2026-12-28 by the landing monitor on the maintainer's behalf. This applies instructions already in this
+plan, so it didn't go to the product council.
+
+Narrow the study and finish it. The maintainer asked to finish all feasible work and to list the missing tests with
+reasons, and called a reproducible negative result useful. The plan also says to record the launch profile as
+unavailable if the route can't be proved. Pausing would drop the evidence about pending decisions, which doesn't depend
+on routing.
+
+- Record the route as unavailable. Say what was observed: in an isolated test, synthetic prompts reached a second local
+  endpoint. No real account or outside service received them. Name the settings that caused it and give the steps to
+  reproduce it, so the result can be checked.
+- Don't attempt more ways of redirecting prompts or credentials. List each of those checks as not run, with the reason
+  and what someone would need to run it. Don't count them as passed or build around them.
+- Finish the denial, recovery and defensive startup checks. This includes reconnecting after part of the conversation is
+  missing, stale questions, answers sent twice, refusal before any project code runs, and the Linux and Mac cases
+  wherever the plan's own conditions allow them. Keep the drift runner entry and the documentation.
+- The findings can't recommend starting the conversation work yet, because the plan requires both proofs for that. Say
+  which evidence or design change the routing guarantee needs first.
+
+Real accounts, paid prompts, billing tests and a product launch stay unapproved. In the report, include this question
+and answer under the possible follow-ups, so the maintainer can ask for the routing checks another way or stop the
+study.
