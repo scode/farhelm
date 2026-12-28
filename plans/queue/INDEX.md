@@ -3,7 +3,6 @@
 One line per plan that has not landed, in queue order, oldest first. `plans/AGENTS.md` describes the states; only `scripts/plans-queue.py` changes them, and planning PRs add new `[pending]` (or, when the maintainer asks, `[held]`) lines, at the end unless the maintainer places them elsewhere. A landed plan moves to `plans/REPORTS.md` until the maintainer has reviewed its report. This file is excluded from dprint so a line is never rewrapped.
 
 - [complete] `visible-quit-warnings.md` — Warn only about unfinished input the user can find and would lose on exit or replacement. (after `recall-prompt-attachments.md`)
-- [landing d8a860] `mac-uninstall-app-path.md` — Point to the right Mac app during uninstall.
 - [landing aca25b] `helper-and-hook-guidance.md` — Explain which folder a helper will use.
 - [landing 6e9ea6] `explain-installed-hooks.md` — Correct the conversation tracking guides.
 - [landing 6cec0b] `measure-codex-input.md` — Measure typing and scrolling in long Codex chats.
