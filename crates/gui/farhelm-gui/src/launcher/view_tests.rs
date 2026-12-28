@@ -1214,7 +1214,138 @@ fn input_that_edits_nothing_still_launches_without_taking_focus(cx: &mut TestApp
     }
 }
 
-/// Enter on the Agent tab launches, also where the tab has just brought back an agent whose setup setting is read again.
+/// Give the launcher a shortcut that can switch tabs without moving focus.
+/// Both New's host and the replacement's host skip YOLO confirmation.
+fn tab_switch_window(
+    cx: &mut TestAppContext,
+    fields: farhelm_proto::launcher::TemplateFields,
+) -> (FakeHelm, &mut VisualTestContext) {
+    let (mut helm, cx) = super::replace_with_tests::window_with_marked_template(
+        cx,
+        session("a").invocation("true"),
+        fields,
+    );
+    let mut hosts = fixture_hosts(&[0, 8]);
+    for host in &mut hosts.entries {
+        host.value["yolo_without_asking"] = true.into();
+    }
+    helm.push(CollectionChanges {
+        collection: hosts.collection,
+        meta: hosts.meta,
+        upsert: hosts.entries,
+        remove: Vec::new(),
+    });
+    settle(cx);
+    (helm, cx)
+}
+
+/// Leave focus behind on the tab the template hides. Only a fresh Enter after
+/// that tab reappears may submit, even if GPUI redraws for an earlier key.
+fn enter_on_inactive_tab(
+    helm: &mut FakeHelm,
+    cx: &mut VisualTestContext,
+    tab: &str,
+    path: &str,
+) -> serde_json::Value {
+    use super::launch_tests::sent_to;
+
+    assert!(read(cx, |launcher, _, cx| launcher
+        .chosen_host(cx)
+        .unwrap()
+        .yolo_without_asking));
+    super::replace_with_tests::tab_to_chip(cx, tab);
+    assert_eq!(selected_state(cx, tab), Some(true));
+    keys(cx, crate::actions::QUICK_LAUNCH_CHORD);
+    assert_eq!(selected_state(cx, tab), Some(false));
+    assert_eq!(focused_id(cx).as_deref(), Some(tab));
+    assert!(sent_to(helm, cx, path).is_empty());
+
+    keys(cx, "enter");
+    assert!(sent_to(helm, cx, path).is_empty(), "switching tabs");
+    assert_eq!(selected_state(cx, tab), Some(true));
+    assert_eq!(focused_id(cx).as_deref(), Some(tab));
+    // keys() would present the new tab before the rapid second press.
+    test_support::press(cx, "enter", false);
+    test_support::release(cx, "enter");
+    assert!(sent_to(helm, cx, path).is_empty(), "before presentation");
+    test_support::show_next_frame(cx);
+    assert_eq!(focused_id(cx).as_deref(), Some(tab));
+    test_support::press(cx, "enter", true);
+    test_support::release(cx, "enter");
+    assert!(sent_to(helm, cx, path).is_empty(), "held Enter");
+    keys(cx, "enter");
+    let sent = sent_to(helm, cx, path);
+    assert_eq!(sent.len(), 1, "fresh Enter on {tab}: {sent:?}");
+    sent.into_iter().next().unwrap().body.unwrap()
+}
+
+/// A command template can hide a YOLO agent while its tab keeps focus. Enter
+/// must show that agent before another press can start it (R-YPHS5).
+#[gpui::test]
+fn enter_reveals_the_inactive_agent_tab_before_launch(cx: &mut TestAppContext) {
+    use farhelm_proto::launcher::{LauncherKind, TemplateFields};
+
+    let (mut helm, cx) = tab_switch_window(
+        cx,
+        TemplateFields {
+            kind: Some(LauncherKind::Command),
+            command: Some("true".into()),
+            yolo: Some(false),
+            ..Default::default()
+        },
+    );
+    let mut start = LaunchDraft::new(Some(1), "~".into(), None);
+    start.edit_folder("/src/app".into());
+    start.choose_harness(LaunchHarness::OpenCode, None, None);
+    cx.update(|window, cx| assert!(open(start, &Mark::take(cx), window, cx).is_some()));
+    answer_catalog(&mut helm, cx, Some(serde_json::json!([])));
+    assert_eq!(
+        node_of(cx, "launcher-permissions-YOLO").unwrap().toggled,
+        Some(gpui::Toggled::True)
+    );
+    let body = enter_on_inactive_tab(&mut helm, cx, "launcher-tabs-Agent", "/api/sessions");
+    let selection: LaunchSelection = serde_json::from_value(body["launch"].clone()).unwrap();
+    assert_eq!(selection.harness, LaunchHarness::OpenCode);
+    assert_eq!(selection.permissions, Some(LaunchPermission::Yolo));
+}
+
+/// The reverse switch requires a fresh press even for a safe command. In
+/// Replace with that press also authorizes deleting the running source.
+#[gpui::test]
+fn enter_reveals_the_inactive_command_tab_before_replace(cx: &mut TestAppContext) {
+    use farhelm_proto::launcher::{LauncherKind, TemplateFields};
+
+    let (mut helm, cx) = tab_switch_window(
+        cx,
+        TemplateFields {
+            kind: Some(LauncherKind::Agent),
+            agent: Some(LaunchHarness::Bash),
+            ..Default::default()
+        },
+    );
+    assert!(cx.update(|window, cx| super::entry::open_replace_with("a", window, cx)));
+    answer_catalog(&mut helm, cx, None);
+    test_support::click(cx, "launcher-tabs-Command");
+    click_in_body(cx, "launcher-yolo-No");
+    assert_eq!(draft(cx).command.command, "true");
+    assert_eq!(draft(cx).command.yolo, Some(false));
+    assert!(
+        name_of(cx, "launcher-source-warning")
+            .unwrap()
+            .contains("replacing kills the agent")
+    );
+    let body = enter_on_inactive_tab(
+        &mut helm,
+        cx,
+        "launcher-tabs-Command",
+        "/api/sessions/a/replace",
+    );
+    assert_eq!(body["with"]["command"]["command"], "true");
+    assert_eq!(body["with"]["command"]["yolo"], false);
+    assert_eq!(body["only_if_nothing_alive"], false);
+}
+
+/// Enter on an already selected Agent tab launches even if a setup read started when the arrow key brought it back.
 /// Specified: Grok Build 2.x chosen, the Command tab shown, then Left to the Agent tab and Enter there, with the answer
 /// (setup on) arriving before the next frame: one session starts.
 #[gpui::test]

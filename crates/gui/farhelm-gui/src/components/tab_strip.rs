@@ -10,10 +10,9 @@
 //!   wrapping at the ends (the old strip had two tabs and swapped between them); Home and End go to the first and last.
 //!   Each also chooses the tab it lands on, as the old strip did.
 //! - **Enter chooses, then runs the owner's main action**, through [`TabStrip::on_enter`] and the choice controls'
-//!   shared Enter rule ([`super::on_enter_choice`]): the old launcher's `enter_choice`, where Enter on a launch-kind
-//!   tab applied it and launched (R-YPHS5: the launch-kind tab is a choice button, and "Enter on one applies that
-//!   choice and then launches"). A held Enter does nothing, so holding it never launches twice. Without `on_enter`,
-//!   Enter chooses. Space and a click choose.
+//!   shared Enter rule ([`super::on_enter_choice`]). The launcher uses that order to tell whether Enter switched
+//!   tabs and needs to wait for another press (R-YPHS5). A held Enter does nothing. Without `on_enter`, Enter
+//!   chooses. Space and a click choose.
 //! - **The look**: a row of tabs over a one-pixel rule. The default draws the chosen tab with the accent fill and
 //!   inverse ink. The launcher uses [`TabStrip::underlined`] to put the accent beneath its chosen tab.
 //!
