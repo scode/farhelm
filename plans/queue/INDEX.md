@@ -5,7 +5,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [landing 64e6d5] `refresh-before-launcher-wake.md` — Require a fresh press when a host falls asleep before New or Clone can launch.
 - [landing 5fe6bf] `keep-modal-window-controls.md` — Keep the window title bar usable over dialogs.
 - [landing 042e2a] `contain-modal-input-focus.md` — Keep input-method text inside the active dialog, question or menu.
-- [complete] `scroll-dialog-messages.md` — Make long dialog messages scrollable from the keyboard by default.
+- [landing c5ec27] `scroll-dialog-messages.md` — Make long dialog messages scrollable from the keyboard by default.
 - [complete] `rank-usable-launcher-results.md` — Rank matching agents above unavailable folder choices in launcher search.
 - [complete] `explain-disconnected-stop.md` — Explain when Escape or Ctrl+C could not send Stop because chat was disconnected.
 - [complete] `explain-queued-turn-waits.md` — Explain why messages are still queued and show when a take-back is pending.
