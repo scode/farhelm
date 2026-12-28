@@ -1,6 +1,7 @@
 // Only the offline container stages this module's dependencies. Keep the import dynamic so the
 // scripted proof on another machine never needs the SDK. The public contract used below is
 // https://code.claude.com/docs/en/agent-sdk/typescript (0.3.354).
+import { dirname } from "node:path";
 import { pathToFileURL } from "node:url";
 import { denial, key, provider, toolId } from "./messages.ts";
 
@@ -11,24 +12,74 @@ interface Request {
   signal: AbortSignal;
 }
 
-/** The staged files come from setup, outside the disposable sample project. The marker records
- * the runner's network check. It cannot by itself establish that the container is isolated. */
-function staged(variable: string, dir: string) {
-  const path = Deno.env.get(variable);
-  if (!path?.startsWith("/") || Deno.realPathSync(path).startsWith(dir + "/")) {
-    throw new Error(`missing or misplaced ${variable}`);
+/** Explicit policy refusals have stable reasons. Unexpected filesystem failures propagate. */
+export class Refused extends Error {
+  override name = "Refused";
+}
+
+/** Check both the staged executable and the version the SDK eventually reports. */
+export function checkVersion(actual: unknown) {
+  if (actual !== "2.1.354") throw new Refused("wrong CLI version");
+}
+
+type Paths = { home: string; config: string; cli: string; sdk: string };
+
+/** Only the Rust fixture grants trust, for one canonical directory. No terminal settings are read
+ * or edited. The isolation flag records the runner's namespace check and cannot establish it.
+ * Keep even the SDK import behind this boundary. Query could load project code before any input. */
+export function withStartup<T>(
+  dir: string,
+  env: Record<string, string | undefined>,
+  launch: (paths: Paths) => T,
+): T {
+  if (env.FH_PROOF_ISOLATED !== "1") throw new Refused("unisolated");
+  const project = Deno.realPathSync(dir);
+  if (env.FH_PROOF_TRUSTED_PROJECT !== project) throw new Refused("untrusted project");
+  if (!env.HOME?.startsWith("/") || !env.CLAUDE_CONFIG_DIR?.startsWith("/")) throw new Refused("missing profile");
+  const home = Deno.realPathSync(env.HOME);
+  if (project === "/" || home === project || home.startsWith(project + "/")) throw new Refused("covers home");
+
+  // Rust makes these siblings in a fresh TestDir. Detect drift in the effective environment
+  // after the wrapper, before the SDK gets either directory.
+  const root = dirname(project);
+  const config = Deno.realPathSync(env.CLAUDE_CONFIG_DIR);
+  if (
+    project !== dir || project !== root + "/project" || home !== root + "/home" || config !== root + "/config" ||
+    ![project, home, config].every((path) => Deno.statSync(path).isDirectory)
+  ) throw new Refused("unexpected fixture layout");
+
+  // Setup verifies the pair and mounts it read-only. Never execute a replacement to identify it.
+  const cli = env.FH_PROOF_CLI;
+  if (!cli) throw new Refused("missing CLI");
+  try {
+    if (Deno.realPathSync(cli) !== "/stage/claude" || cli !== "/stage/claude" || !Deno.statSync(cli).isFile) {
+      throw new Refused("wrong CLI");
+    }
+  } catch (error) {
+    if (error instanceof Deno.errors.NotFound) throw new Refused("missing CLI");
+    throw error;
   }
-  return path;
+  const sdk = env.FH_PROOF_SDK;
+  if (sdk !== "/stage/sdk/sdk.mjs" || Deno.realPathSync(sdk) !== sdk || !Deno.statSync(sdk).isFile) {
+    throw new Refused("wrong SDK");
+  }
+  return launch({ home, config, cli, sdk });
+}
+
+/** Compare the wrapper's actual cwd with the one the client asked for before admitting it. */
+export async function start(dir: string, pending: (id: string, request: string) => Promise<void>) {
+  if (Deno.cwd() !== dir) throw new Error("expected isolated fixture");
+  return await withStartup(dir, Deno.env.toObject(), (paths) => joined(dir, pending, paths));
 }
 
 /** Hold exactly one SDK callback open while the Rust client goes away. The input stream stays open
  * until teardown so disconnecting never ends a Query or starts a new one with resume. */
-export async function start(dir: string, pending: (id: string, request: string) => Promise<void>) {
-  if (Deno.env.get("FH_PROOF_ISOLATED") !== "1" || Deno.cwd() !== dir) throw new Error("expected isolated fixture");
-  const cli = staged("FH_PROOF_CLI", dir);
-  const home = staged("HOME", dir);
-  const config = staged("CLAUDE_CONFIG_DIR", dir);
-  const { query } = await import(pathToFileURL(staged("FH_PROOF_SDK", dir)).href);
+async function joined(
+  dir: string,
+  pending: (id: string, request: string) => Promise<void>,
+  { home, config, cli, sdk }: Paths,
+) {
+  const { query } = await import(pathToFileURL(sdk).href);
   const peer = provider(dir);
   const sessionId = crypto.randomUUID();
   const input = Promise.withResolvers<unknown>();
@@ -114,7 +165,7 @@ export async function start(dir: string, pending: (id: string, request: string) 
       throw new Error("SDK ended before result");
     })();
     const init = await Promise.race([live.initializationResult(), result]);
-    if (init.claude_code_version !== "2.1.354") throw new Error("unexpected CLI version");
+    checkVersion(init.claude_code_version);
     peer.check(0);
     return {
       prompt(uuid: string, text: string) {
