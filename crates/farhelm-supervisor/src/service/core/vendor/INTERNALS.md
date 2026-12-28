@@ -1,10 +1,10 @@
 # Vendor report admission: internals
 
-Rules for changing per-harness report admission for Codex, Grok, Muse and OMP. The claim, pin and compare-and-swap rules
-that admission shares, and where a launch sets up Grok's reporter or clears Muse's pin, are in the parent's
-`INTERNALS.md`. The five admission steps are in `crates/farhelm-supervisor/src/service/capture/CONTRACT.md`. Default
-attribution and the Claude and Antigravity rules are in that directory's `INTERNALS.md`, which reading lists for this
-module do not include.
+Rules for changing per-harness report admission for Codex, Grok, Muse and OMP. The parent's `INTERNALS.md` covers the
+shared capture claim and Grok reporter setup. The store contract (`../../../store/CONTRACT.md`) covers report pins,
+atomic updates to the pin and conversation, and when relaunch clears the Muse pin. The five admission steps are in
+`crates/farhelm-supervisor/src/service/capture/CONTRACT.md`. Default attribution and the Claude and Antigravity rules
+are in that directory's `INTERNALS.md`, which reading lists for this module do not include.
 
 ## Summary
 
