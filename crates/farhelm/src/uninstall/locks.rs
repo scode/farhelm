@@ -158,15 +158,21 @@ impl InstallationLocks {
     /// for a running install, or refuse. The folder is created if missing,
     /// as for every operation (design, section 2): an app moved elsewhere is
     /// still uninstalled under the one lock its installers take.
-    pub(super) fn acquire(applications: &Path) -> Result<Self> {
+    /// Only the manual removal instructions need the selected app's path.
+    pub(super) fn acquire(applications: &Path, app_root: &Path) -> Result<Self> {
         Self::acquire_waiting(
             applications,
+            app_root,
             farhelm_supervisor::installation::TERMINAL_LOCK_WAIT,
         )
     }
 
     /// [`Self::acquire`] with the wait as a parameter, for tests.
-    pub(super) fn acquire_waiting(applications: &Path, wait: std::time::Duration) -> Result<Self> {
+    pub(super) fn acquire_waiting(
+        applications: &Path,
+        app_root: &Path,
+        wait: std::time::Duration,
+    ) -> Result<Self> {
         use farhelm_supervisor::installation::{
             CompatLockError, InstallLockError, lock_installation, take_compat_lock_folder,
         };
@@ -176,7 +182,9 @@ impl InstallationLocks {
                 "another Farhelm install or uninstall is running right now; wait for it to finish, \
                  then retry uninstall; nothing was removed"
             ),
-            Err(InstallLockError::Unsupported(path)) => return Err(unsupported_refusal(&path)),
+            Err(InstallLockError::Unsupported(path)) => {
+                return Err(unsupported_refusal(&path, app_root));
+            }
             Err(error) => return Err(error).context("taking the installation lock"),
         };
         let compat = match take_compat_lock_folder(&lock) {
@@ -199,13 +207,15 @@ impl InstallationLocks {
 
 /// A retry can't supply missing volume support. Give the manual steps here
 /// since uninstall hasn't even reached the supervisor stop.
-fn unsupported_refusal(path: &Path) -> anyhow::Error {
+/// The lock failed before the recheck, so we only know the app path from the preview.
+fn unsupported_refusal(lock_path: &Path, app_root: &Path) -> anyhow::Error {
     anyhow::anyhow!(
         "{} is on a volume where files cannot be locked, so uninstall cannot tell what \
          still uses Farhelm. Nothing was removed. To remove Farhelm anyway, quit it and \
          everything started from it. {MAC_MANUAL_REMOVAL_RESTART_STEP} Then delete \
-         ~/Applications/Farhelm.app by hand. {MAC_MANUAL_REMOVAL_COMMAND_STEP}",
-        super::path_text(path)
+         {} by hand. {MAC_MANUAL_REMOVAL_COMMAND_STEP}",
+        super::path_text(lock_path),
+        super::path_text(app_root)
     )
 }
 
@@ -502,19 +512,21 @@ mod tests {
     }
 
     /// The installation lock can fail before uninstall stops the supervisor.
-    /// The refusal must name the unsupported volume, put the restart first and spare unrelated commands.
+    /// Name the failed lock separately from the moved app, escape its newline,
+    /// and put the restart before deletion while sparing unrelated commands.
     /// Exercise the message directly since the test volume supports locks.
     #[test]
     fn an_unsupported_installation_lock_requires_restart_before_deletion() {
         let path = Path::new("/example/Applications");
-        let refusal = unsupported_refusal(path).to_string();
+        let app_root = Path::new("/example/Moved\nApps/Farhelm.app");
+        let refusal = unsupported_refusal(path, app_root).to_string();
         assert_eq!(
             refusal,
             "\"/example/Applications\" is on a volume where files cannot be locked, so uninstall cannot tell what \
              still uses Farhelm. Nothing was removed. To remove Farhelm anyway, quit it and \
              everything started from it. Farhelm's background service keeps running after you quit \
              the app, so reboot your Mac with \"Reopen windows when logging back in\" turned off. \
-             Don't open Farhelm again until you've finished removing it. Then delete ~/Applications/Farhelm.app \
+             Don't open Farhelm again until you've finished removing it. Then delete \"/example/Moved\\x0aApps/Farhelm.app\" \
              by hand. Remove the command at ~/.local/bin/farhelm only if it belongs to this installation. \
              Leave other links and wrappers alone."
         );
@@ -536,9 +548,12 @@ mod tests {
         let zero = std::time::Duration::ZERO;
         let home = tempfile::tempdir().expect("home");
         let applications = home.path().join("Applications");
-        let held = InstallationLocks::acquire_waiting(&applications, zero).expect("taken");
+        let app_root = home.path().join("Moved/Farhelm.app");
+        assert!(!applications.exists());
+        let held =
+            InstallationLocks::acquire_waiting(&applications, &app_root, zero).expect("taken");
         assert!(applications.is_dir(), "created to be locked");
-        let refusal = InstallationLocks::acquire_waiting(&applications, zero)
+        let refusal = InstallationLocks::acquire_waiting(&applications, &app_root, zero)
             .err()
             .expect("a held installation lock refuses")
             .to_string();
@@ -549,7 +564,7 @@ mod tests {
         drop(held);
         assert!(!applications.join(".farhelm-app.lock").exists());
         fs::create_dir(applications.join(".farhelm-app.lock")).expect("an older tool's folder");
-        let refusal = InstallationLocks::acquire_waiting(&applications, zero)
+        let refusal = InstallationLocks::acquire_waiting(&applications, &app_root, zero)
             .err()
             .expect("an older tool's folder refuses")
             .to_string();

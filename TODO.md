@@ -51,9 +51,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Plan follow-ups
 
-- **Name the selected Mac app in manual removal advice.** When locking fails, give the actual path even if the app
-  moved. Keep deletion manual and retain the ownership check for the Terminal command. From plan
-  `qualify-uninstall-link-removal`. Plan: `plans/queue/mac-uninstall-app-path.md`.
 - **Explain when a helper uses an existing folder.** Preserve and test both explicit and later-template folder overrides
   for a checkout template. Correct the manual and rule. Keep rejecting templates that set a host, sandbox or container.
   From plan `agent-command-guidance`. Effort: `efforts/user-experience-tweaks.md`. Plan:

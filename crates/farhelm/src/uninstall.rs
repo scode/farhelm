@@ -452,15 +452,16 @@ fn lock_and_recheck(
     app_supervisors: &[AppSupervisor],
 ) -> Result<HeldLocks> {
     let macos = inputs.ownership.platform == ownership::PlatformArtifacts::Macos;
-    // The installer's bin-directory lock exists only for the flat layout;
-    // the app layout's installer takes only the lock beside the bundle.
+    // Only the flat layout uses the bin-directory lock. On the Mac we
+    // still lock Applications even if the app has moved (R-PPCBS).
     let install = match plan {
         ownership::OwnershipPlan::Flat(flat) => Some(locks::InstallLock::acquire(&flat.root)?),
         ownership::OwnershipPlan::App(_) => None,
     };
     let installation = match plan {
-        ownership::OwnershipPlan::App(_) if macos => Some(locks::InstallationLocks::acquire(
+        ownership::OwnershipPlan::App(app) if macos => Some(locks::InstallationLocks::acquire(
             &home.join("Applications"),
+            &app.root,
         )?),
         _ => None,
     };
