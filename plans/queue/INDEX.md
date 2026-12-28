@@ -9,7 +9,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [landing 70fffc] `agent-stop-card-live-tabs.md` — Show live status and open terminal tab counts on agent Stop cards. Refuse Stop if the card showed zero at approval and a tab is open at the check.
 - [landing c0602e] `prompt-strip-agent-name.md` — Show the session's agent before the model in the Farhelm prompt strip, even before settings arrive.
 - [complete] `direct-agent-web-labels.md` — Open Markdown web links from their labels in Farhelm replies, including Cmd-click through a tunnel on Mac.
-- [complete] `indent-work-summaries.md` — Indent work summaries and their expanded details so replies stand out.
+- [landing 5a66b1] `indent-work-summaries.md` — Indent work summaries and their expanded details so replies stand out.
 - [complete] `codex-context-meter.md` — Show context used in Codex sessions and retain the reading through supervisor updates.
 - [complete] `conversation-recovery-messages.md` — Explain why a chat can't be restored and what Delete would remove.
 - [complete] `delete-refusal-messages.md` — Distinguish an exited shell awaiting cleanup from an unreachable helper when Delete refuses.
