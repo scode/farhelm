@@ -62,10 +62,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   disabled-hooks-restart-promises-availability.md. From plan `claude-settings-flag-clash`. Plan:
   `plans/queue/remember-skipped-tracking.md`.
 
-- **Test a session connection that times out after a greeting.** Exercise the full session connection path. Assert
-  timeout independently of shell exit and verify that host output stays private outside the in-app report. From plan
-  `ignore-remote-shell-startup-banners`. Plan: `plans/queue/test-session-greeting-timeout.md`.
-
 - **Keep configuration transfer failures visible through cancellation and close.** Cancelling the file picker keeps the
   previous result until another file check starts. Use the page's events for completion. Test that Settings records an
   export or import-check failure before resuming a waiting close. Earlier finished failures must not block a later

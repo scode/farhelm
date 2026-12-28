@@ -9442,12 +9442,13 @@ mod tests {
         .expect("the ordinary retry ladder should continue after the deadline");
     }
 
-    /// Observe real SSH diagnostics without becoming another process owner.
-    /// The production transport still launches the instance-injected executable;
-    /// the test only gets readiness and late-marker observations to await.
+    /// Observe SSH dials through the production transport and an injected
+    /// executable. Only the optional first dial clone keeps the child alive.
+    /// Tests that need it for stdout must drop it before testing cancellation.
     struct ObservedSshTransport {
         system: SystemTransport,
         observations: watch::Sender<Vec<SshObservation>>,
+        first_dial: Mutex<Option<tokio::sync::oneshot::Sender<SshDiagnostics>>>,
     }
 
     impl HostTransport for ObservedSshTransport {
@@ -9462,6 +9463,9 @@ mod tests {
                     self.observations.send_modify(|observations| {
                         observations.push(ssh.observation());
                     });
+                    if let Some(sender) = self.first_dial.lock().unwrap().take() {
+                        let _ = sender.send(ssh.clone());
+                    }
                 }
                 Ok(connection)
             })
@@ -9532,6 +9536,19 @@ mod tests {
         });
     }
 
+    /// The stderr drainer can beat the hello reader. Wait for the full
+    /// escaped greeting before cancelling a read or advancing the clock.
+    async fn wait_for_stdout_lead(ssh: &SshDiagnostics, lead: &str) {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while ssh.stdout_lead() != lead {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("missing greeting: {:?}", ssh.snapshot()));
+        assert!(ssh.snapshot().exit.is_none());
+    }
+
     /// A hung shell leaves the scan in flight. Cancelling the read must
     /// retain the greeting for Hosts and the reason alone for the actor.
     /// The child signals readiness after writing its whole greeting.
@@ -9560,13 +9577,7 @@ mod tests {
             result = reader.read(&mut buf) => panic!("the reader must still be waiting: {result:?}"),
             () = async {
                 wait_for_ssh_line(&observation, b"fixture ready").await;
-                // The pipes have independent readiness. Cancel only after
-                // the pending read has consumed the entire greeting.
-                tokio::time::timeout(Duration::from_secs(5), async {
-                    while !ssh.stdout_lead().contains("stalled greeting") {
-                        tokio::task::yield_now().await;
-                    }
-                }).await.unwrap_or_else(|_| panic!("greeting never arrived: {:?}", ssh.snapshot()));
+                wait_for_stdout_lead(&ssh, r#"The host printed "stalled greeting" · "#).await;
             } => {}
         }
         drop(reader);
@@ -9586,6 +9597,135 @@ mod tests {
         );
         assert!(!error.contains("stalled greeting"), "{error}");
         assert!(ssh.stdout_lead().contains("stalled greeting"));
+    }
+
+    /// A shell can print a greeting and hang before starting the proxy.
+    /// The attempt deadline must publish the startup advice on the first
+    /// retry while keeping the greeting exclusive to the Hosts report.
+    #[farhelm_testtrace::test]
+    async fn a_stalled_greeting_reaches_only_hosts_on_the_first_retry() {
+        let captured = crate::test_capture::current();
+        let directory = tempfile::tempdir().unwrap();
+        // Keep stdout open without echoing the helm's hello or emitting
+        // the start marker. Only the manager's deadline should end the dial.
+        let program = diagnostic_ssh_program(
+            directory.path(),
+            r"printf 'private-welcome\033end'; echo 'fixture ready' >&2; exec /bin/sleep 60",
+        );
+        let store = HelmStore::open(&directory.path().join("helm.db"))
+            .await
+            .unwrap();
+        let host = store
+            .add_ssh_host("greeting.example", None, None)
+            .await
+            .unwrap();
+        let (sender, first) = tokio::sync::oneshot::channel();
+        let (observations, dials) = watch::channel(Vec::new());
+        let transport = Arc::new(ObservedSshTransport {
+            system: SystemTransport::with_ssh_program(directory.path(), program),
+            observations,
+            first_dial: Mutex::new(Some(sender)),
+        });
+        let manager = ConnectionManager::start(store, transport, Cadence::default())
+            .await
+            .unwrap();
+        let ssh = tokio::time::timeout(Duration::from_secs(5), first)
+            .await
+            .expect("no SSH dial")
+            .unwrap();
+        let observation = ssh.observation();
+        wait_for_ssh_line(&observation, b"fixture ready").await;
+        let lead = r#"The host printed "private-welcome\u{1b}end" · "#;
+        wait_for_stdout_lead(&ssh, lead).await;
+        drop(ssh);
+        tokio::time::pause();
+        tokio::time::advance(CONNECT_ATTEMPT_TIMEOUT).await;
+        let state = tokio::time::timeout(
+            CONNECT_BACKOFF[0],
+            manager.wait_for_state(host, |state| {
+                matches!(
+                    state,
+                    HostState::Connecting {
+                        attempt: 1,
+                        stage: ConnectionStage::WaitingToConnect,
+                        ..
+                    }
+                )
+            }),
+        )
+        .await
+        .expect("missing first retry wait")
+        .unwrap();
+        assert_eq!(dials.borrow().len(), 1);
+        let HostState::Connecting {
+            last_error: Some(error),
+            ..
+        } = state
+        else {
+            panic!("expected a failed attempt: {state:?}");
+        };
+        let row = manager
+            .snapshots()
+            .into_iter()
+            .find(|row| row.id == host)
+            .unwrap();
+        let refusal =
+            crate::sessions::session_refusal_for_test(host, manager.status(host).unwrap());
+        manager.shutdown_and_wait().await;
+
+        assert!(
+            error.contains("connection attempt did not complete within 20s"),
+            "{error}"
+        );
+        assert!(
+            error.contains(&StartupBannerError::Timeout.to_string()),
+            "{error}"
+        );
+        assert!(
+            error.contains("finish without printing anything"),
+            "{error}"
+        );
+        assert!(
+            !error.contains(&StartupBannerError::Ended.to_string()),
+            "{error}"
+        );
+        assert!(
+            error.contains("SSH exit status is not yet known"),
+            "{error}"
+        );
+        assert!(!error.contains("SSH exited with status"), "{error}");
+        assert!(refusal.contains(&error), "{refusal}");
+        let detail = &row.connection_failure.as_ref().unwrap().detail;
+        assert!(detail.starts_with(lead), "{detail}");
+        assert!(detail.contains(&error), "{detail}");
+        assert!(
+            !detail.contains('\x1b')
+                && !detail.contains("Exit status:")
+                && !detail.contains(" · Signal:"),
+            "{detail}"
+        );
+        for public in [error.as_str(), &refusal, &format!("{row:?}")] {
+            assert!(!public.contains("private-welcome"), "{public}");
+        }
+        let failures = crate::test_capture::matching(&captured, "host connection attempt failed");
+        assert!(
+            failures.iter().any(|event| {
+                event.fields.get("destination").map(String::as_str) == Some("greeting.example")
+                    && event.fields.get("error") == Some(&error)
+                    && event.span_fields.get("host") == Some(&host.to_string())
+            }),
+            "missing failure event for the timed-out dial"
+        );
+        assert!(
+            captured
+                .matching_events(|event| event
+                    .fields
+                    .values()
+                    .chain(event.span_fields.values())
+                    .any(|value| value.contains("private-welcome")))
+                .expect("the capture must cover every event")
+                .is_empty()
+        );
     }
 
     /// Live progress must come from the marker, and that proof must survive
@@ -9614,6 +9754,7 @@ mod tests {
         let transport = Arc::new(ObservedSshTransport {
             system: SystemTransport::with_ssh_program(directory.path(), program),
             observations: watch::channel(Vec::new()).0,
+            first_dial: Mutex::new(None),
         });
         let manager = ConnectionManager::start(store, transport.clone(), Cadence::default())
             .await

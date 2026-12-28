@@ -854,14 +854,15 @@ fn connected_session(
     Ok((claim, client))
 }
 
-/// Exercise the refusal returned to a session caller with the real failed
-/// dial's public state and private diagnostic, without fabricating a session.
+/// Exercise a session refusal with the failed dial's public state.
+/// Only the Hosts snapshot carries the private diagnostic.
 #[cfg(test)]
 pub(crate) fn session_refusal_for_test(host: store::HostId, status: manager::HostStatus) -> String {
-    connected_session(host, status)
+    let error = connected_session(host, status)
         .err()
-        .expect("the host has no connected client")
-        .to_string()
+        .expect("the host has no connected client");
+    // Agent replies include every cause, so a leak anywhere in the chain matters.
+    format!("{error:#}")
 }
 
 /// Restart needs the saved launch both for endpoint checks and to decide
