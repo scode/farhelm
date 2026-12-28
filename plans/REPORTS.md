@@ -20,7 +20,6 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`remove-prompt-strip-exp`](reports/remove-prompt-strip-exp.report.md) landed 2026-12-27 in #7052: Remove `· exp` from the Farhelm prompt strip
 - [`qualify-uninstall-link-removal`](reports/qualify-uninstall-link-removal.report.md) landed 2026-12-27 in #7055: Protect unrelated Terminal commands in Mac removal advice.
 - [`codex-model-confirm-and-notices`](reports/codex-model-confirm-and-notices.report.md) landed 2026-12-28 in #7058, #7061, #7062: Show the selected Codex model immediately, confirm switches for Restart, and handle startup notices
-- [`route-launcher-search`](reports/route-launcher-search.report.md) landed 2026-12-28 in #7075: Expose search rules to the launcher view.
 - [`refresh-before-launcher-wake`](reports/refresh-before-launcher-wake.report.md) landed 2026-12-28 in #7069: Require a fresh press when a host falls asleep before New or Clone can launch.
 - [`keep-modal-window-controls`](reports/keep-modal-window-controls.report.md) landed 2026-12-28 in #7076: Keep the window title bar usable over dialogs.
 - [`contain-modal-input-focus`](reports/contain-modal-input-focus.report.md) landed 2026-12-28 in #7077: Keep input-method text inside the active dialog, question or menu.
