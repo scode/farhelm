@@ -19,8 +19,8 @@ terminal-core part.
 - R-KXXMT: The ⚡ mark is a nullable template name in the helm's shared preferences; clicking another bolt moves it,
   clicking the lit bolt clears it.
 - R-W7W3F: To be marked or launched directly, agent templates (the default kind) need an agent, command templates a
-  nonblank command, custom agents a registration ID. The same rule applies to launching a combined sequence directly. A
-  marked template that does not qualify can still be unmarked.
+  nonblank command, custom agents a registration ID. The same completeness test applies to a combined sequence. A
+  complete sequence can still require New under R-KP0KP. A marked template that does not qualify can still be unmarked.
 - R-6Q7WN: An agent may set or clear the ⚡ mark via `farhelm agent template create`/`edit` behind an approval card; the
   helm applies the Templates editor's eligibility rule.
 - R-ERVXQ: Renaming the marked template moves the mark to the new name atomically with the rename. Deleting it clears
@@ -112,8 +112,9 @@ terminal-core part.
   New opens with the error.
 - R-HMNHB: An armed sequence, including a refused one, keeps typing and the ending Enter or Escape out of the session. A
   refusal never becomes a launch when the busy work finishes.
-- R-KP0KP: Enter applies the queued templates in order and launches like quick launch; inside the launcher it applies to
-  the draft without launching.
+- R-KP0KP: Enter applies the queued templates in order. Outside the launcher they launch like quick launch unless
+  R-2456G requires New and a fresh Launch. Show surviving automatic losses of model, effort or approval choices even
+  when New never appears. Inside the launcher Enter applies to the draft without launching.
 - R-KQ634: An unbound key in a sequence opens Templates with a hint at Enter outside the launcher, or shows a refusal
   below the command field inside it.
 - R-KANNM: Outside the launcher a sequence refusal reveals New with the draft; an incomplete result opens New with a
@@ -172,10 +173,11 @@ test:crates/gui/farhelm-gui/src/templates/editor_tests.rs::the_quick_launch_line
 ### R-W7W3F: What may be marked or launched directly
 
 A template with no launch kind is judged as an agent launch. Custom counts as a complete agent choice only with a
-registration ID. The same rule decides whether a template or a combined sequence can launch directly. A marked template
-that does not qualify can still be unmarked.
+registration ID. The same completeness test applies to a combined sequence. A complete sequence can still require New
+under R-KP0KP. A marked template that does not qualify can still be unmarked.
 
 enforced_by: test:crates/gui/farhelm-gui/src/templates/shortcuts_tests.rs::only_a_launchable_template_may_be_marked,
+test:crates/gui/farhelm-gui/src/templates/dispatch_tests.rs::an_escalating_sequence_waits_for_a_fresh_launch,
 test:crates/gui/farhelm-gui/src/templates/dialog_tests.rs::an_ineligible_bolt_is_unavailable_unless_it_is_lit
 
 ### R-6Q7WN: An agent's mark writes
@@ -520,12 +522,16 @@ test:crates/gui/farhelm-gui/src/templates/armed_tests.rs::the_prefix_from_a_term
 ### R-KP0KP: What Enter does
 
 Apply the stacking rules in R-GGHZ4. A direct launch goes through the same defaults, validation and admission as quick
-launch. In the session launcher each completed sequence is one refusal unit, and the pill says "apply" instead of
-"launch".
+launch. If R-2456G requires a warning, show it in New and wait for a fresh Launch before submitting. Show any model,
+effort or approval choices the sequence dropped automatically and never restored or explicitly replaced or cleared, even
+when New never appears. In the session launcher each completed sequence is one refusal unit, and the pill says "apply"
+instead of "launch".
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/templates/sequence_tests.rs::enter_applies_in_order_through_the_captured_bindings,
 test:crates/gui/farhelm-gui/src/templates/dispatch_tests.rs::a_sequences_enter_launches_unseen,
+test:crates/gui/farhelm-gui/src/templates/dispatch_tests.rs::an_escalating_sequence_waits_for_a_fresh_launch,
+test:crates/gui/farhelm-gui/src/templates/dispatch_tests.rs::an_unseen_sequence_reports_the_lost_model,
 test:crates/gui/farhelm-gui/src/templates/dispatch_tests.rs::a_sequence_in_the_launcher_applies_or_refuses_there, review
 
 ### R-KQ634: An unbound key in a sequence

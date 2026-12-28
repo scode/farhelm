@@ -599,6 +599,7 @@ fn is_banner(notice: &Notice) -> bool {
     match notice {
         Notice::ConnectionLost
         | Notice::WaitingLaunch(_)
+        | Notice::TemplateChoices(_)
         | Notice::UpgradeHighlightsOptOutFailed
         | Notice::HostSetupNotStarted
         | Notice::HostCommand(_)
@@ -751,6 +752,7 @@ pub(crate) fn banner((sequence, notice): (u64, Notice)) -> AnyElement {
         | Notice::VoiceInputFailed(_)
         | Notice::MicrophoneNotChanged(..)
         | Notice::TransferDropped(_)
+        | Notice::TemplateChoices(_)
         | Notice::SessionsSkipped(_) => Banner::new(words),
         Notice::UpgradeHighlightsOptOutFailed => open_settings_banner(
             &notice,

@@ -79,11 +79,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   separately for files already sending and files never started. Keep arrival uncertain for the former and preserve the
   scroll limit. From plan `background-file-uploads`. Plan: `plans/queue/name-interrupted-uploads.md`.
 
-- **Reveal looser permissions before a template sequence launches.** Open New before dispatch when the sequence loosens
-  an earlier template's permission. Visibly report dropped model, effort or approval choices even on a direct launch.
-  Preserve explicit field precedence and built-in starting defaults. From plan `launcher-and-template-form-polish`.
-  Plan: `plans/queue/surface-sequence-choice-loss.md`.
-
 - **Explain remote localhost links on Linux approval cards and omit Always allow.** On Linux, when an agent on a remote
   host asks to open a loopback URL (`R-RN9SB`, excluding port 0), update the approval card to name the remote host and
   port, explain that opening directly reaches this computer instead, and replace Allow and Always allow with Open and

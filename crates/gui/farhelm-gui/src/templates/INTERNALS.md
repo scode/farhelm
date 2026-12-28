@@ -20,8 +20,10 @@ in the root parts `templates` and `templates-quick-launch`.
   pointer input is not blocked yet (the known gap of R-QSX65).
 - R-2CBD0: Once the catalog read answers, the batch applies to the unseen draft through the one application path, all or
   none, against the catalog. A refusal shows New with that origin's prefill and the reason.
-- R-AFV1Z: `stacked_quick_launch_eligible` decides whether the prepared draft starts unseen through the launcher's own
-  submit path or is shown with the origin's banner; the launcher's own checks keep their authority.
+- R-AFV1Z: An escalating direct sequence reveals New before submission and waits for a fresh Launch. If the user moved
+  on, the form waits behind a notice that says it needs review. Start the red warning when shown. Otherwise
+  `stacked_quick_launch_eligible` decides whether the prepared draft starts unseen through the launcher's own submit
+  path or is shown with the origin's banner. The launcher's own checks keep their authority.
 - R-J3WHH: A launcher started unseen is marked never shown until first drawn; if its success opens the session with that
   mark standing, the sidebar's Rename opens in naming mode unless `name_session_on_quick_launch` is false.
 - R-7T8S2: From the submit on, a quick launch's outcome is the launcher's; the dispatcher watches no reply.
@@ -107,13 +109,16 @@ in the root parts `templates` and `templates-quick-launch`.
   direct template application (R-JAC03). No template provenance is tracked.
 - R-04NHW: Switching the launch type keeps an omitted initial prompt in the draft; only a supported final launch can
   send it.
-- R-4XYRN: The permission-escalation banner is judged once per batch, comparing the draft after the batch's last agent
-  switch or default-permission reset (`permissions: null`) with the draft before the batch, unless that template or a
-  later one explicitly named the final permission mode.
-- R-N3XR3: A template batch computes the launcher's changed-settings notice once, from the net difference between the
-  Agent draft before the batch and after it; it omits the permission sentence when the red escalation banner already
-  explains it, and leaves an existing notice alone when no template edited the agent type, custom agent, model, effort,
-  permissions or permission flags.
+- R-4XYRN: Judge permission escalation once per batch. In a visible launcher compare the draft after the batch's last
+  agent switch or default-permission reset (`permissions: null`) with the draft before the batch, unless that template
+  or a later one explicitly named the final permission mode. Outside it, only a sequence ending on an agent compares
+  permissions under R-5RZZ4. Undo always restores the pre-batch draft.
+- R-N3XR3: Compute the changed-settings notice once from the net difference between the Agent draft before the batch and
+  after it. For direct sequences include automatic losses of earlier templates' choices. Explicit replacements,
+  intentional clears and restorations cancel a loss. Show the remaining losses on the visible form even on Command, or
+  in one window notice at application if starting unseen. Omit the permission sentence when the red escalation banner
+  already explains it. Leave an existing notice alone when no template edited the agent type, custom agent, model,
+  effort, permissions or permission flags.
 - R-6BFEX: A template's GitHub destination is parsed as `owner/repo` before anything applies (else the whole batch is
   refused) and is chosen as a repository suggestion pick is; saving in the app refuses text that does not parse.
 - R-7G3WV: The snapshot reads a chosen managed-checkout repository as the destination, an unchosen repository query as
@@ -201,13 +206,19 @@ test:dispatch_tests.rs::a_refused_mark_opens_new_unchanged_with_the_refusal
 
 ### R-AFV1Z: Start unseen or show, and the launcher keeps its authority
 
-A coarse fold over launch kind, agent and command (`stacked_quick_launch_eligible`) then decides whether to start the
-draft through the launcher's own submit path without drawing it, or to show it with the origin's banner and the agent
-choices' notice the batch left. A New opened before any templates apply goes through `launcher::entry::open_with`, the
-same path as New's button, with its refusal. The launcher's check, catalog, host and admission keep their authority, and
-a draft its own check refuses is shown at once with that reason.
+An escalating direct sequence reveals New before submission and waits for a fresh Launch (R-2456G). If the user moved
+on, the form waits behind the launch notice (R-680DB) as awaiting review. Start the red warning's lifetime only when the
+form appears. The incomplete-result hint still applies only to incomplete results (R-KANNM).
+
+Otherwise a coarse fold over launch kind, agent and command (`stacked_quick_launch_eligible`) decides whether to start
+the draft through the launcher's own submit path without drawing it, or to show it with the origin's banner and the
+agent choices' notice the batch left. A New opened before any templates apply goes through `launcher::entry::open_with`,
+the same path as New's button, with its refusal. The launcher's check, catalog, host and admission keep their authority,
+and a draft its own check refuses is shown at once with that reason.
 
 enforced_by: test:dispatch_tests.rs::an_incomplete_mark_opens_new_with_its_choices_and_banner,
+test:dispatch_tests.rs::an_escalating_sequence_waits_for_a_fresh_launch,
+test:dispatch_tests.rs::a_parked_sequence_warns_when_revealed,
 test:dispatch_tests.rs::a_draft_the_launcher_refuses_is_shown_with_its_reason
 
 ### R-J3WHH: Naming a quick-launched session
@@ -565,13 +576,18 @@ enforced_by: test:apply_tests.rs::an_unrelated_template_leaves_a_dormant_prompt_
 
 ### R-4XYRN: The escalation banner is judged once per batch
 
-The escalation banner is judged once per batch (R-2456G, R-5RZZ4): the Agent-tab draft right after the batch's last
-agent switch or explicit default-permission reset (`permissions: Some(None)`) is compared with the Agent-tab choices
-from before the batch, also when the batch started on the Command tab, and suppressed only when that template or a later
-one explicitly named a permission mode (`permissions: Some(Some(_))`). Later edits that switch to the Command tab keep
-the earlier Agent-tab snapshot.
+Judge the escalation banner once per batch (R-2456G, R-5RZZ4). In a visible launcher compare the Agent-tab draft right
+after the batch's last agent switch or explicit default-permission reset (`permissions: Some(None)`) with the Agent-tab
+choices from before the batch, also when the batch started on the Command tab. Suppress the warning only when that
+template or a later one explicitly named a permission mode (`permissions: Some(Some(_))`). Later edits that switch to
+the Command tab keep the earlier Agent-tab snapshot.
+
+Outside the launcher only a sequence ending on an agent compares permissions under R-5RZZ4. Undo always restores the
+whole pre-batch draft, even when the safer mode came from a template in the sequence.
 
 enforced_by: test:apply_tests.rs::escalation_is_judged_once_for_the_batch,
+test:apply_tests.rs::direct_sequence_compares_every_earlier_agent,
+test:apply_tests.rs::direct_sequence_ending_on_command_keeps_its_own_answer,
 test:apply_tests.rs::a_template_switch_compares_the_agent_draft_kept_on_command,
 test:apply_tests.rs::an_earlier_reset_does_not_hide_a_later_escalation,
 test:apply_tests.rs::the_last_reset_compares_with_the_start_of_the_batch,
@@ -584,11 +600,16 @@ test:apply_tests.rs::templates_that_return_to_the_first_agent_still_raise_the_ba
 
 Intermediate edits during replay (R-P14BV) report nothing. Folder-only, name-only, prompt-only, wrapper-only and
 Command-tab templates leave the notice alone. A batch that edits one of the fields above replaces or clears it, also
-when the batch ends on the Command tab, where the notice waits with the Agent draft. What a template cleared or chose on
-purpose is not reported as lost, and neither is a permission nobody had chosen. A real net loss of model, effort or
-permission is explained for the final agent, without calling a shell an agent (R-6PA0Z).
+when the batch ends on the Command tab, where the notice waits with the Agent draft. The exception is a direct sequence.
+Report automatic losses of earlier templates' choices once on the visible form even on Command, or in one window notice
+at application if starting unseen (R-KP0KP). Exclude restored choices, intentional clears, explicit replacements and
+permissions nobody had chosen. A real net loss of model, effort or permission is explained for the final agent, without
+calling a shell an agent (R-6PA0Z).
 
 enforced_by: test:apply_tests.rs::a_template_naming_approve_never_reports_the_intermediate_yolo,
+test:apply_tests.rs::direct_sequence_reports_only_surviving_losses,
+test:dispatch_tests.rs::an_unseen_sequence_reports_the_lost_model,
+test:dispatch_tests.rs::a_sequence_ending_on_command_shows_lost_choices,
 test:apply_tests.rs::a_later_switch_can_keep_a_templates_permission_choice,
 test:apply_tests.rs::an_unavailable_mode_is_reported_without_an_escalation,
 test:apply_tests.rs::a_switch_reports_a_lost_permission_even_if_the_new_agent_offers_it,

@@ -34,6 +34,9 @@ pub enum Notice {
     /// Open launcher brings back the newest form of this kind. Its owner withdraws the notice once no form
     /// waits behind it, including on a reset (R-1ZYR9, R-G2CDR).
     WaitingLaunch(Rc<WaitingLaunch>),
+    /// A sequence applied without opening New. These are the launcher's
+    /// own choice explanations, independent of whether the launch succeeds.
+    TemplateChoices(SharedString),
     /// An answer to an agent's approval card arrived after its request had stopped waiting (answered elsewhere,
     /// expired, or its session gone), so it did not take effect. `always` is set after an Always allow, whose host
     /// setting the helm stores before it looks for the request. Drawn by the approval region above its waiting
@@ -158,7 +161,7 @@ impl Notice {
             Notice::MicrophoneNotChanged(action, reason) => {
                 microphone_sentence(action, reason).accessible_name()
             }
-            Notice::VoiceInputFailed(message) => message.clone(),
+            Notice::VoiceInputFailed(message) | Notice::TemplateChoices(message) => message.clone(),
             Notice::TransferDropped(dropped) => dropped.text().into(),
             Notice::UpgradeHighlightsOptOutFailed => {
                 "Couldn't turn off What's new popups. Try again under Settings → App.".into()
@@ -200,6 +203,7 @@ impl Notice {
             Notice::ConnectionLost
             | Notice::LateAnswer { .. }
             | Notice::VoiceInputFailed(_)
+            | Notice::TemplateChoices(_)
             | Notice::TransferDropped(_)
             | Notice::UpgradeHighlightsOptOutFailed
             | Notice::HostSetupNotStarted
@@ -276,6 +280,8 @@ pub(crate) enum WaitingReason {
     Refused,
     Question,
     MoreChoices,
+    /// The launcher needs a fresh press after showing a permission increase.
+    Review,
 }
 
 /// The newest form and how many more wait behind it. Only the kind identifies the banner for posting and
@@ -347,6 +353,9 @@ impl WaitingLaunch {
                     self.subject(words.text(format!("Answer a question before {verb} ")), fallback)
                         .text(".")
                 }
+                (WaitingReason::Review, _) => self
+                    .subject(words.text("Review permissions before starting "), "a new session")
+                    .text("."),
                 (WaitingReason::MoreChoices, _) => self
                     .subject(words.text("Finish choosing settings before starting "), "a new session")
                     .text("."),
@@ -422,6 +431,9 @@ impl WaitingLaunch {
             }
             (LaunchNotice::NotStarted, WaitingReason::MoreChoices, _) => {
                 "Reopen the session launcher to finish choosing settings"
+            }
+            (LaunchNotice::NotStarted, WaitingReason::Review, _) => {
+                "Open the session launcher to review the permission change"
             }
             (LaunchNotice::NotStarted, WaitingReason::Refused, LaunchAction::Start) => {
                 "Reopen the session launcher with your settings to see why it didn't start"

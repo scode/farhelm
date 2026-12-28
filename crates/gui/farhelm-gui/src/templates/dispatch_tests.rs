@@ -1400,6 +1400,330 @@ fn a_sequence_that_cannot_launch_opens_new(cx: &mut TestAppContext) {
     );
 }
 
+/// Give the sequence a choice of second agent. Codex owns gpt-x. OpenCode
+/// loses both that model and Guarded, Claude only the model.
+fn sequence_choices(helm: &mut FakeHelm, cx: &mut VisualTestContext) {
+    push(
+        helm,
+        cx,
+        templates_with_all(vec![
+            template(
+                "fresh",
+                TemplateFields {
+                    model: Some(Some("gpt-x".into())),
+                    permissions: Some(Some(LaunchPermission::Guarded)),
+                    name: Some("review".into()),
+                    ..fresh_codex()
+                },
+            ),
+            template(
+                "repo",
+                TemplateFields {
+                    destination: Some(TemplateDestination::Github("acme/bar".into())),
+                    ..TemplateFields::default()
+                },
+            ),
+            template(
+                "oc",
+                TemplateFields {
+                    agent: Some(LaunchHarness::OpenCode),
+                    ..TemplateFields::default()
+                },
+            ),
+            template(
+                "claude",
+                TemplateFields {
+                    agent: Some(LaunchHarness::Claude),
+                    ..TemplateFields::default()
+                },
+            ),
+            template(
+                "cmd",
+                TemplateFields {
+                    kind: Some(LauncherKind::Command),
+                    ..TemplateFields::default()
+                },
+            ),
+        ]),
+    );
+    assert!(!any_open(cx), "the sequence starts outside New");
+}
+
+/// The red banner already explains the permission change. The model loss needs
+/// its own line, and this complete launch needs neither a refusal nor a hint.
+fn assert_sequence_warning(cx: &mut VisualTestContext) {
+    assert_eq!(
+        launcher::escalation_tests::banner(cx).as_deref(),
+        Some("Permissions changed: Guarded → YOLO - OpenCode doesn't support Guarded.")
+    );
+    assert_eq!(
+        label(cx, "launcher-choice-notice").as_deref(),
+        Some("Cleared model because a later template changed the setup.")
+    );
+    assert_eq!((note(cx), refusal(cx), banner(cx)), (None, None, None));
+    assert!(cx.update(|_, cx| notices::posted(cx).is_empty()));
+}
+
+/// A complete sequence that dropped Guarded must show New before the first create.
+/// Neither repeating the sequence's Enter nor dismissing the warning gives permission
+/// to launch. Even Launch leaves the host's separate YOLO question unanswered.
+#[gpui::test]
+fn an_escalating_sequence_waits_for_a_fresh_launch(cx: &mut TestAppContext) {
+    let (mut helm, cx) = window(cx, None);
+    sequence_choices(&mut helm, cx);
+    keys(
+        cx,
+        &format!("{SEQUENCE_PREFIX_CHORD} f r e s h space o c enter"),
+    );
+    assert!(creates(&mut helm, cx).is_empty());
+    assert_sequence_warning(cx);
+    let draft = launcher::view_tests::shown_draft(cx);
+    assert_eq!(draft.agent.harness, Some(LaunchHarness::OpenCode));
+    assert_eq!(draft.name.value(), "review");
+    assert!(launcher::view_tests::shown_search_focus_and_text(cx).0);
+    crate::focus_tests::held(cx, "enter");
+    assert!(creates(&mut helm, cx).is_empty());
+    test_support::click(cx, "launcher-escalation-dismiss");
+    assert!(creates(&mut helm, cx).is_empty());
+    assert_eq!(launcher::escalation_tests::banner(cx), None);
+    assert_eq!(launcher::view_tests::shown_draft(cx), draft);
+
+    test_support::click(cx, "launcher-launch");
+    let [create]: [FakeCommand; 1] = creates(&mut helm, cx).try_into().expect("one fresh launch");
+    assert!(!unseen(cx));
+    let body = create.body.as_ref().unwrap();
+    assert_eq!(body["launch"]["harness"], "open_code");
+    assert_eq!(body["launch"]["permissions"], "yolo");
+    assert_ne!(body["confirm_yolo"], true);
+    refuse_for_yolo(&mut helm, cx, create.id);
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+    assert!(label(cx, "yolo-reason").is_some());
+    assert!(creates(&mut helm, cx).is_empty());
+}
+
+/// Undo must go all the way back past Codex. A fresh ordinary New here would
+/// inherit the remote session's folder and a previous launch's YOLO choice.
+/// Replaying the same sequence inside New compares against that restored
+/// draft. There was no agent or explicit permission on it to warn about.
+#[gpui::test]
+fn undo_restores_the_intrinsic_draft_before_the_sequence(cx: &mut TestAppContext) {
+    let (mut helm, cx) = window(cx, None);
+    push(&mut helm, cx, fixture_hosts(&[0, 8]));
+    remember_codex(&mut helm, cx, "yolo", "last-wrapper");
+    open_listed(&mut helm, cx, "remote", (9, "identity9", "/srv/remote"));
+    sequence_choices(&mut helm, cx);
+    keys(cx, &format!("{SEQUENCE_PREFIX_CHORD} 1 space o c enter"));
+    let (sent, reads) = creates_and_history_reads(&mut helm, cx);
+    assert!(sent.is_empty());
+    assert!(reads > 0, "the revealed form refreshed recent setups");
+    assert_sequence_warning(cx);
+    let draft = launcher::view_tests::shown_draft(cx);
+    assert_eq!(draft.host, Some(1));
+    assert_eq!(draft.folder.value(), "~");
+    assert!(draft.agent.wrapper.is_empty());
+    assert_eq!(draft.name.value(), "review");
+    test_support::click(cx, "launcher-escalation-undo");
+    assert!(creates(&mut helm, cx).is_empty());
+    assert_eq!(
+        launcher::view_tests::shown_draft(cx),
+        launcher::draft::LaunchDraft::new(Some(1), "~".into(), None)
+    );
+    assert_eq!(launcher::escalation_tests::banner(cx), None);
+    assert_eq!(label(cx, "launcher-choice-notice"), None);
+
+    assert!(launcher::view_tests::shown_search_focus_and_text(cx).0);
+    keys(cx, &format!("{SEQUENCE_PREFIX_CHORD} 1 space o c enter"));
+    assert!(creates(&mut helm, cx).is_empty());
+    assert_eq!(
+        launcher::view_tests::shown_draft(cx).agent.harness,
+        Some(LaunchHarness::OpenCode)
+    );
+    assert_eq!(launcher::escalation_tests::banner(cx), None);
+    assert_eq!(label(cx, "launcher-choice-notice"), None);
+    assert!(cx.update(|_, cx| notices::posted(cx).is_empty()));
+}
+
+/// The eight seconds to undo start when the user can see New. An unrelated
+/// keystroke during preparation must leave the form behind a review notice.
+#[gpui::test]
+fn a_parked_sequence_warns_when_revealed(cx: &mut TestAppContext) {
+    let (mut helm, cx) = window(cx, None);
+    sequence_choices(&mut helm, cx);
+    keys(
+        cx,
+        &format!("{SEQUENCE_PREFIX_CHORD} f r e s h space o c enter"),
+    );
+    let held = held_catalog(&mut helm, cx);
+    keys(cx, "x");
+    answer_from_catalog(&mut helm, held, 1);
+    assert!(creates(&mut helm, cx).is_empty());
+    assert!(!any_open(cx));
+    assert_eq!(
+        cx.update(|_, cx| notices::waiting_launch(cx).unwrap().reason),
+        notices::WaitingReason::Review
+    );
+    test_support::advance(cx, Duration::from_secs(9));
+    assert!(text(cx).contains("Review permissions"));
+    test_support::click(cx, "notice-open-launcher-LaunchNotStarted");
+    assert!(creates(&mut helm, cx).is_empty());
+    assert_sequence_warning(cx);
+    test_support::advance(cx, Duration::from_secs(7));
+    assert_sequence_warning(cx);
+}
+
+/// A second Enter can reach New before the user sees the warning. Supply
+/// an explicit folder so the default folder's presentation guard cannot
+/// mask a missing launch guard. Only the press after presentation may send.
+#[gpui::test]
+fn a_sequence_requires_a_presented_warning(cx: &mut TestAppContext) {
+    let (mut helm, cx) = window(cx, None);
+    sequence_choices(&mut helm, cx);
+    keys(
+        cx,
+        &format!("{SEQUENCE_PREFIX_CHORD} p a r t i a l space f r e s h space o c enter"),
+    );
+    let held = held_catalog(&mut helm, cx);
+    keys(cx, "x");
+    answer_from_catalog(&mut helm, held, 1);
+    assert!(creates(&mut helm, cx).is_empty());
+    assert!(cx.update(|window, cx| launcher::launch::open_behind(
+        notices::LaunchNotice::NotStarted,
+        window,
+        cx
+    )));
+    cx.simulate_keystrokes("enter");
+    settle(cx);
+    assert!(creates(&mut helm, cx).is_empty());
+    assert_sequence_warning(cx);
+    keys(cx, "enter");
+    assert_eq!(creates(&mut helm, cx).len(), 1);
+}
+
+/// A checkout preview may never answer. Report the dropped choice while
+/// it is outstanding, without waiting for a create or claiming success.
+#[gpui::test]
+fn a_sequence_reports_loss_while_waiting_for_preview(cx: &mut TestAppContext) {
+    let (mut helm, cx) = window(cx, None);
+    sequence_choices(&mut helm, cx);
+    keys(
+        cx,
+        &format!("{SEQUENCE_PREFIX_CHORD} f r e s h space c l a u d e space r e p o enter"),
+    );
+    let (titles, sent) = run_checkout_traffic(
+        &mut helm,
+        cx,
+        20,
+        |_, _| None,
+        |_, _, titles, _| !titles.is_empty(),
+    );
+    assert_eq!(titles, ["review"]);
+    assert!(sent.is_empty() && !any_open(cx));
+    let posted = cx.update(|_, cx| notices::posted(cx));
+    assert!(
+        matches!(posted.as_slice(), [notices::Notice::TemplateChoices(words)] if words.contains("Cleared model"))
+    );
+}
+
+/// When a complete sequence cannot start, the refusal and the loss
+/// belong on the returned form. No window notice should repeat it.
+#[gpui::test]
+fn a_sequence_refused_at_launch_keeps_the_loss_on_command(cx: &mut TestAppContext) {
+    let (mut helm, cx) = window(cx, None);
+    sequence_choices(&mut helm, cx);
+    keys(
+        cx,
+        &format!("{SEQUENCE_PREFIX_CHORD} f r e s h space c l a u d e space o f f l i n e enter"),
+    );
+    assert!(creates(&mut helm, cx).is_empty());
+    assert!(refusal(cx).unwrap().contains("connected host"));
+    assert!(
+        label(cx, "launcher-choice-notice")
+            .unwrap()
+            .contains("Cleared model")
+    );
+    assert!(cx.update(|_, cx| notices::posted(cx).is_empty()));
+}
+
+/// Losing just the model must leave quick launch and naming intact. The window
+/// announces the loss before a reply and doesn't report it again on success.
+#[gpui::test]
+fn an_unseen_sequence_reports_the_lost_model(cx: &mut TestAppContext) {
+    let (mut helm, cx) = window(cx, None);
+    sequence_choices(&mut helm, cx);
+    keys(
+        cx,
+        &format!("{SEQUENCE_PREFIX_CHORD} f r e s h space c l a u d e enter"),
+    );
+    let [create]: [FakeCommand; 1] = creates(&mut helm, cx).try_into().expect("one create");
+    assert!(unseen(cx) && !any_open(cx));
+    let body = create.body.as_ref().unwrap();
+    assert_eq!(body["launch"]["harness"], "claude");
+    assert!(body["launch"]["model"].is_null());
+    let posted = cx.update(|_, cx| notices::posted_with_sequence(cx));
+    let [(sequence, _)] = posted.as_slice() else {
+        panic!("expected one notice, got {posted:?}")
+    };
+    assert_eq!(
+        test_support::announced(cx, &format!("notice-words-{sequence}")),
+        Some((
+            "Launch sequence — Cleared model because a later template changed the setup.".into(),
+            gpui::accesskit::Live::Polite
+        ))
+    );
+    launcher::launch_tests::created(&mut helm, cx, create.id, "b");
+    assert!(test_support::focus_in(cx, "rename-title"));
+    let after = cx.update(|_, cx| notices::posted_with_sequence(cx));
+    assert!(
+        matches!(after.as_slice(), [(id, _)] if id == sequence),
+        "{after:?}"
+    );
+}
+
+/// An incomplete Command has to explain the loss where it opens. The
+/// hidden Agent tab's YOLO mode cannot turn it into an escalating launch.
+#[gpui::test]
+fn a_sequence_ending_on_command_shows_lost_choices(cx: &mut TestAppContext) {
+    let (mut helm, cx) = window(cx, None);
+    sequence_choices(&mut helm, cx);
+    keys(
+        cx,
+        &format!("{SEQUENCE_PREFIX_CHORD} f r e s h space o c space c m d enter"),
+    );
+    assert!(creates(&mut helm, cx).is_empty());
+    let draft = launcher::view_tests::shown_draft(cx);
+    assert_eq!(draft.tab, launcher::draft::Tab::Command);
+    assert!(banner(cx).is_some());
+    assert_eq!(launcher::escalation_tests::banner(cx), None);
+    let loss = label(cx, "launcher-choice-notice").expect("loss visible on Command");
+    assert!(loss.starts_with("Agent tab — Cleared model"), "{loss}");
+    assert!(cx.update(|_, cx| notices::posted(cx).is_empty()));
+}
+
+/// The last template's bad host refuses the whole sequence. Neither the
+/// earlier name nor warnings about choices that never applied may survive.
+#[gpui::test]
+fn a_refused_sequence_leaves_no_changes_or_warnings(cx: &mut TestAppContext) {
+    let (mut helm, cx) = window(cx, None);
+    sequence_choices(&mut helm, cx);
+    keys(
+        cx,
+        &format!("{SEQUENCE_PREFIX_CHORD} f r e s h space o c space n o w h e r e enter"),
+    );
+    assert!(creates(&mut helm, cx).is_empty());
+    let reason = note(cx).expect("refusal visible");
+    assert!(
+        reason.contains("nowhere") && reason.contains("host"),
+        "{reason}"
+    );
+    assert_eq!(
+        launcher::view_tests::shown_draft(cx),
+        launcher::draft::LaunchDraft::new(Some(1), "~".into(), None)
+    );
+    assert_eq!(launcher::escalation_tests::banner(cx), None);
+    assert_eq!(label(cx, "launcher-choice-notice"), None);
+    assert!(cx.update(|_, cx| notices::posted(cx).is_empty()));
+}
+
 /// Whether the sidebar shows its Hosts panel in place of the session list.
 fn hosts_panel(cx: &mut VisualTestContext) -> bool {
     node(&frame(cx), "hosts-panel").is_some()
@@ -3762,8 +4086,8 @@ fn the_chord_launches_a_templates_wrapper_prefix(cx: &mut TestAppContext) {
     assert!(unseen(cx), "a quick launch New never showed");
 }
 
-/// R-KP0KP: a sequence's templates stack and Enter "directly launches"
-/// when together they make a complete setup, though one alone does not (the old "launch sequence stacks a number
+/// R-KP0KP: Enter launches a complete sequence directly when no permission escalates,
+/// even if one template alone is incomplete (the old "launch sequence stacks a number
 /// template and bolt without showing New"; the pieces are `sequence_tests` and `a_sequences_enter_launches_unseen`).
 /// Specified: with key 1 on `partial` (a folder only) and ⚡ on `go`, the prefix, 1, the ⚡ chord and Enter send one
 /// create of `true` in `/srv/partial`, unseen.
