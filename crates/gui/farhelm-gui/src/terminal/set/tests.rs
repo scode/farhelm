@@ -37,7 +37,9 @@ use crate::operations::HelmMarker;
 use crate::session::Connection;
 use crate::session_list::host_rail::tests::{answer_everything, filtered, one_query};
 use crate::session_list::lifecycle_tests::late_problem;
-use crate::session_list::tests::{change, listing_meta, painted, preferences, selected, session};
+use crate::session_list::tests::{
+    change, listing_meta, painted, preferences, selected, session, within,
+};
 use crate::session_pane::SessionPane;
 use crate::terminal::attached::{AttachedTerminal, STATUS_RECONNECT_ID};
 use crate::terminal::attachments::{self, Offered};
@@ -1818,8 +1820,8 @@ fn assert_copy_cancelled(window: &mut Window<'_>, read: FakeAnswer<Vec<u8>>) {
     );
 }
 
-/// The real pane can release the terminal during a reset before the terminal sees its own retirement. Holding
-/// the terminal in the test would hide that ordering. Either way, only the connection notice should appear.
+/// Let the real pane release the terminal during reset. Keeping it alive here could mask
+/// an extra cancellation notice on release. Only the connection notice should appear.
 #[gpui::test]
 fn a_reset_that_drops_the_terminal_reports_only_the_connection_loss(cx: &mut TestAppContext) {
     let (mut transfers, handle) = FakeTransfers::new();
@@ -1864,7 +1866,7 @@ fn closing_a_tab_cancels_its_copy(cx: &mut TestAppContext) {
 }
 
 /// Finish a save on the selected surface. Starting with an empty list distinguishes
-/// the sidebar handoff from an outcome already waiting when the window was inactive.
+/// a later handoff from an outcome already waiting when the window was inactive.
 fn finish_shown_save(
     window: &mut Window<'_>,
     transfers: &mut FakeTransfers,
@@ -1914,8 +1916,8 @@ fn saved_without_opening() -> farhelm_helm_client::SavedDownload {
     }
 }
 
-/// Keep no strong owner in the test. The pane can drop its set during the connection
-/// notification, before the terminal or chat gets its own retirement callback.
+/// Leave the surface lifetime to the pane. The fading save must reach Downloads
+/// even when the reset also drops the last reference to the terminal or chat.
 #[gpui::test]
 fn a_reset_keeps_the_save_even_when_the_pane_releases_the_surface(cx: &mut TestAppContext) {
     let (mut transfers, handle) = FakeTransfers::new();
@@ -1942,6 +1944,173 @@ fn a_reset_keeps_the_save_even_when_the_pane_releases_the_surface(cx: &mut TestA
     settle(window.cx);
     assert!(view.upgrade().is_none());
     assert_eq!(waiting_saves(&mut window).len(), 1);
+}
+
+/// Give saves and copies the same reason so that only the surrounding text distinguishes them.
+fn refused_transfer() -> farhelm_helm_client::TransferError {
+    farhelm_helm_client::TransferError::Refused {
+        status: 403,
+        message: "permission denied".into(),
+    }
+}
+
+/// Reconnect the same chat and shell. The connection notice accounts for any work still in
+/// flight. A finished download must never add a second notice on this path.
+fn reset_chat_and_shell(window: &mut Window<'_>) {
+    window.helm.break_channel();
+    settle(window.cx);
+    assert!(
+        window
+            .cx
+            .update(|_, cx| crate::session::current_store(cx).is_none())
+    );
+    window.helm.connect(direct_snapshot(&["t1"]));
+    settle(window.cx);
+    assert!(
+        window
+            .cx
+            .update(|_, cx| crate::session::current_store(cx).is_some())
+    );
+    assert_eq!(
+        window.cx.update(|_, cx| notices::posted(cx)),
+        [Notice::ConnectionLost]
+    );
+}
+
+/// The pane drops the whole set on reset. Keep only weak handles so the test cannot
+/// extend the time available for handoff. Both failures must survive once, even with identical file names,
+/// titles and reasons, whichever tab the user was reading (R-9XT34).
+#[gpui::test]
+fn a_reset_keeps_the_shell_and_chat_failures_once(cx: &mut TestAppContext) {
+    for show_chat in [false, true] {
+        let mut app = cx.new_app();
+        let (mut transfers, handle) = FakeTransfers::new();
+        let (mut window, _agents, chat) = sent_while_starting_with(&mut app, &["t1"], Some(handle));
+        let failure = "Download failed: permission denied, File: notes.txt";
+        finish_shown_save(&mut window, &mut transfers, Err(refused_transfer()));
+        assert_eq!(
+            test_support::label(window.cx, "terminal-file-message-line").as_deref(),
+            Some(failure)
+        );
+        click(window.cx, T1_TAB);
+        assert_eq!(window.chosen().as_deref(), Some("t1"));
+        let tab = window.stream_of(Some("t1"));
+        window.go_live(tab, "shell");
+        finish_shown_save(&mut window, &mut transfers, Err(refused_transfer()));
+        let shell = {
+            let set = window.set();
+            window
+                .cx
+                .update(|_, cx| set.read(cx).shown().unwrap().downgrade())
+        };
+        if show_chat {
+            click(window.cx, AGENT_TAB_ID);
+            assert_eq!(window.chosen(), None);
+        }
+        assert_eq!(
+            test_support::label(window.cx, "terminal-file-message-line").as_deref(),
+            Some(failure)
+        );
+        assert!(waiting_saves(&mut window).is_empty());
+        assert!(notice_texts(&mut window).is_empty());
+
+        reset_chat_and_shell(&mut window);
+        assert!(chat.upgrade().is_none());
+        assert!(shell.upgrade().is_none());
+        let ids = waiting_saves(&mut window);
+        assert_eq!(ids.len(), 2);
+
+        // A second reset keeps the same two occurrences. Only closing the panel after
+        // both came into view clears them, and a third reset must leave them cleared.
+        reset_chat_and_shell(&mut window);
+        assert_eq!(waiting_saves(&mut window), ids);
+        click(window.cx, "rail-downloads");
+        settle(window.cx);
+        let nodes = test_support::frame(window.cx);
+        for id in ids {
+            let words = "Downloading notes.txt from a failed: permission denied";
+            assert!(
+                within(&nodes, &format!("download-result-{id}"))
+                    .iter()
+                    .any(|node| test_support::spoken(node) == Some(words)),
+                "missing failure for download {id}"
+            );
+        }
+        click(window.cx, "downloads-close");
+        settle(window.cx);
+        assert!(waiting_saves(&mut window).is_empty());
+        reset_chat_and_shell(&mut window);
+        assert!(waiting_saves(&mut window).is_empty());
+    }
+}
+
+/// Another window taking over also retires the session. A finished failure
+/// must already be in Downloads while this window waits to reconnect.
+#[gpui::test]
+fn displacement_keeps_a_finished_download_failure(cx: &mut TestAppContext) {
+    let (mut transfers, handle) = FakeTransfers::new();
+    let mut window = open_with_transfers(cx, snapshot(&[]), Some(handle));
+    let main = window.stream_of(None);
+    window.go_live(main, "notes.txt");
+    finish_shown_save(&mut window, &mut transfers, Err(refused_transfer()));
+    window.helm.displace();
+    settle(window.cx);
+    assert_eq!(waiting_saves(&mut window).len(), 1);
+    assert!(notice_texts(&mut window).is_empty());
+}
+
+/// A copy that fails after a save can replace its failure on the same line. The old failure
+/// still has a pending notice for a host outage. Rebuilding Downloads from those notices would
+/// resurrect the row the user cleared. The copy itself never belongs in Downloads.
+#[gpui::test]
+fn a_reset_leaves_a_cleared_download_and_its_replacing_copy_failure_alone(cx: &mut TestAppContext) {
+    let (mut transfers, handle) = FakeTransfers::new();
+    let mut window = open_with_transfers(cx, snapshot(&[]), Some(handle));
+    let main = window.stream_of(None);
+    window.go_live(main, "notes.txt");
+    let copy = pending_copy(&mut window, &mut transfers);
+    finish_shown_save(&mut window, &mut transfers, Err(refused_transfer()));
+    copy.answer(Err(refused_transfer()));
+    settle(window.cx);
+    assert_eq!(waiting_saves(&mut window).len(), 1);
+    click(window.cx, "rail-downloads");
+    settle(window.cx);
+    click(window.cx, "downloads-close");
+    settle(window.cx);
+    assert!(waiting_saves(&mut window).is_empty());
+    assert_eq!(
+        test_support::label(window.cx, "terminal-file-message-line").as_deref(),
+        Some("Copy failed: permission denied")
+    );
+    window.helm.break_channel();
+    settle(window.cx);
+    window.helm.connect(snapshot(&[]));
+    settle(window.cx);
+    assert!(waiting_saves(&mut window).is_empty());
+    assert_eq!(
+        window.cx.update(|_, cx| notices::posted(cx)),
+        [Notice::ConnectionLost]
+    );
+}
+
+/// Hiding the chat voluntarily already took its fading success off screen. A reset must
+/// preserve neither that save nor a failure the user explicitly dismissed on the shell.
+#[gpui::test]
+fn a_reset_leaves_a_dismissed_failure_and_a_hidden_success_alone(cx: &mut TestAppContext) {
+    let (mut transfers, handle) = FakeTransfers::new();
+    let (mut window, _agents, _chat) = sent_while_starting_with(cx, &["t1"], Some(handle));
+    finish_shown_save(&mut window, &mut transfers, Ok(saved_without_opening()));
+    click(window.cx, T1_TAB);
+    assert_eq!(window.chosen().as_deref(), Some("t1"));
+    let tab = window.stream_of(Some("t1"));
+    window.go_live(tab, "shell");
+    finish_shown_save(&mut window, &mut transfers, Err(refused_transfer()));
+    click(window.cx, "terminal-file-message-line");
+    settle(window.cx);
+    assert!(!drawn(window.cx, "terminal-file-message-line"));
+    assert!(waiting_saves(&mut window).is_empty());
+    reset_chat_and_shell(&mut window);
+    assert!(waiting_saves(&mut window).is_empty());
 }
 
 /// A voluntary switch drops the same terminal without retaining a success.

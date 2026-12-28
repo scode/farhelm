@@ -4581,6 +4581,9 @@ impl DirectAgentView {
             self.links.covered(cx);
         }
         self.links.retire_copy(cx);
+        // A parked chat loses its status line on reset too. End the copy
+        // first so clearing a failure cannot restore its progress.
+        self.links.leave_session(cx);
         self.interrupt_voice(Stopped::Disconnected, cx);
         self.forget_stops();
         self.opener = None;
