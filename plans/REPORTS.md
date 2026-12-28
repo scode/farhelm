@@ -8,7 +8,6 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`recipe-delete-keeps-snapshots`](reports/recipe-delete-keeps-snapshots.report.md) landed 2026-12-27 in #6940: Keep usable Tensorlake snapshots on Cancel and restore survivors after failed recipe deletion.
 - [`recover-waiting`](reports/recover-waiting.report.md) landed 2026-12-27 in #6951: Recover waiting messages after a host reboot.
 - [`mac-activation`](reports/mac-activation.report.md) landed 2026-12-27 in #6956: Use the first Mac click only to activate Farhelm.
-- [`launcher-labels`](reports/launcher-labels.report.md) landed 2026-12-27 in #7006: Match launcher, template and accessibility labels to the controls.
 - [`agent-command-guidance`](reports/agent-command-guidance.report.md) landed 2026-12-27 in #7005, #7015, #7017: Clarify agent command help, restart guidance and checkout errors.
 - [`chat-and-file-guidance`](reports/chat-and-file-guidance.report.md) landed 2026-12-27 in #7003, #7010, #7013: Clarify chat status, credential settings and file errors.
 - [`host-install-guidance`](reports/host-install-guidance.report.md) landed 2026-12-27 in #7012: Clarify host controls, installation and uninstall messages.
