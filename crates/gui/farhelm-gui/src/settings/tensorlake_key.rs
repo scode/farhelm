@@ -704,7 +704,7 @@ impl TensorlakeKey {
     ) {
         // The check can start several saves after the close question. Let the prompt judge initial focus
         // from that answer or the latest Close or Escape, including input before this check went out.
-        let mark = self.save_receipt.editor_press(*mark);
+        let mark = self.save_receipt.close_press().unwrap_or(*mark);
         let question = Question::new(
             tensorlake_unconfirmed::save_key("tensorlake-key-question", entries),
             Answer::new(
@@ -724,7 +724,7 @@ impl TensorlakeKey {
         let form = cx.weak_entity();
         let question = prompt::ask_inline(
             question,
-            mark.as_ref(),
+            &mark,
             move |_, window, cx| {
                 let _ = form.update(cx, |form, cx| form.save_checked(&key, window, cx));
             },

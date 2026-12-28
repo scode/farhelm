@@ -99,17 +99,17 @@ error rule and its full list of best-effort exceptions are in the global part.
   command. In Settings and Host settings, only the switch and its short label are click targets for an immediate switch
   change. The explanation stays selectable and copyable without changing the setting, including during a save.
 - R-NR1D5: Closing Settings first waits for an outstanding save (the check before a Tensorlake key's save included),
-  Test, Clear (a host's **Clear cache** aside) or Delete, or a configuration export or import inspection. A refusal
-  keeps it open, and any input meanwhile cancels the close (exceptions in detail).
+  Test, Clear (a host's **Clear cache** aside) or Delete. A refusal keeps it open, and any input meanwhile cancels the
+  close (exceptions in detail). During a configuration transfer (R-5YFKT), a request to close Settings does nothing.
 - R-NS0X3: Closing Settings with unsaved changes asks once (again only if Discard had to wait for work, in detail),
-  naming the affected forms, with **Keep editing**, **Discard** and **Save** (page shown, an unseen refused Save or
-  failed export that is shown first, Discard staying open for either failure if still unseen, and the exception for a
-  recipe being deleted, in detail).
+  naming the affected forms, with **Keep editing**, **Discard** and **Save** (page shown in detail). A refused Save
+  nobody has seen can take precedence and can keep Settings open after Discard (detail, including a recipe being
+  deleted).
 - R-MBG7X: A saving close sends saves one at a time; the first failure, a credential replacement that missed hosts while
   closing, two different unsaved Tensorlake keys, a Tensorlake key whose save has to ask first (R-QAZZH), or an earlier
-  refused Save or failed export nobody has seen (R-NS0X3) keep Settings open. Whenever a saving close stops, show the
-  affected page directly if the user waited. After the user moved on, preserve page, search, focus and text and show
-  what failed even during search (precedence and other stops in detail).
+  refused Save nobody has seen (R-NS0X3) keep Settings open. Whenever a saving close stops, show the affected page
+  directly if the user waited. After the user moved on, preserve page, search, focus and text and show what failed even
+  during search (precedence and other stops in detail).
 - R-7HPJ6: Settings close answers and page Saves apply only to the drafts present when they started; one with nothing
   left to save when its turn comes is skipped, and new or changed drafts stay in Settings for a fresh action.
 - R-56SP9: If a dialog or menu opened from Settings, an unanswered Tensorlake key question, an inline Delete
@@ -130,18 +130,22 @@ error rule and its full list of best-effort exceptions are in the global part.
   memberships, pins and their order, mutes, read marks and recent remote folders go away even for hosts that come back.
   Credentials require an unencrypted opt-in and ordinary SSH host outbound tunnels a separate opt-in (defaults, locking
   and warnings in detail). Only same-version imports are guaranteed, and an import whose outcome is unknown is reported
-  as one that may have replaced the configuration. Each card shows its own progress and results and scrolls them into
-  view as they change on the open, uncovered page (Import also under its own question). Opening or cancelling the file
-  picker keeps the previous Import result. Starting another file check clears it. A failed export nobody has seen marks
-  the page in the section list and keeps Settings open (R-NS0X3, R-MBG7X). A destination or file chosen after Settings
-  has gone exports or imports nothing, and a notice says so.
+  as one that may have replaced the configuration. Refuse either transfer with a reason while work a close waits for or
+  a closing Save is running. From the press through the native panel, work, import question and outcome, keep Export &
+  import modal. Block all other Settings input, including queued input and closing, without replay. Show progress.
+  Cancelling the picker keeps the prior result. Starting a new check clears the old Import result. Export leaves drafts
+  alone. Show terminal failures, including uncertainty after closing the import question, until acknowledged with OK.
+  Keep definite replacement refusals in the question (R-D49ES). Return to the same page with each card's own result in
+  view when it changes. Keep long messages readable by scrolling. Restore focus under R-DK175 and R-EN4P4. Reset and
+  covered or interrupted imports follow R-YBFYG and R-818J3. A destination or file chosen after Settings has gone
+  exports or imports nothing, and a notice says so.
 - R-818J3: An import is refused while a Settings save, Test, Clear or Delete a close waits for, a leftover list's Delete
   question or Delete, a **Clear cache** started since Settings opened and still running, an unanswered Tensorlake key
-  question, a launch or a host-registry change is in flight, or, once its file is chosen, while a question, dialog or
-  menu is open over Settings; a launch is refused while an import is out. Choosing the file otherwise shows Export &
-  import again and takes back a close of Settings still under way. A path that is not valid UTF-8 is refused before
-  sending, and a blocker that needs a deletion, or this machine's own host never having connected to this Farhelm or
-  having an unresolved identity conflict (R-CC2S1), withholds the confirming answer.
+  question, a launch or a host-registry change is in flight. If another question, dialog or menu covers the transfer
+  when the file is chosen, import nothing and post a notice. A launch is refused while an import is out. During
+  inspection, moving on (R-8E0C9) prevents the question opening and the page says so. A path that is not valid UTF-8 is
+  refused before sending, and a blocker that needs a deletion, or this machine's own host never having connected to this
+  Farhelm or having an unresolved identity conflict (R-CC2S1), withholds the confirming answer.
 
 ## Rules
 
@@ -447,15 +451,14 @@ test:crates/gui/farhelm-gui/src/settings/tests.rs::ctrl_f_keeps_focus_in_a_setti
 The results are grouped in cards by section, with matching words emphasized and the current result marked with the
 selection fill.
 
-A control that is unavailable when its result is chosen (a switch or select still loading, an export opt-in locked under
-R-5YFKT) can't take focus, so the result shows the top of its section and focus stays in the search field. A switch or
-select that becomes available before the user does anything else then takes focus. A locked export opt-in doesn't.
+A control that is unavailable when its result is chosen (a switch or select still loading) can't take focus, so the
+result shows the top of its section and focus stays in the search field. A switch or select that becomes available
+before the user does anything else then takes focus.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/settings/search/tests.rs::search_skips_hidden_sections_and_enters_the_selected_switch,
 test:crates/gui/farhelm-gui/src/settings/search/tests.rs::idle_auto_suspend_search_reveals_the_picker,
 test:crates/gui/farhelm-gui/src/settings/search/tests.rs::a_top_result_reveals_the_start_of_the_current_scrolled_page,
-test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::searching_for_a_locked_opt_in_shows_it_without_moving_focus_later,
 review
 
 ### R-X1F3D: Escape in search
@@ -510,8 +513,8 @@ test:crates/gui/farhelm-gui/src/hosts/settings/tests.rs::a_click_held_while_a_pe
 ### R-NR1D5: Closing waits for outstanding work
 
 Closing, from Escape or either Close control, first waits for a save (the check before a Tensorlake key's save
-included), Test, Clear or Delete still out, a switch's save included, and for a configuration export or the helm's
-inspection of a file to import (R-5YFKT). Recipe builds and deletes, leftover cleanup, clearing a host's cached
+included), Test, Clear or Delete still out, a switch's save included. During a configuration transfer (R-5YFKT), a
+request to close Settings does nothing. Recipe builds and deletes, leftover cleanup, clearing a host's cached
 repositories, Create SSH key and turning on lingering for a container host (R-8A4M7) carry on by themselves and do not
 hold it. A refusal among the awaited operations keeps Settings open on its page, and any input in the meantime cancels
 that close.
@@ -520,27 +523,22 @@ enforced_by: test:crates/gui/farhelm-gui/src/settings/tests.rs::escape_waits_for
 test:crates/gui/farhelm-gui/src/settings/checkouts.rs::clear_cache_refuses_import_but_allows_close,
 test:crates/gui/farhelm-gui/src/settings/tests.rs::a_refused_switch_save_keeps_a_waiting_close_open_on_its_page,
 test:crates/gui/farhelm-gui/src/settings/tests.rs::input_after_a_waiting_close_cancels_it,
-test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::a_waiting_close_receives_the_transfer_failure_before_paint,
-test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::input_takes_back_a_close_waiting_for_export,
-test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::a_second_close_waits_only_for_the_remaining_save,
+test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::an_export_leaves_drafts_and_ignores_close,
+test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::an_import_keeps_settings_modal_through_replacement,
 test:crates/gui/farhelm-gui/src/settings/tensorlake_key_tests.rs::a_close_waits_for_the_check_and_stops_at_its_question,
 review
 
 ### R-NS0X3: The unsaved-changes question
 
-After any outstanding work (R-NR1D5), closing with unsaved changes asks once. Two failures come before the question. One
-is a Save, from a page or the close question, refused after the user moved on, when its form kept no unsaved edit and
-the page has not been on screen since. The other is a failed export nobody has seen (R-5YFKT). A close shows that page
-with its error instead of asking or closing, one failure per close. Once they have been seen, the next close goes on as
-usual.
+After any outstanding work (R-NR1D5), closing with unsaved changes asks once. If a Save from a page or the close
+question failed after the user moved on, left no unsaved edit and its page hasn't been on screen since, show that page
+with its error first. The next close goes on as usual once the page has been shown.
 
 The question names the affected forms, each custom agent draft by its own name. When the affected forms are on one page,
-that page is shown behind the question. Otherwise the shown page stays. If **Discard** is pressed while an export
-started under the question is still out, closing waits for it (R-NR1D5) and asks again once it has succeeded. Either
-failure can also arise while the question is open: an export can fail, and a refused checkout Save can lose its unsaved
-edit when the reload matches the typed text (R-8YPQ2). If one is still unseen when **Discard** is pressed, with no such
-work out and no draft new or changed since the question opened (R-7HPJ6), the listed edits are discarded and Settings
-stays open on that failure, the refused Save first.
+that page is shown behind the question. Otherwise the shown page stays. If work that holds a close starts under the
+question, **Discard** waits for it and asks again after success (R-NR1D5). A reload can match a refused checkout edit
+while the question is open (R-8YPQ2). If that failure is still unseen on Discard, with no work out and no new or changed
+draft (R-7HPJ6), discard the listed edits and stay open on the failure.
 
 While a recipe's Delete is out, the question leaves out that recipe's unsaved edits. If the Delete fails after Settings
 has closed, they are gone. Accepted, because the user has just agreed to delete the whole recipe.
@@ -551,13 +549,12 @@ test:crates/gui/farhelm-gui/src/settings/tests.rs::a_matching_reload_under_the_c
 test:crates/gui/farhelm-gui/src/settings/tests.rs::a_close_shows_an_unseen_refusal_before_it_closes_or_asks,
 test:crates/gui/farhelm-gui/src/settings/tests.rs::a_refused_closing_save_leaves_search_hiding_its_page,
 test:crates/gui/farhelm-gui/src/settings/credential_tests.rs::two_drafts_on_credentials_show_that_page_behind_the_close_question,
-test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::discard_waits_for_an_export_started_under_the_close_question,
-test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::close_shows_a_refused_save_and_a_failed_export_in_turn,
-test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::close_reveals_a_hidden_closing_save_refusal_before_the_export_failure,
-test:crates/gui/farhelm-gui/src/settings/credential_tests.rs::discard_drops_only_listed_drafts_before_showing_an_export_failure,
+test:crates/gui/farhelm-gui/src/settings/tests.rs::discard_waits_for_an_independent_preference_save_and_asks_again,
+test:crates/gui/farhelm-gui/src/settings/credential_tests.rs::discard_drops_only_listed_drafts_before_showing_a_checkout_refusal,
+test:crates/gui/farhelm-gui/src/settings/tests.rs::discard_retires_a_closing_save_failure_before_showing_a_checkout_refusal,
 test:crates/gui/farhelm-gui/src/settings/recipe_leave_tests.rs::discard_drops_a_listed_recipe_and_its_delete_question,
 test:crates/gui/farhelm-gui/src/settings/tests.rs::discard_restores_a_saved_agent_and_keeps_its_delete_question,
-test:crates/gui/farhelm-gui/src/settings/recipe_leave_tests.rs::discard_leaves_a_recipe_being_deleted_alone_after_an_export_failure,
+test:crates/gui/farhelm-gui/src/settings/recipe_leave_tests.rs::discard_leaves_a_recipe_being_deleted_alone_after_a_checkout_refusal,
 test:crates/gui/farhelm-gui/src/settings/recipe_leave_tests.rs::a_close_while_the_delete_is_out_closes_at_once
 
 ### R-MBG7X: A close that saves
@@ -566,15 +563,15 @@ A close that saves sends the saves one at a time. The first failure stops the sa
 failed form with its error. A credential replacement that missed hosts keeps Settings open on the Credentials overview
 listing those hosts. Two different unsaved Tensorlake keys leave Settings open on Credentials with a message to save the
 desired key first. A Tensorlake key whose save has to ask first keeps Settings open on its page with that question. An
-earlier refused Save that left no unsaved edit (R-NS0X3) or a failed export (R-5YFKT), if nobody has seen it, keeps
-Settings open once the saves are done, and they stand. Show that failure, the refused Save first, unless something else
-keeps Settings open first (including R-56SP9), in which case a later close shows it.
+earlier refused Save that left no unsaved edit (R-NS0X3), if nobody has seen it, keeps Settings open once the saves are
+done, and they stand. Show that failure unless something else keeps Settings open first (including R-56SP9), in which
+case a later close shows it.
 
 All these page changes apply only if the user waited. For every reason a saving close stops, including a changed draft
 or a form busy with Test or Clear, judge moving on from the question's Save or the latest Close or Escape asking again
 (R-8E0C9). If the user moved on, leave their page, search, focus and text alone (R-V4P1S). Keep the result on its own
-page and identify the problem and page in Settings even during search. Either failure, still unseen, waits for a later
-close.
+page and identify the problem and page in Settings even during search. An unseen refusal that left no edit waits for a
+later close.
 
 The close does not resume by itself. If the Tensorlake key question is already open when the user chooses **Save** on
 closing, Settings stays open on it. **Discard** drops the typed key and the question with it.
@@ -592,10 +589,8 @@ test:crates/gui/farhelm-gui/src/settings/tensorlake_tests.rs::a_key_clear_blocks
 test:crates/gui/farhelm-gui/src/settings/tests.rs::a_successful_closing_save_can_close_after_a_click,
 test:crates/gui/farhelm-gui/src/settings/credential_tests.rs::missed_hosts_do_not_interrupt_search,
 test:crates/gui/farhelm-gui/src/settings/tensorlake_key_tests.rs::a_later_key_question_leaves_focus_in_search,
-test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::a_closing_save_shows_the_export_failure_after_saving,
-test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::a_closing_save_leaves_an_export_failure_for_later_after_moving_on,
-test:crates/gui/farhelm-gui/src/settings/credential_tests.rs::missed_hosts_take_precedence_over_an_unseen_export_failure,
-test:crates/gui/farhelm-gui/src/settings/tensorlake_key_tests.rs::discard_drops_the_key_question_before_showing_an_export_failure,
+test:crates/gui/farhelm-gui/src/settings/credential_tests.rs::missed_hosts_take_precedence_over_an_unseen_checkout_refusal,
+test:crates/gui/farhelm-gui/src/settings/tensorlake_key_tests.rs::discard_drops_the_key_question_before_showing_a_checkout_refusal,
 test:crates/gui/farhelm-gui/src/settings/credential_tests.rs::missed_hosts_reported_while_closing_keep_settings_on_the_overview,
 test:crates/gui/farhelm-gui/src/settings/tensorlake_tests.rs::closing_with_two_different_key_drafts_never_chooses_one,
 test:crates/gui/farhelm-gui/src/settings/tensorlake_key_tests.rs::a_closing_save_stops_at_the_key_question
@@ -659,12 +654,11 @@ enforced_by: review
 
 **Export configuration…** saves the file R-CC2S1 describes through the Save panel. Saved credentials go in only when
 **Include credentials (unencrypted)** is checked; it starts unchecked each time Settings opens, and while checked a
-danger banner says the file is not encrypted, what it holds, and to delete it after the move. If Settings closes or the
-window resets while the Save or Open panel is open, choosing a destination or a file there exports or imports nothing
-and a notice says so; cancelling the panel says nothing. Opening or cancelling the file picker keeps the previous Import
-result. Starting another file check clears it. The page warns that only same-version imports are guaranteed. The export
-help explains that the file leaves out session groups, pins and their order, mutes, read marks and recent folders,
-including those on remote hosts.
+danger banner says the file is not encrypted, what it holds, and to delete it after the move. If Settings has gone by
+the time the user chooses a destination or a file in the Save or Open panel (as on a reset), nothing is exported or
+imported and a notice says so. Cancelling the panel says nothing. The page warns that only same-version imports are
+guaranteed. The export help explains that the file leaves out session groups, pins and their order, mutes, read marks
+and recent folders, including those on remote hosts.
 
 Beside the credentials choice, **Include SSH host outbound tunnels** starts unchecked each time Settings opens. Explain
 that once the imported SSH hosts connect, they can reach those local services on the new machine. The explanation is
@@ -681,28 +675,34 @@ consent, closing those tunnels (R-Z0J91). Once an import may have replaced it, t
 it again, dropping the drafts it named; when the helm's answer leaves it unknown whether the import committed (a lost
 connection, a server error), the page says the configuration may have been replaced, never that nothing was imported.
 
-An export's progress and result appear in the Export card under its button, an import's in the Import card under its
-own, and each scrolls into view when it changes while the page is on screen with nothing over it (the import's also
-under its own question). A failed export counts as seen only once its line has been in view with nothing over it. That
-excludes another page, search results, a question or an approval card over it, or the line scrolled out of view. Until
-then, or until a new export starts, Export & import is marked in the section list, and no way of closing Settings closes
-it.
+Refuse either transfer with a reason while work a close waits for or a closing Save is running. From the press through
+the native panel, work, import question and outcome, keep Export & import modal. Block all other Settings input,
+including queued input and closing, without replay. Show progress. Cancelling the picker keeps the prior result.
+Starting a new check clears the old Import result. Export leaves drafts alone.
+
+Show terminal failures, including uncertainty after closing the import question, until acknowledged with OK. Keep
+definite replacement refusals in the question (R-D49ES). Return to the same page with each card's own result in view
+when it changes. When a result and button won't fit, show the result, or its top if even that won't fit. Keep long
+messages readable by scrolling. Restore focus under R-DK175 and R-EN4P4. Reset and covered or interrupted imports follow
+R-YBFYG and R-818J3.
 
 Why: moving to a new laptop otherwise means redoing every host, template, recipe and agent by hand.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::export_asks_where_to_save_and_sends_the_credentials_choice,
 test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::export_and_import_explain_what_remote_sessions_lose,
-test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::each_card_shows_its_own_progress_and_result,
+test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::both_transfers_refuse_while_a_save_is_out,
+test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::transfers_block_settings_from_the_press_until_the_panel_returns,
+test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::an_export_leaves_drafts_and_ignores_close,
+test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::an_import_keeps_settings_modal_through_replacement,
+test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::a_failed_export_waits_for_a_fresh_ok,
+test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::a_long_export_failure_scrolls_before_ok,
+test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::a_refused_import_keeps_the_question_open_with_the_helms_reason,
+test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::each_card_keeps_its_own_result,
 test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::cancelling_the_file_picker_keeps_the_import_result,
 test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::a_long_export_path_is_revealed_without_its_button,
 test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::a_long_import_refusal_is_visible_after_cancel,
 test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::a_refusal_before_any_change_keeps_drafts_and_records_the_reason,
-test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::an_export_failure_away_from_the_page_waits_for_close,
-test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::cancelling_a_new_export_keeps_an_unseen_failure,
-test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::an_approval_card_keeps_an_export_failure_unseen,
-test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::the_unsaved_changes_question_keeps_a_visible_export_failure_marked,
-test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::close_reveals_an_export_failure_that_fits_without_its_button,
 test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::a_same_version_import_starts_on_cancel_and_sends_the_inspected_digest,
 test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::a_version_mismatch_warns_bluntly_and_only_its_answer_accepts_the_mismatch,
 test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::an_import_that_may_have_replaced_the_configuration_says_so_and_closes_the_question,
@@ -713,8 +713,6 @@ test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::the_export_opt_ins_a
 test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::the_export_opt_ins_are_locked_while_an_import_file_is_picked_and_inspected,
 test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::an_opt_in_clicked_before_the_export_press_is_drawn_does_not_change,
 test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::an_opt_in_unchecked_right_before_export_shows_what_the_export_carries,
-test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::searching_for_a_locked_opt_in_shows_it_without_moving_focus_later,
-test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::a_choice_made_after_settings_closed_does_nothing_and_says_so,
 test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::a_choice_made_after_a_reset_does_nothing_and_says_so,
 test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::an_old_panels_answer_leaves_a_new_opening_of_settings_alone,
 test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::a_transfer_that_goes_ahead_takes_down_an_old_panels_notice,
@@ -727,15 +725,10 @@ Clear or Delete that a close of Settings waits for (R-NR1D5), a launch or a host
 while an import is out, the launcher refuses a launch in turn. An unanswered Tensorlake key question, an inline Delete
 question open in the Containers or Tensorlake leftover list, a Delete it started that is still out, or a **Clear cache**
 started since Settings opened that is still running, refuses them too, since the import drops those pages and would
-dismiss the question unanswered or lose the outcome (R-2805S, R-56SP9). Settings can stay usable behind the Open panel.
-If a question, dialog or menu is open over Settings when the file is chosen, such as the question about unsaved changes,
-a Tensorlake key question is unanswered, a leftover list has an inline Delete question open or a Delete still out, or
-such a **Clear cache** is running, nothing is imported and a notice says so, since a line on the page could be out of
-view or go with Settings. Otherwise choosing the file shows Export & import again, so the question opens over that page
-and its outcome is in view. It also takes back a close of Settings that is still waiting for work (R-NR1D5) or for its
-own saves (R-MBG7X), since the choice is newer; those saves go on. A file or destination path that is not valid UTF-8 is
-refused before sending. If the user moves on during the inspection, no question opens and the page says so (R-51X61). A
-recipe build or Delete does not refuse the press; the helm's inspection names it as work to wait for (R-TV26A). Two
+dismiss the question unanswered or lose the outcome (R-2805S, R-56SP9). If another question, dialog or menu covers the
+transfer when the file is chosen, import nothing and post a notice. A file or destination path that is not valid UTF-8
+is refused before sending. If the user moves on during the inspection, no question opens and the page says so (R-51X61).
+A recipe build or Delete does not refuse the press; the helm's inspection names it as work to wait for (R-TV26A). Two
 kinds of blocker withhold the confirming answer (R-D49ES). A sandbox, a container, or a recipe's built images or
 unfinished work has to be deleted, which the open question leaves no way to do. This machine's own host never having
 connected to this Farhelm, or having an unresolved identity conflict (R-CC2S1), may need Take over or another step in
@@ -744,7 +737,6 @@ question does not see that, so the user chooses the file again.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::an_import_is_refused_at_the_answer_and_at_the_press_while_other_work_is_out,
-test:crates/gui/farhelm-gui/src/settings/checkouts.rs::clear_cache_started_behind_the_open_panel_stops_import,
 test:crates/gui/farhelm-gui/src/settings/checkouts.rs::clear_cache_refuses_import_but_allows_close,
 test:crates/gui/farhelm-gui/src/settings/tests.rs::idle_auto_suspend_saves_only_minutes_and_blocks_import_and_close,
 test:crates/gui/farhelm-gui/src/settings/containers_tests.rs::an_import_is_refused_while_a_leftover_delete_question_is_open,
@@ -757,17 +749,10 @@ test:crates/farhelm-helm/src/config_routes_tests.rs::adopting_the_local_identity
 test:crates/farhelm-helm/src/config_routes_tests.rs::reviving_the_local_actor_keeps_an_import_blocked_after_a_mismatch,
 test:crates/farhelm-helm/src/manager.rs::a_retry_after_failed_setup_sends_the_newly_recorded_identity,
 test:crates/farhelm-helm/src/config_routes_tests.rs::a_skewed_local_identity_does_not_block_import,
-test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::choosing_a_file_shows_export_and_import_again,
+test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::moving_on_while_the_file_is_checked_opens_no_question,
 test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::a_chosen_file_the_helm_refuses_says_so_in_view,
 test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::a_long_import_refusal_is_visible_after_cancel,
-test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::a_file_chosen_under_the_close_question_imports_nothing_and_says_so,
-test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::a_save_refused_under_the_import_question_does_not_hide_the_result,
-test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::a_save_refused_while_the_file_is_checked_does_not_hide_the_answer,
-test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::choosing_a_file_takes_back_a_close_whose_save_is_out,
-test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::a_file_choice_keeps_a_later_refused_save_on_its_own_page,
-test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::choosing_a_file_takes_back_a_close_that_is_still_waiting,
 test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::a_file_chosen_under_an_approval_cards_dialog_imports_nothing,
-test:crates/gui/farhelm-gui/src/settings/containers_tests.rs::a_file_chosen_while_a_leftover_delete_question_waits_imports_nothing,
 test:crates/gui/farhelm-gui/src/settings/tensorlake_key_tests.rs::an_import_waits_for_the_key_question,
 test:crates/gui/farhelm-gui/src/settings/tensorlake_key_tests.rs::clear_holds_the_other_form_and_import_until_cancelled,
 review

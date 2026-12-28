@@ -1979,12 +1979,9 @@ fn the_tensorlake_key_waits_for_the_account_read(cx: &mut TestAppContext) {
 /// Discard can leave Settings open. Drop the form and Add custom agent drafts, and take the credential editor and
 /// its pending Delete with them only if the replacement was one of the listed edits.
 #[gpui::test]
-fn discard_drops_only_listed_drafts_before_showing_an_export_failure(cx: &mut TestAppContext) {
-    use super::transfer_tests::{assert_export_shown, fail_under_question, hold_save_panel};
+fn discard_drops_only_listed_drafts_before_showing_a_checkout_refusal(cx: &mut TestAppContext) {
     for replace in [false, true] {
-        let (mut fake, served) = farhelm_helm_client::fake::transfers::FakeTransfers::new();
-        let (mut helm, cx, _) =
-            super::tests::open_rail_serving(cx, &Preferences::default(), vec![], Some(served));
+        let (mut helm, cx, _) = open_rail(cx, &Preferences::default());
         show_credentials(
             &mut helm,
             cx,
@@ -1997,8 +1994,12 @@ fn discard_drops_only_listed_drafts_before_showing_an_export_failure(cx: &mut Te
         press(cx, "credential-delete");
         assert_eq!(label_of(cx, "prompt").as_deref(), Some(DELETE_ASKED));
         let before = editor(cx).downgrade();
-        hold_save_panel(cx);
         super::tests::type_a_checkout_draft(&mut helm, cx);
+        let reload = super::tests::refuse_folder_away_from_checkouts(&mut helm, cx);
+        assert_eq!(
+            super::tests::text(cx, super::tests::Field::PostClone),
+            "make setup"
+        );
         click_section(cx, Section::AddCustomAgent);
         fill(cx, "custom-agent-name", "Fixture Agent");
         super::tests::ask_to_close_over_a_draft(cx);
@@ -2008,11 +2009,8 @@ fn discard_drops_only_listed_drafts_before_showing_an_export_failure(cx: &mut Te
             "{listed}"
         );
         assert_eq!(listed.contains("Credential"), replace, "{listed}");
-        fail_under_question(&mut fake, cx);
-        click(cx, "prompt-alternative-0");
-        assert_export_shown(cx);
+        super::tests::discard_after_matching_reload(&mut helm, cx, reload);
         assert_eq!(sent(&mut helm), [], "nothing saved or deleted");
-        click_section(cx, Section::Checkouts);
         assert_eq!(super::tests::text(cx, super::tests::Field::PostClone), "");
         click_section(cx, Section::AddCustomAgent);
         assert!(super::tests::add_draft(cx).display_name.is_empty());
@@ -2033,26 +2031,19 @@ fn discard_drops_only_listed_drafts_before_showing_an_export_failure(cx: &mut Te
     }
 }
 
-/// A failed credential delivery needs the overview even when an export also failed. The warning takes precedence,
-/// and the export remains marked for the next Close.
+/// A failed credential delivery needs the overview even when a checkout Save also failed.
+/// The warning takes precedence and Checkouts stays marked for the next Close.
 #[gpui::test]
-fn missed_hosts_take_precedence_over_an_unseen_export_failure(cx: &mut TestAppContext) {
-    use super::transfer_tests::{
-        assert_export_shown, assert_marked, fail_under_question, hold_save_panel,
-    };
-    let (mut fake, served) = farhelm_helm_client::fake::transfers::FakeTransfers::new();
-    let (mut helm, cx, _) =
-        super::tests::open_rail_serving(cx, &Preferences::default(), vec![], Some(served));
+fn missed_hosts_take_precedence_over_an_unseen_checkout_refusal(cx: &mut TestAppContext) {
+    let (mut helm, cx, _) = open_rail(cx, &Preferences::default());
     let catalog = json!([entry("ci-token", "github_token", 1, &[])]);
-    show_credentials(&mut helm, cx, catalog.clone());
+    show_credentials(&mut helm, cx, catalog);
     press(cx, "credential-edit-ci-token");
     fill(cx, "credential-secret", "fictional-replacement");
-    hold_save_panel(cx);
+    super::tests::load_empty_checkouts(&mut helm, cx);
+    let reload = super::tests::refuse_folder_away_from_checkouts(&mut helm, cx);
     super::tests::ask_to_close_over_a_draft(cx);
-    let reads = sent(&mut helm);
-    answer(&mut helm, reads, &catalog);
-    settle(cx);
-    fail_under_question(&mut fake, cx);
+    super::tests::match_folder_under_question(&mut helm, cx, reload);
     click(cx, "prompt-confirm");
     let (save, method, path, _) = one_command(&mut helm);
     assert_eq!(
@@ -2067,7 +2058,10 @@ fn missed_hosts_take_precedence_over_an_unseen_export_failure(cx: &mut TestAppCo
         "credentials-undelivered-0",
         super::tests::DIALOG_BODY
     ));
-    assert_marked(cx);
+    assert_eq!(
+        super::tests::checkouts_row(cx).as_deref(),
+        Some(super::tests::CHECKOUTS_FAILED)
+    );
     click(cx, "settings-close");
-    assert_export_shown(cx);
+    super::tests::assert_refusal_seen(cx, super::tests::Field::Folder);
 }

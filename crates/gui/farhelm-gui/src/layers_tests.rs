@@ -5449,6 +5449,44 @@ fn open_card_dialog(cx: &mut VisualTestContext) -> LayerId {
     id
 }
 
+/// The exit question can be open over a card's dialog when the card's request expires (R-9B0KF). It is then what stands
+/// between the keyboard and the Delete question at the bottom, and the control it was opened from has gone with the
+/// card's dialog. Recovery to the nearest control could focus Delete, so the card's safe return has to carry over
+/// (R-EN4P4). Specified: a layer that outlives the card's dialog stays open when that closes, and closing it returns
+/// focus to Cancel.
+#[gpui::test]
+fn a_layer_that_outlives_a_cards_dialog_returns_to_cancel(cx: &mut TestAppContext) {
+    let (cx, _card, _, _) = card_over_page(cx);
+    let delete = ask_delete(cx, question("alpha"));
+    let confirm = center(cx, "prompt-confirm");
+    let cover = open_card_dialog(cx);
+    let start = handle(cx);
+    // The wide control pushes the focused one to the right, over Delete.
+    let wide = handle(cx);
+    let (exit, _, _) = open_dialog(
+        cx,
+        vec![
+            ("a wide control before the focused one", wide),
+            ("exit", start.clone()),
+        ],
+        &start,
+    );
+    cx.update(|window, cx| layers::outlives_parent(exit, window, cx));
+    cx.update(|window, cx| layers::close(cover, window, cx));
+    settle(cx);
+    assert!(!is_open(cx, cover) && is_open(cx, delete) && is_open(cx, exit));
+    assert!(focused(cx, &start), "focus stays in the layer left open");
+    assert!(
+        (center(cx, "exit").x - confirm.x).abs()
+            < (center(cx, "exit").x - center(cx, "prompt-cancel").x).abs(),
+        "the premise: Delete is the nearer answer"
+    );
+    cx.update(|window, cx| layers::close(exit, window, cx));
+    settle(cx);
+    assert!(is_open(cx, delete) && !is_open(cx, exit));
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+}
+
 /// A harmless control can disappear as the card's dialog closes, before the window draws the change.
 /// Recovery in that first frame must still avoid Delete. Losing the same control later, independently
 /// of the return, goes to the nearest control as usual (R-EN4P4, R-KR9GC).

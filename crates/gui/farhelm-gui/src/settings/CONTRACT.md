@@ -19,7 +19,7 @@ reason = "module file beside its directory"
 [[allowance]]
 file = "INTERNALS.md"
 kind = "size"
-reason = "what counts as seeing a failed export, and how each close route treats it (R-6EQWQ), took the file just past the 20 KB budget; one reviewable promise per rule, not folded to fit"
+reason = "the close sequence, each form's exceptions and the tests that cover them share this file with the transfer and layout rules, together over the 20 KB budget"
 
 [[allowance]]
 file = "INTERNALS.md"

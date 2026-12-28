@@ -64,14 +64,10 @@ impl Section {
             .into()
     }
 
-    /// Explain the row's red mark. A failed save names the page to open. Export & import can already be
-    /// open with the error below the fold, in which case clicking the row scrolls to it.
+    /// Explain the row's red mark by naming the page with the failed save.
     ///
     /// The registered name stays isolated from the surrounding tooltip words, including after a pushed rename.
     pub(super) fn nav_help(&self, label: &str, failed: bool, cx: &App) -> HoverHelp {
-        if failed && *self == Self::Transfer {
-            return HoverHelp::tooltip("Configuration export failed. Show the error.");
-        }
         let (before, after) = if failed {
             ("A save on the ", " page failed. Open it to see why.")
         } else {
@@ -496,7 +492,7 @@ impl Editor {
         self.saving || self.deleting
     }
 
-    /// Whether the editor's Delete is out, which holds a close ([`super::SettingsDialog::close_busy`]).
+    /// Whether the editor's Delete is out, which holds a close ([`super::SettingsDialog::forms_busy`]).
     pub(super) fn deleting(&self) -> bool {
         self.deleting
     }
@@ -559,10 +555,8 @@ impl Editor {
                                     editor.initial_id.clear();
                                     editor.restore(window, cx);
                                     let _ = editor.parent.update(cx, |dialog, cx| {
-                                        let may_switch = closing.is_none_or(|close| {
-                                            close.mark().is_some_and(|press| {
-                                                dialog.may_reveal(press, window, cx)
-                                            })
+                                        let may_switch = closing.is_none_or(|press| {
+                                            dialog.may_reveal(press, window, cx)
                                         });
                                         if may_switch && dialog.shown == Section::AddCustomAgent {
                                             dialog.show(Section::CustomAgent(draft.id), window, cx);

@@ -228,6 +228,10 @@ fn may_leave(exit: Exit, window: &mut Window, cx: &mut App) -> bool {
         window,
         cx,
     );
+    // The dialog under the question can close when its own work ends, such as a finished export.
+    if let Some(id) = question {
+        layers::outlives_parent(id, window, cx);
+    }
     if cx.has_global::<QuitWhenClosed>() {
         cx.global_mut::<QuitWhenClosed>().question = question;
     }

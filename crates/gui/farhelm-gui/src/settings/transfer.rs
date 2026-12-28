@@ -12,9 +12,7 @@
 //!   says where the file went, or why it was not written.
 //! - **Import, step one: inspect.** **Import configuration…** asks for a file in the system's Open panel, sends it to
 //!   the helm to inspect, and asks the import question only from that inspection, which is what says what the file
-//!   holds and which version wrote it. Nothing changes before the user answers. Settings can stay usable behind the
-//!   panel, so a chosen file first brings this page back, or, when something else waits for an answer first,
-//!   drops the import with a notice ([`come_back`], R-818J3). The question is the centered, fallible kind
+//!   holds and which version wrote it. Nothing changes before the user answers. The question is the centered, fallible kind
 //!   ([`prompt::ask_fallible`]): it starts on Cancel (R-4PAGG), its confirming answer is danger-tier, and a refusal
 //!   keeps it open with the helm's reason (R-D49ES).
 //! - **Import, step two: replace.** The answer authorizes only the inspected file: the import request carries the
@@ -27,18 +25,16 @@
 //!   that save at once ([`SettingsDialog::configuration_replaced`]), so each reads what the helm now holds the next
 //!   time it shows. It also clears the attention list's earlier Always update failure (R-Q69SB) and closes the
 //!   question. Only a refusal before anything changed keeps the question open. The line under Import keeps the reason
-//!   after Cancel. Export keeps its own line even through an import, since an unseen export failure has to stop a
-//!   close (R-6EQWQ).
+//!   after Cancel. Export keeps its own line even through an import.
 //!
 //! Everything the bundle says about itself (its version, the names of what blocks an import) and every local path is
 //! untrusted display text: it reaches the screen and assistive technology only as [`HostText`] (R-07RYQ), never
 //! formatted into the app's own strings.
 //!
-//! A native panel is not a Settings control: while one is open the buttons show busy, the export opt-ins are locked
-//! (R-5YFKT), and a close of Settings does not wait for it. The system can leave the panel up after the page has gone,
-//! so the wait for it belongs to the app ([`PanelWaits`]): a choice made there then does nothing and posts a notice.
-//! The export and the inspection, once sent, are work Settings waits for before it closes (R-NR1D5, R-4EZSC); so is
-//! the import, whose question already keeps Settings from closing while it is out.
+//! [`Progress`] keeps Settings modal from the button press through the native panel, the import question and
+//! any terminal failure. A failure replaces progress in that same dialog. Opening another one could steal focus
+//! after intervening input (R-51X61). The system can leave the panel up after a reset, so the app holds its
+//! wait ([`PanelWaits`]). A choice made there after reset does nothing and posts a notice.
 
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
@@ -56,11 +52,11 @@ use gpui::{
     Styled as _, Task, WeakEntity, Window, div, px,
 };
 
-use super::{Section, SettingsDialog, card, choices, editing};
-use crate::components::{Button, Checkbox, HoverHelp, Tier};
+use super::{Section, SettingsDialog, card, choices};
+use crate::components::{Button, Checkbox, DialogFrame, HoverHelp, Tier};
 use crate::focus::{self, Mark};
 use crate::host_text::{self, HostSentence, HostText};
-use crate::layers::{self, Subject};
+use crate::layers::{self, Dialog, Dismissal, LayerId, Subject};
 use crate::notices::{self, DroppedTransfer, Notice};
 use crate::operations::{NotStarted, OpKey, Work};
 use crate::prompt::{self, Answer, Attempt, Question};
@@ -154,39 +150,24 @@ pub(super) enum Control {
 }
 
 /// Each transfer has its own result, even for failures shared by both paths (the native panel, the chosen
-/// path or a missing connection). Only an export failure guards a later close until seen.
+/// path or a missing connection).
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Card {
     Export,
     Import,
 }
 
-/// Settings owns the close guard and the page scroll. The event runs once the transfer update has
-/// returned, so Settings can read the button and its outcome without re-entering the page (R-0M22M).
-pub(super) enum LineEvent {
-    ExportStarted,
-    ExportChanged {
-        failed: bool,
-    },
-    ImportChanged,
-    /// Sent after any line change, even when a successful check goes
-    /// straight to a question with no line. Only a waiting close needs the refusal.
-    Settled {
-        refused: Option<Control>,
-    },
+/// Restore focus before revealing the line. Otherwise the scroll to the opener can hide a long result.
+/// Preflight failures have no dialog to close and cancellation has no new line to show.
+pub(super) struct LineEvent {
+    close: Option<LayerId>,
+    reveal: Option<Card>,
 }
 
 impl gpui::EventEmitter<LineEvent> for Transfer {}
 
-/// Both cards record their line's bounds, even when clipped. Only an export failure that fits the
-/// visibility rule needs a hitbox checked for occlusion after the rest of the frame paints (R-6EQWQ).
-#[derive(Clone, Copy)]
-pub(super) struct LinePaint {
-    pub(super) bounds: gpui::Bounds<gpui::Pixels>,
-    visible_failure: Option<gpui::HitboxId>,
-}
-
-pub(super) type LineMeasurement = Rc<Cell<Option<LinePaint>>>;
+/// The scroll needs the whole line's bounds, including the part below the fold.
+pub(super) type LineMeasurement = Rc<Cell<Option<gpui::Bounds<gpui::Pixels>>>>;
 
 impl Card {
     fn button(self) -> Control {
@@ -204,22 +185,97 @@ impl Card {
     }
 }
 
-/// What the page is doing. One thing at a time: both buttons are busy while anything is out, so a second press can
-/// neither start a competing transfer nor open a second panel.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// What the dialog shows. The question covers it through replacement, including any retry.
 enum Phase {
-    Idle,
-    /// A native Save or Open panel is open. Nothing is sent yet, so a close does not wait for it.
     Choosing,
-    /// The helm is writing the export, which the helm client then saves to the chosen file.
     Exporting,
-    /// The helm is inspecting the chosen file for the import question.
     Inspecting,
-    /// The confirmed import is out, under the question that asked for it.
+    Asking,
     Importing,
-    /// The result has replaced progress. Keep the close and buttons on hold
-    /// until Settings has received the line and can act on the result.
-    Settling,
+    Failed(HostSentence),
+}
+
+/// Keep the same progress dialog underneath the import question. An uncertain replacement leaves
+/// no route back to the question that authorized it. Only an acknowledgement is available here.
+struct Progress {
+    card: Card,
+    phase: Phase,
+    ok: prompt::ActionFrame<()>,
+}
+
+/// Only the progress dialog knows when the user has seen the failure. Its owner closes it.
+struct Acknowledged;
+impl gpui::EventEmitter<Acknowledged> for Progress {}
+
+impl Progress {
+    /// Enter on the container and a press on OK must both begin after the failure was shown.
+    /// The question has its own presentation check for the answers while it covers this dialog.
+    fn acknowledge(&self, cx: &mut Context<Self>) {
+        if self
+            .ok
+            .current()
+            .is_some_and(|action| action.shown_before_press(cx).is_some())
+        {
+            cx.emit(Acknowledged);
+        }
+    }
+}
+
+impl Render for Progress {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let palette = theme::palette(cx);
+        let title = match self.card {
+            Card::Export => EXPORT_HEADING,
+            Card::Import => IMPORT_HEADING,
+        };
+        let words = match &self.phase {
+            Phase::Choosing => match self.card {
+                Card::Export => "Choose where to save the file…",
+                Card::Import => "Choose a file to import…",
+            },
+            Phase::Exporting => "Exporting…",
+            Phase::Inspecting => "Checking the file…",
+            Phase::Asking => "Review the file before importing.",
+            Phase::Importing => "Importing…",
+            Phase::Failed(reason) => {
+                self.ok.capture((), (), window);
+                let ok = Button::new(
+                    "settings-transfer-ok",
+                    "OK",
+                    HoverHelp::tooltip("Return to Export & import"),
+                    Role::Button,
+                )
+                .tier(Tier::Primary)
+                .first_click_only(true)
+                .on_click(cx.listener(|progress, _, _, cx| progress.acknowledge(cx)));
+                let message = choices::outcome_line(
+                    "settings-transfer-error",
+                    Role::Alert,
+                    theme::color(palette.danger),
+                )
+                .aria_label(reason.accessible_name())
+                .child(
+                    reason
+                        .clone()
+                        .with_id("settings-transfer-error-text")
+                        .named_by_parent(),
+                );
+                return DialogFrame::new("settings-transfer-dialog", title, message, vec![ok])
+                    .scroll_stop(match self.card {
+                        Card::Export => "Export error",
+                        Card::Import => "Import error",
+                    });
+            }
+        };
+        let message = choices::outcome_line(
+            "settings-transfer-progress",
+            Role::Status,
+            theme::color(palette.fg_1),
+        )
+        .aria_label(words)
+        .child(words);
+        DialogFrame::new("settings-transfer-dialog", title, message, vec![])
+    }
 }
 
 /// How the outcome line draws.
@@ -238,7 +294,7 @@ pub(super) struct Transfer {
     /// The Settings dialog this page belongs to: what it asks whether other Settings work is out, what it names the
     /// unsaved drafts from, and what it resets after an import.
     dialog: WeakEntity<SettingsDialog>,
-    /// The window Settings is drawn in, for the import question, which opens from a completion with no window at hand.
+    /// The panel and inspection complete without a window at hand. Both check what covers this dialog.
     window: AnyWindowHandle,
     /// Both opt-ins live only for this opening of Settings.
     options: ExportConfigRequest,
@@ -249,7 +305,9 @@ pub(super) struct Transfer {
     tunnels_focus: FocusHandle,
     export_focus: FocusHandle,
     import_focus: FocusHandle,
-    phase: Phase,
+    /// Present from the button press until the native panel or question is cancelled, the operation
+    /// succeeds, or the user acknowledges a terminal failure.
+    progress: Option<(LayerId, Entity<Progress>)>,
     /// A new transfer replaces only its own card's outcome.
     export_outcome: Option<(HostSentence, Tone)>,
     import_outcome: Option<(HostSentence, Tone)>,
@@ -257,8 +315,7 @@ pub(super) struct Transfer {
     /// when they won't fit together.
     pub(super) export_line: LineMeasurement,
     pub(super) import_line: LineMeasurement,
-    /// Restoring focus (R-DK175) can scroll a long refusal out of view again. Keep the question's
-    /// close subscription until dismissal or a replacement.
+    /// Cancel and Escape close the question without running an answer. Both must release the dialog underneath.
     _import_closed: Option<gpui::Subscription>,
     /// The export or inspection that is out, with its follow-up. Held here, so when the page goes it drops, and with it
     /// the helm client's request (an export then writes nothing). The wait for a panel is not here but in
@@ -270,7 +327,7 @@ pub(super) struct Transfer {
 
 /// The waits for the Save and Open panels this page opened, owned by the app instead of the page (R-YBFYG).
 ///
-/// The system can leave a panel on screen, and usable, after Settings has closed or a reset has retired the UI session.
+/// The system can leave a panel on screen, and usable, after a reset has retired the UI session.
 /// A wait that went with the page or the session would drop what the user then chooses without a word (R-97RYH). This
 /// is an exception to the operation store owning the waits that outlive a view (R-6HJWY, R-PFA82). It holds no helm
 /// state, not even the client the transfer will use.
@@ -317,7 +374,7 @@ pub(super) fn answered<E: std::fmt::Display, Gone>(
                 page.panel_failed(card, &error.to_string(), cx)
             });
         }
-        (Ok(Ok(None)) | Err(_), Some(page)) => page.update(cx, |page, cx| page.idle(cx)),
+        (Ok(Ok(None)) | Err(_), Some(page)) => page.update(cx, |page, cx| page.finish(None, cx)),
         (Ok(Ok(Some(_)) | Err(_)), None) => notices::post(Notice::TransferDropped(gone), cx),
         (Ok(Ok(None)) | Err(_), None) => {}
     }
@@ -365,7 +422,7 @@ impl Transfer {
             tunnels_focus: cx.focus_handle().tab_stop(true),
             export_focus: cx.focus_handle().tab_stop(true),
             import_focus: cx.focus_handle().tab_stop(true),
-            phase: Phase::Idle,
+            progress: None,
             export_outcome: None,
             import_outcome: None,
             export_line: Rc::default(),
@@ -375,24 +432,19 @@ impl Transfer {
         }
     }
 
-    /// The handle settings search focuses for `control`, or `None` for an export opt-in while it is locked: a disabled
-    /// checkbox takes no focus, so search shows the section instead. The buttons stay focusable while busy.
-    pub(super) fn search_focus(&self, control: Control) -> Option<FocusHandle> {
+    /// Search runs only while the page's controls are available.
+    pub(super) fn search_focus(&self, control: Control) -> FocusHandle {
         match control {
-            Control::Credentials => (!self.busy()).then(|| self.credentials_focus.clone()),
-            Control::Tunnels => (!self.busy()).then(|| self.tunnels_focus.clone()),
-            Control::Export => Some(self.export_focus.clone()),
-            Control::Import => Some(self.import_focus.clone()),
+            Control::Credentials => self.credentials_focus.clone(),
+            Control::Tunnels => self.tunnels_focus.clone(),
+            Control::Export => self.export_focus.clone(),
+            Control::Import => self.import_focus.clone(),
         }
     }
 
-    /// Whether a close of Settings waits for this page ([`SettingsDialog::close_busy`]): an export or an inspection
-    /// is out (R-NR1D5), or the import itself. An open panel does not hold the close.
-    pub(super) fn holds_close(&self) -> bool {
-        match self.phase {
-            Phase::Exporting | Phase::Inspecting | Phase::Importing | Phase::Settling => true,
-            Phase::Idle | Phase::Choosing => false,
-        }
+    /// A queued press can still reach a Settings handler before the new dialog's first frame.
+    pub(super) fn busy(&self) -> bool {
+        self.progress.is_some()
     }
 
     /// This frame doesn't draw the page (search results or another section are up). Forget what Export last showed: a
@@ -402,12 +454,103 @@ impl Transfer {
         self.export_frame.clear();
     }
 
-    fn busy(&self) -> bool {
-        self.phase != Phase::Idle
+    /// Refuse before opening a panel, where the user can see the reason and try again.
+    /// In particular, an export can run with unsaved drafts but must wait for a save already in progress.
+    fn start(&mut self, card: Card, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        // The button's old handler can also run after a section switch or a request to close.
+        if self.busy()
+            || !self.dialog.upgrade().is_some_and(|dialog| {
+                let settings = dialog.read(cx);
+                settings.shown == Section::Transfer
+                    && !settings.search.active()
+                    && settings.layer == layers::top_layer(window, cx)
+            })
+        {
+            return false;
+        }
+        let refusal = transfer_refusal(card, &self.dialog, cx)
+            .map(|reason| HostSentence::new(card.outcome_id()).text(reason))
+            .or_else(|| transfers(cx).is_none().then(|| not_connected(card)));
+        if let Some(line) = refusal {
+            self.set_outcome(card, line, Tone::Failed, cx);
+            cx.emit(LineEvent {
+                close: None,
+                reveal: Some(card),
+            });
+            return false;
+        }
+
+        self.open_progress(card, window, cx)
     }
 
-    /// Tell Settings about the new line before resuming a waiting close. A failure must keep Settings
-    /// open even if no frame has drawn it yet.
+    /// Take focus synchronously, before the native panel can answer. Escape has no pending action
+    /// here. The native panel and the import question each handle their own cancellation.
+    fn open_progress(&mut self, card: Card, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let progress = cx.new(|_| Progress {
+            card,
+            phase: Phase::Choosing,
+            ok: prompt::ActionFrame::default(),
+        });
+        let weak = progress.downgrade();
+        let container = cx.focus_handle();
+        let Some(layer) = layers::open_dialog(
+            Dialog {
+                view: progress.clone().into(),
+                start: container.clone(),
+                container,
+                subject: Some(Subject::of(&cx.entity())),
+                main_action: Some(Rc::new(move |_, cx| {
+                    let _ = weak.update(cx, |progress, cx| progress.acknowledge(cx));
+                })),
+                keeps_focus_on_empty_click: false,
+                returns_to: focus::ReturnTo::Control(self.search_focus(card.button())),
+                on_dismiss: Some(Rc::new(|_, _| Dismissal::Stay)),
+                placement: layers::DialogPlacement::Centered,
+                dismiss_on_outside_press: false,
+            },
+            &Mark::take(cx),
+            window,
+            cx,
+        ) else {
+            return false;
+        };
+        cx.subscribe(&progress, move |page, _, _: &Acknowledged, cx| {
+            page.finish(Some(card), cx)
+        })
+        .detach();
+        self.progress = Some((layer, progress));
+        cx.notify();
+        true
+    }
+
+    /// Update the same layer even if focus has since moved to an approval card.
+    fn show(&self, phase: Phase, cx: &mut App) {
+        if let Some((_, progress)) = &self.progress {
+            progress.update(cx, |progress, cx| {
+                progress.phase = phase;
+                cx.notify();
+            });
+        }
+    }
+
+    /// Give Settings the dialog to close and, if the card has a new result, the line to reveal.
+    fn finish(&mut self, reveal: Option<Card>, cx: &mut Context<Self>) {
+        if let Some((layer, _)) = self.progress.take() {
+            cx.emit(LineEvent {
+                close: Some(layer),
+                reveal,
+            });
+            cx.notify();
+        }
+    }
+
+    /// Keep the reason both in the active dialog until OK and under the button afterwards.
+    fn failed(&mut self, card: Card, line: HostSentence, cx: &mut Context<Self>) {
+        self.show(Phase::Failed(line.clone()), cx);
+        self.set_outcome(card, line, Tone::Failed, cx);
+    }
+
+    /// Each card keeps its own result through changes to the other card.
     fn set_outcome(
         &mut self,
         card: Card,
@@ -416,29 +559,10 @@ impl Transfer {
         cx: &mut Context<Self>,
     ) {
         match card {
-            Card::Export => {
-                self.export_outcome = Some((sentence, tone));
-                self.export_line.set(None);
-                cx.emit(LineEvent::ExportChanged {
-                    failed: tone == Tone::Failed,
-                });
-            }
-            Card::Import => {
-                self.import_outcome = Some((sentence, tone));
-                cx.emit(LineEvent::ImportChanged);
-            }
+            Card::Export => self.export_outcome = Some((sentence, tone)),
+            Card::Import => self.import_outcome = Some((sentence, tone)),
         }
         cx.notify();
-    }
-
-    /// Queue completion behind the line change. An operations notification
-    /// can reach Settings first, so the page must still hold the close until
-    /// the subscriber can record the refusal and resume in the same update.
-    fn settled(&mut self, card: Card, failed: bool, cx: &mut Context<Self>) {
-        self.phase = Phase::Settling;
-        cx.emit(LineEvent::Settled {
-            refused: failed.then(|| card.button()),
-        });
     }
 
     // ---- Export ----------------------------------------------------------------------------------------------------
@@ -446,15 +570,14 @@ impl Transfer {
     /// **Export configuration…**: ask where to save, then have the helm write the bundle there.
     ///
     /// `options` are the choices in the frame that offered Export (R-DT3YT), carried through the native panel to the
-    /// request. Settings stays usable behind that panel on macOS, so both opt-ins are locked until the export ends
-    /// (R-5YFKT, [`Self::choose`]): otherwise unchecking credentials would take the "Not encrypted." banner away while
-    /// Save still wrote them.
-    fn export(&mut self, options: ExportConfigRequest, cx: &mut Context<Self>) {
-        if self.busy() {
-            return;
-        }
-        if transfers(cx).is_none() {
-            self.set_outcome(Card::Export, not_connected(Card::Export), Tone::Failed, cx);
+    /// request. Keep the banner describing that file until the export ends.
+    fn export(
+        &mut self,
+        options: ExportConfigRequest,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.start(Card::Export, window, cx) {
             return;
         }
         // A box clicked just before Export, with no redraw between, has changed the page but not `options`. Go back to
@@ -464,10 +587,6 @@ impl Transfer {
         // The home directory is only where the panel starts; the user picks the destination.
         let directory = std::env::home_dir().unwrap_or_else(|| PathBuf::from("/"));
         let picked = cx.prompt_for_new_path(&directory, Some(&suggested_name()));
-        // The last result stays until an export really starts. Cancelling the panel must not forget a failure
-        // nobody has seen (R-5YFKT).
-        self.phase = Phase::Choosing;
-        cx.notify();
         let page = cx.weak_entity();
         let wait = App::spawn(cx, async move |cx| {
             let answer = picked.await;
@@ -498,19 +617,15 @@ impl Transfer {
             return;
         }
         let Some(transfers) = transfers(cx) else {
-            self.idle(cx);
-            self.set_outcome(Card::Export, not_connected(Card::Export), Tone::Failed, cx);
+            self.failed(Card::Export, not_connected(Card::Export), cx);
             return;
         };
         let ExportConfigRequest {
             include_credentials,
             include_ssh_host_tunnels,
         } = options;
-        self.phase = Phase::Exporting;
+        self.show(Phase::Exporting, cx);
         self.export_outcome = None;
-        self.export_line.set(None);
-        cx.emit(LineEvent::ExportStarted);
-        cx.emit(LineEvent::ExportChanged { failed: false });
         cx.notify();
         self._work = Some(cx.spawn(async move |this, cx| {
             let result = transfers
@@ -521,21 +636,23 @@ impl Transfer {
                 )
                 .await;
             cx.update(|cx| {
-                this.update(cx, |page, cx| {
-                    let failed = result.is_err();
-                    let line = match result {
-                        Ok(()) => exported_line(&destination, include_credentials),
-                        Err(error) => HostSentence::new(EXPORT_OUTCOME_ID)
+                this.update(cx, |page, cx| match result {
+                    Ok(()) => {
+                        page.set_outcome(
+                            Card::Export,
+                            exported_line(&destination, include_credentials),
+                            Tone::Done,
+                            cx,
+                        );
+                        page.finish(Some(Card::Export), cx);
+                    }
+                    Err(error) => page.failed(
+                        Card::Export,
+                        HostSentence::new(EXPORT_OUTCOME_ID)
                             .text("Not exported: ")
                             .host(&reason(&error)),
-                    };
-                    page.set_outcome(
-                        Card::Export,
-                        line,
-                        if failed { Tone::Failed } else { Tone::Done },
                         cx,
-                    );
-                    page.settled(Card::Export, failed, cx);
+                    ),
                 })
                 .ok()
             });
@@ -544,8 +661,7 @@ impl Transfer {
 
     /// Change an export opt-in, unless a panel or a transfer is out.
     ///
-    /// The checkboxes are drawn disabled then, but that takes a frame: a click that follows the press of Export before
-    /// the next redraw still reaches the enabled handler. It must not change what the page says the file will hold.
+    /// A queued click on the old enabled checkbox must not change what the page says the file will hold.
     fn choose(&mut self, change: impl FnOnce(&mut ExportConfigRequest), cx: &mut Context<Self>) {
         if self.busy() {
             return;
@@ -554,50 +670,29 @@ impl Transfer {
         cx.notify();
     }
 
-    /// Release the buttons after cancellation or after Settings takes the result.
-    fn idle(&mut self, cx: &mut Context<Self>) {
-        self.phase = Phase::Idle;
-        cx.notify();
-    }
-
     /// The system could not show its file panel.
     fn panel_failed(&mut self, card: Card, error: &str, cx: &mut Context<Self>) {
-        self.phase = Phase::Idle;
         let line = HostSentence::new(card.outcome_id())
             .text("Could not open the file dialog: ")
             .host(&HostText::from_host(error.to_owned()));
-        self.set_outcome(card, line, Tone::Failed, cx);
+        self.failed(card, line, cx);
     }
 
     /// The chosen path cannot be sent: the helm's API carries paths as UTF-8 strings.
     fn not_utf8(&mut self, card: Card, path: &Path, cx: &mut Context<Self>) {
-        self.phase = Phase::Idle;
         let line = HostSentence::new(card.outcome_id())
             .text("Farhelm cannot use ")
             .mono(&HostText::from_host(path.to_string_lossy().into_owned()))
             .text(" because the path isn't valid UTF-8. Choose a different location.");
-        self.set_outcome(card, line, Tone::Failed, cx);
+        self.failed(card, line, cx);
     }
 
     // ---- Import: choosing and inspecting -------------------------------------------------------------------------
 
     /// **Import configuration…**: unless other work rules an import out now, ask for a file, have the helm inspect
     /// it, and ask the import question from that inspection.
-    fn import(&mut self, cx: &mut Context<Self>) {
-        if self.busy() {
-            return;
-        }
-        if let Some(reason) = import_refusal(&self.dialog, cx) {
-            self.set_outcome(
-                Card::Import,
-                HostSentence::new(IMPORT_OUTCOME_ID).text(reason),
-                Tone::Failed,
-                cx,
-            );
-            return;
-        }
-        if transfers(cx).is_none() {
-            self.set_outcome(Card::Import, not_connected(Card::Import), Tone::Failed, cx);
+    fn import(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.start(Card::Import, window, cx) {
             return;
         }
         forget_dropped(DROPPED_IMPORTS, cx);
@@ -607,36 +702,40 @@ impl Transfer {
             multiple: false,
             prompt: Some("Import".into()),
         });
-        // Cancel leaves the last result in place. Only a new check has
-        // progress to show instead.
-        self.phase = Phase::Choosing;
-        cx.notify();
         let page = cx.weak_entity();
         let wait = App::spawn(cx, async move |cx| {
             let answer = picked
                 .await
                 .map(|answer| answer.map(|paths| paths.and_then(|paths| paths.into_iter().next())));
-            // Coming back is first, so that whatever comes of the file (a refusal here, a failed check, the question)
-            // is in view.
-            let chosen = cx.update(|cx| {
-                let (page, file) = answered(answer, &page, DroppedTransfer::ImportAfterClose, cx)?;
-                let window = page.read(cx).window;
-                window
-                    .update(cx, |_, window, cx| come_back(&page, window, cx))
-                    .unwrap_or(false)
-                    .then_some((page, file))
+            cx.update(|cx| {
+                if let Some((page, file)) =
+                    answered(answer, &page, DroppedTransfer::ImportAfterClose, cx)
+                {
+                    let window = page.read(cx).window;
+                    let _ = window.update(cx, |_, window, cx| {
+                        page.update(cx, |page, cx| page.inspect(file, window, cx));
+                    });
+                }
             });
-            // An update of its own, so the mark taken there comes after everything that showing the page set off.
-            if let Some((page, file)) = chosen {
-                cx.update(|cx| page.update(cx, |page, cx| page.inspect(file, cx)));
-            }
         });
         PanelWaits::hold(wait, cx);
     }
 
-    /// The Open panel returned `file` and the page is shown again: have the helm inspect the file, then ask the import
-    /// question from that inspection.
-    fn inspect(&mut self, file: PathBuf, cx: &mut Context<Self>) {
+    /// An approval card's dialog or the exit warning can cover the transfer without closing with it.
+    /// Check the top of the stack before sending the file, then again before asking about it.
+    fn covered(&self, window: &Window, cx: &App) -> bool {
+        self.progress
+            .as_ref()
+            .is_none_or(|(layer, _)| layers::top_layer(window, cx) != Some(*layer))
+    }
+
+    /// The native panel's answer starts the check. Cancellation leaves the prior result alone.
+    fn inspect(&mut self, file: PathBuf, window: &Window, cx: &mut Context<Self>) {
+        if self.covered(window, cx) {
+            notices::post(Notice::TransferDropped(DroppedTransfer::ImportCovered), cx);
+            self.finish(None, cx);
+            return;
+        }
         // Again, as in `write_export`.
         forget_dropped(DROPPED_IMPORTS, cx);
         if file.to_str().is_none() {
@@ -644,54 +743,40 @@ impl Transfer {
             return;
         }
         let Some(transfers) = transfers(cx) else {
-            self.idle(cx);
-            self.set_outcome(Card::Import, not_connected(Card::Import), Tone::Failed, cx);
+            self.failed(Card::Import, not_connected(Card::Import), cx);
             return;
         };
         // R-P7CB7: the native panel was the user's last action, so the question may open only if nothing else happens
         // between its answer and the helm's. The mark is taken now, after the panel, not at the press.
         let mark = Mark::take(cx);
-        self.phase = Phase::Inspecting;
+        self.show(Phase::Inspecting, cx);
         self.import_outcome = None;
         cx.notify();
-        // Only now does the page have the line that says the file is being checked: scrolled any earlier, it would stop
-        // short of it.
-        cx.emit(LineEvent::ImportChanged);
-        let page = cx.weak_entity();
+        let window = self.window;
         self._work = Some(cx.spawn(async move |this, cx| {
             let inspected = transfers.inspect_config_import(file.clone()).await;
             cx.update(|cx| {
-                // Someone who has moved on keeps the page they went to.
-                if !focus::has_moved_on(&mark, cx)
-                    && let Ok(dialog) = this.read_with(cx, |page, _| page.dialog.clone())
-                {
-                    show_again(&dialog, cx);
-                }
-                let asking = this
-                    .update(cx, |page, cx| page.inspected(&file, inspected, &mark, cx))
-                    .ok()
-                    .flatten();
-                // Asked outside the page's own update: the question reads the dialog's drafts as it opens.
-                if let Some(inspection) = asking
-                    && let Some(page) = page.upgrade()
-                {
-                    let window = page.read(cx).window;
-                    let _ = window.update(cx, |_, window, cx| {
-                        ask(&page, file, inspection, &mark, window, cx)
-                    });
-                }
+                let _ = window.update(cx, |_, window, cx| {
+                    if let Some(page) = this.upgrade()
+                        && let Some(inspection) = page.update(cx, |page, cx| {
+                            page.inspected(&file, inspected, &mark, window, cx)
+                        })
+                    {
+                        ask(&page, file, inspection, &mark, window, cx);
+                    }
+                });
             });
         }));
     }
 
-    /// The helm answered the inspection of `file`. Returns the inspection to ask about, or `None` when there is
-    /// nothing to ask: the inspection failed (said on the outcome line), or the user moved on while it ran (R-51X61:
-    /// a question must not open over what they went on to do; the line says so instead).
+    /// Ask only if the user waited for the check. Even Escape held back by the progress dialog
+    /// counts as moving on (R-51X61). A failed check stays in that dialog either way.
     fn inspected(
         &mut self,
         file: &Path,
         inspected: Result<ConfigBundleInspection, TransferError>,
         mark: &Mark,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<ConfigBundleInspection> {
         let name = file_name(file);
@@ -703,23 +788,22 @@ impl Transfer {
                     .mono(&name)
                     .text(": ")
                     .host(&reason(&error));
-                self.set_outcome(Card::Import, line, Tone::Failed, cx);
-                self.settled(Card::Import, true, cx);
+                self.failed(Card::Import, line, cx);
                 return None;
             }
         };
-        let asking = if focus::has_moved_on(mark, cx) {
+        if focus::has_moved_on(mark, cx) || self.covered(window, cx) {
             let line = HostSentence::new(IMPORT_OUTCOME_ID)
                 .text("Import cancelled because you moved to something else while Farhelm checked ")
                 .mono(&name)
                 .text(". Choose Import configuration… to try again.");
             self.set_outcome(Card::Import, line, Tone::Done, cx);
+            self.finish(Some(Card::Import), cx);
             None
         } else {
+            self.show(Phase::Asking, cx);
             Some(inspection)
-        };
-        self.settled(Card::Import, false, cx);
-        asking
+        }
     }
 
     // ---- Import: replacing -----------------------------------------------------------------------------------------
@@ -734,7 +818,7 @@ impl Transfer {
     /// dropping the wait with the page.
     fn replace(&mut self, inspected: Inspected, attempt: Attempt, cx: &mut Context<Self>) {
         // Checked again: the question was open for a while, and a launch or a save may have started meanwhile.
-        if let Some(reason) = import_refusal(&self.dialog, cx) {
+        if let Some(reason) = transfer_refusal(Card::Import, &self.dialog, cx) {
             self.refused(
                 HostSentence::new(IMPORT_OUTCOME_ID).text(reason),
                 attempt,
@@ -772,8 +856,7 @@ impl Transfer {
         });
         match started {
             Ok(()) => {
-                self.phase = Phase::Importing;
-                cx.emit(LineEvent::ImportChanged);
+                self.show(Phase::Importing, cx);
                 self.import_outcome = None;
                 cx.notify();
             }
@@ -793,60 +876,13 @@ impl Transfer {
         }
     }
 
-    /// The import was refused before it was sent: say why both in the question, which stays open, and on the page, so
-    /// the reason is still there if the user cancels the question.
+    /// A definite refusal leaves the question open for another attempt. Preserve the reason on the
+    /// page too so it stays visible if the user cancels the question.
     fn refused(&mut self, line: HostSentence, attempt: Attempt, cx: &mut Context<Self>) {
         attempt.failed(line.clone().with_id(REFUSAL_ID), cx);
+        self.show(Phase::Asking, cx);
         self.set_outcome(Card::Import, line, Tone::Failed, cx);
     }
-}
-
-/// The Open panel returned a file for `page`: show Export & import again, and say whether the import may go on
-/// (R-818J3).
-///
-/// Settings can stay usable behind the panel, so the user may have moved to another page or to search since. Choosing
-/// the file is their latest action, so the page comes back for it. It does not come back over something they still have
-/// to answer. With a question, dialog or menu open over Settings, an unanswered Tensorlake key question, a leftover
-/// list's Delete waiting or running, or a cache clear in progress, the import stops here. A notice says so, since a
-/// line on this page could be out of view and could go with Settings once that question is answered.
-///
-/// The top layer is compared, not the layers opened from Settings: a dialog opened from an approval card covers
-/// Settings but belongs to no layer.
-fn come_back(page: &Entity<Transfer>, window: &mut Window, cx: &mut App) -> bool {
-    let Some(dialog) = page.read(cx).dialog.upgrade() else {
-        // `answered` has just seen the dialog, so this does not happen, and needs no notice of its own.
-        return false;
-    };
-    let settings = dialog.read(cx);
-    if layers::top_layer(window, cx) != settings.layer
-        || settings.leftover_delete_active(cx)
-        || settings.cache_clear_active()
-        || settings.key_question_open(cx)
-    {
-        page.update(cx, |page, cx| page.idle(cx));
-        notices::post(Notice::TransferDropped(DroppedTransfer::ImportCovered), cx);
-        return false;
-    }
-    dialog.update(cx, |dialog, cx| {
-        // A close still waiting for a save is older than this choice. Left to go on, it could open its own question
-        // over the import question, or close Settings over the reason a file was refused.
-        dialog.take_back_close();
-        dialog.show_page(Section::Transfer, window, cx);
-    });
-    true
-}
-
-/// Show Export & import again for what came of a chosen file (R-818J3). A save that was out when the file was chosen
-/// can have been refused since, and a refused save can show its own page (R-6EQWQ, R-MBG7X).
-fn show_again(dialog: &WeakEntity<SettingsDialog>, cx: &mut App) {
-    let Ok(window) = dialog.read_with(cx, |dialog, _| dialog.window) else {
-        return;
-    };
-    let _ = window.update(cx, |_, window, cx| {
-        dialog.update(cx, |dialog, cx| {
-            dialog.show_page(Section::Transfer, window, cx)
-        })
-    });
 }
 
 /// The question's line for a refused import.
@@ -854,7 +890,7 @@ pub(super) const REFUSAL_ID: &str = "settings-import-refusal";
 
 /// Settle the import question and show the result on the page. A possible replacement invalidates the other
 /// Settings pages and the attention list's Always update failure. That failure belongs to the UI session, so
-/// even if Settings closed and both weak handles have expired, the import still has work to do.
+/// even if the page is gone by the time the answer arrives, the import still has work to do.
 ///
 /// Three outcomes, because the user's next step differs:
 ///
@@ -863,7 +899,7 @@ pub(super) const REFUSAL_ID: &str = "settings-import-refusal";
 ///   with the helm's reason (R-D49ES), so the user can wait out a blocker or cancel, and the page's line keeps the reason
 ///   after a cancel.
 /// - Unknown ([`may_have_replaced`]): the question closes, so its answer cannot send a second replacement of whatever
-///   the first one left, and the line says the configuration may have been replaced, with the helm's or the helm
+///   the first one left, and the dialog says the configuration may have been replaced, with the helm's or the helm
 ///   client's own words. It never says "Not imported", which could be false.
 fn imported(
     page: &WeakEntity<Transfer>,
@@ -877,38 +913,27 @@ fn imported(
     if replaced {
         crate::hosts::status::clear_auto_update_failure(cx);
         let _ = dialog.update(cx, |dialog, cx| dialog.configuration_replaced(cx));
-        show_again(dialog, cx);
-    }
-    let (line, tone) = match &result {
-        Ok(imported) => (imported_line(imported), Tone::Done),
-        Err(error) if replaced => (
-            HostSentence::new(IMPORT_OUTCOME_ID)
-                .text("The import may have replaced this Farhelm's configuration: ")
-                .host(&reason(error))
-                .text(host_text::sentence_gap(&reason(error)))
-                .text("Review your current settings before trying again."),
-            Tone::Failed,
-        ),
-        Err(error) => (
-            HostSentence::new(IMPORT_OUTCOME_ID)
-                .text("Not imported: ")
-                .host(&reason(error)),
-            Tone::Failed,
-        ),
-    };
-    if replaced {
         attempt.succeeded(cx);
-    } else {
-        attempt.failed(line.clone().with_id(REFUSAL_ID), cx);
+        let _ = page.update(cx, |page, cx| match result {
+            Ok(imported) => {
+                page.set_outcome(Card::Import, imported_line(&imported), Tone::Done, cx)
+            }
+            Err(error) => {
+                let why = reason(&error);
+                let line = HostSentence::new(IMPORT_OUTCOME_ID)
+                    .text("The import may have replaced this Farhelm's configuration: ")
+                    .host(&why)
+                    .text(host_text::sentence_gap(&why))
+                    .text("Review your current settings before trying again.");
+                page.failed(Card::Import, line, cx);
+            }
+        });
+    } else if let Err(error) = result {
+        let line = HostSentence::new(IMPORT_OUTCOME_ID)
+            .text("Not imported: ")
+            .host(&reason(&error));
+        let _ = page.update(cx, |page, cx| page.refused(line, attempt, cx));
     }
-    let _ = page.update(cx, |page, cx| {
-        // A successful or possibly committed import closes its own question and reveals its own result.
-        if replaced {
-            page._import_closed = None;
-        }
-        page.set_outcome(Card::Import, line, tone, cx);
-        page.settled(Card::Import, false, cx);
-    });
 }
 
 /// The helm client of the current UI session, which carries these files over plain HTTP; `None` while the window is
@@ -922,39 +947,38 @@ fn transfers(cx: &App) -> Option<Transfers> {
         .cloned()
 }
 
-/// Why an import cannot start now, in the app's words, or `None` when it can. The import replaces what other work in
-/// flight acts on, so it is refused while that work is out rather than racing it: another Settings save, Test, Clear or Delete (whose
-/// form the import would reset under it), a launch, or a host-registry change (R-0762X).
+/// Neither transfer overlaps work that would hold Settings open. Import checks again at confirmation,
+/// including launches and host-registry changes (R-0762X) that can start independently.
 ///
 /// An unanswered Tensorlake key question, or a leftover list's Delete question or running Delete (Containers,
 /// Tensorlake), refuses it too (R-818J3): the import drops those pages, which would dismiss the question unanswered
 /// while the container or sandbox it asks about is still there (R-2805S), and lose a failed Delete's reason, the same
 /// harm a closing Save waits on them for (R-56SP9). A cache clear has its only outcome on its page too.
-fn import_refusal(dialog: &WeakEntity<SettingsDialog>, cx: &App) -> Option<&'static str> {
-    let dialog = dialog.upgrade();
-    if dialog
-        .as_ref()
-        .is_some_and(|dialog| dialog.read(cx).forms_busy(cx))
-    {
-        Some(
-            "Not imported: Settings is still saving a change. Wait for it to finish, then import again.",
-        )
-    } else if dialog
-        .as_ref()
-        .is_some_and(|dialog| dialog.read(cx).key_question_open(cx))
-    {
+fn transfer_refusal(
+    card: Card,
+    dialog: &WeakEntity<SettingsDialog>,
+    cx: &App,
+) -> Option<&'static str> {
+    let dialog = dialog.upgrade()?;
+    let settings = dialog.read(cx);
+    if settings.forms_busy(cx) {
+        Some(match card {
+            Card::Export => {
+                "Not exported: another action in Settings is still running. Wait for it to finish, then try again."
+            }
+            Card::Import => {
+                "Not imported: another action in Settings is still running. Wait for it to finish, then try again."
+            }
+        })
+    } else if card == Card::Export {
+        None
+    } else if settings.key_question_open(cx) {
         Some("Not imported: confirm or cancel the Tensorlake API key prompt, then import again.")
-    } else if dialog
-        .as_ref()
-        .is_some_and(|dialog| dialog.read(cx).leftover_delete_active(cx))
-    {
+    } else if settings.leftover_delete_active(cx) {
         Some(
             "Not imported: a container or sandbox deletion is still waiting for confirmation or running. Finish it first, then try again.",
         )
-    } else if dialog
-        .as_ref()
-        .is_some_and(|dialog| dialog.read(cx).cache_clear_active())
-    {
+    } else if settings.cache_clear_active() {
         Some(
             "Not imported: Farhelm is clearing a host's cache. Wait for it to finish, then import again.",
         )
@@ -1116,7 +1140,7 @@ const KEEPS: &str = "Remote sessions and files stay on their hosts. This machine
 const MISMATCH_LEAD: &str = "Version mismatch — importing is not supported.";
 
 /// Ask whether to replace this Farhelm's configuration with the inspected file, as the centered, fallible question
-/// R-D49ES describes, unless the user has moved on since `mark`. It closes when the page goes (Settings closed).
+/// R-D49ES describes, unless the user has moved on since `mark`. It closes with the page on reset.
 fn ask(
     page: &Entity<Transfer>,
     file: PathBuf,
@@ -1194,7 +1218,7 @@ fn ask(
                 Some(page) => {
                     page.update(cx, |page, cx| page.replace(inspected, attempt, cx));
                 }
-                // Settings closed under the question, which then closes with it; nothing is left to import into.
+                // A reset retired the page. Never submit an old answer to a new session.
                 None => attempt.succeeded(cx),
             }
         },
@@ -1202,15 +1226,17 @@ fn ask(
         cx,
     );
 
-    // The question can be dismissed without telling its asker. Once focus has returned (R-DK175),
-    // show the refusal again without moving focus. A clean cancellation has no line to show.
+    // The question can be dismissed without telling its asker. A clean cancellation has no line to show.
+    // On uncertainty the question closes too, but the progress dialog now holds the failure until OK.
     let weak = page.downgrade();
     let closed = layer.and_then(|layer| {
         layers::when_closed(layer, window, cx, move |_, cx| {
             let _ = weak.update(cx, |page, cx| {
                 page._import_closed = None;
-                if matches!(page.import_outcome, Some((_, Tone::Failed))) {
-                    cx.emit(LineEvent::ImportChanged);
+                if let Some((_, progress)) = &page.progress
+                    && !matches!(progress.read(cx).phase, Phase::Failed(_))
+                {
+                    page.finish(page.import_outcome.is_some().then_some(Card::Import), cx);
                 }
             });
         })
@@ -1548,9 +1574,9 @@ impl Transfer {
         .tier(Tier::Primary)
         .focus(&self.export_focus)
         .busy(self.busy())
-        .on_click(move |_, _, cx| {
+        .on_click(move |_, window, cx| {
             if let Some(&options) = action.shown() {
-                let _ = weak.update(cx, |page, cx| page.export(options, cx));
+                let _ = weak.update(cx, |page, cx| page.export(options, window, cx));
             }
         });
         let version = div()
@@ -1613,8 +1639,8 @@ impl Transfer {
         .tier(Tier::Neutral)
         .focus(&self.import_focus)
         .busy(self.busy())
-        .on_click(move |_, _, cx| {
-            let _ = weak.update(cx, |page, cx| page.import(cx));
+        .on_click(move |_, window, cx| {
+            let _ = weak.update(cx, |page, cx| page.import(window, cx));
         });
         let rows = div()
             .flex()
@@ -1636,156 +1662,53 @@ impl Transfer {
             )
     }
 
-    /// Only the card doing the work replaces its previous outcome with progress.
+    /// Each card keeps its last result while the native panel is open.
     fn status_line(&self, card: Card, cx: &Context<Self>) -> Option<Stateful<Div>> {
         let palette = theme::palette(cx);
-        let working = match (card, self.phase) {
-            (Card::Export, Phase::Exporting) => Some("Exporting…"),
-            (Card::Import, Phase::Inspecting) => Some("Checking the file…"),
-            (Card::Import, Phase::Importing) => Some("Importing…"),
-            _ => None,
-        };
         let (outcome, measurement) = match card {
             Card::Export => (&self.export_outcome, &self.export_line),
             Card::Import => (&self.import_outcome, &self.import_line),
         };
-        let (line, export_failed) = if let Some(words) = working {
-            (
-                choices::outcome_line(card.outcome_id(), Role::Status, theme::color(palette.fg_1))
-                    .aria_label(words)
-                    .child(words),
-                false,
-            )
-        } else {
-            let (sentence, tone) = outcome.as_ref()?;
-            let (role, ink) = match tone {
-                Tone::Done => (Role::Status, palette.fg_1),
-                Tone::Failed => (Role::Alert, palette.danger),
-            };
-            (
-                choices::outcome_line(card.outcome_id(), role, theme::color(ink))
-                    .aria_label(sentence.accessible_name())
-                    .child(sentence.clone()),
-                card == Card::Export && *tone == Tone::Failed,
-            )
+        let (sentence, tone) = outcome.as_ref()?;
+        let (role, ink) = match tone {
+            Tone::Done => (Role::Status, palette.fg_1),
+            Tone::Failed => (Role::Alert, palette.danger),
         };
+        let measurement = measurement.clone();
         Some(
-            line.relative()
-                .child(measure_line(measurement.clone(), export_failed)),
+            choices::outcome_line(card.outcome_id(), role, theme::color(ink))
+                .aria_label(sentence.accessible_name())
+                .child(sentence.clone())
+                .relative()
+                .child(
+                    gpui::canvas(
+                        move |bounds, _, _| measurement.set(Some(bounds)),
+                        |_, _, _, _| {},
+                    )
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full(),
+                ),
         )
     }
 }
 
-/// The button can be in view with a long path or a refusal clipped below it. Measure the text itself.
-/// For a failed export taller than the viewport only its top can be required (R-6EQWQ).
-fn measure_line(measurement: LineMeasurement, export_failed: bool) -> impl IntoElement {
-    gpui::canvas(
-        move |bounds, window, _| {
-            export_failed.then(|| {
-                window
-                    .insert_hitbox(bounds, gpui::HitboxBehavior::Normal)
-                    .id
-            })
-        },
-        move |bounds, hitbox, window, _| {
-            let clip = window.content_mask().bounds;
-            let visible_failure = hitbox.filter(|_| {
-                bounds.top() >= clip.top()
-                    && bounds.top() < clip.bottom()
-                    && (bounds.size.height > clip.size.height || bounds.bottom() <= clip.bottom())
-                    && bounds.left() >= clip.left()
-                    && bounds.right() <= clip.right()
-            });
-            measurement.set(Some(LinePaint {
-                bounds,
-                visible_failure,
-            }));
-        },
-    )
-    .absolute()
-    .top_0()
-    .left_0()
-    .size_full()
-}
-
 impl SettingsDialog {
-    /// A new export supersedes the old failure just as seeing its line
-    /// settles it. Neither event acknowledges an unrelated form refusal.
-    fn clear_export_failure(&mut self) {
-        self.unseen_export_failure = false;
-        if matches!(self.close_outcome, Some(editing::CloseOutcome::Export)) {
-            self.close_outcome = None;
-        }
-    }
-
-    /// A new export replaces the line and clears its mark. An import leaves both alone. Scroll to Import
-    /// even under its own question, so the refusal is in view on Cancel (R-818J3). Export can finish under
-    /// an unrelated question, where the page should stay put.
+    /// Settings owns the page scroll. By the time the event arrives it can read the page again.
     pub(super) fn transfer_changed(
         &mut self,
-        page: &Entity<Transfer>,
+        _: &Entity<Transfer>,
         event: &LineEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        match event {
-            LineEvent::ExportStarted => {
-                self.clear_export_failure();
-                cx.notify();
-            }
-            LineEvent::ExportChanged { failed } => {
-                if *failed {
-                    self.unseen_export_failure = true;
-                    cx.notify();
-                }
-                if layers::top_layer(window, cx) == self.layer {
-                    self.show_transfer_outcome(Control::Export, cx);
-                }
-            }
-            LineEvent::ImportChanged => self.show_transfer_outcome(Control::Import, cx),
-            LineEvent::Settled { refused } => {
-                // The line event has already reached Settings, even before
-                // paint. Release the page before close_settled reads it.
-                page.update(cx, |page, cx| page.idle(cx));
-                let refusal = refused.map(|control| {
-                    editing::CloseRefusal::switch(
-                        Section::Transfer,
-                        Some(super::search::Target::Transfer(control).into()),
-                    )
-                });
-                self.close_settled(refusal, window, cx);
-            }
+        if let Some(layer) = event.close {
+            layers::close(layer, window, cx);
         }
-    }
-
-    /// Check only the line painted in this frame. An approval card paints later and doesn't count as a
-    /// layer (R-YNWCW). Only after this frame finishes can its hitboxes tell us whether anything covered
-    /// the line. That's also when we can notify Settings (R-6A4K7).
-    pub(super) fn watch_failure(&self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.can_see_export_failure(window, cx) {
-            return;
+        if let Some(card) = event.reveal {
+            self.show_transfer_outcome(card.button(), cx);
         }
-        let Some(page) = &self.transfer else {
-            return;
-        };
-        let measurement = page.read(cx).export_line.clone();
-        measurement.set(None);
-        let dialog = cx.weak_entity();
-        window.defer(cx, move |window, cx| {
-            if let Some(LinePaint {
-                bounds,
-                visible_failure: Some(hitbox),
-            }) = measurement.get()
-                && layers::pointer_covers(hitbox, bounds, window, cx) == Some(false)
-            {
-                let _ = dialog.update(cx, |dialog, cx| {
-                    if dialog.can_see_export_failure(window, cx) {
-                        dialog.clear_export_failure();
-                        cx.notify();
-                    }
-                });
-            }
-        });
     }
 }
 
@@ -1824,6 +1747,20 @@ pub(crate) fn check_transfer_credentials_for_golden(cx: &mut App) {
     });
 }
 
+/// A long path makes the failure wrap. The reason and OK must both fit above the dimmed page.
+#[cfg(test)]
+pub(crate) fn fail_export_for_golden(window: &mut Window, cx: &mut App) {
+    page_for_golden(cx).update(cx, |page, cx| {
+        assert!(page.open_progress(Card::Export, window, cx));
+        let line = HostSentence::new(EXPORT_OUTCOME_ID)
+            .text("Not exported: ")
+            .host(&HostText::from_host(
+                "Could not save /backups/workspace/configuration/previous-installation/farhelm-configuration.tar.gz because the destination is out of space.".to_owned(),
+            ));
+        page.failed(Card::Export, line, cx);
+    });
+}
+
 /// Open the import question as an inspection by the helm would, for the golden: a file another version wrote, with
 /// credentials, holding a blocker the user must delete, so the picture shows the mismatch banner, the blockers group
 /// and the withheld confirming answer together. Vary only the tunnel counts to show both access and clearing.
@@ -1850,6 +1787,12 @@ pub(crate) fn ask_import_for_golden(with_tunnels: bool, window: &mut Window, cx:
             name: "review-sandbox".to_owned(),
         }],
     };
+    // The question sits over the same progress layer as a real inspection. The golden's fake
+    // connection has no native file transfer, so start at the dialog instead of opening a panel.
+    page.update(cx, |page, cx| {
+        assert!(page.open_progress(Card::Import, window, cx));
+        page.show(Phase::Asking, cx);
+    });
     let mark = Mark::take(cx);
     ask(
         &page,
