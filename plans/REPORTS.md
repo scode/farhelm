@@ -134,3 +134,4 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`test-session-greeting-timeout`](reports/test-session-greeting-timeout.report.md) landed 2026-12-28 in #7095: Test greeting timeout and diagnostic privacy through the full SSH session connection.
 - [`order-configuration-transfer-results`](reports/order-configuration-transfer-results.report.md) landed 2026-12-28 in #7097: Keep import results through picker cancellation and record transfer failures before a waiting close resumes.
 - [`invalidate-checkout-name-checks`](reports/invalidate-checkout-name-checks.report.md) landed 2026-12-28 in #7102: Reject stale checkout previews after a numbering reset, even on returning to the original destination.
+- [`guard-recording-send`](reports/guard-recording-send.report.md) landed 2026-12-28 in #7103: Keep a double-click on Continue from sending or cancelling a recording.
