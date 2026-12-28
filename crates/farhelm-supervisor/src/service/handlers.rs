@@ -695,6 +695,7 @@ where
             children: list.children,
             truncated: list.truncated,
             managed_checkout: list.managed_checkout,
+            invalid_utf8: list.invalid_utf8,
         },
         Ok(Err(error)) => ControlMsg::Error {
             lasting_refusal: false,
@@ -4849,6 +4850,81 @@ mod tests {
             "{reply:?}"
         );
         assert!(channels.can_begin_stream(5), "the channel stays free");
+    }
+
+    /// Explain skipped folders even when no usable folder remains.
+    /// Check the actual reply so the handler
+    /// can't drop that information or send it on a membership check.
+    /// Linux allows the raw bytes in this fixture. APFS refuses them.
+    #[cfg(target_os = "linux")]
+    #[farhelm_testtrace::test]
+    async fn directory_browse_reports_only_invalid_folder_names() {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt as _;
+        use std::os::unix::fs::symlink;
+
+        let state = StateDir::new();
+        let sup = Supervisor::new_with_exe(state.path(), dummy_exe())
+            .await
+            .unwrap();
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().canonicalize().unwrap();
+        let cwd = root.to_str().unwrap();
+        let child = |name: &[u8]| root.join(OsStr::from_bytes(name));
+        let folder = child(b"old\\xFF\xff");
+        let alias = child(b"alias-\xfe");
+        let file = child(b"file-\xff");
+        std::fs::create_dir(&folder).unwrap();
+        symlink(&folder, &alias).unwrap();
+        std::fs::write(&file, b"").unwrap();
+        let file_link = child(b"file-link-\xff");
+        let dangling = child(b"dangling-\xff");
+        let control = root.join("valid\nutf8");
+        symlink(&file, &file_link).unwrap();
+        symlink("missing", &dangling).unwrap();
+        std::fs::create_dir(&control).unwrap();
+        assert!(folder.is_dir() && alias.is_dir() && file.is_file());
+        assert!(file_link.is_file() && dangling.is_symlink() && !dangling.exists());
+        assert!(control.is_dir());
+
+        for mixed in [false, true] {
+            let mut expected = Vec::new();
+            if mixed {
+                let usable = root.join("usable");
+                std::fs::create_dir(&usable).unwrap();
+                assert!(usable.is_dir());
+                expected.push(usable.to_str().unwrap().to_owned());
+            }
+            let reply = directory_browse_reply(
+                17,
+                DIRECTORY_BROWSE_TIMEOUT,
+                sup.inspect_directory(cwd, false),
+            )
+            .await;
+            let ControlMsg::DirectoryListing {
+                children,
+                invalid_utf8: Some(diagnostic),
+                truncated,
+                ..
+            } = reply
+            else {
+                panic!("expected a successful listing with examples, got {reply:?}");
+            };
+            assert_eq!(children, expected);
+            assert!(!truncated);
+            assert_eq!(diagnostic.count, 2);
+            assert_eq!(diagnostic.examples, [r"alias-\xFE", r"old\\xFF\xFF"]);
+        }
+
+        let reply = directory_browse_reply(
+            18,
+            DIRECTORY_BROWSE_TIMEOUT,
+            sup.inspect_directory(cwd, true),
+        )
+        .await;
+        assert!(matches!(reply, ControlMsg::DirectoryListing {
+            invalid_utf8: None, children, parent: None, truncated: false, ..
+        } if children.is_empty()));
     }
 
     /// Records cancellation of a synthetic browse future. The timeout test

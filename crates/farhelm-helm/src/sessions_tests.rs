@@ -12521,6 +12521,7 @@ async fn a_browse_prepared_against_a_replaced_connection_reaches_no_supervisor()
                 parent: Some("/".to_string()),
                 children: Vec::new(),
                 truncated: false,
+                invalid_utf8: None,
                 managed_checkout: false,
             }))
             .await
@@ -13487,6 +13488,8 @@ async fn a_create_defaults_to_the_local_host_and_honors_an_explicit_one() {
 /// reading the helm's local filesystem would present a valid-looking but
 /// wrong destination to the person selecting it. Check both peers' verdicts:
 /// the remote reply alone cannot prove that the local host stayed untouched.
+/// A skipped name must reach the picker alongside usable siblings without
+/// implying a scan limit or turning into a selectable path.
 #[farhelm_testtrace::test]
 async fn browse_directory_routes_to_the_named_host_and_preserves_its_reply() {
     use farhelm_proto::io::{FrameReader, FrameWriter, handshake, parse_control};
@@ -13523,6 +13526,10 @@ async fn browse_directory_routes_to_the_named_host_and_preserves_its_reply() {
                 parent: Some("/remote/home".to_string()),
                 children: vec!["/remote/home/project/src".to_string()],
                 truncated: false,
+                invalid_utf8: Some(farhelm_proto::InvalidFolderNames {
+                    count: 1,
+                    examples: vec!["old�".into()],
+                }),
                 managed_checkout: false,
             }))
             .await
@@ -13557,11 +13564,18 @@ async fn browse_directory_routes_to_the_named_host_and_preserves_its_reply() {
     )
     .await;
     assert_eq!(status, axum::http::StatusCode::OK, "{body}");
-    let listing: serde_json::Value = serde_json::from_str(&body).expect("browse JSON");
-    assert_eq!(listing["cwd"], "/remote/home/project");
+    let listing: farhelm_proto::session_requests::BrowseDirectoryReply =
+        serde_json::from_str(&body).expect("browse JSON");
+    assert_eq!(listing.cwd, "/remote/home/project");
+    assert_eq!(listing.parent.as_deref(), Some("/remote/home"));
+    assert_eq!(listing.children, ["/remote/home/project/src"]);
+    assert!(!listing.truncated);
     assert_eq!(
-        listing["children"],
-        serde_json::json!(["/remote/home/project/src"])
+        listing.invalid_utf8,
+        Some(farhelm_proto::InvalidFolderNames {
+            count: 1,
+            examples: vec!["old�".into()],
+        })
     );
 
     observe.send(()).expect("start post-request observation");
@@ -13608,6 +13622,12 @@ async fn folder_checks_do_not_list_or_refine_history() {
                     parent: None,
                     children: Vec::new(),
                     truncated: false,
+                    // Even a host that volunteered a listing warning cannot
+                    // attach one to the launcher's automatic check.
+                    invalid_utf8: Some(farhelm_proto::InvalidFolderNames {
+                        count: 1,
+                        examples: vec!["unexpected�".into()],
+                    }),
                     managed_checkout: false,
                 }
             } else {
@@ -18965,12 +18985,13 @@ mod client_bodies {
         assert_eq!((*created_at, *creation_seq), (1_600_000_000, Some(3)));
     }
 
-    /// `POST /api/browse-directory`: the launcher's folder check and its Browse send the shared client body, which
-    /// decodes into `BrowseDirectoryReq` with every value intact, and the helm's reply decodes into the client's reply
-    /// type. Destructured without `..`, so a field added on either side fails to compile here until it is checked.
+    /// The folder check and Browse send the same request type. The helm
+    /// must decode every field, including the choice of mode. An earlier
+    /// picker can still use a listing with a warning and a newer one can
+    /// read a listing from a helm that predates the warning.
     #[test]
     fn a_browse_body_and_its_reply_decode_on_the_other_side() {
-        use super::super::{BrowseDirectoryBody as HelmReply, BrowseDirectoryReq};
+        use super::super::BrowseDirectoryReq;
         use farhelm_proto::session_requests::{BrowseDirectoryBody, BrowseDirectoryReply};
         let body = BrowseDirectoryBody {
             host: 7,
@@ -18988,22 +19009,31 @@ mod client_bodies {
             (host, cwd, expected_incarnation, membership_only),
             (7, body.cwd.clone(), Some(3), true)
         );
-        let reply = HelmReply {
+        #[derive(Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+        struct EarlierReply {
+            cwd: String,
+            parent: Option<String>,
+            children: Vec<String>,
+            truncated: bool,
+        }
+        let earlier = EarlierReply {
             cwd: "/home/user/src/project".into(),
             parent: Some("/home/user/src".into()),
             children: vec!["a".into(), "b".into()],
             truncated: true,
         };
-        let BrowseDirectoryReply {
-            cwd,
-            parent,
-            children,
-            truncated,
-        } = decode(&reply);
-        assert_eq!(cwd, "/home/user/src/project");
-        assert_eq!(parent.as_deref(), Some("/home/user/src"));
-        assert_eq!(children, ["a", "b"]);
-        assert!(truncated);
+        let mut reply: BrowseDirectoryReply = decode(&earlier);
+        assert_eq!(reply.invalid_utf8, None);
+        assert_eq!(
+            serde_json::to_value(&reply).unwrap(),
+            serde_json::to_value(&earlier).unwrap()
+        );
+        reply.invalid_utf8 = Some(farhelm_proto::InvalidFolderNames {
+            count: 1,
+            examples: vec!["src�".into()],
+        });
+        assert_eq!(decode::<EarlierReply>(&reply), earlier);
+        assert_eq!(decode::<BrowseDirectoryReply>(&reply), reply);
     }
 
     /// The checkout preview's body must decode into the helm's `GithubCheckoutPreviewReq`: a repository or title lost on

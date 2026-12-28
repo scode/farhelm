@@ -235,12 +235,16 @@ pub struct BrowseDirectoryBody {
 /// The helm's answer to [`BrowseDirectoryBody`]: the directory as the host resolved it, its parent, and its children,
 /// at most a bounded number of them (`truncated` says when more were left out). A refusal (a missing folder, a path that
 /// is not a directory) is an error reply in the supervisor's words, not a body.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BrowseDirectoryReply {
     pub cwd: String,
     pub parent: Option<String>,
     pub children: Vec<String>,
     pub truncated: bool,
+    /// Display only. Older hosts may skip folders without reporting them.
+    /// A membership check never lists children or carries this warning.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub invalid_utf8: Option<crate::InvalidFolderNames>,
 }
 
 /// `POST /api/github-checkout-preview`: the exact folder a managed checkout of `repo` would get on a host, before
