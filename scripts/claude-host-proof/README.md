@@ -1,0 +1,29 @@
+# One Write across a lost reader
+
+This developer fixture asks a local Messages endpoint for one Write and denies it. It uses a dummy API key. It cannot
+show whether a subscription is eligible, how a request would be billed or what a classifier would decide. A subscription
+launch would have to refuse these endpoint and credential overrides.
+
+From the checkout root, opt in with `python3 -B scripts/claude-host-proof/run.py`. Use Linux x86_64 with rootless
+Podman, a Rust build environment and Python 3.11 or later. Setup builds the checkout's client and Farhelm and fetches
+Ubuntu by digest and three npm archives by exact version and integrity. No package installation or lifecycle scripts
+run. The Agent SDK and its matching Claude Code executable are subject to Anthropic's terms. The downloads are
+temporary. The runner checks the executable against the SDK manifest and prints the SHA-256 of each staged file.
+
+The runner mounts those files, the fixture modules and the two Rust binaries read-only. The disposable container has
+only loopback. The check for an unreachable nonlocal address precedes the version check. The two peers each get a fresh
+project, home and config. The scripted peer checks the test protocol. Only the SDK peer can show what reached the
+provider through the real CLI. Both use the same launch shim, wrapper and host.
+
+For just the scripted peer use `python3 -B scripts/claude-host-proof/run.py --scripted-only` with Deno 2.x installed.
+That runs locally without Podman, the SDK or Claude. Both commands use the test recorder. An unavailable platform is
+unverified. An ignored test in the ordinary suite tells you nothing about either peer.
+
+The test checks that initialization sent no prompt, waits for the callback, checkpoints its identity, drops the client
+and attaches a replacement to the same host. Only the replacement denies the Write. The provider must see one prompt and
+one denial as a tool error. The file must be absent. The helper stays alive throughout. This says nothing about cold
+resume or a future supervisor driver.
+
+The runner removes its temporary directory and container on exit and keeps the recorder's evidence. If interrupted use
+the exact names it printed with `podman rm --force --ignore <container>` and `rm -r -- <staging-directory>`. The pinned
+Ubuntu image stays in the shared Podman cache for the environment tests.

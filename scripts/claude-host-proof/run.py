@@ -1,0 +1,132 @@
+"""Build the opt-in host client and record the isolated denial experiment.
+
+Only setup has a network. Never start the downloaded programs on the build
+machine, even to ask for their versions. The scripted peer also runs on its
+own for machines where the SDK profile isn't available.
+"""
+
+import argparse
+import json
+from pathlib import Path
+import platform
+import shutil
+import subprocess
+import sys
+import tempfile
+import uuid
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+# Same Ubuntu base as the Linux test workers. Pull by digest, never by tag.
+IMAGE = "docker.io/library/ubuntu@sha256:fe81560990fae86dc4743202b2cb4d3df98d0bcf949173cecef15ce1127ef852"
+TEST = "claude_host_proof"
+
+
+def build() -> tuple[Path, Path]:
+    """Get both absolute paths from the same Cargo build, including a custom target dir."""
+    output = subprocess.check_output([
+        "cargo", "test", "--locked", "--no-run", "-p", "farhelm", "--test", TEST,
+        "--message-format=json-render-diagnostics",
+    ], cwd=ROOT, text=True)
+    binaries = {}
+    for line in output.splitlines():
+        event = json.loads(line)
+        if event.get("executable"):
+            binaries[event["target"]["name"]] = Path(event["executable"])
+    return binaries[TEST], binaries["farhelm"]
+
+
+def record(label: str, command: list[str], env: dict[str, str] | None = None) -> int:
+    """Retain one recorder directory even when a preflight fails before the first test."""
+    return subprocess.run([
+        sys.executable, "-B", "scripts/record-test-run.py", "--kind", "development",
+        "--selection", label, "--concurrency", "one process at a time", "--timeout", "600",
+        "--", *command,
+    ], cwd=ROOT, env=env).returncode
+
+
+def scripted(client: Path, home: Path) -> int:
+    """Run without Podman or any vendor code. Pass absolute paths before entering the empty home."""
+    runtime = shutil.which("deno")
+    if not runtime:
+        print("COULD NOT RUN: scripted recovery requires Deno", file=sys.stderr)
+        return 77
+    # libtest returns success for an empty selection too.
+    listed = subprocess.check_output([client, "--list", "--ignored", "--exact", "joined_denial"], text=True)
+    if "joined_denial: test" not in listed.splitlines():
+        raise ValueError("missing joined_denial test")
+    return record("scripted host denial", [
+        str(client), "--ignored", "--exact", "joined_denial", "--nocapture",
+    ], {
+        "PATH": "/usr/bin:/bin", "HOME": str(home),
+        "FH_PROOF_DENO": str(Path(runtime).resolve()), "FH_PROOF_DIR": str(HERE),
+        "FH_PROOF_BACKEND": "scripted",
+    })
+
+
+def isolated(client: Path, farhelm: Path, scratch: Path) -> int:
+    """Mount only the two executables, staged dependencies and fixture sources.
+
+    Cargo embeds the absolute Farhelm path in the client. Mount that file at its
+    build path instead of exposing the rest of the checkout or its parent.
+    """
+    podman = shutil.which("podman")
+    if not podman or platform.system() != "Linux" or platform.machine() != "x86_64":
+        print("COULD NOT RUN: Linux x86_64 with rootless Podman required", file=sys.stderr)
+        return 77
+    pod = [podman, "--remote=false"]
+    rootless = subprocess.check_output(pod + ["info", "--format", "{{.Host.Security.Rootless}}"], text=True)
+    if rootless.strip() != "true":
+        print("COULD NOT RUN: refusing rootful Podman", file=sys.stderr)
+        return 77
+    stage = scratch / "stage"
+    subprocess.run([sys.executable, "-I", "-B", str(HERE / "stage.py"), str(stage)], check=True)
+    missing = subprocess.run(pod + ["image", "exists", IMAGE]).returncode
+    if missing:
+        subprocess.run(pod + ["pull", IMAGE], check=True)
+
+    # A private name lets the timeout path clean up just this run. The base is
+    # a shared bootstrap input. There is no derived image or persistent volume.
+    name = "fh-proof-" + scratch.name
+    print("container", name, flush=True)
+    command = pod + [
+        "run", "--init", "--rm", "--name", name, "--pull=never", "--network=none",
+        "--http-proxy=false", "--read-only", "--cap-drop=all", "--security-opt=no-new-privileges",
+        "--tmpfs=/tmp:rw,exec,nosuid,nodev,size=1g,mode=1777", "--workdir=/tmp",
+        "--volume", f"{client}:/client:ro", "--volume", f"{farhelm}:{farhelm}:ro",
+        "--volume", f"{stage}:/stage:ro",
+    ]
+    for module in ("inside", "helper", "scripted", "sdk", "messages"):
+        source = HERE / f"{module}.ts"
+        if source.is_symlink() or not source.is_file():
+            raise ValueError("fixture must contain only regular TypeScript files")
+        command.extend(["--volume", f"{source}:/fixture/{source.name}:ro"])
+    command.extend([
+        IMAGE, "/usr/bin/env", "-i", "HOME=/tmp/home", "PATH=/usr/bin:/bin",
+        "DENO_NO_UPDATE_CHECK=1", "DENO_DIR=/tmp/cache", "/stage/deno", "run",
+        "--no-config", "--no-lock", "--no-npm", "--cached-only", "-A", "/fixture/inside.ts",
+    ])
+    try:
+        return record("isolated Claude host proof", command)
+    finally:
+        subprocess.run(pod + ["rm", "--force", "--ignore", name], check=True)
+
+
+def main() -> int:
+    """Keep all setup artifacts disposable, including partial downloads."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--scripted-only", action="store_true")
+    args = parser.parse_args()
+    client, farhelm = build()
+    parent = Path(tempfile.gettempdir()) / "farhelm-tmp"
+    parent.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=parent, prefix=str(uuid.uuid4()) + "-") as temporary:
+        scratch = Path(temporary)
+        print("staging directory", scratch, flush=True)
+        if args.scripted_only:
+            return scripted(client, scratch)
+        return isolated(client, farhelm, scratch)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
