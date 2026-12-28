@@ -2347,19 +2347,30 @@ pub(super) async fn delete_with_force(
     .await
 }
 
-/// The supervisor doesn't know whether a session lives in a disposable
-/// environment. Where deletion may help it must give both routes. The
-/// environment handler adds its own advice and takes only the cause.
+/// Check both routes together when this refusal can suggest Delete
+/// (R-PHRDP, R-M9NRD). The cause alone must contain neither hint.
 pub(super) fn assert_delete_advice(message: &str, expected: bool) {
+    let mut rest = message;
+    if expected {
+        let loss = "Delete removes the session and its Farhelm history.";
+        assert_eq!(message.matches(loss).count(), 1, "{message}");
+        rest = message.split_once(loss).unwrap().1;
+        assert!(!message.to_lowercase().contains("try again"), "{message}");
+    }
     for hint in [
         "on its own in the Farhelm app",
         "sandbox or container",
+        "all its sessions, their Farhelm history and all its files",
         "from Hosts",
     ] {
-        assert_eq!(message.contains(hint), expected, "{hint:?} in {message}");
-    }
-    if expected {
-        assert!(!message.to_lowercase().contains("try again"), "{message}");
+        if expected {
+            rest = rest
+                .split_once(hint)
+                .unwrap_or_else(|| panic!("out of order: {hint:?} in {message}"))
+                .1;
+        } else {
+            assert!(!message.contains(hint), "{hint:?} in {message}");
+        }
     }
 }
 

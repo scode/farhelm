@@ -397,8 +397,9 @@ pub(crate) struct RestoredIntent {
     pub(crate) kind: OutboundKind,
 }
 
-/// Why a blob could not be restored. The runtime shows the reason in the
-/// session's status and leaves the host alone.
+/// Supervisor diagnostic for a refused checkpoint. Never quote bytes,
+/// field names or values from the blob. A failed decode can be the first
+/// time we learn a private message was where a setting should have been.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum Unreadable {
     #[error("the checkpoint is {0} bytes, too short for its header")]
@@ -548,11 +549,22 @@ fn intents_fit(format: u16, restored: Restored) -> Result<Restored, Unreadable> 
     Ok(restored)
 }
 
+/// Serde can quote the input in its error. Positions are relative to
+/// the JSON value being decoded (the launch plan has its own decoder).
+fn json_failure(part: &str, error: serde_json::Error) -> Unreadable {
+    Unreadable::Body(format!(
+        "{part} JSON error ({:?}) at line {}, column {}",
+        error.classify(),
+        error.line(),
+        error.column()
+    ))
+}
+
 /// Check presence before applying defaults, even for a false flag. Decode
 /// from the original bytes so duplicate fields still fail. Only exact
 /// choices have the stream ID bound. A launch selector can be a label.
 fn decode_plan(format: u16, raw: &str) -> Result<LaunchPlan, Unreadable> {
-    let bad = |error: serde_json::Error| Unreadable::Body(error.to_string());
+    let bad = |error| json_failure("launch plan", error);
     if !raw.starts_with('{') {
         return Err(Unreadable::Body(
             "the saved launch settings are not a JSON object".into(),
@@ -592,7 +604,7 @@ fn decode_body(format: u16, body: &[u8]) -> Result<Restored, Unreadable> {
         return Err(Unreadable::Body("the body is not a JSON object".into()));
     }
     let body: CheckpointV1In<'_> =
-        serde_json::from_slice(body).map_err(|error| Unreadable::Body(error.to_string()))?;
+        serde_json::from_slice(body).map_err(|error| json_failure("checkpoint body", error))?;
     let plan = decode_plan(format, body.plan.get())?;
     let codex = body.protocol == super::PROTOCOL_CODEX;
     if let Some(reviewer) = plan.guarded_reviewer
@@ -774,10 +786,18 @@ fn bound(detail: String) -> Unreadable {
     Unreadable::Bound(detail)
 }
 
+/// Base64's error includes the offending byte. Keep only its position.
 fn unbase64(what: &str, text: &str) -> Result<Vec<u8>, Unreadable> {
-    BASE64
-        .decode(text)
-        .map_err(|error| Unreadable::Body(format!("the {what} is not base64: {error}")))
+    use base64::DecodeError;
+    BASE64.decode(text).map_err(|error| {
+        let detail = match error {
+            DecodeError::InvalidByte(at, _) => format!("invalid byte at offset {at}"),
+            DecodeError::InvalidLastSymbol(at, _) => format!("invalid last symbol at offset {at}"),
+            DecodeError::InvalidLength(len) => format!("invalid length {len}"),
+            DecodeError::InvalidPadding => "invalid padding".into(),
+        };
+        Unreadable::Body(format!("the {what} is not base64: {detail}"))
+    })
 }
 
 /// Base64 for a byte field of the body.

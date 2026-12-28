@@ -315,8 +315,10 @@ impl CodexDriver {
     /// Refuse ambiguous reply ownership and phases that could skip the
     /// gateway check. A ready stream is never initialized a second time.
     pub(super) fn restore(saved: Value) -> Result<Self, String> {
-        let mut state: Self =
-            serde_json::from_value(saved).map_err(|_| "invalid Codex driver state")?;
+        // Serde can quote private input. Only the category survives
+        // safely here, since a Value has no source position (R-0PMVC).
+        let mut state: Self = serde_json::from_value(saved)
+            .map_err(|error| format!("Codex state JSON error ({:?})", error.classify()))?;
         if state.next_id == 0
             || state.failed_start.as_ref().is_some_and(|start| {
                 state.failed.is_none()

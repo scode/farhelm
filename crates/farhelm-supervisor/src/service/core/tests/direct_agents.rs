@@ -1300,7 +1300,7 @@ fn a_direct_agent_s_evidence_follows_its_runtime_and_concludes_nothing_unread() 
         Link::Unavailable {
             retry_refusal: None,
             reason: "it belongs to another session".into(),
-            stopped: Some(Stopped::Foreign),
+            stopped: Some(Stopped::OtherSession),
             run_id: None,
         },
         exited.clone(),
@@ -1320,7 +1320,7 @@ fn a_direct_agent_s_evidence_follows_its_runtime_and_concludes_nothing_unread() 
         .expect_err("a foreign host refuses Restart");
     assert_eq!(error.kind, ErrorKind::Conflict);
     assert!(
-        error.message.contains("leaves that process running"),
+        error.message.contains("left that process alone"),
         "{}",
         error.message
     );
@@ -1701,6 +1701,67 @@ async fn opening_a_tab_on_a_runtime_that_never_connects_refuses_as_unreadable() 
         "{}",
         error.message
     );
+}
+
+/// A failed replay can leave a diagnostic alongside a displayable reason.
+/// New terminal must explain why it can't open the tab without quoting the
+/// diagnostic or reporting a failed Restart. Neither a lost connection
+/// nor a damaged save is evidence that the host has gone away.
+#[farhelm_testtrace::test]
+async fn opening_a_tab_after_replay_fails_gives_the_chat_cause() {
+    use crate::direct_agent::runtime::{Link, NotServing, Stopped};
+
+    let lost = "The connection closed while Farhelm was reading the conversation history.";
+    for (stopped, cause) in [
+        (None, lost),
+        (
+            Some(Stopped::DamagedCheckpoint),
+            "can't read this session's saved conversation",
+        ),
+        (
+            Some(Stopped::NewerCheckpoint),
+            "newer version of Farhelm saved",
+        ),
+    ] {
+        let runtime = DirectAgentHandle::reporting(link_only(Link::Unavailable {
+            reason: "private checkpoint diagnostic".into(),
+            retry_refusal: stopped.is_none().then(|| NotServing {
+                message: lost.into(),
+                lasting_refusal: false,
+                gone: false,
+            }),
+            stopped,
+            run_id: None,
+        }));
+        let (_state, sup) = tab_open_fixture(WAIT, runtime).await;
+        let error = sup.open_tab("s1").await.expect_err("no readable host");
+        assert_eq!(error.kind, ErrorKind::Conflict);
+        let message = error.message;
+        assert!(
+            message.contains(cause)
+                && message.contains("couldn't open a terminal tab for session s1"),
+            "{message}"
+        );
+        assert_eq!(
+            message.contains("Try again shortly."),
+            stopped.is_none(),
+            "{message}"
+        );
+        assert_eq!(
+            message.contains("Update Farhelm"),
+            stopped.is_some_and(Stopped::newer_version),
+            "{message}"
+        );
+        for wrong in [
+            "checkpoint",
+            "private",
+            "restart",
+            "nothing was stopped",
+            "delete",
+        ] {
+            assert!(!message.to_lowercase().contains(wrong), "{message}");
+        }
+    }
 }
 
 /// Why: the wait exists so that an open right after a session appears is
@@ -2998,7 +3059,9 @@ pub(super) fn any_kill(ops: &std::sync::Mutex<Vec<crate::scope::ScopeOp>>) -> bo
 /// host. A foreign host or a later launch at the recorded address must
 /// never supply the missing identity. A later launch belonging to this
 /// session can be ended with fresh unconditional consent. A foreign one
-/// still refuses. Stop should explain each refusal.
+/// still refuses. With no save, even a matching tag supplies no run ID.
+/// Stop and both Delete routes should still explain which problem the
+/// user has. Only the ordinary Delete route can offer an override.
 #[farhelm_testtrace::test(flavor = "multi_thread")]
 async fn a_recorded_error_allows_delete_only_for_the_verified_agent_with_an_unreadable_checkpoint()
 {
@@ -3013,30 +3076,20 @@ async fn a_recorded_error_allows_delete_only_for_the_verified_agent_with_an_unre
     use crate::service::status::entry_info;
     use farhelm_proto::{DeleteGuard, FailedRun};
 
-    // `remedy` is what Stop says, and `refusal` what Delete says where it is
-    // refused: nothing ends a foreign host, so Delete says that rather than
-    // ask for a run it could never identify (R-0GZCQ).
-    for (owner, generation, cause, remedy, refusal) in [
+    for (owner, generation, cause, explanation) in [
         (
             "s1",
             1,
             Stopped::NewerCheckpoint,
-            "update Farhelm on this host",
-            "",
+            "newer version of Farhelm saved",
         ),
-        (
-            "s2",
-            1,
-            Stopped::Foreign,
-            "leaves that process running",
-            "leaves that process running",
-        ),
+        ("s2", 1, Stopped::OtherSession, "belongs to another session"),
+        ("s1", 2, Stopped::LaterLaunch, "later run"),
         (
             "s1",
-            2,
-            Stopped::LaterLaunch,
-            "on its own in the Farhelm app",
-            "can't identify",
+            1,
+            Stopped::MissingCheckpoint,
+            "no saved conversation for this session here",
         ),
     ] {
         let state = StateDir::new();
@@ -3046,7 +3099,7 @@ async fn a_recorded_error_allows_delete_only_for_the_verified_agent_with_an_unre
             owner,
             generation,
             "exit 127",
-            b"FHDA\x00\x0efrom the future".to_vec(),
+            (cause != Stopped::MissingCheckpoint).then(|| b"FHDA\x00\x0efrom the future".to_vec()),
         )
         .await;
         let row = failed_direct_row(&socket);
@@ -3088,6 +3141,10 @@ async fn a_recorded_error_allows_delete_only_for_the_verified_agent_with_an_unre
             .await
             .expect("the refused host answers");
         drop(connection);
+        assert_eq!(
+            info.checkpoint_seq == 0,
+            cause == Stopped::MissingCheckpoint
+        );
         let verified = cause == Stopped::NewerCheckpoint;
         if verified {
             let expected = run_digest(b"agent-host\0", &info.tag);
@@ -3130,12 +3187,31 @@ async fn a_recorded_error_allows_delete_only_for_the_verified_agent_with_an_unre
             },
         )
         .await;
+        let ControlMsg::Error {
+            kind: ErrorKind::Conflict,
+            message,
+            ..
+        } = &stop
+        else {
+            panic!("expected Stop to refuse: {stop:?}");
+        };
         assert!(
-            matches!(&stop, ControlMsg::Error { kind: ErrorKind::Conflict, message, .. }
-                if message.contains(remedy) && !message.contains("try again")
-                    && (!verified || !message.contains("deletion is blocked"))),
+            message.contains(explanation) && message.contains("Nothing was stopped."),
             "{stop:?}"
         );
+        assert_eq!(
+            message.contains("update Farhelm on this host"),
+            verified,
+            "{message}"
+        );
+        let needs_warning = matches!(cause, Stopped::LaterLaunch | Stopped::MissingCheckpoint);
+        super::host_terminals::assert_delete_advice(message, needs_warning);
+        assert_eq!(
+            message.contains("If the session shows Error"),
+            needs_warning,
+            "{message}"
+        );
+        assert!(!message.to_lowercase().contains("try again"), "{message}");
         assert!(agent_host_answers(&socket).await);
         let delete = control_reply(
             &sup,
@@ -3160,21 +3236,29 @@ async fn a_recorded_error_allows_delete_only_for_the_verified_agent_with_an_unre
             let ControlMsg::Error { kind, message, .. } = &delete else {
                 panic!("an unidentified run refuses guarded Delete: {delete:?}");
             };
-            let can_end = cause == Stopped::LaterLaunch;
             assert_eq!(
                 *kind,
-                if can_end {
+                if needs_warning {
                     ErrorKind::DeleteNeedsUnconditional
                 } else {
                     ErrorKind::Conflict
                 },
                 "{message}"
             );
-            assert!(message.contains(refusal), "{message}");
-            super::host_terminals::assert_delete_advice(message, can_end);
+            assert!(
+                message.contains(explanation)
+                    && message.to_lowercase().contains("nothing was deleted"),
+                "{message}"
+            );
+            assert_eq!(
+                message.contains("can't identify"),
+                needs_warning,
+                "{message}"
+            );
+            super::host_terminals::assert_delete_advice(message, needs_warning);
             assert!(sup.store.session("s1").await.unwrap().is_some());
             assert!(agent_host_answers(&socket).await);
-            if can_end {
+            if needs_warning {
                 // Naming a run from an older listing can't identify the
                 // current run either. The environment can't offer to force.
                 let seal = control_reply(
@@ -3195,6 +3279,12 @@ async fn a_recorded_error_allows_delete_only_for_the_verified_agent_with_an_unre
                     panic!("an unidentifiable run must block sealing: {seal:?}");
                 };
                 assert!(message.contains("can't identify"), "{message}");
+                assert!(
+                    message.contains(explanation)
+                        && message.to_lowercase().contains("nothing was deleted"),
+                    "{message}"
+                );
+                assert!(!message.contains("Farhelm history"), "{message}");
                 super::host_terminals::assert_delete_advice(message, false);
                 assert!(!sup.store.is_sealed().await.unwrap());
                 let reply = super::host_terminals::delete_with_force(
@@ -3273,10 +3363,12 @@ async fn restart_refuses_a_host_the_runtime_stopped_retrying() {
             .unwrap_or_else(|| panic!("a request error: {error:#}"));
         assert_eq!(refused.kind, ErrorKind::Conflict, "consent {consent}");
         let message = &refused.message;
-        assert!(message.contains("newer Farhelm"), "{message}");
         assert!(
-            message.contains("update Farhelm on this host")
-                && message.contains("delete the session"),
+            message.contains("newer version of Farhelm saved"),
+            "{message}"
+        );
+        assert!(
+            message.contains("update Farhelm on this host") && message.contains("try deleting it"),
             "{message}"
         );
         assert!(!message.contains("restart Farhelm"), "{message}");
@@ -3301,7 +3393,7 @@ async fn restart_refuses_a_host_the_runtime_stopped_retrying() {
         link: Link::Unavailable {
             retry_refusal: None,
             reason: "it holds no checkpoint".into(),
-            stopped: Some(Stopped::Unusable),
+            stopped: Some(Stopped::MissingCheckpoint),
             run_id: None,
         },
         core: None,
@@ -3312,8 +3404,10 @@ async fn restart_refuses_a_host_the_runtime_stopped_retrying() {
     assert_eq!(unusable.run_id(), None);
     assert_eq!(refused.kind, ErrorKind::Conflict);
     assert!(
-        refused.message.contains("it holds no checkpoint")
-            && refused.message.contains("delete the session"),
+        refused
+            .message
+            .contains("no saved conversation for this session here")
+            && refused.message.contains("Delete removes the session"),
         "{}",
         refused.message
     );
@@ -3428,7 +3522,7 @@ async fn a_reload_leaves_a_direct_agent_unavailable_while_its_socket_directory_i
         message.contains(&agents.display().to_string())
             && message.contains("symbolic link")
             && !message.contains("socket")
-            && !message.contains("delete")
+            && !message.to_lowercase().contains("delet")
             && !message.contains("update"),
         "{message}"
     );
@@ -3898,10 +3992,9 @@ fn restart_refuses_a_runtime_that_cannot_tell_yet() {
 ///
 /// Specified: a checkpoint a newer Farhelm wrote is refused naming updating
 /// Farhelm on this host and deleting the session; a tag a newer Farhelm
-/// wrote, naming updating Farhelm only; a host whose tag is not this
-/// session's, quoting its reason and saying Farhelm leaves that host
-/// running, with no way out; any other host that stopped the runtime,
-/// quoting its reason and naming deleting the session only, with the
+/// wrote, naming updating Farhelm only. An agent known to belong to another
+/// session and one whose owner Farhelm can't verify both stay running.
+/// A later run of this session allows deleting the session, with the
 /// exception for an Error that lacks an identified run. None says
 /// "restart Farhelm" or "try again". A connecting or retrying runtime is
 /// refused with "try again shortly".
@@ -3933,39 +4026,40 @@ fn stop_names_the_ways_out_for_a_host_the_runtime_stopped_retrying() {
         Stopped::NewerCheckpoint,
     );
     assert!(
-        newer.contains("newer Farhelm")
+        newer.contains("newer version of Farhelm saved")
             && newer.contains("update Farhelm on this host")
-            && newer.contains("delete the session"),
+            && newer.contains("Delete removes the session"),
         "{newer}"
     );
     let newer_tag = refusal("this build cannot read a newer tag", Stopped::NewerTag);
     assert!(
-        newer_tag.contains(
-            "the agent process that answered for this session was started by a newer Farhelm"
-        ) && newer_tag.contains("update Farhelm on this host"),
+        newer_tag.contains("newer version of Farhelm started")
+            && newer_tag.contains("update Farhelm on this host"),
         "{newer_tag}"
     );
     assert!(!newer_tag.contains("delete"), "{newer_tag}");
-    let foreign = refusal("it belongs to another session", Stopped::Foreign);
+    let other = refusal("it belongs to another session", Stopped::OtherSession);
+    let foreign = refusal("it has no Farhelm tag", Stopped::Foreign);
+    assert!(other.contains("belongs to another session"), "{other}");
     assert!(
-        foreign.contains("the agent process that answered for this session")
-            && foreign.contains("it belongs to another session")
-            && foreign.contains("Farhelm leaves that process running"),
+        foreign.contains("can't verify") && !foreign.contains("another session"),
         "{foreign}"
     );
-    assert!(!foreign.contains("delete the session"), "{foreign}");
+    for message in [&other, &foreign] {
+        assert!(message.contains("left that process alone"), "{message}");
+        assert!(!message.contains("Delete removes the session"), "{message}");
+    }
     let unusable = refusal(
         "it belongs to a later launch of this session",
         Stopped::LaterLaunch,
     );
     assert!(
-        unusable.contains("it belongs to a later launch of this session")
-            && unusable.contains("delete the session"),
+        unusable.contains("later run") && unusable.contains("Delete removes the session"),
         "{unusable}"
     );
     super::host_terminals::assert_delete_advice(&unusable, true);
-    for refusal in [&newer, &newer_tag, &foreign, &unusable] {
-        assert!(refusal.contains("nothing was stopped"), "{refusal}");
+    for refusal in [&newer, &newer_tag, &foreign, &other, &unusable] {
+        assert!(refusal.contains("Nothing was stopped."), "{refusal}");
         assert!(!refusal.contains("restart Farhelm"), "{refusal}");
         assert!(!refusal.contains("try again"), "{refusal}");
     }
@@ -3986,28 +4080,11 @@ fn stop_names_the_ways_out_for_a_host_the_runtime_stopped_retrying() {
     }
 }
 
-/// Why: Delete ends a recorded agent host only when its tag reads as this
-/// session's (`agent_host_tag_refusal`, the whole of `end_agent_host`'s
-/// test), and keeps the session otherwise. A refusal that sends the user to
-/// Delete for a host Delete will not end is a way out that does not work
-/// (R-0GZCQ, R-BQ832), and the causes are easy to sort wrongly: a tag of
-/// version 0 is not a newer Farhelm's, and a later launch of this session is
-/// not another session's.
-///
-/// Specified: for every cause that stops a runtime, attach, Stop and Restart
-/// refusals contain "delete the session" exactly when
-/// `agent_host_tag_refusal` accepts the host's tag for this session, and
-/// `Stopped::delete_ends_host` agrees. The causes: another session's tag, a
-/// tag that is not Farhelm's, a malformed tag, a version 0 tag, a newer
-/// version's tag, this session's tab and a later launch, each classified by
-/// the runtime's own `tag_refusal`; a newer checkpoint format and corrupt
-/// checkpoints, classified by its `checkpoint_refusal`; and the fixed
-/// causes (no checkpoint, a failed restore, the checkpoint bug). Attach
-/// distinguishes a missing conversation from finding a tab or later run
-/// even when all three allow Delete. This session's own tag, and an earlier
-/// launch's, are adopted rather than refused. Lifecycle errors quote tag
-/// errors verbatim. Calling the process "the host" inside the reason would
-/// send the user looking for a problem with the machine.
+/// Attach, Stop and Restart should offer Delete exactly when Delete
+/// accepts the host's tag (R-0GZCQ, R-BQ832). Run the real tag and save
+/// classifiers so version zero can't be mistaken for a newer format or
+/// a later launch for another session. Each action must distinguish
+/// the causes even when the remedy agrees and keep diagnostics private.
 #[farhelm_testtrace::test]
 fn a_refusal_offers_delete_exactly_where_delete_ends_the_host() {
     use crate::direct_agent::DirectStatus;
@@ -4078,8 +4155,14 @@ fn a_refusal_offers_delete_exactly_where_delete_ends_the_host() {
         }
         causes.push((what.to_string(), reason, stopped, bytes));
     }
-    // The checkpoint decides these; the host carries this session's tag.
+    // The checkpoint decides these; the host carries this session's tag. The
+    // first must stay a newer format than this build writes.
+    assert!(matches!(
+        checkpoint_refusal(&Unreadable::Format(14)),
+        Stopped::NewerCheckpoint
+    ));
     for unreadable in [
+        Unreadable::Format(14),
         Unreadable::Format(12),
         Unreadable::Format(0),
         Unreadable::Format(9),
@@ -4132,48 +4215,79 @@ fn a_refusal_offers_delete_exactly_where_delete_ends_the_host() {
         let restart = direct_restart_may_stop(Some((&status, &socket)))
             .expect_err("a stopped runtime refuses a restart")
             .message;
-        // Unlike the lifecycle verbs, attach mustn't quote the diagnostic
-        // or suggest deleting an entire sandbox to end one chat.
+        // The chat card never suggests removing an entire sandbox.
         let attach = DirectAgentHandle::reporting(status)
             .attach()
             .expect_err("refused");
         assert!(attach.lasting_refusal && !attach.gone, "{what}: {attach:?}");
-        let explanation = match what.as_str() {
-            "this session's tab" => Some("tab"),
-            "a later launch of this session" => Some("later run"),
-            "it holds no checkpoint" => Some("no saved conversation"),
-            _ => None,
+        let explanation = match stopped {
+            Stopped::OtherSession => "belongs to another session",
+            Stopped::Foreign => "can't verify that this agent belongs",
+            Stopped::UnknownTag => "identity uses an unknown format",
+            Stopped::DamagedTag => "identity is damaged",
+            Stopped::NewerTag => "newer version of Farhelm started",
+            Stopped::NewerCheckpoint => "newer version of Farhelm saved",
+            Stopped::UnknownCheckpoint => "doesn't recognize the format",
+            Stopped::DamagedCheckpoint => "can't read this session's saved conversation",
+            Stopped::Tab => "terminal tab",
+            Stopped::LaterLaunch => "later run",
+            Stopped::MissingCheckpoint => "no saved conversation for this session here",
+            Stopped::SaveFailed => "couldn't save",
+            Stopped::Unusable => "can't restore",
         };
-        if let Some(expected) = explanation {
-            assert!(attach.message.contains(expected), "{what}: {attach:?}");
-        }
-        assert_eq!(
-            attach.message.contains("update Farhelm on this host"),
-            matches!(stopped, Stopped::NewerTag | Stopped::NewerCheckpoint),
-            "{what}: {attach:?}"
-        );
-        assert_eq!(
-            attach.message.contains("on its own in the Farhelm app"),
-            delete_ends,
-            "{what}: {attach:?}"
-        );
         // With no run ID, check the environment caveat in the advice (R-1P2ZG).
         assert_eq!(
             attach
                 .message
-                .contains("sandbox or container created for this session"),
+                .contains("runs in its own sandbox or container"),
             delete_ends,
             "{what}: {attach:?}"
         );
         for jargon in ["process", "checkpoint", "socket", "from Hosts"] {
             assert!(!attach.message.contains(jargon), "{what}: {attach:?}");
         }
+        assert!(
+            stop.contains("Nothing was stopped.") && !stop.contains("was restarted"),
+            "{stop}"
+        );
+        assert!(
+            restart.contains("Nothing was restarted.") && !restart.contains("was stopped"),
+            "{restart}"
+        );
         for refusal in [stop, restart, attach.message] {
+            assert!(refusal.contains(explanation), "{what}: {refusal}");
+            for diagnostic in [
+                "checkpoint",
+                "tag",
+                "not json",
+                "too many modes",
+                "panic",
+                "format 14",
+            ] {
+                assert!(!refusal.contains(diagnostic), "{what}: {refusal}");
+            }
             assert_eq!(
-                refusal.contains("delete the session"),
+                refusal.contains("update Farhelm on this host"),
+                matches!(stopped, Stopped::NewerTag | Stopped::NewerCheckpoint),
+                "{what}: {refusal}"
+            );
+            assert_eq!(
+                refusal.contains("Delete removes the session and its Farhelm history."),
                 delete_ends,
                 "{what} ({stopped:?}): {refusal}"
             );
+            assert_eq!(
+                refusal.contains("try deleting the session")
+                    || refusal.contains("delete this session on its own"),
+                delete_ends,
+                "{what}: {refusal}"
+            );
+            if delete_ends {
+                let (before, _) = refusal
+                    .split_once("on its own in the Farhelm app")
+                    .unwrap_or_else(|| panic!("{what}: {refusal}"));
+                assert!(before.contains("Delete removes"), "{what}: {refusal}");
+            }
         }
     }
 }
@@ -5115,6 +5229,23 @@ enum NewHost {
     Dies,
 }
 
+/// A failed create and a failed Restart can both leave an agent running.
+/// Where rollback suggests Delete, explain what it costs before offering
+/// it and keep the launch failure visible after the cleanup advice.
+#[cfg(target_os = "linux")]
+pub(super) fn assert_rollback_delete_advice(message: &str) {
+    let (_, after_loss) = message
+        .split_once("Delete removes the session and its Farhelm history.")
+        .unwrap_or_else(|| panic!("missing Delete warning: {message}"));
+    let (advice, original) = after_loss
+        .split_once("Original error:")
+        .unwrap_or_else(|| panic!("missing original error: {message}"));
+    assert!(
+        advice.contains("try deleting the session") && !original.trim().is_empty(),
+        "{message}"
+    );
+}
+
 /// Why: a Restart whose new host started and could not be confirmed ended
 /// had already pinned that host's agent, and then forgot it with the failed
 /// shutdown. On a launch with no scope the agent, having ignored the hangup,
@@ -5267,10 +5398,9 @@ async fn check_failed_start_with_a_running_agent(outcome: NewHost) {
     );
     match outcome {
         NewHost::Hangs => {
+            assert_rollback_delete_advice(&chain);
             assert!(
-                chain.contains(
-                    "Try restarting the session, or delete it to end the agent. Original error:"
-                ) && !chain.contains("launch record"),
+                chain.contains("Try restarting the session") && !chain.contains("launch record"),
                 "{chain}"
             );
             assert_eq!(row.outcome, LastOutcome::Launching);
@@ -5514,7 +5644,7 @@ async fn a_restart_refused_by_an_earlier_host_keeps_its_runtime_and_stops_nothin
         refused.message
     );
     assert!(
-        !refused.message.contains("delete the session"),
+        !refused.message.to_lowercase().contains("delet"),
         "Delete would refuse this host too: {}",
         refused.message
     );
@@ -5617,7 +5747,10 @@ async fn a_restart_refused_by_an_earlier_host_of_this_session_names_delete() {
         refused
             .message
             .contains("an earlier agent process of this session")
-            && refused.message.contains("delete the session"),
+            && refused
+                .message
+                .contains("Try again. Delete removes the session and its Farhelm history.")
+            && refused.message.contains("try deleting the session"),
         "{}",
         refused.message
     );
@@ -5737,7 +5870,7 @@ async fn a_restart_whose_earlier_launch_host_does_not_confirm_its_end_names_no_d
         refused.message
     );
     assert!(
-        !refused.message.contains("delete the session"),
+        !refused.message.to_lowercase().contains("delet"),
         "Delete would end this host the same way and fail alike: {}",
         refused.message
     );
@@ -8615,31 +8748,20 @@ async fn an_ended_agents_stop_needs_proof_that_a_chat_agent_ended() {
         exit_code: Some(0),
         annotation: None,
     };
-    // (recorded outcome, no host is left, a conversation to resume, the way
-    // out the refusal names or `None` where the Stop goes through)
-    for (outcome, no_host, captured, refusal) in [
-        (failed(), false, None, Some("on its own in the Farhelm app")),
-        (
-            failed(),
-            false,
-            Some("conversation-1"),
-            Some("Restart the session"),
-        ),
-        (
-            LastOutcome::Running,
-            false,
-            None,
-            Some("nothing was stopped. Delete the session"),
-        ),
+    // Only an ended-agent guard needs proof that the agent ended.
+    for (outcome, no_host, captured, needs_proof) in [
+        (failed(), false, None, true),
+        (failed(), false, Some("conversation-1"), true),
+        (LastOutcome::Running, false, None, true),
         (
             LastOutcome::StopRequested,
             false,
             Some("conversation-1"),
-            Some("Restart the session, or delete it"),
+            true,
         ),
-        (failed(), true, None, None),
-        (exited, false, None, None),
-        (LastOutcome::Interrupted, false, None, None),
+        (failed(), true, None, false),
+        (exited, false, None, false),
+        (LastOutcome::Interrupted, false, None, false),
     ] {
         for guarded in [true, false] {
             let what = format!("{outcome:?}, no host: {no_host}, guarded: {guarded}");
@@ -8676,25 +8798,34 @@ async fn an_ended_agents_stop_needs_proof_that_a_chat_agent_ended() {
                 },
             )
             .await;
-            let Some(way_out) = refusal.filter(|_| guarded) else {
+            if !guarded || !needs_proof {
                 assert!(
                     matches!(reply, ControlMsg::SessionStopped { .. }),
                     "{what}: {reply:?}"
                 );
                 continue;
-            };
+            }
             let ControlMsg::Error { kind, message, .. } = &reply else {
                 panic!("the Stop is refused ({what}): {reply:?}");
             };
             assert_eq!(*kind, ErrorKind::Conflict, "{what}: {message}");
             if matches!(outcome, LastOutcome::Error { .. }) {
                 super::host_terminals::assert_delete_advice(message, true);
-                assert_eq!(message.contains("Restart"), captured.is_some(), "{message}");
+            } else {
+                assert!(
+                    message.contains("Delete removes the session and its Farhelm history.")
+                        && message.contains("try deleting the session"),
+                    "{message}"
+                );
             }
+            assert_eq!(
+                message.contains("try restarting"),
+                captured.is_some(),
+                "{message}"
+            );
             assert!(
                 message.contains("can't tell whether this session's agent has ended")
-                    && message.contains("nothing was stopped")
-                    && message.contains(way_out),
+                    && message.contains("Nothing was stopped."),
                 "{what}: {message}"
             );
             assert_eq!(
@@ -10969,12 +11100,12 @@ async fn delete_refuses_an_unsafe_agent_launch_record_before_tearing_anything_do
 /// session that is merely unusable is still Delete's to end.
 ///
 /// Specified: a reloaded direct session with a recorded Error whose host
-/// is tagged for another session (the runtime stops with `Foreign`): an
+/// is tagged for another session (the runtime stops with `OtherSession`): an
 /// unconditional Delete is refused with a `Conflict` saying nothing was
 /// deleted and that Farhelm leaves that host running; the row and the
 /// record stay, the runtime is the same one and not closed, and the host
 /// still answers. With a host of this session from another launch instead
-/// (`Unusable`), the same Delete deletes the session and ends the host.
+/// (`LaterLaunch`), the same Delete deletes the session and ends the host.
 #[cfg(target_os = "linux")]
 #[farhelm_testtrace::test(flavor = "multi_thread")]
 async fn an_unconditional_delete_refuses_a_host_its_runtime_found_foreign_before_teardown() {
@@ -10984,8 +11115,10 @@ async fn an_unconditional_delete_refuses_a_host_its_runtime_found_foreign_before
     use crate::direct_agent::runtime::{Link, Stopped};
     use farhelm_proto::DeleteGuard;
 
-    for (owner, generation, cause) in [("s2", 1, Stopped::Foreign), ("s1", 2, Stopped::LaterLaunch)]
-    {
+    for (owner, generation, cause) in [
+        ("s2", 1, Stopped::OtherSession),
+        ("s1", 2, Stopped::LaterLaunch),
+    ] {
         let state = StateDir::new();
         let sup = open_failed_start(&state).await;
         let socket = agent_host_in(
@@ -11009,14 +11142,14 @@ async fn an_unconditional_delete_refuses_a_host_its_runtime_found_foreign_before
         .await;
 
         let reply = delete_reply(&sup, "s1", DeleteGuard::Unconditional).await;
-        if cause == Stopped::Foreign {
+        if cause == Stopped::OtherSession {
             let ControlMsg::Error { kind, message, .. } = &reply else {
                 panic!("the Delete is refused: {reply:?}");
             };
             assert_eq!(*kind, ErrorKind::Conflict, "{message}");
             assert!(
-                message.contains("nothing was deleted")
-                    && message.contains("Farhelm leaves that process running"),
+                message.contains("Nothing was deleted.")
+                    && message.contains("Farhelm left that process alone"),
                 "{message}"
             );
             assert!(sup.store.session("s1").await.unwrap().is_some());
@@ -11048,12 +11181,10 @@ async fn an_unconditional_delete_refuses_a_host_its_runtime_found_foreign_before
 /// and try again, which can never work, instead of what holds the host, as
 /// Stop and Restart say (R-NNGTQ, R-0GZCQ).
 ///
-/// Specified: a reloaded direct session with a recorded Error, whose host
-/// carries another session's tag or a tag a newer Farhelm wrote, refuses
-/// the Delete its listed row draws with a `Conflict` that says nothing was
-/// deleted and gives that cause, with the way out for the newer Farhelm's
-/// (a foreign host has none), never the unidentified run. The row, the record and the runtime stay, and the host still
-/// answers.
+/// Specified: after reload, Delete from the Error row must say which
+/// identity check failed and that nothing was deleted. Only a tag from a
+/// newer Farhelm warrants update advice. The row, record and runtime stay
+/// and the host still answers.
 #[cfg(target_os = "linux")]
 #[farhelm_testtrace::test(flavor = "multi_thread")]
 async fn a_failed_runs_delete_names_the_host_no_delete_ends() {
@@ -11078,14 +11209,15 @@ async fn a_failed_runs_delete_names_the_host_no_delete_ends() {
     for (tag, cause, said) in [
         (
             tag("s2"),
-            Stopped::Foreign,
-            "Farhelm leaves that process running",
+            Stopped::OtherSession,
+            "belongs to another session",
         ),
         (
-            newer,
-            Stopped::NewerTag,
-            "update Farhelm on this host to use it",
+            b"unknown identity".to_vec(),
+            Stopped::Foreign,
+            "can't verify that this agent belongs to this session",
         ),
+        (newer, Stopped::NewerTag, "newer version of Farhelm started"),
     ] {
         let state = StateDir::new();
         let sup = open_failed_start(&state).await;
@@ -11119,10 +11251,17 @@ async fn a_failed_runs_delete_names_the_host_no_delete_ends() {
         };
         assert_eq!(*kind, ErrorKind::Conflict, "{message}");
         assert!(
-            message.contains("nothing was deleted") && message.contains(said),
+            message.contains("Nothing was deleted.") && message.contains(said),
             "{cause:?}: {message}"
         );
         super::host_terminals::assert_delete_advice(message, false);
+        assert_eq!(
+            message.contains("update Farhelm on this host"),
+            cause == Stopped::NewerTag,
+            "{message}"
+        );
+        assert!(!message.to_lowercase().contains("try again"), "{message}");
+        assert!(!message.contains("tag"), "{message}");
         assert!(
             !message.contains("identify"),
             "the refusal is about the host, not the run ({cause:?}): {message}"
@@ -11189,8 +11328,13 @@ async fn check_delete_after_a_permanent_refusal(follow_up: bool) {
 
     let newer = b"FHDA\x00\x0efrom the future".to_vec();
     for (generation, checkpoint, cause, reason) in [
-        (1, newer, Stopped::NewerCheckpoint, "newer Farhelm"),
-        (2, launch(None), Stopped::LaterLaunch, "later launch"),
+        (
+            1,
+            newer,
+            Stopped::NewerCheckpoint,
+            "newer version of Farhelm saved",
+        ),
+        (2, launch(None), Stopped::LaterLaunch, "later run"),
     ] {
         let state = StateDir::new();
         let sup = open_failed_start(&state).await;
@@ -11225,7 +11369,7 @@ async fn check_delete_after_a_permanent_refusal(follow_up: bool) {
         assert_eq!(*kind, ErrorKind::DeleteNeedsUnconditional, "{message}");
         super::host_terminals::assert_delete_advice(message, true);
         assert!(!message.contains("the session again"), "{message}");
-        for said in [reason, "nothing was deleted", "may still be running"] {
+        for said in [reason, "Nothing was deleted.", "may still be running"] {
             assert!(message.contains(said), "{said:?} in {message}");
         }
         assert_eq!(
@@ -12092,7 +12236,7 @@ async fn a_restart_with_no_runtime_refused_by_its_own_launchs_record_says_so() {
         refused.message
     );
     assert!(
-        !refused.message.contains("delete the session"),
+        !refused.message.to_lowercase().contains("delet"),
         "Delete would refuse this host too: {}",
         refused.message
     );
@@ -12854,7 +12998,7 @@ async fn a_lost_conversation_appears_only_once_the_host_is_gone() {
         let refused = direct_restart_may_stop(Some((&status, &socket))).unwrap_err();
         if status.stopped_for_good().is_some() {
             assert!(
-                refused.message.contains("newer Farhelm"),
+                refused.message.contains("newer version of Farhelm saved"),
                 "{}",
                 refused.message
             );
@@ -13803,9 +13947,12 @@ async fn an_unreadable_old_host_refuses_the_restart_and_delete_ends_it() {
     let before = agent_host_info(&left.socket).await;
     let refused = left.refused().await;
     assert!(
-        refused.contains("newer Farhelm")
+        refused.contains("newer version of Farhelm saved")
+            && refused.contains("Nothing was restarted.")
             && refused.contains("update Farhelm on this host")
-            && refused.ends_with("or delete the session"),
+            && refused.contains("Delete removes the session and its Farhelm history.")
+            && refused.contains("try deleting it")
+            && !refused.contains("checkpoint"),
         "{refused}"
     );
     let after = agent_host_info(&left.socket).await;
@@ -13881,9 +14028,9 @@ async fn an_old_host_that_hangs_up_refuses_the_restart_for_now() {
 fn assert_delete_fallback(message: &str) {
     assert!(
         message.ends_with(
-            "Try again. If it keeps failing, you can try deleting the session. That removes the \
-             session and the conversation history shown in Farhelm. The agent's own copy stays \
-             on disk unless a sandbox or container is deleted with the session."
+            "Try again. Delete removes the session and its Farhelm history. If the agent saved a \
+             copy, that copy stays on disk unless you also delete its sandbox or container. \
+             If retrying doesn't help, you can try deleting the session."
         ),
         "{message}"
     );
@@ -13943,7 +14090,12 @@ fn history_read_advice_tracks_the_guard_on_an_unidentified_error() {
                 stopped: Stopped::NewerCheckpoint,
             },
         );
-        assert!(message.contains("or delete the session"), "{message}");
+        assert!(
+            message.contains("Nothing was restarted.")
+                && message.contains("Delete removes the session")
+                && !message.contains("checkpoint"),
+            "{message}"
+        );
         super::host_terminals::assert_delete_advice(&message, !agent_ended);
     }
 }

@@ -210,7 +210,7 @@ use super::core::{
     agent_host_tag_refusal, fence_agent_record_start, look_up_agent_record,
 };
 use crate::direct_agent::DirectAgentHandle;
-use crate::direct_agent::runtime::agent_client_problem;
+use crate::direct_agent::runtime::{agent_client_problem, request_cause};
 use crate::hosts::agent_client::AgentConnection;
 use crate::hosts::stop::{HostOutcome, StopLimits, shut_down, signal};
 use crate::hosts::terminal::{Child, ProcessRoot, pin_child};
@@ -478,7 +478,10 @@ pub(super) struct HostSweepRoots {
 
 /// The supervisor cannot tell whether this session has its own sandbox
 /// or container. Name both recoveries only where the app can offer one.
-pub(super) const DELETE_RECOVERY: &str = "Deleting this session on its own in the Farhelm app may offer to delete it anyway. If it's in a sandbox or container created for it, delete that whole sandbox or container from Hosts instead.";
+pub(super) const DELETE_RECOVERY: &str = "Delete removes the session and its Farhelm history. \
+    If you delete this session on its own in the Farhelm app, the app may ask you to confirm deletion anyway. \
+    Removing a whole sandbox or container deletes all its sessions, their Farhelm history and all its files. \
+    If this session runs in its own sandbox or container, you can delete that sandbox or container from Hosts instead.";
 
 /// Delete, Restart and Close all need the path. Only a boot-tagged name
 /// lets startup clear a record without being able to read it (R-CKFZJ).
@@ -904,8 +907,8 @@ impl Supervisor {
                     // The connection started no stream and sent no input,
                     // so no record can come before a reply.
                     let (child, info) = pin_child(&mut *connection).await.map_err(|error| {
-                        warn!(socket = %socket.display(), %error, "agent host stopped answering");
-                        anyhow::Error::msg(agent_client_problem(&error))
+                        warn!(socket = %socket.display(), error = %agent_client_problem(&error), "agent host stopped answering");
+                        anyhow::Error::msg(request_cause(&error))
                             .context("Farhelm couldn't tell whether the agent is still running")
                     })?;
                     let child = match child {
@@ -929,7 +932,7 @@ impl Supervisor {
                 Some(why) => {
                     warn!(record = %path.display(), socket = %socket.display(), %why, "agent tag refused");
                     Err(anyhow::anyhow!(
-                        "the recorded agent process {why}. Farhelm left that process alone"
+                        "Farhelm left that process alone because the recorded agent process {why}"
                     ))
                 }
             },

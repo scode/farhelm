@@ -4626,8 +4626,9 @@ async fn standalone_delete_only_offers_stronger_consent() {
     }
 }
 
-/// An environment session can be removed with its host. Only the two
-/// typed refusals get that advice, and none may offer an override.
+/// Check that only the two typed refusals warn about loss before
+/// suggesting Hosts (R-HHW48). No refusal here should trigger an
+/// override or a whole-environment prompt.
 #[farhelm_testtrace::test]
 async fn environment_delete_points_to_hosts_instead_of_offering_force() {
     use farhelm_proto::{ControlMsg, ErrorKind};
@@ -4655,12 +4656,20 @@ async fn environment_delete_points_to_hosts_instead_of_offering_force() {
             peer.send(&delete_refusal(req_id, kind)).await;
         });
         assert_eq!(status, axum::http::StatusCode::CONFLICT, "{text}");
-        assert!(text.contains("confirmation-required"), "{text}");
-        assert_eq!(
-            text.contains("from Hosts"),
-            kind != ErrorKind::Conflict,
-            "{text}"
-        );
+        let cause = "x-farhelm-delete-confirm-force: confirmation-required";
+        if kind == ErrorKind::Conflict {
+            assert_eq!(text, cause);
+        } else {
+            assert_eq!(
+                text,
+                format!(
+                    "Farhelm couldn't delete just this session. Deleting the whole sandbox or container \
+                     removes all its sessions, their Farhelm history and all its files. \
+                     You can delete it from Hosts instead. Details: {cause}"
+                )
+            );
+        }
+        assert!(!headers.contains_key(farhelm_proto::http::ENVIRONMENT_UNASKED_HEADER));
         assert_delete_confirmation(&headers, None);
     }
 }

@@ -14,6 +14,11 @@ reclaim do with agent hosts.
 
 **Adoption and checkpoints**
 
+- R-0PMVC: When Farhelm can't recover a chat, explain the cause for the action that failed. Distinguish a missing save
+  here, one Farhelm can't read and one a newer version wrote. Explain when Farhelm can't verify ownership. Keep format
+  and decoder details in supervisor logs without conversation contents. Before suggesting Delete, explain that it
+  removes the session and its Farhelm history. Never assume the agent has another copy. Deleting the whole sandbox or
+  container removes its files too.
 - R-KMFRF: Adoption asks `Info`, refuses checkpoint sequence 0 or an unpinnable running child (R-KQHJK), then reads from
   the checkpoint offset with the checkpoint record first (failed-run tag identification and deferred-output re-reads in
   detail).
@@ -86,6 +91,28 @@ deadline.
 
 enforced_by: test:crates/farhelm-supervisor/src/agent_kind/mod.rs::exactly_the_direct_agent_kinds_have_a_driver,
 test:runtime/tests.rs::an_unanswered_handshake_expires_after_replay_at_its_original_deadline, review
+
+### R-0PMVC: Explaining a failed recovery
+
+Opening the chat, opening a terminal beside it, Stop, Restart and Delete can all encounter the same failed recovery.
+Name the action that failed and what Farhelm knows. Finding no save here says nothing about other copies. Distinguish
+that from a save Farhelm can't read and one written by a newer version. A newer process identity can require an update
+even before Farhelm can check the save. Say when the process belongs to another session and when Farhelm simply can't
+verify ownership. Leave the process alone in both cases. Keep versions and safe decoder diagnostics in the supervisor
+log. A parser error can quote the conversation, so report its category and position when available.
+
+Keep the remedies specific to the action and evidence (R-BQ832). Before suggesting Delete, explain that it removes the
+session and its Farhelm history. The agent may have no copy of its own. Where the app can offer separate consent for one
+session, distinguish it from removing a whole sandbox or container from Hosts. The latter removes all its sessions,
+their Farhelm history and all files in the environment. For an environment Delete the supervisor supplies the cause and
+the helm adds the applicable advice.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::checkpoint_diagnostics_keep_positions_without_quoting_input,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::an_unreadable_checkpoint_leaves_the_host_alone,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_refusal_offers_delete_exactly_where_delete_ends_the_host,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_recorded_error_allows_delete_only_for_the_verified_agent_with_an_unreadable_checkpoint,
+review
 
 ### R-KMFRF: Adoption
 
@@ -405,13 +432,14 @@ cannot be recorded and names only the saved one. A Restart that names one goes a
 (no answer in time, a read error or a closed connection), Restart is refused, saying to try again. The refusal speaks of
 the process holding the conversation, never a terminal host, and does not say that it ended, which a lost connection
 does not show. It then adds that deleting the session is possible if retrying keeps failing, what that removes, and that
-the agent's own copy stays unless a sandbox or container is deleted with the session, without promising that Delete
-succeeds. It leaves that out when the session's Error has no identified run and its agent is not shown ended, since a
-guarded Delete then refuses (`crates/farhelm-supervisor/src/service/sweep/CONTRACT.md`, R-1P2ZG). A host the settle
-cannot connect to, or that stops answering before its child is read, is refused as above, in the same plain words for
-the cause but without this Delete advice, since a guarded Delete refuses over such a host too (R-JTD92). An unreadable
-checkpoint is refused with its host untouched (`CONTRACT.md`, R-HADPJ), and the refusal names Delete, and updating
-Farhelm when a newer one wrote it. A clear whose unsaved conversation went with its host still carries no transcript.
+the agent's own copy, if any, stays unless a sandbox or container is deleted with the session, without promising that
+Delete succeeds. It leaves that out when the session's Error has no identified run and its agent is not shown ended,
+since a guarded Delete then refuses (`crates/farhelm-supervisor/src/service/sweep/CONTRACT.md`, R-1P2ZG). A host the
+settle cannot connect to, or that stops answering before its child is read, is refused as above, in the same plain words
+for the cause but without this Delete advice, since a guarded Delete refuses over such a host too (R-JTD92). An
+unreadable checkpoint is refused with its host untouched (`CONTRACT.md`, R-HADPJ), and the refusal names Delete, and
+updating Farhelm when a newer one wrote it. A clear whose unsaved conversation went with its host still carries no
+transcript.
 
 The settle can take seconds, and a prompt sent meanwhile, or one a clear held until its new conversation opened
 (R-BWGME), can set the agent working after the decision-time checks. So the old runtime closes in one hold of the lock

@@ -923,7 +923,7 @@ fault_hooks! {
     /// its signals, a process table that cannot be read), so a test can show
     /// what the reap does with such a tab. `None` in production.
     tab_host_end_fault: Arc<dyn Fn() -> Result<(), String> + Send + Sync>,
-    /// Called by `Supervisor::end_agent_host` once it has accepted an agent
+    /// Called by `Supervisor::shut_down_agent_host`, whose caller accepted the
     /// host's tag, in place of asking that host to shut down when it
     /// returns an error. The error stands for a host that did not confirm
     /// its shutdown, so a test can show what a Restart's settle says about
@@ -1819,7 +1819,9 @@ impl DeleteMode {
         if let Some(first) = message.get_mut(..1) {
             first.make_ascii_uppercase();
         }
-        message.push('.');
+        if !message.ends_with('.') {
+            message.push('.');
+        }
         if self == Self::Ordinary {
             message.push(' ');
             message.push_str(super::session_hosts::DELETE_RECOVERY);
@@ -5658,7 +5660,7 @@ pub struct Supervisor {
     /// tells them apart. Names enter when a runtime starts
     /// (`Supervisor::start_direct_runtime`, and the reload's runtimes once
     /// the supervisor exists) and leave when the host is ended
-    /// (`Supervisor::end_agent_host`), so it holds about as many names as
+    /// (`Supervisor::forget_driven_agent_host`), so it holds about as many names as
     /// this process has live direct agents.
     pub(crate) agent_hosts_driven_here: std::sync::Mutex<HashSet<crate::hosts::HostName>>,
     /// Every row of the most recent `ListSessions` reply, by session id: the
@@ -16086,7 +16088,21 @@ impl Supervisor {
                     if shown.failed_run_guard() != Some(farhelm_proto::FailedRun::Unknown) {
                         return Ok((Some(reason.to_owned()), None));
                     }
-                    uncertain = Some(format!("{reason}, so nothing was deleted"));
+                    // A missing save can explain why we have no run ID.
+                    // Keep the failed-run guard's own reason even then.
+                    let mut refusal = format!("{reason}, so nothing was deleted");
+                    if let Some(stopped) = entry
+                        .direct
+                        .as_ref()
+                        .and_then(|direct| direct.status().stopped_for_good())
+                    {
+                        refusal.push_str(". ");
+                        refusal.push_str(stopped.cause());
+                        if stopped.newer_version() {
+                            refusal.push_str(" Update Farhelm on this host.");
+                        }
+                    }
+                    uncertain = Some(refusal);
                 }
                 // A matched run whose host is gone falls back to the
                 // ordinary ended-agent check. A guard sent while that run
@@ -16750,8 +16766,34 @@ impl Supervisor {
                     | crate::direct_agent::runtime::Link::Closed { .. } => {
                         return Err(restart_first());
                     }
-                    crate::direct_agent::runtime::Link::Unavailable { reason, .. } => {
-                        return Err(unreadable("agent process", &reason));
+                    crate::direct_agent::runtime::Link::Unavailable {
+                        stopped,
+                        retry_refusal,
+                        ..
+                    } => {
+                        // Replay diagnostics can include details from the saved chat.
+                        // Only the classified cause belongs beside New terminal.
+                        let (cause, advice) = match (stopped, &retry_refusal) {
+                            (Some(stopped), _) if stopped.newer_version() => {
+                                (stopped.cause(), " Update Farhelm on this host.")
+                            }
+                            (Some(stopped), _) => (stopped.cause(), ""),
+                            (_, Some(problem)) if problem.lasting_refusal => {
+                                (problem.message.as_str(), "")
+                            }
+                            (_, Some(problem)) => (problem.message.as_str(), " Try again shortly."),
+                            _ => (
+                                "Farhelm can't reach this agent right now.",
+                                " Try again shortly.",
+                            ),
+                        };
+                        return Err(RequestError::new(
+                            ErrorKind::Conflict,
+                            format!(
+                                "Farhelm couldn't open a terminal tab for session {}. {cause}{advice}",
+                                truncate_for_error(session_id)
+                            ),
+                        ));
                     }
                 }
                 None
@@ -17990,14 +18032,16 @@ impl Supervisor {
             &SweepTarget::AgentOnly,
         )
         .await;
+        // This cause can precede a sweep error or sit inside parentheses.
+        let unread = unread.as_deref().map(|why| why.trim_end_matches('.'));
         match (swept, unread) {
             (Ok(_), None) => Ok(()),
             (Ok(_), Some(why)) => Err(anyhow::anyhow!(
-                "could not check whether the new agent is still running ({why})"
+                "could not check whether the new agent is still running: {why}"
             )),
             (Err(sweep), None) => Err(sweep),
             (Err(sweep), Some(why)) => Err(sweep.context(format!(
-                "could not check whether the new agent is still running ({why})"
+                "could not check whether the new agent is still running: {why}"
             ))),
         }
     }

@@ -2276,7 +2276,8 @@ async fn stop_refuses_an_unconfirmed_start_and_leaves_it_for_delete() {
     assert!(
         message.contains("latest launch was never confirmed")
             && message.contains("nothing was stopped")
-            && message.contains("Delete the session"),
+            && message.contains("Delete removes the session and its Farhelm history.")
+            && message.contains("try deleting the session"),
         "{message}"
     );
     assert_eq!(
