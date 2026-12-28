@@ -2,7 +2,6 @@
 
 One line per plan that has not landed, in queue order, oldest first. `plans/AGENTS.md` describes the states; only `scripts/plans-queue.py` changes them, and planning PRs add new `[pending]` (or, when the maintainer asks, `[held]`) lines, at the end unless the maintainer places them elsewhere. A landed plan moves to `plans/REPORTS.md` until the maintainer has reviewed its report. This file is excluded from dprint so a line is never rewrapped.
 
-- [landing 64e6d5] `refresh-before-launcher-wake.md` — Require a fresh press when a host falls asleep before New or Clone can launch.
 - [landing 5fe6bf] `keep-modal-window-controls.md` — Keep the window title bar usable over dialogs.
 - [landing 042e2a] `contain-modal-input-focus.md` — Keep input-method text inside the active dialog, question or menu.
 - [landing c5ec27] `scroll-dialog-messages.md` — Make long dialog messages scrollable from the keyboard by default.
