@@ -88,8 +88,8 @@ their own records.
 - R-QPNYR: Without a saved sandbox id only an outstanding create allows recovery by name (the id saved before
   terminating); with neither, removal forgets the entry with no API calls.
 - R-PEHDG: Removing a recorded sandbox waits up to 30 seconds for termination, deletes its snapshots that no recipe on
-  this helm uses as its base, claiming each against recipe saves first, then forgets the row. Each call is bounded at 20
-  seconds and every step is idempotent.
+  this helm uses as its base when their turn comes, claiming each against recipe saves first, then forgets the row. Each
+  call is bounded at 20 seconds and every step is idempotent.
 - R-YER9T: The `SandboxDeleted` proof does not show that the account has no legacy or power-loss leftover sandbox.
 - R-1R701: Bounded sandbox termination and snapshot cleanup finish before the actor and host-owned rows are forgotten,
   unless the user chooses to forget the sandbox (R-ZSN74). A failure keeps the host record and reason.
@@ -545,7 +545,9 @@ forgetting the entry only after both succeed): removal polls until Tensorlake re
 seconds, so a snapshot a suspend was still writing exists before the sweep. It then lists the namespace's snapshots and
 keeps those whose `sandbox_id` is the sandbox's. With none, it reads no recipes. Otherwise it claims and deletes them
 one at a time (a missing one counts as deleted, since the key is known to reach the sandbox). Taking a claim reads only
-the settings of every recipe in the same store call. A snapshot a recipe uses as its base is spared. Settings that
+the settings of every recipe in the same store call. A snapshot a recipe uses as its base is spared. What counts is its
+use when the snapshot's turn comes, not when the user confirmed, so one that a recipe stopped using while the sandbox
+shut down is deleted. Why: no recipe needs it any more, and keeping it would leave charges nobody tracks. Settings that
 cannot be read stop the removal before that snapshot is claimed, leaving the entry listed although the sandbox is
 already terminated. Neither the store's connection nor the claims' own lock is held across a Tensorlake call.
 

@@ -20,6 +20,9 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## Decisions
 
+- 2026-12-28 (R-PEHDG) The maintainer chose to go by what recipes use when a snapshot's turn comes, not when the user
+  confirmed the deletion. Source: triage outcome `trailing-sandbox-delete-late-base-change.md`.
+
 - 2026-12-26 (R-2665F) The maintainer adopted Q2 and Q3 in
   `product-council/decisions/2026-12-26-replaced-key-keeps-sandboxes-review.md`. Retiring both snapshots before cleaning
   old machines let cleanup delete a usable snapshot even on Cancel. An ordinary failure could leave it retired for the

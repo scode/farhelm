@@ -290,21 +290,3 @@
   including one started before Settings was closed and reopened. Keep the helm's own check. A test covers a Delete still
   waiting in the queue.
 - Execution: pending
-
-## trailing-sandbox-delete-late-base-change.md
-
-- Outcome: `fix spec`
-- Assessment: The question for deleting a Tensorlake sandbox says that its snapshots go, except any a recipe uses as its
-  base. While the sandbox shuts down, the user switches the recipe to another base, and the old base is then deleted for
-  good. The order of events is confirmed, needs no timeout, and is the same when deleting from Hosts. Whether it is a
-  bug depends on how the question is read. Checked on main (`18aa078e2`) by reading the code
-  (`crates/farhelm-helm/src/tensorlake/orphans.rs`, `crates/farhelm-helm/src/tensorlake/hosts.rs`), not reproduced.
-  Bucket: `other` suggested.
-- Decision: Asked on 2026-12-28 as "Deleting a Tensorlake sandbox: what if a recipe stops using one of its snapshots
-  meanwhile?" The maintainer chose "Leave it": the snapshot is deleted, and the rules say that what counts is whether a
-  recipe uses it when its turn comes. They agreed with the council's opinion. Rules to change: R-PEHDG
-  (`crates/farhelm-helm/src/tensorlake/INTERNALS.md`) and, if needed, R-NEGBF (`CONTRACT/environments-recipes.md`).
-- Completion criteria: The rules say that a snapshot is spared if a recipe uses it when its turn comes, not when the
-  user confirmed, with the reason: no recipe needs it any more, and keeping it would leave charges nobody tracks. No
-  code change.
-- Execution: pending
