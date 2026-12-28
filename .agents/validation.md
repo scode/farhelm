@@ -1401,6 +1401,8 @@ systemd or SSH substrate ran.
   it refuses. Run it, with `deno check` on the same file, when the script changes; seconds, no model runs. It does not
   launch or resume members. `scripts/product-council.ts check` validates the records in `product-council/decisions/`;
   run it when one is added or changed.
+- `deno check scripts/plans-landing/cross-review.ts` and `deno test -A scripts/plans-landing/cross-review.ts`
+  (cross-plan hunk inventory, shared paths and rules, stale and partial coverage). Run when the script changes.
 - `deno check scripts/spec-review-cost.ts` and `deno test -A scripts/spec-review-cost.ts` (review accounting, cache
   reads, context resets, repeated tool output, incomplete evidence and overlapping reviewers, with no live agents). Run
   when the script changes.

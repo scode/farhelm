@@ -166,6 +166,8 @@ second clippy run on floating stable is needed.
   timeouts, cancellation and verdict retention without vendor turns, and each updater's transient user scope stopping
   detached workers. The upgrade tests need a systemd user manager and print `SKIPPED` without one.)
 - `deno test -A scripts/serve-page.ts` (legacy standalone server; agent pages use the `interactive-artifact` skill)
+- `deno check scripts/plans-landing/cross-review.ts` and `deno test -A scripts/plans-landing/cross-review.ts`
+  (cross-plan hunk inventory, shared paths and rules, stale and partial coverage). Run when the script changes.
 - `deno check scripts/spec-review-cost.ts` and `deno test -A scripts/spec-review-cost.ts` (review accounting, cache
   reads, context resets, repeated tool output, incomplete evidence and overlapping reviewers, with no live agents). Run
   when the script changes.

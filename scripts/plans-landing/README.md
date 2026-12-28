@@ -13,6 +13,7 @@ notes' text and their cold read stay with the monitor.
   each command's arguments.
 - `idle-watch.ts`: the watcher between rounds, and with `--blocks-only` the one that runs during a round (Deno).
 - `notify.sh`: the plans notification send.
+- `cross-review.ts`: inventory and check the independent reader's coverage in round scratch.
 - `test-landing.py`: tests of `landing.py`'s log edits, round files, records pushes, claim check, notes rules and page
   escaping.
 
@@ -150,5 +151,33 @@ From a plain git clone of your own (never an executor's or the monitor's checkou
 
 ## Checking changes to these files
 
-`python3 -B scripts/plans-landing/test-landing.py`, `deno check` and `deno test -A` on `idle-watch.ts`, and
-`shellcheck scripts/plans-landing/notify.sh` (`.agents/validation.md`).
+`python3 -B scripts/plans-landing/test-landing.py`, `deno check` and `deno test -A` on `idle-watch.ts` and
+`cross-review.ts`, and `shellcheck scripts/plans-landing/notify.sh` (`.agents/validation.md`).
+
+## Accounting for a cross-plan read
+
+Run from the checkout root. Keep everything below in round scratch. Give each stacked plan one row in RANGES, in the
+form `label base tip` separated by spaces. Use unique labels like `p1`, full Git commit IDs, the parent of the bottom PR
+and the tip of the top PR. Reserve `main-1`, `main-2`, etc. for intervening main. Sort the distinct pre-rebase bases and
+the stack's main base in ancestry order. Add one main row per consecutive pair, skipping identical endpoints. For bases
+A and B and main C that's A through B and B through C. The first plan needs both segments and the second only B through
+C. Check net effects through C, including reversals. If bases diverge, use each distinct nonempty base-to-main range
+instead. Verify all rows and any empty diff warnings against the round before handing it out.
+
+```
+scripts/plans-landing/cross-review.ts prepare RANGES NEW_DIR
+scripts/plans-landing/cross-review.ts check RANGES LEDGER
+```
+
+The first command writes one patch per label (moves appear as deletion and addition) and an `inventory` in a new
+directory. H rows give inclusive line ranges in those patches. A binary, empty file or mode change with no text hunk
+still gets a row. Inspect the underlying change where the patch alone doesn't show it. J rows group ranges by shared
+path or literal rule ID, including references in context. Check every applicable plan pair and plan against its main
+segments. Groups containing only main segments are omitted. There can be interactions with neither in common.
+
+Start a separate LEDGER with the inventory's first line (the snapshot digest). Append one line per completed group, e.g.
+`done H1-4,H9,J2 see note on launch refusal and sign-in`. Use one physical line starting with `done`, then IDs or
+inclusive spans, comma-separated without spaces, then a disposition or a reference to it. Groups may overlap. Leave open
+work out. The second command regenerates the inventory and reports counts and missing spans as JSON. It exits nonzero
+for any gap, malformed input or stale digest. A pass says nothing about the quality of the dispositions or whether the
+caller supplied every range.
