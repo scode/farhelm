@@ -52,3 +52,50 @@ formatting. Changing the parser was outside this experiment.
 Opus verified the figures. I clarified the timing uncertainty and memory cost, limited memory output to isolated replays
 and checked that table cases draw table rows. Whole-stack spec review passed. I clarified which cases report peak memory
 in the validation guide. No in-app text changed, so the wording review did not apply.
+
+### Landing
+
+Keeping formatted chat answers cut the formatting work, but the experiment found no repeatable saving in processor time,
+so the app is unchanged. This lands only the measurements and what was learned.
+
+This landed last of four plans in the round, after modal-restart-save, session-jump-visibility and safe-session-focus.
+Main had also gained the clearer Stop permissions and two fixes for editing prompts since it was based. None of it
+affects this change. An independent reviewer read the whole change again and found nothing to fix. The reviewer also
+worked out two of the counts in the results from the code, and they matched. I didn't repeat the timings, so they rest
+on the executor's runs. Another reviewer compared everything landing together and found no conflict.
+
+I agree with the executor's recommendation to stop this line of work. If typing or scrolling in a chat ever feels slow,
+that slow action is the place to start.
+
+**Run at landing, for all four plans together.** All 7,599 unit tests of the desktop app passed on a Linux cloud
+machine, because the test worker couldn't be reached (`a196218a-7884-44ac-818c-998753c11728`). Another 28 are marked to
+run only on request, so this run left them out. The full Linux screenshot comparison matched
+(`d552e738-77b1-4d83-9ec3-30bb57d5eb71`). A lint of the whole project passed on the final code. I turned off three style
+rules that earlier landings found main already breaks. The formatting, whitespace, specification, TODO, changelog,
+instruction and test delay checks passed.
+
+The screenshot comparison ran before the small landing fix in safe-session-focus. I didn't repeat it, because the fix
+changes one condition about where the keyboard goes and nothing that is drawn. The unit tests ran with the fix. I then
+corrected its new test and ran the tests for closing a warning opened from an approval again. They passed
+(`061c73c1-61f6-4e7f-995a-0d0ebfc9cdef`). Without the fix, and with the check of where focus lands set aside, only the
+new test failed, because Enter had sent the answer (`47eceeee-3f05-4136-9848-28922a1ccbb8`).
+
+**Skipped.** End-to-end, helm and supervisor tests, because these plans change only the desktop app. The chat benchmarks
+weren't repeated. I ran nothing on a Mac.
+
+```sh
+cargo nextest run --locked -p farhelm-gui --lib
+cargo nextest run --locked -p farhelm-gui --lib -E 'test(card_warning)'
+python3 scripts/check-gui-goldens.py
+cargo clippy --locked --workspace --all-targets -- -D warnings \
+  -A clippy::large-enum-variant -A clippy::err-expect -A clippy::cloned-ref-to-slice-refs
+python3 -B scripts/spec-for check
+python3 -B scripts/todo-picker.py check
+python3 releasing/check-changelog.py format
+python3 scripts/check-agents-md.py
+python -B scripts/check-test-sleeps.py
+python -B scripts/test-check-test-sleeps.py
+dprint check <changed Markdown files>
+cargo fmt --check
+git diff --check <base> <tip>
+```

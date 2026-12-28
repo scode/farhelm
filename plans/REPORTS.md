@@ -7,3 +7,4 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`modal-restart-save`](reports/modal-restart-save.report.md) landed 2026-12-28 in #7176: Keep the launcher still during Restart setup.
 - [`session-jump-visibility`](reports/session-jump-visibility.report.md) landed 2026-12-28 in #7179: Check scrolling and explain how to reach the next session.
 - [`safe-session-focus`](reports/safe-session-focus.report.md) landed 2026-12-28 in #7181: Return safely to unfinished answers.
+- [`reuse-chat-formatting`](reports/reuse-chat-formatting.report.md) landed 2026-12-28 in #7180: Measure long chats while a reply is growing.
