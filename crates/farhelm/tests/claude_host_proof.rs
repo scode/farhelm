@@ -34,7 +34,7 @@ fn staged(name: &str) -> String {
 /// down the daemon. Its child has a separate process group which belongs
 /// to this run, even if a descendant keeps running after the helper exits.
 struct Fixture {
-    _state: farhelm_teststate::TestDir,
+    _state: Option<farhelm_teststate::TestDir>,
     socket: PathBuf,
     work: PathBuf,
     status: PathBuf,
@@ -61,8 +61,17 @@ impl Fixture {
         // Keep socket paths short on macOS and skip sweeping unrelated test directories.
         let state = farhelm_teststate::tempdir_in(Path::new("/tmp")).unwrap();
         let root = state.path().canonicalize().unwrap();
+        Self::start_in(root, Uuid::new_v4().to_string(), Some(state)).await
+    }
+
+    /// On the worker, the coordinator keeps the directory guard across
+    /// SSH logouts. For local cases the fixture owns the guard directly.
+    async fn start_in(
+        root: PathBuf,
+        generation: String,
+        state: Option<farhelm_teststate::TestDir>,
+    ) -> Self {
         let socket = ensure_agents_dir(&root).unwrap().join("proof");
-        let generation = Uuid::new_v4().to_string();
         let work = root.join("project");
         let home = root.join("home");
         let config = root.join("config");
@@ -363,40 +372,179 @@ impl Client {
 #[ignore = "requires the opt-in Claude host proof runner"]
 async fn joined_denial() {
     let mut run = Fixture::start().await;
-    let (mut first, initial) = Client::attach(&mut run).await;
+    let expected = hold_write(&mut run).await;
+    deny_write(&mut run, expected).await;
+}
+
+/// Only observations for comparison survive client replacement.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Witness {
+    host_pid: u32,
+    end: u64,
+    offset: u64,
+    pending: Value,
+}
+
+/// Leave the callback pending without retaining a connection to the host.
+async fn hold_write(run: &mut Fixture) -> Witness {
+    let (mut first, initial) = Client::attach(run).await;
     assert_eq!(initial.input_accepted, 0);
-    first.receive(&run, "ready", 0, STARTUP).await;
+    first.receive(run, "ready", 0, STARTUP).await;
     run.check_counts(0, 0);
     let id = Uuid::new_v4().to_string();
     let end = first
         .send(
-            &run,
+            run,
             json!({"kind":"prompt","seq":1,"id":id,"text":"proof-one"}),
         )
         .await;
-    let pending = first.receive(&run, "pending", 1, TURN).await;
+    let pending = first.receive(run, "pending", 1, TURN).await;
     assert_eq!(pending["id"], id);
     assert!(matches!(pending["request"].as_str(), Some(s) if (1..=256).contains(&s.len())));
     run.check_counts(1, 0);
     let offset = first.save_pending(&pending).await;
-    drop(first);
+    Witness {
+        host_pid: initial.host_pid,
+        end,
+        offset,
+        pending,
+    }
+}
 
-    let (mut second, info) = Client::attach(&mut run).await;
-    assert_eq!(initial.host_pid, info.host_pid);
+/// Compare host identity, input positions and the actual restored callback
+/// before using it to answer. No prompt replay is needed.
+async fn deny_write(
+    run: &mut Fixture,
+    Witness {
+        host_pid,
+        end,
+        offset,
+        pending,
+    }: Witness,
+) {
+    let (mut second, info) = Client::attach(run).await;
+    assert_eq!(host_pid, info.host_pid);
+    assert_eq!(info.input_accepted, end);
     assert_eq!(info.input_written, end);
     assert_eq!(info.checkpoint_seq, 1);
     assert_eq!(info.checkpoint_offset, offset);
     assert_eq!(info.tail_start, offset);
     let restored = second.restore_pending(&info, &pending).await.unwrap();
     run.check_counts(1, 0);
-    second.send(&run, decision(&restored, "deny", 2)).await;
-    let done = second.receive(&run, "done", 2, TURN).await;
-    assert_eq!(done["id"], id);
+    second.send(run, decision(&restored, "deny", 2)).await;
+    let done = second.receive(run, "done", 2, TURN).await;
+    assert_eq!(done["id"], pending["id"]);
     for field in ["prompts", "denials", "errors"] {
         assert_eq!(done[field], 1);
     }
-    second.finish(&mut run).await;
+    second.finish(run).await;
     run.check_counts(1, 1);
+}
+
+/// The local coordinator owns cleanup across two independent SSH sessions.
+/// Neither session needs the other's process or any open descriptor.
+/// Wait for the first SSH client to exit after the checkpoint. Server
+/// login cleanup may still be in flight when the second client starts.
+#[tokio::test]
+#[ignore = "requires a disposable worker with self-SSH"]
+async fn scripted_ssh() {
+    assert_eq!(std::env::var("FH_PROOF_BACKEND").as_deref(), Ok("scripted"));
+    let state = farhelm_teststate::tempdir_in(Path::new("/tmp")).unwrap();
+    let root = state.path().canonicalize().unwrap();
+    let generation = Uuid::new_v4();
+    for phase in ["start", "finish"] {
+        // The remote login shell parses a single command string.
+        let args = [
+            "/usr/bin/env".into(),
+            "-i".into(),
+            "PATH=/usr/bin:/bin".into(),
+            format!("HOME={}", root.display()),
+            "FH_PROOF_BACKEND=scripted".into(),
+            format!("FH_PROOF_DIR={}", staged("FH_PROOF_DIR")),
+            format!("FH_PROOF_DENO={}", staged("FH_PROOF_DENO")),
+            format!("FH_PROOF_GENERATION={generation}"),
+            format!("FH_PROOF_PHASE={phase}"),
+            std::env::current_exe()
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .to_owned(),
+            "--ignored".into(),
+            "--exact".into(),
+            "scripted_ssh_leg".into(),
+            "--nocapture".into(),
+        ];
+        let command = args
+            .iter()
+            .map(|arg| farhelm_proto::text::shell_quote(arg))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let output = timeout(
+            STARTUP + TURN + WAIT,
+            tokio::process::Command::new("/usr/bin/ssh")
+                .args([
+                    "-4",
+                    "-T",
+                    "-oBatchMode=yes",
+                    "-oStrictHostKeyChecking=yes",
+                    "-oControlMaster=no",
+                    "-oControlPath=none",
+                    "-oConnectTimeout=10",
+                    "localhost",
+                ])
+                .arg(command)
+                .stdin(std::process::Stdio::null())
+                .kill_on_drop(true)
+                .output(),
+        )
+        .await
+        .expect("SSH deadline")
+        .unwrap();
+        let report = String::from_utf8_lossy(&output.stdout);
+        eprintln!(
+            "SSH {phase} {report}{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(output.status.success() && report.contains("test scripted_ssh_leg ... ok"));
+    }
+}
+
+/// The handoff is an independent witness. Only the host's checkpoint
+/// supplies the request that the replacement client actually answers.
+#[tokio::test]
+#[ignore = "invoked twice by scripted_ssh"]
+async fn scripted_ssh_leg() {
+    assert_eq!(std::env::var("FH_PROOF_BACKEND").as_deref(), Ok("scripted"));
+    let generation = Uuid::parse_str(&std::env::var("FH_PROOF_GENERATION").unwrap())
+        .unwrap()
+        .to_string();
+    let root = PathBuf::from(staged("HOME"));
+    let witness = root.join("witness.json");
+    match std::env::var("FH_PROOF_PHASE").unwrap().as_str() {
+        "start" => {
+            let mut run = Fixture::start_in(root, generation, None).await;
+            let pending = hold_write(&mut run).await;
+            fs::write(witness, serde_json::to_vec(&pending).unwrap()).unwrap();
+            // Leave the helper in the coordinator's TestDir for adoption.
+            run.group = None;
+        }
+        "finish" => {
+            let mut run = Fixture {
+                _state: None,
+                generation,
+                group: None,
+                socket: ensure_agents_dir(&root).unwrap().join("proof"),
+                work: root.join("project"),
+                status: status_path_for_spec(&root.join("proof.json")),
+            };
+            deny_write(
+                &mut run,
+                serde_json::from_slice(&fs::read(witness).unwrap()).unwrap(),
+            )
+            .await;
+        }
+        _ => panic!("missing SSH phase"),
+    }
 }
 
 impl Client {
