@@ -3824,3 +3824,97 @@ earlier measurement combined a keystroke with processing output. It didn't say h
 Use an automated comparison to isolate the cost of history and incoming output before choosing a fix. Check what
 grouping updates does to responsiveness, including how soon corrections and approval requests appear. Record the results
 and remaining questions here.
+
+## Investigation for `measure-codex-input`
+
+In this replay, long chats cost most when new text arrived. Typing alone and scrolling alone did no transcript layout or
+reply parsing at either size. Even with no input, four separate updates to the last reply made four passes over the
+history. Delivering the same updates together cut that to one pass, at the expense of waiting for the group.
+
+### CPU per input opportunity
+
+These are median / p95 milliseconds of **thread CPU** for the whole sequence through executor drain. Each cell has 60
+samples on one optimized build on one Linux worker. Run the transcript benchmarks in `.agents/validation.md` with
+`test(/rendering::benchmark_plain_/)`. Both fixtures use the real text system and draw only rows in reach. Each
+comparison starts in a fresh window after attaching the same history, focusing the editor, typing a short draft and
+drawing a frame. Typing follows the last reply. For the wheel, start 400 pixels back and scroll up another 40 pixels per
+sample. The output-only controls start in the corresponding position and stay there or keep following.
+
+| Work                             |  400 entries | 8,000 entries |
+| -------------------------------- | -----------: | ------------: |
+| Typing alone                     |  1.53 / 2.64 |   3.15 / 3.93 |
+| Following, separate output alone |  6.08 / 8.63 | 38.01 / 48.79 |
+| Typing + separate output         | 8.41 / 10.30 | 34.18 / 43.87 |
+| Following, grouped output alone  |  2.03 / 2.30 |  8.75 / 11.69 |
+| Typing + grouped output          |  3.46 / 4.21 |  8.92 / 13.06 |
+| Wheel alone                      |  1.39 / 1.99 |   1.73 / 2.30 |
+| Detached, separate output alone  |  6.28 / 8.09 | 29.33 / 39.05 |
+| Wheel + separate output          |  8.05 / 9.83 | 33.98 / 40.01 |
+| Detached, grouped output alone   |  1.59 / 1.94 |  9.21 / 11.16 |
+| Wheel + grouped output           |  3.12 / 3.49 |  8.48 / 10.95 |
+
+Each matched sample gives one chance to type a letter or turn the wheel, then four output slots. The controls omit
+either the input or all output. The synthetic active turn allows steering. Four bytes arrive per slot with a newline in
+every fortieth update. Each update has a fresh revision of the same reply. For separate delivery we drain after each
+update. For grouped delivery we queue all four in order before draining. Both deliver 960 bytes in 240 events over 60
+opportunities. No time passes on a simulated clock in the CPU loop. No change to Farhelm's scheduling.
+
+The original paired benchmark uses default metadata, one update before each input and a different starting draft and
+reply. Typing with that one update took 3.24 / 3.70 ms at 400 and 10.45 / 12.14 ms at 8,000. The corresponding wheel
+measurements were 3.23 / 4.20 and 10.46 / 13.43 ms. Keep it separate. Neither set of figures measures how long a
+physical keypress took to appear.
+
+### Where history matters
+
+The last ordinary typing sample with four separate updates read 1,600 items at 400 entries and 32,000 at 8,000. It built
+300 rows in both cases across five passes including the edit. Grouping gave two passes, 400 and 8,000 items read
+respectively, and 120 rows built in both cases. Across all 60 typing samples at 8,000 entries, reads fell from 1,920,000
+to 480,000. Output alone had the same reads and went from 240 to 60 passes. Typing alone built 60 rows per pass. Wheel
+input alone also skipped history reads, matching, comparisons and reply parsing.
+
+For example, at 8,000 entries the last two grouped samples with typing compared 8,007 then 8,008 rows and parsed 195,478
+then 195,494 reply bytes as the last update added a line. With wheel input the same samples also matched 7,911 then
+7,910 items to retain the reading position. Following the end required no such matches.
+
+Adding just 16 bytes to the open reply made the desktop parse the earlier replies again too. In `direct_agent`,
+`Transcript::layout` counts the items it walks and `reply_into` counts the bytes handed to the reply parser.
+`Geometry::follow` compares old and new rows, and `refresh_rows` checks rows outside the unchanged prefix for reusable
+sentences. Finding a surviving row for a detached reader walks paired item positions in `survivor`. The view builds
+elements for rows in reach. That limits drawing work while leaving the earlier walks intact.
+
+Reusing parsed replies alone would still leave work across the history. On a change, `refresh_rows` rebuilds the clocks
+and `Clocks::read_row` formats ages even for replies outside the viewport. In the last output-only sample while
+following, the time counter went from 227 at 400 entries to 4,027 at 8,000 with grouped delivery, and from 911 to 16,111
+with separate updates. Typing alone showed 30 at both sizes. `Index::place` also adds up heights across the rows when
+rebuilding their positions. The table doesn't measure that separately.
+
+Counts identify work that grows with history. They can't tell us the time spent in each function, and subtracting
+medians of separate runs wouldn't isolate a keypress.
+
+### When changes appeared
+
+A separate replay with the window driver kept the same limited drawing range and presented one test frame per step. Here
+the first output arrived before input. With either delivery schedule and either history size, the edited draft or
+movement of a visible prompt appeared by the first explicit presentation after input, even with an event waiting outside
+the stream. The wheel probe ends there. While following the reply we then sent a correction replacing that same reply, a
+permission request and more text. With individual delivery the correction and request each appeared at its own step.
+Holding all four events until the last step delayed the correction by two presented frames and the request by one. The
+final text included the continuation and the draft survived. The answers were visible but still guarded. The 400 ms
+guard starts at presentation, so its duration comes on top of any wait to show the request. The probe never answered.
+
+### What remains open
+
+The table records the first run with the input probe inside a pending group. In an earlier run with the same CPU loop
+and a different untimed probe, typing alone at 8,000 took 2.00 / 2.37 ms and typing with separate updates took 30.09 /
+32.38 ms. The work counts agreed across runs. In both runs, input alone was slower at 8,000. The median increase for
+typing varied between 0.50 and 1.62 ms, and for scrolling between 0.12 and 0.34 ms. The counters don't explain that
+difference. Is it repeatable with the order reversed? Only in the run shown in the table did some output-only medians
+exceed those with input. The samples are too noisy to conclude that typing makes output faster.
+
+The replay starts after projection. It seeds the desktop history directly. The three-choice request exercises the
+desktop's approval display and says nothing about which requests Codex supports. The replay can't tell us about actual
+Codex timing, input already queued behind a busy frame, or when the display lights up. The samples are consecutive, with
+growing replies and a moving reader. The synthetic delay is in frames and has no measured millisecond equivalent. How
+often does real output already arrive together? Can Farhelm reuse unchanged rows while preserving scroll position and
+showing corrections and requests immediately? I would measure that narrow alternative before introducing any wait for
+more output.

@@ -468,6 +468,18 @@ struct CountingText {
     shaped: Arc<AtomicUsize>,
 }
 
+impl CountingText {
+    /// Use the same fonts and a fresh shaping counter in every window, including the original paired baseline.
+    fn fresh() -> (Self, Arc<AtomicUsize>) {
+        let shaped = Arc::new(AtomicUsize::new(0));
+        let text = Self {
+            real: gpui_wgpu::CosmicTextSystem::new_without_system_fonts(crate::assets::UI_FONT),
+            shaped: shaped.clone(),
+        };
+        (text, shaped)
+    }
+}
+
 impl gpui::PlatformTextSystem for CountingText {
     fn add_fonts(&self, fonts: Vec<std::borrow::Cow<'static, [u8]>>) -> anyhow::Result<()> {
         self.real.add_fonts(fonts)
@@ -581,8 +593,21 @@ impl Bench<'_, '_> {
         &mut self,
         name: &str,
         times: usize,
+        prepare: impl FnMut(&mut Harness),
+        step: impl FnMut(&mut Harness, usize),
+    ) -> Update {
+        self.step_observed(name, times, prepare, step, |_| {})
+    }
+
+    /// Inspect each sample outside its measured interval. The last sample alone can be an unusual one, for example
+    /// when a periodic newline closes a row.
+    fn step_observed(
+        &mut self,
+        name: &str,
+        times: usize,
         mut prepare: impl FnMut(&mut Harness),
         mut step: impl FnMut(&mut Harness, usize),
+        mut observe: impl FnMut(&Update),
     ) -> Update {
         let mut took = Vec::with_capacity(times);
         let mut work = Update::default();
@@ -599,6 +624,10 @@ impl Bench<'_, '_> {
             took.push(cpu_time() - start);
             work = tally::take();
             shaped = self.shaped.load(Ordering::Relaxed) - before;
+            observe(&work);
+            // One whole sample is a test step. Checking inside the timed loop of deltas would charge individual
+            // delivery for more harness checks than a burst, even for the same amount of output.
+            test_support::check(self.h.cx);
         }
         took.sort();
         let at = |part: usize| took[(took.len() * part).div_ceil(100) - 1].as_secs_f64() * 1e3;
@@ -644,11 +673,7 @@ fn benchmark(fixture: Fixture) {
          cells | probes | rows laid out | rows painted | link rows |"
     );
     println!("|{}", " --- |".repeat(21));
-    let shaped = Arc::new(AtomicUsize::new(0));
-    let text = CountingText {
-        real: gpui_wgpu::CosmicTextSystem::new_without_system_fonts(crate::assets::UI_FONT),
-        shaped: shaped.clone(),
-    };
+    let (text, shaped) = CountingText::fresh();
     with_text_system(Arc::new(text), |cx| {
         let mut h = harness(cx);
         let mut bench = Bench {
@@ -736,7 +761,7 @@ fn benchmark(fixture: Fixture) {
             let chunk = |time: usize| reply(if time % 10 == 9 { "\nend" } else { "word" });
             bench.h.choose();
             assert!(bench.h.editor_focused());
-            bench.step("typing with output", 60, |h, time| {
+            bench.step("original default: typing with output", 60, |h, time| {
                 h.fake().output(chunk(time));
                 h.cx.simulate_input("b");
             });
@@ -750,7 +775,7 @@ fn benchmark(fixture: Fixture) {
             bench.h.turn_wheel(60.);
             let (before, _) = bench.h.scroll();
             assert!(before < px(-2400.), "the premise: room to scroll up");
-            bench.step("wheel with output", 60, |h, time| {
+            bench.step("original default: wheel with output", 60, |h, time| {
                 h.fake().output(chunk(time));
                 h.turn_wheel(40.);
             });
@@ -824,6 +849,286 @@ fn benchmark(fixture: Fixture) {
     });
 }
 
+// ---- Input during a turn ------------------------------------------------------------------------------------------
+
+/// One opportunity for input followed by four output slots. Holding the first three events happens upstream of the
+/// fake host. Once released they still cross the normal ordered stream separately, with their own revisions.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Delivery {
+    Quiet,
+    Individual,
+    Burst,
+}
+
+/// Wheel samples need room above the viewport. Give their output-only controls the same detached starting position,
+/// since keeping the reader's place can cost more than following the end.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Input {
+    Type,
+    Wheel,
+}
+
+/// Start each comparison in a new window. A previous wheel run mustn't leave the typing run detached, or a previous
+/// output run supply a longer final reply. Only the ability to steer differs from the original snapshot metadata.
+fn plain_window(entries: usize, input: Input, run: impl FnOnce(&mut Bench, String)) {
+    let fixture = Fixture::Plain(entries);
+    let (text, shaped) = CountingText::fresh();
+    with_text_system(Arc::new(text), |cx| {
+        let mut h = harness(cx);
+        let DirectAgentOutput::Snapshot(mut initial) =
+            snapshot(fixture.transcript(), turn_one(), vec![])
+        else {
+            unreachable!()
+        };
+        initial.meta.mid_turn_behavior = MidTurnBehavior::Steer;
+        let Some(DirectAgentOutput::AssistantTextDelta { text, .. }) = initial.transcript.last()
+        else {
+            unreachable!()
+        };
+        let answer = text.clone();
+        h.attach(DirectAgentOutput::Snapshot(initial));
+        h.rest_pointer();
+        h.choose();
+        h.cx.simulate_input("draft");
+        if input == Input::Wheel {
+            h.turn_wheel(60.);
+            h.turn_wheel(340.);
+        }
+        h.present();
+        assert!(h.editor_focused());
+        let (offset, max) = h.scroll();
+        assert!(offset < px(-2400.));
+        assert_eq!(offset == -max, input == Input::Type);
+        run(
+            &mut Bench {
+                h: &mut h,
+                fixture,
+                shaped,
+            },
+            answer,
+        );
+    });
+}
+
+/// Every tenth window ends a line. Keep event and byte counts identical, including that last four-byte delta.
+fn piece(index: usize) -> &'static str {
+    if index % 40 == 39 { "\nend" } else { "word" }
+}
+
+/// Compare equal work per window, including every drain. The clock here measures CPU, so don't simulate a wait by
+/// sleeping or include inspection of the drawn frame. The separate presentation probe covers the wait.
+fn input_work(entries: usize, input: Input, delivery: Delivery, act: bool) {
+    const WINDOWS: usize = 60;
+    plain_window(entries, input, |bench, mut answer| {
+        let before = bench.h.scroll().0;
+        let name = format!("{input:?} {delivery:?} input={act}");
+        let mut samples = Vec::new();
+        bench.step_observed(
+            &name,
+            WINDOWS,
+            |_| {},
+            |h, time| {
+                if act {
+                    match input {
+                        Input::Type => h.cx.simulate_input("a"),
+                        Input::Wheel => h.turn_wheel(40.),
+                    }
+                }
+                h.cx.run_until_parked();
+                if delivery != Delivery::Quiet {
+                    for slot in 0..4 {
+                        h.fake().output(reply(piece(time * 4 + slot)));
+                        if delivery == Delivery::Individual && slot < 3 {
+                            h.cx.run_until_parked();
+                        }
+                    }
+                }
+            },
+            |update| {
+                samples.push([
+                    update.passes.len(),
+                    update.total(Stage::ItemsRead),
+                    update.total(Stage::ItemsMatched),
+                    update.total(Stage::RowsCompared),
+                    update.total(Stage::ReplyBytesParsed),
+                    update.total(Stage::RowsBuilt),
+                ]);
+            },
+        );
+        // A change to how the stream drains could silently turn both schedules into the same experiment.
+        let output_passes = match delivery {
+            Delivery::Quiet => 0,
+            Delivery::Individual => 4,
+            Delivery::Burst => 1,
+        };
+        for sample in &samples {
+            assert_eq!(sample[0], output_passes + usize::from(act), "{name}");
+        }
+        let totals: [usize; 6] =
+            std::array::from_fn(|i| samples.iter().map(|sample| sample[i]).sum());
+        println!(
+            "{entries} {name} passes/read/matched/compared/bytes/built total {totals:?} ordinary {:?} newline {:?}",
+            samples[WINDOWS - 2],
+            samples[WINDOWS - 1]
+        );
+        if delivery != Delivery::Quiet {
+            for index in 0..WINDOWS * 4 {
+                answer.push_str(piece(index));
+            }
+        }
+        let h = &mut bench.h;
+        h.read(|view, _| {
+            let items = view.transcript().items();
+            assert_eq!(items.len(), entries);
+            let Some(super::super::transcript::Item::Reply { text, .. }) = items.last() else {
+                panic!("lost the reply")
+            };
+            assert_eq!(text, &answer);
+        });
+        let typed = if act && input == Input::Type {
+            WINDOWS
+        } else {
+            0
+        };
+        assert_eq!(
+            h.read(|v, cx| v.draft(cx)),
+            Some(format!("draft{}", "a".repeat(typed)))
+        );
+        let (offset, max) = h.scroll();
+        match input {
+            Input::Type => assert_eq!(offset, -max),
+            Input::Wheel if act => assert!(offset > before),
+            Input::Wheel => assert_eq!(offset, before),
+        }
+    });
+}
+
+/// Read the glyphs in the last frame without asking for another draw. An offscreen row in the virtualization margin
+/// is no evidence that the reader has seen the change.
+fn visible_text(nodes: &[gpui::DriverNode]) -> Vec<(String, gpui::Pixels)> {
+    nodes
+        .iter()
+        .flat_map(|node| &node.texts)
+        .filter(|text| {
+            text.visible_bounds.size.width > px(0.) && text.visible_bounds.size.height > px(0.)
+        })
+        .map(|text| (text.text.to_string(), text.visible_bounds.origin.y))
+        .collect()
+}
+
+/// One explicit presentation per slot, with no vendor or physical display clock. Unlike the CPU loop, put input
+/// just after the first event arrives to test whether it can appear while a group is pending. Simulating input
+/// drains the executor, so withhold events outside the fake stream. Only this untimed replay records glyphs.
+fn presentation(entries: usize, input: Input, delivery: Delivery) {
+    plain_window(entries, input, |bench, _| {
+        let h = &mut bench.h;
+        h.draw(Rendering::InReachForDriver);
+        h.cx.update(|window, _| window.set_driver_enabled(true));
+        h.present();
+        let frame = |h: &mut Harness| h.cx.update(|window, _| window.driver_nodes().to_vec());
+        let mut pending = vec![reply(" obsolete")];
+        if delivery == Delivery::Individual {
+            h.fake().output(pending.pop().unwrap());
+        }
+        h.present();
+        let before = visible_text(&frame(h));
+        // The wheel probe starts away from the end. Check delivery independently of what's on screen there.
+        let received = h.read(|v, _| {
+            matches!(
+                v.transcript().items().last(),
+                Some(super::super::transcript::Item::Reply { text, .. }) if text.ends_with(" obsolete")
+            )
+        });
+        assert_eq!(received, delivery == Delivery::Individual);
+        if input == Input::Type {
+            assert_eq!(
+                before.iter().any(|(text, _)| text.contains("obsolete")),
+                delivery == Delivery::Individual
+            );
+        }
+        match input {
+            Input::Type => h.cx.simulate_input("a"),
+            Input::Wheel => h.turn_wheel(40.),
+        }
+        h.present();
+        let nodes = frame(h);
+        let draft = if input == Input::Type {
+            "drafta"
+        } else {
+            "draft"
+        };
+        assert!(
+            crate::session_list::tests::texts_within(&nodes, COMPOSER_ID)
+                .iter()
+                .any(|t| t.text.as_str() == draft && t.visible_bounds.size.height > px(0.))
+        );
+        if input == Input::Wheel {
+            let after = visible_text(&nodes);
+            assert!(
+                before
+                    .iter()
+                    .any(|(question, y)| question.contains("Question ")
+                        && after.iter().any(|(text, now)| text == question && now > y)),
+                "a visible prompt moved down"
+            );
+            // This probe ends at the first movement. A reader away from the end can't see the reply change.
+            return;
+        }
+
+        // Only a following reader can see the correction. Preserve the final item's identity and keep writing
+        // after the request, so a dropped replacement or a reordered batch cannot look like success.
+        let mut correction = reply("corrected");
+        let DirectAgentOutput::AssistantTextDelta { replace, .. } = &mut correction else {
+            unreachable!()
+        };
+        *replace = true;
+        let ask = DirectAgentOutput::PermissionRequested(three_way_ask("probe", None));
+        for (slot, event) in (1..=3).zip([correction, ask, reply(" tail")]) {
+            pending.push(event);
+            if delivery == Delivery::Individual || slot == 3 {
+                for update in pending.drain(..) {
+                    h.fake().output(update);
+                }
+            }
+            h.present();
+            let nodes = frame(h);
+            let visible = visible_text(&nodes);
+            let shows = |word: &str| visible.iter().any(|(text, _)| text.contains(word));
+            let flushed = delivery == Delivery::Individual || slot == 3;
+            assert_eq!(shows("corrected"), flushed, "{delivery:?} slot {slot}");
+            assert!(!shows("obsolete"));
+            assert_eq!(
+                shows("Run make"),
+                flushed && slot >= 2,
+                "{delivery:?} slot {slot}"
+            );
+            if flushed && slot >= 2 {
+                let option = option_node(&nodes, 0);
+                assert_eq!(option.visible_bounds, option.bounds);
+                assert_eq!(h.ask_look(), AskLook::Dimmed);
+            }
+            if slot == 3 {
+                assert!(shows("corrected tail"));
+            }
+            assert_eq!(h.read(|v, cx| v.draft(cx)).as_deref(), Some(draft));
+            assert!(h.sent().is_empty());
+        }
+    });
+}
+
+/// Output alone is measured twice, once for each reading position. Comparing a wheel turn with output at the end
+/// would confound the cost of scrolling with the cost of finding the old top row again.
+fn compare_input(entries: usize) {
+    for input in [Input::Type, Input::Wheel] {
+        input_work(entries, input, Delivery::Quiet, true);
+        for delivery in [Delivery::Individual, Delivery::Burst] {
+            input_work(entries, input, delivery, false);
+            input_work(entries, input, delivery, true);
+            presentation(entries, input, delivery);
+        }
+    }
+}
+
 // One test for each conversation, so that each can run in a process of its own. A name ends in how many entries or rows
 // the conversation has where there is more than one of its kind.
 
@@ -831,12 +1136,14 @@ fn benchmark(fixture: Fixture) {
 #[ignore = "a benchmark; run it on an optimized build, as the module docs say"]
 fn benchmark_plain_400() {
     benchmark(Fixture::Plain(400));
+    compare_input(400);
 }
 
 #[test]
 #[ignore = "a benchmark; run it on an optimized build, as the module docs say"]
 fn benchmark_plain_8000() {
     benchmark(Fixture::Plain(8000));
+    compare_input(8000);
 }
 
 #[test]
