@@ -44,8 +44,8 @@ cards in agent-cli-approvals, and each harness's own models, efforts and permiss
 **Permission words and their meaning**
 
 - R-BCYZQ: The visible permission vocabulary is Guarded, Custom, Approve, Smart approve, Chat and YOLO.
-- R-QJB3P: Guarded means approvals pass a safety mechanism that can still refuse or escalate (classifier, AI reviewer,
-  sandbox or asking); YOLO means no such check.
+- R-QJB3P: Guarded requests a check that can refuse or escalate (classifier, AI reviewer, sandbox or asking). YOLO
+  requests bypassing those checks. Distinguish launch intent, native settings and observed risk (detail).
 - R-53A55: Guarded is the default permission for every agent type that supports it when none is chosen; this does not
   change when defaults apply or override a remembered choice.
 - R-ANTM3: Guarded uses flags or a protocol mode. Terminal Codex also gets settings in a per-session profile (exceptions
@@ -294,7 +294,25 @@ test:crates/farhelm-proto/src/launch.rs::permission_wire_words_match_serde
 
 ### R-QJB3P: Guarded and YOLO
 
-Guarded does not mean the agent asks about everything.
+**Design intent.** A user who wants the agent to handle routine work without asking about every command shouldn't have
+to remember each harness's flags. Guarded asks for that harness's way of doing so while retaining a check that can
+refuse or escalate. One harness may use a sandbox, another an automatic reviewer. YOLO asks to bypass those checks where
+possible. Other limits, including host policy, can still apply.
+
+Keep three questions separate when adding a harness or a permission control.
+
+- What did the user ask Farhelm to launch? Guarded and YOLO are shortcuts. The harness integration translates the choice
+  into flags or protocol settings. Keep that choice for operations that depend on launch intent.
+- What is the agent using now? A switch inside the conversation changes the harness's own mode or combination of
+  settings. A launch shortcut is neither a second switch nor evidence that a requested change took effect. Account for
+  any startup option that still overrides the reported mode.
+- What risk can Farhelm rule out? The shield communicates risk. The design goal is to show Guarded only when the
+  evidence establishes it. Otherwise use the same warning as for YOLO. Say when access is unknown. That uncertainty
+  doesn't mean the user chose YOLO or the agent reported it.
+
+The current shield has narrower evidence rules and can miss changes (R-X3YRS, R-P951M, R-SGT28 in
+`CONTRACT/session-status-row.md`). Those rules still govern. A risk indication alone neither grants access nor replaces
+a harness's required checks before work starts.
 
 enforced_by: review
 
