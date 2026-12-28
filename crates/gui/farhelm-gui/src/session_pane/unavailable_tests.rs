@@ -494,6 +494,117 @@ fn a_change_of_session_asks_no_terminal_to_reattach(cx: &mut TestAppContext) {
     assert_eq!(reconnect_nows(&main, 0), 0);
 }
 
+/// Opening a stale row mounts no editor. Copy must still recover the exact draft behind
+/// its escaped spelling, follow the selection and give focus back when the host answers.
+#[gpui::test]
+fn offline_copy_follows_the_session_without_an_editor(cx: &mut TestAppContext) {
+    use crate::drafts::{Kept, PromptDraft, keep_prompt};
+    let (mut main, _) = open(cx, fleet(&[session("b").stale(), a(true)], unreachable()));
+    let text = " first\nx\u{202e}y\t ";
+    main.cx.update(|_, cx| {
+        keep_prompt(
+            "a",
+            PromptDraft {
+                draft: Kept {
+                    text: text.into(),
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+            cx,
+        );
+    });
+    let copy = "offline-1-a-5-draft-copy";
+    assert!(drawn(main.cx, CARD_ID));
+    assert!(!drawn(main.cx, copy));
+    test_support::click(main.cx, "session-row-a");
+    assert_eq!(streams(&main), []);
+    assert_eq!(
+        label_of(main.cx, "offline-1-a-5-draft-status").as_deref(),
+        Some("Unsent draft")
+    );
+    let label = label_of(main.cx, "offline-1-a-5-draft").unwrap();
+    assert!(label.contains("first\nx<U+202E>y"), "{label}");
+    test_support::click(main.cx, copy);
+    assert_eq!(
+        main.cx
+            .read_from_clipboard()
+            .and_then(|item| item.text())
+            .as_deref(),
+        Some(text)
+    );
+    assert_eq!(settled_focus(&mut main).as_deref(), Some(copy));
+    push_a(&mut main, a(false), connected());
+    assert!(!drawn(main.cx, copy));
+    assert_eq!(streams(&main), [FakePhase::Attaching]);
+    assert!(terminal_focused(main.cx));
+}
+
+/// A file alone is still at risk on Quit. Show the count without offering
+/// to copy an empty string or treating a host path as local message text.
+#[gpui::test]
+fn offline_file_only_draft_has_no_copy_button(cx: &mut TestAppContext) {
+    let (main, _) = open(cx, fleet(&[session("b").stale(), a(true)], unreachable()));
+    main.cx.update(|_, cx| {
+        let draft = crate::drafts::PromptDraft {
+            attachments: vec![(HostText::from_host("notes"), "/host/notes".into())],
+            ..Default::default()
+        };
+        crate::drafts::keep_prompt("a", draft, cx);
+        assert_eq!(crate::drafts::unfinished(cx), ["a"]);
+    });
+    test_support::click(main.cx, "session-row-a");
+    assert_eq!(
+        label_of(main.cx, "offline-1-a-5-draft-status").as_deref(),
+        Some("Unsent draft. 1 attached file isn't available offline.")
+    );
+    assert!(!drawn(main.cx, "offline-1-a-5-draft-copy"));
+    assert!(streams(&main).is_empty());
+}
+
+/// A failed launch can have no delivery evidence. Keep one copy and warn before
+/// resending until the host rules delivery out, even with no stream to ask.
+#[gpui::test]
+fn offline_first_message_tracks_delivery_evidence(cx: &mut TestAppContext) {
+    // A captured conversation would be evidence of startup on ordinary exit.
+    let failed = a(true)
+        .status(json!({"state": "exited", "exit_code": 1}))
+        .restart_offer("not_captured");
+    assert!(crate::drafts::offers_first_message(&row_of(failed.clone())));
+    let (main, _) = open(cx, fleet(&[failed], unreachable()));
+    assert!(drawn(main.cx, CARD_ID));
+    main.cx
+        .update(|_, cx| crate::drafts::keep_initial("a", "launch text".into(), cx));
+    test_support::redraw(main.cx);
+    assert!(!drawn(main.cx, "copy-first-message"));
+    let status = "offline-1-a-5-first-status";
+    assert!(
+        label_of(main.cx, status)
+            .unwrap()
+            .contains("Check before sending")
+    );
+    test_support::click(main.cx, "offline-1-a-5-first-copy");
+    assert_eq!(
+        main.cx
+            .read_from_clipboard()
+            .and_then(|item| item.text())
+            .as_deref(),
+        Some("launch text")
+    );
+    main.cx.update(|_, cx| {
+        crate::drafts::last_queue("a", cx)
+            .unwrap()
+            .borrow_mut()
+            .observe_initial("run", None, Some(false), cx);
+    });
+    test_support::redraw(main.cx);
+    assert_eq!(
+        label_of(main.cx, status).as_deref(),
+        Some("Your first message wasn't delivered.")
+    );
+    assert_eq!(streams(&main), []);
+}
+
 /// A session opened unreachable has no terminal only until its host answers; then it is opened as any other, with its
 /// terminal home. Specified: from a stale a (no stream), a push that lists a reachable opens one stream, attaching,
 /// takes the card and the band away, and the new terminal takes focus from the card that held it.

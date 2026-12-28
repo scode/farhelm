@@ -421,6 +421,8 @@ enum OrdinaryRow {
 }
 
 /// Keep the user on another session so selection cannot reveal the new row.
+/// Check which observation supplies the fallback labels at Quit, including
+/// when only the lookup ever saw the session.
 fn check_launch_read(cx: &mut TestAppContext, ordinary: OrdinaryRow) {
     use crate::session_list::tests::{change, listing_meta};
     use farhelm_proto::{LaunchHarness, LaunchPermission};
@@ -474,6 +476,8 @@ fn check_launch_read(cx: &mut TestAppContext, ordinary: OrdinaryRow) {
     }
     let mut failed = session("b")
         .host(NEW_HOST)
+        .title("from lookup")
+        .host_name("new environment")
         .status(json!({"state":"error", "detail":"launch failed"}))
         .terminal_missing()
         .entry()
@@ -488,6 +492,20 @@ fn check_launch_read(cx: &mut TestAppContext, ordinary: OrdinaryRow) {
     cx.update(|_, cx| {
         let slot = crate::drafts::last_queue("b", cx).expect("identified launch");
         assert_eq!(slot.borrow().initial(), Some(("inspect", false)));
+        let label = crate::drafts::hidden_label("b", cx);
+        if deleted {
+            assert!(label.is_none());
+        } else {
+            let label = label.expect("last known session");
+            assert_eq!(
+                label.title.raw(),
+                if resolved { "b" } else { "from lookup" }
+            );
+            if !resolved {
+                let empty = farhelm_helm_client::Collections::default();
+                assert_eq!(label.host_name(&empty).unwrap().raw(), "new environment");
+            }
+        }
         assert_eq!(
             crate::drafts::unfinished(cx).is_empty(),
             resolved || deleted
@@ -554,11 +572,17 @@ fn only_the_first_environment_create_can_own_the_message() {
     assert!(environment_session(list(&both, true), true).is_none());
     assert!(environment_session(list(&both[..1], false), true).is_none());
     assert_eq!(
-        environment_session(list(&both, false), true).unwrap().id,
+        environment_session(list(&both, false), true)
+            .unwrap()
+            .info
+            .id,
         "original"
     );
     assert_eq!(
-        environment_session(list(&both, false), false).unwrap().id,
+        environment_session(list(&both, false), false)
+            .unwrap()
+            .info
+            .id,
         "child"
     );
 }

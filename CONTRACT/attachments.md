@@ -88,13 +88,14 @@ cut off. It also covers when the desktop asks before quitting and what happens t
 **Desktop Quit and expected use**
 
 - R-WP6AH: Before Quit, main-window close or Restart to update, name the sessions with unfinished input the user can
-  find there and would lose, and allow cancellation. Protect nonblank draft text and current local message recovery on
-  exit and Replace, even with confirmations skipped. History alone never counts, even the last copy. On exit also
-  protect draft attachments and partial answers. On those three exits, include in the same cancellable warning each
-  nonblank first message the user edited in the launcher, even in a hidden field, during a pending launch or behind a
-  dismissed notice. Exclude untouched template drafts. Count each message once across drafts and recovery. Without
-  quoting input, say how many first messages the launcher holds, where to find them and which are still awaiting a
-  launch result. Once confirmed, quit promptly without waiting for uploads or requests.
+  find there and would lose, and allow cancellation. Show each full session ID with the last known title and host name
+  when available, even under a filter. Protect nonblank draft text and current local message recovery on exit and
+  Replace, even with confirmations skipped. History alone never counts, even the last copy. On exit also protect draft
+  attachments and partial answers. On those three exits, include in the same cancellable warning each nonblank first
+  message the user edited in the launcher, even in a hidden field, during a pending launch or behind a dismissed notice.
+  Exclude untouched template drafts. Count each message once across drafts and recovery. Without quoting input, say how
+  many first messages the launcher holds, where to find them and which are still awaiting a launch result. Once
+  confirmed, quit promptly without waiting for uploads or requests.
 - R-W5BYY: Quitting the desktop app interrupts unfinished transfers rather than keeping the app open for them.
 - R-ZBSXP: Ordinary cleanup of work interrupted by Quit still applies, with the accepted final-publication race; a
   completed attachment is not rolled back.
@@ -394,7 +395,8 @@ appear on return. Count unsent draft text with non-whitespace content, including
 history. Count a failed or unconfirmed message when the session indicates pending work or recovery, even in a group, and
 the action would strand the only recoverable copy on the desktop. A missing listing alone does not establish loss.
 Ignore ordinary saved queues and messages available only through prompt history. Minimized forms still count on app
-exit. The question identifies the sessions without quoting the user's input. Cancelling keeps the app open, including on
+exit. The question identifies the sessions without quoting the user's input. Use the current listing first. A remembered
+title may predate a rename. Keep the ID even when both names are known. Cancelling keeps the app open, including on
 Restart to update.
 
 In the launcher, Undo to the loaded text leaves it untouched. A submitted recovery copy still counts regardless of draft
@@ -405,6 +407,8 @@ With nothing at risk, or once the user confirms, quit promptly. Interrupting in-
 grace period for uploads or requests.
 
 enforced_by: test:crates/gui/farhelm-gui/src/desktop/tests.rs::unfinished_input_guards_each_user_exit,
+test:crates/gui/farhelm-gui/src/desktop/tests.rs::quit_names_filtered_sessions_and_follows_renames,
+test:crates/gui/farhelm-gui/src/desktop/tests.rs::a_reset_forgets_filtered_exit_labels,
 test:crates/gui/farhelm-gui/src/desktop/tests.rs::edited_first_message_guards_each_user_exit,
 test:crates/gui/farhelm-gui/src/desktop/tests.rs::restart_needs_fresh_consent_after_a_launch_refusal,
 test:crates/gui/farhelm-gui/src/desktop/tests.rs::the_exit_warning_outlives_a_launcher_that_hides_under_it,

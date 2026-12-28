@@ -86,8 +86,8 @@ struct Affected {
 }
 
 impl Loss {
-    /// A session can be missing from the current listing. Keep its full key as a fallback and to
-    /// disambiguate identical names, including two hosts running sessions with the same bare ID.
+    /// Freeze the names with the question. Even a rename while it is open has to
+    /// reword it and wait for the new frame. Only the full key identifies the input.
     fn current(cx: &App) -> Self {
         let store = session::current_store(cx);
         let collections = store.as_ref().map(|store| store.read(cx).collections());
@@ -101,11 +101,20 @@ impl Loss {
                 {
                     return None;
                 }
+                let label = row
+                    .zip(collections)
+                    .map(|(row, rows)| drafts::ExitLabel::from_row(row, rows))
+                    .or_else(|| drafts::hidden_label(&key, cx));
+                let host = label
+                    .as_ref()
+                    .zip(collections)
+                    .and_then(|(label, rows)| label.host_name(rows));
                 Some(Affected {
                     key,
-                    title: row.map(|row| HostText::from_host(row.info.title.as_str())),
-                    host: row
-                        .and_then(|row| crate::hosts::identity::row_host_name(row, collections)),
+                    title: label
+                        .map(|label| label.title)
+                        .filter(|title| !title.raw().is_empty()),
+                    host: host.filter(|host| !host.raw().is_empty()),
                 })
             })
             .collect();

@@ -70,7 +70,7 @@ use std::collections::HashMap;
 
 use farhelm_helm_client::PathError;
 use farhelm_proto::SessionStatus;
-use farhelm_proto::ui_channel::SessionRow;
+use farhelm_proto::ui_channel::{HostView, SessionRow};
 use gpui::{AnyWindowHandle, App, Context, EntityId, Global, Subscription, Window};
 
 use crate::components::{TextInputEvent, TextInputState};
@@ -528,6 +528,33 @@ pub(crate) fn outbox(session: &str, cx: &mut App) -> crate::direct_agent::view::
         .clone()
 }
 
+/// The unavailable card can open before the session has ever had an editor. Looking up its
+/// submissions must neither create an outbox nor expose one from a previous UI session.
+pub(crate) fn existing_outbox<'a>(
+    session: &str,
+    cx: &'a App,
+) -> Option<&'a crate::direct_agent::view::SessionOutbox> {
+    cx.try_global::<PromptDrafts>()
+        .filter(|drafts| drafts.ui == session::current_ui_session(cx))?
+        .outboxes
+        .get(session)
+}
+
+/// The stream or a pending upload can still answer after the host went offline.
+/// A notify on the editor alone misses the card when that editor is parked.
+pub(crate) fn refresh_unavailable(key: &str, cx: &mut App) {
+    if session::current_store(cx).is_some_and(|store| {
+        store
+            .read(cx)
+            .collections()
+            .get::<SessionRow>(key)
+            .is_some_and(|row| row.stale)
+    }) && crate::local_state::selected(cx).as_deref() == Some(key)
+    {
+        cx.refresh_windows();
+    }
+}
+
 /// One bounded queue per session, shared with its view so a late callback after a UI reset
 /// can only touch the old copy. A new run replaces the queue even when it starts empty.
 pub(crate) type Waiting = std::rc::Rc<std::cell::RefCell<LastQueue>>;
@@ -540,13 +567,14 @@ pub(crate) struct LastQueue {
     /// launcher gets the reply, so keep evidence even while we don't have the submitted text yet.
     initial: Option<String>,
     delivery: InitialDelivery,
-    /// Used only while the listing has no row. A fresh row always takes precedence.
+    /// The recovery offers and Quit labels last seen for this key. A fresh row wins.
     hidden: RecoveryOffer,
     /// Original messages in queue order, including the IDs used to exclude returned prompts.
     pub(crate) messages: Vec<farhelm_proto::direct_agent::QueuedPrompt>,
 }
 
-/// The host can prove a read or a loss. A launch reply, a saved queue or an echo proves neither.
+/// The host can prove a read or a loss, or report that someone took the message back. A launch
+/// reply, a saved queue or an echo proves none of these.
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
 enum InitialDelivery {
     #[default]
@@ -554,7 +582,9 @@ enum InitialDelivery {
     /// The complete record at the start of this attachment still had the launch message in flight.
     Open,
     NotSent,
-    Read,
+    /// The agent read it, or someone took it back. Either way this copy has nothing left
+    /// to protect, even if the launch reply arrives later.
+    Settled,
 }
 
 /// The launch slot serializes submissions. Track keys through provisioning
@@ -577,21 +607,42 @@ pub(crate) fn begin_launch_lookup(cx: &mut App) {
 /// The host lookup can be the only evidence of failure for a filtered
 /// environment. A pushed row can already have superseded that reply, even
 /// if the row itself has since disappeared. Never infer a queue from a create.
-pub(crate) fn keep_launch_message(info: &farhelm_proto::SessionInfo, text: String, cx: &mut App) {
+pub(crate) fn keep_launch_message(
+    info: &farhelm_proto::SessionInfo,
+    host: Option<(i64, HostText)>,
+    text: String,
+    cx: &mut App,
+) {
     let drafts = current(cx);
     let observed = drafts
         .launching
         .as_ref()
         .and_then(|rows| rows.get(&info.id))
-        .copied()
+        .cloned()
         .flatten();
     let slot = drafts.waiting.entry(info.id.clone()).or_default();
     {
         let mut queue = slot.borrow_mut();
-        queue.hidden.first = observed.map_or_else(|| first_offer(info), |offer| offer.first);
-        queue.hidden.gone = observed.is_some_and(|offer| offer.gone);
+        // A create may never appear in the filtered list. The launcher knows its host even
+        // then. A later push for this exact session supersedes the reply's title and
+        // status together. Leave any queue evidence from its own attachment alone.
+        let launch = observed.unwrap_or_else(|| RecoveryOffer {
+            first: first_offer(info),
+            label: host.map(|(id, name)| ExitLabel {
+                title: HostText::from_host(info.title.as_str()),
+                host: id,
+                name: Some(name),
+            }),
+            ..Default::default()
+        });
+        queue.hidden = RecoveryOffer {
+            queued: queue.hidden.queued,
+            ..launch
+        };
     }
     keep_initial(&info.id, text, cx);
+    // A read can beat the create reply, leaving no launch text to protect.
+    prune_exit_label(&info.id, cx);
 }
 
 /// Only an accepted create contributes text. Nothing here feeds the editor, history or dispatch.
@@ -604,7 +655,7 @@ pub(crate) fn keep_initial(session: &str, text: String, cx: &mut App) {
         .entry(session.to_owned())
         .or_default()
         .borrow_mut();
-    if queue.delivery != InitialDelivery::Read {
+    if queue.delivery != InitialDelivery::Settled {
         queue.initial = Some(text);
         drop(queue);
         // The row can already be selected and showing a failure when the create reply arrives.
@@ -613,6 +664,15 @@ pub(crate) fn keep_initial(session: &str, text: String, cx: &mut App) {
 }
 
 impl LastQueue {
+    /// A message taken back is settled (R-ACCKR). The outbox returns it to the viewer that asked,
+    /// to an empty editor or otherwise to prompt history (R-A70GF), and protects the text until it
+    /// is there. Other viewers keep nothing. Keeping this copy too would go on calling the message
+    /// undelivered after the user cleared that draft or sent it again under a new ID.
+    pub(crate) fn initial_taken_back(&mut self, cx: &mut App) {
+        self.delivery = InitialDelivery::Settled;
+        self.refresh_initial(cx);
+    }
+
     /// A reattach can show the same queue again while a filter hides its session.
     /// Even a complete replay can predate the interruption. Keep the offer for
     /// those IDs until the listing settles it, even if the host recovered sooner.
@@ -659,16 +719,20 @@ impl LastQueue {
         use farhelm_proto::direct_agent::PromptState;
         if matches!(
             self.delivery,
-            InitialDelivery::Read | InitialDelivery::NotSent
+            InitialDelivery::Settled | InitialDelivery::NotSent
         ) {
             return;
         }
         let id = format!("initial-{ledger}");
         let entry = record.and_then(|entries| entries.iter().find(|entry| entry.prompt_id == id));
         self.delivery = match (loss, entry.map(|entry| (entry.state, entry.read))) {
-            (Some(false), _) | (_, Some((PromptState::Undelivered, _))) => InitialDelivery::NotSent,
+            (Some(false), _) | (_, Some((PromptState::Undelivered | PromptState::Refused, _))) => {
+                InitialDelivery::NotSent
+            }
             (Some(true), _) => InitialDelivery::Unknown,
-            (_, Some((PromptState::Sent, true))) => InitialDelivery::Read,
+            (_, Some((PromptState::TakenBack, _) | (PromptState::Sent, true))) => {
+                InitialDelivery::Settled
+            }
             (_, Some((PromptState::Waiting | PromptState::Sent, _))) => InitialDelivery::Open,
             _ if record.is_some() => InitialDelivery::Unknown,
             _ => return,
@@ -680,7 +744,7 @@ impl LastQueue {
     /// this attachment and followed through that last batch can be retired by its absence.
     pub(crate) fn initial_at_exit(&mut self, cx: &mut App) {
         if self.delivery == InitialDelivery::Open {
-            self.delivery = InitialDelivery::Read;
+            self.delivery = InitialDelivery::Settled;
             self.refresh_initial(cx);
         }
     }
@@ -688,7 +752,7 @@ impl LastQueue {
     /// The session pane owns Copy even when the direct view is parked.
     fn refresh_initial(&mut self, cx: &mut App) {
         if self.initial.is_some() {
-            if self.delivery == InitialDelivery::Read {
+            if self.delivery == InitialDelivery::Settled {
                 self.initial = None;
             }
             cx.refresh_windows();
@@ -789,11 +853,12 @@ pub(crate) fn retain_questions(
 ) {
     // Most agents never ask, so don't touch the store for every message they send.
     if question_kept(session, cx) {
-        let drafts = &mut current(cx).questions;
-        if let Some(kept) = drafts.get_mut(session) {
+        let drafts = current(cx);
+        if let Some(kept) = drafts.questions.get_mut(session) {
             kept.retain(|draft| waiting.iter().any(|request| draft.form.is_for(request)));
             if kept.is_empty() {
-                drafts.remove(session);
+                drafts.questions.remove(session);
+                // The stream batch retires the label after checking for pending uploads.
             }
         }
     }
@@ -808,7 +873,9 @@ fn question_kept(session: &str, cx: &App) -> bool {
 pub(crate) fn keep_prompt(session: &str, draft: PromptDraft, cx: &mut App) {
     let drafts = current(cx);
     if draft.is_empty() {
-        drafts.drafts.remove(session);
+        if drafts.drafts.remove(session).is_some() {
+            prune_exit_label(session, cx);
+        }
     } else {
         drafts.drafts.insert(session.to_owned(), draft);
     }
@@ -828,7 +895,11 @@ pub(crate) fn append_attachment<'a>(
     let draft = match (uploaded.history, set_aside) {
         (Some(index), _) => &mut prompt_history_mut(session, cx)[index],
         (None, Some(draft)) => draft,
-        (None, None) => current(cx).drafts.entry(session.to_owned()).or_default(),
+        (None, None) => {
+            // With no editor to take the upload, this is the only update the card gets.
+            refresh_unavailable(session, cx);
+            current(cx).drafts.entry(session.to_owned()).or_default()
+        }
     };
     if draft.attachments.len() >= farhelm_proto::direct_agent::DIRECT_AGENT_MAX_ATTACHMENTS {
         return None;
@@ -896,32 +967,115 @@ fn first_offer(info: &farhelm_proto::SessionInfo) -> bool {
         )
 }
 
-/// Only the interruption card offers the last saved queue for copying.
+/// Only interrupted sessions offer the last saved queue for copying, even when the host is offline.
 /// An unreliable status alone can offer the first message, but not the queue.
 pub(crate) fn offers_queue(row: &SessionRow) -> bool {
     row.info.status == SessionStatus::Interrupted
 }
 
-/// A complete list can settle absence even when no rows change. Remember that
-/// verdict separately from a session with neither Copy offer and a real draft.
-#[derive(Clone, Copy, Default)]
-struct RecoveryOffer {
-    gone: bool,
-    first: bool,
-    queued: bool,
+/// The two names can change independently. The registry id lets Quit follow an alias
+/// change even after the session list has stopped carrying this row.
+#[derive(Clone)]
+pub(crate) struct ExitLabel {
+    pub(crate) title: HostText,
+    host: i64,
+    name: Option<HostText>,
 }
 
-impl RecoveryOffer {
-    fn for_row(row: &SessionRow) -> Self {
+impl ExitLabel {
+    /// Capture only the names needed if this row disappears between pushes (R-H800G).
+    pub(crate) fn from_row(row: &SessionRow, rows: &farhelm_helm_client::Collections) -> Self {
         Self {
-            gone: false,
-            first: offers_first_message(row),
-            queued: offers_queue(row),
+            title: HostText::from_host(row.info.title.as_str()),
+            host: row.host,
+            name: crate::hosts::identity::row_host_name(row, Some(rows)),
+        }
+    }
+
+    /// Host aliases can change while a filter hides this session. Registry ids
+    /// identify entries even when two hosts report the same bare session id.
+    pub(crate) fn host_name(&self, rows: &farhelm_helm_client::Collections) -> Option<HostText> {
+        rows.get::<HostView>(&HostView::key(self.host))
+            .map(crate::hosts::identity::display_name)
+            .or_else(|| self.name.clone())
+    }
+}
+
+/// Only a session already in the loss report needs a name. A read mustn't create a queue.
+pub(crate) fn hidden_label(key: &str, cx: &App) -> Option<ExitLabel> {
+    last_queue(key, cx)?.borrow().hidden.label.clone()
+}
+
+/// A file still in transit can become the first chip of an otherwise empty draft.
+/// Recheck the current uploads when the editor clears or a handoff finishes.
+pub(crate) fn prune_exit_label(key: &str, cx: &App) {
+    if let Some(drafts) = cx.try_global::<PromptDrafts>()
+        && drafts.ui == session::current_ui_session(cx)
+        && drafts.waiting.contains_key(key)
+        && !crate::terminal::attachments::active_targets(cx)
+            .iter()
+            .any(|target| target.tab.is_none() && target.session == key)
+    {
+        drafts.forget_unused_label(key);
+    }
+}
+
+/// A parked stream can settle the last local message without another listing or editor event.
+/// An old attachment may finish after a reset or remount. Only the current owner can retire a name.
+pub(crate) fn settled_input(key: &str, owner: &Waiting, cx: &App) {
+    if let Some(drafts) = cx.try_global::<PromptDrafts>()
+        && drafts.ui == session::current_ui_session(cx)
+        && drafts
+            .waiting
+            .get(key)
+            .is_some_and(|slot| std::rc::Rc::ptr_eq(slot, owner))
+    {
+        drafts.forget_unused_label(key);
+    }
+}
+
+/// A host can leave the registry after a rename while a filter still hides its sessions.
+/// Remember its final name until the sessions collection settles their absence.
+pub(crate) fn remember_removed_hosts(rows: &farhelm_helm_client::Collections, cx: &mut App) {
+    let drafts = current(cx);
+    let remember = |offer: &mut RecoveryOffer| {
+        if let Some(label) = &mut offer.label {
+            label.name = label.host_name(rows);
+        }
+    };
+    for queue in drafts.waiting.values() {
+        remember(&mut queue.borrow_mut().hidden);
+    }
+    if let Some(launching) = &mut drafts.launching {
+        for offer in launching.values_mut().flatten() {
+            remember(offer);
         }
     }
 }
 
-/// Capture the last status just before the store drops a row. An interruption and
+/// A complete list can settle absence even when no rows change. Remember that
+/// verdict separately from a session with neither Copy offer and a real draft.
+#[derive(Clone, Default)]
+struct RecoveryOffer {
+    gone: bool,
+    first: bool,
+    queued: bool,
+    label: Option<ExitLabel>,
+}
+
+impl RecoveryOffer {
+    /// A filter can hide a session between the push announcing failure and the next frame.
+    fn for_row(row: &SessionRow, rows: &farhelm_helm_client::Collections) -> Self {
+        Self {
+            gone: false,
+            first: offers_first_message(row),
+            queued: offers_queue(row),
+            label: Some(ExitLabel::from_row(row, rows)),
+        }
+    }
+}
+
+/// Capture the last status and names just before the store drops a row. An interruption and
 /// a filter can arrive in consecutive pushes without a view or Quit seeing either
 /// in between. A launch can also finish before its reply tells us which
 /// session owns the first message, even with no chat view to hold a slot.
@@ -931,6 +1085,13 @@ pub(crate) fn remember_hidden(
     next_is_complete: bool,
     cx: &mut App,
 ) {
+    // An upload can be the first chip in an otherwise empty draft, even after the
+    // filter unmounts the editor. Keep its name through that handoff.
+    let uploads = if next_is_complete || removed.is_empty() {
+        Vec::new()
+    } else {
+        crate::terminal::attachments::active_targets(cx)
+    };
     let drafts = current(cx);
     if next_is_complete {
         // A live row always wins. Before a filter can hide it again the loop
@@ -951,7 +1112,7 @@ pub(crate) fn remember_hidden(
             ..Default::default()
         };
         for queue in drafts.waiting.values() {
-            queue.borrow_mut().hidden = gone;
+            queue.borrow_mut().hidden = gone.clone();
         }
         return;
     }
@@ -959,9 +1120,22 @@ pub(crate) fn remember_hidden(
         let Some(row) = rows.get::<SessionRow>(key) else {
             continue;
         };
-        let offer = RecoveryOffer::for_row(row);
+        // A draft or an answer can outlive its view. Keep its label even if
+        // there was no message queue to remember.
+        if drafts.drafts.contains_key(key)
+            || drafts.questions.contains_key(key)
+            || drafts.outboxes.contains_key(key)
+        {
+            drafts.waiting.entry(key.clone()).or_default();
+        }
         if let Some(queue) = drafts.waiting.get(key) {
-            queue.borrow_mut().hidden = offer;
+            queue.borrow_mut().hidden = RecoveryOffer::for_row(row, rows);
+            if !uploads
+                .iter()
+                .any(|target| target.tab.is_none() && target.session == *key)
+            {
+                drafts.forget_unused_label(key);
+            }
         }
     }
 }
@@ -981,7 +1155,7 @@ pub(crate) fn observe_launch(
     };
     for (key, _) in &changes.upsert {
         if let Some(row) = rows.get::<SessionRow>(key) {
-            launching.insert(key.clone(), Some(RecoveryOffer::for_row(row)));
+            launching.insert(key.clone(), Some(RecoveryOffer::for_row(row, rows)));
         }
     }
     let gone = RecoveryOffer {
@@ -997,12 +1171,34 @@ pub(crate) fn observe_launch(
     }
     for (key, offer) in launching {
         if session::listing_proves_gone(rows, key) {
-            *offer = Some(gone);
+            *offer = Some(gone.clone());
         }
     }
 }
 
 impl PromptDrafts {
+    /// Clearing a hidden editor shouldn't leave a label for the next edit.
+    /// A send can clear that editor while handing the message to the outbox,
+    /// and the first message or the saved queue can still need the name later.
+    fn forget_unused_label(&self, key: &str) {
+        if self.drafts.contains_key(key) || self.questions.contains_key(key) {
+            return;
+        }
+        if let Some(queue) = self.waiting.get(key) {
+            let mut queue = queue.borrow_mut();
+            if queue.hidden.label.is_some()
+                && queue.initial.is_none()
+                && queue.messages.is_empty()
+                && !self
+                    .outboxes
+                    .get(key)
+                    .is_some_and(|outbox| outbox.has_recovery(true) || outbox.awaits_answer())
+            {
+                queue.hidden.label = None;
+            }
+        }
+    }
+
     /// A later filter can't bring back a deleted session. Keep its inputs
     /// intact in case the same row really does return.
     fn gone(&self, key: &str, cx: &App) -> bool {
@@ -1048,12 +1244,11 @@ impl PromptDrafts {
         let row = store
             .as_ref()
             .and_then(|store| store.read(cx).collections().get::<SessionRow>(key));
-        let offer = row.map_or(queue.hidden, RecoveryOffer::for_row);
-        (offer.first
+        (row.map_or(queue.hidden.first, offers_first_message)
             && queue
                 .initial()
                 .is_some_and(|(text, _)| !text.trim().is_empty()))
-            || (offer.queued
+            || (row.map_or(queue.hidden.queued, offers_queue)
                 && queue
                     .messages
                     .iter()

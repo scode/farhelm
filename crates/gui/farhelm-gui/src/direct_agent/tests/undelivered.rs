@@ -2,7 +2,296 @@
 //! saw the original send can fill omissions and restore the user's chip names.
 
 use super::*;
+use crate::direct_agent::view::{Delivery, unavailable_messages};
 use farhelm_proto::direct_agent::{After, Undelivered as Listed};
+use farhelm_proto::ui_channel::SessionRow;
+
+/// Only interruption makes an ordinary saved queue a recovery source. Give
+/// the query the row the pane would read after a reboot and a second outage.
+fn interrupted_row() -> SessionRow {
+    let mut row: SessionRow =
+        serde_json::from_value(test_support::session_entry("s1").value).unwrap();
+    row.stale = true;
+    row.info.status = farhelm_proto::SessionStatus::Interrupted;
+    row
+}
+
+/// The app can still own one entry of the last queue, and the launch copy can
+/// identify another. Neither should appear twice. A separate send of the same
+/// words still gets its own Copy, and files alone get only a count.
+#[gpui::test]
+fn unavailable_messages_match_the_last_queue_by_id(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(vec![], turn_one(), vec![]));
+    h.choose();
+    h.submit("same");
+    let id = h.id_of("same");
+    assert_eq!(h.sent(), [send_prompt("same")]);
+    h.cx.update(|_, cx| crate::drafts::keep_initial("s1", "original\t".into(), cx));
+    let mut prompts = queue(&["expanded", "same", "same", ""], 1);
+    prompts[0].prompt_id = "initial-test-ledger".into();
+    prompts[1].prompt_id = id.clone();
+    prompts[3].attachments.push("/host/only".into());
+    // Bypass deliver()'s automatic save. This is the gap where both the
+    // outbox and the interrupted queue can offer the second message.
+    h.fake().output(DirectAgentOutput::QueueUpdated {
+        prompts,
+        retracted: None,
+    });
+    settle(h.cx);
+    assert!(h.read(|view, _| view.holds_submitted_work()));
+    let row = interrupted_row();
+    let items = h.read(|_, cx| unavailable_messages("s1", &row, cx));
+    assert_eq!(items.len(), 4);
+    assert!(items[0].first);
+    assert_eq!(items[0].text, "original\t");
+    assert_eq!(items[1].id, format!("prompt-{id}"));
+    assert_eq!(items[1].text, "same");
+    assert_eq!(items[2].text, "same");
+    assert_ne!(items[1].id, items[2].id);
+    assert_eq!(items[3].files, 1);
+    assert!(items[3].text.is_empty());
+    assert!(
+        items
+            .iter()
+            .all(|item| item.delivery == Delivery::Uncertain)
+    );
+    assert!(h.sent().is_empty());
+}
+
+/// A return becomes the kept draft. The note can outlive a subsequent edit,
+/// but the edited text must not inherit the original message's delivery status.
+#[gpui::test]
+fn unavailable_messages_follow_the_put_back_draft(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(vec![], None, vec![]));
+    h.choose();
+    h.submit("first");
+    assert_eq!(h.sent(), [send_prompt("first")]);
+    h.refuse("first");
+    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("first"));
+    let row = interrupted_row();
+    let items = h.read(|_, cx| unavailable_messages("s1", &row, cx));
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].delivery, Delivery::NotSent);
+    assert_eq!(items[0].text, "first");
+    keys(h.cx, "end");
+    h.type_in("x");
+    let items = h.read(|_, cx| unavailable_messages("s1", &row, cx));
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].delivery, Delivery::Draft);
+    assert_eq!(items[0].text, "firstx");
+}
+
+/// The host removes a saved prompt from the queue before the agent answers.
+/// Filtering in that gap must leave Quit able to name a later refusal without
+/// treating the saved queue itself as unfinished input.
+#[gpui::test]
+fn a_filtered_queue_keeps_its_name_until_acceptance(cx: &mut TestAppContext) {
+    use crate::drafts;
+    use crate::session_list::tests::{change, listing_meta};
+    let mut rows = direct_sessions();
+    rows.entries[0].value["title"] = "release".into();
+    rows.entries[0].value["host_name"] = "build".into();
+    let mut h = harness_with_sessions(cx, rows, vec![]);
+    h.attach(steering_turn());
+    h.choose();
+    h.present();
+    assert!(h.editor_focused());
+    h.type_in("later");
+    keys(h.cx, "ctrl-enter");
+    let id = h.id_of("later");
+    h.send_ours(queue_updated(&["later"], 1));
+    assert_eq!(h.held(), ["later"]);
+    assert!(h.read(|_, cx| drafts::unfinished(cx)).is_empty());
+    let mut filtered = listing_meta(&[], 1, false);
+    filtered.counts.as_mut().unwrap().matching = Some(0);
+    h.helm.push(change(filtered, &[], &["s1"]));
+    settle(h.cx);
+    assert!(h.read(|_, cx| drafts::hidden_label("s1", cx)).is_some());
+    h.send(queue_updated(&[], 1));
+    assert!(h.held().is_empty());
+    assert!(h.read(|_, cx| drafts::unfinished(cx)).is_empty());
+    h.send(prompt_refused(&id));
+    h.present();
+    h.read(|_, cx| {
+        assert_eq!(drafts::unfinished(cx), ["s1"]);
+        let store = crate::session::current_store(cx).unwrap();
+        let rows = store.read(cx).collections();
+        assert!(rows.get::<SessionRow>("s1").is_none());
+        let label = drafts::hidden_label("s1", cx).unwrap();
+        assert_eq!(label.title.raw(), "release");
+        assert_eq!(label.host_name(rows).unwrap().raw(), "build");
+    });
+}
+
+/// A delayed launch reply can supply names after a completed read has
+/// already settled the only input. Neither text nor name should survive.
+#[gpui::test]
+fn an_early_read_leaves_no_launch_label(cx: &mut TestAppContext) {
+    use crate::drafts;
+    let mut h = harness(cx);
+    h.attach(snapshot(
+        vec![echo("first", Some("initial-test-ledger".into()))],
+        None,
+        vec![],
+    ));
+    h.cx.update(|_, cx| {
+        let mut row = interrupted_row();
+        row.info.id = "s1".into();
+        let queue = drafts::last_queue("s1", cx).unwrap();
+        drafts::keep_launch_message(
+            &row.info,
+            Some((row.host, crate::host_text::HostText::from_host("build"))),
+            "first".into(),
+            cx,
+        );
+        assert!(queue.borrow().initial().is_none());
+        assert!(drafts::hidden_label("s1", cx).is_none());
+    });
+}
+
+/// Once the view is gone, only the upload can retire the filtered name.
+/// A successful transfer instead leaves a chip that still needs the name.
+#[gpui::test]
+fn a_filtered_upload_keeps_its_label_only_for_a_landed_chip(cx: &mut TestAppContext) {
+    use crate::drafts;
+    use crate::session_list::tests::{change, listing_meta};
+    for success in [false, true] {
+        let mut h = harness(cx);
+        h.attach(snapshot(vec![], None, vec![]));
+        h.choose();
+        h.drop_file(&real_file());
+        let upload = h.upload(UploadSource::File(real_file()));
+        let old = h.view.downgrade();
+        h.show_other_session("s2");
+        assert!(old.upgrade().is_none());
+        let mut filtered = listing_meta(&[], 1, false);
+        filtered.counts.as_mut().unwrap().matching = Some(0);
+        h.helm.push(change(filtered, &[], &["s1"]));
+        settle(h.cx);
+        assert!(!upload.abandoned());
+        assert!(h.read(|_, cx| drafts::hidden_label("s1", cx)).is_some());
+        assert!(h.read(|_, cx| drafts::unfinished(cx)).is_empty());
+        upload.answer(if success {
+            Ok("/srv/late".into())
+        } else {
+            Err(TransferError::File("read error".into()))
+        });
+        settle(h.cx);
+        h.read(|_, cx| {
+            assert_eq!(drafts::unfinished(cx).contains(&"s1".to_owned()), success);
+            assert_eq!(drafts::hidden_label("s1", cx).is_some(), success);
+        });
+    }
+}
+
+/// Escape can return the launch prompt itself. From then on it is an ordinary draft (R-ACCKR).
+/// Whatever the user does with that draft, the launch copy must not come back at exit and
+/// call the message undelivered. Someone who had already sent a corrected version would
+/// be told to send it again, and Quit and Replace would warn about nothing.
+#[gpui::test]
+fn taking_back_the_first_message_leaves_only_its_draft(cx: &mut TestAppContext) {
+    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+    enum Then {
+        Keep,
+        Edit,
+        Resend,
+        Clear,
+    }
+    for then in [Then::Keep, Then::Edit, Then::Resend, Then::Clear] {
+        let mut h = harness(cx);
+        let id = "initial-test-ledger";
+        let DirectAgentOutput::Snapshot(mut initial) = steering_turn() else {
+            unreachable!()
+        };
+        initial.queued_prompts = queue(&["original"], 1);
+        initial.queued_prompts[0].prompt_id = id.into();
+        measure_queued(&mut initial.queued_prompts[0]);
+        h.cx.update(|_, cx| crate::drafts::keep_initial("s1", "original".into(), cx));
+        h.attach(DirectAgentOutput::Snapshot(initial));
+        h.choose();
+        h.present();
+        assert!(h.editor_focused());
+        assert_eq!(h.held(), ["original"]);
+        let row = interrupted_row();
+        let items = h.read(|_, cx| unavailable_messages("s1", &row, cx));
+        assert!(items[0].first, "the premise: the launch copy is offered");
+        keys(h.cx, "escape");
+        assert_eq!(
+            h.sent(),
+            [(
+                DirectAgentInput::Stop {
+                    target: StopTarget::Queued {
+                        prompt_id: id.into()
+                    }
+                },
+                true
+            )]
+        );
+        h.send(DirectAgentOutput::QueueUpdated {
+            prompts: vec![],
+            retracted: Some(id.into()),
+        });
+        h.present();
+        assert_eq!(h.read(|v, cx| v.draft(cx)).as_deref(), Some("original"));
+        let items = h.read(|_, cx| unavailable_messages("s1", &row, cx));
+        assert_eq!(items.len(), 1);
+        assert!(!items[0].first);
+        assert_eq!(items[0].text, "original");
+        assert_eq!(items[0].delivery, Delivery::NotSent);
+        let left = match then {
+            Then::Keep => Some("original"),
+            Then::Edit | Then::Resend => {
+                keys(h.cx, "end");
+                h.type_in("!");
+                Some("original!")
+            }
+            Then::Clear => {
+                keys(h.cx, "ctrl-c");
+                None
+            }
+        };
+        let left = if then == Then::Resend {
+            keys(h.cx, "enter");
+            let again = h.id_of("original!");
+            // A turn is running, so this steers it. Only that it went out matters here.
+            assert!(matches!(
+                h.sent().as_slice(),
+                [(DirectAgentInput::SendPrompt { text, .. }, _)] if text == "original!"
+            ));
+            h.send(echo("original!", Some(again.clone())));
+            h.send(saved(vec![again]));
+            None
+        } else {
+            left
+        };
+        h.present();
+        // The attach recorded the launch message as waiting. Nothing about it is open by now.
+        h.send(DirectAgentOutput::Exited {
+            code: Some(1),
+            signal: None,
+        });
+        h.present();
+        // A create reply can be later still. It names a message the user already has back.
+        h.cx.update(|_, cx| crate::drafts::keep_initial("s1", "original".into(), cx));
+        h.read(|_, cx| {
+            let items = unavailable_messages("s1", &row, cx);
+            assert_eq!(
+                items
+                    .iter()
+                    .map(|item| item.text.as_str())
+                    .collect::<Vec<_>>(),
+                left.into_iter().collect::<Vec<_>>(),
+                "{then:?}"
+            );
+            assert!(items.iter().all(|item| item.delivery == Delivery::Draft));
+            let lost = left.is_some();
+            assert_eq!(!crate::drafts::unfinished(cx).is_empty(), lost, "{then:?}");
+            assert_eq!(crate::drafts::replacement_loss("s1", cx), lost, "{then:?}");
+        });
+    }
+}
 
 /// Use an ID independent of the message. A transcript row with that ID already
 /// accounts for a listed message even when its display text differs.
@@ -128,7 +417,9 @@ fn up_recalls_undelivered_prompts_in_place_until_clear(cx: &mut TestAppContext) 
 /// one copy per ID on both sides of the save. If the host omitted text the
 /// outbox fills in the same slot instead of appending a second copy.
 /// Before save the local send is still outstanding. Afterwards only Up
-/// points to that text, so the retained copy cannot trigger a warning.
+/// points to that text, so the retained copy cannot trigger a warning or
+/// appear on the unavailable card. Before save that card still has the
+/// host's delivery verdict for each message, even one missing its text.
 #[gpui::test]
 fn a_live_list_uses_local_text_only_while_its_id_survives(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -139,22 +430,32 @@ fn a_live_list_uses_local_text_only_while_its_id_survives(cx: &mut TestAppContex
     let local = h.id_of("local");
     let saved = h.id_of("saved");
     assert_eq!(h.sent(), [send_prompt("local"), send_prompt("saved")]);
+    let mut possible = listed(&saved, Some("saved"), After::First);
+    possible.uncertain = true;
     h.send(messages(
-        vec![
-            listed(&local, None, After::First),
-            listed(&saved, Some("saved"), After::First),
-        ],
+        vec![listed(&local, None, After::First), possible],
         false,
     ));
     assert!(h.read(|v, _| v.holds_submitted_work()));
     assert_eq!(h.history(), ["local", "saved"]);
     assert_eq!(h.read(|_, cx| crate::drafts::unfinished(cx)), ["s1"]);
     assert!(h.read(|_, cx| crate::drafts::replacement_loss("s1", cx)));
+    let row = interrupted_row();
+    let items = h.read(|_, cx| unavailable_messages("s1", &row, cx));
+    assert_eq!(items.len(), 2);
+    assert_eq!(items[0].text, "local");
+    assert_eq!(items[0].delivery, Delivery::NotSent);
+    assert_eq!(items[1].text, "saved");
+    assert_eq!(items[1].delivery, Delivery::Uncertain);
     h.send(DirectAgentOutput::PromptsSaved {
         prompt_ids: vec![local, saved],
         accepted: 2,
     });
     assert!(!h.read(|v, _| v.holds_submitted_work()));
+    assert!(
+        h.read(|_, cx| unavailable_messages("s1", &row, cx))
+            .is_empty()
+    );
     assert_eq!(h.history(), ["local", "saved"]);
     h.present();
     assert!(!h.has_element(NOTE_ID));
@@ -921,6 +1222,10 @@ fn hidden_recovery_expires_with_the_queue_or_session(cx: &mut TestAppContext) {
             .replace_messages(&queue(&["waiting"], 2));
         assert_eq!(drafts::unfinished(cx), ["b:s"]);
         assert!(!drafts::replacement_loss("a:s", cx));
+        assert!(drafts::hidden_label("a:s", cx).is_some());
+        remounted.borrow_mut().replace_messages(&[]);
+        drafts::settled_input("a:s", &remounted, cx);
+        assert!(drafts::hidden_label("a:s", cx).is_none());
     });
     cx.update(|cx| {
         let mut draft = drafts::PromptDraft::default();

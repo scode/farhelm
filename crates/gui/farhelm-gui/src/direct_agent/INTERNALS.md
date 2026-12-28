@@ -186,8 +186,8 @@ a turn (R-Y35VV, R-X7RG1).
 The editor's keys keep their usual guards and menu priority (R-REG31, R-51AQN). The held prompts Escape reads are the
 snapshot's `queued_prompts`, replaced whole by each live queue update, which the supervisor sends for every change to
 its queue, a prompt it sends to the agent included, ahead of that prompt's `UserPrompt` (R-6A50T, R-ACCKR). No
-`UserPrompt` takes a held prompt off the list by its text, so neither a load's replay nor the launch prompt, which the
-supervisor sends apart from its queue, can make the view read that queue as emptier than it is.
+`UserPrompt` takes a held prompt off the list by its text, so neither a load's replay nor a launch prompt sent directly
+can make the view read that queue as emptier than it is.
 
 From a focused permission answer a fresh Escape returns to the active form field or draft without acting on the request,
 form, queue or turn. In the editor each press of Escape does the first of these that the frame on screen showed,

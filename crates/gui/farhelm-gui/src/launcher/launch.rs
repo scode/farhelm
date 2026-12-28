@@ -75,7 +75,9 @@ use farhelm_proto::provisioning::{ProvisioningView, RunStatus};
 use farhelm_proto::session_requests::{
     CreateSessionBody, EnvironmentCreateBody, ReplaceSessionBody, RestartSessionBody,
 };
-use farhelm_proto::ui_channel::{Availability, Collection, HostStateView, HostView, SessionList};
+use farhelm_proto::ui_channel::{
+    Availability, Collection, HostStateView, HostView, SessionList, SessionRow,
+};
 use farhelm_proto::{FailedRun, InspectResumeGoalBody, ResumeGoalInspection, SessionInfo};
 use gpui::{AnyWindowHandle, App, AppContext as _, Entity, EntityId, Global, Window};
 
@@ -877,6 +879,10 @@ pub(super) fn start(
         let has_message = initial.as_ref().is_some_and(|text| !text.is_empty());
         let sent = Sent {
             initial,
+            exit_host: submission
+                .target
+                .as_ref()
+                .map(|target| (target.installation().host, submission.host.clone())),
             key: key.clone(),
             source: request.source(),
             work: request.work(),
@@ -1110,6 +1116,9 @@ impl YoloTarget {
 struct Sent {
     /// Only this submission can supply the recovery copy, even if the user opens another form meanwhile.
     initial: Option<String>,
+    /// A filter may hide the new session from its first listing onward. Keep the name
+    /// shown at dispatch for Quit. A new environment gets its own name only at lookup.
+    exit_host: Option<(i64, HostText)>,
     key: OpKey,
     source: Option<String>,
     work: Work,
@@ -1181,6 +1190,7 @@ fn settle(
     }
     let Sent {
         initial,
+        exit_host,
         key,
         source,
         work,
@@ -1221,7 +1231,7 @@ fn settle(
                     );
                     return;
                 };
-                crate::drafts::keep_launch_message(&session, text, cx);
+                crate::drafts::keep_launch_message(&session, exit_host, text, cx);
             }
             // Whether New was never shown, which decides naming (`opened`), read from the launcher this reply is for.
             let unseen = launcher.read(cx).quick_launch_unseen;
@@ -1481,16 +1491,17 @@ fn failed_words(run: &ProvisioningView) -> HostText {
 
 /// Use the original create's sequence for recovery (R-P62NG). Picking the oldest visible row
 /// would give a child the launch message if the original disappeared before this read.
+/// Keep the row's host name for Quit in case neither pushed list has the new environment yet.
 /// Without a message, preserve the launcher's ordinary best-effort navigation.
-pub(super) fn environment_session(list: SessionList, has_message: bool) -> Option<SessionInfo> {
-    let sessions = list.sessions.into_iter().map(|row| row.info);
+pub(super) fn environment_session(list: SessionList, has_message: bool) -> Option<SessionRow> {
+    let sessions = list.sessions.into_iter();
     if !has_message {
-        return sessions.min_by_key(|session| session.created_at);
+        return sessions.min_by_key(|row| row.info.created_at);
     }
     if list.truncated {
         return None;
     }
-    let mut originals = sessions.filter(|session| session.creation_seq == Some(1));
+    let mut originals = sessions.filter(|row| row.info.creation_seq == Some(1));
     let first = originals.next()?;
     originals.next().is_none().then_some(first)
 }
@@ -1552,7 +1563,7 @@ fn completed(
     launcher: Entity<Launcher>,
     host: i64,
     run: &str,
-    session: Option<SessionInfo>,
+    session: Option<SessionRow>,
     cx: &mut App,
 ) {
     let wait = slot(cx).update(cx, |slot, cx| {
@@ -1565,12 +1576,18 @@ fn completed(
         if ours { held.run.take() } else { None }
     });
     let Some(RunWait {
-        sent, window, mark, ..
+        mut sent,
+        window,
+        mark,
+        ..
     }) = wait
     else {
         return;
     };
-    let body = session.and_then(|session| serde_json::to_value(session).ok());
+    let body = session.and_then(|row| {
+        sent.exit_host = Some((host, HostText::from_host(row.host_name)));
+        serde_json::to_value(row.info).ok()
+    });
     let settled = Settled {
         outcome: Outcome::Done(body),
         // The store's own count ended with the 202; the press's mark carries the moved-on check from here.

@@ -3,7 +3,7 @@ summary = "Desktop integration and help surfaces in the GUI: menu bar, quit on m
 depends = ["crates/farhelm-helm-client","crates/farhelm-proto","crates/farhelm-proto/src/gui_api","crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/focus","crates/gui/farhelm-gui/src/harness","crates/gui/farhelm-gui/src/hosts","crates/gui/farhelm-gui/src/launcher","crates/gui/farhelm-gui/src/launcher/launch","crates/gui/farhelm-gui/src/layers","crates/gui/farhelm-gui/src/prompt","crates/gui/farhelm-gui/src/session_list","crates/gui/farhelm-gui/src/store","crates/gui/farhelm-gui/src/templates","crates/gui/farhelm-gui/src/voice","crates/gui/farhelm-input-mapping"]
 wire_depends = ["crates/farhelm-helm","crates/farhelm-helm/src/notices","crates/farhelm-helm/src/preferences","crates/farhelm-helm/src/ui_channel","website"]
 implements = ["desktop-chrome-and-ui","app-updates","feedback-announcements-help","session-view","keyboard-focus","templates-quick-launch","terminal-tabs","attachments","direct-agents","hosts-ui","settings-and-preferences"]
-implements_rules = ["R-AM5N4","R-D30DP","R-B37QE","R-07RYQ","R-ZTSHZ","R-MSEN9","R-G9KB0"]
+implements_rules = ["R-AM5N4","R-D30DP","R-B37QE","R-07RYQ","R-ZTSHZ","R-MSEN9","R-G9KB0","R-SD8RV"]
 
 [[owns]]
 path = "crates/gui/farhelm-gui/src/announcements.rs"

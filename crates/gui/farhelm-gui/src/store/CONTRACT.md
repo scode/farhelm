@@ -1,9 +1,9 @@
 +++
 summary = "Client state and the helm connection: the UI session (one reset path on any channel break, what survives it, the displaced window's Take back state), the store (one copy of what the helm pushed; caching only through the cache wrapper), the download store, operation stores and drafts for work that finishes later."
-depends = ["crates/farhelm-helm-client","crates/farhelm-proto","crates/farhelm-proto/src/direct_agent","crates/farhelm-proto/src/gui_api","crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/direct_agent","crates/gui/farhelm-gui/src/focus","crates/gui/farhelm-gui/src/layers","crates/gui/farhelm-gui/src/terminal","crates/gui/farhelm-gui/src/voice"]
+depends = ["crates/farhelm-helm-client","crates/farhelm-proto","crates/farhelm-proto/src/direct_agent","crates/farhelm-proto/src/gui_api","crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/direct_agent","crates/gui/farhelm-gui/src/focus","crates/gui/farhelm-gui/src/hosts","crates/gui/farhelm-gui/src/layers","crates/gui/farhelm-gui/src/terminal","crates/gui/farhelm-gui/src/voice"]
 wire_depends = ["crates/farhelm-helm/src/manager","crates/farhelm-helm/src/notices","crates/farhelm-helm/src/session_list","crates/farhelm-helm/src/sessions","crates/farhelm-helm/src/ui_channel","crates/farhelm-supervisor/src/direct_agent"]
 implements = ["helm-connection","desktop-chrome-and-ui","settings-and-preferences","sessions-lifecycle","destructive-consent","keyboard-focus","terminal-core","launcher-flow","session-list","sessions-delete","direct-agents","checkouts-trash","session-view"]
-implements_rules = ["R-QNYE5","R-CCZG5","R-2P4J5","R-3J7J9","R-CTAZT","R-AM9XZ","R-M101V","R-AHFM9","R-RKE1Q","R-9XT34","R-1QVQG","R-09A25","R-Y0FQK","R-H4WEE","R-8A4M7","R-PGWZB","R-FSQB0","R-DYVZK","R-PRYFD","R-MC1DX","R-1CJK0","R-V1F7P","R-19PR4","R-XWERQ","R-VQ08N","R-2TAFE","R-W9SPS","R-S3ZQR","R-W9PAV","R-Z6GFB","R-453WA","R-K0SBY","R-1AZV3","R-P62NG","R-N3XXK","R-WP6AH","R-B37QE","R-R5MY8"]
+implements_rules = ["R-QNYE5","R-CCZG5","R-2P4J5","R-3J7J9","R-CTAZT","R-AM9XZ","R-M101V","R-AHFM9","R-RKE1Q","R-9XT34","R-1QVQG","R-09A25","R-Y0FQK","R-H4WEE","R-8A4M7","R-PGWZB","R-FSQB0","R-DYVZK","R-PRYFD","R-MC1DX","R-1CJK0","R-V1F7P","R-19PR4","R-XWERQ","R-VQ08N","R-2TAFE","R-W9SPS","R-S3ZQR","R-W9PAV","R-Z6GFB","R-453WA","R-K0SBY","R-1AZV3","R-P62NG","R-N3XXK","R-WP6AH","R-B37QE","R-R5MY8","R-SD8RV"]
 
 [[owns]]
 path = "crates/gui/farhelm-gui/src/cache.rs"
@@ -107,7 +107,7 @@ helm-connection part.
 
 - R-PQZHY: The store is fed only by the UI channel.
 - R-H800G: The store holds what the helm pushed; views read it when they draw and never keep their own copy of shared
-  state (exceptions in detail).
+  state (exceptions in detail, including labels for the exit warning).
 - R-51HMW: A control may show its own pending choice until the save's reply. An unsaved choice or in-flight write never
   applies outside that control, except the layout values and the open session's pending automatic read mark named in
   detail.
@@ -314,12 +314,15 @@ launch names no agent. Discard the remembered identity with the surface.
 
 For the loss check alone (R-WP6AH), `drafts::PromptDrafts` may keep whether a session's last known status offered a
 message to copy and whether a complete listing proved the session gone. That status comes from its last listed row or,
-for a new session, from the create reply or host lookup that identified it. While a launch with a first message is
-pending, the new session isn't known yet, so the same facts may be kept for every row listed in that time. Which of
-those answers counts is documented at `drafts::observe_launch` and `drafts::begin_launch_lookup`. A row in the store
-always takes precedence over anything kept. A UI reset discards it all.
+for a new session, from the create reply or host lookup that identified it. For the exit warning alone it may also keep
+the last known title and host display name for that full session key. Use them only where current information is
+missing. Neither label decides whether a message is at risk. While a launch with a first message is pending, the new
+session isn't known yet, so the same facts may be kept for every row listed in that time. Which of those answers counts
+is documented at `drafts::observe_launch` and `drafts::begin_launch_lookup`. A row in the store always takes precedence
+over anything kept. A UI reset discards it all.
 
-enforced_by:
+enforced_by: test:crates/gui/farhelm-gui/src/desktop/tests.rs::quit_names_filtered_sessions_and_follows_renames,
+test:crates/gui/farhelm-gui/src/desktop/tests.rs::a_reset_forgets_filtered_exit_labels,
 test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::waiting_forms_follow_the_source_title_until_it_disappears,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::a_recent_agent_returns_before_its_filtered_row_and_goes_on_proven_removal,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/undelivered.rs::hidden_recovery_expires_with_the_queue_or_session,

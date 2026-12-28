@@ -6639,38 +6639,39 @@ fn a_live_exit_preserves_an_uncertain_first_message(cx: &mut TestAppContext) {
     assert!(h.sent().is_empty());
 }
 
-/// Even when the first part reports a read, wait for the complete record before releasing the launch
-/// text. The outcome of a different prompt must not change that decision or send any text.
+/// Even when the first part reports a read or a take-back, wait for the complete record before
+/// releasing the launch text. The outcome of a different prompt must not change that decision or send any text.
 #[gpui::test]
 fn only_a_complete_read_record_releases_the_first_message(cx: &mut TestAppContext) {
-    let mut h = harness(cx);
-    h.cx.update(|_, cx| crate::drafts::keep_initial("s1", "first".into(), cx));
-    let slot =
-        h.cx.update(|_, cx| crate::drafts::last_queue("s1", cx).unwrap());
-    h.fake().attach();
-    h.fake().output(snapshot(Vec::new(), None, Vec::new()));
-    let batch = |last, id: &str, state| DirectAgentOutput::Prompts {
-        ledger: "test-ledger".into(),
-        accepted: 2,
-        record: vec![PromptEntry {
-            turn: None,
-            prompt_id: id.into(),
-            state,
-            read: state == PromptState::Sent,
-            saved: true,
-        }],
-        undelivered: Vec::new(),
-        last,
-    };
-    h.fake()
-        .output(batch(false, "initial-test-ledger", PromptState::Sent));
-    h.present();
-    assert_eq!(slot.borrow().initial(), Some(("first", false)));
-    h.fake()
-        .output(batch(true, "another", PromptState::Undelivered));
-    h.present();
-    assert_eq!(slot.borrow().initial(), None);
-    assert!(h.sent().is_empty());
+    for state in [PromptState::Sent, PromptState::TakenBack] {
+        let mut h = harness(cx);
+        h.cx.update(|_, cx| crate::drafts::keep_initial("s1", "first".into(), cx));
+        let slot =
+            h.cx.update(|_, cx| crate::drafts::last_queue("s1", cx).unwrap());
+        h.fake().attach();
+        h.fake().output(snapshot(Vec::new(), None, Vec::new()));
+        let batch = |last, id: &str, state| DirectAgentOutput::Prompts {
+            ledger: "test-ledger".into(),
+            accepted: 2,
+            record: vec![PromptEntry {
+                turn: None,
+                prompt_id: id.into(),
+                state,
+                read: state == PromptState::Sent,
+                saved: true,
+            }],
+            undelivered: Vec::new(),
+            last,
+        };
+        h.fake().output(batch(false, "initial-test-ledger", state));
+        h.present();
+        assert_eq!(slot.borrow().initial(), Some(("first", false)));
+        h.fake()
+            .output(batch(true, "another", PromptState::Undelivered));
+        h.present();
+        assert_eq!(slot.borrow().initial(), None);
+        assert!(h.sent().is_empty());
+    }
 }
 
 /// A startup failure can be listed before the desktop knows which session its create made. The host's ID

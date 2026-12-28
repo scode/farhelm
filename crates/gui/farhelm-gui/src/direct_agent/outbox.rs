@@ -35,7 +35,9 @@ enum State {
     Sending,
     Seen(PromptState),
     /// The host has shown this ID in the recovery list, but has yet to save it.
-    Listed,
+    Listed {
+        uncertain: bool,
+    },
     Returned(HandedBack),
     /// The host saved the ID but had no room for the text in its undelivered list.
     History,
@@ -88,7 +90,7 @@ impl<T> Entry<T> {
             || match self.state {
                 State::Seen(PromptState::Waiting) => !self.saved,
                 State::Seen(PromptState::Sent) => self.awaiting_acceptance,
-                State::Listed
+                State::Listed { .. }
                 | State::Seen(
                     PromptState::Refused | PromptState::Undelivered | PromptState::Uncertain,
                 ) => !self.saved,
@@ -104,10 +106,31 @@ impl<T> Entry<T> {
     pub(crate) fn returned(&self) -> Option<HandedBack> {
         match self.state {
             State::Returned(why) => Some(why),
-            State::Listed | State::History => None,
+            State::Listed { .. } | State::History => None,
             _ if self.closed => Some(HandedBack::Possible),
             _ => None,
         }
+    }
+
+    /// What Copy can say about a prompt still at risk. A live loss report can already
+    /// rule out delivery before its checkpoint lets us forget our copy. Merely seeing
+    /// the prompt waiting, even with a take-back in flight, proves nothing at disconnect.
+    pub(super) fn known_not_sent(&self) -> bool {
+        matches!(
+            self.state,
+            State::Held
+                | State::Ready
+                | State::Listed { uncertain: false }
+                | State::Seen(
+                    PromptState::Refused | PromptState::Undelivered | PromptState::TakenBack
+                )
+                | State::Returned(
+                    HandedBack::Refused
+                        | HandedBack::Retracted
+                        | HandedBack::CutOff
+                        | HandedBack::SkippedConversation
+                )
+        )
     }
 
     /// Which prompts get a sending row. An unsaved echo needs its copy but already has a row.
@@ -125,7 +148,7 @@ impl<T> Entry<T> {
     /// After listing, the host owns the prompt's place in history even while
     /// the outbox still needs the payload to settle a possible rollback.
     pub(super) fn listed(&self) -> bool {
-        matches!(self.state, State::Listed | State::History)
+        matches!(self.state, State::Listed { .. } | State::History)
     }
 
     /// A parked attachment can still settle an unsaved echo or queue entry.
@@ -192,7 +215,7 @@ impl<T> Entry<T> {
                 self.state = State::Returned(HandedBack::Retracted);
                 true
             }
-            State::Listed if self.text_missing => {
+            State::Listed { .. } if self.text_missing => {
                 self.state = State::History;
                 true
             }
@@ -236,6 +259,12 @@ impl<T> Default for Outbox<T> {
 }
 
 impl<T> Outbox<T> {
+    /// The same complete snapshot identifies the launch prompt (R-QEZRK) and
+    /// supplies the queue. Before it arrives there is no queue to match against.
+    pub(super) fn initial_id(&self) -> String {
+        format!("initial-{}", self.ledger)
+    }
+
     /// Register before writing to the link. A false return means no write until a later snapshot
     /// proves the new conversation opened.
     pub(crate) fn send(
@@ -423,7 +452,9 @@ impl<T> Outbox<T> {
             if entry.state == State::History {
                 return entry.text_missing;
             }
-            entry.state = State::Listed;
+            entry.state = State::Listed {
+                uncertain: item.uncertain,
+            };
             // A submission can still have its local copy after a save. The list now
             // accounts for it, except when the host left the text out.
             !entry.awaiting_acceptance || !entry.saved || entry.keep_after_save(false)
@@ -490,8 +521,10 @@ impl<T> Outbox<T> {
             let listed = undelivered.iter().find(|item| item.prompt_id == entry.id);
             entry.text_missing = listed.is_some_and(|item| item.text.is_none());
             if let Some(found) = record.iter().find(|item| item.prompt_id == entry.id) {
-                entry.state = if listed.is_some() {
-                    State::Listed
+                entry.state = if let Some(item) = listed {
+                    State::Listed {
+                        uncertain: item.uncertain,
+                    }
                 } else {
                     State::Seen(found.state)
                 };

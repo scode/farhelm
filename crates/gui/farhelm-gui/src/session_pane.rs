@@ -1515,7 +1515,10 @@ impl Render for SessionPane {
             .children(lines)
             .children(
                 row.as_ref()
-                    .filter(|row| main_shown && !retired::shows_row(row))
+                    // During an outage the card includes the first message alongside the other local copies.
+                    .filter(|row| {
+                        main_shown && !retired::shows_row(row) && !unavailable::shows_row(row)
+                    })
                     .and_then(|row| first_message(&key, row, cx)),
             )
             .children(trust)
@@ -1540,7 +1543,8 @@ impl Render for SessionPane {
     }
 }
 
-/// A failed launch can have a terminal, a closed chat, or just a recovery card. Keep Copy above all three.
+/// A failed launch can have a terminal, a closed chat, or just a recovery card. While the host is
+/// reachable, keep Copy above all three. Offline, the unavailable card owns the same action.
 /// The status tells us when to offer help, never whether the agent read its arguments. Even Error can
 /// describe a process that ran. Only a host prompt record can settle the message itself.
 fn first_message(key: &str, row: &SessionRow, cx: &App) -> Option<AnyElement> {

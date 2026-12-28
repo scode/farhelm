@@ -314,6 +314,8 @@ fn receive(connection: &WeakEntity<Connection>, event: ChannelEvent, cx: &mut Ap
             if let Some(session) = connection.read(cx).session.clone() {
                 let store = session.read(cx).store.clone();
                 store.update(cx, |store, cx| {
+                    // The old entries are the last source for names a filter may hide from Quit.
+                    // Launch observations below need the new listing instead.
                     if changes.collection == Collection::Sessions {
                         crate::drafts::remember_hidden(
                             &changes.remove,
@@ -321,6 +323,9 @@ fn receive(connection: &WeakEntity<Connection>, event: ChannelEvent, cx: &mut Ap
                             complete_listing(&changes.meta),
                             cx,
                         );
+                    } else if changes.collection == Collection::Hosts && !changes.remove.is_empty()
+                    {
+                        crate::drafts::remember_removed_hosts(store.collections(), cx);
                     }
                     store.apply(&changes, cx);
                     if changes.collection == Collection::Sessions {

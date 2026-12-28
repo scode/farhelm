@@ -270,8 +270,7 @@ consequences.
   slip or a change of mind looks like lost work.
 
 - [`unreachable-host-blocks-reading-chat.md`](unreachable-host-blocks-reading-chat.md) — When the host becomes
-  unreachable, a chat already on screen can no longer be scrolled, selected or copied, and the half-written prompt
-  disappears from view with no word that it is kept.
+  unreachable, the user can no longer scroll, select or copy answers already on screen.
 
 - [`failed-restart-advises-abandoning-conversation.md`](failed-restart-advises-abandoning-conversation.md) — When a chat
   agent can't resume its conversation because of a passing failure or a mistyped ID, the error names only Replace, which
