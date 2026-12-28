@@ -611,9 +611,10 @@ systemd or SSH substrate ran.
 - `python3 scripts/record-test-run.py --kind development --selection 'transcript benchmarks' --concurrency 'one test at a time' -- cargo nextest run -p farhelm-gui --lib --release --run-ignored only -E 'test(/rendering::benchmark_/)' --no-capture`
   — the ignored benchmarks of the direct-agent transcript (`src/direct_agent/tests/rendering.rs`): long conversations,
   replies and tables attached, redrawn, scrolled, resized, typed below and added to with the real text system. Each
-  prints a Markdown table with the median and 95th percentile of the CPU time, how much work each stage did, and its
-  peak memory (Linux). They assert no time. Compare on the same machine. Run them when changing how the transcript is
-  laid out or drawn; the counts that must hold on every machine are in ordinary tests of the same file.
+  prints a Markdown table with the median and 95th percentile of the CPU time and how much work each stage did. On Linux
+  they also print peak memory, except for the reversed typing pair whose windows share a process. They assert no time.
+  Compare on the same machine. Run them when changing how the transcript is laid out or drawn; the counts that must hold
+  on every machine are in ordinary tests of the same file.
 - `python3 scripts/record-test-run.py --kind development --selection 'transcript rows left out, long' --concurrency 'one test at a time' -- cargo nextest run -p farhelm-gui --lib --release --run-ignored only -E 'test(shows_in_nothing_for_long)' --no-capture`
   — the ignored long version of the comparison in `src/direct_agent/tests/reach.rs`: random steps in a transcript drawn
   whole and in one that leaves out the rows out of view, which must look the same. The short version is an ordinary
