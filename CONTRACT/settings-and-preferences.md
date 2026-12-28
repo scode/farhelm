@@ -130,9 +130,10 @@ error rule and its full list of best-effort exceptions are in the global part.
   Credentials require an unencrypted opt-in and ordinary SSH host outbound tunnels a separate opt-in (defaults, locking
   and warnings in detail). Only same-version imports are guaranteed, and an import whose outcome is unknown is reported
   as one that may have replaced the configuration. Each card shows its own progress and results and scrolls them into
-  view as they change on the open, uncovered page (Import also under its own question). A failed export nobody has seen
-  marks the page in the section list and keeps Settings open (R-NS0X3, R-MBG7X). A destination or file chosen after
-  Settings has gone exports or imports nothing, and a notice says so.
+  view as they change on the open, uncovered page (Import also under its own question). Opening or cancelling the file
+  picker keeps the previous Import result. Starting another file check clears it. A failed export nobody has seen marks
+  the page in the section list and keeps Settings open (R-NS0X3, R-MBG7X). A destination or file chosen after Settings
+  has gone exports or imports nothing, and a notice says so.
 - R-818J3: An import is refused while a Settings save, Test, Clear or Delete a close waits for, a leftover list's Delete
   question or Delete, a **Clear cache** started since Settings opened and still running, an unanswered Tensorlake key
   question, a launch or a host-registry change is in flight, or, once its file is chosen, while a question, dialog or
@@ -505,6 +506,9 @@ enforced_by: test:crates/gui/farhelm-gui/src/settings/tests.rs::escape_waits_for
 test:crates/gui/farhelm-gui/src/settings/checkouts.rs::clear_cache_refuses_import_but_allows_close,
 test:crates/gui/farhelm-gui/src/settings/tests.rs::a_refused_switch_save_keeps_a_waiting_close_open_on_its_page,
 test:crates/gui/farhelm-gui/src/settings/tests.rs::input_after_a_waiting_close_cancels_it,
+test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::a_waiting_close_receives_the_transfer_failure_before_paint,
+test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::input_takes_back_a_close_waiting_for_export,
+test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::a_second_close_waits_only_for_the_remaining_save,
 test:crates/gui/farhelm-gui/src/settings/tensorlake_key_tests.rs::a_close_waits_for_the_check_and_stops_at_its_question,
 review
 
@@ -643,9 +647,10 @@ enforced_by: review
 **Include credentials (unencrypted)** is checked; it starts unchecked each time Settings opens, and while checked a
 danger banner says the file is not encrypted, what it holds, and to delete it after the move. If Settings closes or the
 window resets while the Save or Open panel is open, choosing a destination or a file there exports or imports nothing
-and a notice says so; cancelling the panel says nothing. The page warns that only same-version imports are guaranteed.
-The export help explains that the file leaves out session groups, pins and their order, mutes, read marks and recent
-folders, including those on remote hosts.
+and a notice says so; cancelling the panel says nothing. Opening or cancelling the file picker keeps the previous Import
+result. Starting another file check clears it. The page warns that only same-version imports are guaranteed. The export
+help explains that the file leaves out session groups, pins and their order, mutes, read marks and recent folders,
+including those on remote hosts.
 
 Beside the credentials choice, **Include SSH host outbound tunnels** starts unchecked each time Settings opens. Explain
 that once the imported SSH hosts connect, they can reach those local services on the new machine. The explanation is
@@ -675,6 +680,7 @@ enforced_by:
 test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::export_asks_where_to_save_and_sends_the_credentials_choice,
 test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::export_and_import_explain_what_remote_sessions_lose,
 test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::each_card_shows_its_own_progress_and_result,
+test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::cancelling_the_file_picker_keeps_the_import_result,
 test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::a_long_export_path_is_revealed_without_its_button,
 test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::a_long_import_refusal_is_visible_after_cancel,
 test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::a_refusal_before_any_change_keeps_drafts_and_records_the_reason,

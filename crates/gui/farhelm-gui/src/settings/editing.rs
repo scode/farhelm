@@ -9,10 +9,10 @@
 //!   waits on its own page. A closing Save also says where to find it, even during search (R-MBG7X).
 //! - **A close waits** ([`PendingClose`]): Close or Escape while anything that holds a close is out
 //!   ([`SettingsDialog::close_busy`]) asks nothing yet. Each Settings-owned operation's own completion resumes it,
-//!   through a one-shot continuation on the form ([`SaveReceipt`]) or from the dialog's own switch completions, after
-//!   the form's follow-up updates; only a preference save no Settings form owns is left to the operation store's
-//!   notification. The resumed close shows a refused page, or the Credentials overview after a missed delivery, or
-//!   asks its question.
+//!   through a form receipt ([`SaveReceipt`]) after its follow-up updates, a switch completion, or the transfer
+//!   page's `LineEvent::Settled` after the result line. Only a preference save no Settings form owns is left to
+//!   the operation store's notification. The resumed close shows a refused page, or the Credentials overview
+//!   after a missed delivery, or asks its question.
 //! - **A refusal nobody saw comes before a close** ([`SettingsDialog::unseen_refusals`]): a Save's refusal that
 //!   left no unsaved edit behind and whose page has not been on screen since is marked in the section list, and a close
 //!   shows that page instead of closing. A failed export has a separate mark until the line itself is in view.
@@ -626,7 +626,8 @@ pub(super) struct PendingClose {
     /// The forms' receipts armed for this close and not yet fired ([`SaveReceipt::wait_close`]). While any is out, the
     /// operation store's own notification does not resume the close: that form's completion will.
     armed: Rc<Cell<usize>>,
-    /// The first refusal met while waiting, which the resumed close shows instead of closing.
+    /// The first refusal met while waiting. A new press retires a completed transfer refusal
+    /// even if another operation still holds the close.
     refused: Option<CloseRefusal>,
 }
 
@@ -1907,7 +1908,19 @@ impl SettingsDialog {
     fn wait_to_close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let mark = ClosePress::Active(Mark::take(cx));
         match &mut self.close_waiting {
-            Some(pending) => pending.mark.set(mark),
+            Some(pending) => {
+                // A save can outlast the transfer that stopped the previous close. Keep its
+                // receipts armed for this press, but only a transfer still out can refuse it.
+                // An unseen export failure has its own check in ask_to_close.
+                if pending
+                    .refused
+                    .as_ref()
+                    .is_some_and(|failure| failure.section == Section::Transfer)
+                {
+                    pending.refused = None;
+                }
+                pending.mark.set(mark);
+            }
             None => {
                 self.close_waiting = Some(PendingClose {
                     mark: Rc::new(Cell::new(mark)),

@@ -62,11 +62,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   disabled-hooks-restart-promises-availability.md. From plan `claude-settings-flag-clash`. Plan:
   `plans/queue/remember-skipped-tracking.md`.
 
-- **Keep configuration transfer failures visible through cancellation and close.** Cancelling the file picker keeps the
-  previous result until another file check starts. Use the page's events for completion. Test that Settings records an
-  export or import-check failure before resuming a waiting close. Earlier finished failures must not block a later
-  close. From plan `config-transfer-follow-ups`. Plan: `plans/queue/order-configuration-transfer-results.md`.
-
 - **Keep repeated Dismiss clicks out of the session underneath.** Absorb follow-on clicks after the strip collapses in
   terminal and chat so a double-click cannot select text or overwrite the clipboard. Accept the next independent click
   immediately. From plan `file-transfer-errors-and-banners`. Plan: `plans/queue/absorb-upload-dismiss-clicks.md`.

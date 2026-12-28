@@ -154,7 +154,7 @@ pub(super) enum Control {
 }
 
 /// Each transfer has its own result, even for failures shared by both paths (the native panel, the chosen
-/// path or a missing connection). Only an export failure holds Settings open.
+/// path or a missing connection). Only an export failure guards a later close until seen.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Card {
     Export,
@@ -165,8 +165,15 @@ enum Card {
 /// returned, so Settings can read the button and its outcome without re-entering the page (R-0M22M).
 pub(super) enum LineEvent {
     ExportStarted,
-    ExportChanged { failed: bool },
+    ExportChanged {
+        failed: bool,
+    },
     ImportChanged,
+    /// Sent after any line change, even when a successful check goes
+    /// straight to a question with no line. Only a waiting close needs the refusal.
+    Settled {
+        refused: Option<Control>,
+    },
 }
 
 impl gpui::EventEmitter<LineEvent> for Transfer {}
@@ -210,6 +217,9 @@ enum Phase {
     Inspecting,
     /// The confirmed import is out, under the question that asked for it.
     Importing,
+    /// The result has replaced progress. Keep the close and buttons on hold
+    /// until Settings has received the line and can act on the result.
+    Settling,
 }
 
 /// How the outcome line draws.
@@ -380,7 +390,7 @@ impl Transfer {
     /// is out (R-NR1D5), or the import itself. An open panel does not hold the close.
     pub(super) fn holds_close(&self) -> bool {
         match self.phase {
-            Phase::Exporting | Phase::Inspecting | Phase::Importing => true,
+            Phase::Exporting | Phase::Inspecting | Phase::Importing | Phase::Settling => true,
             Phase::Idle | Phase::Choosing => false,
         }
     }
@@ -421,19 +431,13 @@ impl Transfer {
         cx.notify();
     }
 
-    /// Resume a waiting close. Reveal the button above the failure from the bottom of the page.
-    /// A long failure gets the space it needs even if that scrolls the button away (R-FCTN5).
-    fn settled(&self, card: Card, failed: bool, cx: &mut Context<Self>) {
-        let _ = self.dialog.update(cx, |dialog, cx| {
-            dialog.close_settled_later(
-                failed.then(|| {
-                    editing::CloseRefusal::switch(
-                        Section::Transfer,
-                        Some(super::search::Target::Transfer(card.button()).into()),
-                    )
-                }),
-                cx,
-            )
+    /// Queue completion behind the line change. An operations notification
+    /// can reach Settings first, so the page must still hold the close until
+    /// the subscriber can record the refusal and resume in the same update.
+    fn settled(&mut self, card: Card, failed: bool, cx: &mut Context<Self>) {
+        self.phase = Phase::Settling;
+        cx.emit(LineEvent::Settled {
+            refused: failed.then(|| card.button()),
         });
     }
 
@@ -518,7 +522,6 @@ impl Transfer {
                 .await;
             cx.update(|cx| {
                 this.update(cx, |page, cx| {
-                    page.phase = Phase::Idle;
                     let failed = result.is_err();
                     let line = match result {
                         Ok(()) => exported_line(&destination, include_credentials),
@@ -551,7 +554,7 @@ impl Transfer {
         cx.notify();
     }
 
-    /// A panel closed without a choice: back to idle, with nothing to say.
+    /// Release the buttons after cancellation or after Settings takes the result.
     fn idle(&mut self, cx: &mut Context<Self>) {
         self.phase = Phase::Idle;
         cx.notify();
@@ -604,8 +607,9 @@ impl Transfer {
             multiple: false,
             prompt: Some("Import".into()),
         });
+        // Cancel leaves the last result in place. Only a new check has
+        // progress to show instead.
         self.phase = Phase::Choosing;
-        self.import_outcome = None;
         cx.notify();
         let page = cx.weak_entity();
         let wait = App::spawn(cx, async move |cx| {
@@ -648,6 +652,7 @@ impl Transfer {
         // between its answer and the helm's. The mark is taken now, after the panel, not at the press.
         let mark = Mark::take(cx);
         self.phase = Phase::Inspecting;
+        self.import_outcome = None;
         cx.notify();
         // Only now does the page have the line that says the file is being checked: scrolled any earlier, it would stop
         // short of it.
@@ -689,8 +694,6 @@ impl Transfer {
         mark: &Mark,
         cx: &mut Context<Self>,
     ) -> Option<ConfigBundleInspection> {
-        self.phase = Phase::Idle;
-        cx.notify();
         let name = file_name(file);
         let inspection = match inspected {
             Ok(inspection) => inspection,
@@ -705,16 +708,18 @@ impl Transfer {
                 return None;
             }
         };
-        self.settled(Card::Import, false, cx);
-        if focus::has_moved_on(mark, cx) {
+        let asking = if focus::has_moved_on(mark, cx) {
             let line = HostSentence::new(IMPORT_OUTCOME_ID)
                 .text("Import cancelled because you moved to something else while Farhelm checked ")
                 .mono(&name)
                 .text(". Choose Import configuration… to try again.");
             self.set_outcome(Card::Import, line, Tone::Done, cx);
-            return None;
-        }
-        Some(inspection)
+            None
+        } else {
+            Some(inspection)
+        };
+        self.settled(Card::Import, false, cx);
+        asking
     }
 
     // ---- Import: replacing -----------------------------------------------------------------------------------------
@@ -901,7 +906,6 @@ fn imported(
         if replaced {
             page._import_closed = None;
         }
-        page.phase = Phase::Idle;
         page.set_outcome(Card::Import, line, tone, cx);
         page.settled(Card::Import, false, cx);
     });
@@ -1719,8 +1723,9 @@ impl SettingsDialog {
     /// an unrelated question, where the page should stay put.
     pub(super) fn transfer_changed(
         &mut self,
+        page: &Entity<Transfer>,
         event: &LineEvent,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         match event {
@@ -1738,6 +1743,18 @@ impl SettingsDialog {
                 }
             }
             LineEvent::ImportChanged => self.show_transfer_outcome(Control::Import, cx),
+            LineEvent::Settled { refused } => {
+                // The line event has already reached Settings, even before
+                // paint. Release the page before close_settled reads it.
+                page.update(cx, |page, cx| page.idle(cx));
+                let refusal = refused.map(|control| {
+                    editing::CloseRefusal::switch(
+                        Section::Transfer,
+                        Some(super::search::Target::Transfer(control).into()),
+                    )
+                });
+                self.close_settled(refusal, window, cx);
+            }
         }
     }
 
