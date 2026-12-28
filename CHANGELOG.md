@@ -2,7 +2,8 @@
 
 Notable user-facing changes in each stable release of Farhelm. Release candidates and dev builds are not listed; their changes appear under the stable release that follows them. Entries are written for someone running Farhelm, not for someone reading its source, so internal mechanics are left out unless they change what you have to do. cargo-dist copies each release's section into its GitHub release; `releasing/AGENTS.md` describes the format and how a section is written.
 
-## v0.48.1 - 2026-12-27
+## v0.48.2 - 2026-12-27
+**DRAFT release notes - not yet finalized**
 
 ### 💬 General release commentary
 
@@ -63,6 +64,8 @@ Notable user-facing changes in each stable release of Farhelm. Release candidate
 - Confirmation dialogs and notices now surface key consequences up front: approval dialogs explain what **Always allow** covers, **Export & import** warns which remote session organization is lost on import, **Replace with** warns about losing a resumable conversation link, **Restart** warns about stopping background jobs, bulk stop/delete pins warnings above the list, and **Replace**/**Restart** and launch-attention notices name the session. (#6762, #6868, #6886, #6893, #6894, #6901)
 - Agents can now clear a launch template's model, effort, permissions, or initial prompt via CLI clear flags, and invalid template writes are caught before asking for your approval. (#6807)
 - You can now close the **Open-Source Notices** window from the keyboard with `Escape` or `Cmd+W` without affecting your open tabs or sessions. (#7038)
+- **Forget this host** for a container host with no recorded machine identity is withheld if the host answers before SSH disconnects or times out, directing you to fix the connection or remote shell before trying cleanup again. (#7092)
+- Voice recording controls ignore extra clicks from double-clicking **Continue**, so a double-click cannot prematurely send or cancel a resumed recording. (#7103)
 
 #### 🔄 Changed
 
@@ -153,6 +156,14 @@ Notable user-facing changes in each stable release of Farhelm. Release candidate
 - You can now use `Tab` with `Page Down` or `End` to scroll long dialog messages in **Settings**, **Add host**, and **Checkout Trash**, and the recipe editor in **Add host** keeps its buttons in view while scrolling. (#7079)
 - Piping `farhelm agent sessions` (including `--json`), `farhelm licenses`, or `farhelm-desktop --licenses` to `head` or a closed pager now exits quietly instead of crashing. (#7040, #7056)
 - CLI and agent commands no longer fail while waiting on approval with closed stderr, reject oversized links on the host before dropping the connection, report prompt-file length limits accurately for multi-byte UTF-8, escape invisible characters in `--json` output, show host names in `farhelm helm checkout-config`, name offending flags and explain `farhelm spawn` sandbox templates, and escape remote text in Farhelm's own logs. (#6092, #6299, #6698, #6699, #6700, #6701, #6702, #6712, #6922, #7005)
+- In **Antigravity (Farhelm)** and **Codex (Farhelm)** chats, pressing `Enter` on `/model` or `/effort` after dismissing the menu with `Escape` now reopens the choices (or keeps your draft and explains why the list cannot open). (#7087)
+- When another window clears a chat again while you are disconnected, messages you typed during the first `/clear` now return to you instead of being sent into the later conversation. (#7088)
+- If SSH exits with status 255 after a host prints a greeting before Farhelm starts, the connection error now notes the early output and suggests checking shell startup files (for both direct SSH and SSH container connections, keeping the greeting itself in private **Hosts** details). (#7089)
+- When using an input method in a growing text box, the form now keeps the line you are composing in view as you edit, revise, or cancel text while still letting you scroll away between edits. (#7090)
+- Adopting a replacement host now removes obsolete setup or Update advice meant for the previous machine after a failed run while keeping the step history and failure reason. (#7091)
+- If a host prints a greeting before SSH exits with status 255 during Setup, Update, or Uninstall, Farhelm now shows a short excerpt alongside the SSH error in the app so you can spot shell startup output interrupting the check. (#7094)
+- **Settings → Export & import** now keeps the last import result visible when you cancel the file picker and records export or file-check failures before resuming a pending Settings close. (#7097)
+- When a template sequence switches to another host or environment and back while the session launcher is checking a checkout folder, Farhelm now discards the stale check and checks the folder name again. (#7102)
 
 #### 🗑️ Removed
 
