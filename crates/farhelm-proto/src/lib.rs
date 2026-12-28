@@ -4961,13 +4961,14 @@ pub enum ControlMsg {
         req_id: u64,
         session_id: String,
         /// Set when the user authorized Stop from a display with no tabs.
-        /// Omission authorizes closing every tab; agent-approved requests
-        /// and callers that already named tabs use that unrestricted form.
+        /// This includes a zero shown on an agent Stop card (R-1K60C).
+        /// Omission authorizes closing every tab.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         refuse_if_tabs_open: bool,
         /// Set when the displayed agent had ended, including tabs-only
         /// confirmation. A running or uncertain agent then refuses the whole
-        /// Stop before recording intent or closing any tab.
+        /// Stop before recording intent or closing any tab. An agent Stop
+        /// card never sets this guard (R-399SH).
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         refuse_if_agent_running: bool,
         /// The caller did not authorize stopping a working agent. Use Restart's work check

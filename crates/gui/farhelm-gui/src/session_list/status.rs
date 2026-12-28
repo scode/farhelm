@@ -324,9 +324,9 @@ pub(super) fn live_for(row: &SessionRow, cx: &App) -> Option<Live> {
 ///
 /// A session whose agent said it is blocked (`farhelm agent notify`, [`SessionRow::blocked`]) draws the waiting mark,
 /// whatever live or unclassified status its supervisor reports: the one effective-waiting rule
-/// ([`SessionRow::effectively_waiting`]) the helm's order and filter use too. Every surface that draws a session's
-/// status asks here (the row, the collapsed group's mark, the quick switcher, the menu header, the details bar), so a
-/// blocked session reads as waiting on all of them. The raw status stays what lifecycle guards read.
+/// ([`SessionRow::effectively_waiting`]) the helm's order and filter use too. Every surface that draws a live mark
+/// from a session row asks here (the row, the collapsed group's mark, the quick switcher, the menu header,
+/// the details bar), so a blocked session reads as waiting on all of them. Lifecycle guards read the raw status.
 pub(crate) fn live_with(row: &SessionRow, pending: Option<i64>) -> Option<Live> {
     if row.effectively_waiting() {
         return Some(Live::Waiting);
@@ -444,6 +444,16 @@ impl EndedWords {
     }
 }
 
+/// The sidebar and the agent Stop card both spell out a missing exit code. More compact surfaces can omit it.
+/// Keep the host's annotation separate so each surface can escape it as host text (R-07RYQ).
+pub(crate) fn exit_words(exit_code: Option<i32>, unknown_code: bool) -> String {
+    match exit_code {
+        Some(code) => format!("Exited (code {code})"),
+        None if unknown_code => "Exited (code unknown)".into(),
+        None => "Exited".into(),
+    }
+}
+
 /// The wording of `row`'s ended status ([`badge_for`]'s when `unknown_code` is false, [`row_badge_for`]'s when true), or
 /// `None` for a live status or one nobody classified. The one place the ended wording is decided, so the row, the
 /// quick switcher, the menu header and the details bar cannot word an exit differently.
@@ -454,12 +464,7 @@ pub(crate) fn ended_words(row: &SessionRow, unknown_code: bool) -> Option<EndedW
         | SessionStatus::Waiting
         | SessionStatus::Idle => None,
         SessionStatus::Exited { exit_code } => {
-            let mut words = "Exited".to_owned();
-            match exit_code {
-                Some(code) => words.push_str(&format!(" (code {code})")),
-                None if unknown_code => words.push_str(" (code unknown)"),
-                None => {}
-            }
+            let mut words = exit_words(*exit_code, unknown_code);
             let host = row.info.annotation.as_ref().map(|annotation| {
                 words.push_str(" — ");
                 HostText::from_host(annotation.as_str())

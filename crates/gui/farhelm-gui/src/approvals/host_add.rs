@@ -17,7 +17,9 @@
 //! looking. A late answer closes the dialog, as the old one closed once its request was gone; after a late Allow the
 //! cards' late-answer notice says that nothing was added.
 
-use farhelm_proto::approvals::{ApprovalAction, ApprovalAnswer, HostAddAnswer, PendingApproval};
+use farhelm_proto::approvals::{
+    ApprovalAction, ApprovalAnswer, ApprovalAnswerRequest, HostAddAnswer, PendingApproval,
+};
 use gpui::{
     AnyElement, App, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
     SharedString, Styled as _, div, px,
@@ -147,8 +149,11 @@ impl AgentRequest {
         let allow = answer == ApprovalAnswer::Allow;
         answers::start(
             &self.id,
-            answer,
-            host_add,
+            ApprovalAnswerRequest {
+                answer,
+                host_add,
+                stop_guard: None,
+            },
             &self.arming,
             cx,
             move |settled, cx| {

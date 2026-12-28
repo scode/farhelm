@@ -85,8 +85,10 @@ agent-cli-launch, and what an agent inside a sandbox or container may do in agen
 - R-NBH5C: An explicit self restart warns before dispatch that it may cut off the CLI's acknowledgement, and never
   reports an unobserved completion as success.
 - R-RAFEN: There is no `farhelm agent replace`.
-- R-1K60C: An approved agent stop stops the session's main program and closes all its terminal tabs; the card's Stop
-  heading names both. Approval covers a new run started while the card waited (accepted).
+- R-1K60C: The Stop heading names the session's main program and all terminal tabs that Stop closes. Approval covers
+  even a new run while waiting and requires the same target connection. Show live status and open tab count, flag stale
+  or unavailable information and briefly pause answers on changes. If the card shows zero when answered, refuse Stop if
+  any tab is open at the check.
 - R-C5WEG: Stop and Delete cards name the shell for Bash or Zsh, the agent for agent sessions, and otherwise "the main
   program".
 
@@ -488,12 +490,18 @@ enforced_by: review
 
 The verb is `farhelm agent stop --session <id>`.
 
-If the session restarts while the card waits, Allow stops the new main program. This is accepted because Stop does what
-the card says. It stops the session's main program (R-C5WEG) and closes all its terminal tabs. The card names the
-session without showing a status or identifying a particular run. The target connection must still match (R-YART0).
+Approval covers the session, including a new main program started while the card waits. Stop ends its main program
+(R-C5WEG) and closes all its terminal tabs. Show the current status and open terminal tab count, identify stale or
+unavailable information, update both while the card waits and briefly pause answers when either changes. If the card
+showed zero tabs, refuse Stop if any tab has opened and is still open when Stop is checked. The target connection must
+still match (R-YART0).
 
-enforced_by:
-test:crates/farhelm-helm/src/agent_requests.rs::agent_stop_reports_tab_cleanup_notice_and_uses_no_tab_guard,
+enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::agent_stop_bypass_reports_tab_cleanup_without_a_guard,
+test:crates/farhelm-helm/src/agent_requests.rs::agent_stop_dispatch_uses_the_winning_answers_tab_guard,
+test:crates/farhelm-helm/src/ui_channel_tests.rs::stop_approval_follows_its_unselected_target_outside_the_query,
+test:crates/gui/farhelm-gui/src/approvals/card_tests.rs::stop_exposes_the_target_status_and_tabs,
+test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::stop_requires_the_rearmed_card_to_be_shown,
+test:crates/gui/farhelm-gui/src/approvals/answers_tests.rs::only_affirmative_answers_to_a_displayed_zero_guard_stop,
 test:crates/gui/farhelm-gui/src/approvals/model_tests.rs::stop_and_delete_cards_describe_the_target_program
 
 ### R-C5WEG: Naming the program on Stop and Delete cards

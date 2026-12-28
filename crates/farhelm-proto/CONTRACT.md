@@ -162,7 +162,8 @@ supervisor use the protocol; they live here because both ends must agree on them
   versions in detail).
 - R-399SH: `DeleteSession.guard` is always required; Stop and Delete independently guard tabs and either an ended agent
   or (for a non-ended direct Error) the displayed failed run (never both). Stop can independently refuse a working
-  agent. The hello excludes peers lacking the guard (flag mapping in detail).
+  agent. The hello excludes peers lacking the guard (flag mapping in detail). An agent Stop card is the exception
+  (R-1K60C). Its displayed zero guards tabs, but its status sets no agent guard.
 - R-BE18C: `DeleteSession.force_damaged_records` (false and omitted by default) requires an `unconditional` guard and
   skips only launch records that cannot be read or decoded. `DeleteNeedsUnconditional` and `DeleteNeedsForce` mark
   refusals that an ordinary Delete of one session can override.
@@ -580,6 +581,8 @@ query and Replace body, `only_if_agent_ended` requests `agent_ended` and `refuse
 together, or `only_if_nothing_alive` alone or with other liveness flags, request `nothing_alive`. With no checks
 requested the helm sends `unconditional`. `force_damaged_records=true` in the ordinary Delete query is refused beside
 any liveness flag, `failed_run` or environment-Delete flag, and is sent with an `unconditional` guard.
+
+An agent Stop card is the exception (R-1K60C). Its displayed zero guards tabs, but its status sets no agent guard.
 
 A direct Error carries the supervisor's opaque `failed_run` (32 lowercase hexadecimal digits). It also carries
 `agent_ended`, set when the supervisor knows that run's agent has ended; it defaults to false and is omitted from the

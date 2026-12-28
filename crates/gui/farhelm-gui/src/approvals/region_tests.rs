@@ -20,7 +20,8 @@ use farhelm_helm_client::Method;
 use farhelm_helm_client::fake::FakeHelm;
 use farhelm_proto::approvals::{
     ApprovalAction, ApprovalLaunchKind, ApprovalSession, HostFieldChange, LaunchVerb,
-    PendingApproval, QuickLaunchCard, TemplateKeyCard, TemplateShortcutCard,
+    PendingApproval, QuickLaunchCard, StopFacts, StopGuard, StopStatus, TemplateKeyCard,
+    TemplateShortcutCard,
 };
 use farhelm_proto::launcher::TemplateFields;
 use farhelm_proto::ui_channel::{Collection, CollectionChanges, CollectionState, KeyedEntry};
@@ -117,6 +118,7 @@ pub(crate) fn stop(id: &str, host: &str) -> PendingApproval {
             launch_kind: None,
         },
         action: ApprovalAction::Stop {
+            facts: None,
             target: ApprovalSession {
                 id: "7f8c2b1e-6d0e-4c51-9a8e-1e2f3a4b5c6d:target".to_owned(),
                 title: None,
@@ -382,6 +384,142 @@ fn the_answers_pause_after_the_list_changes(cx: &mut TestAppContext) {
     click(cx, "approval-a-answer-deny");
     let (_, body) = one_command(&mut helm, Method::Post, "/api/approvals/a");
     assert_eq!(body, json!({ "answer": "deny" }));
+}
+
+/// A request for another session on the asking host. The request id and target stay fixed across pushes.
+fn live_stop(status: Option<StopStatus>, open_tabs: Option<u32>, stale: bool) -> PendingApproval {
+    let mut request = stop("a", "box");
+    request.own_host_session_action = true;
+    let ApprovalAction::Stop { target, facts } = &mut request.action else {
+        unreachable!()
+    };
+    target.launch_kind = Some(ApprovalLaunchKind::Agent);
+    *facts = Some(StopFacts {
+        status,
+        open_tabs,
+        stale,
+    });
+    request
+}
+
+/// A new run can replace a direct agent showing Error without moving any button. The count and
+/// freshness can change independently too. Each change must buy another full pause (R-4VRJV).
+#[gpui::test]
+fn stop_facts_pause_every_answer_without_moving_the_bar(cx: &mut TestAppContext) {
+    let (mut helm, cx, _) = open(cx, &[live_stop(Some(StopStatus::Error), Some(1), false)]);
+    let answers = [
+        "approval-a-answer-allow",
+        "approval-a-answer-always-allow-own-host",
+        "approval-a-answer-always-allow",
+        "approval-a-answer-deny",
+    ];
+    let first = frame(cx);
+    assert_fact_label(&first, "Status: Error");
+    let position = drawn_at(&first, answers[0]);
+    assert!(
+        answers
+            .into_iter()
+            .all(|answer| answers_presses(cx, answer))
+    );
+    for (tabs, stale) in [(1, false), (2, false), (2, true)] {
+        let updated = live_stop(Some(StopStatus::Running), Some(tabs), stale);
+        push(&mut helm, &[updated], &[]);
+        settle(cx);
+        let nodes = frame(cx);
+        let qualifier = if stale { " — last known" } else { "" };
+        assert_fact_label(&nodes, &format!("Status: Running{qualifier}"));
+        assert_fact_label(&nodes, &format!("Open terminal tabs: {tabs}{qualifier}"));
+        assert_eq!(
+            drawn_at(&nodes, answers[0]),
+            position,
+            "premise: same geometry"
+        );
+        test_support::advance(cx, Duration::from_millis(699));
+        for answer in answers {
+            assert!(!answers_presses(cx, answer), "{answer} armed too soon");
+        }
+    }
+    test_support::advance(cx, Duration::from_millis(1));
+    let same = live_stop(Some(StopStatus::Running), Some(2), true);
+    push(&mut helm, &[same], &[]);
+    settle(cx);
+    assert!(
+        answers
+            .into_iter()
+            .all(|answer| answers_presses(cx, answer))
+    );
+    click(cx, answers[1]);
+    let (_, body) = one_command(&mut helm, Method::Post, "/api/approvals/a");
+    assert_eq!(body, json!({"answer":"always_allow_own_host"}));
+}
+
+/// Clearing a Blocked mark can take Waiting back to unclassified with no change to the tab count.
+/// A key or screen reader press on the newly enabled button must wait for presentation, even when
+/// the updated facts were already shown during the pause.
+#[gpui::test]
+fn stop_requires_the_rearmed_card_to_be_shown(cx: &mut TestAppContext) {
+    let (mut helm, cx, _) = open(cx, &[live_stop(Some(StopStatus::Waiting), Some(0), false)]);
+    cx.simulate_accessibility_activation();
+    let allow = "approval-a-answer-allow";
+    tab_to(cx, allow);
+    assert_fact_label(&frame(cx), "Status: Waiting");
+    push(&mut helm, &[live_stop(None, Some(0), false)], &[]);
+    test_support::show_next_frame(cx);
+    assert_fact_label(&frame(cx), "Status: Unavailable");
+    assert!(!answers_presses(cx, allow));
+    test_support::advance(cx, ARM_DELAY);
+    assert!(answers_presses(cx, allow));
+    assert_eq!(focused_id(cx).as_deref(), Some(allow));
+    press(cx, "enter", false);
+    release(cx, "enter");
+    cx.simulate_accessibility_press("Allow");
+    settle(cx);
+    assert!(
+        helm.commands().is_empty(),
+        "the active offer was never shown"
+    );
+    test_support::show_next_frame(cx);
+    cx.simulate_accessibility_press("Allow");
+    settle(cx);
+    let (_, body) = one_command(&mut helm, Method::Post, "/api/approvals/a");
+    assert_eq!(
+        body,
+        json!({"answer": "allow", "stop_guard": StopGuard::NoOpenTabs})
+    );
+}
+
+/// A pushed entry can reach the store before the region observes it. A press delivered to the old
+/// listeners in that update must still send the zero shown in this window (R-XRNS6).
+#[gpui::test]
+fn an_unseen_tab_cannot_remove_the_shown_zero_guard(cx: &mut TestAppContext) {
+    use farhelm_helm_client::collections::decode_changes;
+    let (mut helm, cx, _) = open(cx, &[live_stop(Some(StopStatus::Idle), Some(0), true)]);
+    test_support::show_next_frame(cx);
+    assert_fact_label(&frame(cx), "Open terminal tabs: 0 — last known");
+    let at = center(cx, "approval-a-answer-always-allow");
+    let state = waiting(&[live_stop(Some(StopStatus::Idle), Some(1), false)]);
+    let changes = decode_changes(CollectionChanges {
+        collection: Collection::Approvals,
+        meta: state.meta,
+        upsert: state.entries,
+        remove: vec![],
+    })
+    .unwrap();
+    cx.update(|window, cx| {
+        let store = crate::session::current_store(cx).unwrap();
+        store.update(cx, |store, cx| store.apply(&changes, cx));
+        assert_eq!(
+            store.read(cx).collections().get::<PendingApproval>("a"),
+            Some(&live_stop(Some(StopStatus::Idle), Some(1), false))
+        );
+        test_support::click_before_redraw(at, window, cx);
+    });
+    settle(cx);
+    let (_, body) = one_command(&mut helm, Method::Post, "/api/approvals/a");
+    assert_eq!(
+        body,
+        json!({"answer":"always_allow","stop_guard":StopGuard::NoOpenTabs})
+    );
 }
 
 /// Why: R-6DGH0. Slower accessibility double-click settings can outlast the 700 ms answer pause, so the second click
@@ -652,6 +790,7 @@ fn every_kind() -> Vec<PendingApproval> {
             title: "a new title".into(),
         },
         ApprovalAction::Stop {
+            facts: None,
             target: session("target"),
         },
         ApprovalAction::Prompt {
@@ -1941,9 +2080,10 @@ fn everything_pressable() -> PendingApproval {
     approval
 }
 
-/// Click the middle of what the last frame drew as `id`, found in the driver's record because a scroll stop has no
-/// debug selector for [`click`] to look up.
+/// Like [`click`], press a presented control. Use the driver's record because a scroll stop has no
+/// debug selector and some answer ids are built from the request under test.
 fn click_drawn(cx: &mut VisualTestContext, id: &str) {
+    test_support::show_next_frame(cx);
     let at = drawn_at(&frame(cx), id).center();
     cx.simulate_click(at, Modifiers::none());
     settle(cx);

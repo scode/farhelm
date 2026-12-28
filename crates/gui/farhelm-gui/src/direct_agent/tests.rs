@@ -8612,6 +8612,9 @@ fn the_guard_starts_over_when_an_approval_card_goes(cx: &mut TestAppContext) {
 
     let mut h = harness_with(cx, vec![waiting(&[])]);
     h.cx.update(crate::approvals::region::install);
+    // A Stop card with its status and tab count is too tall to stay clear of the bar in the usual pane.
+    h.cx.simulate_resize(gpui::size(px(PANE.0), px(PANE.1 + 200.)));
+    h.resize(PANE.1 + 200.);
     h.attach(snapshot(
         Vec::new(),
         turn_one(),

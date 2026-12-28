@@ -63,7 +63,7 @@ use axum::extract::{Path as AxPath, State};
 use axum::response::IntoResponse;
 use farhelm_proto::approvals::{
     ApprovalAction, ApprovalAnswer, ApprovalAnswerRequest, ApprovalLaunchKind, ApprovalSession,
-    PendingApproval, PendingApprovals,
+    PendingApproval, PendingApprovals, StopFacts, StopGuard, StopStatus,
 };
 use farhelm_proto::{ErrorKind, SessionInfo};
 use tokio::sync::{oneshot, watch};
@@ -150,7 +150,10 @@ const ORIGIN_RECHECK: Duration = Duration::from_secs(5);
 /// Host Add carries the receipt through its final origin check.
 #[derive(Debug)]
 enum Verdict {
-    Allow(oneshot::Sender<()>),
+    Allow {
+        stop_guard: Option<StopGuard>,
+        receipt: oneshot::Sender<()>,
+    },
     HostAdd {
         destination: String,
         tailscale: bool,
@@ -539,15 +542,52 @@ pub(crate) fn gui_connected(state: &AppState) -> bool {
     state.manager.ui_seat().is_held()
 }
 
+/// Preserve action-specific consent through the shared approval wait.
+#[derive(Debug)]
+pub(crate) enum Allowed {
+    /// Includes standing grants. No card means no displayed zero (R-98CDX).
+    Raw,
+    GuardedStop(StopGuard),
+    Tunnel,
+    /// The answer POST waits on this receipt. Only the host-add handler,
+    /// after its final origin check, may release the GUI's discovery step.
+    /// `destination` and `tailscale` are the user's answered values, which
+    /// the dialog will probe, not the agent's request.
+    HostAdd {
+        destination: String,
+        tailscale: bool,
+        receipt: oneshot::Sender<()>,
+    },
+}
+
+/// Links and Host Add have only one question, so they start a fresh
+/// deadline. The origin recheck and refusal rules of [`ask`] still apply.
+pub(crate) async fn ask_with_answer(
+    state: &AppState,
+    origin: AgentOrigin,
+    asking_session: &str,
+    own_host_session_action: bool,
+    action: ApprovalAction,
+) -> anyhow::Result<Allowed> {
+    ask(
+        state,
+        origin,
+        asking_session,
+        own_host_session_action,
+        action,
+        state.approvals.deadline(),
+    )
+    .await
+}
+
 /// Ask the user to approve `action`, requested by `asking_session` over the
 /// host connection `origin`, and wait for the answer.
 ///
-/// `Ok(())` means carry it out: the user allowed it (directly, or by turning
-/// on the matching host setting from the card), or that action's host setting
-/// is on. Public links, local-network links and commands have independent grants.
+/// An `Ok` authorizes the action subject to the conditions in [`Allowed`].
+/// Approval can come from the card or a standing grant. Public links,
+/// local-network links and commands have independent grants.
 /// A trusted web link still waits for an Open click; a trusted native link does not.
-/// Every `Err` means nothing
-/// may be carried out, and its message is what the asking CLI shows:
+/// Every `Err` refuses the action. Its message goes to the asking CLI.
 ///
 /// - no GUI connected: `Unavailable`, at once (see [`gui_connected`]);
 /// - the asking session being deleted: `Unauthorized`, at once or during the
@@ -563,68 +603,9 @@ pub(crate) fn gui_connected(state: &AppState) -> bool {
 /// command setting says. This includes resuming an active or unknown goal.
 /// `own_host_session_action` is a fact established by the verb handler from
 /// resolved host IDs, including a clone's source. Display labels cannot prove it.
-pub(crate) async fn ask(
-    state: &AppState,
-    origin: AgentOrigin,
-    asking_session: &str,
-    own_host_session_action: bool,
-    action: ApprovalAction,
-    deadline: ApprovalDeadline,
-) -> anyhow::Result<()> {
-    ask_until(
-        state,
-        origin,
-        asking_session,
-        own_host_session_action,
-        action,
-        deadline,
-    )
-    .await
-    .map(|_| ())
-}
-
-/// Preserve action-specific consent through the shared approval wait.
-/// Ordinary verbs use `ask`; links retain the chosen opening mode, while
-/// host add carries the edited destination and its acceptance receipt.
-#[derive(Debug)]
-pub(crate) enum Allowed {
-    Raw,
-    Tunnel,
-    /// The answer POST waits on this receipt. Only the host-add handler,
-    /// after its final origin check, may release the GUI's discovery step.
-    /// `destination` and `tailscale` are the user's answered values, which
-    /// the dialog will probe, not the agent's request.
-    HostAdd {
-        destination: String,
-        tailscale: bool,
-        receipt: oneshot::Sender<()>,
-    },
-}
-
-/// Keep link choices and host-add acceptance in the ordinary approval lifecycle.
-/// Native preapproved links can return Raw without a card once the asking
-/// session passes the same delete check as other callers.
-pub(crate) async fn ask_with_answer(
-    state: &AppState,
-    origin: AgentOrigin,
-    asking_session: &str,
-    own_host_session_action: bool,
-    action: ApprovalAction,
-) -> anyhow::Result<Allowed> {
-    ask_until(
-        state,
-        origin,
-        asking_session,
-        own_host_session_action,
-        action,
-        state.approvals.deadline(),
-    )
-    .await
-}
-
 /// Each question gets a new pending entry and a fresh check of the asking
 /// session. Only the time budget carries over from an earlier question.
-async fn ask_until(
+pub(crate) async fn ask(
     state: &AppState,
     origin: AgentOrigin,
     asking_session: &str,
@@ -768,9 +749,12 @@ async fn ask_until(
     };
     tracing::info!(approval = seq, outcome = ?ending, "an agent approval request ended");
     match ending {
-        Ending::Answered(Some(Verdict::Allow(receipt))) => {
+        Ending::Answered(Some(Verdict::Allow {
+            stop_guard,
+            receipt,
+        })) => {
             let _ = receipt.send(());
-            Ok(Allowed::Raw)
+            Ok(stop_guard.map_or(Allowed::Raw, Allowed::GuardedStop))
         }
         Ending::Answered(Some(Verdict::HostAdd {
             destination,
@@ -902,11 +886,64 @@ fn unix_now_ms() -> i64 {
 // ---------------------------------------------------------------------------
 
 /// `GET /api/approvals` — every request waiting for the user, oldest first.
+///
+/// The UI channel reads this again on every fleet bump (R-98CDX). Only
+/// enrich the copies, so the table lock never spans a listing read and
+/// nothing about the request or its deadline changes as the facts change.
 pub(crate) async fn list_approvals(
     State(state): State<std::sync::Arc<AppState>>,
 ) -> impl IntoResponse {
-    axum::Json(PendingApprovals {
-        approvals: state.approvals.list(),
+    let mut approvals = state.approvals.list();
+    for card in &mut approvals {
+        if let ApprovalAction::Stop { target, facts } = &mut card.action {
+            *facts = stop_facts(&state, &target.id).await;
+        }
+    }
+    axum::Json(PendingApprovals { approvals })
+}
+
+/// Use the same local, single-session read as an open session outside
+/// the query (R-4J40Y). A cut host list can still contain the target.
+/// A miss or a failed read leaves the card answerable without a tab count.
+async fn stop_facts(state: &AppState, target: &str) -> Option<StopFacts> {
+    use crate::store::{ListSort, SessionFilter};
+    use farhelm_proto::SessionStatus;
+
+    let key = crate::sessions::resolve_session_ref(state, target)
+        .await
+        .ok()?;
+    let filter = SessionFilter::default().session(&key);
+    let list =
+        crate::aggregate::session_list(&state.manager, &state.store, &filter, ListSort::default())
+            .await
+            .ok()?;
+    // The listing has its own snapshot. Check its captured entry and
+    // opaque suffix together against the reference on the card (R-CD77R).
+    let row = list.sessions.into_iter().next()?;
+    let listed = SessionRef::new(&row.entry_uuid, &row.info.id).ok()?;
+    if listed.to_string() != target {
+        return None;
+    }
+
+    // Apply Blocked even to an unclassified row (R-ZXCRA). Keep the
+    // display independent of error details and launch identity (R-1K60C).
+    let status = match row.info.status {
+        _ if row.effectively_waiting() => Some(StopStatus::Waiting),
+        SessionStatus::Unknown => None,
+        SessionStatus::Running => Some(StopStatus::Running),
+        SessionStatus::Waiting => Some(StopStatus::Waiting),
+        SessionStatus::Idle => Some(StopStatus::Idle),
+        SessionStatus::Interrupted => Some(StopStatus::Interrupted),
+        SessionStatus::Error { .. } => Some(StopStatus::Error),
+        SessionStatus::Exited { exit_code } => Some(StopStatus::Exited {
+            exit_code,
+            annotation: row.info.annotation,
+        }),
+    };
+    Some(StopFacts {
+        status,
+        open_tabs: u32::try_from(row.info.tabs.len()).ok(),
+        stale: row.stale,
     })
 }
 
@@ -915,7 +952,8 @@ pub(crate) async fn list_approvals(
 /// A 204 means the waiter took the answer. For Host Add Allow, the receipt
 /// also confirms the final origin check. A 410 tells the client to drop the
 /// card because the request was answered elsewhere, expired or was withdrawn.
-/// A Host Add Allow whose edited destination is out of bounds, or that
+/// A misplaced Stop guard returns 400 without changing the card or grants
+/// (R-98CDX). A Host Add Allow whose edited destination is out of bounds, or that
 /// chooses Tailscale for a destination Tailscale mode refuses, is a 400 that
 /// leaves the card waiting.
 ///
@@ -941,6 +979,25 @@ pub(crate) async fn answer_approval(
     let Some(WaitingOrigin { action, .. }) = state.approvals.origin_of(&id) else {
         return gone(&id);
     };
+    // The answer carries what this window showed (R-98CDX). The stored
+    // action identifies the verb, but no later listing can tell us what
+    // the user saw. Check the combination before either grant can stick.
+    if request.stop_guard.is_some()
+        && !matches!(
+            (&action, request.answer),
+            (
+                ApprovalAction::Stop { .. },
+                ApprovalAnswer::Allow
+                    | ApprovalAnswer::AlwaysAllow
+                    | ApprovalAnswer::AlwaysAllowOwnHost
+            )
+        )
+    {
+        return http_error(refusal(
+            ErrorKind::InvalidRequest,
+            "Only an approval to stop a session can require no open terminal tabs.".into(),
+        ));
+    }
     // Validate the edited payload before taking the sole pending entry. A
     // malformed or foreign payload must not spend another card's answer.
     let host_add_allow =
@@ -975,7 +1032,10 @@ pub(crate) async fn answer_approval(
                 tailscale: edited.tailscale,
                 receipt: receipt_tx,
             },
-            None => Verdict::Allow(receipt_tx),
+            None => Verdict::Allow {
+                stop_guard: request.stop_guard,
+                receipt: receipt_tx,
+            },
         },
         ApprovalAnswer::Deny => Verdict::Deny(receipt_tx),
         ApprovalAnswer::TunnelAndOpen => {
@@ -1115,7 +1175,10 @@ pub(crate) async fn answer_approval(
                 }
                 Err(error) => return http_error(error),
             }
-            Verdict::Allow(receipt_tx)
+            Verdict::Allow {
+                stop_guard: request.stop_guard,
+                receipt: receipt_tx,
+            }
         }
     };
     match state.approvals.take(&id) {
@@ -1165,6 +1228,7 @@ pub(crate) mod tests {
             state.approvals.deadline(),
         )
         .await
+        .map(|_| ())
     }
 
     /// How long any one step of these tests may take before it fails with a
@@ -1172,7 +1236,7 @@ pub(crate) mod tests {
     const STEP: Duration = Duration::from_secs(20);
 
     /// One request against the real router: its status and body as text.
-    async fn request(
+    pub(crate) async fn request(
         harness: &rest_harness::Harness,
         method: &str,
         uri: &str,
@@ -1207,6 +1271,53 @@ pub(crate) mod tests {
             Some(serde_json::json!({ "answer": answer })),
         )
         .await
+    }
+
+    /// A guard on Deny or another action cannot spend the card or
+    /// switch on a permission. Use an eligible Rename so both grants
+    /// would succeed if the handler checked the payload too late (R-98CDX).
+    #[farhelm_testtrace::test]
+    async fn misplaced_stop_guards_leave_cards_and_grants_untouched() {
+        use axum::http::StatusCode;
+        let harness = rest_harness::idle_helm().await;
+        let _gui = harness.state.manager.ui_seat().hold();
+        let origin = local_origin(&harness).await;
+        let rename = ApprovalAction::Rename {
+            target: approval_target(),
+            title: "new name".into(),
+        };
+        for (action, answers) in [
+            (stop_action(), &["deny", "tunnel_and_open"][..]),
+            (
+                rename,
+                &["allow", "always_allow", "always_allow_own_host"][..],
+            ),
+        ] {
+            let (task, id) =
+                waiting_for_scoped_action(&harness, origin, "asker", true, action).await;
+            assert!(harness.state.approvals.list()[0].own_host_session_action);
+            for choice in answers {
+                let (status, body) = request(
+                    &harness,
+                    "POST",
+                    &format!("/api/approvals/{id}"),
+                    Some(
+                        serde_json::json!({"answer": choice, "stop_guard": StopGuard::NoOpenTabs}),
+                    ),
+                )
+                .await;
+                assert_eq!(status, StatusCode::BAD_REQUEST, "{choice}: {body}");
+                assert_eq!(harness.state.approvals.list()[0].id, id);
+                assert!(!task.is_finished());
+                let row = local_row(&harness).await;
+                assert!(!row.own_sessions_without_asking && !row.commands_without_asking);
+            }
+            assert_eq!(
+                answer(&harness, &id, "deny").await.0,
+                StatusCode::NO_CONTENT
+            );
+            assert_eq!(refusal_of(ended(task).await).kind, ErrorKind::Unauthorized);
+        }
     }
 
     /// A HostAdd payload cannot approve a different card. The request must
@@ -1278,7 +1389,7 @@ pub(crate) mod tests {
             )
             .await;
             assert_eq!(status, axum::http::StatusCode::GONE);
-            // In the receipt-drop case `ask` intentionally ignores Allowed's
+            // In the receipt-drop case the test waiter ignores Allowed's
             // payload, representing a handler that ended without accepting.
             assert!(harness.state.approvals.list().is_empty());
             if let Some(task) = task {
@@ -1375,14 +1486,22 @@ pub(crate) mod tests {
         .to_string()
     }
 
+    /// A syntactically valid target for table tests. Only the verb handler
+    /// routes it, so these fixtures need no corresponding live session.
+    fn approval_target() -> ApprovalSession {
+        ApprovalSession {
+            id: "00000001-0000-4000-8000-000000000000:target".to_string(),
+            title: None,
+            host_name: None,
+            launch_kind: None,
+        }
+    }
+
+    /// Pending entries never store the facts added at collection read time.
     fn stop_action() -> ApprovalAction {
         ApprovalAction::Stop {
-            target: ApprovalSession {
-                id: "00000001-0000-4000-8000-000000000000:target".to_string(),
-                title: None,
-                host_name: None,
-                launch_kind: None,
-            },
+            facts: None,
+            target: approval_target(),
         }
     }
 
@@ -1398,9 +1517,10 @@ pub(crate) mod tests {
         waiting_for_action(harness, origin, asking, stop_action()).await
     }
 
-    /// Use the same card/readiness and owned-task ending boundaries for every approval action.
-    /// A link waits without a session mutation fence, but its visible card follows this lifecycle.
-    async fn waiting_for_action(
+    /// Wait for the stored request, before any UI projection. This lets
+    /// channel tests compare each push to the original card. A link waits
+    /// without a session mutation fence but follows the same lifecycle.
+    pub(crate) async fn waiting_for_action(
         harness: &rest_harness::Harness,
         origin: AgentOrigin,
         asking: &str,
@@ -1452,6 +1572,7 @@ pub(crate) mod tests {
                 deadline,
             )
             .await
+            .map(|_| ())
         });
         let mut changes = harness.state.manager.events().subscribe();
         let found = tokio::time::timeout(STEP, async {

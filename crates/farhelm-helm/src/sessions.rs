@@ -3462,9 +3462,8 @@ fn validate_stop_request(request: &farhelm_proto::SessionStopRequest) -> anyhow:
 }
 
 /// Route Stop to the owning host, leaving the agent terminal viewable and
-/// closing the session's terminal tabs. Approval of an agent-requested Stop
-/// authorizes stopping the agent and closing tabs. It names no failed
-/// run and passes no liveness conditions.
+/// closing the session's terminal tabs. For an agent request, R-1K60C
+/// determines which conditions the answer supplies.
 ///
 /// Shared verbatim between [`stop_session`] below and the agent relay's
 /// `Stop` verb (`agent_requests::HelmAgentRequests::handle`): both need

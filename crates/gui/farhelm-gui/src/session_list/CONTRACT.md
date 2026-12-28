@@ -213,15 +213,19 @@ enforced_by: review
 Beyond R-3N5WK: In the desktop app, the callers that ask `effectively_waiting` are four status surfaces and two
 attention-signal checks:
 
-- the row's live mark (`status::live_with` in `status.rs`). Every surface that draws a status, the collapsed group's
-  mark included, asks it with the open session's pending automatic read mark applied (R-G6GBH), directly, through
-  `live_for` or through a badge. A mute's label can ask plain `status::live`, since a muted row always reads seen.
+- the row's live mark (`status::live_with` in `status.rs`). Every surface that draws a status from a session row, the
+  collapsed group's mark included, asks it with the open session's pending automatic read mark applied (R-G6GBH),
+  directly, through `live_for` or through a badge. A mute's label can ask plain `status::live`, since a muted row always
+  reads seen.
 - a mute's bell after the title (`after_title` in `mute.rs`);
 - the local status filter (`Status::shows` in `filters.rs`), which must agree with the helm's;
 - the status the sounds' owner hands the sound rules (`crates/gui/farhelm-gui/src/sounds/owner.rs`; the rules themselves
   are unchanged);
 - the switch signal's attention check (R-B7W3Y, in `selection.rs`) and the interaction signal's (R-0Y33Y, in
   `session_pane.rs`).
+
+The agent Stop card gets only the status classification, with the same `SessionRow::effectively_waiting` applied by the
+helm. It shows no read or unread state.
 
 Lifecycle guards read the raw supervisor status, so a blocked agent that its supervisor reports working still gets
 Restart's question. A direct agent can report Waiting and still have confirmed background work. Count that work for

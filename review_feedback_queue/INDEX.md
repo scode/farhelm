@@ -232,10 +232,6 @@ consequences.
   disappears the same way whether the action worked or failed. If the session can't be started, the link can't be opened
   or the change is refused, only the agent's command is told, and it may be gone already.
 
-- [`agent-stop-card-omits-running-work.md`](agent-stop-card-omits-running-work.md) — An agent's Stop card names the
-  session but not whether its agent is working or how many terminal tabs are open. The user can allow it believing the
-  session is idle and end a task, a build or a server they didn't know was running.
-
 - [`running-turn-shows-no-stop-control.md`](running-turn-shows-no-stop-control.md) — While an Antigravity (Farhelm)
   agent works there is no button to stop the turn and normally no hint that Escape does it, and the only visible Stop
   ends the whole session.

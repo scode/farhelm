@@ -29,7 +29,8 @@ bulk bar and marks in the session-list part.
   Restart exception, in detail). Restart and desktop Stop (including Stop and suspend) refuse to stop work without
   consent, even while Waiting. With Skip session confirmations on, Stop can end work that began after the click. Restart
   can end work only if the session showed work at the click. Recheck the thread, launch and goal on every Codex
-  (Farhelm) resume, including bulk Restart (R-D5TWK).
+  (Farhelm) resume, including bulk Restart (R-D5TWK). For an agent Stop card, a displayed zero guards against open tabs,
+  but the displayed status never binds approval to an ended agent or a particular failed run (R-1K60C).
 - R-T55JR: A destructive prompt names the processes that are still running and says which ones the action would stop; a
   tab Close's question names the shell and everything it started as a whole. Session and tab help warns that a tmux
   server first started there can end with it, taking work added from other logins too.
@@ -143,6 +144,9 @@ review
 
 On a Codex (Farhelm) resume the supervisor checks the thread, goal state and launch as well (R-D5TWK). Apply this check
 even to an ended session, a bulk request or a Restart that needs no permission to stop work.
+
+For an agent Stop card, a displayed zero guards against open tabs, but the displayed status never binds approval to an
+ended agent or a particular failed run (R-1K60C).
 
 The request carries the precondition matching what was shown, and the supervisor refuses, at the moment it acts, when
 the session has more alive than that:

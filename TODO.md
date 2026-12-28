@@ -84,14 +84,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   exception to `R-DK175` in `CONTRACT/keyboard-focus.md`. From plan `approval-card-focus-and-shortcut`. Plan:
   `plans/queue/card-dialog-safe-focus-return.md`.
 
-- **Show live status and open terminal tabs on agent Stop approval cards.** Update the agent Stop approval dialog to
-  show the target session's current status and live open terminal tab count, update both while waiting, clearly state
-  when state is stale or unavailable, and briefly pause the answer buttons when either changes. Refuse the stop if the
-  card showed zero tabs and any terminal tab has opened and is still open when Stop is checked. Keep session-wide
-  consent wording clear and update `R-1K60C` in `CONTRACT/agent-cli-core.md` (keeping `R-C5WEG` and `R-YART0` intact).
-  Close `review_feedback_queue/agent-stop-card-omits-running-work.md` when fixed. Leave the separate agent Restart
-  dialog alone. From plan `accept-six-edge-cases`. Plan: `plans/queue/agent-stop-card-live-tabs.md`.
-
 - **Explain why Farhelm can't recover a chat.** Distinguish a missing saved conversation, one Farhelm can't read and one
   that needs a newer version. Keep technical details in logs. Explain what Delete would remove before suggesting it.
   Include the shared advice about deleting a whole sandbox or container and distinguish a process known to belong

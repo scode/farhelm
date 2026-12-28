@@ -33,7 +33,7 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use farhelm_proto::approvals::{ApprovalAction, ApprovalAnswer, PendingApproval};
+use farhelm_proto::approvals::{ApprovalAction, ApprovalAnswer, PendingApproval, StopFacts};
 use farhelm_proto::ui_channel::SessionRow;
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, Context, Entity, FocusHandle, FontWeight, Global,
@@ -54,6 +54,7 @@ use crate::hosts::add::{ANOTHER_REQUEST_OPEN, NotOpened};
 use crate::layers::{self, Anchor};
 use crate::notices::{self, Notice};
 use crate::operations::OpKey;
+use crate::prompt::ActionFrame;
 use crate::theme::{self, metrics};
 use crate::{local_state, session};
 
@@ -352,6 +353,9 @@ struct OpenedAddHost {
 struct OpenCard {
     /// The request the card is for.
     id: String,
+    /// A key can arrive after the answers rearm but before that frame reaches the screen.
+    /// Keep the offer (pause revision and availability) with the request the buttons answer.
+    answers: ActionFrame<PendingApproval, (u64, bool)>,
     /// The body's scroll state: a different card starts at its top, or at its refusal if its last answer was refused.
     body_scroll: gpui::ScrollHandle,
     /// One Copy ID handle per card. Sharing one would pass focus to the next card even after a mouse answer (R-613A0).
@@ -366,6 +370,7 @@ impl OpenCard {
     fn new(id: &str, cx: &App) -> Self {
         OpenCard {
             id: id.to_owned(),
+            answers: ActionFrame::default(),
             body_scroll: gpui::ScrollHandle::new(),
             copy_id: cx.focus_handle().tab_stop(true),
             reveal_copy_id: false,
@@ -467,11 +472,13 @@ impl Region {
         {
             self.refused = None;
         }
-        let expanded =
-            model::selected(&waiting, self.chosen.as_deref()).map(|approval| approval.id.clone());
+        let selected = model::selected(&waiting, self.chosen.as_deref());
+        let expanded = selected.map(|approval| approval.id.clone());
+        let stop = selected.and_then(stop_reading).cloned();
         let ids = waiting.into_iter().map(|approval| approval.id).collect();
-        self.arming
-            .update(cx, |arming, cx| arming.observe(ids, expanded, cx));
+        self.arming.update(cx, |arming, cx| {
+            arming.observe_card(ids, expanded, stop, cx)
+        });
         cx.notify();
     }
 
@@ -536,6 +543,7 @@ impl Region {
         approval: &PendingApproval,
         waiting: usize,
         place: Place,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let model = Card::of(approval, self.tunnel);
@@ -562,7 +570,13 @@ impl Region {
                         .map(|failure| failure.message.clone())
                 })
             });
+        let arming = self.arming.read(cx);
+        let busy = answering || !arming.armed();
+        let revision = arming.revision();
         let opened = self.opened(&approval.id, cx);
+        let pressed = opened
+            .answers
+            .capture(approval.clone(), (revision, busy), window);
         let (body_scroll, copy_id) = (opened.body_scroll.clone(), opened.copy_id.clone());
         // A refusal can appear below the visible part of a long card, where the user would see the buttons come back and
         // no reason. So the first frame that draws it scrolls to it, and only that one: the user may scroll away then. A
@@ -573,7 +587,7 @@ impl Region {
         let state = CardState {
             width: place.width,
             waiting,
-            busy: answering || !self.arming.read(cx).armed(),
+            busy,
             refusal,
             reveal_refusal,
             measure: Some(self.pinned.card.clone()),
@@ -586,9 +600,24 @@ impl Region {
             copy_id: Some(copy_id),
         };
         let region = cx.weak_entity();
-        let pressed = approval.clone();
         let on_answer: card::OnAnswer = Rc::new(move |answer, window, cx| {
-            let _ = region.update(cx, |region, cx| region.answer(&pressed, answer, window, cx));
+            let Some(approval) = pressed.shown_before_press(cx) else {
+                return;
+            };
+            let _ = region.update(cx, |region, cx| {
+                // An old handler stays stale even after a newer pause expires. The live state
+                // can veto the press, but only its own frame supplies the facts (R-TS3VJ).
+                if !busy
+                    && revision == region.arming.read(cx).revision()
+                    && let Some(current) =
+                        region.open.as_ref().and_then(|open| open.answers.current())
+                    && current
+                        .shown()
+                        .is_some_and(|shown| std::ptr::eq(shown, approval))
+                {
+                    region.answer(approval, answer, window, cx);
+                }
+            });
         });
         card::card(&model, &state, on_answer, cx)
     }
@@ -677,9 +706,13 @@ impl Region {
                 }
             }
             (_, answer) => {
-                if let Err(not_started) =
-                    answers::send(&approval.id, answer, None, &self.arming, cx)
-                {
+                if let Err(not_started) = answers::send(
+                    &approval.id,
+                    answer,
+                    stop_reading(approval),
+                    &self.arming,
+                    cx,
+                ) {
                     tracing::debug!(?not_started, "approval answer not sent");
                 }
             }
@@ -839,7 +872,7 @@ impl Render for Region {
             self.region_scroll.set_offset(gpui::Point::default());
         }
         let notice = late.map(|notice| late_notice(notice, self.pinned.notice.clone(), cx));
-        let card = expanded.map(|approval| self.card(&approval, waiting.len(), place, cx));
+        let card = expanded.map(|approval| self.card(&approval, waiting.len(), place, window, cx));
         layers::set_approval_landing(self.open.as_ref().map(|open| &open.copy_id), window, cx);
         self.reveal_copy_id(window, cx);
         let list = (!others.is_empty()).then(|| self.waiting_list(&others, window, cx));
@@ -882,6 +915,14 @@ impl Render for Region {
 }
 
 // ---- Parts -----------------------------------------------------------------------------------------------------------
+
+/// Use the same projection for the pause and the answer. Only a Stop card can claim it showed a tab count.
+fn stop_reading(approval: &PendingApproval) -> Option<&StopFacts> {
+    match &approval.action {
+        ApprovalAction::Stop { facts, .. } => facts.as_ref(),
+        _ => None,
+    }
+}
 
 /// One waiting request's header (`.approval-waiting`): what it asks, bold, then "From host" and the host as host text.
 /// Its accessible name says both, the host escaped as everywhere. Choosing it takes it out of the list, so a press must
