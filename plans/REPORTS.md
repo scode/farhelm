@@ -20,7 +20,6 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`remove-prompt-strip-exp`](reports/remove-prompt-strip-exp.report.md) landed 2026-12-27 in #7052: Remove `· exp` from the Farhelm prompt strip
 - [`qualify-uninstall-link-removal`](reports/qualify-uninstall-link-removal.report.md) landed 2026-12-27 in #7055: Protect unrelated Terminal commands in Mac removal advice.
 - [`codex-model-confirm-and-notices`](reports/codex-model-confirm-and-notices.report.md) landed 2026-12-28 in #7058, #7061, #7062: Show the selected Codex model immediately, confirm switches for Restart, and handle startup notices
-- [`scroll-dialog-messages`](reports/scroll-dialog-messages.report.md) landed 2026-12-28 in #7079: Make long dialog messages scrollable from the keyboard by default.
 - [`rank-usable-launcher-results`](reports/rank-usable-launcher-results.report.md) landed 2026-12-28 in #7081: Rank matching agents above unavailable folder choices in launcher search.
 - [`explain-disconnected-stop`](reports/explain-disconnected-stop.report.md) landed 2026-12-28 in #7080: Explain when Escape or Ctrl+C could not send Stop because chat was disconnected.
 - [`explain-queued-turn-waits`](reports/explain-queued-turn-waits.report.md) landed 2026-12-28 in #7078: Explain why messages are still queued and show when a take-back is pending.
