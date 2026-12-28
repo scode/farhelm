@@ -57,11 +57,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   preserve drag selection. Follow “Open a web link from its label”. Effort: `efforts/direct-agent-experience.md`. Plan:
   `plans/queue/direct-agent-web-labels.md`.
 
-- **Show the harness first in the Farhelm prompt strip.** Put the green name over the elbow with the logo to its right
-  on a tinted background, then Model in the same color as Effort and Permissions. Preserve effort spelling (`xhigh`).
-  Follow “Harness identity in the prompt strip” and its mockup. Effort: `efforts/direct-agent-experience.md`. Plan:
-  `plans/queue/prompt-strip-agent-name.md`.
-
 ## Plan follow-ups
 
 - **Keep switch explanations safe to copy.** In Settings and Host settings, let only the switch and its short label

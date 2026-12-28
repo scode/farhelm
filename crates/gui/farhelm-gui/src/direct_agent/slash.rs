@@ -62,11 +62,11 @@
 //! command name literally, even if it contains `<U+`. Choice IDs have no such restrictions,
 //! so Tab writes those escaped. The pick supplies the agent's raw IDs on Enter (R-3K9DF).
 
-use farhelm_proto::SessionLaunch;
 use farhelm_proto::direct_agent::{
     CommandInfo, ConfigCategory, ConfigChoice, ConfigOption, SelectionPhase, SessionMeta,
 };
 use farhelm_proto::text::{escaped, needs_spelling_out};
+use farhelm_proto::{LaunchHarness, SessionLaunch};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Instant;
@@ -636,14 +636,12 @@ impl Entry {
     }
 }
 
-/// The session's agent as the menu marks and names the commands it advertises: its harness mark and the harness's
-/// product name, both answered by [`crate::harness`] from the session's launch, so this menu never decides anything per
-/// harness itself (R-48XTJ) and marks the agent as its session row does. Owned by the view, which reads the launch
-/// from the session's row ([`AgentOrigin::of`]).
+/// The launch behind both the prompt strip's short name and the menu's full command owner.
+/// Keep the mark separately because a legacy row can supply a mark without a declared agent type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct AgentOrigin {
     glyph: HarnessGlyph,
-    name: &'static str,
+    harness: Option<LaunchHarness>,
 }
 
 impl AgentOrigin {
@@ -653,15 +651,18 @@ impl AgentOrigin {
         match launch {
             Some(launch) => AgentOrigin {
                 glyph: harness::launch_glyph(launch),
-                name: launch
-                    .agent_type()
-                    .map_or(UNKNOWN_AGENT_NAME, harness::name),
+                harness: launch.agent_type(),
             },
             None => AgentOrigin {
                 glyph: HarnessGlyph::Terminal,
-                name: UNKNOWN_AGENT_NAME,
+                harness: None,
             },
         }
+    }
+
+    /// The strip omits unknown agents. The generic menu heading would look like a real agent name here.
+    pub(crate) fn short_name(self) -> Option<&'static str> {
+        self.harness.and_then(harness::prompt_name)
     }
 
     /// The name the menu gives commands of `origin`: their section header, their pill and the start of their
@@ -669,7 +670,7 @@ impl AgentOrigin {
     pub(crate) fn name(self, origin: Origin) -> &'static str {
         match origin {
             Origin::Farhelm => FARHELM_NAME,
-            Origin::Agent => self.name,
+            Origin::Agent => self.harness.map_or(UNKNOWN_AGENT_NAME, harness::name),
         }
     }
 

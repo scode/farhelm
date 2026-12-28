@@ -4658,3 +4658,7 @@ retired: R-QKS1Y
   exclusion of file-only messages. A visible chip distinguishes one from an empty editor. An upload started on the draft
   still belongs to that draft while the user recalls another message. Keep the existing limits on what survives and the
   separate Copy offer after a host reboot. See plan `recall-prompt-attachments`.
+- 2026-12-27 (R-QHC43, R-F20D9) Different agents can run the same model. The launch identifies the session's agent even
+  before settings arrive, so the maintainer chose to give its name the emphasis the model used to have. A picked
+  command's pill still names the command's owner. See B2 under “Harness identity in the prompt strip” in
+  `efforts/direct-agent-experience.md`.

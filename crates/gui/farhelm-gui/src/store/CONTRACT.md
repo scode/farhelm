@@ -308,8 +308,13 @@ menu keeps the name, address, build and connection state it opened with, so that
 (R-2805S). A Replace with or Restart with form keeps the title its session had when the form opened. The form and its
 waiting notice show that title only while the session is not listed (R-9JKB8).
 
+A direct agent's surface may return before its session row does. While the row is absent, the surface may keep the last
+listed launch's agent type and mark for that full session key alone. A listed row always takes precedence, even when its
+launch names no agent. Discard the remembered identity with the surface.
+
 enforced_by:
 test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::waiting_forms_follow_the_source_title_until_it_disappears,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::a_recent_agent_returns_before_its_filtered_row_and_goes_on_proven_removal,
 review
 
 ### R-51HMW: Values held ahead of the store

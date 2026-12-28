@@ -149,6 +149,30 @@ pub(crate) const fn name(harness: LaunchHarness) -> &'static str {
     harness.display_name()
 }
 
+/// The prompt strip already identifies the interface. Keep the agent's short name there
+/// without changing the full product names on launches and slash commands.
+#[warn(clippy::wildcard_enum_match_arm)]
+pub(crate) const fn prompt_name(harness: LaunchHarness) -> Option<&'static str> {
+    match harness {
+        LaunchHarness::CodexDirect => Some("Codex"),
+        LaunchHarness::AntigravityAcp => Some("Antigravity"),
+        LaunchHarness::Codex
+        | LaunchHarness::Claude
+        | LaunchHarness::Antigravity
+        | LaunchHarness::Muse
+        | LaunchHarness::Cursor
+        | LaunchHarness::Goose
+        | LaunchHarness::Pi
+        | LaunchHarness::Omp
+        | LaunchHarness::Grok
+        | LaunchHarness::GrokBuild
+        | LaunchHarness::OpenCode
+        | LaunchHarness::Bash
+        | LaunchHarness::Zsh
+        | LaunchHarness::Custom => None,
+    }
+}
+
 /// Settings navigation IDs also identify the agent's search results. They stay stable when display names change.
 /// Only the offered Grok variant has a page, so the hook settings keep their existing navigation ID.
 #[warn(clippy::wildcard_enum_match_arm)]

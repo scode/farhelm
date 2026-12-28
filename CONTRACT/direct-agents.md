@@ -187,11 +187,13 @@ session-creation and agent-cli-launch parts cover launching them. Their alerts a
   reconnect leaves a note if the refreshed session shows it neither done nor pending. The note stays until the user acts
   or the session shows otherwise. Nothing is retried (exceptions in R-A70GF). The app can ask for a clear after Escape
   targeted a message on its way (the host still checks). If a reconnect leaves delivery uncertain, say so and keep the
-  text under Up (R-A70GF). The prompt strip shows a pill naming a pick when the menu isn't drawn. Show reported settings
-  only, except that Codex (Farhelm) shows the host-accepted Model and Effort together immediately. Leave a known unsent
-  idle pick unqualified. Show other pending and unconfirmed picks with a muted status where it fits (detail). Keep
-  confirmed values available during work, explain when idle picks expire and give retry advice once if verification
-  fails. Refuse `/clear` while checking a switch after a turn (timing in detail).
+  text under Up (R-A70GF). The prompt strip shows a pill naming a pick when the menu isn't drawn. After any pill, lead
+  with the session's short agent name when known, even before settings arrive. Keep that identity accessible once in
+  full even if hidden (mark and fit in detail). Show reported settings only, except that Codex (Farhelm) shows the
+  host-accepted Model and Effort together immediately. Leave a known unsent idle pick unqualified. Show other pending
+  and unconfirmed picks with a muted status where it fits (detail). Keep confirmed values available during work, explain
+  when idle picks expire and give retry advice once if verification fails. Refuse `/clear` while checking a switch after
+  a turn (timing in detail).
 - R-3VV6W: While connected, ready and still open, Antigravity (Farhelm) shows the last available context reading for
   this run, conversation and model on the prompt strip, even when idle or waiting for an answer (resets and size limits
   in detail). Use spare space only, dropping the eight segments before the percentage (rounding in detail). Use dim fill
@@ -1213,11 +1215,13 @@ when the draft is brought back later. If the agent isn't listing the picked agen
 sends nothing. During voice dictation, Esc cancels dictation and leaves the menu open (R-Y35VV).
 
 While the draft is a picked command and the menu isn't drawn, the strip on the editor's top edge starts with a pill
-naming the command and whose it is. In order, show **Model**, **Effort** and **Permissions**. Use the settings the agent
-reports except for a Codex (Farhelm) selection as described below. Omit absent settings with their separators. What the
-launch asked for never stands in for it, and the permissions are never inferred from the session's shield. The agent's
-mode counts as **Permissions** only where its modes are about permissions. A harness whose modes mean something else has
-to say what they are through its adapter. The strip only shows. Nothing on it is a button or a Tab stop.
+naming the command and whose it is. After any pill show the session's short launch agent name when known, with its mark
+where available and space permits, then **Model**, **Effort** and **Permissions**. Keep the full known name accessible
+once even when shortened or hidden (R-F20D9). Use the settings the agent reports except for a Codex (Farhelm) selection
+as described below. Omit absent settings with their separators. What the launch asked for never stands in for it, and
+the permissions are never inferred from the session's shield. The agent's mode counts as **Permissions** only where its
+modes are about permissions. A harness whose modes mean something else has to say what they are through its adapter. The
+strip only shows. Nothing on it is a button or a Tab stop.
 
 In Codex (Farhelm), show the pick on the strip as soon as the host accepts it. A newer pending pick wins over an
 unverified attempt, which wins over the reported pair. Take Model and Effort together. Never borrow a missing effort
@@ -1230,10 +1234,11 @@ is discarded on Restart or successful `/clear`. If verification fails, say once 
 choosing again retries it. A choice for the next turn counts as accepted for persistence below only once Codex confirms
 it (R-H7VBZ). Queue never runs a built-in command.
 
-On one row each label stands before its value. In a pane 430 px wide or less, or where the settings don't fit on one
-row, each label goes above its value, in the same order. A label is never cut, since `Default` alone doesn't say which
-setting is at its default. A value can be, and assistive technology always gets all of it. Where an open form has the
-editor's place, or the agent takes no more prompts, the same strip stands once at the bottom of the pane instead.
+On one row each label stands before its value. In a pane 430 px wide or less, or where the complete strip excluding
+optional context doesn't fit on one row, each label goes above its value, in the same order. A label is never cut, since
+`Default` alone doesn't say which setting is at its default. A value can be, and assistive technology always gets all of
+it. Where an open form has the editor's place, or the agent takes no more prompts, the same strip stands once at the
+bottom of the pane instead.
 
 `/model` and `/effort` change the session's advertised configuration options. While a blocking form waits for the user,
 they and a mode change are refused with that reason: the agent could drop what it was doing and leave the user answering
