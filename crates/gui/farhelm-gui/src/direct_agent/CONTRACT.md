@@ -48,7 +48,8 @@ part's; how the surface keeps them is in `INTERNALS.md`.
   refused or taken back. With `Steer`, saved starts and steers still need an answer. Keep the last observed queue
   separately for reboot recovery (R-F20D9). A take-back waits for its own answer. For a saved prompt listed as
   undelivered or uncertain, use the host's text under Up, keeping local text if the host omitted it and only while
-  listed. During a `/clear`, hold prompts for the new conversation. Send only when live and able to send to that
+  listed. During a `/clear`, hold prompts for the next conversation only. Require exactly one advance in the same known
+  run and explain a skipped conversation when giving them back. Send only when live and able to send to that
   conversation, otherwise give them back as detailed below. On reattach, settle by ID from the whole prompt record and
   undelivered list (table in detail). A prompt that never arrived goes back into an empty editor of an open surface,
   otherwise to history. One that may have arrived goes to history as possibly delivered. One note names the first and
@@ -240,13 +241,14 @@ absent from both.
 | No further answer because the run closed                 | Keep its text in history as possibly delivered and settle it by ID after Restart.   |
 
 The app holds prompts from the moment it asks for a `/clear` and while the supervisor reports a clear waiting for the
-agent to name the new conversation. They show as `sending…`. Escape can take one back locally. A snapshot with a higher
-conversation number in the same run identifies the new conversation. Send the held prompts to it in order once the
-surface is live and no longer inert, even during setup. Give them back instead if the run closes, the run or
-conversation changes again, or another clear is already waiting for a conversation or starts before they go out. Prompts
-typed during that setup go straight to the host too. Keep them held on the same run and number while the clear still
-waits. Give them back in every other case, including a refused clear or one that ends without a new snapshot. A prompt
-the host has no room for comes back too.
+agent to name the new conversation. They show as `sending…`. Escape can take one back locally. Only a snapshot with
+exactly one advance in the same known run identifies the new conversation. If the number skips ahead, give the prompts
+back as unsent and explain that the conversation changed again. Send the held prompts to it in order once the surface is
+live and no longer inert, even during setup. Give them back instead if the run closes, the run or conversation changes
+again, or another clear is already waiting for a conversation or starts before they go out. Prompts typed during that
+setup go straight to the host too. Keep them held on the same run and number while the clear still waits. Give them back
+in every other case, including a refused clear or one that ends without a new snapshot. A prompt the host has no room
+for comes back too.
 
 Giving prompts back puts the oldest into the open surface's empty editor, including its chips under the names they
 showed and its recordings (R-Q6JN1). A take-back from a queue listing has only the host file names. Never overwrite or
@@ -344,6 +346,11 @@ test:outbox.rs::the_window_starts_at_the_individual_send, test:outbox.rs::saving
 test:outbox.rs::an_old_queue_listing_has_no_send_count, test:outbox.rs::a_saved_queue_entry_can_be_taken_back_again,
 test:tests/undelivered.rs::a_live_list_uses_local_text_only_while_its_id_survives,
 test:tests/clear_hold.rs::a_clear_releases_messages_only_into_the_new_conversation,
+test:tests/clear_hold.rs::a_reattach_past_the_intended_conversation_returns_both_messages,
+test:tests/clear_hold.rs::a_replacement_clear_at_the_same_number_starts_a_new_batch,
+test:tests/clear_hold.rs::a_skipped_conversation_leaves_the_count_visible,
+test:tests/clear_hold.rs::another_clear_under_the_veil_returns_a_message_ready_to_send,
+test:outbox.rs::a_hold_needs_a_known_run_and_a_representable_successor,
 test:tests/clear_hold.rs::a_clear_without_a_new_conversation_on_this_run_returns_the_message,
 test:tests/clear_hold.rs::a_refused_or_failed_clear_returns_the_message_and_allows_another_send,
 test:tests/clear_hold.rs::giving_up_or_losing_the_clear_returns_even_a_late_message,

@@ -55,11 +55,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Plan follow-ups
 
-- **Keep messages held during /clear out of later conversations.** A reconnect after another window cleared again must
-  return the message with an explanation. Identify the opening clear across reconnects or require exactly one advance in
-  the same run and return on uncertainty. Coordinate with direct-agent-codex. From plan `keep-typed-messages`. Plan:
-  `plans/queue/bind-held-prompts-to-clear.md`.
-
 - **Let Enter reopen /model and /effort after Escape.** Accept either bare command with trailing spaces too. Explain
   missing choices, a waiting form or insufficient space. Keep Escape suppression for incomplete commands and recalled
   text. From plan `slash-menu-keeps-the-pick`. Plan: `plans/queue/reopen-bare-command-choices.md`.

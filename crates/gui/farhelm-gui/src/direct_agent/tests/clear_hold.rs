@@ -1,6 +1,7 @@
-//! Messages typed during `/clear` belong to the new conversation. Until the agent names it, even the host
-//! doesn't know whether there will be one. Exercise that interval at the editor and the wire (R-ATSYP, R-A70GF).
+//! Messages typed during `/clear` belong to the very next conversation on this run. A reconnect can
+//! miss that conversation entirely. Check both the editor and the wire (R-ATSYP, R-A70GF).
 
+use super::super::view::{SKIPPED_ID, SKIPPED_ROW_ID};
 use super::*;
 
 /// The first step still waits for the agent to name a conversation. The second waits for its settings.
@@ -87,7 +88,7 @@ fn a_late_setting_cannot_release_the_hold_for_clear(cx: &mut TestAppContext) {
 }
 
 /// The user can press Enter before the app hears that the host is opening a conversation. Neither that
-/// news nor another look at the same conversation releases a message. The complete catch-up for a higher
+/// news nor another look at the same conversation releases a message. The complete catch-up for the next
 /// count on this run releases both once, in order. New input then goes straight through even while the
 /// host is still applying the new conversation's settings.
 #[gpui::test]
@@ -134,6 +135,125 @@ fn a_clear_releases_messages_only_into_the_new_conversation(cx: &mut TestAppCont
         assert_eq!(h.sent(), [send_prompt("third")]);
         app.quit();
     }
+}
+
+/// Another window cleared again while this one was away. The first snapshot back skips the
+/// intended conversation altogether. Both messages must come back once, with an explanation
+/// even beside a newer draft or after only the count of messages in history remains.
+#[gpui::test]
+fn a_reattach_past_the_intended_conversation_returns_both_messages(cx: &mut TestAppContext) {
+    for occupied in [false, true] {
+        let mut app = cx.new_app();
+        let mut h = harness(&mut app);
+        h.attach(conversation(OLD, Some(clear(false))));
+        h.choose();
+        h.attach_file(real_file(), "/srv/notes");
+        assert_eq!(h.read(|view, _| view.chips()), ["/srv/notes"]);
+        submit_held(&mut h, "first");
+        assert!(h.read(|view, _| view.chips()).is_empty());
+        submit_held(&mut h, "second");
+        if occupied {
+            assert!(h.editor_focused());
+            h.type_in("new draft");
+            assert_eq!(h.draft_text(), "new draft");
+        }
+        assert_eq!(h.in_flight(), ["first", "second"]);
+
+        // Replaying the same snapshot again gives a stray hold another chance to send or
+        // duplicate a return. Check both the wire and the recovered copies on each visit.
+        for _ in 0..2 {
+            reconnect(&mut h, conversation(OLD + 2, None));
+            assert!(h.read(|view, _| view.is_live() && !view.is_inert()));
+            h.present();
+            assert!(h.sent().is_empty());
+            assert!(h.in_flight().is_empty());
+            let Some((Some(gpui::Role::Label), Some(note))) = h.exposed(NOTE_ID) else {
+                panic!("missing prompt recovery note");
+            };
+            let Some((Some(gpui::Role::Label), Some(reason))) = h.exposed(SKIPPED_ID) else {
+                panic!("missing skipped conversation explanation");
+            };
+            assert_eq!(
+                reason,
+                "2 prompts weren't sent because the conversation changed again."
+            );
+            if occupied {
+                assert_eq!(h.draft_text(), "new draft");
+                assert!(h.read(|view, _| view.chips()).is_empty());
+                assert_eq!(h.history(), ["first", "second"]);
+                assert!(note.contains("first") && note.contains("1 other"), "{note}");
+                h.assert_missing_files("Re-attach 1 file.");
+            } else {
+                assert_eq!(h.draft_text(), "first");
+                assert_eq!(h.read(|view, _| view.chips()), ["/srv/notes"]);
+                assert_eq!(h.history(), ["second"]);
+                assert!(
+                    note.starts_with("This prompt is back in the editor. 1 more"),
+                    "{note}"
+                );
+                assert!(!h.has_element(super::super::view::MISSING_FILES_ID));
+            }
+        }
+        if !occupied {
+            assert!(h.editor_focused());
+            keys(h.cx, "ctrl-c");
+            // The original chip was 0. Removing the restored chip retires the editor note.
+            assert!(h.has_element("direct-agent-chip-1"));
+            click(h.cx, "direct-agent-chip-1");
+            assert_eq!(h.draft_text(), "");
+            assert!(h.read(|view, _| view.chips()).is_empty());
+            let note = test_support::label(h.cx, NOTE_ID).unwrap_or_default();
+            assert!(note.contains("1 prompt"), "{note}");
+            let reason = test_support::label(h.cx, SKIPPED_ID).unwrap();
+            assert_eq!(
+                reason,
+                "1 prompt wasn't sent because the conversation changed again."
+            );
+            assert!(h.sent().is_empty());
+        }
+        app.quit();
+    }
+}
+
+/// A message already asked to stop can come back beside a prompt held for a clear.
+/// Both the count and the reason for the second return must fit even if the first
+/// message fills the two lines available for the quote (R-A70GF).
+#[test]
+fn a_skipped_conversation_leaves_the_count_visible() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        h.attach(conversation(OLD, None));
+        h.choose();
+        let long = format!("review{}", " review this change".repeat(8));
+        h.submit(&long);
+        assert_eq!(h.sent(), [send_prompt(&long)]);
+        h.stop_newest();
+        h.submit("/clear");
+        assert_eq!(h.sent(), [(DirectAgentInput::NewConversation, true)]);
+        submit_held(&mut h, "second");
+        h.type_in("draft");
+        reconnect(&mut h, conversation(OLD + 2, None));
+        h.cx.update(|_, cx| {
+            h.pane.update(cx, |pane, cx| {
+                pane.width = px(320.);
+                cx.notify();
+            });
+            text_size::step(30, cx);
+        });
+        settle(h.cx);
+        let nodes = test_support::frame(h.cx);
+        let label = test_support::label(h.cx, NOTE_ID).unwrap();
+        assert!(label.contains("review this change"));
+        check_warning(
+            &nodes,
+            super::super::view::NOTE_ROW_ID,
+            NOTE_ID,
+            &label,
+            "This prompt wasn't sent, and 1 ",
+        );
+        let reason = "1 prompt wasn't sent because the conversation changed again.";
+        check_warning(&nodes, SKIPPED_ROW_ID, SKIPPED_ID, reason, reason);
+    });
 }
 
 /// The sending row tells the user the app took their message. Until it actually goes out,
@@ -190,6 +310,12 @@ fn a_clear_under_the_veil_waits_for_the_same_conversation_to_be_live(cx: &mut Te
             assert_eq!(h.sent(), [send_prompt("mine")]);
             assert_eq!(h.sent_ids, [id]);
             reconnect(&mut h, conversation(number, None));
+        } else {
+            let reason = test_support::label(h.cx, SKIPPED_ID).unwrap();
+            assert_eq!(
+                reason,
+                "1 prompt wasn't sent because the conversation changed again."
+            );
         }
         assert!(h.sent().is_empty());
         assert_eq!(h.draft_text(), "mine");
@@ -197,14 +323,72 @@ fn a_clear_under_the_veil_waits_for_the_same_conversation_to_be_live(cx: &mut Te
     }
 }
 
+/// Giving up on a clear and starting another can leave the conversation number
+/// unchanged. Only messages typed for the replacement may follow it when it opens.
+#[gpui::test]
+fn a_replacement_clear_at_the_same_number_starts_a_new_batch(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(conversation(OLD, Some(clear(false))));
+    h.choose();
+    submit_held(&mut h, "first");
+    reconnect(
+        &mut h,
+        conversation(
+            OLD,
+            Some(PendingChange {
+                id: 7,
+                ..clear(false)
+            }),
+        ),
+    );
+    assert!(h.sent().is_empty());
+    assert!(h.in_flight().is_empty());
+    assert_eq!(h.draft_text(), "first");
+    keys(h.cx, "ctrl-c");
+    submit_held(&mut h, "second");
+    reconnect(&mut h, conversation(OLD + 1, None));
+    assert_eq!(h.sent(), [send_prompt("second")]);
+}
+
+/// A second clear can start and fail before the unreachable card lifts. Even though the
+/// conversation number stays put, the new clear must cancel the pending release for good.
+#[gpui::test]
+fn another_clear_under_the_veil_returns_a_message_ready_to_send(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    start_clear(&mut h);
+    submit_held(&mut h, "mine");
+    let view = h.view.clone();
+    h.cx.update(|_, cx| view.update(cx, |view, cx| view.set_inert(true, cx)));
+    reconnect(&mut h, conversation(OLD + 1, None));
+    assert!(h.read(|view, _| view.is_live() && view.is_inert()));
+    assert_eq!(h.in_flight(), ["mine"]);
+    assert!(h.sent().is_empty());
+    h.send(DirectAgentOutput::PendingChanged {
+        pending: Some(PendingChange {
+            id: 7,
+            ..clear(false)
+        }),
+    });
+    h.present();
+    assert!(h.in_flight().is_empty());
+    h.send(DirectAgentOutput::PendingChanged { pending: None });
+    h.cx.update(|_, cx| view.update(cx, |view, cx| view.set_inert(false, cx)));
+    h.present();
+    assert!(h.read(|view, _| view.is_live() && !view.is_inert()));
+    assert!(h.sent().is_empty());
+    assert_eq!(h.draft_text(), "mine");
+}
+
 /// A snapshot can be the first news of another viewer's clear. A failed clear, an older checkpoint or a
-/// different run can't authorize delivery. Even a higher number in the new run means nothing about this send.
+/// different or unknown run can't authorize delivery. Even the next number needs a known matching run.
 #[gpui::test]
 fn a_clear_without_a_new_conversation_on_this_run_returns_the_message(cx: &mut TestAppContext) {
     for next in [
         conversation(OLD, None),
         conversation(OLD - 1, Some(clear(false))),
+        conversation(OLD + 1, Some(clear(false))),
         of_run(FailedRun::Id([8; 16]), conversation(OLD + 1, None)),
+        of_run(FailedRun::Unknown, conversation(OLD + 1, None)),
     ] {
         let mut app = cx.new_app();
         let mut h = harness(&mut app);
@@ -212,6 +396,7 @@ fn a_clear_without_a_new_conversation_on_this_run_returns_the_message(cx: &mut T
         h.choose();
         submit_held(&mut h, "mine");
         reconnect(&mut h, next);
+        assert!(h.read(|view, _| view.is_live() && !view.is_inert()));
         assert!(h.sent().is_empty());
         assert!(h.in_flight().is_empty());
         assert_eq!(h.draft_text(), "mine");

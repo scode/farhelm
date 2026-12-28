@@ -1122,7 +1122,7 @@ fn handed_back_text(why: HandedBack) -> &'static str {
     match why {
         HandedBack::Retracted => "taken back from the queue",
         HandedBack::Refused => "rejected by the host",
-        HandedBack::CutOff => "never sent",
+        HandedBack::CutOff | HandedBack::SkippedConversation => "never sent",
         HandedBack::Possible => "possibly delivered",
     }
 }
@@ -1174,7 +1174,7 @@ fn before_quote(
         HandedBack::Retracted => (RETRACTED_NAMED_TEXT, true),
         HandedBack::Refused if steer => ("Couldn't join the current turn", true),
         HandedBack::Refused => (REFUSED_NAMED_TEXT, true),
-        HandedBack::CutOff => (UNSENT_NAMED_TEXT, false),
+        HandedBack::CutOff | HandedBack::SkippedConversation => (UNSENT_NAMED_TEXT, false),
         HandedBack::Possible => (POSSIBLE_TEXT, true),
     };
     let others = more.count;
@@ -1218,6 +1218,9 @@ fn before_quote(
 
 /// Only the quote can be cut short. Keep the action on a line of its own even when there is no quote.
 struct RecoveryNote {
+    /// A clipped quote cannot reliably fit both the reason and the delivery warning.
+    /// This line shares the note's lifetime, including when only the count remains.
+    skipped: Option<HostSentence>,
     sentence: HostSentence,
     quoted: bool,
     reminder: Option<HostSentence>,
@@ -1408,6 +1411,8 @@ pub(crate) const COMPOSER_ID: &str = "direct-agent-composer";
 pub(crate) const SENDING_ID: &str = "direct-agent-sending";
 pub(crate) const HELD_ID: &str = "direct-agent-held";
 pub(crate) const TRANSCRIPT_STOP_ID: &str = "direct-agent-transcript-stop";
+pub(crate) const SKIPPED_ID: &str = "direct-agent-skipped-conversation";
+pub(crate) const SKIPPED_ROW_ID: &str = "direct-agent-skipped-conversation-row";
 pub(crate) const NOTE_ID: &str = "direct-agent-note";
 pub(crate) const CLEAR_REFUSAL_ID: &str = "direct-agent-clear-refusal";
 pub(crate) const NOTE_ROW_ID: &str = "direct-agent-note-row";
@@ -1661,11 +1666,10 @@ struct CatchUp {
 }
 
 /// Once the conversation has a name, the host can queue prompts while setting it up.
-fn opening(pending: Option<&PendingChange>) -> bool {
-    matches!(
-        pending.map(|p| p.kind),
-        Some(PendingKind::Clear { named: false, .. })
-    )
+fn opening(pending: Option<&PendingChange>) -> Option<u64> {
+    pending
+        .filter(|p| matches!(p.kind, PendingKind::Clear { named: false, .. }))
+        .map(|p| p.id)
 }
 
 /// What one frame showed that Escape, Ctrl+C or Stop turn can act on. A press goes by the frame on screen, never by the
@@ -3534,7 +3538,10 @@ impl DirectAgentView {
                 let was_opening = opening(self.unanswered.as_ref().map(|u| &u.change));
                 let now_opening = opening(pending.as_ref());
                 if was_opening != now_opening {
-                    self.outbox.borrow_mut().clearing(now_opening);
+                    match now_opening {
+                        Some(id) => self.outbox.borrow_mut().observe_opening(id),
+                        None => self.outbox.borrow_mut().clearing(false),
+                    }
                 }
                 Some(pending.clone())
             }
@@ -3875,12 +3882,15 @@ impl DirectAgentView {
         self.outbox.borrow_mut().snapshot(
             run,
             self.conversation,
-            clearing,
+            clearing.is_some(),
             &ledger,
             accepted,
             &parts.record,
             self.transcript.undelivered(),
         );
+        if let Some(id) = clearing {
+            self.outbox.borrow_mut().observe_opening(id);
+        }
         // These need no editor decision. A hidden pane can account for them
         // immediately without parking the attachment for another draw.
         for entry in &mut self.outbox.borrow_mut().entries {
@@ -10787,12 +10797,30 @@ impl DirectAgentView {
                     .clone()
                     .find(|(_, _, place, _)| *place == Place::History)
             });
+        // A skipped conversation changes the explanation, not the delivery status. Group
+        // these with other unsent prompts so a mixed count still says they never went out.
+        let delivery = |why| match why {
+            HandedBack::SkippedConversation => HandedBack::CutOff,
+            other => other,
+        };
+        let mut skipped = 0;
         let mut counts = Counts::default();
         for (why, message, _, _) in entries {
+            skipped += usize::from(why == HandedBack::SkippedConversation);
             if !lead.is_some_and(|(_, named, _, _)| std::ptr::eq(named, message)) {
-                counts.add(why, &message.text, message.attachments.len());
+                counts.add(delivery(why), &message.text, message.attachments.len());
             }
         }
+        let skipped = match skipped {
+            0 => None,
+            1 => Some(
+                HostSentence::new(SKIPPED_ID)
+                    .text("1 prompt wasn't sent because the conversation changed again."),
+            ),
+            n => Some(HostSentence::new(SKIPPED_ID).text(format!(
+                "{n} prompts weren't sent because the conversation changed again."
+            ))),
+        };
         let sentence = HostSentence::new(NOTE_ID);
         let dock_open = self.dock_open();
         // The lead's chips came back with it only if it went into the editor. All other
@@ -10810,6 +10838,7 @@ impl DirectAgentView {
         });
         let Some((why, message, place, steer)) = lead else {
             return (counts.count > 0).then(|| RecoveryNote {
+                skipped,
                 sentence: sentence.text(others_unsent_text(counts, closed || dock_open)),
                 quoted: false,
                 reminder,
@@ -10824,14 +10853,16 @@ impl DirectAgentView {
                 }
                 HandedBack::Refused => REFUSED_TEXT,
                 HandedBack::CutOff => UNSENT_TEXT,
+                HandedBack::SkippedConversation => "This prompt is back in the editor.",
                 HandedBack::Possible => unreachable!("possible delivery stays in history"),
             };
             let sentence = sentence.text(text);
             return Some(RecoveryNote {
+                skipped,
                 sentence: if counts.count == 0 {
                     sentence
                 } else {
-                    sentence.text(more_unsent_text(why, counts, closed || dock_open))
+                    sentence.text(more_unsent_text(delivery(why), counts, closed || dock_open))
                 },
                 quoted: false,
                 reminder,
@@ -10840,6 +10871,7 @@ impl DirectAgentView {
         let prompt = message.handed();
         let words = before_quote(why, steer, &prompt, counts, closed, dock_open);
         Some(RecoveryNote {
+            skipped,
             sentence: named_prompt(sentence.text(words), &prompt),
             quoted: true,
             reminder,
@@ -10997,6 +11029,9 @@ impl DirectAgentView {
         let mut rows = Vec::new();
         let closed = self.closed().is_some();
         if let Some(note) = self.recovery_note(closed) {
+            if let Some(reason) = note.skipped {
+                rows.push(warning(SKIPPED_ROW_ID, reason).into_any_element());
+            }
             rows.push(
                 warning(NOTE_ROW_ID, note.sentence)
                     .when(note.quoted, |row| row.line_clamp(2).text_ellipsis())
