@@ -7,7 +7,6 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`visible-yolo`](reports/visible-yolo.report.md) landed 2026-12-26 in #6923: Show a switch to YOLO before launching.
 - [`resize-history`](reports/resize-history.report.md) landed 2026-12-26 in #6926: Keep terminal history when resizing.
 - [`recipe-delete-keeps-snapshots`](reports/recipe-delete-keeps-snapshots.report.md) landed 2026-12-27 in #6940: Keep usable Tensorlake snapshots on Cancel and restore survivors after failed recipe deletion.
-- [`chat-restart-missing-folder-test`](reports/chat-restart-missing-folder-test.report.md) landed 2026-12-27 in #6942: Test that Restart refused for a missing or repointed folder keeps the original chat agent connected.
 - [`mac-dictation-activation-modifiers`](reports/mac-dictation-activation-modifiers.report.md) landed 2026-12-27 in #6944: Ignore modifiers held on Mac activation until released and pressed again for dictation.
 - [`delete-empty-tensorlake-without-key`](reports/delete-empty-tensorlake-without-key.report.md) landed 2026-12-27 in #6943: Let Delete remove a failed Tensorlake entry without a key when no sandbox ID or creation request is recorded, and warn about possible leftovers.
 - [`uninstall-retained-keys`](reports/uninstall-retained-keys.report.md) landed 2026-12-27 in #6949: Explain which keys stay on the host.
