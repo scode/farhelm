@@ -31,8 +31,9 @@ Each registration has five fields:
 - **Command:** the executable to run — a program name on `PATH` (such as `my-agent`), an absolute path
   (`/opt/bin/my-agent`), or a path under `~/` (`~/bin/my-agent`). Enter only the executable, with no arguments or
   placeholders; Farhelm invokes the same command on every host.
-- **Supports session resumption:** enable this if your agent accepts `--resume <id>` to reopen a previous conversation.
-  Farhelm passes `--resume <id>` when you launch with a conversation ID and when you use **Restart**.
+- **Supports session resumption:** off by default; enable this if your agent accepts `--resume <id>` to reopen a
+  previous conversation on **Agent**-tab launches (**Command**-tab launches use their own resume command regardless of
+  this switch). Farhelm passes `--resume <id>` when you launch with a conversation ID and when you use **Restart**.
 - **Supports session reporting:** enable this if your agent (or a wrapper around it) reports its conversation ID to
   Farhelm using `farhelm custom-agent report-conversation --id <id>`.
 
@@ -46,7 +47,10 @@ build:
 
 Editing a registration does not alter sessions that are already running — they keep the commands and capabilities they
 started with, while **Restart with** picks up the updated registration. If you delete a registration, existing sessions
-keep their saved resume command and fall back to showing the agent's ID in the session list.
+keep their saved resume command and fall back to showing the agent's ID in the session list. When **Restart with…** is
+blocked because **Supports session resumption** is off or the registration was deleted, Farhelm offers an **Open
+Settings → Custom agents** button that opens that agent's switch directly (or opens **Add custom agent** with its ID
+pre-filled if deleted).
 
 ## Using a custom agent
 

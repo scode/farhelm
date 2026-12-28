@@ -27,28 +27,32 @@ notify you). Full CLI instructions are only printed when an agent actually runs 
 
 Agents fall into three groups depending on what their CLI supports:
 
-- **Automatic per-launch hooks:** [Claude Code](/docs/agents/claude/), [Codex](/docs/agents/codex/),
+- **Automatic per-launch hooks:** [Claude Code](/docs/agents/claude/), [Codex](/docs/agents/codex/) (terminal mode),
   [Muse](/docs/agents/muse/), [Goose](/docs/agents/goose/), [Pi](/docs/agents/pi/), and [OMP](/docs/agents/omp/) receive
   Farhelm's hook or tracking extension through launch arguments for that run only. Nothing is written into your own
-  agent config files. (Codex is the one small exception: Farhelm writes a temporary Farhelm-named per-session profile
-  file in Codex's config folder without touching your `config.toml`, and removes it on **Restart** or **Delete** — see
-  [The profile Farhelm writes](/docs/agents/codex/#the-profile-farhelm-writes).)
+  agent config files. (Terminal Codex is the one small exception: Farhelm writes a temporary Farhelm-named per-session
+  profile file in Codex's config folder without touching your `config.toml`, and removes it on **Restart** or **Delete**
+  — see [The profile Farhelm writes](/docs/agents/codex/#the-profile-farhelm-writes).)
 - **Opt-in hook files on disk:** [Grok](/docs/agents/grok/#setup) and
   [Antigravity](/docs/agents/antigravity/#set-up-restart) (terminal mode) load hooks from their own config folders
   rather than from launch flags. This setup is off by default; Farhelm asks before installing its hook file
   (`~/.grok/hooks/farhelm.json` for Grok, or Farhelm's plugin folder for Antigravity) and lets you toggle it in
   **Settings → Agents**. Because the files live in the agent's config folder, they stay on disk if you later turn the
-  setting off (Settings shows the path to delete) and only answer the agent quietly when you run Grok or Antigravity
-  outside Farhelm. These persistent hooks do not carry the `farhelm agent` instructions pointer.
+  setting off or uninstall Farhelm (both Settings and uninstall name the path to delete) and only answer the agent
+  quietly when you run Grok or Antigravity outside Farhelm or after uninstalling. These persistent hooks do not carry
+  the `farhelm agent` instructions pointer.
 - <span id="antigravity-farhelm-needs-no-hooks"></span>**Protocol-native (no hooks needed):**
-  [Antigravity (Farhelm)](/docs/agents/antigravity/#antigravity-farhelm) reports its conversation directly over the
-  agent protocol and receives Farhelm's instructions in its system prompt. It needs no hooks and has no hook setup
-  switch.
+  [Antigravity (Farhelm)](/docs/agents/antigravity/#antigravity-farhelm) and **Codex (Farhelm)** report their
+  conversations directly over the agent protocol and receive Farhelm's instructions over the protocol (in the system
+  prompt for Antigravity (Farhelm), or appended to developer instructions when readable cleanly for Codex (Farhelm)).
+  They need no hooks and have no hook setup switch.
 
 OpenCode has no conversation hooks in Farhelm, so **Restart** is not offered for OpenCode sessions.
 
 [Custom commands](/docs/agents/custom-commands/#declaring-the-agent) get the same per-launch hooks whenever you declare
-an **Agent type** and put `{farhelm_args}` in your command.
+an **Agent type** and put `{farhelm_args}` in your command — with one exception: if a custom command declared as Claude
+Code passes `--settings` before a bare `--`, Farhelm leaves out its tracking hooks so it does not override your
+settings, and **Restart** may be unavailable.
 
 ## What you will see
 
@@ -64,9 +68,9 @@ There are a few visible traces you may still notice because of how individual ag
   that Codex config folder (or in a trusted project's `.codex/` folder) also run on that launch.
 - **Agent hook inspectors:** running an agent's own hook viewer (such as `/hooks` in Claude Code) shows Farhelm's entry
   for the current session.
-- **When Restart becomes available:** Claude Code reports its conversation at startup, whereas Codex, Muse, and
-  Antigravity report only after you send your first prompt. Until that first report arrives, **Restart** stays
-  unavailable.
+- **When Restart becomes available:** Claude Code reports its conversation at startup, whereas Codex, **Codex
+  (Farhelm)**, Muse, and Antigravity report only after you send your first prompt. Until that first report arrives,
+  **Restart** stays unavailable.
 
 ## Turning it off
 
@@ -87,8 +91,9 @@ starts, so restart the supervisor on that host after changing them:
   their child processes remain under session ownership.)
 
 - **`FARHELM_AGENT_INSTRUCTIONS=off`** removes the one-line `farhelm agent` pointer and the blocked-agent instruction
-  from every agent — including [Antigravity (Farhelm)](/docs/agents/antigravity/#antigravity-farhelm) — while keeping
-  conversation tracking and **Restart** enabled.
+  from every agent — including [Antigravity (Farhelm)](/docs/agents/antigravity/#antigravity-farhelm) and **Codex
+  (Farhelm)** (for Codex (Farhelm), this applies to new conversations and future compactions rather than erasing earlier
+  thread history) — while keeping conversation tracking and **Restart** enabled.
 
 For Grok and Antigravity (terminal mode), you can also turn off hook installation in **Settings → Agents** and remove
 the hook file path shown there.
@@ -107,10 +112,13 @@ own log file showing whether hooks were added, skipped, or failed to report, and
 
 A few common reasons **Restart** is unavailable even when hooks are healthy:
 
-- You have not sent a first prompt yet in Codex, Muse, or Antigravity.
+- You have not sent a first prompt yet in Codex, **Codex (Farhelm)**, Muse, or Antigravity.
 - Opt-in hook setup is still turned off for Grok or Antigravity.
+- A custom command declared as Claude Code passed its own `--settings` flag before `--`, causing Farhelm to skip its
+  tracking hooks.
 - The conversation file on disk was removed, moved, or compressed after the hook reported it — Farhelm refuses to guess
-  another conversation.
+  another conversation. (For Claude Code, once a turn has finished, **Restart** resumes by ID without checking for the
+  file on disk; before a finished turn, a missing file starts fresh and notifies the session bell.)
 - Nested wrapper scripts around [OMP](/docs/agents/omp/) prevented Farhelm from verifying the foreground process.
 
 If Farhelm did not capture a conversation — or if you turned hooks off — you can still resume manually. Grab the

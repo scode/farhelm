@@ -33,7 +33,8 @@ The installer places two things in your home folder and leaves everything else u
 
 - `~/Applications/Farhelm.app` — the desktop app, which bundles everything Farhelm needs: the
   [helm](/docs/how-it-works/the-pieces/) (which tracks your hosts and serves the UI) and the local
-  [supervisor](/docs/how-it-works/the-pieces/) (which keeps sessions on your Mac running).
+  [supervisor](/docs/how-it-works/the-pieces/) (which keeps sessions on your Mac running). Keep it in `~/Applications`
+  rather than moving it to `/Applications` so automatic updates keep working.
 - `~/.local/bin/farhelm` — a link into the app so you can run `farhelm` from a terminal when `~/.local/bin` is on your
   `PATH`. If you already have your own `farhelm` file there, the installer keeps a copy under a renamed filename in the
   same folder and tells you where it went.

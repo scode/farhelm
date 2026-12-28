@@ -32,7 +32,7 @@ The **Destination** section at the top of the session launcher sets the host, th
   alt="The Destination section of the session launcher showing the Folder and Managed checkout switch, the Host menu, the Folder field, and the recent folders dropdown."
 />
 
-**Host** lists your Mac and any [remote hosts](/docs/get-started/add-a-remote-host/) you have added. When you have sandbox or container recipes set up, the same menu also offers **New sandbox** for a [sandbox session](/docs/using/tensorlake-sandboxes/#give-each-session-its-own-sandbox) (a session in a Tensorlake sandbox of its own, created from a recipe when the session starts) and **New container** for an experimental [container session](/docs/agents/containerized-sessions/).
+**Host** lists your Mac and any [remote hosts](/docs/get-started/add-a-remote-host/) you have added. The same menu also offers **New sandbox** for a [sandbox session](/docs/using/tensorlake-sandboxes/#give-each-session-its-own-sandbox) (a session in a Tensorlake sandbox of its own, created from a recipe when the session starts — always listed, and tagged **needs setup** with a link to **Settings → Tensorlake** until configured), and **New container** for an experimental [container session](/docs/agents/containerized-sessions/) whenever a host has usable Podman.
 
 For an existing folder, enter an absolute path or a `~` path (`~` expands once to your home folder on the chosen host; relative paths and `~user` forms are refused). Click **Browse** to pick a folder on that host one level at a time. On a connected host, Farhelm checks the path shortly after you stop typing and warns under **Folder** if the path does not exist.
 
@@ -47,7 +47,7 @@ Below Destination, the **Agent** tab covers built-in coding agents, registered [
   alt="The Agent tab showing agent choices and the Model field."
 />
 
-Leave **Model** blank to use the agent's own default. Earlier model versions sit under **Older models** in the list, and picking a model that belongs to another agent switches to that agent for you. Some agents — such as [Grok](/docs/agents/grok/) — do not take a model choice. To run Antigravity in Farhelm's experimental transcript and prompt editor instead of its terminal UI, choose [Antigravity (Farhelm)](/docs/agents/antigravity/#antigravity-farhelm) from the agent list.
+Leave **Model** blank to use the agent's own default. Earlier model versions sit under **Older models** in the list, and picking a model that belongs to another agent switches to that agent for you. Some agents — such as [Grok](/docs/agents/grok/) — do not take a model choice. To run Antigravity or Codex in Farhelm's experimental transcript and prompt editor instead of a terminal UI, choose [Antigravity (Farhelm)](/docs/agents/antigravity/#antigravity-farhelm) or **Codex (Farhelm)** (see [Codex](/docs/agents/codex/)) from the agent list.
 
 <Screenshot
   name="start-a-session/effort-and-permissions"
@@ -64,13 +64,13 @@ Expand **More options** at the bottom of the form to set an optional **Wrapper p
 
 For supported agents, the **Initial prompt** box above **More options** sends a first message automatically as soon as the session starts. Press `Enter` inside the box for line breaks; it does not submit the launcher.
 
-An initial prompt is sent once for that launch only. **Restart**, **Clone**, and **Replace** never repeat it, though a [launch template](/docs/using/launch-templates/) can supply one on every launch. Goose, Pi, shells, and command launches do not offer an initial prompt.
+An initial prompt is sent once for that launch only. **Restart**, **Clone**, and **Replace** never repeat it, though a [launch template](/docs/using/launch-templates/) can supply one on every launch. Goose, Pi, custom agents, shells, and command launches do not offer an initial prompt.
 
 ### Continue a conversation you know
 
 Under **More options**, agent launches offer a one-time field to open an existing conversation instead of starting fresh. Depending on the agent, it is labelled **Conversation ID**, **Session ID**, or **Session file**. Leave it blank for a fresh start.
 
-Farhelm passes the value straight to the agent without checking whether the conversation exists, and never saves it in recent setups, templates, or later **Clone** launches. For agents that take a session file (Pi and OMP), use an absolute path or a path relative to the session folder, not `~`. This option is not available when creating a new managed checkout or a command launch. For OpenCode, Farhelm cannot track a conversation opened this way, so **Restart** will not be available on that session later.
+For most agents, Farhelm passes the value straight to the agent without checking whether the conversation exists, and never saves it in recent setups, templates, or later **Clone** launches. For **Codex (Farhelm)**, Farhelm verifies that the ID belongs to a root conversation saved by Codex (Farhelm) on that host in the same folder, checks for an active goal (asking before resuming if active or unknown), and does not allow named starts in a new sandbox or container. For agents that take a session file (Pi and OMP), use an absolute path or a path relative to the session folder, not `~`. This option is not available when creating a new managed checkout or a command launch. For OpenCode, Farhelm cannot track a conversation opened this way, so **Restart** will not be available on that session later.
 
 ## Confirm a YOLO launch
 
@@ -147,7 +147,7 @@ Enter the repository as `owner/repo`; repositories you have used before appear a
 - If you supply a session name, Farhelm keeps your spelling as the title and derives the folder name from it (`repo-<slug>`).
 - Cloning a managed-checkout session starts in a fresh clone of the same repository (defaulting to `<title>-clone`), whereas **Replace with** stays in the existing checkout with your changes intact.
 
-When the session starts, Farhelm refreshes its local repository cache, clones the repository using your normal Git credentials on that host (or a configured GitHub token in sandboxes and containers), runs any configured post-clone command, and then starts the agent. On a normal terminal session, those steps run visibly in the terminal so you can follow progress or answer credential prompts. For [Antigravity (Farhelm)](/docs/agents/antigravity/#antigravity-farhelm), which has no terminal, cloning runs non-interactively and reports progress as notices while starting.
+When the session starts, Farhelm refreshes its local repository cache, clones the repository using the GitHub token chosen for that host (for `github.com` HTTPS clones on SSH hosts, sandboxes, and containers alike) or your normal Git credentials on that host, runs any configured post-clone command, and then starts the agent. On a normal terminal session, those steps run visibly in the terminal so you can follow progress or answer credential prompts. For [Antigravity (Farhelm)](/docs/agents/antigravity/#antigravity-farhelm) and **Codex (Farhelm)**, which have no terminal, cloning runs non-interactively and reports progress as notices while starting.
 
 Sessions running in a managed checkout carry a branch icon in the [session list](/docs/using/session-list/). When you delete the last session using a managed checkout on your Mac or a remote host, Farhelm moves that folder to the **trash** so you can clean it up from the session list (see [Stop, restart, and resume](/docs/using/stop-restart-resume/)). In a sandbox or container session, deleting the session removes the checkout permanently.
 
@@ -159,19 +159,19 @@ By default, **Settings → Checkouts → Keep a checkout ready for faster launch
 
 There are a few practical tradeoffs to keep in mind:
 
-- **Extra disk space.** Farhelm keeps one extra copy per repository and host. Unused copies are cleaned up automatically after 30 days, or on your next checkout of that repository after you turn the setting off.
+- **Extra disk space.** Farhelm keeps two cached copies per repository and host: a ready checkout (while this switch is on) and a shared repository cache (kept regardless of the switch). Turning the switch off asks connected hosts to discard unused ready checkouts right away (busy repositories and offline hosts discard theirs on the next checkout of that repository). Unused ready checkouts and repository caches are cleaned up automatically after 30 days at startup and in a daily sweep, and you can remove both manually on any connected host with **Settings → Checkouts → Clear cache**.
 - **No interactive prompts during background preparation.** Farhelm updates the cached copy through your login shell without prompting for credentials. If Git needs an interactive prompt, background preparation quietly stops and your next launch clones normally in the terminal.
-- **Updating an earlier clone rather than a brand-new clone.** Unchanged files keep their earlier modification times, and Git hooks or checkout filters run when the background copy is built and then only for incoming updates when you launch. Your configured post-clone command still runs only at launch, inside the final session folder.
+- **Updating an earlier clone rather than a brand-new clone.** Unchanged files keep their earlier modification times, and Git hooks or checkout filters run when the background copy is built and then for incoming updates at launch (checking for changed files before updating can also run a configured Git filter on a file a hook modified). Your configured post-clone command still runs only at launch, inside the final session folder.
 
 If you prefer a completely fresh clone every time or want to save disk space, turn **Keep a checkout ready for faster launches** off in [Settings](/docs/using/settings/).
 
 ## Folder trust
 
-Claude, Codex, Muse, Pi, and standard Antigravity ask whether you trust a folder (or its project settings and extensions) before running hooks or commands from it.
+Claude, Codex (including **Codex (Farhelm)**), Muse, Pi, and standard Antigravity ask whether you trust a folder (or its project settings and extensions) before running hooks or commands from it.
 
 On your Mac, SSH hosts, and standalone Tensorlake sandboxes added with **Add host**, automatic folder trust is **off by default** — you answer the agent's prompt yourself in the terminal, and Farhelm never types into it on your behalf. While an agent's trust question is visible and its switch is off, Farhelm shows a small notice above the terminal linking straight to that agent's setting, with a **Don't show again** option if you prefer answering manually.
 
-To grant trust automatically on new launches for an agent, turn on its switch under **Settings → Agents** (see [Settings](/docs/using/settings/)). That setting applies to **New**, **Clone**, **Restart with**, **Replace with**, and agent-requested launches; plain **Restart** and **Replace** keep the session's original trust choice.
+To grant trust automatically on new launches for an agent, turn on its switch under **Settings → Agents** (see [Settings](/docs/using/settings/)). That setting applies to **New**, **Clone**, **Restart with**, **Replace with**, and agent-requested launches; plain **Restart** and **Replace** keep the session's original trust choice. **Codex (Farhelm)** shares terminal Codex's **Trust folders automatically in Codex** switch; with it off, starting Codex (Farhelm) in a new folder can still cause Codex itself to save trust before your first message.
 
 NOTE: Claude has no launch flag for folder trust, so enabling Claude's switch has Farhelm edit Claude's own settings file on that host before launching. On an existing folder, that trust entry remains after the session ends; on a new managed checkout, Farhelm tries to remove the entry when the checkout moves to the trash. Because this modifies Claude's config file directly, it is best effort and off by default.
 
@@ -181,8 +181,8 @@ In a [sandbox session](/docs/using/tensorlake-sandboxes/) or [container session]
 
 A launch can fail either before a session is created or after the host starts it:
 
-- **Refused before creation.** If the folder does not exist, the choices are invalid, the host is unreachable, a Tensorlake sandbox is still suspending, or a suspended host does not wake within 60 seconds, no session is created. If you were waiting, the session launcher reopens with your draft intact and a **Not launched.** warning beside **Launch** (folder errors also highlight the **Folder** field). If you had already switched to another session, a notice lets you reopen that draft with its error — pressing `Cmd+N` or **+** also brings that waiting draft back instead of discarding it.
-- **Failed after creation.** Once the host accepts the launch, the session appears in the sidebar. Its status shows **Error** if the program could not be started (for example, an agent that is not installed on that host or a failed [Antigravity (Farhelm)](/docs/agents/antigravity/#antigravity-farhelm) connection), or **Exited** with the exit code if the process started and then quit (including a command launch or wrapper whose shell could not find a program).
+- **Refused before creation.** If the folder does not exist, the choices are invalid, the host is unreachable, a Linux host has no working `systemd` user manager, a Tensorlake sandbox is still suspending, or a suspended host does not wake within 60 seconds, no session is created. If you were waiting, the session launcher reopens with your draft intact and a **Not launched.** warning beside **Launch** (folder errors highlight **Folder**, and setup refusals such as a missing Tensorlake key offer a button straight to the relevant **Settings** section). If the connection dropped after you pressed **Launch**, the warning omits **Not launched.** because the session may still start — check the session list before trying again. If you had already switched to another session, a notice lets you reopen that draft with its error; pressing `Cmd+N`, **+**, or a quick-launch shortcut also brings that waiting draft back instead of discarding it.
+- **Failed after creation.** Once the host accepts the launch, the session appears in the sidebar. Its status shows **Error** if the program could not be started (for example, an agent that is not installed on that host or a failed [Antigravity (Farhelm)](/docs/agents/antigravity/#antigravity-farhelm) or **Codex (Farhelm)** connection), or **Exited** with the exit code if the process started and then quit (including a command launch or wrapper whose shell could not find a program).
 
 If a managed checkout fails during cloning or the post-clone command, the session remains in the sidebar with its partial output so you can inspect the error and delete it when done.
 

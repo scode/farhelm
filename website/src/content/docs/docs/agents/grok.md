@@ -22,16 +22,17 @@ writes that file unless you opt in. The first time you pick **Grok Build 2.x** i
 - **Don't ask again**: dismisses the launcher prompt across Farhelm without launching.
 
 You can also change this setting or restore dismissed prompts any time under **Settings** → **Agents** → **Grok Build
-2.x** (**Set up conversation hooks on all hosts**).
+2.x** (**Set up conversation hooks on all hosts at launch**).
 
 When enabled, Farhelm creates and keeps updated `~/.grok/hooks/farhelm.json` (or `$GROK_HOME/hooks/farhelm.json` if the
 supervisor has `GROK_HOME` set) before each Grok launch. Any manual hooks you have in other files keep working.
 
 :::note
 
-The hook file persists on each host and runs in Grok sessions started outside Farhelm too (outside Farhelm it only
-answers Grok silently). Turning the setting off leaves the file in place; to remove it, delete
-`~/.grok/hooks/farhelm.json` (or `$GROK_HOME/hooks/farhelm.json`).
+The hook file persists on each host and runs in Grok sessions started outside Farhelm too (outside Farhelm — or after
+uninstalling Farhelm with hooks installed by an updated supervisor — it only answers Grok silently). Turning the setting
+off or uninstalling Farhelm leaves the file in place (uninstall names the path and how to remove it); to remove it,
+delete `~/.grok/hooks/farhelm.json` (or `$GROK_HOME/hooks/farhelm.json`).
 
 :::
 
@@ -84,7 +85,8 @@ Two quirks to expect:
 ## Existing Grok sessions
 
 Sessions and templates created with the retired **Grok (old)** agent remain readable in your session list and
-[Settings](/docs/using/settings/), but Farhelm no longer starts new **Grok (old)** sessions and hides its recent setups.
+[Templates](/docs/using/launch-templates/), but Farhelm no longer starts new **Grok (old)** sessions and hides its
+recent setups.
 
 For an existing **Grok (old)** session, plain **Restart**, **Restart with**, and plain **Replace** are unavailable. Use
 **Replace with…** or **Clone** and switch the agent to **Grok Build 2.x** (or another agent or custom command) to keep

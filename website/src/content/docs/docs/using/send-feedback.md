@@ -28,7 +28,8 @@ Mac until you click **Send**, and agents have no command or way to send feedback
 When you click **Send**, the [helm](/docs/how-it-works/the-pieces/) sends your message over HTTPS to a Farhelm service
 that stores it privately for the maintainer. Your IP address is used only for rate limiting and is not included in the
 feedback. If sending fails — for example, while offline — Farhelm says so and keeps your text in the dialog so you can
-retry or copy it; nothing is queued or retried in the background.
+retry or copy it; nothing is queued or retried in the background. (On a timeout or dropped connection, the message may
+still have arrived, so retrying can send it twice.)
 
 ## Talk in the open
 

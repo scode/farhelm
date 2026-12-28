@@ -23,8 +23,9 @@ agent on one host can do to sessions on others through Farhelm, with your approv
 without asking**. The narrower **Manage sessions on this host without asking** covers session actions only on that same
 host, including a copy's source; it grants no authority over other hosts or templates. Both choices still need Farhelm
 to be open, because the [helm](/docs/how-it-works/the-pieces/) runs inside the app. Host changes (adding, editing or
-removing a host) always need your approval ([Approve what agents do](/docs/using/approve-agent-requests/)). The SSH
-prerequisite for adding a host is in [Add a remote host](/docs/get-started/add-a-remote-host/). It will also cover
+removing a host) and resuming a **Codex (Farhelm)** conversation with an active or unknown goal always need your
+approval ([Approve what agents do](/docs/using/approve-agent-requests/)). The SSH prerequisite for adding a host is in
+[Add a remote host](/docs/get-started/add-a-remote-host/). It will also cover
 [SSH sign-in](/docs/using/manage-hosts/#sign-in-to-a-host): answers you type go straight to SSH and are never stored or
 logged (though if SSH itself prints an answer in its error text, that message can appear locally in **Hosts**). That a
 host's memory of which Farhelm manages it guards against connecting two Farhelms by accident, not against your own
@@ -42,10 +43,12 @@ version or machine details with the request; **Check for announcements** in
 the ntfy server you chose, where anyone who knows the topic can read them. An alert that an agent is blocked also
 carries the reason the agent gave, in its own words, which may include file paths, commands or anything else it wrote.
 And downloading a file from a session's terminal: the helm can read any file the session's account can read on that
-host. `Cmd`-click also opens the saved copy in its default app for Markdown, text and JSON files and common image types
-by default. [**File types to open with Cmd-click**](/docs/using/session-list/#terminal-links) in Settings → Terminal can
-allow any file type you add, including one that may run code in its default app, and warns beside each type Farhelm does
-not recognize as safe. An opened HTML-like page can run browser scripts and send requests to services on your computer,
+host, and files saved on your Mac are marked as downloaded (the macOS quarantine mark, like browser downloads, so macOS
+warns before opening downloaded programs or scripts; saves fail if the drive cannot store that mark). `Cmd`-click also
+opens the saved copy in its default app for Markdown, text and JSON files and common image types by default.
+[**File types to open with Cmd-click**](/docs/using/session-list/#terminal-links) in Settings → Terminal can allow any
+file type you add, including one that may run code in its default app, and warns beside each type Farhelm does not
+recognize as safe. An opened HTML-like page can run browser scripts and send requests to services on your computer,
 including localhost on other ports. Plain clicks only download; check the disclosed host and path first
 ([Work in a session](/docs/using/work-in-a-session/#copy-paste-and-links)). And opening links: with your approval, or a
 host's link permission, an agent on that host can make your browser open a web address, and the local-network permission
@@ -57,25 +60,35 @@ access and other programs using the tunnel
 credentials live inside, with the host's home and checkout kept outside. Rootless Podman supplies containment. Farhelm
 leaves network access, CPU and memory use unrestricted.
 
-It will also cover [Antigravity (Farhelm)](/docs/agents/antigravity/#antigravity-farhelm) sessions. A terminal shows
-what its program prints, but the transcript of such a session is Farhelm's own drawing of what the agent sent, so
-Farhelm shows invisible and direction-changing characters in it as visible escapes, as it does for other text from your
-hosts, in the agent's replies and changes as well as in its approval requests; a copy holds what was drawn. And Farhelm
-offers that agent no terminal and no file reading or writing through the protocol: the agent runs commands and edits
+It will also cover [Antigravity (Farhelm)](/docs/agents/antigravity/#antigravity-farhelm) and
+[Codex (Farhelm)](/docs/agents/codex/#codex-farhelm) sessions. A terminal shows what its program prints, but the
+transcript of such a session is Farhelm's own drawing of what the agent sent, so Farhelm shows invisible and
+direction-changing characters in it as visible escapes (while keeping real emoji intact), as it does for other text from
+your hosts, in the agent's replies, changes, question forms, and approval requests; a copy holds what was drawn. Farhelm
+offers those agents no terminal and no file reading or writing through the protocol: the agent runs commands and edits
 files with its own tools under your account on the host, as it would in a terminal, and Farhelm adds no access of its
-own.
+own. For **Codex (Farhelm)**, Farhelm never sends a Codex API endpoint, refuses command approvals, and warns that with
+automatic folder trust off Codex itself can still save trust for a new project before the first message.
 
 It will also cover Tensorlake's API, which the helm calls over HTTPS with your saved API key (including automatic status
-checks and idle auto-suspension for registered sandboxes), Farhelm's own SSH key for those sandboxes, and the API key,
-GitHub tokens and agent endpoint tokens stored unencrypted on the helm's machine. It will also cover the
+checks, idle auto-suspension for registered sandboxes, and checking which recorded sandboxes and snapshots a replacement
+key can see before saving it), Farhelm's own SSH key for those sandboxes, and the API key, GitHub tokens and agent
+endpoint tokens stored unencrypted on the helm's machine. Forgetting an unreachable container host (**Forget this
+host**) or forgetting a Tensorlake sandbox that no saved key can confirm — or uninstalling a remote host while its data
+folder stays on disk — leaves any credentials Farhelm delivered there in place if that machine or sandbox still exists,
+so delete them there or revoke them with the vendor. It will also cover the
 [configuration export](/docs/using/settings/#export--import), which leaves secrets out unless you check **Include
 credentials (unencrypted)** (in which case it holds them in plain text and should be deleted once imported), leaves SSH
 host outbound tunnels out unless you check **Include SSH host outbound tunnels**, and leaves your pinned microphone
-choice local. Farhelm never stores Claude Code or Codex subscription logins or sends them to your hosts; the only agent
-credentials it supplies are API endpoints. A recipe's
+choice and kept voice recordings local. Farhelm never stores Claude Code or Codex subscription logins or sends them to
+your hosts; the only agent credentials it supplies are API endpoints. When a host or recipe has a chosen GitHub token,
+Farhelm passes it to Git for `github.com` over HTTPS through the process environment (without editing Git configuration
+files on SSH hosts), replacing your own Git credential helpers for `github.com` and preventing Git from handing the
+token to other helpers to save. A recipe's
 [tunnels to your side](/docs/using/tensorlake-sandboxes/#tunnels-to-your-side) — and SSH host outbound tunnels
 configured in Host settings → **Tunnels** — bind `127.0.0.1` ports on the remote host while connected and let anything
 running there (including other users on a shared SSH host) reach the configured services through the helm's machine.
 These tunnels use the host's existing connection, including your SSH configuration and **ProxyJump**. Voice dictation
-uses macOS microphone permission, does no transcription, and makes no external network call: audio is encoded locally as
-a WAV and uploaded directly to the session's host over the existing host connection.
+uses macOS microphone permission, does no transcription, and makes no external network call: audio is written privately
+on disk on your Mac as a WAV while recording and if kept after an interruption (until delivered or discarded), and
+uploaded directly to the session's host over the existing host connection.

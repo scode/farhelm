@@ -33,10 +33,23 @@ A sandbox or another container cannot itself host containers.
 Farhelm checks your Linux remote hosts in the background whenever you open the session launcher. You can also inspect
 every container host's status and run a fresh check with **Refresh** under **Settings → Containers** (see
 [Settings](/docs/using/settings/)). If a host cannot run new containers, both the session launcher and **Settings →
-Containers** tell you why; existing containers on that host keep running and stay reachable.
+Containers** tell you why; existing containers on that host keep running and stay reachable. If a usable host's account
+does not have `systemd` lingering enabled, containers and sessions may end when the account's last login closes
+(including when closing Farhelm ends its SSH connection) — both the session launcher and **Settings → Containers** warn
+about this and offer a **Keep sessions running** button to turn lingering on for that account (or show the
+administrator's `sudo loginctl enable-linger` command if refused).
 
-While containers or built recipe images still exist on a container host, Farhelm will not let you remove or retarget
-that host. Clean up the listed containers or recipes first so Farhelm does not lose its path to delete them.
+While containers or built recipe images still exist on a container host:
+
+- **Address changes**: you can edit the SSH destination in **Host settings** only when Farhelm confirms the new address
+  reaches the same machine and account (asking for SSH sign-in right under the Destination field if needed). Toggling
+  **Tailscale host** remains blocked.
+- **Uninstall**: Farhelm refuses **Uninstall** before changing anything on the host until those containers and images
+  are cleaned up.
+- **Remove and Forget**: **Remove** refuses while the machine is reachable so Farhelm does not lose its path to clean
+  up. If the machine is gone, unreachable, or cannot be confirmed, **Remove** offers **Forget this host** (confirming
+  **Forget host**, which always asks even with **Remove hosts without asking** on) to drop Farhelm's records without
+  touching anything left on that machine — including delivered credentials.
 
 ## Recipes and images
 
@@ -46,8 +59,9 @@ Ubuntu packages, agent credentials, optional GitHub token, and outbound tunnels:
 
 - **Base image:** choose **Managed Ubuntu** (which works for both Tensorlake sandboxes and containers) or a custom
   **container image** with a login user (containers only). A custom base must run systemd as init, allow passwordless
-  `sudo`, be Ubuntu or Debian with `apt`, and include `bash`, `curl`, and `git`. Tensorlake image and snapshot bases
-  cannot run in containers, and container-only recipes do not ask for a sandbox size.
+  `sudo`, be Ubuntu or Debian with `apt`, and include `bash`, `curl`, and `git`. You cannot use an image Farhelm built
+  (or one built on top of one) as a base, Tensorlake image and snapshot bases cannot run in containers, and
+  container-only recipes do not ask for a sandbox size.
 - **Credentials and tunnels:** any [named credentials](/docs/using/tensorlake-sandboxes/#save-named-credentials) and
   [outbound tunnels](/docs/using/tensorlake-sandboxes/#tunnels-to-your-side) selected in the recipe are delivered when
   each container connects, never baked into the built image.
@@ -55,16 +69,19 @@ Ubuntu packages, agent credentials, optional GitHub token, and outbound tunnels:
 Farhelm keeps built images per recipe and container host. Unlike Tensorlake (where you build a snapshot manually first),
 launching a container session for a recipe builds any missing image on that container host automatically during the
 first launch. **Settings → Recipes** lists your Tensorlake account and each eligible container host separately under
-each recipe so you can see where the recipe is ready, what is blocking it, and where cleanup is pending. Cached
-container images refresh automatically after 24 hours, after a Farhelm version change, or when you trigger **Rebuild**
-for that host under **Settings → Recipes**. If a Podman check or build fails, Farhelm shows the command's error output
+each recipe so you can see where the recipe is ready, what is blocking it, and where cleanup is pending. Farhelm's
+prepared supervisor layer on top of the built software image refreshes automatically after 24 hours or after a Farhelm
+version change; editing a recipe's base image or packages does not auto-rebuild on launch — **Settings → Recipes** and
+the session launcher warn that the recipe changed since the image was built, and new containers keep using the old image
+until you click **Rebuild** for that host. If a Podman check or build fails, Farhelm shows the command's error output
 and exit status, and the previous working image stays in use. Superseded images Farhelm built are cleaned up once no
 container uses them; your own base images are never deleted.
 
 ## Starting a container session
 
 Open the [session launcher](/docs/using/start-a-session/) with **+** (New session), select **New container** in the host
-menu, and pick a **Recipe** and a **Container host**.
+menu, and pick a **Recipe** and a **Container host**. You can also click **Save as template** in the launcher to save a
+**New container** setup directly.
 
 From there you can either start from a [managed checkout](/docs/using/start-a-session/#start-from-a-managed-checkout)
 (cloned inside the container, using your default checkout folder if configured or the container's home folder otherwise)
@@ -109,24 +126,27 @@ Because a container has its own running processes and filesystem, stopping, susp
   when known. Unlike Tensorlake sandboxes, Farhelm never auto-suspends idle Podman containers. Marking several sessions
   in the [session list](/docs/using/session-list/#mark-several-sessions) also lets you **Stop**, **Stop and suspend**,
   **Suspend**, or **Resume** containers together.
-- **Container host reboots and unexpected stops:** if the container host reboots, or something stops or out-of-memory
-  kills the container outside Farhelm, the container keeps its files and shows as **Stopped** (not **Suspended**). When
-  your [helm](/docs/how-it-works/the-pieces/) reconnects to the container host, it tries once to start the container
-  automatically; you can also start it manually with **Resume** or by launching on it. After it comes back, sessions
-  that were running come back **exited** (if the container stopped on the same boot) or **interrupted** (if the
+- **Container host reboots and unexpected stops:** if the container host reboots (which also stops paused processes
+  while keeping saved files), or something stops or out-of-memory kills the container outside Farhelm, the container
+  keeps its files and shows as **Stopped** (not **Suspended**). As soon as Podman on that container host answers —
+  without waiting for Farhelm's supervisor on the container host to reconnect — Farhelm tries once to start the
+  container automatically; you can also start it manually with **Resume** or by launching on it. After it comes back,
+  sessions that were running come back **exited** (if the container stopped on the same boot) or **interrupted** (if the
   container host rebooted), and you can use **Restart** to resume their conversations. Agents never restart on their
   own. See [What survives what](/docs/how-it-works/what-survives-what/) for what else survives restarts and reboots.
 - **Delete:** deleting a container session always asks for confirmation, even if you turned on skipping session
   confirmations. If other sessions remain in the container, only the chosen session is removed and the container stays.
   If it is the container's last session, Farhelm deletes the whole container along with all its checkouts, files, and
   unpushed work — nothing moves to the checkout trash. When the container is paused or unreachable, Farhelm offers a
-  whole-container delete with a warning that everything inside (including unlisted sessions) will be destroyed. You can
+  whole-container delete with a warning that everything inside (including unlisted sessions) will be destroyed (if the
+  container reconnects while that prompt is open, Farhelm replaces it with a fresh per-session confirmation). Late
+  whole-container delete failures on an unsealed container report in **Notifications** in the navigation rail. You can
   also remove the whole container directly from **Hosts** with **Delete container**.
 
 If a container launch is interrupted or a cleanup fails, Farhelm leaves the container discoverable rather than deleting
 anything silently. Failed deletions show **Delete failed** with the reason and **Details** in the sidebar attention
-list, and you can open **Settings → Containers** (**Containers not on this helm**) or **Hosts** to delete leftovers
-explicitly.
+list, and you can open **Settings → Containers** (**Containers not on this helm**, which lists any hosts it did not ask
+under **Not checked**) or **Hosts** to delete leftovers explicitly.
 
 ## Proxies and containment
 

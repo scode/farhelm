@@ -518,6 +518,32 @@ class DocsShots(unittest.TestCase):
             engine.reset(bridge)
         self.assertEqual(sum(args == ["press", "escape"] for args in harness.calls), 6)
 
+    def test_wait_matching_ids_returns_visible_matches_in_tree_order(self):
+        """Content-hashed rows like `launcher-recent-<hash>` cannot be named positionally in shot modules, so
+        `wait_matching_ids` must poll until enough visible full matches exist and return them in tree order while
+        ignoring hidden boxes and non-matching sibling ids."""
+        nodes = [
+            {"id": "launcher-recent-heading", "visible": {"x": 0, "y": 0, "w": 80, "h": 20}},
+            {"id": "launcher-recent-aaaaaaaaaaaaaaaa", "visible": {"x": 0, "y": 20, "w": 80, "h": 20}},
+            {"id": "launcher-recent-bbbbbbbbbbbbbbbb", "visible": {"x": 0, "y": 40, "w": 0, "h": 20}},
+            {"id": "launcher-recent-cccccccccccccccc", "visible": {"x": 0, "y": 60, "w": 80, "h": 20}},
+        ]
+
+        class PollingHarness(Harness):
+            def poll(self, description, fn, timeout, interval):
+                result, detail = fn()
+                if result is None:
+                    raise RuntimeError(f"timed out waiting for {description}: {detail}")
+                return result
+
+        bridge = engine.Bridge(PollingHarness(nodes=nodes), self.root, {})
+        self.assertEqual(
+            bridge.wait_matching_ids(r"launcher-recent-[0-9a-f]{16}", count=2),
+            ["launcher-recent-aaaaaaaaaaaaaaaa", "launcher-recent-cccccccccccccccc"],
+        )
+        with self.assertRaisesRegex(RuntimeError, "at least 3 ids matching"):
+            bridge.wait_matching_ids(r"launcher-recent-[0-9a-f]{16}", count=3)
+
 
 if __name__ == "__main__":
     unittest.main()

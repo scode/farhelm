@@ -49,16 +49,19 @@ everything Farhelm appends after it. For a wrapped session to behave normally:
 - **Keep the session environment intact.** Farhelm passes session markers and integration settings through the
   environment. Clearing the environment (for example with `env -i`) breaks
   [conversation tracking](/docs/how-it-works/agent-hook-injection/) and weakens process cleanup.
-- **Keep standard output clean for [Antigravity (Farhelm)](/docs/agents/antigravity/#antigravity-farhelm).** Farhelm
-  speaks the agent protocol over the process's standard output, so anything your wrapper prints to stdout breaks
-  startup. Write any wrapper diagnostics to stderr instead.
+- **Keep standard output clean for [Antigravity (Farhelm)](/docs/agents/antigravity/#antigravity-farhelm) and Codex
+  (Farhelm).** Farhelm speaks the agent protocol over the process's standard output, so anything your wrapper prints to
+  stdout breaks startup. Write any wrapper diagnostics to stderr instead.
 
 Two agent-specific details are worth knowing if you wrap [Codex](/docs/agents/codex/) or OpenCode:
 
-- When a Codex launch uses Farhelm's [per-session profile](/docs/agents/codex/#the-profile-farhelm-writes) (such as
-  Guarded mode, effort, folder trust, or hooks), Farhelm runs your wrapper once before the session starts to ask Codex
-  where its config folder lives. Your wrapper therefore runs twice for that launch and must pass through Codex
-  subcommands like `app-server`, not only interactive launches.
+- When a terminal Codex launch uses Farhelm's [per-session profile](/docs/agents/codex/#the-profile-farhelm-writes)
+  (such as Guarded mode, effort, folder trust, or hooks), Farhelm runs your wrapper once before the session starts —
+  without the session's terminal — to ask Codex where its config folder lives. Your wrapper therefore runs twice for
+  that launch, must pass through Codex subcommands like `app-server` (not only interactive launches), and cannot ask for
+  a password (such as `sudo`) or other interactive input during that check; use a
+  [custom command](/docs/agents/custom-commands/) declaring Codex if your wrapper needs interactive input. (**Codex
+  (Farhelm)** does not use a per-session profile or run that check.)
 - When you pick an explicit OpenCode model in the launcher, Farhelm sets `OPENCODE_CONFIG_CONTENT` after your wrapper
   runs and refuses to start if your wrapper (or login shell) already set that variable. Leave **Model** blank if your
   wrapper sets `OPENCODE_CONFIG_CONTENT` itself.
@@ -68,11 +71,11 @@ Two agent-specific details are worth knowing if you wrap [Codex](/docs/agents/co
 **Stop**, **Restart**, **Replace**, and **Delete** end the session's process tree — the wrapper, the agent, and ordinary
 background processes the agent started (see [Stop, restart, and resume](/docs/using/stop-restart-resume/)).
 
-On Linux hosts with a systemd user manager, Farhelm runs each session in a systemd scope and tears down the whole scope,
-including stopping rootless Podman containers started inside it. On macOS hosts, and on Linux hosts without a systemd
-user manager, Farhelm relies on the terminal's process tree and a session environment marker to find background
-descendants. That is another reason to keep the environment intact in a wrapper, and why detached daemons that wipe
-their environment or containers started outside rootless Podman (such as Docker) can outlive **Stop**.
+On Linux hosts, Farhelm requires a working systemd user manager for every new session, Restart, and terminal tab,
+running each session in a systemd scope and tearing down the whole scope (including stopping rootless Podman containers
+started inside it). On macOS hosts, Farhelm relies on the terminal's process tree and a session environment marker to
+find background descendants. That is another reason to keep the environment intact in a wrapper, and why detached
+daemons that wipe their environment or containers started outside rootless Podman (such as Docker) can outlive **Stop**.
 
 ## Next
 

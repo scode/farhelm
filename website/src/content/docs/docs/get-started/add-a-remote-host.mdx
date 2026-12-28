@@ -22,7 +22,7 @@ If a remote Mac already has the Farhelm desktop app installed, Farhelm will not 
 
 ## Before you start
 
-Make sure you can already connect to the host with `ssh` from a terminal on your Mac, using whatever `user@host`, `~/.ssh/config` entry, keys, or agent setup you normally use. Farhelm uses your Mac's own OpenSSH client and connects directly to each host over your network — nothing relays your sessions through a third-party server (see [Security model](/docs/how-it-works/security-model/)).
+Make sure you can already connect to the host with `ssh` from a terminal on your Mac, using whatever `user@host`, `~/.ssh/config` entry, keys, or agent setup you normally use. Farhelm uses your Mac's own OpenSSH client and connects directly to each host over your network — nothing relays your sessions through a third-party server (see [Security model](/docs/how-it-works/security-model/)). SSH logins that force a fixed command (`command=` in `authorized_keys` or `ForceCommand` in `sshd_config`) cannot connect, because Farhelm needs the login shell to run the commands it sends.
 
 Have at least one coding agent installed on the remote host so you have something to launch there. See [Agents](/docs/agents/) for supported agents.
 
@@ -44,10 +44,10 @@ Enter the host's **SSH destination** and press **Add**.
 
 A couple of options in the dialog that are worth knowing:
 
-- **Tailscale host**: tick this for a machine on your Tailscale network (tailnet). You can enter its Tailscale node name, Tailscale DNS name, or Tailscale IP (with an optional `user@` prefix). Farhelm resolves the peer through Tailscale on your Mac and verifies its SSH host key against the keys Tailscale advertises without touching your `known_hosts` file. The remote peer must advertise its SSH host key through Tailscale for this check to succeed.
+- **Tailscale host**: tick this for a machine on your Tailscale network (tailnet). You can enter its Tailscale node name, Tailscale DNS name, or Tailscale IP (with an optional `user@` prefix). A short node name only matches the name Tailscale assigned in your own tailnet — for a machine shared from another tailnet, enter its full Tailscale DNS name or Tailscale IP. Farhelm resolves the peer through Tailscale on your Mac and verifies its SSH host key against the keys Tailscale advertises without touching your `known_hosts` file. The remote peer must advertise its SSH host key through Tailscale for this check to succeed. Because Farhelm connects using the resolved Tailscale IP, `~/.ssh/config` `Match host` blocks matching the host name do not apply (use `Host` or `Match originalhost` instead), and `%h` expands to the Tailscale IP (use an explicit path, or `%n` where supported).
 - **Alias (optional)**: a friendly name shown everywhere in Farhelm instead of the raw SSH destination (the full destination stays visible in the host's details).
 
-If SSH asks for a password, key passphrase, verification code, unknown host key confirmation, or security-key touch, Farhelm shows the sign-in prompt right inside the **Add host** dialog. Your answer is passed straight to SSH and never stored or logged.
+If SSH asks for a password, key passphrase, verification code, unknown host key confirmation, security-key touch, or Tailscale SSH browser check, Farhelm shows the sign-in prompt (or an **Open link** prompt for Tailscale's browser check, waiting up to two minutes) right inside the **Add host** dialog. Your answer is passed straight to SSH and never stored or logged.
 
 ## Review and confirm the setup plan
 
@@ -68,7 +68,7 @@ If you choose **Set up, don't ask again**, you can turn confirmations back on an
 
 :::note
 
-On Linux, setup enables `systemd` lingering when the host allows it so the supervisor starts at boot (if lingering is refused, it starts when you log in). On a remote Mac, the `launchd` job restarts the supervisor after a crash, but after a reboot reconnecting over SSH does not load it automatically — open the host's menu in **Hosts** and choose **Update** to start it again.
+On Linux, setup enables `systemd` lingering when the host allows it so the supervisor starts at boot and sessions stay alive after you disconnect. If the host refuses lingering, setup still finishes, keeps a dismissible warning on the host in **Hosts** with the administrator `sudo loginctl enable-linger` command, and **sessions may end when your account's last login ends** — including when closing Farhelm ends its SSH connection. On a remote Mac, the `launchd` job restarts the supervisor after a crash, but after a reboot reconnecting over SSH does not load it automatically — open the host's menu in **Hosts** and choose **Update** to start it again.
 
 :::
 

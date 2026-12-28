@@ -15,12 +15,14 @@ This page is planned but not written yet. The text below says what it will cover
 :::
 
 The product's core promise as one table: across quitting Farhelm, restarting a host's supervisor, and rebooting a host,
-what happens to the session, its terminal contents, and the agent's conversation. This is the canonical statement of
-those guarantees; other pages link here rather than restating them. Getting a stopped agent back is in
-[Stop, restart, and resume](/docs/using/stop-restart-resume/). It will also cover
-[container session lifecycle](/docs/agents/containerized-sessions/#stopping-and-deleting). Suspend preserves processes
-and memory, and Farhelm never auto-suspends idle containers. A host reboot stops the container and keeps its files.
-Farhelm attempts to start it again when its host is connected. The interrupted agent waits for you to choose Restart. It
+what happens to the session, its terminal contents, and the agent's conversation (including the Linux exception where an
+account without `systemd` lingering may end its sessions and containers when its last login ends, and Farhelm's own SSH
+connection can be that login). This is the canonical statement of those guarantees; other pages link here rather than
+restating them. Getting a stopped agent back is in [Stop, restart, and resume](/docs/using/stop-restart-resume/). It
+will also cover [container session lifecycle](/docs/agents/containerized-sessions/#stopping-and-deleting). Suspend
+preserves processes and memory, and Farhelm never auto-suspends idle containers. A host reboot stops the container and
+keeps its files. Farhelm attempts to start it again once the container host's Podman answers (without waiting for
+Farhelm's supervisor on that container host to reconnect). The interrupted agent waits for you to choose Restart. It
 will also cover another Farhelm [taking over a host](/docs/using/manage-hosts/#take-over-a-host-from-another-farhelm):
 its sessions keep running, and this Farhelm loses access to them until it takes the host back. And Tensorlake sandbox
 idle suspension: while connected, Farhelm automatically suspends idle Tensorlake sandboxes after a configurable timeout
@@ -29,15 +31,23 @@ extra shell tabs do not); once Farhelm's connection to a
 [sandbox session](/docs/using/tensorlake-sandboxes/#give-each-session-its-own-sandbox) ends, Tensorlake's 30-minute idle
 timeout freezes its processes until the sandbox is resumed; and on Tensorlake's Usage Credits plan, a
 [sandbox host](/docs/using/tensorlake-sandboxes/#suspend-and-resume) suspends after 24 hours without a connection. It
-will also cover [Antigravity (Farhelm)](/docs/agents/antigravity/#antigravity-farhelm) sessions: the agent runs on its
-host in a small Farhelm process of its own, so a turn keeps going, and an approval request keeps waiting, while the
-host's supervisor restarts or updates, while Farhelm is closed, and, for a session on a remote host, while your Mac
-sleeps or loses its connection to that host. The prompts waiting in its
-[queue](/docs/using/work-in-a-session/#send-prompts) are kept there too, so they survive switching sessions, closing or
-updating Farhelm, a lost connection and a supervisor restart, and go out in order once the agent can take them. They do
-not survive the agent's run: **Restart** starts with nothing queued and names each prompt the earlier run still held in
-a warning, and an agent that ends or stops talking to Farhelm drops them with a warning each. That process keeps the
-transcript in memory, up to a limit: a gap notice marks output it could not keep while nothing read it, an approval
-request lost in such a gap is withdrawn with a notice, and a host reboot loses the transcript and any queued prompts,
-without naming them, while **Restart** can still continue the conversation and keeps accepted `/model` and `/effort`
-choices across `/clear` and plain **Restart** (even after a reboot; **Restart with…** resets them on submit).
+will also cover [Antigravity (Farhelm)](/docs/agents/antigravity/#antigravity-farhelm) and
+[Codex (Farhelm)](/docs/agents/codex/#codex-farhelm) sessions: the agent runs on its host in a small Farhelm process of
+its own, so a turn keeps going, and an approval request or waiting question form keeps waiting, while the host's
+supervisor restarts or updates, while Farhelm is closed, and, for a session on a remote host, while your Mac sleeps or
+loses its connection to that host (partial question-form answers survive session switches while waiting, though quitting
+discards them with a warning; in **Codex (Farhelm)**, background subagents and commands can also outlive a turn and keep
+running across `/clear`). The prompts waiting in its [queue](/docs/using/work-in-a-session/#send-prompts) are kept there
+too, so they survive switching sessions, closing or updating Farhelm, a lost connection and a supervisor restart, and go
+out in order once the agent can take them (messages typed while `/clear` is opening a new conversation are held in the
+desktop app instead, so closing the app loses them). Queued prompts do not survive the agent's run: **Restart** starts
+with nothing queued and warns about messages the earlier run did not receive (or may not have received), letting you
+recall them with `Up` until a new conversation opens; an agent that ends or stops talking to Farhelm warns the same way.
+That process keeps the transcript in memory, up to a limit: a gap notice marks output it could not keep while nothing
+read it, an approval request lost in such a gap is withdrawn with a notice, and a host reboot loses the transcript and
+queued prompts (while Farhelm stays open, the interrupted session keeps the last queue the app saw for copying before
+you restart or replace), while **Restart** can still continue the conversation and keeps accepted `/model` and `/effort`
+choices across `/clear` and plain **Restart** (in **Codex (Farhelm)**, once a turn confirms them; **Restart with…**
+resets them on submit). It will also cover interrupted
+[voice recordings](/docs/using/work-in-a-session/#dictate-a-prompt), which are saved privately on your Mac and survive
+session switches, quitting Farhelm, and crashes until delivered or discarded.

@@ -19,8 +19,9 @@ Open the [session launcher](/docs/using/start-a-session/#choose-the-agent-and-ho
   not offered in the launcher.
 - **Permissions**: **Guarded** is selected by default — OMP's write mode (`--approval-mode write`), which approves edits
   inside your folder automatically and asks before other actions. You can also pick **YOLO** (`--approval-mode yolo`),
-  **Approve** (`--approval-mode always-ask`, asks before every tool action), or **Custom** permission flags. See
-  [permission modes](/docs/agents/#permission-modes).
+  **Approve** (`--approval-mode always-ask`, asks before every tool action), or **Custom** permission flags (Farhelm
+  refuses `--append-system-prompt` in Custom flags because Farhelm passes it itself and OMP keeps only the last one; put
+  extra instructions in your first message instead). See [permission modes](/docs/agents/#permission-modes).
 - **Initial prompt**: Supported. You can
   [supply the first message](/docs/using/start-a-session/#supply-the-first-message) in the launcher.
 
