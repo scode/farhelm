@@ -100,8 +100,9 @@ checkouts-trash part.
 - R-2FHV4: Before Launch is available, the composer shows the exact host and path of a managed checkout (exceptions:
   R-Q2JT9, R-97RXT, R-K1GXQ).
 - R-Q2JT9: On a verified host that offers Resume, a fresh GitHub checkout says the folder is picked when the host is
-  ready; one press wakes it, previews and creates. Without a verified installation, Folder explains why no checkout can
-  be created; an already-read recent checkout setup survives the installation suspending (details).
+  ready; one press wakes it, previews and creates (visible New and Clone require the wake shown at press time, R-MQ2SJ).
+  Without a verified installation, Folder explains why no checkout can be created; an already-read recent checkout setup
+  survives the installation suspending (details).
 - R-97RXT: Marking a template ⚡ or giving it a number key is consent to its managed-checkout destination: it previews
   and launches without showing the path first.
 - R-K1GXQ: A recipe-target launch's recipe, place, repository and naming are accepted up front; after connecting, the
@@ -557,12 +558,16 @@ test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::a_checkout_launches_
 ### R-Q2JT9: Checkouts on a host that offers Resume
 
 The composer says the folder is picked automatically when the host is ready, or named after the session when a name is
-supplied. One press wakes the host, obtains a fresh preview and creates the session. If the resumable host has no
-verified installation, Folder explains why a checkout cannot be created. An already-read recent checkout setup stays
-available in the command pane when that installation suspends while the launcher is open.
+supplied. One press wakes the host, obtains a fresh preview and creates the session. In visible New and Clone that press
+must meet R-MQ2SJ. Otherwise show the host state and wait for a fresh press. A direct template launch prepared out of
+sight needs no displayed host state. If the resumable host has no verified installation, Folder explains why a checkout
+cannot be created. An already-read recent checkout setup stays available in the command pane when that installation
+suspends while the launcher is open.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::recent_checkout_enter_wakes_the_verified_host_before_previewing,
+test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::a_checkout_click_on_a_connected_preview_cannot_wake,
+test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::recent_checkout_enter_across_suspension_fills_without_waking,
 test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::an_unverified_suspended_host_cannot_allocate_a_checkout,
 review
 

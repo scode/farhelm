@@ -533,7 +533,16 @@ impl LaunchDraft {
     /// The same eligibility check governs Folder's preview and the launcher's choice of recovery advice.
     /// An unfinished host offers that advice only in a state where a launch would otherwise wake it.
     fn wake_provider(&self, host: &HostView) -> Option<ProviderUi> {
-        if self.target.is_none() && self.host == Some(host.id) && resumable(&host.state) {
+        self.target
+            .is_none()
+            .then(|| self.existing_wake_provider(host))
+            .flatten()
+    }
+
+    /// A retained repository supplies Existing host itself, even if the form currently offers
+    /// a new environment. Its row and the resulting draft must agree on wake eligibility.
+    pub(super) fn existing_wake_provider(&self, host: &HostView) -> Option<ProviderUi> {
+        if self.host == Some(host.id) && resumable(&host.state) {
             HostKind::of(host).provider().map(ProviderUi)
         } else {
             None

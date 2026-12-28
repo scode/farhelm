@@ -167,6 +167,7 @@ impl Launcher {
             return false;
         }
         let mark = Mark::take(cx);
+        let wake = self.search_box.recent_wake.current();
         let taken = self.take_recent(&entry, RecentSurface::CommandPane, window, cx);
         let refused = taken.is_err();
         match taken {
@@ -176,7 +177,13 @@ impl Launcher {
                 focus::focus_in_layer(&self.search.focus_handle(cx), &mark, window, cx);
                 if keyboard {
                     // This Enter takes the presented recent row, which supplies its own destination.
-                    self.press_at(None, Mark::take(cx), window, cx);
+                    self.press_at(
+                        None,
+                        wake.as_ref().and_then(|frame| frame.shown()),
+                        Mark::take(cx),
+                        window,
+                        cx,
+                    );
                 }
             }
             Err(RecentRefusal::Retired) => {
@@ -250,6 +257,27 @@ impl Launcher {
             }
             self.search_box.pane_revealed = drawn.highlighted;
         }
+        // The row can be scrolled away without losing the keyboard highlight, and the
+        // form's Launch button may still describe a new environment. In that case keep
+        // the recent's own phase pinned in the pane, outside the abbreviated host name.
+        let mut recent_phase = None;
+        if empty
+            && !results
+            && drawn.highlighted.is_some()
+            && let Some(SetupSource::Recent(Some(install), _)) = &self.search_box.start_highlight
+            && let Some(host) = self.chosen_host(cx)
+            && self.draft.existing_wake_provider(host).is_some()
+        {
+            let words = crate::hosts::identity::phase::host_words(host);
+            self.search_box
+                .recent_wake
+                .capture((install.clone(), words), (), window);
+            if self.draft.target.is_some() {
+                recent_phase = Some(format!("Recent setup's host: {words}"));
+            }
+        } else {
+            self.search_box.recent_wake.clear();
+        }
         div()
             .id("launcher-command-pane")
             .debug_selector(|| "launcher-command-pane".into())
@@ -280,6 +308,16 @@ impl Launcher {
                 cx,
             ))
             .child(drawn.list.children(drawn.children))
+            .children(recent_phase.map(|label| {
+                div()
+                    .id("launcher-recent-phase")
+                    .role(Role::Label)
+                    .aria_label(label.clone())
+                    .flex_none()
+                    .text_size(metrics::TEXT_SM)
+                    .p(px(8.))
+                    .child(label)
+            }))
             .children(drawn.footer)
             .into_any_element()
     }

@@ -57,11 +57,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Plan follow-ups
 
-- **Require a fresh press before New or Clone wakes a host.** If the last displayed connected host fell asleep, keep the
-  draft and display its state before accepting a new press. Cover held clicks, ordinary clicks and Enter including
-  recent repositories, edited folders and managed checkouts. An awake host still takes one press. From plan
-  `launcher-environments-explain`. Plan: `plans/queue/refresh-before-launcher-wake.md`.
-
 - **Keep the window title bar usable over dialogs.** Allow Linux dragging, double-click, Minimize, Maximize and Close
   and Mac dragging. Keep app controls underneath inert. Title-bar input must leave quick switcher and shortcut popups
   open. Resolve open-dialog-freezes-window-bar.md. From plan `rules-hosts-and-app`. Plan:

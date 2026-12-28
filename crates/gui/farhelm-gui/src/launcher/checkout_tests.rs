@@ -4885,7 +4885,7 @@ fn answer_before_the_wake_notice_cannot_resume(cx: &mut TestAppContext, answer: 
         assert_eq!(
             shown_refusal(cx).as_deref(),
             Some(
-                "Not launched. Your session settings changed. Review them and press Launch again."
+                "Not launched. Launching would have woken the host. Review the current setup and press Launch again."
             )
         );
         assert_eq!(name_of(cx, "launcher-yolo-setting-saved"), None);
@@ -4893,7 +4893,7 @@ fn answer_before_the_wake_notice_cannot_resume(cx: &mut TestAppContext, answer: 
         assert_eq!(
             shown_refusal(cx).as_deref(),
             Some(
-                "Not launched. The host now needs to wake before it can prepare a checkout. Launch again to review the current setup."
+                "Not launched. The host now needs to wake before it can prepare a checkout. Review the current setup before trying again."
             ),
             "the answer reached the launcher against the connected frame"
         );
@@ -4998,16 +4998,15 @@ fn a_woken_checkout_that_loses_its_path_previews_again_without_creating(cx: &mut
     assert!(to(&sent(&mut helm, cx), "/api/sessions").is_empty());
 }
 
-/// Read two setups while connected and establish that the recorded installation can still be identified when the
-/// host suspends. Only the managed setup is useful without the connection that supplied its directory history.
-fn suspend_with_recents(cx: &mut TestAppContext) -> (FakeHelm, &mut VisualTestContext, HostView) {
+/// Read both setups on a verified connection. The repository stays usable through suspension, but the folder
+/// belongs to this connection and must disappear.
+fn connected_with_recents(cx: &mut TestAppContext) -> (FakeHelm, &mut VisualTestContext, HostView) {
     use super::recents_view_tests::{answer_history, chosen, history, launched};
     use farhelm_proto::{LaunchHarness, LaunchPermission};
 
     let mut hosts = fixture_hosts(&[0, 11]);
     let mut host: HostView = serde_json::from_value(hosts.entries[1].value.clone()).unwrap();
-    let suspended = host.state.clone();
-    assert!(matches!(suspended, HostStateView::Suspended { .. }));
+    assert!(matches!(host.state, HostStateView::Suspended { .. }));
     host.state =
         crate::hosts::tests::connected_with("0.40.0", host.identity.as_deref().unwrap(), 1);
     hosts.entries[1].value = serde_json::to_value(&host).unwrap();
@@ -5026,7 +5025,17 @@ fn suspend_with_recents(cx: &mut TestAppContext) -> (FakeHelm, &mut VisualTestCo
     folder["host"] = json!(host.id);
     answer_history(&mut helm, cx, &history(vec![checkout, folder]));
     assert!(recent_name(cx, 1).is_some(), "both rows were read");
+    let row = recent_name(cx, 0).unwrap();
+    assert!(
+        row.contains("acme/bar") && !row.contains("Suspended"),
+        "{row}"
+    );
+    (helm, cx, host)
+}
 
+/// See suspension through the intermediate state where neither setup can be used.
+fn suspend_with_recents(cx: &mut TestAppContext) -> (FakeHelm, &mut VisualTestContext, HostView) {
+    let (mut helm, cx, mut host) = connected_with_recents(cx);
     super::wake_tests::push(
         &mut helm,
         cx,
@@ -5036,7 +5045,12 @@ fn suspend_with_recents(cx: &mut TestAppContext) -> (FakeHelm, &mut VisualTestCo
         ),
     );
     assert!(recent_name(cx, 0).is_none(), "the host is still changing");
-    super::wake_tests::push(&mut helm, cx, &mut host, suspended);
+    super::wake_tests::push(
+        &mut helm,
+        cx,
+        &mut host,
+        crate::session_list::environment_tests::suspended_at(100),
+    );
     assert!(
         recent_name(cx, 0).is_some_and(|name| name.contains("acme/bar")),
         "the same installation has the repository choice"
@@ -5059,6 +5073,84 @@ fn suspend_with_recents(cx: &mut TestAppContext) -> (FakeHelm, &mut VisualTestCo
     (helm, cx, host)
 }
 
+/// The create must use the fresh connection's preview. Give it a path distinct from both the old preview
+/// and the recent setup's original directory so either stale choice fails the request check.
+fn finish_recent_checkout(helm: &mut FakeHelm, cx: &mut VisualTestContext, host: &mut HostView) {
+    let resume = one_checkout_wake(helm, cx);
+    helm.reply(resume.id, 200, None);
+    settle(cx);
+    connect_checkout_host(helm, cx, host);
+    let preview = hold_woken_preview(helm, cx, host, "");
+    let create = create_woken_checkout(helm, cx, host, preview, "bar-2");
+    helm.reply(create.id, 409, Some(json!("The test refused the create")));
+    settle(cx);
+}
+
+/// A stale press leaves the repository chosen. Presenting the allocation notice must not replay that press.
+/// Only the next Launch can wake the host.
+fn launch_after_refresh(helm: &mut FakeHelm, cx: &mut VisualTestContext, host: &mut HostView) {
+    super::wake_tests::assert_published_host(cx, host);
+    test_support::show_next_frame(cx);
+    pre_wake_traffic(helm, cx, None);
+    let current = draft(cx);
+    assert_eq!(current.host, Some(host.id));
+    assert_eq!(current.target, None);
+    assert_eq!(current.checkout.unwrap().repo, Some(repo("acme", "bar")));
+    assert_eq!(
+        current.agent.harness,
+        Some(farhelm_proto::LaunchHarness::Codex)
+    );
+    let name = name_of(cx, "launcher-launch").unwrap();
+    assert!(
+        name.contains("(Suspended)") && name.contains("acme/bar"),
+        "{name}"
+    );
+    assert!(name_of(cx, "launcher-wake-phase").is_some_and(|phase| phase.contains("Suspended")));
+    test_support::click(cx, "launcher-launch");
+    finish_recent_checkout(helm, cx, host);
+}
+
+/// A click on the exact connected path cannot consent to waking a sandbox and allocating a different folder.
+#[gpui::test]
+fn a_checkout_click_on_a_connected_preview_cannot_wake(cx: &mut TestAppContext) {
+    let (mut helm, cx, mut host) = connected_with_recents(cx);
+    super::view_tests::click_recent(cx, 0);
+    answer_reopened_checkout_preview(&mut helm, cx, &host, "bar-1");
+    assert_eq!(checkout_folder(cx), "/work/bar-1");
+    assert!(
+        name_of(cx, "launcher-launch")
+            .unwrap()
+            .contains("/work/bar-1")
+    );
+    let before = draft(cx);
+    let suspended = crate::session_list::environment_tests::suspended_at(100);
+    answer_before_redraw(cx, &mut host, suspended, "launcher-launch");
+    assert_eq!(draft(cx), before);
+    launch_after_refresh(&mut helm, cx, &mut host);
+}
+
+/// Enter fills a still-offered repository even if the host fell asleep under the highlight. GPUI has drawn
+/// the new phase for the key, but the user has yet to see it (R-Q6GC6).
+#[gpui::test]
+fn recent_checkout_enter_across_suspension_fills_without_waking(cx: &mut TestAppContext) {
+    let (mut helm, cx, mut host) = connected_with_recents(cx);
+    assert!(super::view_tests::search_focused(cx));
+    test_support::keys(cx, "down");
+    assert_eq!(recent_selected(cx, 0), Some(true));
+    assert!(draft(cx).checkout.is_none());
+    test_support::show_next_frame(cx);
+    super::wake_tests::push(
+        &mut helm,
+        cx,
+        &mut host,
+        crate::session_list::environment_tests::suspended_at(100),
+    );
+    super::wake_tests::assert_published_host(cx, &host);
+    // keys() would present the changed row before Enter.
+    cx.simulate_keystrokes("enter");
+    launch_after_refresh(&mut helm, cx, &mut host);
+}
+
 /// The empty command pane applies and launches a recent checkout in the same Enter. The setup supplies its
 /// repository choice while suspended, and only the new connection can supply its folder.
 #[gpui::test]
@@ -5067,14 +5159,35 @@ fn recent_checkout_enter_wakes_the_verified_host_before_previewing(cx: &mut Test
     test_support::keys(cx, "down");
     assert_eq!(recent_selected(cx, 0), Some(true));
     test_support::keys(cx, "enter");
-    let resume = one_checkout_wake(&mut helm, cx);
-    helm.reply(resume.id, 200, None);
-    settle(cx);
-    connect_checkout_host(&mut helm, cx, &mut host);
-    let preview = hold_woken_preview(&mut helm, cx, &host, "");
-    let create = create_woken_checkout(&mut helm, cx, &host, preview, "bar-2");
-    helm.reply(create.id, 409, Some(json!("The test refused the create")));
-    settle(cx);
+    finish_recent_checkout(&mut helm, cx, &mut host);
+}
+
+/// The highlighted setup's host is the one Enter would wake. The form still names a new container, so
+/// guarding this press by the footer alone would needlessly make it take two presses.
+#[gpui::test]
+fn a_suspended_recent_checkout_can_replace_a_new_environment_in_one_press(cx: &mut TestAppContext) {
+    let (mut helm, cx, mut host) = connected_with_recents(cx);
+    let target = super::environment_tests::container("web", 1);
+    edit(cx, |draft| draft.choose_placement(Some(target.clone())));
+    assert!(recent_name(cx, 0).unwrap().contains("acme/bar"));
+    super::wake_tests::push(
+        &mut helm,
+        cx,
+        &mut host,
+        crate::session_list::environment_tests::suspended_at(100),
+    );
+    assert!(super::view_tests::search_focused(cx));
+    test_support::keys(cx, "down");
+    assert_eq!(recent_selected(cx, 0), Some(true));
+    let row = recent_name(cx, 0).unwrap();
+    assert!(
+        row.contains("acme/bar") && row.contains("Suspended"),
+        "{row}"
+    );
+    assert_eq!(draft(cx).target, Some(target));
+    assert!(name_of(cx, "launcher-recent-phase").is_some_and(|words| words.contains("Suspended")));
+    test_support::keys(cx, "enter");
+    finish_recent_checkout(&mut helm, cx, &mut host);
 }
 
 /// Retargeting a suspended row must withdraw the previous installation's repository setup immediately, even

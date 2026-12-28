@@ -694,17 +694,22 @@ fn source_commands(
     })
 }
 
-/// Update the source's own host, keeping the other fixture host visible.
-fn publish_source_host(helm: &mut FakeHelm, cx: &mut VisualTestContext, host: &HostView) {
-    helm.push(CollectionChanges {
+/// Keep the same host list whether the change goes through the helm or straight into the store before redraw.
+fn host_change(host: &HostView) -> CollectionChanges {
+    CollectionChanges {
         collection: Collection::Hosts,
-        meta: meta(&["1", "9"]),
+        meta: meta(&["1", &host.id.to_string()]),
         upsert: vec![KeyedEntry {
             key: HostView::key(host.id),
             value: serde_json::to_value(host).unwrap(),
         }],
         remove: Vec::new(),
-    });
+    }
+}
+
+/// Settle the host push without presenting a frame. A key can already reach the new handler at this point.
+fn publish_host(helm: &mut FakeHelm, cx: &mut VisualTestContext, host: &HostView) {
+    helm.push(host_change(host));
     settle(cx);
     assert_published_host(cx, host);
 }
@@ -767,7 +772,7 @@ fn answer_yolo_for_source(
     }
     refuse_for_yolo(&mut helm, cx, initial.id);
     host.state = suspended_at(100);
-    publish_source_host(&mut helm, cx, &host);
+    publish_host(&mut helm, cx, &host);
     assert!(label(cx, "prompt-confirm").is_some());
     assert!(label(cx, "launcher-source-warning").is_some());
     click(cx, "prompt-confirm");
@@ -784,7 +789,7 @@ fn answer_yolo_for_source(
 
     host.incarnation += 1;
     host.state = connected_as(&host);
-    publish_source_host(&mut helm, cx, &host);
+    publish_host(&mut helm, cx, &host);
     let sent = source_commands(&mut helm, cx, route);
     let [confirmed] = &sent[..] else {
         panic!("one confirmed source request expected, got {sent:?}")
@@ -813,7 +818,7 @@ fn source_refusal_after_retarget(
     host.identity = Some("replacement-installation".into());
     host.incarnation += 1;
     host.state = connected_as(&host);
-    publish_source_host(&mut helm, cx, &host);
+    publish_host(&mut helm, cx, &host);
     refuse_for_yolo(&mut helm, cx, initial.id);
     assert!(label(cx, "prompt-confirm").is_none());
     assert!(
@@ -878,17 +883,48 @@ fn replace_host_before_redraw(host: &HostView, cx: &mut gpui::App) {
     use farhelm_helm_client::collections::decode_changes;
 
     let store = crate::session::current_store(cx).unwrap();
-    let changes = decode_changes(CollectionChanges {
-        collection: Collection::Hosts,
-        meta: meta(&["1", "9"]),
-        upsert: vec![KeyedEntry {
-            key: HostView::key(host.id),
-            value: serde_json::to_value(host).unwrap(),
-        }],
-        remove: Vec::new(),
-    })
-    .unwrap();
+    let changes = decode_changes(host_change(host)).unwrap();
     store.update(cx, |store, cx| store.apply(&changes, cx));
+}
+
+/// Send the click to the listener the user saw. A normal fake helm push would have replaced it before dispatch.
+fn click_across_change(cx: &mut VisualTestContext, host: &HostView, button: &'static str) {
+    let at = crate::test_support::center(cx, button);
+    cx.update(|window, cx| {
+        replace_host_before_redraw(host, cx);
+        crate::test_support::click_before_redraw(at, window, cx);
+    });
+}
+
+/// Dispatch the press across a change to the selected host. In the held case, presentation happens between
+/// mouse-down and release, so the release handler alone can't tell what the user saw at mouse-down.
+fn press_across_change(
+    helm: &mut FakeHelm,
+    cx: &mut VisualTestContext,
+    host: &HostView,
+    unseen: UnseenPress,
+) {
+    match unseen {
+        UnseenPress::OldButton => click_across_change(cx, host, "launcher-launch"),
+        UnseenPress::DrawnOnly => {
+            publish_host(helm, cx, host);
+            cx.simulate_keystrokes("enter");
+        }
+        UnseenPress::HeldClick => {
+            use gpui::{Modifiers, MouseButton};
+            let at = crate::test_support::center(cx, "launcher-launch");
+            cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+            publish_host(helm, cx, host);
+            crate::test_support::show_next_frame(cx);
+            let at = crate::test_support::nudge_held_pointer(cx, at);
+            assert!(
+                crate::test_support::bounds(cx, "launcher-launch").contains(&at),
+                "release still hits Launch after the phase appears"
+            );
+            cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+            settle(cx);
+        }
+    }
 }
 
 /// Waking a sandbox starts its charges, so a press aimed at a connected host must not wake one that fell asleep just
@@ -912,29 +948,7 @@ fn a_press_wakes_only_a_host_shown_asleep(
     assert!(!name.contains(phase), "{name}");
 
     host.state = asleep;
-    match unseen {
-        UnseenPress::OldButton => {
-            let at = crate::test_support::center(cx, "launcher-launch");
-            cx.update(|window, cx| {
-                replace_host_before_redraw(&host, cx);
-                crate::test_support::click_before_redraw(at, window, cx);
-            });
-        }
-        UnseenPress::DrawnOnly => {
-            publish_source_host(&mut helm, cx, &host);
-            cx.simulate_keystrokes("enter");
-        }
-        UnseenPress::HeldClick => {
-            use gpui::{Modifiers, MouseButton};
-            let at = crate::test_support::center(cx, "launcher-launch");
-            cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
-            publish_source_host(&mut helm, cx, &host);
-            crate::test_support::show_next_frame(cx);
-            let at = crate::test_support::nudge_held_pointer(cx, at);
-            cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
-            settle(cx);
-        }
-    }
+    press_across_change(&mut helm, cx, &host, unseen);
     let sent = source_commands(&mut helm, cx, route);
     assert!(sent.is_empty(), "{kind} {unseen:?}: {sent:?}");
     assert_published_host(cx, &host);
@@ -949,6 +963,251 @@ fn a_press_wakes_only_a_host_shown_asleep(
         panic!("one Resume expected, got {sent:?}")
     };
     assert_eq!(resume.path, RESUME_SOURCE);
+}
+
+/// Open a ready launch on the selectable sandbox. An edited folder bypasses the separate default-folder
+/// presentation check, which would otherwise mask a missing wake check. Settle history before the first press.
+fn selectable_host(
+    cx: &mut TestAppContext,
+    mut draft: super::draft::LaunchDraft,
+    edited: bool,
+) -> (FakeHelm, &mut VisualTestContext, HostView) {
+    let mut hosts = fixture_hosts(&[0, 11]);
+    let mut host: HostView = serde_json::from_value(hosts.entries[1].value.clone()).unwrap();
+    host.name = "farhelm-sess-k7q2-owned-very-long-sandbox-name-abcd".into();
+    host.state = connected_as(&host);
+    hosts.entries[1].value = json!(host);
+    draft.choose_host(host.id, "~".into());
+    if edited {
+        draft.edit_folder("/work".into());
+    }
+    let (mut helm, cx) = launcher_with_hosts(cx, draft, hosts);
+    assert!(wake_commands(&mut helm, cx).is_empty());
+    assert_published_host(cx, &host);
+    assert!(label(cx, "launcher-host").is_some());
+    super::replace_with_tests::tab_to_chip(cx, "launcher-launch");
+    crate::test_support::show_next_frame(cx);
+    assert_eq!(shown_refusal(cx), None);
+    let name = name_of(cx, "launcher-launch").unwrap();
+    assert!(
+        name.contains(&host.name) && !name.contains("Suspended"),
+        "{name}"
+    );
+    (helm, cx, host)
+}
+
+/// R-MQ2SJ. A press aimed at a connected host only reveals its suspension. The next press can wake
+/// and create in the same folder. Use real glyph widths so the long host name can crowd the phase out
+/// of the picker, and check that the user sees it whole beside Launch. The held click also exercises
+/// the default folder because the default's own check can see the new frame by the time the button comes up.
+#[test]
+fn new_and_clone_wake_only_a_host_shown_asleep() {
+    use crate::test_support::{keys, show_next_frame};
+    super::view_tests::with_real_text_system(|cx| {
+        for mode in [Mode::New, Mode::Clone { source: "a".into() }] {
+            for (unseen, edited) in [
+                (UnseenPress::OldButton, true),
+                (UnseenPress::DrawnOnly, true),
+                (UnseenPress::HeldClick, true),
+                (UnseenPress::HeldClick, false),
+            ] {
+                let mut app = cx.new_app();
+                let mut draft = command_draft();
+                draft.mode = mode.clone();
+                let (mut helm, cx, mut host) = selectable_host(&mut app, draft, edited);
+                let before = super::view_tests::draft(cx);
+                assert_eq!(before.folder_is_the_default(), !edited);
+                assert_eq!(before.folder.value(), if edited { "/work" } else { "~" });
+                host.state = suspended_at(100);
+                press_across_change(&mut helm, cx, &host, unseen);
+                let sent = wake_commands(&mut helm, cx);
+                assert!(sent.is_empty(), "{mode:?} {unseen:?} {edited}: {sent:?}");
+                assert_published_host(cx, &host);
+                show_next_frame(cx);
+                assert!(wake_commands(&mut helm, cx).is_empty());
+                let after = super::view_tests::draft(cx);
+                assert_eq!(after.host, Some(host.id));
+                assert_eq!(after.mode, mode);
+                assert_eq!(after.command, before.command);
+                assert_eq!(after.folder, before.folder);
+                let name = name_of(cx, "launcher-launch").unwrap();
+                assert!(
+                    name.contains(&host.name) && name.contains("(Suspended)"),
+                    "{name}"
+                );
+                assert!(super::view_tests::paints_words_whole(
+                    cx,
+                    "launcher-wake-phase",
+                    "Suspended"
+                ));
+
+                // Holding Enter through the redraw must not supply the second press.
+                super::replace_with_tests::tab_to_chip(cx, "launcher-launch");
+                crate::test_support::press(cx, "enter", true);
+                assert!(wake_commands(&mut helm, cx).is_empty());
+                if matches!(unseen, UnseenPress::DrawnOnly) {
+                    keys(cx, "enter");
+                } else {
+                    click(cx, "launcher-launch");
+                }
+                let sent = wake_commands(&mut helm, cx);
+                let [resume] = &sent[..] else {
+                    panic!("one Resume expected, got {sent:?}")
+                };
+                assert_eq!(resume.path, RESUME);
+                helm.reply(resume.id, 200, None);
+                settle(cx);
+                assert!(wake_commands(&mut helm, cx).is_empty());
+                let connection = connected_as(&host);
+                push(&mut helm, cx, &mut host, connection);
+                assert_published_host(cx, &host);
+                let sent = wake_commands(&mut helm, cx);
+                let [create] = &sent[..] else {
+                    panic!("one create expected, got {sent:?}")
+                };
+                assert_eq!(create.path, "/api/sessions");
+                let body = create.body.as_ref().unwrap();
+                assert_eq!(body["host"], host.id);
+                assert_eq!(body["expected_incarnation"], host.incarnation);
+                assert_eq!(body["cwd"], before.folder.value().as_str());
+            }
+        }
+    });
+}
+
+/// A read can keep an accepted launch, but never a press aimed at an unseen wake.
+/// Superseding a previously accepted launch must also explain why it won't arrive.
+#[gpui::test]
+fn a_stale_press_cannot_wait_for_the_setup_read(cx: &mut TestAppContext) {
+    use super::view_tests::{GROK, answer_read, grok_read};
+
+    for accepted_first in [false, true] {
+        let mut app = cx.new_app();
+        let (mut helm, cx, mut host) =
+            selectable_host(&mut app, super::yolo_tests::yolo_codex_draft(), true);
+        click(cx, GROK);
+        let read = grok_read(&mut helm, cx);
+        if accepted_first {
+            click(cx, "launcher-launch");
+            assert!(helm.commands().is_empty());
+            assert_eq!(shown_refusal(cx), None);
+        }
+        host.state = suspended_at(100);
+        click_across_change(cx, &host, "launcher-launch");
+        answer_read(&mut helm, cx, read, Some(true));
+        assert_published_host(cx, &host);
+        crate::test_support::show_next_frame(cx);
+        assert!(wake_commands(&mut helm, cx).is_empty());
+        assert_eq!(
+            name_of(cx, "launcher-wake-phase").as_deref(),
+            Some("Host: Suspended")
+        );
+        assert_eq!(shown_refusal(cx).as_deref(), accepted_first.then_some(
+            "Not launched. Launching would have woken the host. Review the current setup and press Launch again."
+        ));
+        press(&mut helm, cx);
+    }
+}
+
+/// A wake check must leave a ready, connected launch a single click away. The first command
+/// creates on the original connection, with no Resume or second press.
+#[gpui::test]
+fn an_awake_host_needs_one_press(cx: &mut TestAppContext) {
+    let (mut helm, cx, host) = selectable_host(cx, command_draft(), true);
+    click(cx, "launcher-launch");
+    let sent = wake_commands(&mut helm, cx);
+    let [create] = &sent[..] else {
+        panic!("one create expected, got {sent:?}")
+    };
+    assert_eq!(create.path, "/api/sessions");
+    assert_eq!(
+        create.body.as_ref().unwrap()["expected_incarnation"],
+        host.incarnation
+    );
+}
+
+/// A suspended row can keep the same name and phase across replacement. An unbound typed folder is
+/// still valid, but the old button can't authorize waking the new installation.
+#[gpui::test]
+fn a_shown_wake_does_not_cover_a_replacement_installation(cx: &mut TestAppContext) {
+    let (mut helm, cx, mut host) = selectable_host(cx, command_draft(), true);
+    push(&mut helm, cx, &mut host, suspended_at(100));
+    crate::test_support::show_next_frame(cx);
+    assert!(
+        name_of(cx, "launcher-launch")
+            .unwrap()
+            .contains("(Suspended)")
+    );
+    host.identity = Some("replacement-installation".into());
+    click_across_change(cx, &host, "launcher-launch");
+    assert!(wake_commands(&mut helm, cx).is_empty());
+    assert_published_host(cx, &host);
+    assert_eq!(shown_refusal(cx), None);
+    press(&mut helm, cx);
+}
+
+/// The last presented frame wins. Seeing a wake once can't authorize another suspension after
+/// a visible reconnect, even if both suspensions are on the same installation.
+#[gpui::test]
+fn a_connected_frame_retires_the_previous_wake(cx: &mut TestAppContext) {
+    let (mut helm, cx, mut host) = selectable_host(cx, command_draft(), true);
+    push(&mut helm, cx, &mut host, suspended_at(100));
+    crate::test_support::show_next_frame(cx);
+    assert!(
+        name_of(cx, "launcher-launch")
+            .unwrap()
+            .contains("(Suspended)")
+    );
+    let connection = connected_as(&host);
+    push(&mut helm, cx, &mut host, connection);
+    assert!(wake_commands(&mut helm, cx).is_empty());
+    crate::test_support::show_next_frame(cx);
+    assert!(
+        !name_of(cx, "launcher-launch")
+            .unwrap()
+            .contains("Suspended")
+    );
+    host.state = suspended_at(200);
+    click_across_change(cx, &host, "launcher-launch");
+    assert!(wake_commands(&mut helm, cx).is_empty());
+    assert_published_host(cx, &host);
+    press(&mut helm, cx);
+}
+
+/// Both answers can launch directly, bypassing the footer. Neither a one-time YOLO answer nor
+/// switching to Guarded can also approve a suspension that happened under the old button.
+/// Use a plain folder so the checkout allocation check can't mask an unintended wake.
+#[gpui::test]
+fn a_yolo_answer_cannot_wake_a_host_shown_connected(cx: &mut TestAppContext) {
+    for (button, words) in [
+        ("prompt-confirm", "Start YOLO session anyway"),
+        ("prompt-alternative-0", "Start guarded session instead"),
+    ] {
+        let mut app = cx.new_app();
+        let (mut helm, cx, mut host) =
+            selectable_host(&mut app, super::yolo_tests::yolo_codex_draft(), true);
+        click(cx, "launcher-launch");
+        let sent = wake_commands(&mut helm, cx);
+        let [create] = &sent[..] else {
+            panic!("one create expected, got {sent:?}")
+        };
+        assert_eq!(create.path, "/api/sessions");
+        refuse_for_yolo(&mut helm, cx, create.id);
+        crate::test_support::show_next_frame(cx);
+        assert_eq!(name_of(cx, button).as_deref(), Some(words));
+        assert_published_host(cx, &host);
+        host.state = suspended_at(100);
+        click_across_change(cx, &host, button);
+        crate::test_support::show_next_frame(cx);
+        assert!(wake_commands(&mut helm, cx).is_empty(), "{button}");
+        assert_published_host(cx, &host);
+        assert_eq!(super::view_tests::draft(cx).folder.value(), "/work");
+        assert!(
+            name_of(cx, "launcher-launch")
+                .unwrap()
+                .contains("(Suspended)")
+        );
+    }
 }
 
 /// The two kinds of host a launch can wake, with the words each sleeps under. A container is stopped, never suspended
@@ -1043,10 +1302,10 @@ fn a_long_host_name_leaves_its_phase_on_screen() {
                 }],
                 remove: Vec::new(),
             });
-            publish_source_host(&mut helm, cx, &host);
+            publish_host(&mut helm, cx, &host);
             let awake = bounds(cx, "launcher-host-held");
             host.state = suspended_at(100);
-            publish_source_host(&mut helm, cx, &host);
+            publish_host(&mut helm, cx, &host);
             assert_eq!(
                 label(cx, "launcher-host-name").as_deref(),
                 Some("farhelm-sess-k7q2-owned-abcd (Suspended)"),
@@ -1105,15 +1364,7 @@ pub(crate) fn push_host(helm: &mut FakeHelm, host: &mut HostView, state: HostSta
         host.incarnation += 1;
     }
     host.state = state;
-    helm.push(CollectionChanges {
-        collection: Collection::Hosts,
-        meta: meta(&["1", "12"]),
-        upsert: vec![KeyedEntry {
-            key: HostView::key(host.id),
-            value: serde_json::to_value(&*host).unwrap(),
-        }],
-        remove: Vec::new(),
-    });
+    helm.push(host_change(host));
 }
 
 /// A visible New press on the home folder uses that folder on the fresh connection. The accepted Resume can

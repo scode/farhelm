@@ -220,14 +220,21 @@ fn open_stopped_wake_launcher(
     state.after.set(Some(press_stopped_wake));
 }
 
-/// Press Launch once the drawn form offers it, as [`press_wake_launcher`] does, then go on to fail the wake.
+/// A driver node exists as soon as the form is drawn. Present the host phase before
+/// mouse-down, as a real user must see it before a press can wake the host (R-MQ2SJ).
+fn click_shown_wake(window: &mut Window, cx: &mut App) -> bool {
+    window.simulate_next_frame(cx);
+    click_control(window, cx, "launcher-launch")
+}
+
+/// Press Launch once the form offers it, as [`press_wake_launcher`] does, then go on to fail the wake.
 fn press_stopped_wake(
     _: &Entity<SessionList>,
     state: &SceneState,
     window: &mut Window,
     cx: &mut App,
 ) {
-    if click_control(window, cx, "launcher-launch") {
+    if click_shown_wake(window, cx) {
         assert!(crate::launcher::launch::waking(cx));
         state.after.set(Some(fail_wake_late));
     } else {
@@ -357,7 +364,7 @@ fn open_waking_checkout(
         .any(|scene| scene.is::<FailCheckoutPreview>())
     {
         state.after.set(Some(|_, state, window, cx| {
-            assert!(click_control(window, cx, "launcher-launch"));
+            assert!(click_shown_wake(window, cx));
             assert!(crate::launcher::launch::waking(cx));
             state.after.set(Some(fail_checkout_preview));
         }));
@@ -440,7 +447,7 @@ fn press_wake_launcher(
     window: &mut Window,
     cx: &mut App,
 ) {
-    if click_control(window, cx, "launcher-launch") {
+    if click_shown_wake(window, cx) {
         assert!(crate::launcher::launch::waking(cx));
     } else {
         state.after.set(Some(press_wake_launcher));
