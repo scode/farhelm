@@ -845,6 +845,11 @@ pub(crate) fn recent_row(nodes: &[gpui::DriverNode], index: usize) -> Option<&gp
     list_option(nodes, "launcher-recent-", index)
 }
 
+/// The folder dropdown includes two headings. Count only actual choices in keyboard order.
+pub(crate) fn folder_row(nodes: &[gpui::DriverNode], index: usize) -> Option<&gpui::DriverNode> {
+    list_option(nodes, "launcher-folder-option-", index)
+}
+
 /// The `index`th list option in `nodes` whose id starts with `prefix`, leaving out the parts of a row and the section
 /// titles, which share the prefix but are no options.
 fn list_option<'a>(

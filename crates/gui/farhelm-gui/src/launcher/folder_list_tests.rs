@@ -7,6 +7,7 @@
 //! the oracle for the pure rules; the view cases port the composer cases of `sidebar.spec.ts` that need no Browse.
 
 use farhelm_helm_client::fake::FakeHelm;
+use farhelm_proto::session_requests::LaunchHistoryReply;
 use farhelm_proto::ui_channel::{Collection, CollectionState, KeyedEntry};
 use gpui::{
     Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, TestAppContext, VisualTestContext,
@@ -14,6 +15,7 @@ use gpui::{
 use serde_json::json;
 
 use super::draft::LaunchDraft;
+use super::recents_view_tests::answer_history;
 use super::view::{recent_folders_for_tests as recent_folders, tail_label_for_tests as tail_label};
 use super::view_tests::{
     click_in_body, codex, draft, fixture_hosts, has_node, launcher_with_hosts, name_of, read,
@@ -30,13 +32,17 @@ use crate::test_support::{self, keys, press, settle};
 /// `folder_dropdown_filters_only_typed_text_and_caps_matches`).
 #[test]
 fn recent_folders_filter_only_typed_text_and_keep_eight() {
-    let folders: Vec<String> = (0..10).map(|n| format!("/src/app{n}")).collect();
-    let all = recent_folders(folders.iter().map(String::as_str), "~", false);
+    let paths: Vec<String> = (0..10).map(|n| format!("/src/app{n}")).collect();
+    let reply: LaunchHistoryReply = serde_json::from_value(history(
+        &paths.iter().map(String::as_str).collect::<Vec<_>>(),
+    ))
+    .unwrap();
+    let all = recent_folders(&reply.folders, "~", false);
     assert_eq!(all.len(), 8, "a seed filters nothing but the count");
-    assert_eq!(all[0], "/src/app0", "newest first, as sent");
-    let typed = recent_folders(folders.iter().map(String::as_str), "APP1", true);
-    assert_eq!(typed, ["/src/app1"]);
-    assert!(recent_folders(folders.iter().map(String::as_str), "nope", true).is_empty());
+    assert_eq!(all[0].display_cwd, "/src/app0", "newest first, as sent");
+    let typed = recent_folders(&reply.folders, "APP1", true);
+    assert_eq!(typed, [&reply.folders[1]]);
+    assert!(recent_folders(&reply.folders, "nope", true).is_empty());
 }
 
 /// A label keeps a long path's end behind an ellipsis, at most 36 characters, and never keeps part of an escaped
@@ -120,6 +126,33 @@ fn launcher_with_history<'a>(
     (helm, cx)
 }
 
+/// Look up a choice by the order the user sees. Its position can change while its element id stays the same.
+pub(super) fn folder_name(cx: &mut VisualTestContext, index: usize) -> Option<String> {
+    test_support::folder_row(&test_support::frame(cx), index)
+        .and_then(test_support::spoken)
+        .map(str::to_owned)
+}
+
+/// The selected state a screen reader gets for the first choice. Hover alone must leave it unset.
+fn first_selected(cx: &mut VisualTestContext) -> Option<bool> {
+    test_support::folder_row(&test_support::frame(cx), 0).and_then(|row| row.selected)
+}
+
+/// Like `view_tests::recent_row`, give the debug-bounds helpers a static selector for the row just drawn.
+fn folder_id(cx: &mut VisualTestContext, index: usize) -> &'static str {
+    test_support::folder_row(&test_support::frame(cx), index)
+        .and_then(|row| row.element_id.as_deref())
+        .expect("folder option drawn")
+        .to_owned()
+        .leak()
+}
+
+/// Click the first choice by the id from this frame, independent of its spelling or installation.
+pub(super) fn click_first_folder(cx: &mut VisualTestContext) {
+    let id = folder_id(cx, 0);
+    test_support::click(cx, id);
+}
+
 /// Whether the folder list was drawn in the last frame.
 fn list_shown(cx: &mut VisualTestContext) -> bool {
     test_support::frame(cx);
@@ -135,6 +168,216 @@ fn focus_folder(cx: &mut VisualTestContext) {
             .focus_handle(cx)
             .is_focused(window)),
         "the premise: the click focused the folder field"
+    );
+}
+
+/// Keep the old options on screen until the new history arrives. The launcher's normal reconnect path
+/// would clear the list and lose the press before the replacement could inherit it.
+fn refresh_history(helm: &mut FakeHelm, cx: &mut VisualTestContext, reply: &serde_json::Value) {
+    cx.update(|window, cx| {
+        super::entry::open_launcher(window, cx)
+            .expect("launcher open")
+            .update(cx, |launcher, cx| {
+                launcher.refresh_folder_history_for_tests(cx)
+            });
+    });
+    settle(cx);
+    answer_history(helm, cx, reply);
+}
+
+/// Press a visible option, present its replacement and release over that replacement. Compare the draft
+/// immediately before and after release since the refresh itself may legitimately decide a pending default.
+/// A fresh click at the same point proves the replacement was reachable and must take it.
+fn replace_pressed_row(
+    cx: &mut VisualTestContext,
+    index: usize,
+    before: &str,
+    after: &str,
+    refresh: impl FnOnce(&mut VisualTestContext),
+) {
+    let pressed = folder_id(cx, index);
+    assert_eq!(name_of(cx, pressed).as_deref(), Some(before));
+    test_support::show_next_frame(cx);
+    let at = test_support::center(cx, pressed);
+    cx.simulate_mouse_move(at, None, Modifiers::none());
+    assert!(super::view_tests::focused(
+        cx,
+        super::view_tests::Field::Folder
+    ));
+    let [down, up] = test_support::click_at(at);
+    cx.update(|window, cx| {
+        window.dispatch_event(down, cx);
+    });
+    settle(cx);
+    assert!(list_shown(cx));
+    refresh(cx);
+    let replacement = folder_id(cx, index);
+    assert_eq!(name_of(cx, replacement).as_deref(), Some(after));
+    test_support::show_next_frame(cx);
+    assert!(test_support::bounds(cx, replacement).contains(&at));
+    let refreshed = draft(cx);
+    cx.update(|window, cx| {
+        window.dispatch_event(up, cx);
+    });
+    settle(cx);
+    assert_eq!(draft(cx), refreshed, "release must choose neither row");
+    assert!(list_shown(cx));
+    assert_ne!(
+        pressed, replacement,
+        "a replacement needs its own hover and press state"
+    );
+    assert!(super::view_tests::focused(
+        cx,
+        super::view_tests::Field::Folder
+    ));
+    cx.simulate_click(at, Modifiers::none());
+    settle(cx);
+    assert!(!list_shown(cx));
+    assert!(draft(cx).folder.is_touched());
+}
+
+/// Both resets put the same text in Folder. In a remote Clone only Local home switches machines, so
+/// neither the old row nor Home moving under the pointer can take the release.
+#[gpui::test]
+fn local_home_replaced_by_home_ignores_the_release(cx: &mut TestAppContext) {
+    let source = super::draft_tests::session(codex(None, None, None));
+    let (mut helm, cx) = launcher_with_hosts(
+        cx,
+        LaunchDraft::clone_of(&source, Some(2)),
+        two_connected_hosts(),
+    );
+    let mut first = history(&["/one"]);
+    first["folders"][0]["host"] = json!(2);
+    let mut next = history(&["/two", "/one"]);
+    for row in next["folders"].as_array_mut().unwrap() {
+        row["host"] = json!(2);
+    }
+    answer_history(&mut helm, cx, &first);
+    focus_folder(cx);
+    assert_eq!(draft(cx).host, Some(2));
+    replace_pressed_row(
+        cx,
+        2,
+        "Reset destination to local home",
+        "Reset folder to home",
+        |cx| {
+            refresh_history(&mut helm, cx, &next);
+        },
+    );
+    assert_eq!(draft(cx).host, Some(2));
+    assert_eq!(draft(cx).folder.value(), "~");
+}
+
+/// A newer launch of the same folder doesn't change the choice. Replacing every id on refresh
+/// would discard this press along with the ones that really did lose their targets.
+#[gpui::test]
+fn a_press_survives_a_refresh_of_the_same_folder(cx: &mut TestAppContext) {
+    let (mut helm, cx) = launcher_with_history(cx, &["/src"]);
+    focus_folder(cx);
+    let id = folder_id(cx, 0);
+    test_support::show_next_frame(cx);
+    let at = test_support::center(cx, id);
+    let [down, up] = test_support::click_at(at);
+    cx.update(|window, cx| window.dispatch_event(down, cx));
+    settle(cx);
+    let mut next = history(&["/src"]);
+    next["folders"][0]["created_at"] = json!(2);
+    refresh_history(&mut helm, cx, &next);
+    test_support::show_next_frame(cx);
+    assert_eq!(folder_id(cx, 0), id);
+    assert!(test_support::bounds(cx, id).contains(&at));
+    assert!(!draft(cx).folder.is_touched());
+    cx.update(|window, cx| window.dispatch_event(up, cx));
+    settle(cx);
+    assert!(draft(cx).folder.is_touched());
+    assert_eq!(draft(cx).folder.value(), "/src");
+    assert!(!list_shown(cx));
+}
+
+/// A new spelling of the same canonical folder changes the text a pick would insert. It must lose the
+/// old spelling's press even when the paths differ only by the suffix the hover owner uses.
+#[gpui::test]
+fn a_replaced_recent_folder_ignores_the_release(cx: &mut TestAppContext) {
+    let (mut helm, cx) = launcher_with_history(cx, &["/src"]);
+    focus_folder(cx);
+    let mut next = history(&["/src"]);
+    next["folders"][0]["display_cwd"] = json!("/src-tooltip-owner");
+    replace_pressed_row(cx, 0, "/src", "/src-tooltip-owner", |cx| {
+        refresh_history(&mut helm, cx, &next);
+    });
+    assert_eq!(draft(cx).folder.value(), "/src-tooltip-owner");
+}
+
+/// A stationary pointer must not leave the previous path's help over a different folder. Hovering
+/// must also leave Enter unbound to any row.
+#[gpui::test]
+fn a_replaced_folder_loses_its_hover_help(cx: &mut TestAppContext) {
+    let (mut helm, cx) = launcher_with_history(cx, &["/old"]);
+    focus_folder(cx);
+    let old = folder_id(cx, 0);
+    let at = test_support::center(cx, old);
+    let help = crate::session_list::host_rail::tests::hover_help(cx, old);
+    assert_eq!(help.as_deref(), Some("/old"));
+    assert_eq!(first_selected(cx), Some(false));
+    refresh_history(&mut helm, cx, &history(&["/new"]));
+    test_support::show_next_frame(cx);
+    let new = folder_id(cx, 0);
+    assert_eq!(folder_name(cx, 0).as_deref(), Some("/new"));
+    assert!(test_support::bounds(cx, new).contains(&at));
+    let shown = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| layers::shown_tooltip(window, cx))
+            .map(|tip| tip.text.to_string())
+    };
+    assert_ne!(shown(cx).as_deref(), Some("/old"));
+    test_support::advance(cx, layers::HOVER_DELAY);
+    assert_eq!(shown(cx).as_deref(), Some("/new"));
+}
+
+/// Launches through a repointed symlink can have identical display paths on the same installation.
+/// The history can offer both at once, even when one target ends in the suffix used by the other's
+/// tooltip owner. Only a fresh click picks the original spelling after a reorder.
+#[gpui::test]
+fn a_repointed_folder_keeps_the_two_history_rows_distinct(cx: &mut TestAppContext) {
+    let (mut helm, cx) = launcher_with_hosts(
+        cx,
+        LaunchDraft::new(Some(1), "~".into(), None),
+        fixture_hosts(&[0]),
+    );
+    let mut reply = history(&["~/link", "~/link"]);
+    reply["folders"][0]["canonical_cwd"] = json!("/first");
+    reply["folders"][1]["canonical_cwd"] = json!("/first-tooltip-owner");
+    answer_history(&mut helm, cx, &reply);
+    focus_folder(cx);
+    let second = folder_id(cx, 1);
+    assert_ne!(folder_id(cx, 0), second);
+    assert_ne!(format!("{}-tooltip-owner", folder_id(cx, 0)), second);
+    reply["folders"].as_array_mut().unwrap().reverse();
+    replace_pressed_row(cx, 0, "~/link", "~/link", |cx| {
+        refresh_history(&mut helm, cx, &reply);
+        assert_eq!(
+            folder_id(cx, 0),
+            second,
+            "the id follows the canonical path"
+        );
+    });
+    assert_eq!(draft(cx).folder.value(), "~/link");
+}
+
+/// A reconnect can draw an intermediate empty list. Also check the ids directly so that intervening
+/// frame cannot mask a row keyed by the host number alone.
+#[gpui::test]
+fn the_same_folder_on_another_installation_ignores_the_release(cx: &mut TestAppContext) {
+    let (mut helm, cx) = launcher_with_history(cx, &["/work"]);
+    focus_folder(cx);
+    replace_pressed_row(cx, 0, "/work", "/work", |cx| {
+        super::view_tests::retarget_history_host(&mut helm, cx);
+        answer_history(&mut helm, cx, &history(&["/work"]));
+    });
+    let taken = draft(cx);
+    assert_eq!(taken.folder.value(), "/work");
+    assert_eq!(
+        taken.folder_install.unwrap().identity.as_deref(),
+        Some("replacement-installation")
     );
 }
 
@@ -174,25 +417,13 @@ fn assert_history_reply_drops_enter(
     focus_folder(cx);
     keys(cx, "down");
     test_support::show_next_frame(cx);
-    assert_eq!(
-        name_of(cx, "launcher-folder-0").as_deref(),
-        Some("Reset folder to home")
-    );
-    assert_eq!(
-        super::view_tests::selected_state(cx, "launcher-folder-0"),
-        Some(true)
-    );
+    assert_eq!(folder_name(cx, 0).as_deref(), Some("Reset folder to home"));
+    assert_eq!(first_selected(cx), Some(true));
 
     helm.reply(*read, 200, Some(history(&["/src/recent"])));
     settle(cx);
-    assert_eq!(
-        name_of(cx, "launcher-folder-0").as_deref(),
-        Some("/src/recent")
-    );
-    assert_eq!(
-        super::view_tests::selected_state(cx, "launcher-folder-0"),
-        Some(false)
-    );
+    assert_eq!(folder_name(cx, 0).as_deref(), Some("/src/recent"));
+    assert_eq!(first_selected(cx), Some(false));
     let after_reply = draft(cx);
     // Raw input sees the drawn frame without presenting it, as with a queued key behind the reply.
     cx.simulate_keystrokes("enter");
@@ -224,14 +455,8 @@ fn a_template_batch_cannot_turn_folder_enter_into_a_different_action(cx: &mut Te
     cx.simulate_input("recent");
     keys(cx, "down");
     test_support::show_next_frame(cx);
-    assert_eq!(
-        name_of(cx, "launcher-folder-0").as_deref(),
-        Some("/src/recent")
-    );
-    assert_eq!(
-        super::view_tests::selected_state(cx, "launcher-folder-0"),
-        Some(true)
-    );
+    assert_eq!(folder_name(cx, 0).as_deref(), Some("/src/recent"));
+    assert_eq!(first_selected(cx), Some(true));
 
     cx.update(|window, cx| {
         let launcher = super::entry::open_launcher(window, cx).expect("Clone stays open");
@@ -268,20 +493,11 @@ fn focusing_the_folder_lists_recent_folders_and_resets(cx: &mut TestAppContext) 
     let (_helm, cx) = launcher_with_history(cx, &["/src/new", "/src/old"]);
     focus_folder(cx);
     assert!(list_shown(cx), "focusing the field opens the list");
+    assert_eq!(folder_name(cx, 0).as_deref(), Some("/src/new"));
+    assert_eq!(folder_name(cx, 1).as_deref(), Some("/src/old"));
+    assert_eq!(folder_name(cx, 2).as_deref(), Some("Reset folder to home"));
     assert_eq!(
-        name_of(cx, "launcher-folder-0").as_deref(),
-        Some("/src/new")
-    );
-    assert_eq!(
-        name_of(cx, "launcher-folder-1").as_deref(),
-        Some("/src/old")
-    );
-    assert_eq!(
-        name_of(cx, "launcher-folder-2").as_deref(),
-        Some("Reset folder to home")
-    );
-    assert_eq!(
-        name_of(cx, "launcher-folder-3").as_deref(),
+        folder_name(cx, 3).as_deref(),
         Some("Reset destination to local home")
     );
 }
@@ -292,11 +508,8 @@ fn focusing_the_folder_lists_recent_folders_and_resets(cx: &mut TestAppContext) 
 fn a_picked_folder_with_a_hidden_character_is_spelled_out(cx: &mut TestAppContext) {
     let (_helm, cx) = launcher_with_history(cx, &["/src/\u{202e}new"]);
     focus_folder(cx);
-    assert_eq!(
-        name_of(cx, "launcher-folder-0").as_deref(),
-        Some("/src/<U+202E>new")
-    );
-    test_support::click(cx, "launcher-folder-0");
+    assert_eq!(folder_name(cx, 0).as_deref(), Some("/src/<U+202E>new"));
+    click_first_folder(cx);
     assert_eq!(draft(cx).folder.value(), "/src/\u{202e}new");
     assert_eq!(
         read(cx, |launcher, _, cx| launcher.folder.text(cx).to_string()),
@@ -329,7 +542,8 @@ fn a_folder_heading_keeps_focus_and_a_cut_row_shows_its_full_path(cx: &mut TestA
             .iter()
             .any(|text| text.starts_with('…') && text.ends_with("/saved-project"))
     );
-    let full = crate::session_list::host_rail::tests::hover_help(cx, "launcher-folder-0");
+    let id = folder_id(cx, 0);
+    let full = crate::session_list::host_rail::tests::hover_help(cx, id);
     assert_eq!(full.as_deref(), Some(long));
 }
 
@@ -348,10 +562,7 @@ fn a_press_on_launch_uses_the_typed_folder_with_its_list_open(cx: &mut TestAppCo
     cx.simulate_input("/src");
     settle(cx);
     keys(cx, "down");
-    assert_eq!(
-        super::view_tests::selected_state(cx, "launcher-folder-0"),
-        Some(true)
-    );
+    assert_eq!(first_selected(cx), Some(true));
     assert_eq!(
         draft(cx).folder.value(),
         "/src",
@@ -436,15 +647,12 @@ fn a_clone_folder_edit_filters_by_the_underlying_path(cx: &mut TestAppContext) {
     helm.reply(*id, 200, Some(history(&[literal, raw])));
     settle(cx);
     focus_folder(cx);
-    assert_eq!(name_of(cx, "launcher-folder-0"), Some(tail_label(literal)));
-    assert_eq!(name_of(cx, "launcher-folder-1"), Some(tail_label(raw)));
+    assert_eq!(folder_name(cx, 0), Some(tail_label(literal)));
+    assert_eq!(folder_name(cx, 1), Some(tail_label(raw)));
     keys(cx, "end x backspace");
     assert!(draft(cx).folder.is_touched());
-    assert_eq!(name_of(cx, "launcher-folder-0"), Some(tail_label(raw)));
-    assert_eq!(
-        name_of(cx, "launcher-folder-1").as_deref(),
-        Some("Reset folder to home")
-    );
+    assert_eq!(folder_name(cx, 0), Some(tail_label(raw)));
+    assert_eq!(folder_name(cx, 1).as_deref(), Some("Reset folder to home"));
 }
 
 /// Typing filters the recents by what is typed (ignoring case), drops the highlight so Enter launches rather than
@@ -466,12 +674,9 @@ fn typing_filters_reopens_and_drops_the_highlight(cx: &mut TestAppContext) {
     keys(cx, "down");
     cx.simulate_input("OLD");
     settle(cx);
+    assert_eq!(folder_name(cx, 0).as_deref(), Some("/src/old"));
     assert_eq!(
-        name_of(cx, "launcher-folder-0").as_deref(),
-        Some("/src/old")
-    );
-    assert_eq!(
-        name_of(cx, "launcher-folder-1").as_deref(),
+        folder_name(cx, 1).as_deref(),
         Some("Reset folder to home"),
         "only the matching recent folder is left"
     );
@@ -484,7 +689,7 @@ fn typing_filters_reopens_and_drops_the_highlight(cx: &mut TestAppContext) {
     // Enter closed the list; leaving the field and coming back opens it again, still filtered by what was typed.
     test_support::click(cx, "launcher-search-row");
     focus_folder(cx);
-    test_support::click(cx, "launcher-folder-0");
+    click_first_folder(cx);
     assert_eq!(draft(cx).folder.value(), "/src/old");
 }
 
@@ -504,14 +709,8 @@ fn a_picked_folder_does_not_filter_the_next_list(cx: &mut TestAppContext) {
     assert_eq!(shown_refusal(cx), None, "and nothing launched");
     test_support::click(cx, "launcher-search-row");
     focus_folder(cx);
-    assert_eq!(
-        name_of(cx, "launcher-folder-0").as_deref(),
-        Some("/src/new")
-    );
-    assert_eq!(
-        name_of(cx, "launcher-folder-1").as_deref(),
-        Some("/src/old")
-    );
+    assert_eq!(folder_name(cx, 0).as_deref(), Some("/src/new"));
+    assert_eq!(folder_name(cx, 1).as_deref(), Some("/src/old"));
 }
 
 /// Local home makes the local host the target with `~` as its folder, as the old Reset row did; Home keeps the host.
@@ -571,7 +770,7 @@ fn local_home_checks_the_template_host_even_when_already_local(cx: &mut TestAppC
 
     focus_folder(cx);
     assert_eq!(
-        name_of(cx, "launcher-folder-1").as_deref(),
+        folder_name(cx, 1).as_deref(),
         Some("Reset destination to local home")
     );
     keys(cx, "down down enter");
@@ -633,7 +832,7 @@ fn a_late_answer_for_another_host_is_dropped(cx: &mut TestAppContext) {
     helm.reply(*second, 200, Some(history(&["/src/host2"])));
     settle(cx);
     assert_eq!(
-        name_of(cx, "launcher-folder-0").as_deref(),
+        folder_name(cx, 0).as_deref(),
         Some("/src/host2"),
         "host2's own answer shows"
     );
@@ -658,7 +857,7 @@ fn replace_with_offers_no_folder_list(cx: &mut TestAppContext) {
     );
     click_in_body(cx, "launcher-folder-held");
     assert!(!list_shown(cx), "and no list to pick another from");
-    assert_eq!(name_of(cx, "launcher-folder-0"), None);
+    assert_eq!(folder_name(cx, 0), None);
 }
 
 /// Escape closes the list before the launcher, so a second Escape closes the launcher; Tab closes the list and moves
@@ -728,7 +927,7 @@ fn a_path_from_search_does_not_filter_the_next_list(cx: &mut TestAppContext) {
     cx.simulate_input("new");
     settle(cx);
     assert_eq!(
-        name_of(cx, "launcher-folder-1").as_deref(),
+        folder_name(cx, 1).as_deref(),
         Some("Reset folder to home"),
         "the premise: typing filtered the list to one recent folder"
     );
@@ -742,14 +941,8 @@ fn a_path_from_search_does_not_filter_the_next_list(cx: &mut TestAppContext) {
         "the premise: search took the path"
     );
     focus_folder(cx);
-    assert_eq!(
-        name_of(cx, "launcher-folder-0").as_deref(),
-        Some("/src/new")
-    );
-    assert_eq!(
-        name_of(cx, "launcher-folder-1").as_deref(),
-        Some("/src/old")
-    );
+    assert_eq!(folder_name(cx, 0).as_deref(), Some("/src/new"));
+    assert_eq!(folder_name(cx, 1).as_deref(), Some("/src/old"));
 }
 
 /// A folder nobody typed filters nothing: after a permission Undo puts the folder back, or a template sets one, even the
@@ -779,7 +972,7 @@ fn a_folder_nobody_typed_does_not_filter_the_next_list(cx: &mut TestAppContext) 
     let filtered = |cx: &mut VisualTestContext| {
         focus_folder(cx);
         assert!(list_shown(cx));
-        name_of(cx, "launcher-folder-1").as_deref() != Some("/src/old")
+        folder_name(cx, 1).as_deref() != Some("/src/old")
     };
     let search = |cx: &mut VisualTestContext, word: &str| {
         test_support::click(cx, "launcher-search-row");
@@ -837,7 +1030,7 @@ fn a_history_answer_drops_the_highlight(cx: &mut TestAppContext) {
     focus_folder(cx);
     keys(cx, "down");
     assert_eq!(
-        name_of(cx, "launcher-folder-0").as_deref(),
+        folder_name(cx, 0).as_deref(),
         Some("Reset folder to home"),
         "the premise: Home is the highlighted first row while no history is in"
     );

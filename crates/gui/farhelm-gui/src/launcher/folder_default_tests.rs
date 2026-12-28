@@ -22,6 +22,7 @@ use super::draft::{FolderDefault, LaunchDraft, Mode, Tab};
 use super::entry::{open_clone, open_new};
 use super::entry_tests::{environment_window, window_on, window_with};
 use super::environment_launch_tests::catalog;
+use super::folder_list_tests::{click_first_folder, folder_name};
 use super::view_tests::{
     Field, click_in_body, click_recent, draft, fixture_hosts, focused, name_of, pick_host_menu_row,
     read, shown_refusal,
@@ -834,11 +835,11 @@ fn a_recent_folder_from_the_folder_list_refuses_launch_on_a_retargeted_host(
     let (_helm, _cx, folder) = refused_after_retarget(cx, |cx| {
         click_in_body(cx, "launcher-folder");
         assert_eq!(
-            name_of(cx, "launcher-folder-0").as_deref(),
+            folder_name(cx, 0).as_deref(),
             Some("/srv/saved"),
             "the premise: the list offers the saved folder first"
         );
-        test_support::click(cx, "launcher-folder-0");
+        click_first_folder(cx);
     });
     assert_eq!(folder, "/srv/saved");
 }
@@ -858,7 +859,7 @@ fn a_recent_folder_click_after_a_retarget_keeps_the_offering_installation(cx: &m
         push_host(helm, cx, &[0], "1", true);
         assert!(answer(helm, cx, Some(&history_with_saved())).is_empty());
         assert_eq!(
-            name_of(cx, "launcher-folder-0").as_deref(),
+            folder_name(cx, 0).as_deref(),
             Some("/srv/saved"),
             "the premise: the new installation lists the same folder"
         );

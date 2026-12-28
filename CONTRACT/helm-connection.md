@@ -338,6 +338,10 @@ result is trivially undone (R-NX2GG). The accepted gaps R-5NHH8 and R-MJERP allo
 during shell startup (R-7KJS4).
 
 enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/folder_list_tests.rs::local_home_replaced_by_home_ignores_the_release,
+test:crates/gui/farhelm-gui/src/launcher/folder_list_tests.rs::a_replaced_recent_folder_ignores_the_release,
+test:crates/gui/farhelm-gui/src/launcher/folder_list_tests.rs::a_repointed_folder_keeps_the_two_history_rows_distinct,
+test:crates/gui/farhelm-gui/src/launcher/folder_list_tests.rs::the_same_folder_on_another_installation_ignores_the_release,
 test:vendor/gpui/tests/accessibility_press.rs::a_screen_readers_press_reaches_only_the_control_it_was_asked_of,
 test:crates/gui/farhelm-gui/src/layers_tests.rs::a_screen_readers_press_on_the_page_behind_a_dialog_does_nothing,
 test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::the_delete_shortcut_refuses_a_newly_drawn_unshown_session,
