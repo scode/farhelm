@@ -12,10 +12,13 @@ Do not restrict an effort to one TODO item or one plan at a time. The boundary i
 - Don't force clear work into separate planning sittings either. Every separate sitting costs real human time spent
   waiting synchronously while agents draft and review plans and answer questions.
 
-The goal is fewer separate planning sittings, not fewer or larger plans. Planning several clear TODOs as separate plans
-in one sitting avoids extra synchronous waits without creating long, conflated multi-PR plans that clog execution and
-make review harder. Where pieces of work are clearly separable and can land independently (or cleanly with
-`(after ...)`), prefer separate plans planned together rather than squishing them into one big plan.
+For follow-ups from landed plans in the same effort, group related work by default per `plans/AGENTS.md`, "Follow-up
+TODO entries". The confidence boundary still applies. Leave uncertain later steps in the brief.
+
+For other effort work, planning several clear TODOs as separate plans in one sitting avoids extra synchronous waits
+without creating long, conflated multi-PR plans that clog execution and make review harder. Where pieces of work are
+clearly separable and can land independently (or cleanly with `(after ...)`), prefer separate plans planned together
+rather than squishing them into one big plan.
 
 When capturing, planning, reassessing or reviewing an effort, suggest how much to take on in the next planning sitting
 based on that confidence — whether that is several linked TODOs planned together as separate plans (independent in

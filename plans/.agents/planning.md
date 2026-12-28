@@ -161,10 +161,15 @@ for small, urgent or "obviously compliant" work (`plans/.agents/planning.md`, "T
 A plan that breaks a rule or quietly makes one false costs a paragraph to fix here and a rebuilt stack once an executor
 has built it.
 
-That request, or anything like it, starts the planning flow. Each named TODO entry gets its own plan, including when the
-request identifies entries in bulk ("all the items in the near term bucket"). When some entries are very closely
-related, you may propose merging them into one plan, but planning each entry alone is the default and merging needs the
-maintainer's agreement. A merged plan references every entry it covers, and each of those entries references the plan.
+That request, or anything like it, starts the planning flow. Except for landed-plan follow-ups, each named TODO entry
+gets its own plan, including when the request identifies entries in bulk ("all the items in the near term bucket"). When
+some entries are very closely related, you may propose merging them into one plan, but planning each entry alone is the
+default and merging needs the maintainer's agreement. A merged plan references every entry it covers, and each of those
+entries references the plan.
+
+Group landed-plan follow-ups by default per `plans/AGENTS.md`, "Follow-up TODO entries". This applies to effort work and
+previously captured follow-ups too. No separate agreement to group them is needed. Show which requests each plan covers
+in the planning review.
 
 For a landed-plan review (`plans/.agents/reviewing.md`, "Handling follow-ups in this session"), the agreed follow-ups
 are the selection. A new entry starts as draft text in scratch. Include it with its assignment in the planning PR so the
@@ -178,16 +183,14 @@ working log still exists as its record (`plans/.agents/outside-files.md`, "Files
 with that name would resume from it.
 
 For linked TODO(s), read `efforts/AGENTS.md` and the effort brief before drafting or revising. Multiple plans for one
-effort may be queued in the same planning sitting when confidence warrants it — keep each clearly separable piece of
-work in its own plan (ordered with `(after ...)` where needed) rather than squishing separate work into one large
-multi-PR plan, and keep effort work separate from unrelated non-effort TODOs so the `## Effort` link stays clear. (As
-with ordinary TODOs, merging two very tightly coupled TODOs from the same effort still needs the maintainer's
-agreement.) When drafting, suggest adjusting the horizon if clearly settled work could be planned in the same sitting or
-if part of the selection is still too uncertain. Give the spec reviewer the brief alongside the verbatim TODO(s). Carry
-the brief's constraints, the relevant reassessment questions and the stopping point into the goal. The selected TODO(s)
-define the scope; leave uncertain later work out. Add a `## Effort` section before `## Spec compliance` containing only
-the path `efforts/<slug>.md` in backticks. Keep that section on revisions and keep each covered TODO's link when
-appending the assignment.
+effort may be queued in the same planning sitting when confidence warrants it. Apply the grouping rules above within
+each effort. Keep effort work separate from unrelated non-effort TODOs so the `## Effort` link stays clear. When
+drafting, suggest adjusting the horizon if clearly settled work could be planned in the same sitting or if part of the
+selection is still too uncertain. Give the spec reviewer the brief alongside the verbatim TODO(s). Carry the brief's
+constraints, the relevant reassessment questions and the stopping point into the goal. The selected TODO(s) define the
+scope; leave uncertain later work out. Add a `## Effort` section before `## Spec compliance` containing only the path
+`efforts/<slug>.md` in backticks. Keep that section on revisions and keep each covered TODO's link when appending the
+assignment.
 
 For plans linked to an effort, put these instructions in the goal itself so an executor already waiting for work gets
 them with the freshly fetched plan. For a research or investigation plan, tell the executor to record its findings and
@@ -297,10 +300,9 @@ ordering between plans is `(after x.md)`, and that holds the dependent plan back
 which waits on the maintainer only if `x.md` or its landing blocks. Use `(after x.md)` when separate, independently
 landable plans need ordering (for example, when one plan introduces a shared type or policy that another builds on, or
 does a broad rename the other would rebase across): waiting on `x.md` to land keeps each plan smaller and easier to
-execute and review than squishing distinct features into one large multi-PR plan. Reserve merging separate TODOs into
-one plan for tightly coupled changes that do not make sense to land or review apart, and only with the maintainer's
-agreement. Do not split ordered work into separate plans without `(after ...)` on the assumption that queue order runs
-them in sequence.
+execute and review. Outside landed-plan follow-ups, reserve merging separate TODOs into one plan for tightly coupled
+changes that do not make sense to land or review apart, and only with the maintainer's agreement. Do not split ordered
+work into separate plans without `(after ...)` on the assumption that queue order runs them in sequence.
 
 When every plan in the request is written, land them as one commit and one PR per the `jjstack` skill, on top of the
 latest `main@origin`: the plan files, their `INDEX.md` lines, and the TODO.md references, all together. Validate with

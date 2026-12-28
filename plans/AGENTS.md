@@ -1,11 +1,12 @@
 # plans/ rules
 
 This directory holds a queue of planned work. A plan is a goal file written by the `scode-build-goal` skill, for one
-TODO.md entry or one triaged review outcome (occasionally a few very closely related ones), and executing a plan means
-running it the way `/goal` would. Any number of executors work through the queue at once, each in its own checkout and
-each holding one plan at a time. A finished plan lands without waiting for the maintainer: one monitor merges what the
-executors finish, and the maintainer reads each landed plan's report afterwards, then approves it or asks for a
-follow-up. Only a blocked plan waits on the maintainer before anything moves.
+TODO.md entry or one triaged review outcome by default. Group related follow-ups from landed plans as described under
+"Follow-up TODO entries" below. Executing a plan means running it the way `/goal` would. Any number of executors work
+through the queue at once, each in its own checkout and each holding one plan at a time. A finished plan lands without
+waiting for the maintainer: one monitor merges what the executors finish, and the maintainer reads each landed plan's
+report afterwards, then approves it or asks for a follow-up. Only a blocked plan waits on the maintainer before anything
+moves.
 
 NOTE: A plan is not a design document or a spec. It is the instructions for an unattended run that builds the work as a
 stack of PRs. The module spec tree (`AGENTS.md`, "Farhelm agent instructions") stays authoritative over anything a plan
@@ -17,7 +18,8 @@ instruction file that governs work still unfinished (your plan's goal file inclu
 (`AGENTS.md`, "Reading these instructions"). On a fresh start, read this file and your reading list, then your log;
 after a compaction or resume, read the log first. Executors, drainers and the landing monitor keep their own log
 (`plans/.agents/outside-files.md`, "Files outside the repository"), and record in it the flow in progress and the
-reading list they work from, so a compacted session can find both.
+reading list they work from, so a compacted session can find both. For a landed-plan review, read the local review log
+first on resume (`plans/.agents/reviewing.md`, "Keeping the review across compaction and reboot").
 
 This file holds what applies to every flow and every change under `plans/`, then one reading list per role
 (`plans/AGENTS.md`, "Flows and reading lists"). The details live in `plans/.agents/`; read them when your reading list
@@ -119,6 +121,17 @@ An optional ``Effort: `efforts/<slug>.md`.`` immediately precedes the assignment
 review (`efforts/AGENTS.md`). Never treat later ideas in a brief as planned work.
 
 ## Follow-up TODO entries
+
+When planning follow-ups from landed plans, default to the fewest focused plans of reasonable size. Apply this across
+reports, including when planning previously captured follow-ups. Group small changes to the same component or workflow
+so one spec review can cover the shared rules. Keep each request traceable to its source and give each TODO in the group
+the same plan assignment. A plan can still split the work into separately reviewable PRs.
+
+Check both the combined complexity and how much of the queue each plan would overlap. Split even within one component
+when the work would be large or hard to review together. Split across areas when touching many unrelated parts would
+block other work or keep getting the plan passed over. For example, several launcher permission fixes can share a plan.
+A shared GUI crate alone is no reason to include download handling. Keep different efforts, held and pending work, and
+incompatible prerequisites separate.
 
 Every TODO.md entry that comes out of a plan goes in TODO.md's `## Plan follow-ups` bucket, and nowhere else. That
 covers a TODO entry the maintainer asks for while reviewing a report, a leftover from a report or landing notes turned

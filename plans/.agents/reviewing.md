@@ -6,6 +6,30 @@ reading the monitor's status (`plans/AGENTS.md`, "Flows and reading lists").
 > NOTE: In an unattended run (plan executor, landing monitor, delegate), an instruction here to ask, confirm with, or
 > propose to the maintainer follows `AGENTS.md`, "Unattended runs".
 
+## Keeping the review across compaction and reboot
+
+A batch can outlast the context window several times over. Before starting a landed-plan review, create a private
+directory (mode 0700) under `$(git rev-parse --absolute-git-dir)/landed-reviews/<uuid>/` in the persistent checkout. Use
+that checkout even if you do the work in a disposable clone. If the checkout itself is temporary, use a private
+directory under `${XDG_STATE_HOME:-$HOME/.local/state}/farhelm/landed-reviews/` on persistent storage. Keep the path in
+the session handoff. This is the review's scratch directory for material results, including council runs. Never commit
+or push this working state.
+
+Keep a short `log.md` there identifying the review, checkout, starting commit, reports, reading list and next step. Save
+material results as you go, including partial work. Index them by plan or effort in the log or a file it names. Keep the
+summaries, evidence behind open questions, effort recommendations, council briefs, debate prompts, every member's full
+answers each round, draft decisions, review findings, page inputs, submissions and follow-up dispositions. Use this
+directory for the council runs and a separate private subdirectory for the served page. Keep the URL token out of the
+log. Disposable copies of the source tree can stay in scratch. Only the finished council records and other normal review
+deliverables go through the repository workflows below.
+
+Record work in progress before launching it and the result as it finishes. Before a queue or PR action, save the
+instruction authorizing it. Record the outcome and identifiers afterwards. On resume, find this review by its checkout,
+commit and reports, read its log first, then reload the governing instructions and the files for the unfinished work.
+Check running jobs, saved answers, submissions and current queue and PR state before retrying anything. Reuse completed
+work for unchanged inputs. Rebuild missing or stale results. Keep the files until the review and its follow-ups no
+longer need them, then remove this review's private directory.
+
 ## Reviewing the plans: "review the plans"
 
 NOTE: This is review after the fact. By the time a plan reaches this flow its work is already on main; approving it ends
@@ -87,9 +111,9 @@ report(s)' reassessment against the result on main, and pass one consolidated en
 (`recommendation`, optional queue `status`, and optional `proposed_todos` list) rather than repeating recommendations on
 each plan; show the same single effort decision in a one-at-a-time walkthrough. Recommend how much to plan ahead in the
 next sitting based on confidence in the remaining details (balancing staying current against the human cost of extra
-planning sittings, and keeping clearly separable work as separate TODOs/plans rather than squishing them together) —
-naming any concrete TODO(s) to capture in `proposed_todos`, noting any already-captured or queued work in `status`, or
-explaining why to wait or stop.
+planning sittings, and grouping related follow-ups per `plans/AGENTS.md`, "Follow-up TODO entries") — naming any
+concrete TODO(s) to capture in `proposed_todos`, noting any already-captured or queued work in `status`, or explaining
+why to wait or stop.
 
 Before flagging a decision, check the brief, earlier review decisions and work already tracked for the issue. Leave
 anticipated later work out of the leftovers. When it bears on the next step, discuss it once in the effort
@@ -97,8 +121,8 @@ recommendation. Choosing whether to take that step belongs to the effort picker 
 question, explain what was unexpected and ask only about that consequence. Keep it separate when clarifying what
 Continue should capture, too. Apply the same distinction in a walkthrough.
 
-Write the body fragment as `page.html` in a private directory inside your scratch directory (`AGENTS.md`, "Agent scratch
-space"). `scripts/plans-landing/landing.py review-page` builds it from your summaries, written as JSON
+Write the body fragment as `page.html` in the private page directory above.
+`scripts/plans-landing/landing.py review-page` builds it from your summaries, written as JSON
 (`scripts/plans-landing/README.md` gives the shape), and the reports in your checkout, escaping all report text. Use
 `--note` to explain the default in one line. Trivial fixes land directly. Other work goes to a planning PR for approval
 here. Write "held" to park a new plan or "TODO only" to skip planning. Follow the skill for styling, serving, sharing
@@ -138,19 +162,23 @@ this to written instructions, recommendations adopted on the plan picker and agr
 recommendation to "fix now" doesn't make the fix trivial. A question alone calls for an answer. On partial submissions
 keep listening for revisions and follow the deferrals in "Reviewing an effort" for linked plans.
 
-Before approval removes a report, keep the request, relevant findings, agreed scope, plan slug and landed PRs in
-scratch. Track each item's disposition and PR across submissions. Check for existing work on main and in open PRs so the
-same fix raised by two reports or repeated in a later submission gets done once. Only approve a report when asked.
+Before approval removes a report, keep the request, relevant findings, agreed scope, plan slug and landed PRs in the
+local review directory. Track each item's disposition and PR across submissions. Check for existing work on main and in
+open PRs so the same fix raised by two reports or repeated in a later submission gets done once. Only approve a report
+when asked.
 
 - **Trivial fixes.** Correct an obvious spec mismatch with already settled behavior, a typo or an equally unambiguous
   one-liner immediately. Check the governing rules first. A short diff that could change a guarantee, violate a rule or
   require a product choice goes through planning. No TODO or plan for a direct fix.
-- **Substantive work.** The request is also a request to plan it now. Run the full planner flow in this session
-  (`plans/AGENTS.md`, "Flows and reading lists", Planner), including its reading list and clean-main boundary. Use a
-  separate clean checkout in scratch if review work occupies this one. Draft the TODO text from the request and use it
-  as the planner's input even when it isn't on main yet. Reuse a matching unassigned TODO. Skip work already scheduled.
-  Take these items straight to drafting, spec review and the planner's questions page, including release notes. Don't
-  send the maintainer through TODO selection or ask them to start another session.
+- **Substantive work.** The request is also a request to plan it now. Consider the agreed work across reports together
+  before drafting. Group it per `plans/AGENTS.md`, "Follow-up TODO entries", without a separate grouping approval. On
+  partial submissions start investigating immediately and revisit the groups as answers arrive. Never add work from an
+  unanswered report. Run the full planner flow in this session (`plans/AGENTS.md`, "Flows and reading lists", Planner),
+  including its reading list and clean-main boundary. Use a separate clean checkout in scratch if review work occupies
+  this one. Draft the TODO text from the request and use it as the planner's input even when it isn't on main yet. Reuse
+  a matching unassigned TODO. Skip work already scheduled. Take these items straight to drafting, spec review and the
+  planner's questions page, including release notes. Don't send the maintainer through TODO selection or ask them to
+  start another session.
 
   Open the normal planning PR with the new TODOs in Plan follow-ups unless directed otherwise, their assignments, plan
   files and queue entries together. Include the effort links where applicable. Default each new plan to `[pending]`, or
