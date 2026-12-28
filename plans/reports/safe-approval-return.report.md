@@ -94,3 +94,92 @@ the same model ID for a different registration after switching cleared it, Farhe
 that keeps the ID remains eligible. The last focused spec review verified the corrections at `5e3b0d7b`. I applied both
 wording recommendations and verified them locally. The launcher’s Close button now tells screen reader users which step
 it will take. The tooltip distinguishes closing search results from clearing the highlight.
+
+### Landing
+
+After you leave an approval request, one Enter can no longer throw away what you were writing. I fixed one more case of
+that here, in the launcher's folder list.
+
+This was the only plan in the round. Since it was built, main had gained the plans behind #7146 to #7160 and planning
+text. An independent reviewer compared the plan with all of that and found no conflict. The only conflict in the text
+was in the TODO list, where I removed only this plan's entry.
+
+I fixed three problems:
+
+- In New session, Browse lists folders you can choose instead of the one in the Folder field. Pressing one replaces what
+  you typed right away. If focus was on Parent or a listed folder when you visited an approval request, it came back
+  there, and Enter overwrote your path. It now returns to the neutral place at the top of the launcher instead. "Use"
+  for the folder you already typed changes nothing, so focus can still return to it.
+- In Add host, the check of a new host can ask for a password or another sign-in answer. If you had been on Cancel and
+  just come back from an approval request, focus was on the host icon at the top of the dialog, where Enter does
+  nothing. The question could then move it to a nearby control such as Close. Focus now stays until you move it, so you
+  have to Tab or click to the answer.
+- When one dialog holds an editor inside another, focus could return to the outer editor's neutral place instead of the
+  inner one's. It now prefers the inner one. We know of no screen today where this went wrong.
+
+I added tests for the first two, and extended an existing test for the third. I also corrected the written rule about
+where focus returns. It left out the editor's neutral place, and following it to the letter could have put focus on
+Save. The rule about closing things in the launcher's command results now mentions the Close button too.
+
+The executor had already had the whole change reviewed against the rules. Three independent reviewers together read all
+of it again here, because it changes the launcher's shared draft handling. They found the folder list and the rule, and
+noticed the other two. Two fresh reviewers then checked my fixes. One found nothing to fix. The other asked for one more
+check in the Add host test, which I added and ran myself, and I corrected a few comments.
+
+One small gap remains with the session list shortcut that landed just before this (#7160). If you have typed an answer
+to an agent's question and focus is on a button that would erase it, such as Skip or Decline, visiting an approval
+request brings you back to the frame around the question instead. Command+B on Mac, or Ctrl+Shift+B on Linux, does
+nothing there until you move to the answer. If you were in the answer field, you return to it and the shortcut works.
+Nothing you wrote is lost. I left it because the shortcut belongs to the other plan and it isn't clear that it should
+work from there. It has no TODO entry.
+
+The two things the executor left are unchanged. Stop turn keeps a typed answer until the agent withdraws the question,
+as before. The optional test for clearing a prefilled value in Restart with is still not written, because nearby cases
+are already tested. Neither has a TODO entry.
+
+On the test worker (arm64 Linux) I ran the unit tests of the desktop interface and the terminal grid. With the rebased
+PRs all 7,574 that ran passed (`20fe18fa-2000-48b9-9e94-fdcfd0bed0a3`), and with my fixes in place all 7,576 passed
+(`72f6c139-edbc-41e8-a84d-7fc02218d192`). Each run skipped 19 tests that are marked to be run separately, mostly
+benchmarks and helpers that other tests start.
+
+After that I only added the check to the Add host test, corrected comments and listed one more test in a rule. The 186
+tests for Add host, dialogs and the folder list then passed on the final code (`16ff266d-7ab2-4117-9560-4ad3758b4d82`).
+
+Before those last edits I also ran the 2,317 tests for focus, dialogs, questions, hosts and the launcher on an x86-64
+Linux machine, and all passed (`99ae05b8-d976-456c-a8dd-024505d79617`). On the final code I took out each of the three
+fixes in turn, and a test failed each time (`77da5b2c-35bf-4607-80c3-64e5e9a645a0`).
+
+The reference screenshots matched before my fixes (`2eb2fb26-3f7b-40fb-871f-0842c83377e2`) and with them in place
+(`d4fc5c3f-0d26-4bd9-8f96-5ba44af23cbb`).
+
+The Rust linter passed for the whole project on the final code. I allowed three style warnings that were already on
+main: a type with one much larger case (`large_enum_variant`), a roundabout error check in a test (`err_expect`) and a
+needless copy in tests (`cloned_ref_to_slice_refs`). I left them because they are unrelated to this work. They have no
+TODO entry, so they need one if you want them fixed. The linter also printed a few older warnings about unused
+dependencies and package details, which don't make it fail.
+
+I skipped the helm, supervisor, command line, end-to-end and installer tests because this plan changes only the desktop
+interface. I used no live hosts and ran nothing on a Mac because this round's test machines run Linux.
+
+The spec check reported no errors and 366 warnings, all older. The formatting, whitespace, changelog, TODO, instruction
+and test delay checks passed. While I was testing, main gained nothing but planning text.
+
+```sh
+cargo nextest run --locked -p farhelm-gui -p farhelm-grid-model --lib
+cargo nextest run --locked -p farhelm-gui --lib \
+  -E 'test(hosts::add::) | test(layers_tests::) | test(browse_tests::)'
+cargo nextest run --locked -p farhelm-gui --lib \
+  -E 'test(layers_tests::) | test(focus) | test(hosts::) | test(launcher::) | test(prompt)'
+python3 scripts/check-gui-goldens.py
+cargo clippy --locked --workspace --all-targets -- -D warnings \
+  -A clippy::large-enum-variant -A clippy::err-expect -A clippy::cloned-ref-to-slice-refs
+python3 -B scripts/spec-for check
+python3 -B scripts/todo-picker.py check
+python3 releasing/check-changelog.py format
+python3 scripts/check-agents-md.py
+python -B scripts/check-test-sleeps.py
+python -B scripts/test-check-test-sleeps.py
+dprint check <changed Markdown files>
+cargo fmt --check
+git diff --check <base> <tip>
+```
