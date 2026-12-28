@@ -424,9 +424,11 @@ pub(super) enum HostLeft {
 /// can outlive a host confirmed ended, and can be known although its host's
 /// end is not confirmed.
 #[derive(Debug, PartialEq, Eq)]
-pub(super) struct EndedStart {
+pub(super) struct EndedStart<E = String> {
     /// `Err` with why the host may still run.
-    pub(super) ended: Result<(), String>,
+    /// A direct launch keeps a typed refusal until the caller can rule
+    /// out suggesting Delete for a process it cannot identify.
+    pub(super) ended: Result<(), E>,
     /// The host's child as pinned just before the end, not rechecked since,
     /// for the caller's process sweep to start from. `Ok(None)` when it had
     /// ended, or when no host of this session answered for one; `Err` with

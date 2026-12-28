@@ -4802,6 +4802,46 @@ fn an_attach_is_served_only_while_connected() {
     );
 }
 
+/// Only logs get protocol details. They need the host's own refusal text
+/// too, since one code covers several faults. The user gets neither.
+#[test]
+fn only_logs_get_a_hosts_refusal_code_and_text() {
+    for reason in [
+        Unavailable::Malformed("987".into()),
+        Unavailable::UnsupportedVersion(987),
+    ] {
+        let error = ConnectError::Unavailable { reason, peer: None };
+        assert!(agent_connect_problem(&error).contains("987"));
+        assert!(!connect_cause(&error).contains("987"));
+    }
+    let code = terminal_host::protocol::ErrorCode::NotAllowed;
+    let message = "a second Read".to_owned();
+    let connect = ConnectError::Unavailable {
+        reason: Unavailable::Refused {
+            code,
+            message: message.clone(),
+        },
+        peer: None,
+    };
+    let request = ClientError::Host { code, message };
+    assert_eq!(connect_cause(&connect), "it refused the connection");
+    assert_eq!(
+        request_cause(&request),
+        "the agent process refused a request"
+    );
+    for failure in [
+        Ended::connect_failed(&connect),
+        Ended::request_failed(&request),
+    ] {
+        let Ended::Lost(diagnostic, explanation) = failure else {
+            panic!("a rejected request still retries");
+        };
+        assert!(diagnostic.contains("NotAllowed"), "{diagnostic}");
+        assert!(diagnostic.contains("a second Read"), "{diagnostic}");
+        assert!(!explanation.contains("a second Read") && !explanation.contains("NotAllowed"));
+    }
+}
+
 /// A chat can still answer after its agent exits. Retry messages should
 /// explain the failed connection or history read without claiming that
 /// the agent is alive or quoting private diagnostics.
@@ -10824,13 +10864,14 @@ pub(crate) async fn tagged_agent_host(
 /// session `session_id`'s agent of launch `generation`, running
 /// `sh -c script` with `checkpoint` as its initial checkpoint, and return
 /// its socket: where a session row's recorded address points, so a
-/// supervisor reloading that row adopts it.
+/// supervisor reloading that row adopts it. Pass `None` to model a host
+/// with the right tag but no saved conversation, which adoption refuses.
 pub(crate) async fn agent_host_in(
     state_dir: &std::path::Path,
     session_id: &str,
     generation: i64,
     script: &str,
-    checkpoint: Vec<u8>,
+    checkpoint: impl Into<Option<Vec<u8>>>,
 ) -> std::path::PathBuf {
     let tag = HostTag {
         session_id: session_id.to_string(),
@@ -10847,7 +10888,7 @@ pub(crate) async fn agent_host_tagged_with(
     state_dir: &std::path::Path,
     tag: Vec<u8>,
     script: &str,
-    checkpoint: Vec<u8>,
+    checkpoint: impl Into<Option<Vec<u8>>>,
 ) -> std::path::PathBuf {
     crate::hosts::spawn::spawn_agent_host_tagged_with(
         &crate::hosts::test_program::unit_test_host_program(),
@@ -10857,7 +10898,7 @@ pub(crate) async fn agent_host_tagged_with(
             cwd: state_dir.to_path_buf(),
             env: vec![("PATH".into(), "/usr/local/bin:/usr/bin:/bin".into())],
             journal_cap: DEFAULT_AGENT_JOURNAL_CAP,
-            initial_checkpoint: Some(checkpoint),
+            initial_checkpoint: checkpoint.into(),
         },
         tag,
     )
@@ -12870,7 +12911,9 @@ async fn a_saved_switch_cannot_be_ahead_of_its_checkpoint() {
 ///
 /// Specified: the runtime reports the host unavailable without retrying,
 /// as one a newer Farhelm wrote (a format past this build's); the host
-/// still runs its child and still holds its original checkpoint. Once
+/// still runs its child and still holds its original checkpoint.
+/// The refused viewer learns about the newer save and the cost of Delete,
+/// while the format number stays in the supervisor diagnostic. Once
 /// closed, the runtime's task publishes a closed link that still says the
 /// host was refused, so the session goes on reading Unknown rather than
 /// whatever its record holds (R-N0Z5E).
@@ -12889,7 +12932,20 @@ async fn an_unreadable_checkpoint_leaves_the_host_alone() {
         )
     })
     .await;
-    assert!(handle.attach().is_err());
+    let refusal = handle.attach().expect_err("the newer save cannot be read");
+    assert!(refusal.lasting_refusal && !refusal.gone);
+    assert!(
+        refusal
+            .message
+            .starts_with("A newer version of Farhelm saved")
+    );
+    assert!(refusal.message.contains("update Farhelm on this host"));
+    let (_, advice) = refusal
+        .message
+        .split_once("Delete removes the session and its Farhelm history.")
+        .expect("warn before suggesting Delete");
+    assert!(advice.contains("try deleting it"));
+    assert!(!refusal.message.contains("checkpoint") && !refusal.message.contains("14"));
     let (_connection, info) =
         AgentConnection::connect_with(&host.config.socket, ClientDeadlines::default())
             .await

@@ -1551,8 +1551,10 @@ impl AcpDriver {
     /// continued from one could send its launch prompt twice or into an
     /// open turn.
     pub(crate) fn restore(adapter: &'static dyn AcpAdapter, saved: Value) -> Result<Self, String> {
-        let mut state: AcpState =
-            serde_json::from_value(saved).map_err(|error| error.to_string())?;
+        // A Value no longer has source positions. Serde's message can
+        // include private text from the checkpoint, even in a field name.
+        let mut state: AcpState = serde_json::from_value(saved)
+            .map_err(|error| format!("ACP state JSON error ({:?})", error.classify()))?;
         let bounds = [
             (
                 "pending requests",
@@ -1653,11 +1655,8 @@ impl AcpDriver {
                 }
             }
         }
-        if let Some(bad) = sent_ids.into_iter().find(|id| !fits_stream_id(id)) {
-            return Err(format!(
-                "a setting the stream cannot carry: {:?}",
-                clamp_text(bad, 64)
-            ));
+        if sent_ids.into_iter().any(|id| !fits_stream_id(id)) {
+            return Err("a setting the stream cannot carry".into());
         }
         // Older checkpoints can contain duplicate modes. Preserve up to
         // one distinct entry past the wire bound so validation below
@@ -1692,13 +1691,13 @@ impl AcpDriver {
         // Every tool call ID restored goes out on the stream again (in an
         // update, an ending, a cancel), so each must be one a viewer's
         // decode takes, as every ID this driver mints or keys by is.
-        if let Some(bad) = state
+        if state
             .open_tools
             .iter()
             .chain(state.calls.iter().flat_map(|call| [&call.key, &call.id]))
-            .find(|id| !fits_stream_id(id))
+            .any(|id| !fits_stream_id(id))
         {
-            return Err(format!("a tool call ID the stream cannot carry: {bad:?}"));
+            return Err("a tool call ID the stream cannot carry".into());
         }
         // Formats 1 and 2 kept only the running calls, under the stream ID
         // each was shown with. That ID is also its key: `tool_wire_id` maps

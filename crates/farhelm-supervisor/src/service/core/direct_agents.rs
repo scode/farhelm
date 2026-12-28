@@ -84,9 +84,9 @@ use super::{
 use crate::agent_kind::IntegrationSnapshot;
 use crate::direct_agent::driver::LaunchPlan;
 use crate::direct_agent::runtime::{
-    CarriedRun, ClosingReading, HostRunUnread, KnownRun, Link, RuntimeConfig, Stopped,
-    agent_client_problem, agent_connect_problem, agent_tag_problem, conversation_connect_error,
-    conversation_read_error, read_host_run,
+    CarriedRun, ClosingReading, DELETE_LOSS, HostRunUnread, KnownRun, Link, RuntimeConfig, Stopped,
+    agent_client_problem, agent_connect_problem, agent_tag_problem, connect_cause,
+    conversation_connect_error, conversation_read_error, read_host_run, request_cause,
 };
 use crate::direct_agent::transcript::{is_restart_separator, open_call_endings};
 use crate::direct_agent::{DirectAgentHandle, DirectStatus};
@@ -405,30 +405,64 @@ enum UnreadChild {
 }
 
 /// Why [`Supervisor`]'s `session_agent_host` handed back no connection to
-/// end a host over. The two differ in what the caller may still do.
-#[derive(Debug)]
+/// end a host over. Only silence can allow a verified signal.
+#[derive(Debug, thiserror::Error)]
 enum NotReached {
-    /// Something serves the socket but did not answer usefully (busy,
-    /// stopped, wedged, another protocol): a caller that knows the session's
-    /// host process from an earlier adoption may end it with the verified
-    /// signal ([`Supervisor::end_agent_host_adopted`]).
+    /// A verified signal can still reach a silent host
+    /// ([`Supervisor::end_agent_host_adopted`]).
+    #[error("{why}")]
     NoAnswer {
         why: String,
         /// The process the client found serving the socket (peer
         /// credentials, or the process naming it), when it could tell.
         peer: Option<HostProcess>,
     },
-    /// Refused outright: the socket directory failed its check, or the host
-    /// answered with a tag that is not this session's. Nothing may be
-    /// touched (R-9K9QQ, R-EEMBV, R-HADPJ).
+    /// The directory check can fail transiently before any connection.
+    #[error("the agent process was left alone: {0}")]
+    Folder(crate::hosts::HostsDirError),
+    /// Ownership failed. Nothing may be touched (R-EEMBV, R-HADPJ).
+    #[error("{0}")]
     Refused(String),
 }
 
-impl From<NotReached> for String {
-    fn from(not_reached: NotReached) -> String {
-        match not_reached {
-            NotReached::NoAnswer { why, .. } | NotReached::Refused(why) => why,
+/// A failed create may have no conversation to restart, so suggest
+/// Delete instead. Both actions recheck the folder and ownership.
+fn rollback_advice(error: &anyhow::Error, restart: bool) -> String {
+    let folder = match error.downcast_ref::<NotReached>() {
+        Some(NotReached::Refused(why)) => {
+            return format!("Farhelm left that process alone because {why}.");
         }
+        Some(NotReached::Folder(folder)) => Some(folder),
+        _ => error.downcast_ref::<crate::hosts::HostsDirError>(),
+    };
+    if let Some(fix) = folder.and_then(|f| f.unsafe_folder()) {
+        return if restart {
+            format!("{fix} After fixing the folder, try restarting the session.")
+        } else {
+            fix
+        };
+    }
+    if let Some(crate::hosts::HostsDirError::Io { path, source, .. }) = folder {
+        let cause = format!(
+            "Farhelm couldn't check the folder {} ({source}).",
+            path.display()
+        );
+        return if restart {
+            format!("{cause} Try restarting the session.")
+        } else {
+            format!(
+                "{cause} {DELETE_LOSS} Once Farhelm can check the folder, try deleting the session."
+            )
+        };
+    }
+    if restart {
+        format!(
+            "Details: {error:#}. Try restarting the session. {DELETE_LOSS} To end the agent, try deleting the session."
+        )
+    } else {
+        format!(
+            "Details: {error:#}. {DELETE_LOSS} To end the agent and its processes, try deleting the session."
+        )
     }
 }
 
@@ -516,11 +550,11 @@ pub(crate) async fn look_up_agent_record(
     match AgentConnection::connect_with(&socket, ClientDeadlines::default()).await {
         Err(ConnectError::Gone(_)) => AtAgentRecord::Gone { socket },
         Err(error @ (ConnectError::Busy { peer } | ConnectError::Unavailable { peer, .. })) => {
-            warn!(record = %path.display(), socket = %socket.display(), %error, "agent host unavailable");
+            warn!(record = %path.display(), socket = %socket.display(), error = %agent_connect_problem(&error), "agent host unavailable");
             AtAgentRecord::NoAnswer {
                 socket,
                 peer,
-                error: anyhow::Error::msg(agent_connect_problem(&error))
+                error: anyhow::Error::msg(connect_cause(&error))
                     .context("the recorded agent process cannot be read"),
             }
         }
@@ -878,150 +912,82 @@ pub(super) fn history_read_refusal(
             let mut message = format!("{why}, so nothing was restarted. Try again.");
             if !unidentified {
                 message.push_str(
-                    " If it keeps failing, you can try deleting the session. That removes the \
-                     session and the conversation history shown in Farhelm. The agent's own \
-                     copy stays on disk unless a sandbox or container is deleted with the session.",
+                    " Delete removes the session and its Farhelm history. If the agent saved a \
+                     copy, that copy stays on disk unless you also delete its sandbox or container. \
+                     If retrying doesn't help, you can try deleting the session.",
                 );
             }
             message
         }
-        HostRunUnread::Unusable { reason, stopped } => {
-            stopped_direct_refusal(unidentified, stopped, &reason, RefusedAction::Restart)
+        HostRunUnread::Unusable { stopped, .. } => {
+            stopped_direct_refusal(unidentified, stopped, RefusedAction::Restart)
         }
     }
 }
 
-/// The refusal for an action on a session whose runtime stopped trying its
-/// host, naming only what the user can do about the cause ([`Stopped`]).
-/// Delete is named exactly where it ends the host
-/// ([`Stopped::delete_ends_host`]), since Delete refuses a host whose tag
-/// does not read as this session's ([`agent_host_tag_refusal`]):
-///
-/// - a checkpoint a newer Farhelm wrote: updating Farhelm on this host lets
-///   it adopt the host, or deleting the session ends it;
-/// - a tag a newer Farhelm wrote: updating Farhelm only;
-/// - a tag that is not this session's, or not one this build trusts: the
-///   cause, and that Farhelm leaves that host alone. Nothing the user can
-///   do through Farhelm ends it, so no way out is named;
-/// - any other: deleting the session, which ends the host. Qualify the
-///   advice when an Error row needs the extra Delete warning.
-///
-/// Where the refused action is itself a Delete that would end the host, only
-/// its promise that the agent had ended was wrong. Leave recovery advice
-/// to the caller, which knows the Delete route.
-///
-/// The reason the runtime reported is quoted where it tells the user
-/// something the wording does not (corrupt state, a host this session does
-/// not own). It never suggests restarting Farhelm: the supervisor outlives
-/// the desktop app, a remote host's has no restart control, and a
-/// supervisor that restarts reads the host the same way.
+/// Ownership determines whether Delete can help. On Delete itself
+/// only the caller knows which confirmation route applies.
 fn stopped_direct_refusal(
     unidentified_run: bool,
     stopped: Stopped,
-    reason: &str,
     action: RefusedAction,
 ) -> String {
-    let cause = match stopped {
-        Stopped::NewerCheckpoint => {
-            "this session's agent process holds state written by a newer Farhelm".to_string()
-        }
-        // A reply to this session's request doesn't establish ownership.
-        // A newer tag is unreadable and a foreign one may name another session.
-        Stopped::NewerTag => {
-            "the agent process that answered for this session was started by a newer Farhelm"
-                .to_string()
-        }
-        Stopped::Foreign | Stopped::UnknownTag | Stopped::DamagedTag => {
-            format!("the agent process that answered for this session cannot be used ({reason})")
-        }
-        Stopped::Tab
-        | Stopped::LaterLaunch
-        | Stopped::SaveFailed
-        | Stopped::MissingCheckpoint
-        | Stopped::Unusable
-        | Stopped::UnknownCheckpoint
-        | Stopped::DamagedCheckpoint => {
-            format!("this session's agent process cannot be used ({reason})")
-        }
-    };
     let verb = match action {
         RefusedAction::Stop => "stopped",
         RefusedAction::Restart => "restarted",
         RefusedAction::Delete => "deleted",
     };
-    let advice = if action == RefusedAction::Delete && stopped.delete_ends_host() {
-        let update = if stopped.newer_version() {
-            ". Update Farhelm on this host to use this session"
-        } else {
-            ""
-        };
-        format!("the agent may still be running and nothing was {verb}{update}")
+    let mut message = format!("{} Nothing was {verb}.", stopped.cause());
+    if action == RefusedAction::Delete && stopped.delete_ends_host() {
+        message.push_str(" The agent may still be running.");
+        if stopped.newer_version() {
+            message.push_str(" Update Farhelm on this host to use this session.");
+        }
+    } else if stopped.delete_ends_host() && unidentified_run {
+        if stopped.newer_version() {
+            message.push_str(" You can update Farhelm on this host.");
+        }
+        message.push_str(" If the session shows Error, Farhelm can't identify the failed run. ");
+        message.push_str(crate::service::session_hosts::DELETE_RECOVERY);
+    } else if let Some(advice) = stopped.advice() {
+        message.push(' ');
+        message.push_str(&advice);
     } else {
-        let way_out = stopped.advice().unwrap_or(
-            "Farhelm leaves that process running and can't stop, restart, or delete this session",
+        message.push_str(
+            " Farhelm left that process alone and can't stop, restart or delete this session.",
         );
-        format!("nothing was {verb}; {way_out}")
-    };
-    let caveat = if stopped.delete_ends_host()
-        && unidentified_run
-        && action != RefusedAction::Delete
-    {
-        ". If the session shows Error, delete it on its own in the Farhelm app, or, if it's in a \
-         sandbox or container created for it, delete that whole sandbox or container from Hosts"
-    } else {
-        ""
-    };
-    format!("{cause}, so {advice}{caveat}")
+    }
+    message
 }
 
-/// Delete's refusal, before anything is torn down, of a direct session
-/// whose runtime stopped trying its host for good because the host's tag
-/// cannot be attributed to the session ([`Stopped::delete_ends_host`] is
-/// false): `None` for every other session, whatever Delete's guard.
-///
-/// Delete ends a runtime's host only once its tag reads as the session's
-/// (`Supervisor::end_agent_host`), and the runtime has already found that
-/// it does not. Going ahead would sweep the session's processes, close its
-/// tabs and runtime, and only then refuse the host, leaving a half-deleted
-/// session behind a refusal that was certain from the start (R-NNGTQ,
-/// R-FYA95). The runtime's own evidence is used rather than a connection,
-/// which would take the host over from it (R-K6QFQ). The wording is the one
-/// Stop and Restart give the same host, so all three name the same way out.
+/// Refuse Delete before teardown on known ownership failures (R-NNGTQ,
+/// R-FYA95). Rechecking would displace the runtime (R-K6QFQ).
 pub(crate) fn undeletable_direct_host(entry: &SessionEntry) -> Option<super::RequestError> {
     let status = entry.direct.as_ref()?.status();
-    let (stopped, reason) = status.stopped_for_good()?;
+    let stopped = status.stopped_for_good()?;
     (!stopped.delete_ends_host()).then(|| {
         super::RequestError::new(
             super::ErrorKind::Conflict,
-            stopped_direct_refusal(
-                status.run_id().is_none(),
-                stopped,
-                reason,
-                RefusedAction::Delete,
-            ),
+            stopped_direct_refusal(status.run_id().is_none(), stopped, RefusedAction::Delete),
         )
     })
 }
 
-/// Why [`Supervisor::end_agent_host`] refuses to end an agent host whose
-/// tag is `tag` for session `session_id` (completing "the agent process
-/// ..."), or `None` when the tag reads as that session's, of any
-/// role or launch generation.
-///
-/// This is the whole of Delete's test of whose a recorded host is, so it is
-/// also what decides whether a refusal may offer Delete as the way out
-/// ([`stopped_direct_refusal`], and the settle refusal in
-/// `Supervisor::restart_direct_session`). A tag this build cannot read is
-/// refused whatever it claims: ending a host Farhelm cannot attribute could
-/// end another session's agent.
+/// Delete accepts any launch or tab of this session. Addresses can
+/// be reused. The refusal completes “the agent process …”.
 pub(crate) fn agent_host_tag_refusal(tag: &[u8], session_id: &str) -> Option<String> {
     match HostTag::decode(tag) {
         Ok(tag) if tag.session_id == session_id => None,
         Ok(_) => Some("belongs to another session".to_string()),
-        Err(error) => Some(format!(
-            "cannot be identified ({})",
-            agent_tag_problem(&error)
-        )),
+        Err(error) => {
+            warn!(problem = %agent_tag_problem(&error), "cannot verify agent ownership");
+            Some(if Stopped::from(&error).newer_version() {
+                "was started by a newer version of Farhelm, so update Farhelm on this host first"
+                    .into()
+            } else {
+                "couldn't be identified as belonging to this session".into()
+            })
+        }
     }
 }
 
@@ -1061,14 +1027,9 @@ pub(super) fn direct_restart_may_stop(
     match status.agent_running() {
         Some(running) => Ok(running),
         None => match status.stopped_for_good() {
-            Some((stopped, reason)) => Err(RequestError::new(
+            Some(stopped) => Err(RequestError::new(
                 ErrorKind::Conflict,
-                stopped_direct_refusal(
-                    status.run_id().is_none(),
-                    stopped,
-                    reason,
-                    RefusedAction::Restart,
-                ),
+                stopped_direct_refusal(status.run_id().is_none(), stopped, RefusedAction::Restart),
             )),
             None => Err(RequestError::new(
                 ErrorKind::Conflict,
@@ -1376,12 +1337,9 @@ pub(super) fn continues_none_refusal(captured: Option<&str>) -> String {
 /// ([`direct_restart_may_stop`]).
 pub(crate) fn unreadable_direct_stop_refusal(status: &DirectStatus, socket: &Path) -> String {
     match status.stopped_for_good() {
-        Some((stopped, reason)) => stopped_direct_refusal(
-            status.run_id().is_none(),
-            stopped,
-            reason,
-            RefusedAction::Stop,
-        ),
+        Some(stopped) => {
+            stopped_direct_refusal(status.run_id().is_none(), stopped, RefusedAction::Stop)
+        }
         None => retrying_host_refusal(socket, "this session's", "nothing was stopped"),
     }
 }
@@ -1417,20 +1375,20 @@ pub(crate) fn unproven_end_stop_refusal(entry: &SessionEntry) -> Option<String> 
     let shown = crate::service::status::entry_info(entry);
     let restart = shown.restart_offer.can_restart();
     let shows_error = matches!(shown.status, SessionStatus::Error { .. });
-    let way_out = match (restart, shows_error) {
-        (true, true) => {
-            ". Restart the session to settle it, or delete it on its own in the Farhelm app. If it's in a sandbox or container created for it, delete that whole sandbox or container from Hosts instead"
-        }
-        (false, true) => {
-            ". Delete it on its own in the Farhelm app. If it's in a sandbox or container created for it, delete that whole sandbox or container from Hosts instead"
-        }
-        (true, false) => ". Restart the session, or delete it to end whatever its launch left",
-        (false, false) => ". Delete the session to end whatever its launch left",
-    };
-    Some(format!(
-        "Farhelm can't tell whether this session's agent has ended; Stop was requested from a \
-         display with an ended agent, so nothing was stopped{way_out}"
-    ))
+    let mut message = String::from(
+        "Farhelm can't tell whether this session's agent has ended. Nothing was stopped.",
+    );
+    if restart {
+        message.push_str(" You can try restarting the session.");
+    }
+    message.push(' ');
+    if shows_error {
+        message.push_str(crate::service::session_hosts::DELETE_RECOVERY);
+    } else {
+        message.push_str(DELETE_LOSS);
+        message.push_str(" To end any remaining processes, try deleting the session.");
+    }
+    Some(message)
 }
 
 /// What a Delete that needs the agent ended answers when the runtime cannot
@@ -1444,10 +1402,9 @@ pub(super) fn unreadable_direct_delete_refusal(
     socket: &Path,
 ) -> Result<String, super::RequestError> {
     match status.stopped_for_good() {
-        Some((stopped, reason)) => Ok(stopped_direct_refusal(
+        Some(stopped) => Ok(stopped_direct_refusal(
             status.run_id().is_none(),
             stopped,
-            reason,
             RefusedAction::Delete,
         )),
         None => match crate::hosts::check_agent_socket(socket) {
@@ -1645,17 +1602,14 @@ impl std::fmt::Display for SessionHostUnsettled {
 
 impl std::error::Error for SessionHostUnsettled {}
 
-/// The connection failure of a check of a recorded agent host
-/// ([`Supervisor::check_recorded_agent_host`]). It displays without the
-/// shared client's terminal wording ([`agent_connect_problem`]) and keeps
-/// the error itself, because Restart explains the same failure in terms of
-/// the conversation it wanted to read ([`conversation_connect_error`]).
+/// Keep the connection error so Restart can explain it in terms
+/// of the conversation it tried to read ([`conversation_connect_error`]).
 #[derive(Debug)]
 struct AgentUnreachable(ConnectError);
 
 impl std::fmt::Display for AgentUnreachable {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&agent_connect_problem(&self.0))
+        f.write_str(&connect_cause(&self.0))
     }
 }
 
@@ -1849,9 +1803,13 @@ impl LaunchedHost {
                 let host = self.description();
                 return match direct.handle.status().link {
                     Link::Connected | Link::Gone => Ok(None),
-                    Link::Unavailable { reason, .. } => {
-                        Err(format!("{host} is unavailable: {reason}"))
-                    }
+                    Link::Unavailable {
+                        stopped: Some(stopped),
+                        ..
+                    } => Err(stopped.cause().into()),
+                    Link::Unavailable { retry_refusal, .. } => Err(retry_refusal
+                        .map(|problem| problem.message)
+                        .unwrap_or_else(|| format!("{host} is unavailable"))),
                     Link::Connecting | Link::Closed { .. } => {
                         Err(format!("{host} did not answer in time"))
                     }
@@ -2303,19 +2261,16 @@ impl Supervisor {
                         // first stage that could not be reaped, and the
                         // caller records that no host is left (R-N0C8H).
                         let ended = match ended {
-                            Ok(()) => self
-                                .fence_failed_direct_start(id, generation, &artifacts)
-                                .await
-                                .map_err(|why| format!("{why:#}")),
+                            Ok(()) => {
+                                self.fence_failed_direct_start(id, generation, &artifacts)
+                                    .await
+                            }
                             Err(why) => Err(why),
                         };
                         let left = ended.err().map(|why| {
-                            warn!(session = %id, socket = %socket.display(), %why, "unconfirmed agent end");
-                            format!(
-                                "an agent process may still be running ({why}), so Farhelm kept \
-                                 session {id}. Delete it to end the agent and its processes. \
-                                 Original error"
-                            )
+                            warn!(session = %id, socket = %socket.display(), error = %format!("{why:#}"), "unconfirmed agent end");
+                            let advice = rollback_advice(&why, false);
+                            format!("An agent process may still be running, so Farhelm kept session {id}. {advice} Original error")
                         });
                         (left, child)
                     }
@@ -3165,35 +3120,18 @@ impl Supervisor {
         }
     }
 
-    /// Find what serves launch `generation` of session `session_id`, whose
-    /// record at `path` is `record`, without ending anything: `Gone` when
-    /// nothing can run there, the host and its kept connection when one
-    /// tagged for exactly this launch answers, `Err` (with why) otherwise.
+    /// Fence the starter and return the connection verified for this
+    /// exact launch. Restart sweeps before shutdown and startup can
+    /// shut down immediately. Both must use that connection because
+    /// a different host can take the address. Never displace a runtime
+    /// already using it. Only absence permits removing the socket file.
     ///
-    /// The record's first stage is fenced, and the recorded socket decides.
-    /// Nothing serving it is absence (its socket file is removed). The
-    /// caller decides how a host of this launch ends: a Restart pins its
-    /// child and shuts it down after its sweep
-    /// ([`Self::settle_earlier_agent_hosts`]), the startup retry shuts it
-    /// down at once ([`Self::settle_failed_direct_restart_host`]); either
-    /// way over this connection, so what is ended is the host checked here,
-    /// never one bound at the socket since.
-    /// A host with any other tag, or one that cannot be read, is left alone
-    /// and refused: the socket name is this launch's, so another launch of
-    /// the same session serving it would be a bug, and ending it would end
-    /// the wrong agent. A socket a runtime on the session map holds is never
-    /// connected to, since a connection would take that host over.
-    ///
-    /// An `Err` whose blocking host carries a tag of this session for
-    /// another of its launches or a tab has a [`SessionHostUnsettled`] at
-    /// its root: Delete ends that host, so a refused Restart may name Delete
-    /// for it. Every other `Err` leaves a guarded Delete no better placed:
-    /// it fences the same start, refuses the same tags and ends this
-    /// launch's own host by the same shutdown ([`Self::shut_down_agent_host`],
-    /// from `Supervisor::session_hosts`), so an end of that host that was
-    /// not confirmed is a plain error. Only an unconditional Delete goes
-    /// further, ending a host that does not answer usefully with the
-    /// verified signal (R-JTD92).
+    /// Only a different launch or tab of this session gets
+    /// [`SessionHostUnsettled`]. Guarded Delete can end that host but
+    /// shares every other check, including the shutdown itself. Preserve
+    /// [`NotReached::Refused`] through rollback because even unconditional
+    /// Delete cannot override ownership. It can use a verified signal
+    /// against a host that doesn't answer (R-JTD92).
     async fn check_recorded_agent_host(
         &self,
         session_id: &str,
@@ -3210,24 +3148,31 @@ impl Supervisor {
         });
         if held {
             warn!(record = %path.display(), "recorded agent host already held");
-            anyhow::bail!("a session is already using the recorded agent process");
+            return Err(NotReached::Refused(
+                "a session is already using the recorded agent process".into(),
+            )
+            .into());
         }
         super::host_launch::fence_starter(record.starter, &socket, &self.seams.faults)
             .await
             .map_err(|why| starter_unconfirmed(path, record, &why))?;
-        let (connection, info) =
-            match AgentConnection::connect_with(&socket, ClientDeadlines::default()).await {
-                Err(ConnectError::Gone(_)) => {
-                    self.remove_ended_socket(&socket).await;
-                    return Ok(CheckedLaunchHost::Gone);
-                }
-                Err(error) => {
-                    warn!(record = %path.display(), %error, "agent host unavailable");
-                    return Err(anyhow::Error::new(AgentUnreachable(error))
-                        .context("the recorded agent process cannot be read"));
-                }
-                Ok(connected) => connected,
-            };
+        let (connection, info) = match AgentConnection::connect_with(
+            &socket,
+            ClientDeadlines::default(),
+        )
+        .await
+        {
+            Err(ConnectError::Gone(_)) => {
+                self.remove_ended_socket(&socket).await;
+                return Ok(CheckedLaunchHost::Gone);
+            }
+            Err(error) => {
+                warn!(record = %path.display(), error = %agent_connect_problem(&error), "agent host unavailable");
+                return Err(anyhow::Error::new(AgentUnreachable(error))
+                    .context("the recorded agent process cannot be read"));
+            }
+            Ok(connected) => connected,
+        };
         // A refusal whose host Delete would end where the settle does not
         // (another launch's or a tab's host of this session) is marked as
         // such, so the Restart's refusal may name Delete there and nowhere
@@ -3252,9 +3197,7 @@ impl Supervisor {
             }
             tag => {
                 warn!(record = %path.display(), ?tag, "agent tag does not identify the session");
-                Err(anyhow::Error::msg(recorded_agent_mismatch(
-                    &tag, session_id,
-                )))
+                Err(NotReached::Refused(recorded_agent_mismatch(&tag, session_id).into()).into())
             }
         }
     }
@@ -3496,17 +3439,43 @@ impl Supervisor {
     /// sweep reaches whatever outlives that. It counts as ended only once
     /// its process (or socket) is gone, and is otherwise ended with the
     /// verified signal ([`Self::shut_down_agent_host`], R-SCC4F). A socket
-    /// nothing serves is already ended. A host with another session's tag,
-    /// an unreadable tag or no usable answer is never shut down or
-    /// signalled: `Err` says why it may still run, and the caller keeps what
-    /// it would otherwise remove. Every wait is bounded by the client's
-    /// deadlines and the end wait.
+    /// nothing serves is already ended. A host with another session's tag or
+    /// an unreadable tag is never shut down or signalled, and one that gives
+    /// no usable answer is signalled only in the cases below. Otherwise
+    /// `Err` says why it may still run, and the caller keeps what it would
+    /// otherwise remove. Every wait is bounded by the client's deadlines and
+    /// the end wait.
     ///
     /// Nothing is contacted while the socket's directory fails its check
     /// (`crate::hosts::check_agent_socket`): that is an `Err` too, never an
     /// end (R-9K9QQ). Some callers pass a runtime's socket rather than one
     /// they looked up through [`checked_agent_socket`] (a Restart's old
     /// host, a failed start's leftover), so the check is made here for all.
+    ///
+    /// Delete and Restart can still end an unresponsive host by verified
+    /// signal to the adopted process. A failed create can also supply a
+    /// peer it verified before the child check failed (R-KQHJK, R-BY6RJ).
+    /// Never touch a host that answers with a foreign or unreadable tag,
+    /// even after a successful adoption (R-EEMBV, R-HADPJ).
+    ///
+    /// Without an adoption, only unconditional Delete can use the peer
+    /// found at the recorded socket when the host doesn't answer. Only
+    /// that caller passes `signal_found` (R-JTD92, R-FYA95).
+    pub(crate) async fn end_agent_host_adopted(
+        &self,
+        socket: &Path,
+        session_id: &str,
+        adopted: Option<HostProcess>,
+        signal_found: bool,
+    ) -> Result<(), String> {
+        self.try_end_agent_host(socket, session_id, adopted, signal_found)
+            .await
+            .map_err(|error| format!("{error:#}"))
+    }
+
+    /// [`Self::end_agent_host_adopted`] with no process to fall back on,
+    /// for a test's cleanup.
+    #[cfg(test)]
     pub(crate) async fn end_agent_host(
         &self,
         socket: &Path,
@@ -3516,47 +3485,36 @@ impl Supervisor {
             .await
     }
 
-    /// [`Self::end_agent_host`] for the host a runtime of the session drove,
-    /// whose process that runtime adopted ([`DirectAgentHandle::
-    /// adopted_process`]): the host Delete ends once the runtime is closed,
-    /// and a Restart's old host. A failed create can supply the peer whose
-    /// tag it verified before the child check failed (R-KQHJK). A host
-    /// that no longer answers usefully (stopped, wedged, busy) is ended
-    /// with the verified signal to `adopted` (R-FYA95, R-BY6RJ). The caller verified this
-    /// session's tag on that process's connection, which is what makes it
-    /// the session's host; a host that answers with another tag, or one
-    /// whose tag cannot be read, is still never touched (R-EEMBV, R-HADPJ).
-    ///
-    /// With no `adopted` (the runtime never adopted its host, as after a
-    /// supervisor restart while the host was already stopped) a host that
-    /// does not answer is an `Err`, as for [`Self::end_agent_host`], unless
-    /// `signal_found`: then the verified signal goes to the process the
-    /// connection found serving `socket`, the trust an unconditional Delete
-    /// gives a recorded socket that does not answer (R-JTD92, R-FYA95). Only
-    /// an unconditional Delete passes it; a guarded one has no consent to end
-    /// a host whose agent's state cannot be read.
-    pub(crate) async fn end_agent_host_adopted(
+    /// Preserve an ownership refusal across a failed start's second
+    /// connection. Ordinary teardown only needs its explanation.
+    async fn try_end_agent_host(
         &self,
         socket: &Path,
         session_id: &str,
         adopted: Option<HostProcess>,
         signal_found: bool,
-    ) -> Result<(), String> {
+    ) -> anyhow::Result<()> {
         match self.session_agent_host(socket, session_id).await {
-            Ok(Some((connection, _))) => self.shut_down_agent_host(socket, connection).await,
+            Ok(Some((connection, _))) => self
+                .shut_down_agent_host(socket, connection)
+                .await
+                .map_err(anyhow::Error::msg),
             Ok(None) => Ok(()),
             Err(NotReached::NoAnswer { why, peer }) => {
                 let target = adopted.or(peer.filter(|_| signal_found));
                 match target {
-                    Some(process) => self.signal_agent_host(socket, &process, &why).await,
-                    None => Err(why),
+                    Some(process) => self
+                        .signal_agent_host(socket, &process, &why)
+                        .await
+                        .map_err(anyhow::Error::msg),
+                    None => Err(anyhow::Error::msg(why)),
                 }
             }
-            Err(NotReached::Refused(why)) => Err(why),
+            Err(refusal) => Err(refusal.into()),
         }
     }
 
-    /// The connection [`Self::end_agent_host`] and
+    /// The connection [`Self::end_agent_host_adopted`] and
     /// [`Self::end_agent_host_rooted`] end the host at `socket` over, once
     /// it is checked to be session `session_id`'s, with the reply that
     /// verified the tag. That reply may already establish the agent's
@@ -3571,34 +3529,34 @@ impl Supervisor {
     ) -> Result<Option<(AgentConnection, agent_host::protocol::Info)>, NotReached> {
         if let Err(refused) = crate::hosts::check_agent_socket(socket) {
             warn!(socket = %socket.display(), %refused, "refused agent socket");
-            return Err(NotReached::Refused(format!(
-                "the agent process was left alone: {refused}"
-            )));
+            return Err(NotReached::Folder(refused));
         }
-        let (connection, info) =
-            match AgentConnection::connect_with(socket, ClientDeadlines::default()).await {
-                Ok(connected) => connected,
-                Err(ConnectError::Gone(_)) => {
-                    self.agent_host_found_gone(socket).await;
-                    return Ok(None);
-                }
-                Err(error) => {
-                    let peer = match &error {
-                        ConnectError::Busy { peer } | ConnectError::Unavailable { peer, .. } => {
-                            *peer
-                        }
-                        ConnectError::Gone(_) => None,
-                    };
-                    warn!(socket = %socket.display(), %error, "agent host unavailable");
-                    return Err(NotReached::NoAnswer {
-                        why: format!(
-                            "Farhelm couldn't communicate with the agent process: {}",
-                            agent_connect_problem(&error)
-                        ),
-                        peer,
-                    });
-                }
-            };
+        let (connection, info) = match AgentConnection::connect_with(
+            socket,
+            ClientDeadlines::default(),
+        )
+        .await
+        {
+            Ok(connected) => connected,
+            Err(ConnectError::Gone(_)) => {
+                self.agent_host_found_gone(socket).await;
+                return Ok(None);
+            }
+            Err(error) => {
+                let peer = match &error {
+                    ConnectError::Busy { peer } | ConnectError::Unavailable { peer, .. } => *peer,
+                    ConnectError::Gone(_) => None,
+                };
+                warn!(socket = %socket.display(), error = %agent_connect_problem(&error), "agent host unavailable");
+                return Err(NotReached::NoAnswer {
+                    why: format!(
+                        "Farhelm couldn't communicate with the agent process: {}",
+                        connect_cause(&error)
+                    ),
+                    peer,
+                });
+            }
+        };
         if let Some(why) = agent_host_tag_refusal(&info.tag, session_id) {
             warn!(socket = %socket.display(), %why, "agent tag refused");
             return Err(NotReached::Refused(format!("the agent process {why}")));
@@ -3606,7 +3564,7 @@ impl Supervisor {
         Ok(Some((connection, info)))
     }
 
-    /// [`Self::end_agent_host`] that first pins the host's child over the
+    /// [`Self::end_agent_host_adopted`] that first pins the host's child over the
     /// connection it ends the host over (`hosts::terminal::pin_child`), and
     /// returns that child if it ran, beside whether the host ended: for a
     /// caller whose sweep comes after the end (the new host of a failed
@@ -3628,12 +3586,12 @@ impl Supervisor {
         socket: &Path,
         session_id: &str,
         mode: UnreadChild,
-    ) -> EndedStart {
+    ) -> EndedStart<anyhow::Error> {
         use UnreadChild::{EndUnreadHost, LeaveUnreadHost};
 
         // A failed Shutdown or signal may have raced the host's exit.
         // A fresh look can settle the host, never its unread child.
-        let confirm = async |ended: Result<(), String>| match ended {
+        let confirm = async |ended: anyhow::Result<()>| match ended {
             Err(_) if self.agent_host_confirmed_gone(socket).await => Ok(()),
             ended => ended,
         };
@@ -3646,17 +3604,29 @@ impl Supervisor {
                 };
             }
             Err(why) => {
-                let why = String::from(why);
+                let child = Err(match &why {
+                    NotReached::Folder(folder) => {
+                        folder.unsafe_folder().unwrap_or_else(|| folder.to_string())
+                    }
+                    _ => why.to_string(),
+                });
                 // A briefly busy host can still answer on the second try.
                 // No peer has been verified, so the retry needs its own tag.
                 let ended = match mode {
-                    LeaveUnreadHost => Err(why.clone()),
-                    EndUnreadHost => confirm(self.end_agent_host(socket, session_id).await).await,
+                    LeaveUnreadHost => Err(why.into()),
+                    EndUnreadHost => {
+                        let retry = self
+                            .try_end_agent_host(socket, session_id, None, false)
+                            .await;
+                        // A failed retry cannot disprove an earlier mismatch.
+                        confirm(retry.map_err(|error| match why {
+                            NotReached::Refused(_) => why.into(),
+                            _ => error,
+                        }))
+                        .await
+                    }
                 };
-                return EndedStart {
-                    ended,
-                    child: Err(why),
-                };
+                return EndedStart { ended, child };
             }
         };
         // This connection started no stream and sent no input, so no
@@ -3674,7 +3644,9 @@ impl Supervisor {
                 match mode {
                     LeaveUnreadHost => {
                         return EndedStart {
-                            ended: Err(format!("{why}. Farhelm left the agent process running")),
+                            ended: Err(anyhow::anyhow!(
+                                "{why}. Farhelm left the agent process running"
+                            )),
                             child: Err(why),
                         };
                     }
@@ -3686,15 +3658,15 @@ impl Supervisor {
                 // connection that times out might be to a different process.
                 let verified = connection.peer();
                 drop(connection);
-                warn!(socket = %socket.display(), %error, "agent host stopped answering");
+                warn!(socket = %socket.display(), error = %agent_client_problem(&error), "agent host stopped answering");
                 let why = format!(
                     "Farhelm couldn't tell whether the agent is still running: {}",
-                    agent_client_problem(&error)
+                    request_cause(&error)
                 );
                 let ended = match mode {
-                    LeaveUnreadHost => Err(why.clone()),
+                    LeaveUnreadHost => Err(anyhow::Error::msg(why.clone())),
                     EndUnreadHost => {
-                        self.end_agent_host_adopted(socket, session_id, verified, false)
+                        self.try_end_agent_host(socket, session_id, verified, false)
                             .await
                     }
                 };
@@ -3708,7 +3680,12 @@ impl Supervisor {
                 };
             }
         };
-        let ended = confirm(self.shut_down_agent_host(socket, connection).await).await;
+        let ended = confirm(
+            self.shut_down_agent_host(socket, connection)
+                .await
+                .map_err(anyhow::Error::msg),
+        )
+        .await;
         EndedStart { ended, child }
     }
 
@@ -4319,7 +4296,7 @@ impl Supervisor {
                 let message = if error.downcast_ref::<SessionHostUnsettled>().is_some() {
                     format!(
                         "Nothing was restarted because {whose} of this session may still be running \
-                         ({error:#}). Try again. If this persists, delete the session."
+                         ({error:#}). Try again. {DELETE_LOSS} If this persists, you can try deleting the session."
                     )
                 } else {
                     format!(
@@ -4677,17 +4654,16 @@ impl Supervisor {
                                 )
                                 .await
                             }
-                            Err(why) => Err(anyhow::anyhow!(why)),
+                            Err(why) => Err(why),
                         };
                         match ended {
                             Ok(()) => (None, child),
                             Err(why) => {
                                 warn!(session = %id, socket = %socket.display(), error = %format!("{why:#}"),
                                     "a failed restart's agent host may still be running");
+                                let advice = rollback_advice(&why, true);
                                 error = error.context(format!(
-                                    "an agent process may still be starting or running ({why:#}). \
-                                     Try restarting the session, or delete it to end the agent. \
-                                     Original error"
+                                    "An agent process may still be starting or running. {advice} Original error"
                                 ));
                                 (Some(socket), child)
                             }
@@ -5504,14 +5480,14 @@ mod failed_restart_tests {
                 AgentConnection::connect_with(&socket, ClientDeadlines::default()).await,
                 Err(ConnectError::Gone(_))
             ));
-            assert_eq!(
+            assert!(matches!(
                 sup.end_agent_host_rooted(&socket, &id, UnreadChild::LeaveUnreadHost)
                     .await,
                 EndedStart {
                     ended: Ok(()),
                     child: Ok(None),
                 }
-            );
+            ));
             assert!(starter.is_running().unwrap());
 
             let result = sup.fence_failed_direct_start(&id, 2, &failed).await;
@@ -5540,9 +5516,35 @@ mod failed_restart_tests {
 
 #[cfg(test)]
 mod refusal_tests {
-    use super::{recorded_agent_mismatch, unconfirmed_agent_shutdown};
-    use crate::hosts::UnreadableTag;
+    use super::{
+        DELETE_LOSS, NotReached, recorded_agent_mismatch, rollback_advice,
+        unconfirmed_agent_shutdown,
+    };
     use crate::hosts::tag::TAG_VERSION;
+    use crate::hosts::{HostsDirError, UnreadableTag};
+
+    /// The host and the launch fence wrap folder errors differently.
+    /// Neither can make an unsafe folder or foreign host deletable.
+    #[test]
+    fn rollback_advice_survives_context() {
+        let unsafe_dir = NotReached::Folder(HostsDirError::WrongMode {
+            what: "agent",
+            path: "agents".into(),
+            mode: 0o755,
+        });
+        let io = HostsDirError::Io {
+            what: "agent",
+            path: "agents".into(),
+            source: std::io::Error::other("busy"),
+        };
+        let advice = |e: anyhow::Error, restart| rollback_advice(&e.context("failed"), restart);
+        let fix = advice(unsafe_dir.into(), true);
+        assert!(fix.contains("0700") && fix.contains("restarting") && !fix.contains(DELETE_LOSS));
+        let retry = advice(io.into(), false);
+        assert!(retry.contains(DELETE_LOSS) && retry.contains("check the folder"));
+        assert!(!advice(NotReached::Refused("foreign".into()).into(), false).contains("delet"));
+        assert!(advice(anyhow::anyhow!("busy"), true).contains(DELETE_LOSS));
+    }
 
     /// A different process can answer after the one we saw ended.
     /// An unconfirmed shutdown must identify the PID as historical.

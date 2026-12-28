@@ -119,11 +119,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   prompt whose text remains in history. From plan `returned-prompt-missing-file-row`. Plan:
   `plans/queue/accurate-recall-hints.md`.
 
-- **Explain why Farhelm can't recover a chat.** Distinguish a missing saved conversation, one Farhelm can't read and one
-  that needs a newer version. Keep technical details in logs. Explain what Delete would remove before suggesting it.
-  Include the shared advice about deleting a whole sandbox or container and distinguish a process known to belong
-  elsewhere from one Farhelm can’t identify. From plan `session-activity-and-status-follow-ups`. Plan:
-  `plans/queue/conversation-recovery-messages.md`.
 - **Explain what holds up Delete.** When Farhelm still knows a tab's shell exited, say cleanup couldn't be confirmed.
   When only the helper is known to be running but won't accept connections, name it and leave the agent's or shell's
   status open. From plan `close-and-delete-frozen-shell-tabs`. Plan: `plans/queue/delete-refusal-messages.md`.

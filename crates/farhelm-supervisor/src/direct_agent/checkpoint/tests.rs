@@ -2535,6 +2535,52 @@ fn with_older_driver(mut body: serde_json::Value) -> serde_json::Value {
     body
 }
 
+/// The supervisor logs the diagnostic verbatim. An unexpected field can
+/// contain private text, so log which decoder failed and where, even when
+/// the bad field is in the separately decoded launch plan. The driver
+/// restores from a JSON value, which has no source position to report.
+#[test]
+fn checkpoint_diagnostics_keep_positions_without_quoting_input() {
+    let good = body_of(&encode(mid_turn_core().checkpoint_body()));
+    assert!(decode(&blob_of(&good)).is_ok());
+    for (part, decoder) in [("runtime", "checkpoint body"), ("plan", "launch plan")] {
+        let mut body = good.clone();
+        body[part]["private message"] = json!(true);
+        let diagnostic = decode(&blob_of(&body)).unwrap_err().to_string();
+        assert!(
+            diagnostic.contains(&format!("{decoder} JSON error (Data) at line 1, column ")),
+            "{diagnostic}"
+        );
+        assert!(!diagnostic.contains("private message"), "{diagnostic}");
+    }
+    let mut driver = good["driver"].clone();
+    let restore = |driver| restore_driver(AgentKind::AntigravityAcp, "acp", driver);
+    assert!(restore(driver.clone()).is_ok());
+    driver["private message"] = json!(true);
+    let diagnostic = restore(driver)
+        .err()
+        .expect("unknown driver field")
+        .to_string();
+    assert!(
+        diagnostic.contains("ACP state JSON error (Data)"),
+        "{diagnostic}"
+    );
+    assert!(!diagnostic.contains("private message"), "{diagnostic}");
+
+    let mut codex = codex_switch().checkpoint_body().driver;
+    assert!(restore_driver(AgentKind::CodexDirect, "codex", codex.clone()).is_ok());
+    codex["next_id"] = json!("private message");
+    let diagnostic = restore_driver(AgentKind::CodexDirect, "codex", codex)
+        .err()
+        .expect("invalid counter")
+        .to_string();
+    assert!(
+        diagnostic.contains("Codex state JSON error (Data)"),
+        "{diagnostic}"
+    );
+    assert!(!diagnostic.contains("private message"), "{diagnostic}");
+}
+
 /// One way to break a checkpoint body, applied to its JSON.
 type Break = Box<dyn Fn(&mut serde_json::Value)>;
 
@@ -3149,7 +3195,7 @@ fn a_hostile_waiting_question_is_refused() {
         ),
         (
             "an unknown field",
-            "unknown field `pattern`",
+            "ACP state JSON error (Data)",
             Box::new(|d| d["questions"][0]["pattern"] = json!(".*")),
         ),
         (

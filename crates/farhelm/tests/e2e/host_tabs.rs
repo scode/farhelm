@@ -1283,6 +1283,8 @@ async fn a_frozen_tab_at_restart_is_listed_and_deleted_only_when_covered() {
 
 /// Close and Delete both name the damaged record and explain how to
 /// delete the session (R-06A3M, R-M9NRD). Only Delete offers an override.
+/// Both paths must explain the wider loss before pointing at Hosts,
+/// even when the user asked to close just one tab.
 /// Neither can find the host without its record. Close needs the same
 /// path if lookup itself fails, but neither a reboot nor force-delete
 /// can remove a directory in the record's place. Repair the record and the same
@@ -1342,6 +1344,22 @@ async fn a_tab_with_a_damaged_record_names_it_and_explains_how_to_delete() {
         Some(ErrorKind::DeleteNeedsForce)
     );
     let undeleted = format!("{undeleted:#}");
+    for message in [&refused, &undeleted] {
+        let (warning, _) = message
+            .split_once("from Hosts")
+            .expect("environment recovery");
+        let (loss, _) = warning
+            .split_once("on its own in the Farhelm app")
+            .expect("individual recovery");
+        assert!(
+            loss.contains("session and its Farhelm history"),
+            "{message}"
+        );
+        assert!(
+            warning.contains("all its sessions, their Farhelm history and all its files"),
+            "{message}"
+        );
+    }
     assert!(
         undeleted.contains(record.to_str().unwrap())
             && undeleted.contains("on its own in the Farhelm app")

@@ -237,8 +237,9 @@ pub(crate) const ENVIRONMENT_DELETE_REPLY_DEADLINE: std::time::Duration =
 /// means an earlier attempt deleted only this session and is forgotten as a
 /// success. Not connected, not sent, unanswered or past the deadline is
 /// [`EnvironmentUnasked`]. A refusal that would offer a stronger Delete
-/// on a standalone host points to removing the environment from Hosts
-/// instead. Other supervisor refusals pass through unchanged.
+/// on a standalone host explains what removing the whole environment
+/// would cost before pointing to Hosts. Other supervisor refusals pass
+/// through unchanged.
 ///
 /// Unbounded itself: the route runs it on a task of its own under the host
 /// reply bound, so it finishes, seal and destruction included, whether or not
@@ -331,8 +332,9 @@ pub(super) async fn delete_environment_session(
                 ErrorKind::DeleteNeedsForce | ErrorKind::DeleteNeedsUnconditional
             ) {
                 return Err(error.context(
-                    "To remove this session, delete the whole sandbox or container from Hosts. \
-                     Farhelm couldn't delete just this session",
+                    "Farhelm couldn't delete just this session. Deleting the whole sandbox or container \
+                     removes all its sessions, their Farhelm history and all its files. \
+                     You can delete it from Hosts instead. Details",
                 ));
             }
             if crate::error_kind(&error) == ErrorKind::NotFound {

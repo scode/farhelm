@@ -788,7 +788,7 @@ async fn a_rollback_ends_an_agent_host_whose_child_it_cannot_read() {
     tokio::join!(
         roll_back_unread_host(
             None,
-            "could not check whether the agent (process 1) is still running"
+            "Farhelm couldn't verify whether the agent is still running"
         ),
         roll_back_unread_host(Some(stuck), "did not answer in time"),
     );
@@ -1038,7 +1038,7 @@ async fn a_terminal_start_whose_agent_cannot_be_read_is_not_confirmed_cleaned_up
         let _tree = losing.failing.left_tree().await;
         assert!(
             message.contains(
-                "could not check whether the new agent is still running (injected: unreadable)"
+                "could not check whether the new agent is still running: injected: unreadable"
             ),
             "{start:?}: {message}"
         );
@@ -1317,10 +1317,7 @@ async fn a_session_kept_after_a_lost_agent_host_start_deletes_its_agent() {
         let (message, mut agent) = lost.fail().await;
         agent.tree.assert_running(&format!("{what}: premise"));
         let shown = if start_unconfirmed {
-            assert!(
-                message.contains("Delete it to end the agent and its processes. Original error:"),
-                "{what}: {message}"
-            );
+            super::direct_agents::assert_rollback_delete_advice(&message);
             let shown = failing.listed().await;
             let row = failing.sup.store.session(&shown.id).await.unwrap().unwrap();
             assert_eq!(row.outcome, LastOutcome::Launching, "{what}: {message}");
@@ -1338,7 +1335,7 @@ async fn a_session_kept_after_a_lost_agent_host_start_deletes_its_agent() {
                 matches!(
                     &stopped,
                     ControlMsg::Error { kind: ErrorKind::Conflict, message, .. }
-                        if message.contains("this session's latest launch was never confirmed")
+                        if message.contains("This session's latest launch was never confirmed")
                 ),
                 "{what}: {stopped:?}"
             );
@@ -1600,7 +1597,8 @@ async fn a_failed_create_signals_the_host_that_froze_during_the_child_check() {
 
 /// A replacement socket must not transfer authority to signal or shut
 /// down a host. A refusal at the tag check leaves both processes alone,
-/// including when the new host answered with an unreadable tag. If it
+/// including when the new host answered with an unreadable tag. Only
+/// a positive mismatch can justify naming another session. If it
 /// never answers, the verified process alone must receive the signal,
 /// even though both processes still name the socket in their argv.
 #[farhelm_testtrace::test(flavor = "multi_thread")]
@@ -1610,7 +1608,7 @@ async fn a_failed_create_spares_a_replacement_host_it_cannot_verify() {
         (HelperMode::Foreign, Some("belongs to another session")),
         (
             HelperMode::Unreadable,
-            Some("cannot be identified (it has no Farhelm tag)"),
+            Some("couldn't be identified as belonging to this session"),
         ),
         (HelperMode::Silent, None),
     ] {
@@ -1628,6 +1626,13 @@ async fn a_failed_create_spares_a_replacement_host_it_cannot_verify() {
         assert!(new.try_wait().unwrap().is_none(), "{mode:?}: {message}");
         if let Some(refusal) = refusal {
             assert!(message.contains(refusal), "{message}");
+            assert_eq!(
+                message.contains("belongs to another session"),
+                mode == HelperMode::Foreign,
+                "{message}"
+            );
+            assert!(!message.contains("Farhelm tag"), "{message}");
+            assert!(!message.contains("try deleting the session"), "{message}");
             assert!(old.try_wait().unwrap().is_none(), "{message}");
             old.kill().await.unwrap();
         } else {

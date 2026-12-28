@@ -773,12 +773,13 @@ async fn wait_for_mutation_reply(
 /// confirmed start behind it. It does not claim there is nothing to stop (an agent may be starting with no terminal
 /// to reach it), and it says the session's open terminal tabs were left alone too, since an ordinary Stop closes them
 /// and this one returns before touching anything. It names what settles such a launch, so the user is not left
-/// retrying a Stop that can never succeed. Delete always can. Restart settles it too, but is offered only when a
+/// retrying a Stop that can never succeed. Restart can settle it too, but is offered only when a
 /// conversation was captured (never for a create interrupted before its agent ran, or for Bash or Zsh), so the
 /// message names it conditionally rather than promise an action the session may not have.
-const UNCONFIRMED_LAUNCH_STOP_REFUSAL: &str = "this session's latest launch was never confirmed, so Stop cannot tell \
-    what is running and nothing was stopped, open terminal tabs included; its agent may still be starting or \
-    running. Delete the session to end whatever its launch left, or Restart it if Restart is offered";
+const UNCONFIRMED_LAUNCH_STOP_REFUSAL: &str = "This session's latest launch was never confirmed. \
+    Farhelm can't tell what's running, so nothing was stopped, including open terminal tabs. \
+    The agent may still be starting or running. Try Restart if available. Delete removes the session and its Farhelm history. \
+    To end any remaining processes, you can try deleting the session.";
 
 /// Start a stop without making its process sweep connection-cancellable.
 /// The supervisor-owned mutation keeps the lifecycle claim and admission

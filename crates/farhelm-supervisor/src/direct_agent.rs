@@ -157,7 +157,7 @@ pub(crate) fn restore_driver(
     };
     if protocol != expected {
         return Err(Unreadable::Bound(format!(
-            "the checkpoint is for protocol {protocol:?}, not {expected:?}"
+            "the checkpoint's protocol doesn't match {expected:?}"
         )));
     }
     let invalid = |error: String| Unreadable::Body(format!("the driver state: {error}"));
