@@ -935,10 +935,6 @@ consequences.
   (`CONTRACT/launch-agent-options.md:104`) says that Reset choices returns to remembered values, but in Restart with it
   restores the session's own settings (`launcher/draft.rs:1001`), as its help says.
 
-- [`launcher-rules-not-shown-for-view.md`](launcher-rules-not-shown-for-view.md) — Maintainer tooling:
-  `scripts/spec-for` on `launcher/view.rs` does not list `launcher/search/INTERNALS.md`, whose R-RJ347, R-SSYB3, R-N11WK
-  and R-GCKJP that file helps implement.
-
 - [`hosts-contract-introduction-outdated.md`](hosts-contract-introduction-outdated.md) — Spec text: the introductions of
   the supervisor's `hosts/CONTRACT.md:65` and `hosts/INTERNALS.md:3` still list a host terminal's runtime and other
   subjects that moved to `hosts/terminal`.

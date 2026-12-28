@@ -38,4 +38,40 @@ Command field search and quick-start pane. Product rules live in `CONTRACT/launc
 
 ## Summary
 
-No rules yet.
+- R-RJ347: The launcher's command field is the dialog frame's control heading; its rocket and Return hint share the
+  input's focus outline and send clicks to its editor, and Close stays aligned to the input.
+- R-SSYB3: At a wide size the launcher has two independently scrolling regions, the command pane painting the narrow
+  popover's grouped search rows; narrow windows keep the popover.
+- R-N11WK: Tab, Escape and outside clicks first clear the highlight or close results before the dialog handles
+  dismissal; repeats of an Escape that cleared the empty pane's highlight keep the form open.
+- R-GCKJP: The form remembers the last applied template or setup across hand edits; Reset clears that mark and
+  permission Undo restores the earlier one.
+
+## Rules
+
+### R-RJ347: The command field in the frame heading
+
+Mode guidance can wrap beneath that row.
+
+enforced_by: review
+
+### R-SSYB3: The wide command pane
+
+The wide layout is `DialogFrame` with two scrolling regions; the pane uses the search's default row and ordering, and
+its empty state reads the ordinary history filter and template catalog. Narrow windows use the existing popover and
+field anchor.
+
+enforced_by: review
+
+### R-N11WK: Dismissal order in the command pane
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/search_view_tests.rs::a_held_escape_clears_the_template_highlight_without_closing_the_launcher,
+test:crates/gui/farhelm-gui/src/launcher/search_view_tests.rs::a_held_escape_closes_inline_results_without_discarding_the_launcher,
+review
+
+### R-GCKJP: The applied-template mark
+
+The mark records an applied template with its edits, or the setup that filled the form.
+
+enforced_by: review

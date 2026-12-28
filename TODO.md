@@ -67,10 +67,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   open. Resolve open-dialog-freezes-window-bar.md. From plan `rules-hosts-and-app`. Plan:
   `plans/queue/keep-modal-window-controls.md`.
 
-- **Expose search rules to the launcher view.** Move R-RJ347, R-SSYB3, R-N11WK and R-GCKJP intact into the search
-  contract. Verify view routing and close launcher-rules-not-shown-for-view.md with the move. From plan
-  `rules-reach-their-code`. Plan: `plans/queue/route-launcher-search.md`.
-
 - **Keep input-method text inside the active dialog, question or menu.** Reject accessibility focus requests targeting
   the page behind the active layer before keyboard focus changes. Close the momentary escape on a Linux click of the
   menu opener. Preserve independent approval controls. From plan `screen-readers-reach-controls`. Plan:
