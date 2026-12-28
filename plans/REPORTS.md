@@ -9,7 +9,6 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`recover-waiting`](reports/recover-waiting.report.md) landed 2026-12-27 in #6951: Recover waiting messages after a host reboot.
 - [`mac-activation`](reports/mac-activation.report.md) landed 2026-12-27 in #6956: Use the first Mac click only to activate Farhelm.
 - [`agent-command-guidance`](reports/agent-command-guidance.report.md) landed 2026-12-27 in #7005, #7015, #7017: Clarify agent command help, restart guidance and checkout errors.
-- [`settings-terminal-guidance`](reports/settings-terminal-guidance.report.md) landed 2026-12-27 in #7019: Clarify custom agent and file settings, terminal stalls and tunnel limits.
 - [`quit-drafts`](reports/quit-drafts.report.md) landed 2026-12-27 in #7028: Ask before quitting with unfinished messages.
 - [`remove-prompt-strip-exp`](reports/remove-prompt-strip-exp.report.md) landed 2026-12-27 in #7052: Remove `· exp` from the Farhelm prompt strip
 - [`qualify-uninstall-link-removal`](reports/qualify-uninstall-link-removal.report.md) landed 2026-12-27 in #7055: Protect unrelated Terminal commands in Mac removal advice.
