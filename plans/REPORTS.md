@@ -107,3 +107,4 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`derive-screenshot-scenes`](reports/derive-screenshot-scenes.report.md) landed 2026-12-28 in #7065: Derive screenshot comparisons from the golden catalog and repair three app scenes.
 - [`check-container-base-readiness`](reports/check-container-base-readiness.report.md) landed 2026-12-28 in #7064: Show incompatible recipe bases before promising a container build or reporting image history.
 - [`show-full-launcher-permission-help`](reports/show-full-launcher-permission-help.report.md) landed 2026-12-28 in #7068: Show the full permission warning in launcher help.
+- [`retain-refused-checkout-edits`](reports/retain-refused-checkout-edits.report.md) landed 2026-12-28 in #7067: Keep refused checkout edits available for correction and show conflicting saved values before overwrite.
