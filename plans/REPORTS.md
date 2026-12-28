@@ -3,7 +3,6 @@
 One line per landed plan whose report the maintainer has not reviewed yet, oldest first. `plans/AGENTS.md` describes the review; only `scripts/plans-queue.py` changes this file. It is excluded from dprint so a line is never rewrapped.
 
 - [`settings-consent`](reports/settings-consent.report.md) landed 2026-12-26 in #6888: Keep explanations separate from consent.
-- [`suspend-limits`](reports/suspend-limits.report.md) landed 2026-12-26 in #6885: Explain what survives a host reboot.
 - [`restart-jobs`](reports/restart-jobs.report.md) landed 2026-12-26 in #6886: Explain which jobs Restart can end.
 - [`tab-job-lifetime`](reports/tab-job-lifetime.report.md) landed 2026-12-26 in #6891: Explain what happens to jobs when a shell exits.
 - [`replace-history`](reports/replace-history.report.md) landed 2026-12-26 in #6894: Explain conversation loss in Replace with.
