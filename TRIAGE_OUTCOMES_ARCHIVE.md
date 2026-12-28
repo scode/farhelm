@@ -84831,3 +84831,16 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Completion criteria: Remove the queue item without a spec or code change.
 - Execution: change `xttvovwlylwxrwwvqnvlvymvnlkpstpu`, bookmark `triage/skipped-frame-clear-click`,
   [#7201](https://github.com/scode/farhelm/pull/7201/changes).
+
+## trailing-recovery-blocks-new-recording-saves.md
+
+- Outcome: `discard`
+- Assessment: At startup Farhelm loads all undelivered recordings before saving a new one, but already says "Saved on
+  this computer". Quitting or crashing before loading ends loses the new recording. Confirmed. A few old recordings are
+  expected to load in well under a second, which was estimated and not measured. Checked on main (`18aa078e2`) by
+  reading the code (`voice/recordings.rs`, `write_recordings`), not reproduced. Bucket: `highest`.
+- Decision: One question settled 4 findings: "Should Farhelm fix misleading messages about whether dictated speech is
+  safe?" The maintainer chose "Fix items 10, 11, 13, drop 12" on 2026-12-28. For this finding that means `discard`.
+- Completion criteria: Remove the queue item without a spec or code change.
+- Execution: change `mvmvpuuvwtxlsmwzkplrnwskmpmlttkw`, bookmark `triage/recovery-blocks-new-recording-saves`,
+  [#7202](https://github.com/scode/farhelm/pull/7202/changes).

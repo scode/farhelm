@@ -80,9 +80,6 @@ consequences.
 - [`trailing-import-overtakes-recipe-deletion.md`](trailing-import-overtakes-recipe-deletion.md) — A delayed Delete can
   erase a different recipe of the same name just imported into Settings.
 
-- [`trailing-recovery-blocks-new-recording-saves.md`](trailing-recovery-blocks-new-recording-saves.md) — Quitting while
-  Farhelm is loading old recordings can lose everything dictated since launch, even when the bar says it was saved.
-
 - [`trailing-interrupted-microphone-buffer-loss.md`](trailing-interrupted-microphone-buffer-loss.md) — Switching
   sessions with a busy window can leave a saved recording missing several words or no recording at all. A later Send has
   no way to recover them.
