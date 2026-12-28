@@ -3816,3 +3816,11 @@ The accepted model and effort can appear immediately. During an active turn, “
 the model running now. Confirmation for Restart comes when a turn starts.
 
 Approved 2026-12-28. The effort stays open under the same decision.
+
+## Follow-up to the Codex review
+
+On 2026-12-28 the maintainer chose to investigate typing and scrolling in long chats while Codex streams a reply. The
+earlier measurement combined a keystroke with processing output. It didn't say how long the keystroke took to appear.
+Use an automated comparison to isolate the cost of history and incoming output before choosing a fix. Check what
+grouping updates does to responsiveness, including how soon corrections and approval requests appear. Record the results
+and remaining questions here.
