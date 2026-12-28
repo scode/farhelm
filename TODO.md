@@ -79,14 +79,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   separately for files already sending and files never started. Keep arrival uncertain for the former and preserve the
   scroll limit. From plan `background-file-uploads`. Plan: `plans/queue/name-interrupted-uploads.md`.
 
-- **Explain remote localhost links on Linux approval cards and omit Always allow.** On Linux, when an agent on a remote
-  host asks to open a loopback URL (`R-RN9SB`, excluding port 0), update the approval card to name the remote host and
-  port, explain that opening directly reaches this computer instead, and replace Allow and Always allow with Open and
-  Deny (waiting for the card's ordinary pause and granting no continuing permission), matching macOS's direct-open
-  buttons while Linux has no tunnel support. Keep existing saved local-network permissions working as today and leave
-  ordinary Linux terminal clicks (`R-47Y29`) separate. Update `R-HEH9R` in `CONTRACT/open-url-and-tunnels.md`. From plan
-  `rules-terminal-and-agents`. Plan: `plans/queue/linux-remote-localhost-link-card.md`.
-
 - **Avoid destructive controls when a dialog opened from an approval card closes.** When any dialog or warning opened
   from an approval card (such as the SSH tunnel warning or Add host) closes over an open confirmation dialog or menu —
   whether opened by mouse or keyboard, and whether closed by deliberate dismissal, expiry, or completion of a background

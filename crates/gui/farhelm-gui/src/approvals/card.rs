@@ -923,16 +923,16 @@ fn note(words: &'static str) -> impl IntoElement {
     div().flex_none().child(words)
 }
 
-/// The note a link card draws first: the tunnel's port and host, or the local-network explanation.
+/// Keep the requesting host isolated from the warning on both platforms, including in accessible text.
 fn lead_note(card: &Card, lead: &LeadNote) -> AnyElement {
     match lead {
-        LeadNote::Tunnel { port, host } => {
-            let (before, after) = LeadNote::tunnel_words(*port);
+        LeadNote::RemoteLoopback { port, host, tunnel } => {
+            let (before, after) = LeadNote::loopback_words(*port, *tunnel);
             div()
                 .flex_none()
                 .child(
                     HostSentence::new(SharedString::from(format!(
-                        "approval-{}-tunnel-note",
+                        "approval-{}-loopback-note",
                         card.id
                     )))
                     .text(before)

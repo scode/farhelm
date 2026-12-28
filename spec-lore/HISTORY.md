@@ -13,6 +13,11 @@ where a later entry describes one of those decisions at more length, it repeats 
   2026-12-26. Either Send or Cancel can appear under the pointer after Continue. The second click must leave the
   recording running even if the microphone is still opening.
 
+- 2026-12-27 (R-HEH9R, R-KWAT6) A remote agent's localhost preview can open an unrelated program on the user's computer.
+  The maintainer confirmed item 21 of `rules-terminal-and-agents` after the council's first recommendation. For a remote
+  loopback link with a nonzero effective port awaiting approval on Linux, name the host and port, explain where the link
+  opens and offer only Open and Deny. Opening one preview should not grant ongoing access.
+
 - 2026-12-28 (R-8DCBW, R-3Q5QY, R-N66ZJ, R-H223C) The maintainer settled the open question about title bars during
   dialogs. Moving a window to read what it covers should not require closing a dialog or losing a draft. Title-bar
   presses leave the quick switcher and Keyboard shortcuts open.

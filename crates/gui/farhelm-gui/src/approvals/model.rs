@@ -71,7 +71,7 @@ pub struct Card {
     /// The long texts (commands, prompts, wrapper words), each in a bounded box of its own after the fact list, so the
     /// layout can shrink them toward two lines before the fact list needs to scroll (R-ZGZWJ).
     pub boxes: Vec<Fact>,
-    /// The note drawn first under the facts and the boxes: a link's tunnel or local-network explanation.
+    /// A link's remote loopback warning or local-network permission explanation, above the other notes.
     pub lead_note: Option<LeadNote>,
     /// The notes drawn after it, in order. Only the last answer's refusal comes after them.
     pub notes: Vec<&'static str>,
@@ -106,20 +106,28 @@ pub const COPY_HELP: &str = "Copy the full session ID, including any escaped cha
 /// The note a link card draws first.
 #[derive(Clone, Debug, PartialEq)]
 pub enum LeadNote {
-    /// Tunnel and open is offered: which port on which host, and that opening directly would reach this Mac.
-    Tunnel { port: u16, host: HostText },
-    /// A local-network link without Tunnel and open: that it needs its own host permission.
+    /// Opening a remote loopback link directly reaches the viewer's computer on either platform.
+    RemoteLoopback {
+        port: u16,
+        host: HostText,
+        tunnel: TunnelOffer,
+    },
+    /// Other local-network links need their own host permission.
     LocalNetwork,
 }
 
 impl LeadNote {
-    /// The tunnel note's words around the remote host's name, which goes between them as host text: "This is port
-    /// <port> on " and ". Opening it directly would reach this Mac instead."
-    pub fn tunnel_words(port: u16) -> (String, &'static str) {
-        (
-            format!("This is port {port} on "),
-            ". Opening it directly would reach this Mac instead.",
-        )
+    /// Keep the host name separate for HostSentence. The Linux warning also needs to explain
+    /// why the card can appear even after the user has allowed public links.
+    pub fn loopback_words(port: u16, tunnel: TunnelOffer) -> (String, &'static str) {
+        let after = match tunnel {
+            TunnelOffer::Offered => ". Opening it directly would reach this Mac instead.",
+            TunnelOffer::NotOffered => {
+                ". Opening this link would reach this computer instead. \
+                Allowing public links doesn't cover local-network links."
+            }
+        };
+        (format!("This is port {port} on "), after)
     }
 
     /// The local-network note's words.
@@ -142,25 +150,27 @@ impl Card {
     /// The card for `approval`.
     pub fn of(approval: &PendingApproval, tunnel: TunnelOffer) -> Self {
         let action = &approval.action;
-        let tunnel_port = match action {
+        // The helm checked the requesting connection and URL. The URL alone cannot distinguish
+        // a local session from a remote one. Only the extra tunnel button depends on the platform.
+        let remote_port = match action {
             ApprovalAction::OpenUrl {
                 url,
                 tunnel_available: true,
+                preapproved: false,
                 ..
-            } if tunnel == TunnelOffer::Offered => Some(
-                url::Url::parse(url)
-                    .ok()
-                    .and_then(|parsed| parsed.port_or_known_default())
-                    .unwrap_or_default(),
-            ),
+            } => url::Url::parse(url)
+                .ok()
+                .and_then(|parsed| parsed.port_or_known_default())
+                .filter(|port| *port != 0),
             _ => None,
         };
         let (boxes, facts) = facts(action)
             .into_iter()
             .partition(|fact| matches!(fact, Fact::Box(..)));
-        let lead_note = match (tunnel_port, action) {
-            (Some(port), _) => Some(LeadNote::Tunnel {
+        let lead_note = match (remote_port, action) {
+            (Some(port), _) => Some(LeadNote::RemoteLoopback {
                 port,
+                tunnel,
                 host: HostText::from_host(approval.host_name.as_str()),
             }),
             (
@@ -182,7 +192,7 @@ impl Card {
             boxes,
             lead_note,
             notes: notes(action),
-            answers: answers(approval, tunnel_port.is_some()),
+            answers: answers(approval, remote_port.map(|_| tunnel)),
         }
     }
 }
@@ -1443,7 +1453,9 @@ pub const TUNNEL_HELP: &str = "Open this remote port in your browser through a t
 
 /// Build the buttons in display order (R-KWAT6). Put an eligible host-only grant
 /// before the fleet-wide one. A host add's Allow opens the add dialog.
-fn answers(approval: &PendingApproval, tunnel_offered: bool) -> Vec<Answer> {
+/// A remote loopback request offers one-time answers even without a tunnel (R-HEH9R).
+fn answers(approval: &PendingApproval, loopback: Option<TunnelOffer>) -> Vec<Answer> {
+    let tunnel_offered = loopback == Some(TunnelOffer::Offered);
     let action = &approval.action;
     let preapproved = matches!(
         action,
@@ -1465,7 +1477,7 @@ fn answers(approval: &PendingApproval, tunnel_offered: bool) -> Vec<Answer> {
         answer: ApprovalAnswer::Allow,
         label: AnswerLabel::Words(match action {
             ApprovalAction::HostAdd { .. } => "Review host…",
-            _ if tunnel_offered || preapproved => "Open",
+            _ if loopback.is_some() || preapproved => "Open",
             _ => "Allow",
         }),
         help: AnswerHelp::Words(match action {
@@ -1474,7 +1486,7 @@ fn answers(approval: &PendingApproval, tunnel_offered: bool) -> Vec<Answer> {
         }),
         primary: !tunnel_offered,
     });
-    if !preapproved && !tunnel_offered && !action.requires_direct_allow() {
+    if !preapproved && loopback.is_none() && !action.requires_direct_allow() {
         let host = HostText::from_host(approval.host_name.as_str());
         if approval.own_host_session_action {
             answers.push(Answer {
@@ -1493,11 +1505,7 @@ fn answers(approval: &PendingApproval, tunnel_offered: bool) -> Vec<Answer> {
     }
     answers.push(Answer {
         answer: ApprovalAnswer::Deny,
-        label: AnswerLabel::Words(if preapproved && !tunnel_offered {
-            "Dismiss"
-        } else {
-            "Deny"
-        }),
+        label: AnswerLabel::Words(if preapproved { "Dismiss" } else { "Deny" }),
         help: AnswerHelp::Words(DENY_HELP),
         primary: false,
     });

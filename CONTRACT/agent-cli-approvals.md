@@ -725,6 +725,9 @@ Exceptions:
   agent-cli-environments part);
 - qualifying same-host session cards also offer Always allow on <host> only (R-M9ZA5).
 
+For a remote session's loopback link with a nonzero effective port requiring approval, Linux offers Open and Deny
+(R-HEH9R). The Mac offers Tunnel and open first, then Open and Deny (R-34JY5).
+
 enforced_by:
 test:crates/gui/farhelm-gui/src/approvals/model_tests.rs::link_cards_offer_the_answers_their_kind_and_platform_allow,
 test:crates/gui/farhelm-gui/src/approvals/model_tests.rs::host_cards_offer_allow_or_deny_only_and_say_why,
