@@ -2277,7 +2277,7 @@ fn leaving_during_tab_restore_posts_the_pending_upload_notice(cx: &mut TestAppCo
     );
     assert_eq!(
         posted[1].text().as_ref(),
-        "Attaching Cargo.toml to a was interrupted, so Farhelm can't tell whether it went through."
+        "1 upload was interrupted. The file may or may not have arrived. Session: a. File: Cargo.toml"
     );
 }
 
@@ -2421,7 +2421,7 @@ fn an_interrupted_upload_is_reported_once_across_a_tab_restore(cx: &mut TestAppC
     assert!(matches!(posted.as_slice(), [Notice::InterruptedUpload(_)]));
     assert_eq!(
         posted[0].text().as_ref(),
-        "Attaching Cargo.toml to a was interrupted, so Farhelm can't tell whether it went through."
+        "1 upload was interrupted. The file may or may not have arrived. Session: a. File: Cargo.toml"
     );
     let first = window.opened.borrow().len();
     click(window.cx, "session-row-a");

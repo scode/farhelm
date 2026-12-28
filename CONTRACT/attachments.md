@@ -71,8 +71,9 @@ cut off. It also covers when the desktop asks before quitting and what happens t
   uploaded.
 - R-DYVZK: File uploads continue in order across session and tab switches. Each interruption except Quit (detail) is
   reported once in the terminal or chat shown for its session, or else in a notice that stays until dismissed, naming
-  the file and, if titled, the session. Both reports say whether the upload was sent. A dictated recording is kept
-  instead (R-MC1DX).
+  the file and, if titled, the session. Both reports say whether the upload was sent. Grouped notices lead with the
+  count and outcome for each group before naming every file. Files already sending may or may not have arrived. Files
+  still queued were never sent. A dictated recording is kept instead (R-MC1DX).
 - R-8QVF2: Before publication starts, ordinary staging cleanup applies; partial files must never become published
   attachments.
 - R-632BV: An upload failure response must distinguish a definitely unpublished upload from one whose publication
@@ -315,11 +316,12 @@ or the tab's shell exits, when the recovery card takes the place of the main ter
 when the window resets. An upload started in a shell tab that stays listed goes on under the recovery card (R-S4T8H).
 Quit cuts uploads off too and reports nothing (R-W5BYY).
 
-Both reports say whether the upload was sent. The notice names the file and the session (when a nonempty title is
-available) and stays until dismissed. Separate interruptions are each reported, even if they name the same file in the
-same session. If the open session settles without a terminal, or on its recovery card, the window shows its pending
-upload interruptions. A dictated recording leaves no such report. The recording is kept, with the reason (R-MC1DX,
-R-3J7J9).
+Both reports say whether the upload was sent. Grouped notices lead with the count and outcome for each group before
+naming every file. Files already sending may or may not have arrived. Files still queued were never sent. The notice
+names the file and the session (when a nonempty title is available) and stays until dismissed. Separate interruptions
+are each reported, even if they name the same file in the same session. If the open session settles without a terminal,
+or on its recovery card, the window shows its pending upload interruptions. A dictated recording leaves no such report.
+The recording is kept, with the reason (R-MC1DX, R-3J7J9).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::a_closed_tab_reports_its_cut_off_uploads_in_the_agent_terminal,
@@ -330,6 +332,7 @@ test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_late_replace_interrupts
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_filtered_out_chat_keeps_its_upload_on_return_before_its_row,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_reset_reports_open_and_background_uploads_once,
 test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::interrupted_upload_batches_use_the_first_nonempty_title,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::a_long_upload_banner_wraps_and_scrolls_to_the_last_file,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::deleting_the_only_filtered_session_shows_interrupted_uploads_without_a_terminal,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::an_upload_the_recovery_card_cuts_off_is_reported_once, review
 

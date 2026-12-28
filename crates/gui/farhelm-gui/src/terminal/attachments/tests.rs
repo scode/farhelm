@@ -2837,7 +2837,8 @@ fn a_shown_failure_and_a_background_upload_outlive_their_terminal(cx: &mut TestA
 }
 
 /// Files offered before a title arrives can share a batch with later files. On departure, use the first nonempty
-/// captured title in each outcome group, and omit the destination clause when none was captured.
+/// captured title in each outcome group. Interleaved uploads with repeated names must still be accounted for
+/// in order, including names past the old cutoff and a group for which no title ever arrived.
 #[gpui::test]
 fn interrupted_upload_batches_use_the_first_nonempty_title(cx: &mut TestAppContext) {
     cx.update(|cx| {
@@ -2854,10 +2855,13 @@ fn interrupted_upload_batches_use_the_first_nonempty_title(cx: &mut TestAppConte
             CarriedLines {
                 interrupted: vec![
                     upload("one.txt", None, true),
-                    upload("two.txt", Some(""), true),
-                    upload("three.txt", Some("Build artifacts"), true),
-                    upload("four.txt", Some("Release artifacts"), true),
                     upload("five.txt", Some(""), false),
+                    upload("two.txt", Some(""), true),
+                    upload("six.txt", None, false),
+                    upload("one.txt", Some("Build\u{200b} artifacts."), true),
+                    upload("five.txt", None, false),
+                    upload("four\u{202e}.txt", Some("Release artifacts"), true),
+                    upload("eight\u{200b}.txt", None, false),
                 ],
                 ..CarriedLines::default()
             },
@@ -2871,12 +2875,15 @@ fn interrupted_upload_batches_use_the_first_nonempty_title(cx: &mut TestAppConte
         assert_eq!(notices.len(), 2);
         assert_eq!(
             notices[0].text().as_ref(),
-            "Attaching one.txt, two.txt, three.txt and 1 more file to Build artifacts was interrupted, so Farhelm can't tell whether they went through."
+            "4 uploads were interrupted. Farhelm can't tell which files arrived, if any. \
+             Session: Build<U+200B> artifacts. Files: one.txt, two.txt, one.txt and four<U+202E>.txt"
         );
         assert_eq!(
             notices[1].text().as_ref(),
-            "Attaching five.txt was interrupted before it was sent, so nothing was uploaded."
+            "4 uploads were interrupted before they were sent. Files: five.txt, six.txt, five.txt and eight<U+200B>.txt"
         );
+        let single = InterruptedUploads::new(None, vec![HostText::from_host("only.txt")], false);
+        assert_eq!(single.sentence().accessible_name().as_ref(), "1 upload was interrupted before it was sent. File: only.txt");
     });
 }
 

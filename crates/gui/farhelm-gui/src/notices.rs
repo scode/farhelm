@@ -538,7 +538,7 @@ pub struct InterruptedUploads {
 }
 
 impl InterruptedUploads {
-    /// Build a notice for a nonempty group. An empty title leaves out the destination clause. A sent request's
+    /// Build a notice for a nonempty group. An empty title leaves out the session name. A sent request's
     /// outcome is unknown if the connection never answers.
     pub(crate) fn new(title: Option<HostText>, files: Vec<HostText>, sent: bool) -> Self {
         Self {
@@ -555,32 +555,39 @@ impl InterruptedUploads {
         self.occurrence
     }
 
-    /// Name a few files, the original session title, and what is known about their publication.
+    /// Put the outcome before the list because the names alone can fill the visible part of the banner.
+    /// Two uploads with the same name still need two entries.
     pub(crate) fn sentence(&self) -> HostSentence {
-        const NAMED_FILES: usize = 3;
         let count = self.files.len();
-        let mut sentence =
-            HostSentence::new(("notice-interrupted-upload", self.key())).text("Attaching ");
-        for (index, file) in self.files.iter().take(NAMED_FILES).enumerate() {
+        let sentence = HostSentence::new(("notice-interrupted-upload", self.key()));
+        let mut sentence = match (self.sent, count) {
+            (true, 1) => {
+                sentence.text("1 upload was interrupted. The file may or may not have arrived.")
+            }
+            (true, _) => sentence.text(format!(
+                "{count} uploads were interrupted. Farhelm can't tell which files arrived, if any."
+            )),
+            (false, 1) => sentence.text("1 upload was interrupted before it was sent."),
+            (false, _) => sentence.text(format!(
+                "{count} uploads were interrupted before they were sent."
+            )),
+        };
+        sentence = if let Some(title) = &self.title {
+            sentence
+                .text(" Session: ")
+                .host(title)
+                .text(crate::host_text::sentence_gap(title))
+        } else {
+            sentence.text(" ")
+        };
+        sentence = sentence.text(if count == 1 { "File: " } else { "Files: " });
+        for (index, file) in self.files.iter().enumerate() {
             if index != 0 {
                 sentence = sentence.text(if index + 1 == count { " and " } else { ", " });
             }
             sentence = sentence.host(file);
         }
-        match count.saturating_sub(NAMED_FILES) {
-            0 => {}
-            1 => sentence = sentence.text(" and 1 more file"),
-            more => sentence = sentence.text(format!(" and {more} more files")),
-        }
-        if let Some(title) = &self.title {
-            sentence = sentence.text(" to ").host(title);
-        }
-        sentence.text(match (self.sent, count == 1) {
-            (true, true) => " was interrupted, so Farhelm can't tell whether it went through.",
-            (true, false) => " was interrupted, so Farhelm can't tell whether they went through.",
-            (false, true) => " was interrupted before it was sent, so nothing was uploaded.",
-            (false, false) => " was interrupted before they were sent, so nothing was uploaded.",
-        })
+        sentence
     }
 }
 

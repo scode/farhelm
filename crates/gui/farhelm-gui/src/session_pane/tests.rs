@@ -1803,11 +1803,11 @@ fn deleting_the_only_filtered_session_shows_interrupted_uploads_without_a_termin
     };
     assert_eq!(
         sent.sentence().accessible_name().as_ref(),
-        "Attaching Cargo.toml to Build artifacts was interrupted, so Farhelm can't tell whether it went through."
+        "1 upload was interrupted. The file may or may not have arrived. Session: Build artifacts. File: Cargo.toml"
     );
     assert_eq!(
         waiting.sentence().accessible_name().as_ref(),
-        "Attaching lib.rs, bootstrap.rs, main_view.rs and 1 more file to Build artifacts was interrupted before they were sent, so nothing was uploaded."
+        "4 uploads were interrupted before they were sent. Session: Build artifacts. Files: lib.rs, bootstrap.rs, main_view.rs and session.rs"
     );
 
     let sent_dismiss = format!("notice-dismiss-interrupted-upload-{}", sent.key());
@@ -1846,6 +1846,97 @@ fn deleting_the_only_filtered_session_shows_interrupted_uploads_without_a_termin
         fleet.cx.update(|_, cx| notices::posted(cx)),
         [Notice::ConnectionLost]
     );
+}
+
+/// A single batch can exceed the space for all notices. With real font metrics the user must be able to scroll
+/// from the outcome to the last escaped name and dismiss the banner without losing the terminal's focus to it.
+#[test]
+fn a_long_upload_banner_wraps_and_scrolls_to_the_last_file() {
+    use crate::host_text::{HostText, tests::paints_isolated};
+
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut fleet = open_main(cx, a_and_b());
+        fleet.go_live(0);
+        assert!(terminal_focused(fleet.cx));
+        let long = "x".repeat(180);
+        let mut files = vec![HostText::from_host(long.clone()); 32];
+        files.push(HostText::from_host("last\u{202e}.log"));
+        let upload = Rc::new(notices::InterruptedUploads::new(None, files, false));
+        let dismiss = format!("notice-dismiss-interrupted-upload-{}", upload.key());
+        let notice = Notice::InterruptedUpload(upload);
+        fleet.cx.update(|_, cx| {
+            // Start below another banner so leaving the scroll offset at zero cannot pass for revealing the batch.
+            notices::post(Notice::ConnectionLost, cx);
+            notices::post(notice.clone(), cx);
+        });
+        settle(fleet.cx);
+        assert!(terminal_focused(fleet.cx));
+        let viewport = test_support::bounds(fleet.cx, "window-notice-banners");
+        assert!(
+            viewport.size.height <= fleet.cx.update(|window, _| window.viewport_size().height) / 2.
+        );
+        let expected = format!(
+            "33 uploads were interrupted before they were sent. Files: {} and last<U+202E>.log",
+            vec![long; 32].join(", ")
+        );
+        assert_eq!(test_support::notice_words(fleet.cx), Some(expected));
+
+        let pointer = viewport.center();
+        fleet
+            .cx
+            .simulate_mouse_move(pointer, None, gpui::Modifiers::none());
+        let scroll = |cx: &mut VisualTestContext, delta| {
+            cx.simulate_event(gpui::ScrollEvent {
+                position: pointer,
+                delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(delta))),
+                ..Default::default()
+            });
+            settle(cx);
+            frame(cx)
+        };
+        // GPUI records one box for the entire wrapped sentence. Its two ends are visible in different frames.
+        let words = |nodes: Vec<gpui::DriverNode>| {
+            nodes
+                .into_iter()
+                .flat_map(|node| node.texts)
+                .find(|line| {
+                    line.text
+                        .contains("33 uploads were interrupted before they were sent")
+                })
+                .expect("the painted upload banner")
+        };
+        let arrival = frame(fleet.cx);
+        assert!(!arrival.iter().any(|node| {
+            node.element_id.as_deref() == Some("notice-dismiss-ConnectionLost")
+                && node.bounds.bottom() > viewport.top()
+        }));
+        let top = words(arrival);
+        assert_eq!(top.visible_bounds.top(), top.bounds.top());
+        assert!(top.visible_bounds.bottom() < top.bounds.bottom());
+        let bottom = scroll(fleet.cx, -10000.);
+        let button = bottom
+            .iter()
+            .find(|node| node.element_id.as_deref() == Some(&dismiss))
+            .expect("Dismiss")
+            .bounds;
+        let end = words(bottom);
+        assert!(paints_isolated(&end.text, "last<U+202E>.log"));
+        assert_eq!(end.visible_bounds.bottom(), end.bounds.bottom());
+        assert_eq!(end.visible_bounds.size.width, end.bounds.size.width);
+        assert!(button.top() >= viewport.top() && button.bottom() <= viewport.bottom());
+        assert!(terminal_focused(fleet.cx));
+        fleet
+            .cx
+            .simulate_click(button.center(), gpui::Modifiers::none());
+        settle(fleet.cx);
+        assert!(terminal_focused(fleet.cx));
+        assert!(
+            !fleet
+                .cx
+                .update(|_, cx| notices::posted(cx))
+                .contains(&notice)
+        );
+    });
 }
 
 /// Undismissed uploads can outnumber the window's available lines. A second interruption of the same file must
