@@ -57,6 +57,62 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Plan follow-ups
 
+- **Switch launcher tabs before launching.** Enter on an inactive Agent or Command tab selects it. Wait until the user
+  can see it and require a fresh launch press, even when the host normally skips YOLO confirmation. Leave other ways of
+  choosing agents alone. From plan `visible-yolo`. Plan: `plans/queue/launcher-choices-and-undo.md`.
+- **Prefer real launcher matches.** In New and Replace with…, prefer the agent over a recent setup matching only the
+  “(Farhelm)” suffix. Keep stronger matches, explicit recent searches and history order. When history wins, highlight
+  the first usable genuine match. From plan `rank-usable-launcher-results`. Plan:
+  `plans/queue/launcher-choices-and-undo.md`.
+- **Explain which session Replace deletes.** Keep the existing warning conditions. Say that replacing deletes this
+  session, so you can’t use Restart on it to reopen the conversation. Keep the warning even with an ID. From plan
+  `replace-history`. Plan: `plans/queue/launcher-choices-and-undo.md`.
+- **Restore unanswered setup questions after Undo.** When Undo restores Grok or Antigravity after choosing another agent
+  directly, through search or with a template, restore its unanswered Restart setup question. Check again when the tab
+  becomes visible, including if the answer was still loading. Never repeat a cancelled or answered question. Leave how
+  Undo treats later edits alone. From plan `warn-on-command-tab-escalation`. Plan:
+  `plans/queue/launcher-choices-and-undo.md`.
+- **Protect first messages in the launcher.** Include edited first messages in the existing exit and update warnings,
+  including while waiting for a launch result and after failure, even when hidden behind a notice. Count once, allow
+  cancellation and leave unchanged template text alone. From plan `quit-drafts`. Plan:
+  `plans/queue/launcher-draft-exit-warning.md`.
+- **Name the selected Mac app in manual removal advice.** When locking fails, give the actual path even if the app
+  moved. Keep deletion manual and retain the ownership check for the Terminal command. From plan
+  `qualify-uninstall-link-removal`. Plan: `plans/queue/mac-uninstall-app-path.md`.
+- **Explain when a helper uses an existing folder.** Preserve and test both explicit and later-template folder overrides
+  for a checkout template. Correct the manual and rule. Keep rejecting templates that set a host, sandbox or container.
+  From plan `agent-command-guidance`. Effort: `efforts/user-experience-tweaks.md`. Plan:
+  `plans/queue/helper-and-hook-guidance.md`.
+- **Explain what turning off hook setup leaves behind.** In the Grok and terminal Antigravity guides explain that
+  installed hooks may still report conversation IDs for Restart until removed on each host. From plan
+  `agent-command-guidance`. Effort: `efforts/user-experience-tweaks.md`. Plan: `plans/queue/explain-installed-hooks.md`.
+- **Find out why typing during Codex output costs more in long chats.** Measure typing and scrolling with and without
+  streaming output across history sizes. Separate the work of displaying output from the cost of input. Compare grouping
+  updates, including effects on how promptly corrections and approval requests appear. Use automated measurements with
+  reasonable effort and record findings in the brief before proposing a fix. From plan `direct-agent-codex`. Effort:
+  `efforts/direct-agent-experience.md`. Plan: `plans/queue/measure-codex-input.md`.
+- **Keep Enter from discarding edits after an approval request.** When you leave a request with Escape or it disappears,
+  skip Cancel and Back in credential editing and any other controls that immediately erase writing. Return to a field or
+  neutral control where Enter neither submits nor discards. Keep safe cancellation available. Test each existing Discard
+  button and exercise new cases and shared behavior from the keyboard. From plan `skip-discard-on-card-return`. Plan:
+  `plans/queue/safe-approval-return.md`.
+- **Keep undismissed download errors through a disconnect.** Move failures from terminal and chat tabs, including hidden
+  tabs, into Downloads once. Leave dismissed results, quitting and unknown outcomes alone. From plan
+  `retain-covered-download-results`. Plan: `plans/queue/preserve-download-errors.md`.
+- **Keep results in the chat you're reading.** Use its status line for download results and copy errors even when an
+  agent is rewriting its reply. Preserve background notices for chats you aren't reading. From plan
+  `retain-covered-download-results`. Plan: `plans/queue/preserve-download-errors.md`.
+- **Use the session list from the keyboard.** Let me move from a terminal to the current session in the list and back,
+  mark and unmark sessions without opening them, and keep my marks. Give Settings a Mac menu item and Command-comma.
+  Effort: `efforts/user-experience-tweaks.md`. Plan: `plans/queue/session-list-keys.md`.
+- **Browse folders beside Folder in New.** Show progress, errors and results there. Open parent and child folders until
+  I choose Use. Put hidden folders last, restore focus safely and leave completion while typing for another decision.
+  Effort: `efforts/user-experience-tweaks.md`. Plan: `plans/queue/browse-launch-folders.md`.
+- **Explain tunnel fields in Host settings and recipes.** Keep direction and field labels visible after typing. Identify
+  and reveal the row and field that failed validation. Focus newly added rows and explain the 32-tunnel limit beside Add
+  in recipes. Leave routing alone. Effort: `efforts/user-experience-tweaks.md`. Plan:
+  `plans/queue/tunnel-field-labels.md`.
+
 - **Keep switch explanations safe to copy.** In Settings and Host settings, let only the switch and its short label
   toggle a setting that saves immediately. Make its explanation selectable. From plan `settings-consent`. Plan:
   `plans/queue/settings-switch-clicks.md`.
