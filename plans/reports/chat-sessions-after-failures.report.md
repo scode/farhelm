@@ -57,3 +57,64 @@ Opus reviewed each PR at high effort. Its first review caught the case where a r
 regression test passed recheck. The second review led to clearer comments and release wording. The whole-stack spec
 review covered three shards at `1244776e`. I corrected and verified the retry check order, host recovery wording and
 related comments locally at `f54d490f`. No behavior changed. The user-facing text review was clean.
+
+### Landing
+
+Replacing several sessions at once no longer deletes a chat if the program running its agent died while Farhelm was
+reconnecting to it, unless Farhelm knows it read all the output. Repeating a create request after a backup restore no
+longer starts a second agent in the same chat.
+
+This landed last of four plans in the round, after ignore-stray-clicks, protect-dictated-speech and
+credential-copy-cleanup. Three independent reviewers checked the whole change again because it guards against deleting
+sessions. Another compared everything landing together and found no conflict.
+
+One of them found a gap, which I closed as part of the landing. The program that runs a chat's agent could answer
+Farhelm's reconnect and then die at once, before saying how much output it held. Farhelm noted nothing in that case, so
+Replace on several sessions could still delete the chat with its attachments and unsent text. The rule you approved
+already covers this case, so its text is unchanged. I added a test for it, which fails without the fix. Two more
+independent reviewers then checked the repair and found nothing to fix.
+
+If Farhelm can't connect again, Replace on several sessions keeps refusing that chat, and you can still use the
+session's own Replace. A good connection clears the doubt.
+
+The limits in the executor's report still stand. The question about terminal sessions after a folder read error is still
+waiting for triage.
+
+**Run at landing, for all four plans together.** The unit tests of the parts these plans touch passed on Linux cloud
+machines, because the test worker couldn't be reached. Another 43 aren't part of a normal run, such as benchmarks and
+tests that need a real Mac, so these runs left them out. The passing tests were 7,631 for the desktop app
+(`53ff14a8-d35e-4a3e-aea8-9b9e2cbdd99d`), 3,524 for the helm and protocol (`96edc649-fa79-4060-a823-bc025ad7268a`) and
+3,055 for the supervisor (`f5f38249-b658-4f1b-a387-6910787e4c7d`). The desktop app's tests and the screenshot comparison
+below ran before the repair described in the chat-sessions-after-failures notes was final. I didn't repeat them, because
+the repair only changes the supervisor. The helm, protocol and supervisor tests ran on the final version. The full Linux
+screenshot comparison matched (`51b04930-0710-4587-981c-c7e82c1d2ff3`). The tests for our changes to the GPUI library
+passed too, 22 for the library itself (`a1aa4eb1-764e-4beb-8103-6f0cf7ca7ae0`) and 14 for its Linux part
+(`5cb85e95-0655-45ef-875d-e7ef344ed751`). A lint of the whole project passed. I turned off three style rules that
+earlier landings found main already breaks. The formatting, specification, changelog, instruction, TODO and test delay
+checks passed. The Markdown check only complained about old entries in the triage archive, which were like that before.
+
+**Skipped.** End-to-end tests with real hosts, sandboxes and containers. The unit tests cover the changed paths with
+stand-ins. I ran nothing on a Mac.
+
+```sh
+cargo nextest run --locked -p farhelm-gui --lib
+cargo nextest run --locked -p farhelm-helm -p farhelm-helm-client -p farhelm-proto --lib
+cargo nextest run --locked -p farhelm-supervisor --lib
+python3 scripts/check-gui-goldens.py
+cargo test --locked --manifest-path vendor/gpui/Cargo.toml --features test-support \
+  --test native_key_metadata --test driver_record --test hitbox_occlusion --test accessibility_press \
+  --test interrupted_press --test reduce_motion --test activation_token --test mixed_font_ellipsis \
+  --test right_to_left_wrap
+cargo test --locked -p gpui_platform_linux --lib -- \
+  attachment_clipboard native_key_metadata motion_during_uri_read wayland_click
+cargo clippy --locked --workspace --all-targets -- -D warnings \
+  -A clippy::large-enum-variant -A clippy::err-expect -A clippy::cloned-ref-to-slice-refs
+python3 -B scripts/spec-for check
+python3 -B scripts/todo-picker.py check
+python3 releasing/check-changelog.py format
+python3 scripts/check-agents-md.py
+python -B scripts/check-test-sleeps.py
+python -B scripts/test-check-test-sleeps.py
+dprint check <changed Markdown files>
+cargo fmt --check
+```
