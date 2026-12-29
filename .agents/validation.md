@@ -1169,7 +1169,8 @@ systemd or SSH substrate ran.
   nothing, shared contracts at their participants' nearest common module, every bullet of the root `AGENTS.md`
   "Instructions by path" list parsing, and no citation of the old root specs outside the material allowed to keep one.
   While a plan is queued, its report and the executor's blocked questions can cite rules its PRs introduce. The checker
-  still checks the goal and answers. It checks those questions and the report when the plan leaves the queue. History
+  still checks the goal and answers. It checks those questions and the report when the plan leaves the queue, except for
+  IDs still cited in another queued question. Those get checked when the last such question leaves the queue. History
   words in current rules, code citing a part's rules that its module does not declare, a repository file a rule names
   whose own routing does not list that rule, Rust code using a module its owner does not declare as a dependency, and
   old-citation allowlist entries whose line no longer exists are warnings (`--warnings` prints them) for the
