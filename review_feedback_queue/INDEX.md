@@ -71,10 +71,6 @@ consequences.
   confirming loss of a draft, the user can clear it and compose another before answering the permission question. That
   answer can discard the new writing without a fresh loss warning.
 
-- [`trailing-replace-accept-held-click-began.md`](trailing-replace-accept-held-click-began.md) — If Restart becomes
-  available while the mouse is down, releasing Replace can delete the session and its new resume link without a fresh
-  press.
-
 ## High priority: material UX degradation
 
 - [`cjk-punctuation-joins-printed-links.md`](cjk-punctuation-joins-printed-links.md) — `URLS` and `SENTENCE_END`

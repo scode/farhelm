@@ -812,11 +812,14 @@ pub(crate) struct Launcher {
     launch_revision: u64,
     /// The [`Self::launch_revision`] each frame showed.
     launch_frame: ActionFrame<u64>,
-    /// New and Clone need the installation shown asleep. In Restart with and Replace with, a change
-    /// to whether the press wakes the host, loses a draft or stops work requires a fresh press
-    /// (R-G9KB0, R-XRNS6, R-6S5D7). Availability stays in `source_frame` because mouse-down
-    /// itself can make the action available by applying a typed model.
-    wake_frame: ActionFrame<Option<WakeTarget>, (bool, bool, bool)>,
+    /// New and Clone need the installation shown asleep. Restart with and Replace with have
+    /// no wake target here. The flag tracks whether the click wakes the host, and the source
+    /// records what it can stop, delete or lose, including a draft (R-G9KB0, R-XRNS6,
+    /// R-6S5D7, R-2PHC8). A change to either requires a fresh click.
+    /// A new failed run can change that permission without changing the warning's words.
+    /// Availability stays in `source_frame` because mouse-down itself can make the action
+    /// available by applying a typed model.
+    wake_frame: ActionFrame<Option<WakeTarget>, (bool, SourceConsent)>,
     /// A keyboard event can redraw the launcher and recover focus from a removed chip before the user sees the
     /// new focus. An Enter in that gap cannot authorize a launch from the unseen frame.
     custom_chips_frame: ActionFrame<Vec<String>>,
@@ -3688,15 +3691,9 @@ impl Render for Launcher {
             holding || browsing || self.checking_setting() || self.hook_inline(cx).is_some();
         let launch_action = self.launch_frame.capture(self.launch_revision, (), window);
         let wake = self.wake_target(cx);
-        let wake_action = self.wake_frame.capture(
-            wake.clone(),
-            (
-                self.press_wakes(cx),
-                source.loses_draft,
-                source.stop_working,
-            ),
-            window,
-        );
+        let wake_action =
+            self.wake_frame
+                .capture(wake.clone(), (self.press_wakes(cx), source), window);
         let source_action = if self.ends_a_run() {
             // Keep this frame's listener to explain a refusal, but don't let a later
             // ready frame reuse its press (R-XRNS6). Mouse-down itself can settle a
@@ -4450,7 +4447,7 @@ impl Render for Launcher {
                 if !launcher.accepts_default_folder(folder_action.as_ref(), cx) {
                     return;
                 }
-                // GPUI runs the latest handler on release. The launch revision and the warnings in
+                // GPUI runs the latest handler on release. The launch revision and consent in
                 // wake_frame must predate mouse-down, even if applying a typed model on mouse-down
                 // first made the action available.
                 let saw_launch =

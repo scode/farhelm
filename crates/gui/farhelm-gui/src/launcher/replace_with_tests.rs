@@ -530,6 +530,83 @@ fn replace_with_waits_for_the_conversation_warning_after_a_late_resume_offer(
     assert_eq!(only_replace(&mut helm, cx)["only_if_nothing_alive"], true);
 }
 
+/// Present the changed offer while Replace is still down. An unpresented frame would already
+/// refuse the release, even if a held click could accept a warning that appeared mid-press.
+/// Return the request from a fresh click so the caller can check what it authorized.
+fn replace_after_held_click(
+    helm: &mut FakeHelm,
+    cx: &mut VisualTestContext,
+    update_source: impl FnOnce(&mut FakeHelm, &mut VisualTestContext),
+) -> serde_json::Value {
+    use gpui::{Modifiers, MouseButton};
+
+    assert!(replaces(helm, cx).is_empty());
+    assert!(shown_refusal(cx).is_none());
+    test_support::show_next_frame(cx);
+    let down = test_support::center(cx, "launcher-launch");
+    cx.simulate_mouse_move(down, None, Modifiers::none());
+    cx.simulate_mouse_down(down, MouseButton::Left, Modifiers::none());
+    update_source(helm, cx);
+    assert!(shown_refusal(cx).is_none());
+    test_support::show_next_frame(cx);
+
+    // Adding a warning can move the footer. Release on Replace even when it moved.
+    let up = test_support::center(cx, "launcher-launch");
+    cx.simulate_mouse_move(up, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_up(up, MouseButton::Left, Modifiers::none());
+    settle(cx);
+    for command in helm.commands() {
+        assert!(!command.path.ends_with("/replace"), "{command:?}");
+        assert_ne!(command.method, farhelm_helm_client::Method::Delete);
+        answer_read(helm, &command);
+    }
+    assert!(any_open(cx));
+    let replace = pressed(helm, cx);
+    assert_eq!(replace.path, "/api/sessions/a/replace");
+    replace.body.expect("a Replace carries a body")
+}
+
+/// A late Resume offer leaves the Delete guard unchanged. Only a click begun after the
+/// conversation warning appeared may give up Restart on the exited session.
+#[gpui::test]
+fn replace_with_ignores_a_click_held_across_a_late_resume_offer(cx: &mut TestAppContext) {
+    let (mut helm, cx) = window_with(cx, Some("a"));
+    assert!(replace_with(cx, "a"));
+    list_exited(&mut helm, cx, 0);
+    assert_eq!(name_of(cx, "launcher-source-warning"), None);
+    let body = replace_after_held_click(&mut helm, cx, a_exits);
+    assert_eq!(body["only_if_nothing_alive"], true);
+}
+
+/// Two failed runs show the same words. Before submission only a fresh click may
+/// accept the second run, even if its warning looks familiar (R-2PHC8).
+#[gpui::test]
+fn replace_with_ignores_a_click_held_across_failed_runs(cx: &mut TestAppContext) {
+    let (mut helm, cx) = window_with(cx, Some("a"));
+    assert!(replace_with(cx, "a"));
+    list_source(&mut helm, cx, Source::Failed(1));
+    let warning = name_of(cx, "launcher-source-warning");
+    let body = replace_after_held_click(&mut helm, cx, |helm, cx| {
+        list_source(helm, cx, Source::Failed(2));
+        assert_eq!(name_of(cx, "launcher-source-warning"), warning);
+    });
+    assert_eq!(body["failed_run"], json!(run_id(2)));
+}
+
+/// The failed agent already warrants a warning. A tab opening during the press broadens
+/// what Replace can stop. Only a fresh click may close that tab along with the same run.
+#[gpui::test]
+fn replace_with_ignores_a_click_held_while_a_tab_opens(cx: &mut TestAppContext) {
+    let (mut helm, cx) = window_with(cx, Some("a"));
+    assert!(replace_with(cx, "a"));
+    list_source(&mut helm, cx, Source::Failed(1));
+    let body = replace_after_held_click(&mut helm, cx, |helm, cx| {
+        list_source(helm, cx, Source::FailedWithTabs(1, 1));
+    });
+    assert_eq!(body["failed_run"], json!(run_id(1)));
+    assert!(body.get("refuse_if_tabs_open").is_none(), "{body}");
+}
+
 /// Open Replace with under Skip for an exited direct agent that can still resume. Losing Restart
 /// already warrants a warning, so a draft changes the words without adding a line.
 fn replace_ended_agent(cx: &mut TestAppContext) -> (FakeHelm, &mut VisualTestContext) {

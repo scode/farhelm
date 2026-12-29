@@ -174,22 +174,6 @@
   length, and update/add tests.
 - Execution: planned in `plans/queue/cross-project-sandbox-name.md`
 
-## trailing-replace-accept-held-click-began.md
-
-- Outcome: `fix code`
-- Assessment: Confirmed on main (`2f226eacb`) on the same `crates/gui/farhelm-gui/src/launcher/view.rs:4369-4405`
-  `source_action.shown()` check as `trailing-click-begun-restart-authorize-stop.md` (not covered by
-  `keep-replace-warnings-visible.md`, whose PR 2 covers inline questions only), not reproduced. A click begun on
-  **Replace** in **Replace with…** with no warning and released after Restart becomes available (or the session starts
-  running / gains a tab) deletes the session under the new warning without a fresh click. Bucket: `highest`.
-- Decision: One question settled 4 findings: "Holding the mouse button down on Restart, Replace, Stop, or Save again
-  while what it acts on changes: should releasing that click be ignored?" The maintainer chose "Ignore held clicks
-  across changes in all four places" on 2026-12-28. For this finding that means `fix code`.
-- Completion criteria: Guard `source` consent (including Replace warnings, delete guard, and Restart availability) on
-  `"launcher-launch"` with `shown_before_press(cx)` separate from `available`, and add a held-click test covering a late
-  Restart offer or newly live source while **Replace** is held.
-- Execution: planned in `plans/queue/held-click-consent-changes.md`
-
 ## trailing-guarded-desktop-stop-accept-turn.md
 
 - Outcome: `fix spec+code`
