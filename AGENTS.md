@@ -63,11 +63,9 @@ Not to verify a fix, not as a finishing step, and not because the README or rele
 documentation is addressed to the human operator, and reading it is not authorization to run it. The only exception is
 the user explicitly asking, in the current session, for a specific one of these things to be done.
 
-This rule is a fence with a history: twice (2026-08-12 and 2026-08-15), sessions asked only to merge PR stacks went on
-to rebuild and restart the live helm, the second time deploying a build that locked the operator's browser out the next
-morning. Nothing in normal development needs the live install — the test suites create their own supervisors and helms
-from temporary state directories, and stopping a transient `farhelm-<uuid>-*.scope` unit that belongs to such a test is
-fine.
+Twice (2026-08-12, 2026-08-15), sessions asked only to merge PRs rebuilt and restarted the live helm, once locking the
+operator out the next morning. Normal development never needs the live install: tests run in temporary state dirs, and
+stopping your own test's `farhelm-<uuid>-*.scope` unit is fine.
 
 ## Sharing the machine with other agents
 
@@ -181,6 +179,10 @@ A repo-wide rename, sweep, refresh or cleanup leaves these alone; each changes o
 
 ## Code rules
 
+Never choose a worse design to avoid a protocol, wire-format, checkpoint, or schema version bump. The best end state is
+the goal: do not penalize a design or plan because it needs a protocol or version bump, and never invent workarounds or
+heuristics to dodge one.
+
 Make short UI operations modal or equivalent. Before UI design or review, read `.agents/spec-compliance-review.md`,
 "Short UI operations".
 
@@ -289,12 +291,9 @@ Each entry: trigger phrases, the file to read in full before the first action, a
 
 - **P0 trial vX.Y.Z** → `releasing/mac-vm-test/TRIAL.md`. Trial only. Keep disks.
 - **Release brick test** ("brick test release vX.Y.Z", "stop after P0/P1/P2 checks", "did P0/P1/P2 checks succeed?"):
-  `releasing/mac-vm-test/BRICK-TEST.md`. Default to user-supervised Skydive. Guest-native on request. Fence: no
-  publication or promotion. Repair safe harness/setup issues and continue ("Repair and continue" there).
-  OS/CUA/authentication blocks end that attempt. Keep the evidence and repair authorized setup separately, without
-  manual approval or host UI rescue. Delete owned working clones after use, including on failure or early stop. Keep the
-  bases and exported evidence. Never interrupt an operator, force-stop a guest or touch unrelated VMs. `/latest` naming
-  the preceding stable is expected.
+  `releasing/mac-vm-test/BRICK-TEST.md` (default Skydive; guest-native on request). Fence: no publication/promotion;
+  repair safe setup issues and continue, stop on OS/CUA/auth blocks without host UI rescue; delete owned clones, keep
+  bases/evidence; never interrupt operators, force-stop, or touch unrelated VMs.
 - **Releases** (stable, RC or dev releases, fixing forward, advisories, changelog curation): `releasing/AGENTS.md`.
   Fence: no release tag before its base and version are settled with the maintainer, which happens when the release is
   requested, never by stopping later; never reuse or delete a tag; agents never author, run or replace the signing and

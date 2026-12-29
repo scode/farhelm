@@ -150,7 +150,9 @@ Check both the combined complexity and how much of the queue each plan would ove
 when the work would be large or hard to review together. Split across areas when touching many unrelated parts would
 block other work or keep getting the plan passed over. For example, several launcher permission fixes can share a plan.
 A shared GUI crate alone is no reason to include download handling. Keep different efforts, held and pending work, and
-incompatible prerequisites separate.
+incompatible prerequisites separate. Grouping and conflict checks decide how to batch or order plans, never how to solve
+a problem: never distort a technical design to fit a bucket or dodge a queue conflict (`plans/.agents/planning.md`,
+"Planning: "plan to implement <TODO items>"").
 
 Every TODO.md entry that comes out of a plan goes in TODO.md's `## Plan follow-ups` bucket, and nowhere else. That
 covers a TODO entry the maintainer asks for while reviewing a report, a leftover from a report or landing notes turned

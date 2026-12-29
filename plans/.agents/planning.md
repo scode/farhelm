@@ -161,6 +161,14 @@ for small, urgent or "obviously compliant" work (`plans/.agents/planning.md`, "T
 A plan that breaks a rule or quietly makes one false costs a paragraph to fix here and a rebuilt stack once an executor
 has built it.
 
+NOTE: Never let planning mechanics distort the technical solution. Plan size, grouping or bucketing, spec-review cost,
+and avoiding queue conflicts with other plans are scheduling concerns, not design constraints — even when the maintainer
+asked to batch, bucket, or scope plans a certain way. Choose the right technical design first (including protocol,
+checkpoint, or cross-component changes per `AGENTS.md`, "Code rules"), never a hacky or suboptimal workaround to keep a
+plan small, single-crate, or conflict-free. If the right solution crosses components or overlaps other queued work,
+handle that at the scheduling layer — split the item out of a batch, order it with `(after x.md)`, or let it run
+separately — instead of warping the design.
+
 That request, or anything like it, starts the planning flow. Except for landed-plan follow-ups, each named TODO entry
 gets its own plan, including when the request identifies entries in bulk ("all the items in the near term bucket"). When
 some entries are very closely related, you may propose merging them into one plan, but planning each entry alone is the
