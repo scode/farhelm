@@ -376,9 +376,11 @@ enforced_by: review
 Exempt: other login shells (R-3EAYV); filesystem aliasing outside the home-folder exception (R-GKP1N); out-of-band
 manipulation of managed checkouts and the trash, including uncommon filesystems under them (R-NCW8M), and a checkout
 root reachable from more than one host (R-CNXHS); one host's aliases through different ProxyCommand routes (R-GX5EV);
-and hand-edited Farhelm service units (R-8PRTJ, with plists under R-E9WDY). Other rules accept further unsupported
-configurations that Farhelm does not detect, such as a working-copy root (R-DAM8Y) or install directories (R-ZATXP) that
-other local accounts can write to.
+hand-edited Farhelm service units (R-8PRTJ, with plists under R-E9WDY); and starting the Farhelm desktop app or any
+other Farhelm component manually inside a Farhelm session (R-FF6BP, R-SRER9, R-XRXV5: unsupported; refuse with a clear
+error message where that is cheap and trivial, without adding significant complexity to deal with it). Other rules
+accept further unsupported configurations that Farhelm does not detect, such as a working-copy root (R-DAM8Y) or install
+directories (R-ZATXP) that other local accounts can write to.
 
 enforced_by: review
 

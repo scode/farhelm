@@ -9,6 +9,10 @@ where a later entry describes one of those decisions at more length, it repeats 
 
 ## Maintainer-confirmed decisions
 
+- 2026-12-28 (R-EF0DR, R-FF6BP, R-SRER9, R-XRXV5) The maintainer accepted the Linux scope limitation for unsupported
+  nested runs. On 2026-12-29 the maintainer confirmed that a clear refusal is warranted only where cheap and trivial.
+  See triage outcome `nested-linux-supervisor-scope.md`.
+
 - 2026-12-28 (R-2AHS7, R-BB0YW, R-BQ832) The maintainer accepted a single check before conversation verification because
   no live runtime can accept client input. Work starting after that reading can be stopped without another check. See
   triage outcome `trailing-recovered-chat-restart-stop-newly.md`.

@@ -1027,8 +1027,15 @@ enforced_by: test:/crates/farhelm-helm/src/units.rs::the_supervisor_unit_strips_
 
 What the desktop app removes is in R-XRXV5. The app itself keeps what it inherited, so an app started from inside a
 session ends with that session. On a Mac the supervisor it started stays when it is the one running the sweep (R-SRER9),
-or once the app has exited; one for another state directory is swept while its app is still open. On Linux the app and
-the supervisor it started also sit in that session's systemd scope, and stopping the scope ends both.
+or once the app has exited; one for another state directory is swept while its app is still open.
+
+Accepted: on Linux, stopping the systemd scope of the enclosing session's agent or shell tab (R-CEY1Z) ends a desktop
+app and local supervisor started manually in it, along with any terminal or agent hosts the nested supervisor started in
+that scope (R-SCDAF). Sessions with hosts outside that scope survive in their own scopes and reconnect when Farhelm
+reopens.
+
+Why: Starting the Farhelm desktop app or any other Farhelm component manually inside a Farhelm session is unsupported
+(R-EF0DR). Farhelm avoids the complexity of isolating nested runs in separate scopes.
 
 A supervisor started by hand from an environment carrying markers hands them to what it starts, and another supervisor
 on the same machine can sweep it. Other user services that inherited markers are not protected either.

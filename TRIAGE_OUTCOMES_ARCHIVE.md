@@ -85535,3 +85535,25 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: change `kuywpnnqwxywruwpyrprxksxqroytkpx`, bookmark
   `plan/highest-triage-spec-clarifications/08-refused-retry-reboot-why`,
   [#7250](https://github.com/scode/farhelm/pull/7250/changes).
+
+## nested-linux-supervisor-scope.md
+
+- Outcome: `fix spec`
+- Assessment: Confirmed on main (`2f226eacb`) by reading `crates/farhelm-desktop/src/lib.rs:1418-1495` and
+  `crates/farhelm-supervisor/src/service/sweep.rs:710`, not run live. Starting the Linux desktop build from inside a
+  Farhelm session places both app and spawned local supervisor in that session's systemd scope; other sessions survive
+  in their own scopes. `R-FF6BP` and `R-SRER9` have summary-only `(accepted)` labels without detail-section acceptance
+  or rationale. Bucket: `high` (listed in `highest`).
+- Decision: Maintainer chose "Explicitly accept this in the specification with its reason" (`fix spec`) on 2026-12-28,
+  with explicit instruction: "The spec needs to say that starting a Farhelm desktop application or any other component
+  manually within a Farhelm session is simply unsupported. If we can cheaply and trivially refuse that with a nice error
+  message, we do so, but we do not add significant complexity to deal with this case." Update
+  `crates/farhelm-helm/src/provisioning/CONTRACT.md` R-FF6BP and
+  `crates/farhelm-supervisor/src/service/sweep/CONTRACT.md` R-SRER9 (and root/desktop spec where appropriate).
+- Completion criteria: Add explicit `Accepted:` and `Why:` text to R-FF6BP and R-SRER9 (and any governing desktop rule)
+  stating that starting the Farhelm desktop app or any other Farhelm component manually inside a Farhelm session is
+  unsupported (if it can be trivially refused with a clear error message, that is fine, but no significant complexity is
+  added to support it), and note that other sessions survive in their own scopes and reconnect on reopen.
+- Execution: change `zrwukpryryzlozlrrqvvzywsspprryvs`, bookmark
+  `plan/highest-triage-spec-clarifications/09-nested-farhelm-session-unsupported`,
+  [#7251](https://github.com/scode/farhelm/pull/7251/changes).
