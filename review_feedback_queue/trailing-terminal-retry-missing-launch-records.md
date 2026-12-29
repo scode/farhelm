@@ -48,3 +48,45 @@ local to its closure, so would miss retry against a published placeholder.
 Possible cover: R-HQJ57, R-6EKEX, R-JBGB5.
 
 Proposed drop: none
+
+## Review through 9fd21953
+
+After a launch directory read failure, a placeholder can make every retry report success for a terminal session that
+never started.
+
+Line references are against 9fd2195358b3c2256cf3d5051a9393393a733b61.
+
+Review lifecycle/l4 at `crates/farhelm-supervisor/src/service/core/host_launch/INTERNALS.md:152`.
+
+Change dde7c578db1523140d5fb2b7249a04b849ba560a newly specifies this behavior at R-FHJE0 and adds the inconclusive
+listing path. The published-terminal shortcut predates it.
+
+Source only. For an interrupted generation-zero terminal create with no first stage, scope, sentinel or later launch, a
+failed directory listing makes crates/farhelm-supervisor/src/service/core/host_handover.rs:844-861 publish a placeholder
+without a socket. service/core.rs:8129-8134,8238-8246,8567-8584 keeps it in memory but correctly excludes it from
+startup settlement. Retry at core.rs:10656,12155-12189 gets Unresolved from later_launch_evidence but
+service/core/host_launch.rs:1113-1116 treats any terminal handle as Present, overriding that result.
+core.rs:11976-11990,12200-12216 durably settles Created and returns the row. Subsequent requests at 11966-11970 replay
+regardless of directory repair. Distinguish a folder placeholder from a real published host, retaining pending status
+until a real launch is found or absence can be established. Extend the direct-agent cases at
+core/tests/direct_agents.rs:16138,16271 to terminal sessions without a real runtime. The direct path checks
+entry.direct, so it cannot detect this failure.
+
+Reviewer priority — high. A rare recovery reports success and indefinitely suppresses the requested work under the same
+key. No established loss of existing work. Confidence: confirmed by source.
+
+Possible overlap — R-FHJE0 explicitly says “An unavailable terminal, published because the launch folder could not be
+read at startup, counts too.” It gives no reason for accepting false success. CONTRACT/global.md:289-292 R-DCCV6
+expressly includes launch folder recovery. R-JBGB5 requires a pending refusal in the absence of evidence.
+
+Further source validation pins the crash window to service/core.rs:12984-13032,13051-13056,13076 (AfterRecord, before
+even allocating a fresh checkout). The placeholder enters SessionEntry.terminal at 8756 with recovery at 8762. A
+matching key returns immediately at 10656-10658, bypassing validate_retry at 10684-10686. R-JBGB5 at
+host_launch/CONTRACT.md:77-81 defers to the signs listed by R-FHJE0, so the defect is the new rule counting a
+placeholder as evidence, not a literal failure to implement that rule. host_launch/CONTRACT.md:214-225 explains only why
+a later record counts. host_handover/CONTRACT.md:179-180 covers background re-adoption, which cannot supply a host that
+never started. The host_terminals.rs:10129 test inserts a row without a reservation and cannot expose this outcome. The
+sentinel check at core.rs:12157-12166 can return absence despite a failed listing.
+core/tests/direct_agents.rs:16117-16131 preserves lookup by name while denying listing (mode 0300). This distinguishes
+the trigger from a sentinel read error, which would refuse earlier. The same shortcut applies if listing recovers before
+retry but the placeholder is still published.

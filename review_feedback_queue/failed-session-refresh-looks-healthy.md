@@ -66,3 +66,30 @@ session list rows.
 
 Possible coverage: R-9X5HR specifies the sidebar stale field based on connectivity. R-1K60C separately requires the card
 to identify stale or unavailable information. No explicit acceptance of failed refresh readings as current on this card.
+
+## Review through 9fd21953
+
+A connected host can show outdated sessions and a green permission shield while a refresh is pending or after it fails.
+
+Line references are against 9fd2195358b3c2256cf3d5051a9393393a733b61.
+
+Review protocol/l4 at `crates/farhelm-helm/src/aggregate.rs:289`.
+
+Synthesis adds caller and impact evidence. crates/farhelm-helm/src/aggregate.rs:523,566-579 reads the prior durable
+cache even for Connected/Pending. The supervisor's own stale-link downgrade at
+crates/farhelm-supervisor/src/direct_agent/runtime.rs:4282-4289 only helps once a new list arrives.
+crates/gui/farhelm-gui/src/session_list/row_marks_tests.rs:881-918 tests two supplied readings without refresh health.
+CONTRACT/launch-agent-options.md:317-319 excludes restored evidence alone, while CONTRACT/session-status-row.md:440-445
+limits the consequence to display. No change to live permissions or launch decisions. Source resolves the lead.
+crates/farhelm-helm/src/manager.rs:7236-7248 publishes Connected with Pending before a list, and :380-405,7356-7368
+retains Connected and the old cache on failure. aggregate.rs:264-290 passes the saved summary unchanged and clears stale
+on connection. crates/gui/farhelm-gui/src/session_list/row_marks.rs:369-384 and permission.rs:150-162,213-221 therefore
+accept a formerly restricted ordinary row as current. Keep the connectivity flag as R-9X5HR specifies, but withhold
+positive permission evidence separately until a successful current refresh, preserving warning flags. Check the cached
+row projection during Pending and Failed as well as disconnected.
+
+Reviewer priority — high, common reconnect path and potentially persistent incorrect user-facing status on failed
+refresh. Display only. Confidence: confirmed by source, no execution.
+
+Possible overlap — R-9X5HR and R-X2PC1 keep rows, but R-QJB3P explicitly rules out a green shield from a restored or
+stale list alone.
