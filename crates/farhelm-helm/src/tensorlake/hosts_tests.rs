@@ -25,6 +25,7 @@ const KEY: &str = "tl_test_key";
 mod key_tests;
 
 /// Provider translation preserves every existing dial decision and diagnosis.
+/// Only the host that stays can promise to connect once the sandbox is running.
 /// Suspending and Suspended both forbid dialing. Only the latter confirms
 /// compute has stopped, which determines whether the host might still bill.
 #[farhelm_testtrace::test]
@@ -58,20 +59,34 @@ fn tensorlake_status_translation_preserves_every_state() {
     ] {
         assert_eq!(
             environment_status(name, status, None),
-            EnvironmentStatus::Changing(format!(
-                "sandbox {name} is {state}; Farhelm connects once it is running"
-            ))
+            EnvironmentStatus::Changing(StatusReason {
+                host: format!("sandbox {name} is {state}; Farhelm connects once it is running"),
+                launch: Some(format!("sandbox {name} is {state}")),
+            })
         );
     }
     assert_eq!(
         environment_status(name, SandboxStatus::Unknown, None),
-        EnvironmentStatus::Unknown(format!(
-            "sandbox {name} is in a state Farhelm does not know; Farhelm connects once it is running"
-        ))
+        EnvironmentStatus::Unknown(StatusReason {
+            host: format!(
+                "sandbox {name} is in a state Farhelm does not know; Farhelm connects once it is running"
+            ),
+            launch: Some(format!(
+                "sandbox {name} is in a state Farhelm does not know"
+            )),
+        })
     );
     assert_eq!(
         environment_status(name, SandboxStatus::Terminated, None),
-        missing(name)
+        EnvironmentStatus::Missing(StatusReason {
+            host: format!(
+                "Tensorlake reported that sandbox {name} no longer exists (terminated or deleted outside Farhelm). \
+                 Delete this host only if Hosts still says the sandbox no longer exists."
+            ),
+            launch: Some(format!(
+                "Tensorlake no longer has sandbox {name} (it was terminated or deleted outside Farhelm)"
+            )),
+        })
     );
 }
 
@@ -1382,7 +1397,7 @@ async fn the_status_check_tells_answers_from_unavailability() {
     };
     assert!(matches!(
         check("farhelm-host-a").await,
-        Err(StatusUnanswered(reason, _, AskAgain::Later)) if reason.contains("rejected the API key")
+        Err(StatusUnanswered(StatusReason { host, launch: None }, _, AskAgain::Later)) if host.contains("rejected the API key")
     ));
     assert_eq!(
         check("farhelm-host-a").await,
@@ -1412,7 +1427,7 @@ async fn the_status_check_tells_answers_from_unavailability() {
     let calls = api.calls().len();
     assert!(matches!(
         check("farhelm-host-a").await,
-        Err(StatusUnanswered(reason, _, AskAgain::Later)) if reason.contains("No Tensorlake API key")
+        Err(StatusUnanswered(StatusReason { host, launch: None }, _, AskAgain::Later)) if host.contains("No Tensorlake API key")
     ));
     assert_eq!(api.calls().len(), calls, "no key, no call");
 }

@@ -5052,10 +5052,7 @@ impl ProvisioningService {
                 _ => Some(started),
             };
             if since.is_some_and(|at| at.elapsed() >= ATTACH_TIMEOUT) {
-                return Err(BackendFailure::new(
-                    "timed out waiting for the supervisor to connect",
-                    "",
-                ));
+                return Err(BackendFailure::attach_timeout());
             }
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
@@ -5298,15 +5295,14 @@ fn disconnected_error(error: anyhow::Error) -> anyhow::Error {
 
 const RERUN_ADVICE: &str = " Choose Re-run in this host's menu to try again.";
 
-/// Only these attach errors lack their own remedy. Match the fixed context,
-/// never host output. Callers without a Re-run action share the same wait.
+/// Only these attach errors lack their own remedy. Check the timeout flag
+/// and Farhelm's own context. Callers without Re-run share the same wait.
 fn attach_needs_rerun(error: &BackendFailure) -> bool {
-    matches!(
-        error.context.as_str(),
-        "timed out waiting for the supervisor to connect" | "requesting supervisor attach"
-    ) || error
-        .context
-        .starts_with("Couldn't read your list of hosts: ")
+    error.is_timeout()
+        || error.context == "requesting supervisor attach"
+        || error
+            .context
+            .starts_with("Couldn't read your list of hosts: ")
 }
 
 /// Why a setup or Update fails although its own steps went through: the supervisor that answered, or refused, the

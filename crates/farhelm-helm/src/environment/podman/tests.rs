@@ -1044,6 +1044,7 @@ async fn moved_container_place_keeps_the_session_and_offers_delete_retry() {
             .await
             .unwrap_err()
             .0
+            .host
             .contains(CONTAINER_PLACE_UNVERIFIED),
         "the new route cannot report the original container missing"
     );

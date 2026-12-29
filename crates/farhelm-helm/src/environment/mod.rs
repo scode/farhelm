@@ -52,6 +52,7 @@
 //!   own host has no say in that start or in manual Resume: the provider that
 //!   answered Stopped is the one that starts it. [`stopped_refusal`] tells
 //!   callers why session operations have to wait for the machine to start.
+//!   [`status_timeout_detail`] names the machine a status check waited on.
 //!   The connected hook's leases span acquisition through serving and end
 //!   before a connection hold acknowledges parking.
 //! - [`crate::access`] owns the common execution route and command lowering
@@ -78,7 +79,8 @@
 //! helm writes itself is decided here instead, per provider: refusals over the
 //! handle, [`plain_stop_refusal`], [`suspended_refusal`],
 //! [`agent_removal_refusal`], [`removal_timeout`], a failed launch whose cleanup failed too
-//! ([`launch_left_behind`]), the provider names a recipe cleanup refusal
+//! ([`launch_left_behind`]), an expired Attach ([`launch_attach_timeout`]),
+//! the provider names a recipe cleanup refusal
 //! gives ([`cleanup_provider_name`]), and the launch's progress names and wait
 //! explanations over the place ([`LaunchStepNames`]). Tensorlake's account
 //! remedies, snapshot wait explanation and Copy plan disclosures live in
@@ -226,10 +228,16 @@ impl ProviderHandle {
     pub(crate) fn launch_target(&self) -> farhelm_proto::LaunchTarget {
         farhelm_proto::LaunchTarget::Environment {
             recipe: self.recipe().to_owned(),
-            place: match self {
-                Self::Tensorlake(_) => Place::TensorlakeAccount,
-                Self::Podman(binding) => Place::PodmanHost(binding.place_host),
-            },
+            place: self.place(),
+        }
+    }
+
+    /// The place survives a change to its host's name or address. Resolve
+    /// either from the host entry when needed.
+    pub(crate) fn place(&self) -> Place {
+        match self {
+            Self::Tensorlake(_) => Place::TensorlakeAccount,
+            Self::Podman(binding) => Place::PodmanHost(binding.place_host),
         }
     }
 
@@ -495,6 +503,32 @@ pub(crate) fn agent_removal_refusal(host_name: &str, provider: Option<ProviderKi
     )
 }
 
+/// The failed launch can outlive the host that explained it. A quoted
+/// diagnosis may already end in a full stop inside the closing quote.
+#[warn(clippy::wildcard_enum_match_arm)]
+pub(crate) fn launch_attach_timeout(
+    provider: ProviderKind,
+    timeout: std::time::Duration,
+    diagnosis: Option<&str>,
+) -> String {
+    let what = match provider {
+        ProviderKind::Tensorlake => "sandbox",
+        ProviderKind::Podman => "container",
+    };
+    let mut message = format!(
+        "Farhelm could not connect to the new {what} within {} seconds",
+        timeout.as_secs()
+    );
+    if let Some(reason) = diagnosis {
+        message.push_str(": ");
+        message.push_str(reason);
+    }
+    let gap = sentence_gap(message.trim_end().trim_end_matches('"'));
+    message.push_str(gap);
+    message.push_str("Launch again.");
+    message
+}
+
 /// Explain why cleaning up a failed first launch did not finish (R-0NTQR).
 /// The machine can be gone while one of its snapshots is left.
 ///
@@ -537,6 +571,65 @@ pub(crate) fn refusal_noun(provider: Option<ProviderKind>) -> &'static str {
         Some(ProviderKind::Podman) => "container",
         None => "sandbox or container",
     }
+}
+
+/// Name the machine that runs the container as of the deadline (R-6Y9YG).
+/// Its own supervisor connection is useful context, but the status check
+/// runs independently of it. In particular, the local check can stall even
+/// when the local supervisor isn't running.
+#[warn(clippy::wildcard_enum_match_arm)]
+pub(crate) fn status_timeout_detail(
+    place: Place,
+    hosts: &[crate::manager::HostSnapshot],
+) -> String {
+    use crate::manager::HostState;
+
+    const CHECKING: &str = "checking host status";
+    let host = match place {
+        Place::TensorlakeAccount => return CHECKING.into(),
+        Place::PodmanHost(id) => hosts.iter().find(|host| host.id == id),
+    };
+    let Some(host) = host else {
+        return CHECKING.into();
+    };
+    // An unaliased SSH destination can fill the entire 1 KiB public
+    // diagnostic. Reserve room for the deadline, failed step and state
+    // before the manager normalizes the complete sentence.
+    let name = crate::manager::diagnostic_excerpt(&host.display_name(), 768);
+    let unfinished = || format!("the container status check on {name} did not finish");
+    if host.kind.is_reserved_local() {
+        return unfinished();
+    }
+    // Keep the distinctions Hosts makes when the connection phase alone
+    // would hide a sign-in prompt or misidentify what stopped responding.
+    let state = match &host.state {
+        HostState::Connecting {
+            stage: crate::manager::ConnectionStage::WaitingForSignIn,
+            ..
+        } => "waiting for sign-in",
+        HostState::Connecting { .. } => "connecting",
+        HostState::SignInNeeded => "sign-in needed",
+        HostState::Unreachable {
+            cause: crate::manager::UnreachableCause::RemoteSupervisorStopped,
+            ..
+        } => "Farhelm not running",
+        HostState::Unreachable { .. } => "unreachable",
+        HostState::Connected { .. } => return unfinished(),
+        HostState::VersionSkew { .. } => "incompatible versions",
+        HostState::IdentityMismatch { .. } => "host identity changed",
+        HostState::OwnedElsewhere { .. } => "managed by another Farhelm",
+        HostState::IdentityUnverified { .. } => "host identity unverified",
+        HostState::Duplicate { .. } => "duplicate host",
+        HostState::EnvironmentChanging { .. } => "changing state",
+        HostState::Stopped { .. } => "stopped",
+        HostState::Suspended { .. } => "suspended",
+        HostState::Retired { .. } => "disconnected",
+        HostState::Deleting { failure: Some(_) } => "delete failed",
+        HostState::Deleting { failure: None } => "deleting",
+    };
+    format!(
+        "{name}, which runs this container, did not answer the container status check ({state})"
+    )
 }
 
 /// Why an operation on a stopped environment is refused, with the Resume that
@@ -606,6 +699,37 @@ impl LaunchStepNames {
     }
 }
 
+/// When Hosts gives advice that assumes the machine stays, the provider
+/// supplies the diagnosis alone for a launch that will clean it up. Both
+/// texts are public. Private command output travels separately (R-H3RQE).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct StatusReason {
+    pub(crate) host: String,
+    pub(crate) launch: Option<String>,
+}
+
+impl StatusReason {
+    /// Only a retained host can promise to connect later.
+    pub(crate) fn retrying(reason: String) -> Self {
+        Self {
+            host: format!("{reason}; Farhelm connects once it is running"),
+            launch: Some(reason),
+        }
+    }
+}
+
+impl From<String> for StatusReason {
+    fn from(host: String) -> Self {
+        Self { host, launch: None }
+    }
+}
+
+impl From<&str> for StatusReason {
+    fn from(reason: &str) -> Self {
+        Self::from(reason.to_owned())
+    }
+}
+
 /// An answer from the provider, including states this build cannot use.
 /// Failed reads use [`StatusUnanswered`] so unknown answers cannot acquire the
 /// dial-anyway policy reserved for an independent status channel's failure.
@@ -616,7 +740,7 @@ pub(crate) enum EnvironmentStatus {
     /// The actor owns the attempt/failure episode; status is observation only.
     Stopped,
     /// The provider is changing state. The provider supplies the retry wording.
-    Changing(String),
+    Changing(StatusReason),
     /// The provider has begun suspending. Dialing is unsafe already, but
     /// the resource might still be running and charging for compute.
     Suspending,
@@ -628,13 +752,13 @@ pub(crate) enum EnvironmentStatus {
     /// The recorded machine is gone, with the provider's deletion remedy:
     /// Tensorlake says that it terminated the sandbox, or Podman no longer has
     /// the container.
-    Missing(String),
+    Missing(StatusReason),
     /// Tensorlake knows no such sandbox. For one that ran, that means it is
     /// gone, and the text is the same deletion remedy. For a create that is
     /// still outstanding it settles nothing (R-689P5).
-    NotFound(String),
+    NotFound(StatusReason),
     /// The provider answered with a state this build cannot safely use.
-    Unknown(String),
+    Unknown(StatusReason),
 }
 
 /// What can turn an unanswered status check into an answer.
@@ -648,13 +772,14 @@ pub(crate) enum AskAgain {
     WithAnotherKey,
 }
 
-/// No status answer was obtained. The complete provider-written sentence is
-/// suitable as a refusal or as context after a failed independent dial.
+/// No status answer was obtained. Keep both versions of the provider's
+/// reason even if we dial anyway. A failed dial can carry that reason
+/// into both Hosts and a launch timeout.
 /// Only the local GUI may see the accompanying command evidence (R-H3RQE),
 /// which is boxed to keep every status check's result small.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct StatusUnanswered(
-    pub(crate) String,
+    pub(crate) StatusReason,
     pub(crate) Option<Box<crate::diagnostic::CommandFailure>>,
     pub(crate) AskAgain,
 );

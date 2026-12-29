@@ -655,10 +655,7 @@ mod tests {
             _target: &ProvisioningTarget,
         ) -> Result<Option<ActionOutcome>, BackendFailure> {
             if self.fail.lock().unwrap().as_deref() == Some("attach-supervisor") {
-                return Err(BackendFailure::new(
-                    "timed out waiting for the supervisor to connect",
-                    "",
-                ));
+                return Err(BackendFailure::attach_timeout());
             }
             Ok(None)
         }
@@ -5548,7 +5545,8 @@ mod tests {
     /// reason as output of the host, which printed nothing.
     ///
     /// Specified for both ways of giving up: a host that stays silent past
-    /// the attach step's limit, and a host whose entry is gone.
+    /// the attach step's limit, and a host whose entry is gone. Only the
+    /// former lets a session launch substitute its timeout diagnosis.
     #[farhelm_testtrace::test]
     async fn an_attach_given_up_on_is_not_quoted_as_host_output() {
         let (builder, host) = FleetBuilder::new()
@@ -5582,6 +5580,8 @@ mod tests {
         // The clock jumps ahead whenever every task waits, so the step's thirty seconds take none here.
         tokio::time::pause();
         let silent = service.attach_supervisor(host, &target).await.unwrap_err();
+        assert!(silent.is_timeout());
+        assert!(!missing.is_timeout());
         assert_eq!(
             silent.rendered(),
             "timed out waiting for the supervisor to connect"

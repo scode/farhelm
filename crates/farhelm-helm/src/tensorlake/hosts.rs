@@ -21,7 +21,7 @@ use super::api::{
 use super::reach::{Settled, Unconfirmed, Unsettled, find_recorded, may_still_appear, settle};
 use crate::environment::{
     AskAgain, ConnectedResources, Destroyed, EnvironmentBinding, EnvironmentProvider,
-    EnvironmentStatus, ProviderHandle, StatusUnanswered,
+    EnvironmentStatus, ProviderHandle, StatusReason, StatusUnanswered,
     build::{SnapshotClaim, SnapshotProtection},
     tensorlake_creation,
 };
@@ -140,15 +140,15 @@ pub(crate) fn environment_status(
                 error_details.unwrap_or_else(|| "Tensorlake gave no reason".into()),
             ),
         },
-        SandboxStatus::Pending => EnvironmentStatus::Changing(format!(
-            "sandbox {sandbox} is starting; Farhelm connects once it is running"
+        SandboxStatus::Pending => EnvironmentStatus::Changing(StatusReason::retrying(format!(
+            "sandbox {sandbox} is starting"
+        ))),
+        SandboxStatus::Snapshotting => EnvironmentStatus::Changing(StatusReason::retrying(
+            format!("sandbox {sandbox} is taking a snapshot"),
         )),
-        SandboxStatus::Snapshotting => EnvironmentStatus::Changing(format!(
-            "sandbox {sandbox} is taking a snapshot; Farhelm connects once it is running"
-        )),
-        SandboxStatus::Unknown => EnvironmentStatus::Unknown(format!(
-            "sandbox {sandbox} is in a state Farhelm does not know; Farhelm connects once it is running"
-        )),
+        SandboxStatus::Unknown => EnvironmentStatus::Unknown(StatusReason::retrying(format!(
+            "sandbox {sandbox} is in a state Farhelm does not know"
+        ))),
         SandboxStatus::Terminated => missing(sandbox),
     }
 }
@@ -168,14 +168,18 @@ pub(crate) fn not_found(sandbox: &str) -> EnvironmentStatus {
 
 /// The last failed attempt can outlive the evidence while a new dial
 /// is pending. Tie its advice to the current status in Hosts (R-08DR0).
-fn removal_remedy(sandbox: &str) -> String {
-    format!(
-        "Tensorlake reported that sandbox {sandbox} no longer exists (terminated or deleted outside Farhelm). \
-         Delete this host only if Hosts still says the sandbox no longer exists."
-    )
+fn removal_remedy(sandbox: &str) -> StatusReason {
+    StatusReason {
+        host: format!(
+            "Tensorlake reported that sandbox {sandbox} no longer exists (terminated or deleted outside Farhelm). \
+             Delete this host only if Hosts still says the sandbox no longer exists."
+        ),
+        launch: Some(gone(sandbox)),
+    }
 }
 
-/// Setup reports a missing sandbox separately from the next step.
+/// Setup and first launch agree on what happened, but only setup keeps the
+/// entry whose removal it recommends.
 fn gone(sandbox: &str) -> String {
     format!(
         "Tensorlake no longer has sandbox {sandbox} (it was terminated or deleted outside Farhelm)"
@@ -302,7 +306,7 @@ fn during_launch(error: anyhow::Error) -> anyhow::Error {
 /// Keep vendor context in the provider so the actor can append it unchanged.
 pub(crate) fn unanswered(reason: String) -> StatusUnanswered {
     StatusUnanswered(
-        format!("Farhelm could not ask Tensorlake whether the sandbox is running: {reason}"),
+        format!("Farhelm could not ask Tensorlake whether the sandbox is running: {reason}").into(),
         None,
         AskAgain::Later,
     )
@@ -310,12 +314,18 @@ pub(crate) fn unanswered(reason: String) -> StatusUnanswered {
 
 /// Tensorlake answered, but not about this sandbox, or that it has none, to a
 /// key that might not reach it. The host's status stays unknown (R-JKZVP).
-fn out_of_sight(sandbox: &str, again: AskAgain) -> StatusUnanswered {
+/// The reason still explains a failed dial after launch cleanup. The advice
+/// only makes sense while the user can still act on the entry in Hosts.
+pub(crate) fn out_of_sight(sandbox: &str, again: AskAgain) -> StatusUnanswered {
+    let reason = format!(
+        "{}, so Farhelm can't tell whether it still exists",
+        Unconfirmed::NotSeen.reason(&format!("sandbox {sandbox}"))
+    );
     StatusUnanswered(
-        format!(
-            "{}, so Farhelm can't tell whether it still exists. {SAVE_ITS_KEY}",
-            Unconfirmed::NotSeen.reason(&format!("sandbox {sandbox}"))
-        ),
+        StatusReason {
+            host: format!("{reason}. {SAVE_ITS_KEY}"),
+            launch: Some(reason),
+        },
         None,
         again,
     )

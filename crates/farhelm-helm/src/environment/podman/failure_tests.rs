@@ -175,6 +175,23 @@ impl Commands {
     pub(crate) fn exit_on_launch(&self) {
         self.state.lock().unwrap().exit_on_launch = true;
     }
+
+    /// Change the running session container between Attach attempts. A
+    /// missing status models an external removal, so even cleanup sees it gone.
+    pub(crate) fn change_session_status(&self, status: Option<&str>) {
+        let [id]: [String; 1] = self
+            .session_ids()
+            .try_into()
+            .expect("one session container");
+        let mut state = self.state.lock().unwrap();
+        let container = state.containers.get_mut(&id).unwrap();
+        assert_eq!(container.status, "running");
+        if let Some(status) = status {
+            container.status = status.into();
+        } else {
+            state.containers.remove(&id);
+        }
+    }
     /// Delay only session run; preparation still establishes its full premise.
     pub(crate) fn gate_session(&self) {
         self.state.lock().unwrap().session_gate = true;

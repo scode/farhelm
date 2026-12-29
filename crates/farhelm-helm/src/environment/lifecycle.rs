@@ -141,7 +141,7 @@ async fn target(
     let provider = manager
         .providers()
         .get(kind)
-        .map_err(|reason| crate::SupervisorError::helm(ErrorKind::Conflict, reason.0))?;
+        .map_err(|reason| crate::SupervisorError::helm(ErrorKind::Conflict, reason.0.host))?;
     Ok((row, provider))
 }
 

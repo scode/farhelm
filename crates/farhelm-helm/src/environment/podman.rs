@@ -1824,11 +1824,11 @@ impl EnvironmentProvider for Podman {
             let Some(info) = self.inspect(binding.into(), id).await? else {
                 // A later status check can supersede this diagnostic
                 // before the next dial finishes (R-08DR0).
-                return Ok(EnvironmentStatus::Missing(
-                    "Podman reported that this container no longer exists (deleted outside Farhelm). \
-                     Delete this host only if Hosts still says the container no longer exists."
-                        .into(),
-                ));
+                let gone = "Podman reported that this container no longer exists (deleted outside Farhelm)";
+                return Ok(EnvironmentStatus::Missing(StatusReason {
+                    host: format!("{gone}. Delete this host only if Hosts still says the container no longer exists."),
+                    launch: Some(gone.into()),
+                }));
             };
             self.owned(&info, "session").await?;
             Ok(match info.status.as_str() {
@@ -1838,12 +1838,12 @@ impl EnvironmentProvider for Podman {
                 },
                 "exited" | "stopped" | "created" => EnvironmentStatus::Stopped,
                 "removing" | "stopping" | "configured" => EnvironmentStatus::Changing(
-                    "the container is changing state; Farhelm connects once it is running".into(),
+                    StatusReason::retrying("the container is changing state".into()),
                 ),
                 other => EnvironmentStatus::Unknown(format!(
                     "Podman reported unknown container state {}",
                     crate::manager::diagnostic_excerpt(other, 128)
-                )),
+                ).into()),
             })
         }
         .await;
@@ -1853,7 +1853,7 @@ impl EnvironmentProvider for Podman {
                 .cloned()
                 .map(Box::new);
             StatusUnanswered(
-                format!("Farhelm could not ask the container host whether the container is running: {error}"),
+                format!("Farhelm could not ask the container host whether the container is running: {error}").into(),
                 command,
                 super::AskAgain::Later,
             )

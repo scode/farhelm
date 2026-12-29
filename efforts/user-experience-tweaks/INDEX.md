@@ -5,12 +5,12 @@
 - [Agent commands](#agent-commands) (1)
 - [Agent setup and restart](#agent-setup-and-restart) (5)
 - [Checkouts and trash](#checkouts-and-trash) (6)
-- [Containers and sandboxes](#containers-and-sandboxes) (18)
+- [Containers and sandboxes](#containers-and-sandboxes) (16)
 - [Conversations and agent activity](#conversations-and-agent-activity) (22)
 - [Credentials and sign-in](#credentials-and-sign-in) (2)
 - [Dictation](#dictation) (1)
 - [Files and attachments](#files-and-attachments) (3)
-- [Host setup and connections](#host-setup-and-connections) (28)
+- [Host setup and connections](#host-setup-and-connections) (27)
 - [Installation and updates](#installation-and-updates) (3)
 - [Keyboard and accessibility](#keyboard-and-accessibility) (5)
 - [Launch templates](#launch-templates) (8)
@@ -115,10 +115,6 @@
   recipe, the Recipe control says only "Unavailable recipe", so the user cannot tell which recipe to recreate or
   replace.
 
-- [`environment-launch-timeout-hides-cause.md`](environment-launch-timeout-hides-cause.md) — When a new sandbox or
-  container does not connect within 30 seconds, the launch says only "timed out" and the machine is deleted, along with
-  the host entry that held the real connection error.
-
 - [`recipe-cannot-be-duplicated.md`](recipe-cannot-be-duplicated.md) — Recipe names are permanent and there is no
   Duplicate, so fixing a mistyped name or making a variant means retyping every package, tunnel, endpoint and credential
   choice (`settings/recipes/editor.rs:327`).
@@ -134,10 +130,6 @@
 - [`leftover-sandbox-delete-shows-no-progress.md`](leftover-sandbox-delete-shows-no-progress.md) — After the user
   confirms Delete on a leftover sandbox, the row still reads as before and buttons only turn unavailable, for up to 20
   seconds (`settings/tensorlake_sandboxes.rs:413`).
-
-- [`add-host-shows-raw-build-steps.md`](add-host-shows-raw-build-steps.md) — While Add host builds a snapshot, Hosts
-  shows internal names such as 'Snapshot build: ClaudeCode' without a step count, and a failure does not say which step
-  failed (`tensorlake/build.rs:605`).
 
 - [`sandbox-capacity-wait-hides-reason.md`](sandbox-capacity-wait-hides-reason.md) — When Tensorlake has no room for a
   sandbox, a launch, setup or build sits at 'creating' for many minutes without a reason, and the failure afterwards
@@ -314,10 +306,6 @@
 - [`dropped-connection-reason-only-logged.md`](dropped-connection-reason-only-logged.md) — If Farhelm drops a connected
   host, for example because the host took over 30 seconds to list its sessions, the reason is never shown; a host that
   keeps dropping just alternates between Connected and Connecting.
-
-- [`container-error-hides-offline-host-machine.md`](container-error-hides-offline-host-machine.md) — If the computer
-  that runs a container is off or unreachable, the container's sessions say only "the connection attempt did not
-  complete within 20s: checking host status"; nothing says which machine did not answer.
 
 - [`long-account-name-message-misleads.md`](long-account-name-message-misleads.md) — On a Mac whose account name has 18
   or more characters, every failed connection to a host starts with "The SSH socket needs 104 bytes ... and the limit is
