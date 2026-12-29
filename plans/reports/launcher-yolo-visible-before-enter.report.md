@@ -60,3 +60,68 @@ Both Opus reviews led to corrections, including a check that a fresh Launch clic
 before the first pick. The whole-stack spec review found that the layout tests needed real font metrics and that the
 summary should mention YOLO before the first pick. An independent delta review verified both corrections. The
 user-facing text review found no issues.
+
+### Landing
+
+Launch now waits until the change has appeared on screen when you pick an agent or model that raises permissions, or
+select the Agent or Command tab. YOLO and Custom stay visible beside Cancel while the form scrolls.
+
+This landed in the same round as stop-card-pinned-tab-summary, held-click-consent-changes, resize-scrollback-surplus and
+ctrl-c-cancel-turn-commands. One of them, held-click-consent-changes, also decides when a click on Launch counts. It
+ignores a click in Restart with… and Replace with… if the click would now stop or delete something you weren't warned
+about when you pressed the button. A click now has to pass both checks, and neither weakens the other. Since the work
+began, main had gained clarified documentation, safer uninstall advice, and a fix to the template editor. None of that
+affects this plan.
+
+Two independent reviewers checked the whole change again because it is about permissions. A third compared it with the
+other plans and everything main had gained. None of them found anything to fix, and the code landed as delivered.
+
+The reviewers noted that a few other ways of changing the form still don't wait. If you click a recent setup that uses
+YOLO and then click Launch before the screen updates, the agent starts, and a host that skips YOLO confirmation doesn't
+ask. The same goes for Undo on the permission warning when it brings back the Command tab, and for a search pick that
+moves from Command to Agent without raising permissions. The window is a fraction of a second and you asked for that
+setup yourself. I left these alone because they worked this way before and your decision covered picking an agent and
+switching tabs. Making them wait too would be a small follow-up if you want it.
+
+This plan's draft release note overlaps an unreleased one about pressing Enter right after switching launcher tabs. I
+left both, because the drafts are combined when the release notes are written.
+
+**Run at landing.** I ran the tests and the lint on all five plans together, on Linux cloud machines because the test
+worker couldn't be reached. After that I only corrected two code comments and removed a fixed item from the review
+feedback queue, all in resize-scrollback-surplus, so the results still apply. The source checks ran on the final
+version.
+
+- All 7,734 unit tests of the desktop app passed (`24523221-254c-4429-92d2-688c354a6645`). Another 28 aren't part of a
+  normal run and were left out.
+- The full screenshot comparison matched (`09c7e56d-1618-4810-bea9-cf12e6e3e29f`).
+- All 3,093 supervisor unit tests passed, with 12 left out of a normal run (`fcb6f243-c7ab-40ec-b47f-3196eb5b8869`).
+- The terminal tests passed: 138 for Farhelm's terminal code, with 22 left out of a normal run
+  (`253ab7ee-0483-4188-9bf0-a84306c29d24`), 168 for the bundled terminal library
+  (`d4374c2a-3bc7-4681-ae84-00c193c7f88b`), and 3 that test that library together with its bundled parser
+  (`48f8c757-2e11-459f-a804-e20f993e6865`).
+- The 98 checks of the script that drives the app for testing passed (`0561e986-6c38-4017-a4ba-73dc3f7858b1`).
+- The lint passed for the desktop app and the terminal code, and I allowed three kinds of warning that main already had,
+  because fixing them means changing code these plans don't touch.
+- The specification, changelog, instruction, test delay, formatting and whitespace checks passed. The Markdown formatter
+  complains only about older entries in the archive of triage outcomes, which must stay as they are.
+
+```sh
+cargo nextest run --locked -p farhelm-gui --lib
+python3 scripts/check-gui-goldens.py
+cargo nextest run --locked -p farhelm-supervisor --lib
+<terminal emulator, bundled terminal library and paired terminal tests>
+python3 -B scripts/test-gui-agent.py
+cargo clippy --locked -p farhelm-gui -p farhelm-terminal-emulator --all-targets -- -D warnings <3 older lints off>
+python3 -B scripts/spec-for check
+python3 releasing/check-changelog.py format
+python3 scripts/check-agents-md.py
+python -B scripts/check-test-sleeps.py
+rustfmt --edition 2024 --check <changed Rust files>
+dprint check <changed Markdown files>
+git diff --check
+```
+
+**Reused.** I didn't inspect the changed pictures again after the executor did. The code landed unchanged, and all the
+pictures still match.
+
+**Skipped.** I ran nothing on a Mac. This change is in the shared launcher and has no Mac-specific part.
