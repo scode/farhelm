@@ -96,7 +96,10 @@ uninstall command's own contract (`crates/farhelm/src/uninstall/CONTRACT.md`) an
   installer-created one, and on Linux what it removes is the installed CLI.
 - R-CW4MZ: Uninstall identifies the installation being removed rather than assuming files in the default directory are
   the targets.
-- R-K6457: Ambiguous ownership or an unsupported installation produces an actionable refusal before any change.
+- R-K6457: Ambiguous ownership or an unsupported installation produces an actionable refusal before any change. On
+  Linux, manual removal advice tells the user to delete only the invoked `farhelm` program outright. Explain any
+  previous copy and advise deleting items beside the program only if they belong to this installation and no install or
+  update is running (detail).
 - R-6G602: Uninstall stops, disables and removes no systemd user service, including units the removed
   `farhelm helm setup` wrote, and examines no processes on Linux; docs say how to remove the units by hand.
 - R-S2GM6: Uninstall retains persistent user data and the hook files Farhelm set up for Grok and Antigravity (list in
@@ -490,7 +493,16 @@ test:scripts/test-uninstall.py::test_cli_outside_the_app_names_the_installed_com
 
 ### R-K6457: Refuse before changing
 
+On standalone Linux, tell the user to stop Farhelm and delete only the invoked `farhelm` program outright. Name
+`.farhelm-installation`, `.farhelm-install.lock` and `.farhelm.old` when present. Explain that an interrupted update can
+leave a previous copy of the program at `.farhelm.old`. Tell the user to delete each neighbor only if it belongs to this
+installation and no install or update is running, leaving unrelated files and folders alone.
+
 enforced_by: test:scripts/test-uninstall.py::test_foreign_bundle_entry_refuses,
+test:crates/farhelm/src/uninstall/ownership.rs::mismatched_flat_digest_refuses,
+test:crates/farhelm/src/uninstall/ownership.rs::manual_removal_qualifies_a_lone_lock,
+test:crates/farhelm/src/uninstall/ownership.rs::a_backup_directory_is_not_assumed_to_belong_to_farhelm,
+test:crates/farhelm/src/uninstall/locks.rs::an_interrupted_installers_lock_names_the_by_hand_removal,
 test:crates/farhelm/src/uninstall/ownership.rs::malformed_truncated_and_oversized_records_refuse
 
 ### R-6G602: No systemd units, no processes on Linux

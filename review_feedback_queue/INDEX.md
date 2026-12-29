@@ -16,9 +16,6 @@ consequences.
 - [`rename-reverts-status-loss.md`](rename-reverts-status-loss.md) — With Skip enabled, a late rename reply can let
   Delete stop a running agent without the required question after Farhelm loses its status.
 
-- [`linux-manual-neighbor-removal.md`](linux-manual-neighbor-removal.md) — A user following the manual removal
-  instructions can lose a backup they kept beside Farhelm.
-
 - [`dedicated-hook-receipt-check.md`](dedicated-hook-receipt-check.md) — Uninstall can tell you to delete a file it
   wrongly identifies as an Antigravity plugin folder. Following the advice could delete your own file.
 

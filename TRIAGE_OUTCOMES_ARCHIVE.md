@@ -85574,3 +85574,22 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: change `pykunpyokzpptutywrptwnmypvxmrnul`, bookmark
   `plan/highest-triage-spec-clarifications/10-dev-tooling-pid-reuse-why`,
   [#7252](https://github.com/scode/farhelm/pull/7252/changes).
+
+## linux-manual-neighbor-removal.md
+
+- Outcome: `fix spec+code`
+- Assessment: Confirmed on main (`2f226eacb`) by reading
+  `crates/farhelm/src/uninstall/ownership.rs:125-171, 235-259, 708-735` (contrast
+  `crates/farhelm/src/uninstall/locks.rs:95-103`), not reproduced. `remove_by_hand` lists `.farhelm-installation`,
+  `.farhelm-install.lock`, and `.farhelm.old` based solely on `symlink_metadata().is_ok()` and tells the user to delete
+  them unconditionally without checking type/ownership or warning about an active install. Bucket: `highest`.
+- Decision: One question settled 3 findings: "Uninstall telling you to delete files by hand: should Farhelm check or
+  qualify what it names?" The maintainer chose "Fix all three (qualify Linux and Mac advice; check Antigravity folder
+  type)" on 2026-12-28. For this finding that means `fix spec+code` (update `CONTRACT/install-local.md`).
+- Completion criteria: Qualify Linux manual-removal refusal advice in `ownership.rs` so it instructs the user to delete
+  `.farhelm-installation`, `.farhelm-install.lock`, and `.farhelm.old` only if they belong to this Farhelm installation
+  and no install or update is running (noting what `.farhelm.old` is), update `CONTRACT/install-local.md` and
+  `docs/install_uninstall.md` to match, and update/add tests.
+- Execution: change `ntutwrpkswkvnpylkwuotlwootmpvyzw`, bookmark
+  `plan/uninstall-manual-advice/01-linux-manual-neighbor-removal`,
+  [#7239](https://github.com/scode/farhelm/pull/7239/changes).

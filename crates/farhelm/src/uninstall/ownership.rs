@@ -242,19 +242,36 @@ fn linux_way_on(record: &Path) -> String {
     )
 }
 
-/// The by-hand removal of the Linux installation that has its record at
-/// `record`: the program and, of what installers put beside it, whatever is
-/// there. The lock folder and the previous program are what an interrupted
-/// installer leaves.
+/// Linux removal advice for the installation with a receipt at `record`.
+/// Both callers embed it mid-sentence and supply the final period.
+///
+/// Only the invoked program is known. An installer can leave a previous
+/// program and a lock beside it, but the same names can belong to the user.
+/// Both the lock and ownership refusals need this distinction (R-K6457).
 pub(super) fn remove_by_hand(record: &Path) -> String {
-    let mut paths = vec![path_text(&record.with_file_name(CLI))];
+    let program = path_text(&record.with_file_name(CLI));
+    let mut advice = format!("stop Farhelm, then delete {program} by hand");
+    let mut paths = Vec::new();
     for name in [FLAT_RECORD, super::locks::INSTALL_LOCK, ".farhelm.old"] {
         let path = record.with_file_name(name);
         if fs::symlink_metadata(&path).is_ok() {
-            paths.push(path_text(&path));
+            let mut label = path_text(&path);
+            if name == ".farhelm.old" {
+                label
+                    .push_str(" (an interrupted update can leave a previous copy of farhelm here)");
+            }
+            paths.push(label);
         }
     }
-    format!("stop Farhelm, then delete {} by hand", and_list(&paths))
+    if !paths.is_empty() {
+        let object = if paths.len() == 1 { "it" } else { "each item" };
+        advice.push_str(&format!(
+            ". Check {}. Delete {object} only if it belongs to this Farhelm installation and \
+             no install or update is running. Leave unrelated files and folders alone",
+            and_list(&paths)
+        ));
+    }
+    advice
 }
 
 /// `items` as a list in a sentence: "A", "A and B" or "A, B, and C".
@@ -679,7 +696,7 @@ pub(crate) mod tests {
             ),
             "{error}"
         );
-        assert!(error.ends_with(" by hand."), "{error}");
+        assert!(error.contains(" by hand."), "{error}");
         assert!(!error.contains("erun the installer"), "{error}");
     }
     /// A missing receipt is not a permission to infer ownership. It is what a
@@ -694,11 +711,48 @@ pub(crate) mod tests {
             .to_string();
         assert_linux_way_on(&error);
         let program = path_text(&fixture.install.join(CLI));
+        assert!(!error.contains("by hand. Check "), "{error}");
         assert!(
             error.ends_with(&format!("then delete {program} by hand.")),
             "{error}"
         );
     }
+    /// A user backup can have the name the updater uses. Even without a
+    /// receipt, name it separately and leave the ownership check to the user.
+    #[test]
+    fn a_backup_directory_is_not_assumed_to_belong_to_farhelm() {
+        let fixture = Fixture::new();
+        let old = fixture.install.join(".farhelm.old");
+        fs::create_dir_all(&old).unwrap();
+        let advice = remove_by_hand(&fixture.install.join(FLAT_RECORD));
+        assert_eq!(
+            advice,
+            format!(
+                "stop Farhelm, then delete {} by hand. Check {} (an interrupted update can leave \
+                 a previous copy of farhelm here). Delete it only if it belongs to this \
+                 Farhelm installation and no install or update is running. Leave unrelated files \
+                 and folders alone",
+                path_text(&fixture.install.join(CLI)),
+                path_text(&old)
+            )
+        );
+    }
+
+    /// An existing lock can belong to a running installer. Never list it
+    /// alongside the program in the unconditional deletion step.
+    #[test]
+    fn manual_removal_qualifies_a_lone_lock() {
+        let fixture = Fixture::new();
+        let lock = fixture.install.join(super::super::locks::INSTALL_LOCK);
+        fs::create_dir_all(&lock).unwrap();
+        let advice = remove_by_hand(&fixture.install.join(FLAT_RECORD));
+        assert!(advice.contains(&format!(
+            "by hand. Check {}. Delete it only if it belongs to this Farhelm installation \
+             and no install or update is running.",
+            path_text(&lock)
+        )));
+    }
+
     /// A syntactically valid digest is still not authority over changed bytes,
     /// and the refusal says how to remove the installation anyway, naming what
     /// the interrupted installer left beside it when that is there.
@@ -728,14 +782,24 @@ pub(crate) mod tests {
                 .iter()
                 .map(|name| path_text(&fixture.install.join(name)))
                 .collect();
-            let list = match &paths[..] {
-                [cli, record] => format!("{cli} and {record}"),
-                [cli, record, lock] => format!("{cli}, {record}, and {lock}"),
-                [cli, record, lock, old] => format!("{cli}, {record}, {lock}, and {old}"),
+            let (list, object) = match &paths[..] {
+                [_, record] => (record.clone(), "it"),
+                [_, record, lock] => (format!("{record} and {lock}"), "each item"),
+                [_, record, lock, old] => (
+                    format!(
+                        "{record}, {lock}, and {old} (an interrupted update can leave a previous copy of farhelm here)"
+                    ),
+                    "each item",
+                ),
                 other => panic!("the fixture names two to four files: {other:?}"),
             };
             assert!(
-                error.ends_with(&format!("then delete {list} by hand.")),
+                error.ends_with(&format!(
+                    "then delete {} by hand. Check {list}. Delete {object} only if it belongs to \
+                     this Farhelm installation and no install or update is running. Leave unrelated \
+                     files and folders alone.",
+                    paths[0]
+                )),
                 "{error}"
             );
         }
