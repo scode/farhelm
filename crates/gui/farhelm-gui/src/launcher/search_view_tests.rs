@@ -2440,6 +2440,33 @@ fn enter_on_farhelm_only_changes_projects_for_a_match_beyond_the_suffix(cx: &mut
     }
 }
 
+/// A labelled search bypasses the ranking against agents. It must still skip a retired
+/// setup for Enter while keeping that row in history order for inspection.
+#[gpui::test]
+fn recent_search_skips_a_retired_default(cx: &mut TestAppContext) {
+    let retired = retired_container(chosen(LaunchHarness::Codex, None, None, None));
+    let live = chosen(LaunchHarness::Claude, None, None, None);
+    let (_helm, cx) = new_in_tmp(
+        cx,
+        &history(vec![
+            launched("/farhelm-old", &retired),
+            launched("/farhelm-live", &live),
+        ]),
+    );
+    type_in(cx, "recent:farhelm");
+    let nodes = test_support::frame(cx);
+    assert_eq!(
+        search_result(&nodes, 0, "Recent setup: /farhelm-old · ").selected,
+        Some(false)
+    );
+    assert_eq!(
+        search_result(&nodes, 1, "Recent setup: /farhelm-live · ").selected,
+        Some(true)
+    );
+    keys(cx, "enter");
+    assert_eq!(draft(cx).folder.value(), "/farhelm-live");
+}
+
 /// The first usable setup can be the second row under one heading. Moving that row to the top would reorder
 /// history. Taking the first row instead would refuse Enter even though both a setup and an agent match.
 #[gpui::test]
@@ -2732,7 +2759,7 @@ fn history_rows_are_refused_where_they_cannot_apply(cx: &mut TestAppContext) {
     let (_helm, cx) = new_in_tmp(cx, &history(vec![launched("/tmp", &retired)]));
     let before = draft(cx);
     type_in(cx, "recent:");
-    assert_eq!(option_selected(cx, 0), Some(true));
+    assert_eq!(option_selected(cx, 0), Some(false));
     assert_eq!(name_of(cx, "launcher-recent-enter"), None);
     keys(cx, "enter");
     assert!(

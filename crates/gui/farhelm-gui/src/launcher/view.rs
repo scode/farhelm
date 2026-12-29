@@ -915,6 +915,8 @@ pub(crate) struct Launcher {
     pub(super) search: TextInputState,
     /// The search box's open results, highlight and last refusal (`search`).
     search_box: search::SearchBox,
+    /// A side-column pick fills the draft without narrowing the user's remaining choices.
+    recent_pin: Option<recents::PinnedRecentFilter>,
     /// The host picker's list, highlight and typeahead.
     host_picker: host_picker::HostPicker,
     /// The folder check: what was last asked about the folder and what the answer found (`folder_check`).
@@ -1084,8 +1086,9 @@ impl Launcher {
         let search = TextInputState::new(window, cx);
         search.set_placeholder(
             format!(
-                "{}: type an agent, host, folder, model or name…",
-                search::command_title(&draft.mode)
+                "{}: {}",
+                search::command_title(&draft.mode),
+                search::command_words(&draft.mode, draft.tab, false).placeholder
             ),
             window,
             cx,
@@ -1295,6 +1298,7 @@ impl Launcher {
             reveal_wait: false,
             search,
             search_box: search::SearchBox::default(),
+            recent_pin: None,
             host_picker: host_picker::HostPicker::default(),
             folder_check: folder_check::FolderCheck::default(),
             folder_list: folder_list::FolderList::default(),
@@ -1408,6 +1412,7 @@ impl Launcher {
 
     /// Every edit ends here. Retire the answers and warnings that belonged to the previous draft.
     fn changed(&mut self, cx: &mut Context<Self>) {
+        self.invalidate_recent_filter();
         self.sequence_notice_on_command = false;
         self.pressed = false;
         self.forget_draft_refusal();
@@ -1643,6 +1648,9 @@ impl Launcher {
                 if kept.is_some() {
                     self.yolo = kept;
                 }
+                // Even an empty template ends the comparison. Only a template
+                // that supplied fields gets a source mark (R-CHJ9S).
+                self.recent_pin = None;
                 if let Some(name) = template {
                     self.search_box.source = Some(search::SetupSource::Template(name));
                 }
@@ -2609,6 +2617,7 @@ impl Launcher {
                 remembered_permission(preferences.remembered_permissions.as_deref())
             });
         self.draft.reset_choices(remembered);
+        self.recent_pin = None;
         self.search_box.source = None;
         self.search_box.refusal = None;
         self.notice = None;

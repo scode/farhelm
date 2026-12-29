@@ -14,7 +14,7 @@
 - [Installation and updates](#installation-and-updates) (20)
 - [Keyboard and accessibility](#keyboard-and-accessibility) (8)
 - [Launch templates](#launch-templates) (16)
-- [Launcher](#launcher) (43)
+- [Launcher](#launcher) (40)
 - [Notifications and feedback](#notifications-and-feedback) (7)
 - [Prompts and forms](#prompts-and-forms) (21)
 - [Requests and approvals](#requests-and-approvals) (6)
@@ -950,25 +950,13 @@
   folder's setups plus any repository or sandbox setup, cut to three; nothing says more exist or mentions `recent:`, and
   a narrow window shows no list (`launcher/recents.rs:177`).
 
-- [`clicking-recent-setup-hides-the-others.md`](clicking-recent-setup-hides-the-others.md) — Taking a recent setup
-  filters the Recent list by the choices it just filled in, so after a wrong click the right one is gone, and Reset
-  choices may not bring it back (`launcher/view/recents.rs:40`).
-
 - [`agent-search-misses-common-names.md`](agent-search-misses-common-names.md) — The launcher's search knows agents only
   by their short label, so `claude code`, `shell` and `terminal` preselect 'Set session name' and no agent is chosen
   (`launcher/search.rs:510`).
 
-- [`unusable-recent-setups-look-usable.md`](unusable-recent-setups-look-usable.md) — The Recent list offers setups whose
-  recipe or container host is gone. They still take up space at the top and selecting one replaces the form
-  (`launcher/recents.rs:178`).
-
 - [`command-box-omits-name-label.md`](command-box-omits-name-label.md) — Typing `website` to name a session offers only
   a saved folder or recent setups if one contains the word; 'Set session name' is missing and the launcher never
   mentions `name:` (`launcher/search.rs:868`).
-
-- [`command-box-invites-fixed-fields.md`](command-box-invites-fixed-fields.md) — Restart with's box says 'type an agent,
-  host, folder, model or name…' though all but the model are refused, and its hint says Enter 'launches' where it
-  restarts (`launcher/view.rs:866`, `launcher/view/search.rs:773`).
 
 ## Notifications and feedback
 

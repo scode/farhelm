@@ -108,7 +108,10 @@ credentials in the environments-credentials part.
   waits at least 15 minutes from that request before repeating it or deleting its entry.
 - R-9E7MH: Recent setups keep the recipe, container host, explicit agent and repository-or-home intent after Delete,
   until a new identity is adopted for that host (R-505C2) or a check finds another machine or user account at its saved
-  address, in the case R-43XN2 describes; applying one creates a fresh environment.
+  address, in the case R-43XN2 describes; applying one creates a fresh environment. Only a successful listing
+  establishes a missing recipe or container host. Disable that setup, explain why on hover and to assistive technology,
+  and refuse it without changing the draft. Put usable setups first in the side column. Keep search order and skip
+  unavailable defaults.
 
 **Clone, Restart and Replace**
 
@@ -566,16 +569,21 @@ test:crates/farhelm-helm/src/environment/podman/tests.rs::lost_session_create_re
 
 Recent setups retain the recipe, the container host when applicable, the explicit agent selection and the
 repository-or-home intent after Delete removes the environment. Applying one creates a fresh environment. A missing
-recipe or container host stays unavailable until the user changes that choice. Adopting a new identity for a container
-host removes its recent container setups and forgets it as the last container host used (R-505C2). So does a check that
-disables its templates because the machine or user account changed (R-43XN2). It can still be the default as the first
-usable host (R-2D97P). An open New session dialog stops offering the forgotten setups when it gets the update. A setup
-already applied stays in the draft (R-505C2).
+recipe or container host stays unavailable until the user changes that choice. Once the corresponding listing is
+available, disable setups missing that choice and explain why on hover and to assistive technology. Refuse a pick
+without changing the draft. Loading and failed reads do not establish absence. Show usable choices first in the side
+column, ahead of unavailable and retired setups. Search keeps its order and skips unavailable setups when choosing a
+default. Adopting a new identity for a container host removes its recent container setups and forgets it as the last
+container host used (R-505C2). So does a check that disables its templates because the machine or user account changed
+(R-43XN2). It can still be the default as the first usable host (R-2D97P). An open New session dialog stops offering the
+forgotten setups when it gets the update. A setup already applied stays in the draft (R-505C2).
 
 enforced_by: test:crates/farhelm-helm/src/store.rs::adoption_parks_container_templates_and_forgets_container_setups,
 test:crates/farhelm-helm/src/store.rs::moved_container_claims_disable_choices_at_full_sync,
 test:crates/farhelm-helm/src/store.rs::container_choices_survive_protected_claims_and_route_edits,
 test:crates/gui/farhelm-gui/src/launcher/environment_recents_tests.rs::forgetting_a_container_setup_withdraws_the_choice_but_keeps_a_filled_draft,
+test:crates/gui/farhelm-gui/src/launcher/environment_recents_tests.rs::missing_placement_keeps_the_draft_intact,
+test:crates/gui/farhelm-gui/src/launcher/search_tests.rs::missing_targets_keep_search_order_without_winning_enter,
 review
 
 ### R-AZ03K: Clone of a container session

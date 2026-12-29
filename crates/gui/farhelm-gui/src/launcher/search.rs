@@ -31,7 +31,7 @@
 //! one, with the one exception that [`Group`] names.
 //! - **From the launch history** (`super::view::history`'s reads of the chosen host's and of the helm's new
 //!   environments): saved folders, the host's alone, offered after a typed path's "Use this path"; whole recent setups,
-//!   ranked as the recent setups strip ranks them but neither capped nor narrowed by the draft, each naming where
+//!   in history order without the strip's availability sort, limit or draft filter (R-Z9J65), each naming where
 //!   it ran; and models from past launches outside the current catalog suggestions, each with the agent type it ran
 //!   with. Older known models get their own group.
 //!
@@ -597,6 +597,8 @@ pub struct Inputs<'a> {
     /// A held destination or pending Browse keeps setups behind agents matched only in parentheses.
     /// During Browse, a plain folder pick can still cancel the read and set Folder.
     pub recents_held: bool,
+    /// Catalog and host pushes can make a saved target unavailable without deleting its history.
+    pub missing_setup: &'a dyn Fn(&LaunchHistoryEntry) -> bool,
     /// How much of the chosen host's history `history` holds, which a `folder:` or `recent:` query with no rows says
     /// instead of "no match" while it was not read (R-PZ31S).
     pub host_history: HistoryState,
@@ -652,7 +654,8 @@ pub struct Message {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Results {
     pub rows: Vec<Row>,
-    /// The index into `rows` preselected. Exact words and families have priority. A promoted recent group
+    /// The preselected index, or `rows.len()` when no match is usable, even if the list is nonempty.
+    /// Exact words and families have priority. A promoted recent group
     /// defaults to the setup that earned it that spot, which can be below the first row.
     pub default: usize,
     pub message: Option<Message>,
@@ -936,6 +939,7 @@ pub fn search(inputs: &Inputs<'_>) -> Results {
                     && preferred_setup.is_none()
                     && !inputs.recents_held
                     && !retired_setup(selection)
+                    && !(inputs.missing_setup)(entry)
                     && (custom
                         || matches(&destination)
                         || matches(&model)
@@ -1000,6 +1004,20 @@ pub fn search(inputs: &Inputs<'_>) -> Results {
         && let Some(offset) = preferred_setup
     {
         default += offset;
+    }
+    // Leave unavailable rows in place for inspection, but never choose one for Enter.
+    if let Some(Row::Recent { entry, .. }) = rows.get(default)
+        && (retired_setup(&entry.selection) || (inputs.missing_setup)(entry))
+    {
+        default = rows
+            .iter()
+            .position(|row| match row {
+                Row::Recent { entry, .. } => {
+                    !retired_setup(&entry.selection) && !(inputs.missing_setup)(entry)
+                }
+                _ => true,
+            })
+            .unwrap_or(rows.len());
     }
     let message = if rows.is_empty() && reason.is_none() {
         if effort_waits {

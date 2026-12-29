@@ -616,6 +616,86 @@ fn an_empty_history_shows_no_strip(cx: &mut TestAppContext) {
     assert!(!strip_shown(cx));
 }
 
+/// Permission Undo must restore the alternatives as well as the selected setup.
+/// Otherwise a mistaken agent switch makes the next preview impossible.
+#[gpui::test]
+fn permission_undo_restores_recent_choices(cx: &mut TestAppContext) {
+    let mut setups = two_setups();
+    let guarded = chosen(
+        LaunchHarness::Codex,
+        None,
+        None,
+        Some(LaunchPermission::Guarded),
+    );
+    setups["launches"][0] = launched("/tmp", &guarded);
+    let (_helm, cx) = new_in_tmp(cx, &setups);
+    click_recent(cx, 0);
+    super::search_view_tests::type_in(cx, "opencode");
+    keys(cx, "enter");
+    test_support::click(cx, "launcher-escalation-undo");
+    assert_eq!(draft(cx).agent.harness, Some(LaunchHarness::Codex));
+    click_recent(cx, 1);
+    assert_eq!(draft(cx).agent.harness, Some(LaunchHarness::Claude));
+}
+
+/// A click previews a setup. Keep the alternatives one click away even after
+/// the first preview filled an agent and model that exclude the other setup.
+#[gpui::test]
+fn recent_clicks_keep_the_original_choices(cx: &mut TestAppContext) {
+    let (_helm, cx) = new_in_tmp(cx, &two_setups());
+    click_recent(cx, 0);
+    let first = draft(cx).agent.clone();
+    super::search_view_tests::type_in(cx, "name:compare");
+    keys(cx, "enter");
+    assert_eq!(draft(cx).name.value(), "compare");
+    click_recent(cx, 1);
+    assert_ne!(draft(cx).agent, first);
+    click_recent(cx, 0);
+    assert_eq!(draft(cx).agent, first);
+    // Search is independent of the strip. A search pick should immediately
+    // show just the matching row, even after multiple previews.
+    super::search_view_tests::type_in(cx, "recent:claude");
+    keys(cx, "enter");
+    assert_eq!(draft(cx).agent.harness, Some(LaunchHarness::Claude));
+    assert!(recent_name(cx, 0).is_some_and(|name| name.contains("Claude")));
+    assert!(recent_name(cx, 1).is_none());
+}
+
+/// An empty template changes no draft field and sets no source mark. Its successful
+/// application must still end the comparison and filter Recent by the chosen agent.
+#[gpui::test]
+fn an_empty_template_ends_a_recent_comparison(cx: &mut TestAppContext) {
+    use super::search_view_tests::{launcher_with_these_templates, type_in};
+    use farhelm_proto::launcher::LaunchTemplate;
+    use farhelm_proto::ui_channel::{Collection, CollectionState, KeyedEntry};
+
+    let template = LaunchTemplate {
+        name: "empty".into(),
+        fields: Default::default(),
+    };
+    let templates = CollectionState {
+        collection: Collection::Templates,
+        meta: test_support::meta(&["empty"]),
+        entries: vec![KeyedEntry {
+            key: template.name.clone(),
+            value: serde_json::to_value(template).unwrap(),
+        }],
+    };
+    let (mut helm, cx) = launcher_with_these_templates(
+        cx,
+        templates,
+        LaunchDraft::new(Some(1), "/tmp".into(), None),
+    );
+    answer_history(&mut helm, cx, &two_setups());
+    click_recent(cx, 0);
+    assert!(recent_name(cx, 1).is_some_and(|name| name.contains("Claude")));
+    type_in(cx, "tl:empty");
+    keys(cx, "enter");
+    assert_eq!(super::view_tests::search_text(cx), "");
+    assert!(recent_name(cx, 0).is_some_and(|name| name.contains("Codex")));
+    assert!(recent_name(cx, 1).is_none());
+}
+
 /// A click fills the setup and returns focus to the command field. This lets the user keep refining the draft.
 /// Down moves only the highlight, and plain Enter on that row launches through the ordinary path. Modified or held
 /// Enter leaves the launch for a fresh plain press.
@@ -899,7 +979,7 @@ fn a_retired_container_setup_is_refused(cx: &mut TestAppContext) {
         test_support::click(cx, tab);
         let before = draft(cx);
         assert_eq!(before.tab, shown, "the premise: {tab} is open");
-        click_recent(cx, 0);
+        click_recent(cx, 1);
         assert_eq!(draft(cx), before, "{tab}: nothing changed");
         assert!(
             name_of(cx, "launcher-search-refusal")
@@ -995,12 +1075,12 @@ fn a_refused_recent_setup_drops_a_launch_waiting_for_the_setup_setting(cx: &mut 
 #[gpui::test]
 fn taking_a_usable_setup_clears_the_retired_container_refusal(cx: &mut TestAppContext) {
     let (_helm, cx) = new_in_tmp(cx, &retired_and_usable_setups());
-    click_recent(cx, 0);
+    click_recent(cx, 1);
     assert!(
         name_of(cx, "launcher-search-refusal").is_some_and(|reason| reason.contains("Delete only"))
     );
-    assert!(recent_name(cx, 1).is_some_and(|label| label.contains("Claude")));
-    click_recent(cx, 1);
+    assert!(recent_name(cx, 0).is_some_and(|label| label.contains("Claude")));
+    click_recent(cx, 0);
     assert_eq!(draft(cx).agent.harness, Some(LaunchHarness::Claude));
     assert_eq!(name_of(cx, "launcher-search-refusal"), None);
 }

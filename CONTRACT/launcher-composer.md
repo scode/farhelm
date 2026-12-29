@@ -25,9 +25,10 @@ launch in the templates and templates-quick-launch parts; focus rules shared by 
 **Layout of the form**
 
 - R-9JKB8: The launcher's command field is the header's first control, with mark, mode placeholder, Close, Return hint
-  and per-mode help (details in detail). Replace with and Restart with name the original session in that help and in the
-  dialog's accessible title, or identify it by its folder and host when it has no title. Use its live title while
-  listed, otherwise its title at opening. Only the visible title, or folder and host, may be shortened.
+  and per-mode help. It names editable choices and the current action. Replace with and Restart with name the original
+  session in that help and in the dialog's accessible title, or identify it by its folder and host when it has no title.
+  Use its live title while listed, otherwise its title at opening. Only the visible title, or folder and host, may be
+  shortened.
 - R-89C82: The form is Destination card first, then underlined Agent/Command tabs; Agent chips show harness marks with a
   rule before Bash and Zsh.
 - R-GRJYD: The Destination card has a Folder/Managed checkout switch and one address field with Host, path and Browse
@@ -167,13 +168,16 @@ test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::new_opens_on_the_agent_t
 ### R-9JKB8: The command field
 
 The command field starts with the launcher mark and a placeholder naming its mode, with Close alongside it. While empty,
-it shows the Return shortcut for launching. New and Clone also show examples below it for picking an agent or host,
-choosing a repository or template, and naming the session. Replace with and Restart with keep their mode explanation
-below the field and name the original session in it and in the dialog's accessible title. Both use its live title while
-it is listed, else the title it had when the form opened, escaped as host text (R-07RYQ, R-TRNS6). An untitled session
-is identified there by its folder and host instead, escaped the same way. Leave out a host missing from the list. A long
-title, or folder and host, can be shortened on screen, but the explanation stays visible and the accessible name keeps
-it whole.
+it shows what Return does. The placeholder, accessible name (including the results list) and hover help invite only
+choices the mode can change. New and Clone launch. Replace with offers agent, model, effort, permission and session name
+and replaces the session. Restart with offers model, effort and permission on Agent and none of these on Command. Its
+Return hint says it restarts, or stops and restarts while the source is working (R-V600X). New and Clone also show
+examples below it for picking an agent or host, choosing a repository or template, and naming the session. Replace with
+and Restart with keep their mode explanation below the field and name the original session in it and in the dialog's
+accessible title. Both use its live title while it is listed, else the title it had when the form opened, escaped as
+host text (R-07RYQ, R-TRNS6). An untitled session is identified there by its folder and host instead, escaped the same
+way. Leave out a host missing from the list. A long title, or folder and host, can be shortened on screen, but the
+explanation stays visible and the accessible name keeps it whole.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::an_untitled_source_keeps_its_folder_and_host,

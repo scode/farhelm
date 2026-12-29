@@ -72,7 +72,10 @@ launcher-composer part, launch templates and quick launch in the templates-quick
   count encountered and a few bounded display-only examples with the listing. Browse shows them beside that level with
   advice to rename those folders. Other usable folders remain available within the listing limits. Older hosts may omit
   this diagnostic.
-- R-CHJ9S: The Recent group appears in launcher results only when it has matches for the current filter.
+- R-CHJ9S: The Recent group appears in launcher results only when it has matches. Clicking a side-column setup keeps the
+  previous filter while comparing setups against live history. Changing a filtered choice or placement, applying a
+  template, picking a recent search result or resetting choices ends the comparison. Name and prompt edits keep it.
+  Permission Undo restores it.
 - R-ZW3TV: The folder field's dropdown lists up to eight recent folders and Home/Local home under Reset; typing filters
   by substring (details in detail).
 - R-0XVZ2: Only arrow navigation highlights a folder entry; choosing fills the destination without launching; Local home
@@ -434,7 +437,15 @@ test:crates/gui/farhelm-gui/src/launcher/browse_tests.rs::skipped_folder_example
 
 ### R-CHJ9S: The Recent group shows only with matches
 
-enforced_by: review
+Clicking a recent setup fills and marks it without narrowing the other choices in the side column. Further clicks keep
+the original filter. Changes to agent, registration, model, effort, permission, folder, repository, host, recipe or
+place resume live filtering. A name or prompt edit keeps the filter. A template, a recent search pick or Reset choices
+clears it. Permission Undo restores the previous filter along with the draft and mark. Always use current history so
+withdrawn choices disappear immediately.
+
+enforced_by: test:crates/gui/farhelm-gui/src/launcher/recents_view_tests.rs::recent_clicks_keep_the_original_choices,
+test:crates/gui/farhelm-gui/src/launcher/recents_view_tests.rs::permission_undo_restores_recent_choices,
+test:crates/gui/farhelm-gui/src/launcher/recents_view_tests.rs::an_empty_template_ends_a_recent_comparison, review
 
 ### R-ZW3TV: The folder dropdown
 

@@ -105,8 +105,9 @@ in the root parts `templates` and `templates-quick-launch`.
   fold settled.
 - R-XWHTV: Before folding, the UI drops template assignments equal to the held values (Replace with's host; Restart
   with's kind, agent, host, folder, title); others refuse (exceptions in detail).
-- R-01R5P: Recent setups and a pending checkout preview react as to hand edits, as do remembered defaults except during
-  direct template application (R-JAC03). No template provenance is tracked.
+- R-01R5P: Applying a template clears the Recent filter (R-CHJ9S). Otherwise recent setups and a pending checkout
+  preview react as to hand edits, as do remembered defaults except during direct template application (R-JAC03). No
+  template provenance is tracked.
 - R-04NHW: Switching the launch type keeps an omitted initial prompt in the draft; only a supported final launch can
   send it.
 - R-4XYRN: Judge permission escalation once per batch. In a visible launcher compare the draft after the batch's last
@@ -566,7 +567,9 @@ test:apply_tests.rs::restart_with_refuses_clearing_a_commands_resume, review
 ### R-01R5P: Template edits are hand edits
 
 Replaying a batch through the hand-edit methods preserves the usual effects on recent setups and checkout previews.
-Direct launches skip remembered choices during composition only. Acceptance still updates memory as usual (R-SAH4H).
+Applying a template also clears the filter kept after clicking a recent setup (R-CHJ9S), even when the template changes
+only the name or prompt. Editing those fields by hand keeps the filter. Direct launches skip remembered choices during
+composition only. Acceptance still updates memory as usual (R-SAH4H).
 
 enforced_by: test:apply_tests.rs::a_templates_host_reseeds_only_an_untouched_folder,
 test:apply_tests.rs::a_templates_agent_loads_its_remembered_wrapper_prefix
