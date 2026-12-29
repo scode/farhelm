@@ -1712,7 +1712,7 @@ fn track_raw<E: InteractiveElement>(element: E, handle: &FocusHandle) -> E {
 /// contents, GPUI has the stop first.
 ///
 /// A direct agent's transcript is such a stop, so that the controls in its rows don't come between it and the prompt
-/// editor (R-7Q1B1). So is a wide table in it, whose Copy table button is above its rows.
+/// editor (R-7Q1B1). Tables also depend on visibility (see [`table_tab_stops`]).
 ///
 /// GPUI orders stops by when they are painted, and its tab indexes can't express this: they order a stop among all of
 /// the window's, and a tab group comes after every stop that is in none. So the element itself is painted as no stop,
@@ -1736,22 +1736,66 @@ pub(crate) fn tab_position(handle: &FocusHandle) -> impl IntoElement + use<> {
     let handle = handle.clone().tab_stop(true);
     canvas(
         |_, _, _| {},
-        move |bounds, (), window, cx| {
-            // Painted without the prepaint that would also make it the element that keys go to and that assistive
-            // technology has as focused.
-            track_raw(gpui::div(), &handle).interactivity().paint(
-                None,
-                None,
-                bounds,
-                None,
-                window,
-                cx,
-                |_, _, _| {},
-            );
-        },
+        move |bounds, (), window, cx| paint_tab_position(&handle, bounds, window, cx),
     )
     .absolute()
     .size_0()
+}
+
+/// Register Copy before pan only where the table is visible (R-7Q1B1).
+/// End and new output can move the viewport after render. A canvas covering
+/// the whole table sees the final clip even when its header is offscreen.
+/// Keep the focused control in the order so the next Tab starts there.
+pub(crate) fn table_tab_stops<E: InteractiveElement + ParentElement>(
+    table: E,
+    copy: Option<&FocusHandle>,
+    pan: Option<&FocusHandle>,
+) -> E {
+    let table = match pan {
+        Some(handle) => track_raw(table, &handle.clone().tab_stop(false)),
+        None => table,
+    };
+    let controls = [copy.cloned(), pan.cloned()];
+    table.child(
+        canvas(
+            |_, _, _| {},
+            move |bounds, (), window, cx| {
+                let clip = window.content_mask().bounds;
+                let visible = bounds.top() < clip.bottom() && bounds.bottom() > clip.top();
+                for control in controls.iter().flatten() {
+                    // A clone inherits the current shared flag. Restore it only
+                    // after the real button and pan region painted as non-stops.
+                    let handle = control.clone().tab_stop(true);
+                    if visible || handle.is_focused(window) {
+                        paint_tab_position(&handle, bounds, window, cx);
+                    }
+                }
+            },
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full(),
+    )
+}
+
+/// Paint only the position. Prepaint would take keyboard and accessibility
+/// ownership away from the control that actually handles the user's input.
+fn paint_tab_position(
+    handle: &FocusHandle,
+    bounds: Bounds<Pixels>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    track_raw(gpui::div(), handle).interactivity().paint(
+        None,
+        None,
+        bounds,
+        None,
+        window,
+        cx,
+        |_, _, _| {},
+    );
 }
 
 /// Record where `control` (of `kind`) was drawn this frame, and whether it held focus there.

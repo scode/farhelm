@@ -495,11 +495,207 @@ fn panning_does_not_follow_new_output(cx: &mut TestAppContext) {
     assert_eq!(h.pill().as_deref(), Some("↓ 2 new lines"));
 }
 
+/// The only control outside the chat in this window follows it, so Tab from
+/// there wraps into the chat just as Tab from the top bar does in the app.
+/// Twenty complete, wide tables would otherwise add forty stops on the way in.
+#[gpui::test]
+fn tab_skips_tables_above_the_reader_in_both_directions(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let tables = format!("{}\n\n", wide(1)).repeat(20);
+    let text = format!("{tables}{}", "prose\n".repeat(80));
+    h.attach(snapshot(
+        vec![reply(&text), notice("end")],
+        None,
+        Vec::new(),
+    ));
+    h.choose();
+    test_support::follow(h.cx, &Rc::new(Cell::new(focus::TabReach::EveryControl)));
+    assert!(h.editor_focused());
+    let view = h.place(super::super::view::TRANSCRIPT_STOP_LABEL);
+    let rails = h.each("Table columns");
+    assert_eq!(rails.len(), 20);
+    assert!(rails.iter().all(|bar| bar.bottom() <= view.top()));
+    assert_eq!(h.each("Copy table").len(), 20);
+    let bottom = h.scroll();
+    assert!(bottom.1 > px(0.) && bottom.0 == -bottom.1);
+    for (key, expected) in [
+        ("tab", AFTER_ID),
+        ("tab", TRANSCRIPT_STOP_ID),
+        ("tab", COMPOSER_ID),
+        ("shift-tab", TRANSCRIPT_STOP_ID),
+        ("shift-tab", AFTER_ID),
+    ] {
+        keys(h.cx, key);
+        assert!(
+            test_support::focus_in(h.cx, expected),
+            "{key} should reach {expected}"
+        );
+        assert_eq!(
+            h.scroll(),
+            bottom,
+            "focus must not scroll back to an old table"
+        );
+    }
+
+    // Bring the first tables back. Their controls belong between the outside
+    // button and Transcript again, in reading order, even on a forward walk.
+    keys(h.cx, "tab home");
+    assert_eq!(
+        test_support::focused_id(h.cx).as_deref(),
+        Some(TRANSCRIPT_STOP_ID)
+    );
+    assert_eq!(h.scroll().0, px(0.));
+    let copies: Vec<_> = test_support::frame(h.cx)
+        .into_iter()
+        .filter(|node| {
+            node.label.as_deref() == Some("Copy table") && node.bounds.bottom() <= view.bottom()
+        })
+        .map(|node| node.element_id.unwrap().to_string())
+        .collect();
+    assert!(copies.len() >= 2, "two tables are back in view");
+    keys(h.cx, "tab tab");
+    assert_eq!(test_support::focused_id(h.cx).as_deref(), Some(AFTER_ID));
+    for copy in &copies[..2] {
+        keys(h.cx, "tab");
+        assert_eq!(test_support::focused_id(h.cx).as_ref(), Some(copy));
+        keys(h.cx, "tab");
+        assert_eq!(
+            test_support::focused_id(h.cx).as_deref(),
+            copy.strip_suffix("-copy")
+        );
+    }
+}
+
+/// End scrolls after render. Asking for a frame between the keys could hide a
+/// one-frame delay in making the table at the end reachable (R-7Q1B1).
+#[gpui::test]
+fn shift_tab_reaches_the_table_end_just_revealed(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let text = format!("{}\n{}\n\n{}", wide(2), "\nprose".repeat(80), wide(2));
+    h.attach(snapshot(
+        vec![reply(&text), notice("end")],
+        None,
+        Vec::new(),
+    ));
+    h.choose();
+    assert!(h.editor_focused());
+    keys(h.cx, "shift-tab home");
+    assert_eq!(
+        test_support::focused_id(h.cx).as_deref(),
+        Some(TRANSCRIPT_STOP_ID)
+    );
+    let view = h.place(super::super::view::TRANSCRIPT_STOP_LABEL);
+    let buttons: Vec<_> = test_support::frame(h.cx)
+        .into_iter()
+        .filter(|node| node.label.as_deref() == Some("Copy table"))
+        .collect();
+    assert_eq!(buttons.len(), 2);
+    assert!(h.in_view(buttons[0].bounds));
+    assert!(buttons[1].bounds.top() > view.bottom());
+    let last = buttons[1]
+        .element_id
+        .as_deref()
+        .unwrap()
+        .strip_suffix("-copy")
+        .unwrap();
+    keys(h.cx, "end shift-tab");
+    assert_eq!(test_support::focused_id(h.cx).as_deref(), Some(last));
+    let (offset, max) = h.scroll();
+    assert_eq!(offset, -max);
+}
+
+/// Copy table is an ordinary button under the Mac keyboard setting. The pan
+/// stop is still reachable, and Option-Tab can still get to the button.
+#[gpui::test]
+fn restricted_tab_skips_copy_table_but_reaches_the_pan_stop(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(
+        vec![reply(&wide(2)), notice("end")],
+        None,
+        Vec::new(),
+    ));
+    h.choose();
+    test_support::follow(
+        h.cx,
+        &Rc::new(Cell::new(focus::TabReach::TextFieldsAndPopups)),
+    );
+    assert!(h.editor_focused());
+    let copy = h
+        .named("Copy table")
+        .unwrap()
+        .element_id
+        .unwrap()
+        .to_string();
+    let pan = copy.strip_suffix("-copy").unwrap();
+    keys(h.cx, "shift-tab shift-tab");
+    assert_eq!(test_support::focused_id(h.cx).as_deref(), Some(pan));
+    keys(h.cx, "shift-tab");
+    assert!(h.editor_focused(), "both ordinary buttons were skipped");
+    keys(h.cx, "tab");
+    assert_eq!(test_support::focused_id(h.cx).as_deref(), Some(pan));
+    keys(h.cx, "alt-shift-tab");
+    assert_eq!(
+        test_support::focused_id(h.cx).as_deref(),
+        Some(copy.as_str())
+    );
+}
+
+/// A focused button stays in the order when the user scrolls past it. Its
+/// sibling pan stop does not. Withdrawing the table itself must hand focus
+/// back to Transcript, even while the button is off screen.
+#[gpui::test]
+fn a_focused_copy_button_survives_scrolling_but_not_withdrawal(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let text = format!("{}\n\n{}", wide(2), "line\n".repeat(80));
+    h.attach(snapshot(
+        vec![reply(&text), notice("end")],
+        None,
+        Vec::new(),
+    ));
+    h.choose();
+    assert!(h.editor_focused());
+    test_support::follow(h.cx, &Rc::new(Cell::new(focus::TabReach::EveryControl)));
+    let copy = h
+        .named("Copy table")
+        .unwrap()
+        .element_id
+        .unwrap()
+        .to_string();
+    keys(h.cx, "shift-tab");
+    for withdraw in [false, true] {
+        keys(h.cx, "home shift-tab shift-tab");
+        assert_eq!(
+            test_support::focused_id(h.cx).as_deref(),
+            Some(copy.as_str())
+        );
+        h.wheel(-10000.);
+        settle(h.cx);
+        let view = h.place(super::super::view::TRANSCRIPT_STOP_LABEL);
+        assert!(h.place("Table columns").bottom() < view.top());
+        assert_eq!(
+            test_support::focused_id(h.cx).as_deref(),
+            Some(copy.as_str())
+        );
+        if withdraw {
+            h.send(replace_reply(""));
+            assert!(h.named("Copy table").is_none());
+        } else {
+            keys(h.cx, "tab");
+        }
+        assert_eq!(
+            test_support::focused_id(h.cx).as_deref(),
+            Some(TRANSCRIPT_STOP_ID)
+        );
+    }
+}
+
 /// Why this matters: a user without a pointer has to be able to reach the columns outside the pane, and must not get
 /// stuck in a table on the way through the transcript.
 ///
 /// Specified: going back from the editor reaches the transcript first, as without any table, then the wide table and then
 /// its Copy table. On the table Left and Right pan it, and Down and End scroll the transcript instead.
+/// End leaves focus on the table until Tab moves it to Transcript. The table is now out of view and the next
+/// Shift-Tab skips it.
 #[gpui::test]
 fn the_keyboard_reaches_and_pans_a_wide_table(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -521,7 +717,7 @@ fn the_keyboard_reaches_and_pans_a_wide_table(cx: &mut TestAppContext) {
     let copy = test_support::focused_id(h.cx).expect("a focused control");
     assert_eq!(copy, format!("{table}-copy"));
     keys(h.cx, "tab");
-    assert_eq!(test_support::focused_id(h.cx), Some(table));
+    assert_eq!(test_support::focused_id(h.cx).as_ref(), Some(&table));
     let titles: Vec<String> = (0..14).map(|column| format!("Title {column}")).collect();
     let stop = h.place(&format!("Table: {}", titles.join(", ")));
     let left = h.place("Title 0").left();
@@ -534,11 +730,22 @@ fn the_keyboard_reaches_and_pans_a_wide_table(cx: &mut TestAppContext) {
     let (offset, _) = h.scroll();
     keys(h.cx, "down");
     assert!(h.scroll().0 < offset);
+    assert_eq!(test_support::focused_id(h.cx).as_ref(), Some(&table));
     assert_eq!(h.place("Title 0").left(), back);
     keys(h.cx, "end");
     let (offset, max) = h.scroll();
     assert_eq!(offset, -max);
     assert!(stop.size.height > px(0.));
+    let view = h.place(super::super::view::TRANSCRIPT_STOP_LABEL);
+    assert!(h.place("Table columns").bottom() < view.top());
+    assert_eq!(test_support::focused_id(h.cx).as_ref(), Some(&table));
+    keys(h.cx, "tab");
+    assert_eq!(
+        test_support::focused_id(h.cx).as_deref(),
+        Some(TRANSCRIPT_STOP_ID)
+    );
+    keys(h.cx, "shift-tab");
+    assert_eq!(test_support::focused_id(h.cx).as_deref(), Some(AFTER_ID));
 }
 
 /// Why this matters: someone who tabbed to a table and then made the pane wider loses that stop, and with it any way

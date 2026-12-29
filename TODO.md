@@ -156,12 +156,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
     Farhelm under `R-0E2HJ`). Separately decide whether plain printed (non-OSC 8) URLs wrapped across box-drawn table
     cells also warrant multi-row reconstruction. Printed URLs already stop at box-drawing and block characters.
 
-- **Direct-agent transcript reading and copying.** Omit reply ages from copied text, preview the last 12 retained lines
-  of failed, cancelled, and running commands, keep the reader's scroll position when expanding output or opening work
-  drawers at the bottom, limit reply table Tab stops to tables currently in view, and keep open folds and scrolled-up
-  reading position across session switches even after leaving the five most recent conversations. Effort:
-  `efforts/user-experience-tweaks.md`. Plan: `plans/queue/chat-transcript-ergonomics.md`.
-
 - **Prompt editor, attachments, and question forms.** Place the cursor at the end of a kept chat draft after switching
   sessions; let only × remove an attached file, show its full name on hover, and keep pasted-N numbering continuous
   across session switches; show the slash-command menu's key hint in the menu itself; fix question-form key hints for
