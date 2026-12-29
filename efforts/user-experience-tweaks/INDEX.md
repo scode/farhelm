@@ -13,7 +13,7 @@
 - [Host setup and connections](#host-setup-and-connections) (28)
 - [Installation and updates](#installation-and-updates) (7)
 - [Keyboard and accessibility](#keyboard-and-accessibility) (6)
-- [Launch templates](#launch-templates) (14)
+- [Launch templates](#launch-templates) (11)
 - [Launcher](#launcher) (33)
 - [Notifications and feedback](#notifications-and-feedback) (2)
 - [Prompts and forms](#prompts-and-forms) (14)
@@ -454,16 +454,6 @@
   neither, and the host's details do not say it.
 
 ## Launch templates
-
-- [`save-as-template-refusal-below-fold.md`](save-as-template-refusal-below-fold.md) — In the default window, Enter on a
-  taken or spaced name in Save as template shows its refusal under the whole checklist, below the visible part, so the
-  save seems to do nothing (`templates/save_panel.rs:457`).
-
-- [`refused-template-save-reason-hidden.md`](refused-template-save-reason-hidden.md) — When the Templates dialog is tall
-  enough to scroll, the reason a save was refused appears below the visible area, so Save looks as if it did nothing.
-
-- [`added-template-field-not-focused.md`](added-template-field-not-focused.md) — After choosing a field in "+ Add
-  field", the new box does not get the keyboard, so what the user types is lost or presses a nearby button.
 
 - [`template-model-suggestions-missing-unexplained.md`](template-model-suggestions-missing-unexplained.md) — The
   template editor's Model field can show no suggestions, because the list failed to load or no agent is chosen, while

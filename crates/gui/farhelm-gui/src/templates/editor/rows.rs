@@ -358,6 +358,7 @@ impl Rows<'_> {
                 };
                 let mut controls = vec![self.choice(
                     field,
+                    &self.editor.effort_focus,
                     effort_options(fields, self.catalog),
                     literal.is_none().then_some(effort.and_then(LaunchEffortValue::known)),
                     |editor, effort: Option<LaunchEffort>, window, cx| {
@@ -389,6 +390,7 @@ impl Rows<'_> {
             Field::Yolo => vec![
                 self.choice(
                     field,
+                    &self.editor.yolo_focus,
                     vec![
                         (false, "Keeps safety checks".to_owned()),
                         (true, "YOLO".to_owned()),
@@ -451,6 +453,7 @@ impl Rows<'_> {
             .collect::<Vec<_>>();
         let drawn = self.drawn.clone();
         let control = Select::new("templates-agent", label, help, Role::ComboBox)
+            .focus(&self.editor.agent_focus)
             .options(entries)
             .chosen(chosen)
             .on_choose(move |selected, window, cx| {
@@ -475,10 +478,12 @@ impl Rows<'_> {
 
     /// A choice among `options` for `field` (the old `Choice`): segments for two to five options, a select for more,
     /// with a stored value no option offers kept as "<value> (not supported)". An absent choice opens a replacement
-    /// selector when a field displays its stored value separately. `set` makes the user's choice.
+    /// selector when a field displays its stored value separately. `set` makes the user's choice. Both presentations
+    /// take the same entry handle so Add can focus the field without predicting how many options it will have.
     fn choice<V: Clone + PartialEq + Serialize + 'static>(
         &self,
         field: Field,
+        focus: &gpui::FocusHandle,
         mut options: Vec<(V, String)>,
         chosen: Option<V>,
         set: fn(&mut Editor, V, &mut Window, &mut Context<TemplatesDialog>),
@@ -501,7 +506,7 @@ impl Rows<'_> {
             options
                 .into_iter()
                 .fold(
-                    RadioGroup::new(id, label, help.clone(), Role::Group),
+                    RadioGroup::new(id, label, help.clone(), Role::Group).focus(focus),
                     |group, (value, text)| {
                         let discards = drops_flags(&value);
                         group.option(RadioOption::new(text, help.clone(), value).discards(discards))
@@ -529,6 +534,7 @@ impl Rows<'_> {
                 .collect();
             let values: Vec<V> = options.into_iter().map(|(value, _)| value).collect();
             Select::new(id, label, help, Role::ComboBox)
+                .focus(focus)
                 .options(entries)
                 .placeholder("Choose a replacement")
                 .when_some(chosen_key, |select, index| select.chosen(index.to_string()))
@@ -685,6 +691,7 @@ impl Rows<'_> {
         }
         let mut controls = vec![self.choice(
             Field::Permissions,
+            &self.editor.permissions_focus,
             options,
             Some(fields.permissions.flatten()),
             |editor, permission: Option<LaunchPermission>, window, cx| {
@@ -741,8 +748,11 @@ impl Rows<'_> {
         );
         let mut rows = Vec::new();
         rows.extend(controls.runs_on.map(|control| {
-            self.labelled("Runs on", control.into_any_element())
-                .into_any_element()
+            self.labelled(
+                "Runs on",
+                control.focus(&self.editor.runs_on_focus).into_any_element(),
+            )
+            .into_any_element()
         }));
         rows.extend(controls.recipe.map(|control| {
             self.labelled("Recipe", control.into_any_element())

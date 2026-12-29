@@ -4,8 +4,7 @@
 //! The dialog is opened the way the list header's Templates button will open it: a button in a root view of the test's
 //! own, whose click takes a mark and calls [`super::open`] (or [`super::open_with_hint`], as a shortcut will). Every
 //! step ends in one of the shared harness's step helpers, so the focus and layer invariants are checked after each.
-//! The one test whose outcome is text layout, the number keys' digit widths, uses the real text system instead, since
-//! the test context's gives every character the same width.
+//! Tests of text layout use the real text system since the test context's gives every character the same width.
 
 use std::sync::Arc;
 
@@ -29,6 +28,7 @@ use crate::components::{Button, HoverHelp, Role};
 use crate::focus::{self, Mark};
 use crate::host_text::tests::painted_words;
 use crate::host_text::{HostSentence, HostText};
+use crate::launcher::replace_with_tests::tab_to_chip;
 use crate::session_list::host_rail::tests::texts_within;
 use crate::test_support::{self, any_open, click, frame, keys, meta, settle, started};
 use crate::{assets, bootstrap, root};
@@ -216,7 +216,7 @@ pub(super) fn open_header_with<'a>(
     helm.connect(snapshot);
     cx.run_until_parked();
     let (_, window) = test_support::open_view(cx, Header::new);
-    // Tall enough that the editor's whole pane, its status line under the panes included, fits the dialog's height
+    // Tall enough that the editor's whole pane, the pinned status line included, fits the dialog's height
     // cap (the window less 5% above and below), so tests read every line without scrolling.
     window.simulate_resize(size(px(1600.), px(1200.)));
     settle(window);
@@ -558,6 +558,144 @@ fn one_template_is_counted_in_the_singular() {
     assert_eq!(super::dialog::count_text(0), "0 templates");
 }
 
+// ---- Messages in the pinned footer ----------------------------------------------------------------------------------
+
+/// A row can have bounds in the dialog and still be clipped by the notices region's own scroll offset.
+/// Check the first row against both, including its bottom so a partly hidden refusal doesn't pass.
+fn first_message(cx: &mut VisualTestContext, selector: &'static str, height: f32) {
+    let dialog = test_support::bounds(cx, "templates");
+    let body = test_support::bounds(cx, "templates-body");
+    let region = test_support::bounds(cx, "templates-notices");
+    let row = test_support::bounds(cx, selector);
+    assert!(
+        region.top() >= body.bottom() && region.bottom() <= dialog.bottom().min(px(height)),
+        "expected pinned messages {region:?} below {body:?} in {dialog:?}"
+    );
+    assert!(
+        (row.top() - region.top()).abs() <= px(1.) && row.bottom() <= region.bottom() + px(1.),
+        "expected {selector} {row:?} at the top of {region:?}"
+    );
+}
+
+/// Save is at the bottom of a long form, while the shortcut buttons are at the top. Neither a local
+/// refusal nor a shortcut reply arriving after the user scrolled down should make them hunt for the reason.
+#[test]
+fn template_refusals_stay_in_view() {
+    use super::editor_tests::{name_focused, open_editor};
+    use farhelm_proto::launcher::TemplateDestination;
+
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut list = super::editor_tests::templates();
+        list[0].fields.destination = Some(TemplateDestination::Folder("/work".into()));
+        list[0].fields.prompt = Some("Review these changes.".into());
+        let (mut helm, cx) = open_header(cx, &list, None);
+        cx.update(|_, cx| focus::set_click_focuses_controls(true, cx));
+        cx.simulate_resize(size(px(1100.), px(760.)));
+        settle(cx);
+        open_editor(&mut helm, "template-open-codex-deep", cx);
+        assert!(name_focused(cx));
+        test_support::select_all_text(cx);
+        cx.simulate_input("webbuilder");
+        settle(cx);
+        assert_eq!(super::editor_tests::draft(cx).name, "webbuilder");
+        let at_save = |cx: &mut VisualTestContext| {
+            let body = test_support::bounds(cx, "templates-body");
+            let save = test_support::bounds(cx, "templates-save");
+            assert!(test_support::bounds(cx, "templates-name").top() < body.top());
+            assert!(save.top() >= body.top() && save.bottom() <= body.bottom() + px(1.));
+        };
+        tab_to_chip(cx, "templates-save");
+        at_save(cx);
+        keys(cx, "enter");
+        settle(cx);
+        assert!(helm.commands().is_empty());
+        assert!(painted(cx).contains("already exists"));
+        first_message(cx, "templates-editor-status", 760.);
+        at_save(cx);
+
+        keys(cx, "home");
+        click(cx, "template-bolt-codex-deep");
+        let (id, _) = one_write(&mut helm);
+        assert_eq!(
+            test_support::focused_id(cx).as_deref(),
+            Some("template-bolt-codex-deep")
+        );
+        keys(cx, "end");
+        settle(cx);
+        at_save(cx);
+        helm.reply(id, 503, Some(serde_json::json!("shortcut refused")));
+        settle(cx);
+        first_message(cx, "templates-write-refused", 760.);
+        assert!(
+            test_support::bounds(cx, "templates-editor-status").top()
+                > test_support::bounds(cx, "templates-write-refused").top()
+        );
+    });
+}
+
+/// At minimum height only the first message might be visible. The latest action should put its result
+/// first, whether it's a deletion, a refused shortcut change or a refused Undo. Between arrivals the
+/// user can still scroll to the oldest message.
+#[test]
+fn the_latest_template_message_starts_in_view() {
+    use super::editor_tests::{one, open_editor};
+    use farhelm_helm_client::Method;
+
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let list = super::editor_tests::templates();
+        let (mut helm, cx) = open_header(cx, &list, None);
+        cx.simulate_resize(size(px(720.), px(560.)));
+        let unavailable = Availability::Unavailable {
+            error: "Could not read the template list. ".repeat(40),
+        };
+        push(&mut helm, &list, unavailable, cx);
+        open_editor(&mut helm, "template-open-codex-deep", cx);
+        let region = test_support::bounds(cx, "templates-notices");
+        assert!(test_support::bounds(cx, "templates-unavailable").bottom() > region.bottom());
+        click(cx, "template-bolt-codex-deep");
+        let (id, _) = one_write(&mut helm);
+        helm.reply(id, 503, Some(serde_json::json!("shortcut refused")));
+        settle(cx);
+        first_message(cx, "templates-write-refused", 560.);
+
+        tab_to_chip(cx, "templates-delete");
+        assert!(test_support::bounds(cx, "templates-unavailable").top() > region.top());
+        keys(cx, "enter");
+        let (id, _) = one(&mut helm, Method::Delete, "/api/templates/codex-deep");
+        // The deletion succeeded but the collection read still failed. The old rows stay until a
+        // successful read, so keep the same unavailable snapshot when replying to Delete.
+        helm.reply(id, 200, None);
+        settle(cx);
+        first_message(cx, "templates-undo-notice", 560.);
+        let shortcut = test_support::bounds(cx, "templates-write-refused");
+        assert!(shortcut.top() > region.top());
+        assert!(shortcut.bottom() <= test_support::bounds(cx, "templates-unavailable").top());
+
+        tab_to_chip(cx, "templates-undo");
+        keys(cx, "end");
+        settle(cx);
+        assert!(test_support::bounds(cx, "templates-undo-notice").bottom() < region.top());
+        tab_to_chip(cx, "template-bolt-kindless");
+        assert!(test_support::bounds(cx, "templates-undo-notice").bottom() < region.top());
+        keys(cx, "space");
+        let (id, _) = one_write(&mut helm);
+        helm.reply(id, 503, Some(serde_json::json!("shortcut refused")));
+        settle(cx);
+        first_message(cx, "templates-write-refused", 560.);
+        let undo = test_support::bounds(cx, "templates-undo-notice");
+        assert!(undo.top() > region.top());
+        assert!(undo.bottom() <= test_support::bounds(cx, "templates-unavailable").top());
+
+        tab_to_chip(cx, "templates-undo");
+        keys(cx, "enter");
+        settle(cx);
+        first_message(cx, "templates-undo-notice", 560.);
+        let undo = test_support::bounds(cx, "templates-undo-notice");
+        let reason = test_support::bounds(cx, "templates-editor-status");
+        assert!(reason.top() >= undo.top() && reason.bottom() <= undo.bottom());
+    });
+}
+
 // ---- ⚡ and the number keys ------------------------------------------------------------------------------------------
 
 /// The one command sent since the last call, which must be a preference write: its id and its body.
@@ -805,7 +943,7 @@ fn the_key_menu_offers_every_key_and_moves_the_chosen_one(cx: &mut TestAppContex
     );
 }
 
-/// A refused write is reported under the panes in the helm's words, and the list goes on showing what the helm stores
+/// A refused write is reported in the pinned messages in the helm's words, and the list goes on showing what the helm stores
 /// (R-ZAXXN: a failed save is reported, then discarded).
 #[gpui::test]
 fn a_refused_write_is_reported_and_nothing_changes(cx: &mut TestAppContext) {

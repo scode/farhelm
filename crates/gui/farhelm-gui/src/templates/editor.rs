@@ -35,7 +35,7 @@
 //!   replacing a template uses `PUT` at [`template_path`]. Before sending, Save checks a new or changed name against
 //!   the new-name rule (R-G1759), then applies the draft's own checks ([`Draft::refusal`]), the helm's shape check
 //!   and finally the check for a name another template has ([`name_refusal`]). The dialog shows the first refusal or
-//!   a failed save in the status line under the panes, where the old dialog did. A failed save keeps the draft for the
+//!   a failed save in the pinned status line below the panes. A failed save keeps the draft for the
 //!   user to correct and is never retried. While the save is in flight Save is busy (it keeps focus and ignores
 //!   presses), every input is read-only, and every other edit is refused. Success makes the saved draft the baseline.
 //! - **Names are read from the store.** The templates the helm pushed are the list a new name is checked against.
@@ -269,8 +269,15 @@ pub(super) struct Editor {
     add_open: bool,
     /// "+ Add field"'s focus handle, where focus returns when Escape closes its menu.
     add_focus: FocusHandle,
+    // Add needs a target before the new row has drawn. Each choice keeps its handle whether the options fit in
+    // segments or need a select. Text inputs (including a custom agent's Effort) own their handles.
+    agent_focus: FocusHandle,
+    effort_focus: FocusHandle,
+    permissions_focus: FocusHandle,
+    yolo_focus: FocusHandle,
+    runs_on_focus: FocusHandle,
     /// Save's focus handle, so it keeps focus through a save.
-    save_focus: FocusHandle,
+    pub(super) save_focus: FocusHandle,
     /// The editor pane's own handle, never a tab stop and never focused by a press (`OnPress::Keep`): it exists only so
     /// the leave question can tell whether a control is inside the editor ([`Editor::contains`]).
     pane_focus: FocusHandle,
@@ -335,6 +342,11 @@ impl Editor {
             inputs: HashMap::new(),
             add_open: false,
             add_focus: cx.focus_handle().tab_stop(true),
+            agent_focus: cx.focus_handle().tab_stop(true),
+            effort_focus: cx.focus_handle().tab_stop(true),
+            permissions_focus: cx.focus_handle().tab_stop(true),
+            yolo_focus: cx.focus_handle().tab_stop(true),
+            runs_on_focus: cx.focus_handle().tab_stop(true),
             save_focus: cx.focus_handle().tab_stop(true),
             pane_focus: cx.focus_handle(),
             status: None,
@@ -699,12 +711,41 @@ impl Editor {
         });
     }
 
-    /// Add `field` with its starting value ([`Field::add`]) and close the add menu.
+    /// Put the keyboard in the field the user just added. It can appear well above the menu, so ask the focus
+    /// coordinator to reveal it once the new row has drawn. Only [`Field::add`] decides the starting value.
     fn add(&mut self, field: Field, window: &mut Window, cx: &mut Context<TemplatesDialog>) {
+        if self.writing.is_some() {
+            return;
+        }
+        let mark = Mark::take(cx);
         self.edit(window, cx, |editor| {
             field.add(&mut editor.draft.fields);
             editor.add_open = false;
         });
+        let target = match field {
+            Field::Agent => &self.agent_focus,
+            Field::Host => &self.runs_on_focus,
+            Field::Permissions => &self.permissions_focus,
+            // A custom agent's Approvals row has only a hint and Remove. Leave Add ready for the next field.
+            Field::Yolo if self.draft.fields.declares_custom_agent() => &self.add_focus,
+            Field::Yolo => &self.yolo_focus,
+            Field::Effort if !self.inputs.contains_key(&Text::Field(field)) => &self.effort_focus,
+            Field::Command
+            | Field::Model
+            | Field::Effort
+            | Field::Wrapper
+            | Field::Resume
+            | Field::Prompt
+            | Field::Destination
+            | Field::Name => {
+                let Some(input) = self.inputs.get(&Text::Field(field)) else {
+                    return;
+                };
+                &input.state.focus_handle(cx)
+            }
+            Field::Container => return, // Retired, never offered.
+        };
+        focus::focus_in_layer(target, &mark, window, cx);
     }
 
     /// Remove `field` ([`Field::remove`]), with the wrapper prefix's unparsed text; the Custom words' input goes with

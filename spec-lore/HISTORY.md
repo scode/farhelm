@@ -29,6 +29,10 @@ where a later entry describes one of those decisions at more length, it repeats 
 
 ## Maintainer-confirmed decisions
 
+- 2026-12-29 (R-THAAP): the maintainer chose to pin Save as template's refusals and saving status in the launcher's
+  messages area below the footer. At the default window size the old line at the end of the checklist was out of view
+  after Enter in the name field. Source: planning question save-panel-refusal-placement of template-dialog-polish.
+
 - 2026-12-29 R-8ZHNE, R-D008V, R-0RC7R, R-NBDPZ — The maintainer chose to name known sessions only in the Hosts
   questions before Delete and Suspend. The list comes from a fresh read on the press. It can be incomplete, so Delete
   still warns about every session. The Details rows stay unchanged. See the `filtered-host-session-rename-refresh`

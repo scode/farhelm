@@ -108,9 +108,10 @@ host text (`crates/gui/farhelm-gui/src/host_text.rs`), and the ticker with local
   the whole region scrolls, that region.
 - R-8AQQD: Arrows and Space stay the control's, and the keys scroll only the nearest region that takes them.
 - R-D4YBF: A focused `TextInput` gets a one-shot deferred reveal in enclosing `focus::scroll_region`s only on a user
-  edit or when a permission bar appears or changes above its form. Starting, revising or cancelling composition counts
-  in a growing box and whenever it changes an escaped copy. Show the caret line in a growing box (bounds and fallback in
-  detail), the whole field otherwise. Leave focus and subsequent manual scrolling alone.
+  edit, when a permission bar appears or changes above its form, or when Enter in Save as template's name field requests
+  a save. Starting, revising or cancelling composition counts in a growing box and whenever it changes an escaped copy.
+  Show the caret line in a growing box (bounds and fallback in detail), the whole field otherwise. Leave focus and
+  subsequent manual scrolling alone.
 - R-ZXHK1: Colors come only from theme tokens, and each component and each dialog frame has a golden screenshot.
 - R-GN61V: One dialog frame pins the answers and scrolls the body; if those do not fit, the whole frame scrolls.
 - R-AXB3B: Command dialogs share one set of parts; callers supply only text and actions.
@@ -533,8 +534,10 @@ user edit. That way the bounds include any wrapping, even of an escaped copy abo
 revising or cancelling composition counts in a growing box even without an escaped copy or a committed edit. In any
 field, changing the escaped copy during composition or on cancellation counts too. A newly presented or replaced
 permission request above an open form can push the typing line out of view without an edit. On that draw the form also
-requests a reveal after layout. The reveal moves no focus and leaves subsequent manual scrolling alone. A pointer press,
-moving the caret alone, programmatic `set_text`, idle redraws and timer ticks never trigger it.
+requests a reveal after layout. In Save as template, a fresh Enter in the name field that requests a save gets one
+reveal on the next draw. The pinned progress or refusal line can leave less room for the name. Clicking Save and
+receiving the reply request none. The reveal moves no focus and leaves subsequent manual scrolling alone. A pointer
+press, moving the caret alone, programmatic `set_text`, idle redraws and timer ticks never trigger it.
 
 For a growing box (`Field::Area` or `Field::Composer`), pass the caret line to `focus::reveal_bounds` (R-3ZXYP). Use
 Kit's documented `range_to_bounds` at the end of the selection, clamped vertically to `input_bounds()` so the outer

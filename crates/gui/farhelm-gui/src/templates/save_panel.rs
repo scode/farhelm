@@ -14,15 +14,15 @@
 //! - **Saving.** The panel warns about a host and folder from different installations as soon as both are checked.
 //!   Save makes the new-name check first, then refuses such a pair, then checks the fields by the editor's rules, then
 //!   the shape. Finally the name is checked against the store (R-6XCCZ), which already holds every template this window
-//!   saved (the helm pushes a command's changes before its reply). A refusal stays in the panel until the next edit.
-//!   The save is
-//!   `PUT /api/templates/{name}`, work under the template's key in the operation store, like the editor's save. While it
+//!   saved (the helm pushes a command's changes before its reply). A refusal stays below the launcher's footer until
+//!   the next edit. The save is `PUT /api/templates/{name}`, work under the template's key like the editor's save. While it
 //!   is in flight the panel holds still (its name field read-only, its controls busy), and so do the launcher's Cancel,
-//!   Close and Escape. The helm's refusal is said in the panel, the draft stays, and nothing is retried.
+//!   Close and Escape. On refusal the draft stays and nothing is retried.
 //! - **What the owner does.** The launcher draws the panel at the end of its scrolling body and hears two things: the
 //!   panel is done without saving (Cancel), and a template was saved (closing itself and opening Templates on it). The
 //!   launcher's dismissal hook gives open command results the first Escape or Close, then closes the panel.
 
+use std::cell::Cell;
 use std::rc::Rc;
 
 use farhelm_proto::launcher::{
@@ -90,6 +90,12 @@ pub(crate) struct SavePanel {
     error: Option<HostSentence>,
     /// Whether the save is in flight.
     saving: bool,
+    /// The launcher consumes this on the first draw of each message. Comparing the words would miss
+    /// a second press refused for the same reason after the user scrolled through older messages.
+    reveal_feedback: Cell<bool>,
+    /// Enter starts a save in the name field. A mouse click on Save can leave that same field
+    /// focused, but scrolling back to it would pull the button out from under the pointer.
+    reveal_name: bool,
     /// The window the panel is drawn in, for the save's completion, which runs outside any window's update.
     window: AnyWindowHandle,
     on_cancel: OnCancel,
@@ -117,7 +123,12 @@ impl SavePanel {
                 window,
                 cx,
                 |panel: &mut Self, event, window, cx| match event {
-                    TextInputEvent::Submitted { held: false, .. } => panel.save(window, cx),
+                    TextInputEvent::Submitted { held: false, .. } => {
+                        if !panel.saving {
+                            panel.reveal_name = true;
+                            panel.save(window, cx);
+                        }
+                    }
                     TextInputEvent::Submitted { held: true, .. } => {}
                     TextInputEvent::Changed => {
                         // Cancel and the launcher's Close change meaning as the name empties.
@@ -136,6 +147,8 @@ impl SavePanel {
             card_return: cx.focus_handle(),
             error: None,
             saving: false,
+            reveal_feedback: Cell::new(false),
+            reveal_name: false,
             window: window.window_handle(),
             on_cancel,
             on_saved,
@@ -168,6 +181,16 @@ impl SavePanel {
     /// Whether the save is in flight, when the launcher holds still.
     pub(crate) fn saving(&self) -> bool {
         self.saving
+    }
+
+    /// The launcher draws the refusal outside the scrolling checklist, next to its other messages.
+    pub(crate) fn error(&self) -> Option<&HostSentence> {
+        self.error.as_ref()
+    }
+
+    /// A save attempt and a refused reply each get one reset of the launcher's message scroll position.
+    pub(crate) fn take_feedback_reveal(&self) -> bool {
+        self.reveal_feedback.take()
     }
 
     /// Trim the checked model before even the shape check, which applies the custom agent's grammar.
@@ -222,6 +245,7 @@ impl SavePanel {
         if self.saving {
             return;
         }
+        self.reveal_feedback.set(true);
         let template = self.template(cx);
         let command = match self.refusal(&template, cx) {
             Some(reason) => Err(reason),
@@ -287,7 +311,7 @@ impl SavePanel {
         cx.notify();
     }
 
-    /// The save settled: the owner's success handler to call, or the helm's words in the panel, the launcher's draft
+    /// The save settled: the owner's success handler to call, or the helm's words below the footer, the launcher's draft
     /// kept and nothing retried (R-ZAXXN, R-9VCZC).
     fn settled(&mut self, outcome: Outcome, cx: &mut Context<Self>) -> Option<OnSaved> {
         self.saving = false;
@@ -297,6 +321,7 @@ impl SavePanel {
             // The template route answers at once and never accepts a write as long work; both mean done.
             Outcome::Done(_) | Outcome::Accepted(_) => Some(self.on_saved.clone()),
             Outcome::Refused(refusal) => {
+                self.reveal_feedback.set(true);
                 self.error =
                     Some(HostSentence::new("save-template-error-text").host(&refusal.words));
                 None
@@ -452,6 +477,10 @@ pub(super) fn folder_warning(palette: &theme::Palette) -> impl IntoElement + gpu
 
 impl Render for SavePanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // The pinned line takes height from the form. Wait for the smaller viewport.
+        if std::mem::take(&mut self.reveal_name) {
+            self.name.reveal_after_layout(window, cx);
+        }
         let palette = theme::palette(cx);
         let offered: Vec<Field> = Field::ALL
             .into_iter()
@@ -559,17 +588,6 @@ impl Render for SavePanel {
                 )
             }))
             .children(self.folder_conflict().then(|| folder_warning(palette)))
-            .children(self.error.clone().map(|error| {
-                div()
-                    .id("save-template-error")
-                    .debug_selector(|| "save-template-error".into())
-                    .role(Role::Alert)
-                    .aria_label(error.accessible_name())
-                    .text_size(metrics::TEXT_SM)
-                    .line_height(px(SMALL_LINE_HEIGHT))
-                    .text_color(theme::color(palette.warn_bright))
-                    .child(error)
-            }))
             .child(
                 div()
                     .flex()

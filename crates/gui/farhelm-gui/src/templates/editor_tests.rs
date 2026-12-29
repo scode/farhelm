@@ -722,6 +722,159 @@ fn add_field_offers_unset_fields_and_escape_closes_only_its_menu(cx: &mut TestAp
     );
 }
 
+/// Choose a field without a pointer. Leave focus wherever the editor put it so the test can send the next key.
+fn add_by_keyboard(cx: &mut VisualTestContext, field: &str) {
+    use crate::launcher::replace_with_tests::tab_to_chip;
+
+    tab_to_chip(cx, "templates-add");
+    keys(cx, "enter");
+    assert!(drawn(cx, "templates-add-menu"));
+    tab_to_chip(cx, &format!("templates-add-{field}"));
+    keys(cx, "enter");
+    assert!(!drawn(cx, "templates-add-menu"));
+}
+
+/// The menu is below every field. Adding Model to a long template must bring its input back on screen and take
+/// typing immediately, even when the entire row after the insertion point was already above the viewport.
+#[test]
+fn adding_model_above_the_viewport_reveals_it_for_typing() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let saved = template(
+            "long",
+            TemplateFields {
+                kind: Some(LauncherKind::Agent),
+                effort: Some(None),
+                permissions: Some(None),
+                wrapper_prefix: Some(None),
+                prompt: Some("first line\nsecond line\nthird line\nfourth line".into()),
+                host: Some("host".into()),
+                destination: Some(TemplateDestination::Folder("~".into())),
+                name: Some("review".into()),
+                ..TemplateFields::default()
+            },
+        );
+        let (mut helm, cx) = open_header(cx, &[saved], None);
+        open_editor(&mut helm, "template-open-long", cx);
+        cx.simulate_resize(gpui::size(gpui::px(1100.), gpui::px(560.)));
+        settle(cx);
+        crate::launcher::replace_with_tests::tab_to_chip(cx, "templates-add");
+        let body = test_support::bounds(cx, "templates-body");
+        let effort = test_support::bounds(cx, "templates-field-effort");
+        assert!(effort.bottom() < body.top(), "{effort:?} in {body:?}");
+        add_by_keyboard(cx, "model");
+        assert!(test_support::focus_in(cx, "templates-model"));
+        let body = test_support::bounds(cx, "templates-body");
+        let model = test_support::bounds(cx, "templates-model");
+        assert!(
+            model.top() >= body.top() && model.bottom() <= body.bottom(),
+            "{model:?} in {body:?}"
+        );
+        cx.simulate_input("my-model");
+        settle(cx);
+        assert_eq!(draft(cx).fields.model, Some(Some("my-model".into())));
+    });
+}
+
+/// With no agent chosen, Approvals needs a list. Focus must land on the closed select without changing the
+/// reset. The first arrow opens it. Agent type takes Space the same way, keeping its starting agent.
+#[gpui::test]
+fn added_selects_take_the_next_key_without_changing_the_choice(cx: &mut TestAppContext) {
+    let (mut helm, cx) = open_header(cx, &templates(), None);
+    open_editor(&mut helm, "templates-new", cx);
+    add_by_keyboard(cx, "permissions");
+    assert_eq!(
+        test_support::focused_id(cx).as_deref(),
+        Some("templates-permissions")
+    );
+    assert_eq!(draft(cx).fields.permissions, Some(None));
+    keys(cx, "down");
+    assert_eq!(
+        test_support::focused_id(cx).as_deref(),
+        Some("templates-permissions-option-0")
+    );
+    assert_eq!(draft(cx).fields.permissions, Some(None));
+    keys(cx, "escape");
+
+    add_by_keyboard(cx, "agent");
+    assert_eq!(
+        test_support::focused_id(cx).as_deref(),
+        Some("templates-agent")
+    );
+    let first = LaunchHarness::BUILT_INS[0];
+    assert_eq!(draft(cx).fields.agent, Some(first));
+    keys(cx, "space");
+    let option = format!(
+        "templates-agent-option-{}",
+        crate::launcher::draft::harness_label(first)
+    );
+    assert_eq!(test_support::focused_id(cx), Some(option));
+    assert_eq!(draft(cx).fields.agent, Some(first));
+}
+
+/// With a short catalog, Effort and Runs on are groups of buttons. Tab must reach the next option from the
+/// first, still without changing the draft. Only Space applies it.
+#[gpui::test]
+fn added_segments_start_on_the_first_button_and_wait_for_space(cx: &mut TestAppContext) {
+    let (mut helm, cx) = open_header(cx, &templates(), None);
+    open_editor(&mut helm, "template-open-kindless", cx);
+    add_by_keyboard(cx, "effort");
+    assert_eq!(
+        test_support::focused_id(cx).as_deref(),
+        Some("templates-effort-Default")
+    );
+    keys(cx, "tab");
+    assert_eq!(
+        test_support::focused_id(cx).as_deref(),
+        Some("templates-effort-Low")
+    );
+    assert_eq!(draft(cx).fields.effort, Some(None));
+    keys(cx, "space");
+    assert_eq!(
+        draft(cx).fields.effort,
+        Some(Some(LaunchEffort::Low.into()))
+    );
+
+    add_by_keyboard(cx, "host");
+    assert_eq!(
+        test_support::focused_id(cx).as_deref(),
+        Some("templates-runs-on-Existing host")
+    );
+    keys(cx, "tab");
+    assert_eq!(
+        test_support::focused_id(cx).as_deref(),
+        Some("templates-runs-on-New sandbox")
+    );
+    assert_eq!(draft(cx).fields.host.as_deref(), Some(""));
+    assert_eq!(target(cx), None);
+    keys(cx, "space");
+    assert!(target(cx).is_some());
+}
+
+/// A custom agent's Effort is a text box, even though a built-in agent in the same editor would have a choice.
+/// The first word typed after adding it must reach the draft.
+#[gpui::test]
+fn adding_custom_effort_focuses_its_text_input(cx: &mut TestAppContext) {
+    let saved = template(
+        "custom",
+        TemplateFields {
+            kind: Some(LauncherKind::Agent),
+            agent: Some(LaunchHarness::Custom),
+            custom_agent: Some(Some("acme".into())),
+            ..TemplateFields::default()
+        },
+    );
+    let (mut helm, cx) = open_header(cx, &[saved], None);
+    open_editor(&mut helm, "template-open-custom", cx);
+    add_by_keyboard(cx, "effort");
+    assert!(test_support::focus_in(cx, "templates-effort"));
+    cx.simulate_input("deep");
+    settle(cx);
+    assert_eq!(
+        draft(cx).fields.effort,
+        Some(Some("deep".to_owned().into()))
+    );
+}
+
 /// R-BKGDB: "Incompatible template fields stay visible and prevent saving until corrected or removed", and the switch
 /// "never clears fields" (the old control). Specified: switching an agent template to Command keeps its model and
 /// effort, each saying under it why it does not fit, and Save is refused with the first such field's reason.
@@ -1312,7 +1465,8 @@ fn a_command_templates_agent_type_offers_only_declarable_types(cx: &mut TestAppC
     }
 }
 
-/// An old No must stay visible until repaired. Adding Approvals to the repaired template offers the valid answer.
+/// An old No must stay visible until repaired. Adding Approvals to the repaired template gives the only valid
+/// answer. With no choice to edit, the keyboard returns to Add so Enter can't remove the field again.
 #[gpui::test]
 fn a_custom_command_template_can_repair_its_old_yolo_answer(cx: &mut TestAppContext) {
     let custom = template(
@@ -1352,8 +1506,11 @@ fn a_custom_command_template_can_repair_its_old_yolo_answer(cx: &mut TestAppCont
         None,
         "selecting Custom leaves Approvals absent"
     );
-    click(cx, "templates-add");
-    click(cx, "templates-add-yolo");
+    add_by_keyboard(cx, "yolo");
+    assert_eq!(
+        test_support::focused_id(cx).as_deref(),
+        Some("templates-add")
+    );
     assert_eq!(draft(cx).fields.yolo, Some(true));
     click(cx, "templates-save");
     let saved = saves(&mut helm);
@@ -2210,18 +2367,16 @@ fn an_escaped_field_keeps_its_raw_value_until_replaced(cx: &mut TestAppContext) 
 }
 
 /// R-FFS9P: the initial prompt is "a growing multiline box", and "Newline and tab remain editable".
-/// Specified: Enter in the prompt types a line break rather than saving, and the template is saved with the prompt's
-/// lines as typed.
+/// Typing immediately after adding Initial prompt must reach the new box. Enter there inserts a line break,
+/// and the template is saved with the prompt's lines as typed.
 #[gpui::test]
 fn the_initial_prompt_keeps_its_line_breaks(cx: &mut TestAppContext) {
     let (mut helm, cx) = open_header(cx, &templates(), None);
     open_editor(&mut helm, "templates-new", cx);
     cx.simulate_input("prompted");
     settle(cx);
-    click(cx, "templates-add");
-    click(cx, "templates-add-prompt");
-    click(cx, "templates-prompt");
-    settle(cx);
+    add_by_keyboard(cx, "prompt");
+    assert!(test_support::focus_in(cx, "templates-prompt"));
     cx.simulate_input("first line");
     keys(cx, "enter");
     cx.simulate_input("second line");

@@ -9,8 +9,8 @@
 //!
 //! - **The frame.** The shared dialog frame with the Templates tile, the title "Templates", the old summary and the
 //!   header's Close, 960 pixels wide at most. Its body holds the help paragraph, an optional hint line (set when a
-//!   shortcut opened the dialog, [`Hint`]), the two panes and the list's unavailable line. The editor
-//!   carries its own action row, so the frame has a footer only while a deletion's Undo is offered.
+//!   shortcut opened the dialog, [`Hint`]) and both panes, including the editor's action row. Undo, refusals,
+//!   editor status and a failed template read stay in the pinned footer, newest first (R-KRDZQ).
 //! - **The list.** "+ New template", then every template the helm pushed, in its order (by name), each drawn as its
 //!   name over its summary ([`super::summary`]); a count under the list. Each row is a button that opens its template
 //!   in the editor, drawn pressed while the editor holds that template; opening the row the editor already holds does
@@ -18,7 +18,7 @@
 //!   written them, so they are drawn through the host-text element.
 //! - **The editor** ([`super::editor`]) beside the list: "Choose a template to edit, or make a new one." until a row or
 //!   "+ New template" opens one. Focus goes to its name field when it opens. What it refuses or the helm refuses of a
-//!   save is said in the status line under the panes.
+//!   save is said in the pinned status line.
 //! - **Leaving an edited draft** ([`Departure`]): another row, "+ New template", Duplicate, the header Close and
 //!   Escape first ask "Save these changes before leaving?" with Keep editing, Discard and Save, in that reading order,
 //!   focus starting on Save (R-W310D), centered over the dialog, when the draft holds edits Save would store
@@ -43,7 +43,7 @@
 //! - **⚡ and the number keys.** Each row starts with its bolt and its number-key button ([`super::shortcuts`]). The
 //!   bolt marks or unmarks the template; the key button opens a menu of No shortcut and the ten keys, each saying which
 //!   template holds it. Both write the helm's shared preferences, one write at a time, and show what the store holds,
-//!   never what was just clicked. A refused write is said under the panes in the helm's words. While the helm's
+//!   never what was just clicked. A refused write is pinned in the helm's words. While the helm's
 //!   preferences are unavailable, or before they have arrived, neither is sent and the same line says why.
 //!
 //! NOTE: The old list's Retry beside a failed read is not ported: the helm pushes its templates again whenever they
@@ -215,9 +215,39 @@ pub struct TemplatesDialog {
     /// go one at a time until it settles. A connection reset closes the dialog, so a completion that never runs cannot
     /// leave it set.
     restoring: bool,
-    /// The status line's sentence once no editor is open to hold it: why an Undo was refused. Cleared when a template
+    /// Why an Undo was refused, even if the offer has since expired. Cleared when a template
     /// opens, and when the next Save, Delete or Undo starts, as the old dialog cleared its one line.
     status: Option<HostSentence>,
+    notices: Notices,
+}
+
+/// The order belongs to the dialog. The messages themselves still come from the editor, Undo and the live stores.
+#[derive(Default)]
+struct Notices {
+    newest_first: Vec<Notice>,
+    reveal: bool,
+    /// Keep only a fingerprint for detecting a changed reason. The error itself belongs to the
+    /// pushed collection (R-H800G) and the dialog always draws the live value.
+    read_error: Option<u64>,
+}
+
+/// Each source owns at most one row. A refused Undo and the offer it answers share a row.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Notice {
+    Shortcut,
+    Editor,
+    Unavailable,
+    Undo,
+}
+
+impl Notices {
+    /// Record the event even when the same action failed twice in the same words. Comparing drawn frames
+    /// would miss that retry and lose the order of two changes that arrive between draws.
+    fn posted(&mut self, notice: Notice) {
+        self.newest_first.retain(|old| *old != notice);
+        self.newest_first.insert(0, notice);
+        self.reveal = true;
+    }
 }
 
 /// Where leaving the editor goes ([`TemplatesDialog::leave`]): every way out that asks about an edited draft first,
@@ -333,6 +363,7 @@ fn open_dialog(
         undo: None,
         restoring: false,
         status: None,
+        notices: Notices::default(),
     });
     let container = cx.focus_handle();
     let layer = layers::open_dialog(
@@ -475,6 +506,25 @@ impl TemplatesDialog {
     /// Watch through questions too. Discarding edits to duplicate a replacement would lose the user's draft.
     fn observe_store(&mut self, cx: &mut Context<Self>) {
         self.sync_editor_source(cx);
+        // The observer also runs once at open, so a read failure already present gets its place
+        // before any later refusal. Unrelated pushes must leave the user's scroll position alone.
+        use std::hash::{BuildHasher as _, BuildHasherDefault, DefaultHasher};
+        let error = session::current_store(cx).and_then(|store| {
+            let meta = store.read(cx).collections().meta(Collection::Templates)?;
+            match &meta.availability {
+                Availability::Unavailable { error } => {
+                    Some(BuildHasherDefault::<DefaultHasher>::default().hash_one(error))
+                }
+                Availability::Available => None,
+            }
+        });
+        if error != self.notices.read_error {
+            self.notices.read_error = error;
+            if error.is_some() {
+                self.notices.posted(Notice::Unavailable);
+            }
+            cx.notify();
+        }
     }
 
     /// Only a readable absence breaks the association with a stored template (R-Y3VFW). Action handlers
@@ -517,6 +567,7 @@ impl TemplatesDialog {
             return false;
         }
         editor.set_status("Can’t duplicate this template because it was deleted.");
+        self.notices.posted(Notice::Editor);
         self.status = None;
         cx.notify();
         true
@@ -540,9 +591,15 @@ impl TemplatesDialog {
             return false;
         }
         self.status = None;
-        self.editor
-            .as_mut()
-            .is_some_and(|editor| editor.save(self.catalog.as_deref(), window, cx))
+        let Some(editor) = self.editor.as_mut() else {
+            return false;
+        };
+        let sent = editor.save(self.catalog.as_deref(), window, cx);
+        // A clean draft ignores Save and can still have an older refusal on screen.
+        if editor.status().is_some() && editor.dirty() {
+            self.notices.posted(Notice::Editor);
+        }
+        sent
     }
 
     /// Delete by name with the Undo promise from the shown footer. The footer checks its editor's identity, but
@@ -564,6 +621,7 @@ impl TemplatesDialog {
         };
         if editor.previous().is_none() {
             editor.set_status("This template has already been deleted.");
+            self.notices.posted(Notice::Editor);
             self.status = None;
             cx.notify();
             return;
@@ -574,6 +632,9 @@ impl TemplatesDialog {
         if kind == DeleteKind::Restorable {
             self.status = None;
             editor.delete(kind, window, cx);
+            if editor.status().is_some() {
+                self.notices.posted(Notice::Editor);
+            }
             return;
         }
 
@@ -637,6 +698,7 @@ impl TemplatesDialog {
                     if editor.is_writing() {
                         dialog.deleting = Some(attempt);
                     } else {
+                        dialog.notices.posted(Notice::Editor);
                         attempt.failed(
                             editor.status().cloned().unwrap_or_else(|| {
                                 editor::said("Couldn’t start deletion. Try again.")
@@ -693,6 +755,7 @@ impl TemplatesDialog {
                 }
             }
             Ended::Stopped => {
+                self.notices.posted(Notice::Editor);
                 self.leaving = None;
                 if editor.take_missing_while_writing() {
                     editor.detach_deleted_original();
@@ -705,6 +768,9 @@ impl TemplatesDialog {
                 self.editor = None;
                 self.leaving = None;
                 self.undo = undo.map(|template| self.offer_undo(*template, cx));
+                if self.undo.is_some() {
+                    self.notices.posted(Notice::Undo);
+                }
                 focus::focus_in_layer(&self.new_focus, &mark, window, cx);
             }
         }
@@ -951,6 +1017,7 @@ impl TemplatesDialog {
         });
         cx.notify();
         if self.status.is_some() {
+            self.notices.posted(Notice::Undo);
             return;
         }
         let (Some(command), Some(operations)) = (
@@ -986,6 +1053,7 @@ impl TemplatesDialog {
                                 }
                                 Outcome::Refused(refusal) => {
                                     dialog.status = Some(editor::helm_said(&refusal.words));
+                                    dialog.notices.posted(Notice::Undo);
                                 }
                             }
                             cx.notify();
@@ -1294,6 +1362,7 @@ impl TemplatesDialog {
                 self.unread_refusal = Some(unread.appended_to(
                     HostSentence::new("templates-write-refused").text(write.unread()),
                 ));
+                self.notices.posted(Notice::Shortcut);
                 cx.notify();
                 None
             }
@@ -1316,8 +1385,16 @@ impl TemplatesDialog {
         let (Some(operations), Ok(command)) = (session::current_operations(cx), command) else {
             return;
         };
+        let dialog = cx.weak_entity();
         let started = operations.update(cx, |operations, cx| {
-            operations.start(&OpKey::preferences(), command, cx, |_, _| {})
+            operations.start(&OpKey::preferences(), command, cx, move |settled, cx| {
+                if matches!(settled.outcome, Outcome::Refused(_)) {
+                    let _ = dialog.update(cx, |dialog, cx| {
+                        dialog.notices.posted(Notice::Shortcut);
+                        cx.notify();
+                    });
+                }
+            })
         });
         match started {
             Ok(()) => {
@@ -1664,17 +1741,20 @@ impl Render for TemplatesDialog {
                     .child(small(text)),
             );
         }
-        body = body.child(panes);
+        let mut frame = DialogFrame::new("templates", "Templates", body.child(panes), Vec::new());
+        // Only messages still live in this frame get a row. Their order survives the removal of an
+        // unrelated message and the change from an Undo offer to just its refusal on expiry.
+        let mut messages = Vec::new();
         if let Some(refused) = refused {
-            // A refused mark or key: the helm's words, or why the bindings could not be read, under the panes, until
-            // the next preference write.
-            body = body.child(
+            messages.push((
+                Notice::Shortcut,
                 div()
                     .debug_selector(|| "templates-write-refused".into())
                     .text_size(metrics::TEXT_SM)
                     .text_color(theme::color(palette.warn))
-                    .child(refused),
-            );
+                    .child(refused)
+                    .into_any_element(),
+            ));
         }
         // Keep a refused Undo beside its button. Once the offer expires, its reason still belongs in the
         // ordinary status line. Only mount the sentence once, since it has its own element id.
@@ -1691,12 +1771,17 @@ impl Render for TemplatesDialog {
             if editor_status.is_none() && self.undo.is_some() {
                 undo_status = Some(line);
             } else {
-                body = body.child(line);
+                let source = if editor_status.is_some() {
+                    Notice::Editor
+                } else {
+                    Notice::Undo
+                };
+                messages.push((source, line.into_any_element()));
             }
         }
         if let Some(error) = unavailable {
-            // `.templates-error`: the helm's own words, in the warning color, below both panes.
-            body = body.child(
+            messages.push((
+                Notice::Unavailable,
                 div()
                     .debug_selector(|| "templates-unavailable".into())
                     .text_size(metrics::TEXT_SM)
@@ -1705,62 +1790,93 @@ impl Render for TemplatesDialog {
                         HostSentence::new("templates-unavailable")
                             .text("Templates unavailable: ")
                             .host(&HostText::from_host(error)),
-                    ),
-            );
+                    )
+                    .into_any_element(),
+            ));
         }
-        let mut frame = DialogFrame::new("templates", "Templates", body, Vec::new());
         if let Some(undo) = &self.undo {
             // Focus returns to the top of the list on Delete. A notice below the last row can spend its entire
             // lifetime off screen. Keep the button alongside the text even when the name takes all the space left.
             let weak = cx.weak_entity();
             const HELP: &str = "Undo lasts about 10 seconds, or until you close Templates or delete another template.";
+            messages.push((
+                Notice::Undo,
+                div()
+                    .id("templates-undo-notice")
+                    .debug_selector(|| "templates-undo-notice".into())
+                    .role(Role::Status)
+                    // The dialog's body sets this size; its footer sets none.
+                    .text_size(metrics::TEXT_SM)
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(
+                                HostSentence::new("templates-undo-text")
+                                    .text("Deleted ")
+                                    .host(&HostText::from_host(undo.template.name.clone()))
+                                    .text("."),
+                            )
+                            .child(
+                                div()
+                                    .id("templates-undo-help")
+                                    .debug_selector(|| "templates-undo-help".into())
+                                    .role(Role::Label)
+                                    .aria_label(HELP)
+                                    .child(small(HELP.into())),
+                            )
+                            .children(undo_status),
+                    )
+                    .child(
+                        Button::new(
+                            "templates-undo",
+                            "Undo",
+                            HoverHelp::tooltip("Restore the deleted template"),
+                            Role::Button,
+                        )
+                        .tier(Tier::Neutral)
+                        .busy(busy)
+                        .on_click(move |_, window, cx| {
+                            let _ = weak.update(cx, |dialog, cx| dialog.restore(window, cx));
+                        }),
+                    )
+                    .into_any_element(),
+            ));
+        }
+        if !messages.is_empty() {
+            messages.sort_by_key(|(source, _)| {
+                self.notices.newest_first.iter().position(|n| n == source)
+            });
             frame = frame
                 .notices(
                     div()
-                        .id("templates-undo-notice")
-                        .debug_selector(|| "templates-undo-notice".into())
-                        .role(Role::Status)
-                        // The dialog's body sets this size; its footer sets none.
-                        .text_size(metrics::TEXT_SM)
                         .flex()
-                        .items_center()
-                        .gap(px(10.))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .child(
-                                    HostSentence::new("templates-undo-text")
-                                        .text("Deleted ")
-                                        .host(&HostText::from_host(undo.template.name.clone()))
-                                        .text("."),
-                                )
-                                .child(
-                                    div()
-                                        .id("templates-undo-help")
-                                        .debug_selector(|| "templates-undo-help".into())
-                                        .role(Role::Label)
-                                        .aria_label(HELP)
-                                        .child(small(HELP.into())),
-                                )
-                                .children(undo_status),
-                        )
-                        .child(
-                            Button::new(
-                                "templates-undo",
-                                "Undo",
-                                HoverHelp::tooltip("Restore the deleted template"),
-                                Role::Button,
-                            )
-                            .tier(Tier::Neutral)
-                            .busy(busy)
-                            .on_click(move |_, window, cx| {
-                                let _ = weak.update(cx, |dialog, cx| dialog.restore(window, cx));
-                            }),
-                        ),
+                        .flex_col()
+                        .gap(px(CONTENT_GAP))
+                        .children(messages.into_iter().map(|(_, row)| row)),
                 )
-                // A long name with a refusal can outgrow the capped region, so Page Down on Undo scrolls it (R-W4PPP).
-                .notices_stop("Deleted template");
+                .notices_stop("Templates messages");
+            // Reset only on the first draw after a posting. From there Page Down must be able to
+            // reach the end of a long refusal, including one inside the Undo offer.
+            if std::mem::take(&mut self.notices.reveal) {
+                frame = frame.notices_from_start();
+                // The first refusal shrinks the form from below. Keep the focused Save button
+                // above the new footer, without moving focus or undoing later manual scrolling.
+                if self.notices.newest_first.first() == Some(&Notice::Editor)
+                    && let Some(editor) = &self.editor
+                    && editor.save_focus.is_focused(window)
+                {
+                    let save = editor.save_focus.clone();
+                    window.defer(cx, move |window, cx| {
+                        if save.is_focused(window) {
+                            focus::reveal_control(&save, window, cx);
+                        }
+                    });
+                }
+            }
         }
 
         let writing = self.writing(cx);

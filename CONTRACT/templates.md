@@ -68,7 +68,8 @@ template commands are in the agent CLI parts.
   stored as its recipe and place, never a host; a host without usable install identity is omitted.
 - R-THAAP: Save as template refuses a taken name without overwriting. It warns and refuses when both Host and
   Destination are checked and their installations differed when the panel opened (R-EJQPF). Enter in the name field
-  saves without launching. Success opens the template in the editor.
+  saves without launching. Refusals and saving status stay pinned in the launcher's notices region below the footer.
+  Success opens the template in the editor.
 
 **The Templates dialog**
 
@@ -94,7 +95,7 @@ template commands are in the agent CLI parts.
   and Keep editing or Escape returns focus to where it was inside the editor, or to Name when focus was outside the
   editor (exceptions in detail).
 - R-KRDZQ: The Templates dialog's shared header supplies Close, and the whole editor, including its action footer,
-  scrolls within the dialog.
+  scrolls within the dialog. Refusals, the editor's status and a failed template read stay pinned below it.
 - R-F39RC: Duplicate opens an unsaved copy named `<name>-copy`, then `<name>-copy-2` and so on, with whitespace, `/` and
   `\` replaced by `-`.
 - R-F116A: Template Delete is immediate with about ten seconds of in-dialog undo (not Delete permanently); undo refuses
@@ -399,10 +400,11 @@ test:crates/gui/farhelm-gui/src/templates/save_tests.rs::the_panel_says_why_a_pl
 ### R-THAAP: Saving from the launcher
 
 Escape returns to the launcher. Successful saving closes the launcher and opens the new template in the Templates
-editor; errors preserve the launcher draft. When it opens on a draft whose folder is bound to a previous installation of
-that host row (R-EJQPF), Save as template warns, and refuses to save while both Host and Destination are checked.
-Unchecking either ends that at once. Choosing the host or folder again ends it once the panel is reopened, since an open
-panel keeps the host identity and folder it captured.
+editor; errors preserve the launcher draft. Refusals and the saving status appear in the launcher's pinned notices
+region below the footer so they stay visible without scrolling away from the form (R-169ME, R-E3V4R). When it opens on a
+draft whose folder is bound to a previous installation of that host row (R-EJQPF), Save as template warns, and refuses
+to save while both Host and Destination are checked. Unchecking either ends that at once. Choosing the host or folder
+again ends it once the panel is reopened, since an open panel keeps the host identity and folder it captured.
 
 enforced_by: test:crates/gui/farhelm-gui/src/templates/save_tests.rs::a_spaced_or_taken_name_is_refused_without_a_write,
 test:crates/gui/farhelm-gui/src/templates/save_tests.rs::a_moved_folder_saves_only_apart_from_its_host,
@@ -411,7 +413,9 @@ test:crates/gui/farhelm-gui/src/templates/save_tests.rs::reopening_after_a_host_
 test:crates/gui/farhelm-gui/src/launcher/folder_default_tests.rs::picking_the_host_again_allows_saving_a_pending_default,
 test:crates/gui/farhelm-gui/src/templates/save_tests.rs::enter_saves_the_checked_fields_and_opens_the_new_template,
 test:crates/gui/farhelm-gui/src/templates/save_tests.rs::a_refused_save_is_reported_and_keeps_the_launcher,
-test:crates/gui/farhelm-gui/src/templates/save_tests.rs::escape_closes_the_panel_and_keeps_the_launcher
+test:crates/gui/farhelm-gui/src/templates/save_tests.rs::escape_closes_the_panel_and_keeps_the_launcher,
+test:crates/gui/farhelm-gui/src/templates/save_tests.rs::save_feedback_stays_in_view,
+test:crates/gui/farhelm-gui/src/templates/save_tests.rs::save_feedback_reveals_once_over_scrolled_launch_messages
 
 ### R-7TM3J: The Templates dialog
 
@@ -539,7 +543,12 @@ test:crates/gui/farhelm-gui/src/templates/leave_tests.rs::keep_editing_returns_f
 
 ### R-KRDZQ: The dialog's frame
 
-enforced_by: test:crates/gui/farhelm-gui/src/templates/dialog_tests.rs::the_header_close_closes_the_dialog, review
+A save or shortcut change can be refused while the editor is scrolled to its end, so the reason must not depend on the
+scroll position.
+
+enforced_by: test:crates/gui/farhelm-gui/src/templates/dialog_tests.rs::the_header_close_closes_the_dialog,
+test:crates/gui/farhelm-gui/src/templates/dialog_tests.rs::template_refusals_stay_in_view,
+test:crates/gui/farhelm-gui/src/templates/dialog_tests.rs::the_latest_template_message_starts_in_view, review
 
 ### R-F39RC: Duplicate's name
 

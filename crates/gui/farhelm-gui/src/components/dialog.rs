@@ -603,8 +603,8 @@ impl RenderOnce for DialogFrame {
             ))
             .into_any_element(),
         };
-        // An empty footer takes no space. Templates only needs one for Undo, since the editor carries its own
-        // action row inside the body (R-KRDZQ).
+        // An empty footer takes no space. Templates keeps its actions in the scrolling editor but pins Undo,
+        // refusals, editor status and a failed template read here (R-KRDZQ).
         let has_row = !self.answers.is_empty()
             || self.note.is_some()
             || self.footer_lead.is_some()
