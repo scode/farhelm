@@ -9,6 +9,10 @@ where a later entry describes one of those decisions at more length, it repeats 
 
 ## Maintainer-confirmed decisions
 
+- 2026-12-28 (R-ZHVGQ, R-N0Z5E, R-SCEC9, R-AM9XZ, R-0QQ0X) The maintainer accepted that a child permission wait can hide
+  an active main Codex turn. Tracking it independently across work checks would add disproportionate complexity. See
+  triage outcome `trailing-child-permission-waits-hide-active.md`.
+
 - 2026-12-28 (R-9ANMT, R-0JKHE, R-G6YCY) The maintainer accepted losing a base selected during a build or preparation.
   Copying an unfinished snapshot from Tensorlake is unsupported, and keeping recorded snapshots after cleanup could
   leave charges the helm cannot track. See triage outcome `trailing-later-rebuild-delete-snapshot-already.md`.

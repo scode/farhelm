@@ -521,6 +521,10 @@ in extra shell tabs still resets the timer. Processes in those tabs do not block
 remains eligible. Traffic through outbound or localhost tunnels and file downloads are not activity signals, so a
 sandbox used only through them can be suspended; its tunnel listeners stay and work again after Resume (R-8K2DW).
 
+Accepted gap: in Codex (Farhelm), when only a subagent awaits permission and no other subagent or outliving command
+runs, an active main turn reads Waiting without confirmed background work. That turn alone does not prevent automatic
+suspension (R-ZHVGQ, R-N0Z5E, R-SCEC9).
+
 An open voice recording counts on the target host just like an upload (R-2P4J5). The desktop app tells the helm when the
 recording opens and ends. Opening the microphone and listening block idle suspension. A kept recording (R-3J7J9) does
 not. The full idle interval starts over when the recording ends or is cancelled. If the window disconnects from the

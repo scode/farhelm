@@ -636,8 +636,8 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
   and authoritative Unknown once refused for good or until a later launch found after a restore first reports, unless
   Error applies (a gone host reads Exited); Stop while starting, `agent_ended`, and R-BDDCN precedence in detail). A
   pending permission or blocking form takes precedence over Running. Report confirmed background work separately even
-  while Waiting, and incomplete coverage separately again. After a failed start send only Codex refusals and targeted
-  containment interrupts (detail).
+  while Waiting (accepted Codex child-permission gap in detail), and incomplete coverage separately again. After a
+  failed start send only Codex refusals and targeted containment interrupts (detail).
 - R-KS6WW: `terminal_missing` is set once nothing serves the agent's host or no runtime runs for it.
 - R-8SQ2T: Stdout closing with no exit within five seconds is an Error quoting stderr, unless the run already failed;
   stderr closing is not; while starting, up to 40 nonblank stderr lines show as checkout-preparation notices, and
@@ -809,6 +809,11 @@ their turn ends, including work outside the visible rows (R-ZE9PQ). A child wait
 count, even before its status catches up with its request. A sibling can still be running. Match a command's completion
 by thread, turn and item even after a new turn starts. A root turn ending or being interrupted doesn't by itself end a
 command.
+
+Accepted gap: in Codex (Farhelm), when only a linked subagent awaits permission and no other subagent or outliving
+command is running, the session reads Waiting with `has_background_work` false. Even an active or steered main turn then
+goes uncounted by Stop, Restart, Suspend and automatic suspension. This avoids separate main turn tracking across
+confirmed and uncertain work checks (R-ZHVGQ, R-SCEC9).
 
 Report `background_work_unknown` separately when tracking is incomplete, including after a gap, on tracking overflow,
 while checking an early activity report or when a linked child's state is unknown. Missing evidence blocks automatic

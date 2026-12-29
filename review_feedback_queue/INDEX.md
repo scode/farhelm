@@ -77,10 +77,6 @@ consequences.
   output kept during resizing can disappear on supervisor restart even when the entire checkpoint fits and no output
   scrolled.
 
-- [`trailing-child-permission-waits-hide-active.md`](trailing-child-permission-waits-hide-active.md) — When the only
-  child waits for approval, the main agent can still take a new task and work on it. Restart can kill that work without
-  asking. A sandbox can also suspend mid-task.
-
 - [`trailing-cancelling-quit-tunnel-warning-expires.md`](trailing-cancelling-quit-tunnel-warning-expires.md) — When an
   approval expires behind the Quit question, cancelling Quit can leave the next Enter on Discard for a kept recording.
 

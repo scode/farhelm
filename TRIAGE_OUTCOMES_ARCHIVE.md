@@ -85461,3 +85461,22 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: change `kpxlnrmlnmwwmmnuykqmptvolvmyylnq`, bookmark
   `plan/highest-triage-spec-clarifications/04-auto-cleanup-adopted-tab-socket`,
   [#7246](https://github.com/scode/farhelm/pull/7246/changes).
+
+## trailing-child-permission-waits-hide-active.md
+
+- Outcome: `fix spec`
+- Assessment: Confirmed on main (`2f226eacb`) by reading
+  `crates/farhelm-supervisor/src/direct_agent/codex/tests.rs:1256-1289`, `codex/children.rs:695-703`,
+  `direct_agent/runtime.rs:3190-3200, 3987-4001`, `crates/farhelm-proto/src/lib.rs:1053-1056`, and the GUI/helm stop,
+  restart, and auto-suspend checks, not run with live Codex. While only a subagent awaits permission and the main Codex
+  turn is active with `background_count == 0`, the session reports `(Waiting, false)` and is not treated as working.
+  Bucket: `highest`.
+- Decision: Maintainer chose "Accept this in the specification" (`fix spec`) on 2026-12-28 (not worth the back-and-forth
+  complexity on confirmed vs unconfirmed work checks). Update `CONTRACT/sessions-restart.md` R-ZHVGQ,
+  `crates/farhelm-supervisor/src/direct_agent/CONTRACT.md` R-N0Z5E, and `crates/farhelm-proto/CONTRACT.md` R-SCEC9.
+- Completion criteria: Explicitly document in R-ZHVGQ / R-N0Z5E / R-SCEC9 that a main Codex turn running while only a
+  subagent waits for permission approval (with no running subagents or background commands) reports Waiting without
+  active work and is accepted as unprotected from unconfirmed Stop, Restart, or auto-suspend, with its rationale.
+- Execution: change `mkywzutpttwqmzqrrolmmzomsxyttzqu`, bookmark
+  `plan/highest-triage-spec-clarifications/05-codex-child-wait-active-root`,
+  [#7247](https://github.com/scode/farhelm/pull/7247/changes).
