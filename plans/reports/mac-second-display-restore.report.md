@@ -62,3 +62,55 @@ callbacks, and updated comments and the changelog. No in-app text changed, so I 
 spec review found that an ordinary frame filling a replacement screen can look maximized to macOS. Farhelm could wait
 indefinitely for an ordinary frame and forget the move. I fixed that case and added a regression test. The follow-up
 review confirmed the behavior and found one more outdated comment, which I corrected locally.
+
+### Landing
+
+Both PRs merged with no conflicts and no changes by the landing monitor. This was the only plan in the round. Since the
+plan was built, main had gained only updates to the plan queue and this report, so nothing else could interact with it.
+
+**One effect the report leaves out.** Farhelm counts a Mac window that almost exactly fills the usable part of its
+display as maximized. That was already so. If your saved display is gone and your saved size happens to fill the
+replacement display, the window opens there at that size, but Farhelm then remembers it as maximized. The next launch
+opens it maximized, and Zoom brings back the ordinary size. This is the case the report says was fixed under "Review
+gate". That fix makes Farhelm remember the new display. It doesn't stop the window from being remembered as maximized. I
+left this alone because it follows from the existing rule and nothing is lost.
+
+**Still untested on a Mac.** I agree with the executor's recommendation of one check on a Mac with two displays before
+you call this part of the effort finished. The automated tests cover which display and size Farhelm chooses and what it
+asks the window system for. They can't show where macOS actually puts the window. I left the check over because the
+executor and I both ran on Linux. It is not on the to-do list.
+
+**Reviews.** I read the whole change and what main had gained, and found no bugs. I skipped the usual second spec review
+and the independent review of how plans interact, because all the conditions for skipping them held:
+
+- the executor's full review covered the whole change. It led to one behavior fix, which got its own follow-up review,
+  and that review's only finding was an outdated comment;
+- this was the only plan in the round;
+- main had gained only queue bookkeeping;
+- the change merged is line for line the change the executor delivered.
+
+**Run at landing.** The specification, changelog, to-do list, instruction, test delay, formatting and whitespace checks
+passed on the exact version that merged.
+
+```sh
+python3 -B scripts/spec-for check
+python3 releasing/check-changelog.py format
+python3 -B scripts/todo-picker.py check
+python3 scripts/check-agents-md.py
+python -B scripts/check-test-sleeps.py
+rustfmt --edition 2024 --check <changed Rust files>
+dprint check <changed Markdown files>
+git diff --check
+```
+
+**Reused.** I reused the executor's results, because main gained no code after the plan was built and the merged change
+is the one the executor tested:
+
+- all 81 window placement tests (`d016c072-11a9-4659-9fc1-f38dbc8a6bb9`) and the lint. According to the executor's log,
+  only comments changed after each of them;
+- the Linux test that saves the window's size, restarts the app and restores it
+  (`313cf606-bfa7-457a-82ff-43366882b7eb`). The one behavior fix made after it applies only to Macs.
+
+**Skipped.** I ran no tests again, because they would have run on the same code. I skipped the desktop app's other unit
+tests, since no code outside window placement uses what changed. I skipped the screenshot comparison because nothing is
+drawn differently, and the wording review because no text in the app changed.
