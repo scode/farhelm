@@ -2045,7 +2045,7 @@ pub fn ask_rewordable<T: Clone + 'static>(
     })
 }
 
-/// A centered question [`ask_rewordable`] opened, which its asker keeps to reword it. Holding it keeps nothing open:
+/// A centered question opened by [`ask_rewordable`] or [`ask_fallible_rewordable`], which its asker keeps to reword it. Holding it keeps nothing open:
 /// the question closes as any other does (an answer, Escape, its subject going), and the handle then rewords nothing.
 pub struct Open<T: 'static> {
     layer: LayerId,
@@ -2118,6 +2118,21 @@ pub fn ask_fallible<T: Clone + 'static>(
     window: &mut Window,
     cx: &mut App,
 ) -> Option<LayerId> {
+    ask_fallible_rewordable(question, subject, mark, on_confirm, window, cx)
+        .map(|open| open.layer())
+}
+
+/// A fallible action can wait for evidence while Cancel remains available.
+/// Keep the same layer and answer handlers when replacing the initial wording.
+/// As with [`ask_fallible`], the question must opt into [`Question::keeps_focus_on_empty_click`] to open.
+pub(crate) fn ask_fallible_rewordable<T: Clone + 'static>(
+    question: Question<T>,
+    subject: Option<Subject>,
+    mark: &Mark,
+    on_confirm: impl Fn(T, Attempt, &mut Window, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<Open<T>> {
     ask_inner(
         question,
         Presentation::Centered,
@@ -2127,7 +2142,10 @@ pub fn ask_fallible<T: Clone + 'static>(
         window,
         cx,
     )
-    .map(|(layer, _)| layer)
+    .map(|(layer, prompt)| Open {
+        layer,
+        prompt: prompt.downgrade(),
+    })
 }
 
 /// Ask `question` beside the element `anchor` belongs to (a row's menu button, a header button), with the same rules

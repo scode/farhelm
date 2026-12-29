@@ -197,3 +197,31 @@ pub(crate) fn tint(color: HostColor, palette: &Palette) -> Token {
         HostColor::Red => palette.host[6],
     }
 }
+
+/// Freeze a short list for a confirmation. A truncated page tells us there are
+/// more sessions but cannot tell us how many. An empty page proves nothing.
+pub(super) fn known_sessions(rows: &[SessionRow], truncated: bool) -> Option<HostSentence> {
+    const LIMIT: usize = 5;
+    if rows.is_empty() {
+        return None;
+    }
+    let mut line = HostSentence::new("host-known-sessions").text("Known sessions: ");
+    for (i, row) in rows.iter().take(LIMIT).enumerate() {
+        if i != 0 {
+            line = line.text(", ");
+        }
+        let title = if row.info.title.is_empty() {
+            &row.info.id
+        } else {
+            &row.info.title
+        };
+        line = line.host(&HostText::from_host(title.as_str()));
+    }
+    Some(if truncated {
+        line.text(", and more")
+    } else if rows.len() > LIMIT {
+        line.text(format!(", and {} more", rows.len() - LIMIT))
+    } else {
+        line
+    })
+}

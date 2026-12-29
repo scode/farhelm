@@ -4,20 +4,13 @@ Reviewed commit: a81241ccde7526f6b3020e5624c9e9c6accffef9
 
 ## TLDR
 
-The user chooses Suspend on a sandbox with several sessions. The question says "A session on dev is still active, or
-Farhelm couldn't check its status." They cannot tell whether an agent is really working, or which one, without
-cancelling and going through the list. For an unreachable sandbox without any sessions, the same sentence suggests that
-one is active.
+Suspend names known sessions but still gives the same warning whether Farhelm saw work in progress or couldn't check. A
+user with several sessions can't tell which one would freeze mid-task.
 
 ## Details
 
-`SUSPEND_ASKS` (`crates/gui/farhelm-gui/src/hosts/lifecycle.rs:66-67`) is one fixed sentence, and `ask` (176-230) gets
-no more than the host. The check before it already separates the two cases: `uncertain` in
-`crates/gui/farhelm-gui/src/session_list/environment.rs:572-580` exists to tell inconclusive evidence from known work,
-and it holds the session rows.
-
-Fix: pass that result to the question. Name the working sessions in one case, and say in the other that their state
-could not be checked.
+The host activity read supplies the rows for the question. Use the evidence in `HostActivity` to distinguish an
+inconclusive check from known work and identify which sessions are working when possible.
 
 Bucket: `other`. Suspending keeps the processes, so a wrong guess costs little.
 

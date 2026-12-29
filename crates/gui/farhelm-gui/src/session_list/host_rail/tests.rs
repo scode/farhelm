@@ -1816,6 +1816,7 @@ fn metered_hosts_count_the_whole_registry_and_reveal_the_first_match(cx: &mut Te
     test_support::settle(cx);
     assert!(drawn(cx, "hosts-panel"));
     assert_eq!(focused_id(cx).as_deref(), Some("host-menu-toggle-4"));
+    assert!(crate::hosts::tests::details(&frame(cx), 4).is_empty());
     assert!(pressed(&frame(cx), "host-rail-host-5"));
     assert!(sent_queries(&mut fake).is_empty());
 }

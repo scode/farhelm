@@ -798,7 +798,7 @@ fn details_open_and_close_every_row(cx: &mut TestAppContext) {
 /// Why this matters: a failure must show its evidence without the user having to find the switch (the goal: a row
 /// "opens itself on a failure and shows remedies and diagnostics"), but only that row, and the global switch stays the
 /// user's. Specified: with Details off, a host whose last run failed opens with its details, a host whose Update is
-/// still running stays closed (R-0JGEP: "While an update is running, its host row stays folded"), and the switch stays
+/// still running stays closed (R-0JGEP: "A running update never opens its host row by itself"), and the switch stays
 /// off; once a later run of the failed host completes, its row closes.
 #[gpui::test]
 fn a_failed_run_opens_only_its_own_row(cx: &mut TestAppContext) {
@@ -1963,6 +1963,58 @@ fn a_late_dismissal_refusal_stays_for_one_visit(cx: &mut TestAppContext) {
     assert!(node(&frame(cx), "host-dismiss-error-3").is_none());
 }
 
+/// The amber indicator promises a setup warning. A simultaneous SSH
+/// failure stays private until the user asks for connection details.
+#[gpui::test]
+fn a_warning_press_leaves_connection_diagnostics_closed(cx: &mut TestAppContext) {
+    let mut row = host(3, "ssh", connecting(2, None));
+    row.connection_failure = Some(tailscale_failure());
+    row.provisioning_warning = Some(farhelm_proto::provisioning::ProvisioningWarning {
+        operation: ProvisioningOperation::Add,
+        warnings: vec!["Check the service".into()],
+        dismissed: false,
+    });
+    let (_fake, _, cx) = open_panel(cx, vec![hosts(&[row]), progress(&[])]);
+    test_support::click(cx, "host-warning-open-3");
+    let nodes = frame(cx);
+    assert!(node(&nodes, "host-warning-3").is_some());
+    assert!(node(&nodes, "host-failure-3").is_none());
+    assert!(details(&nodes, 3).is_empty());
+}
+
+/// An attention press can reveal diagnostics during Update without opening
+/// its steps. Switching Details twice must leave only the warning exposed.
+#[gpui::test]
+fn attention_details_leave_update_folded(cx: &mut TestAppContext) {
+    let mut row = host(3, "ssh", connecting(2, None));
+    row.connection_failure = Some(tailscale_failure());
+    row.provisioning_warning = Some(farhelm_proto::provisioning::ProvisioningWarning {
+        operation: ProvisioningOperation::Add,
+        warnings: vec!["Check the service".into()],
+        dismissed: false,
+    });
+    let update = run(3, ProvisioningOperation::Update, RunStatus::Running);
+    let (_fake, panel, cx) = open_panel(cx, vec![hosts(&[row]), progress(&[update])]);
+    assert!(details(&frame(cx), 3).is_empty());
+    cx.update(|_, cx| {
+        let mark = crate::focus::Mark::take(cx);
+        panel.update(cx, |panel, cx| panel.reveal_row(3, &mark, true, cx));
+    });
+    test_support::settle(cx);
+    let nodes = frame(cx);
+    assert!(!details(&nodes, 3).is_empty());
+    assert!(node(&nodes, "host-run-3").is_none());
+    assert!(node(&nodes, "host-failure-3").is_some());
+    assert!(!details_switch(&nodes));
+    test_support::click(cx, "host-details-toggle");
+    assert!(node(&frame(cx), "host-run-3").is_some());
+    test_support::click(cx, "host-details-toggle");
+    let nodes = frame(cx);
+    assert!(details(&nodes, 3).is_empty());
+    assert!(node(&nodes, "host-failure-3").is_none());
+    assert!(node(&nodes, "host-warning-dismiss-3").is_some());
+}
+
 /// A provisioning fold controls the steps alone. Opening a connection failure must work even under a
 /// folded run, and changing the global switch supersedes that one-host choice.
 #[gpui::test]
@@ -2018,7 +2070,14 @@ fn attention_explains_a_restored_sign_in_wait(cx: &mut TestAppContext) {
     test_support::click(cx, "host-attention-open-2");
     test_support::settle(cx);
     let nodes = frame(cx);
-    assert_eq!(details(&nodes, 2), ["SSH sign-in did not finish."]);
+    let shown = details(&nodes, 2);
+    assert!(
+        shown.len() > 1
+            && shown
+                .iter()
+                .any(|line| line == "SSH sign-in did not finish."),
+        "{shown:?}"
+    );
     assert!(!details_switch(&nodes));
     assert!(node(&nodes, "host-copy-failure-2").is_none());
     assert_eq!(

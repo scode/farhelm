@@ -93,7 +93,7 @@ fn the_panel_keeps_a_runs_first_sight_and_fold_until_the_run_changes() {
 }
 
 /// Why this matters: R-ZCG2R: "the running row expands once to show the helm's steps", the user may fold that run,
-/// and success folds the row, while R-0JGEP: "While an update is running, its host row stays folded". Specified: a
+/// and success folds the row, while R-0JGEP: "A running update never opens its host row by itself". Specified: a
 /// running setup opens its row unless that very run was folded; a fold of the host's earlier run does not hold the new
 /// one closed; a running uninstall opens its row like a setup and folds the same way; a completed or failed setup, a
 /// running Update and the helm's idle view (no run id) open nothing here (a failure opens its row through the panel's

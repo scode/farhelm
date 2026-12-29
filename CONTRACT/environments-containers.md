@@ -139,7 +139,8 @@ credentials in the environments-credentials part.
   whole-container exceptions in detail).
 - R-19PR4: Container Deletes and Retry answer within 20 seconds; a late answer loses the count and the whole-container
   offer (consequences in detail).
-- R-0RC7R: Host-level Delete container always destroys the whole container after its confirmation.
+- R-0RC7R: Host-level Delete container always destroys the whole container after its confirmation, which names up to
+  five known sessions, counts the rest (or says more when truncated) and warns that every session goes.
 - R-TCVAF: Whole-container deletion moves no checkout to the trash.
 - R-217GB: Removing a container, recipe-based or retired, asks Podman to clean up its unused anonymous volumes.
 
@@ -687,7 +688,12 @@ review
 
 ### R-0RC7R: Host-level Delete container
 
+The dialog names the container and says its files and sessions will be gone. Whatever the sidebar's filter, the known
+session names follow R-8ZHNE's limits: at most five and a count of the rest (or more when truncated), possibly
+incomplete (R-QPZ8A), so the warning about every session stays, and left out when none are known or they can't be read.
+
 enforced_by:
+test:crates/gui/farhelm-gui/src/hosts/environment_tests.rs::host_confirmations_name_sessions_outside_the_sidebar,
 test:crates/gui/farhelm-gui/src/hosts/environment_tests.rs::a_containers_menu_offers_delete_container_in_its_own_words,
 review
 

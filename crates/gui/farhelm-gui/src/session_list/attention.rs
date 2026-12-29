@@ -679,12 +679,17 @@ impl SessionList {
         &mut self,
         host: i64,
         mark: Mark,
-        window: &mut Window,
+        _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.show_host_row(host, mark, false, cx);
+    }
+
+    /// Only an attention press asks for all the evidence on this row.
+    fn show_host_row(&mut self, host: i64, mark: Mark, details: bool, cx: &mut Context<Self>) {
         self.show_hosts(cx);
         self.hosts_panel
-            .update(cx, |panel, cx| panel.reveal(host, &mark, window, cx));
+            .update(cx, |panel, cx| panel.reveal_row(host, &mark, details, cx));
     }
 
     /// The close control, pressed at `mark`: dismiss the optional update reminders of every host with an update as the
@@ -985,9 +990,9 @@ fn row_element(
     };
     let open = {
         let list = list.clone();
-        move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
+        move |_: &gpui::ClickEvent, _window: &mut Window, cx: &mut App| {
             let mark = Mark::take(cx);
-            let _ = list.update(cx, |list, cx| list.reveal_host(id, mark, window, cx));
+            let _ = list.update(cx, |list, cx| list.show_host_row(id, mark, true, cx));
         }
     };
     let mut control = ListRow::new(
@@ -1018,9 +1023,9 @@ fn row_element(
                 )
                 .tier(Tier::Neutral)
                 .compact()
-                .on_click(move |_, window, cx| {
+                .on_click(move |_, _, cx| {
                     let mark = Mark::take(cx);
-                    let _ = list.update(cx, |list, cx| list.reveal_host(id, mark, window, cx));
+                    let _ = list.update(cx, |list, cx| list.show_host_row(id, mark, true, cx));
                 }),
             )
         }
