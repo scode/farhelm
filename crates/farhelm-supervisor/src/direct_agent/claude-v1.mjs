@@ -315,6 +315,21 @@ function resultText(content, budget) {
   return { content: parts.join("").toWellFormed(), omitted };
 }
 
+/** The SDK puts one structured output on the envelope. There's no
+ * join key for it when the message answers several calls. Even on
+ * a single result the supervisor needs the matching tool name to
+ * interpret these fields. MCP tools can return arbitrary objects. */
+function resultFlags(output) {
+  if (!output || typeof output !== "object") return {};
+  return {
+    interrupted: typeof output.interrupted === "boolean" ? output.interrupted : undefined,
+    background: typeof output.backgroundTaskId === "string" && output.backgroundTaskId.length > 0 ? true : undefined,
+    detached: output.detachedToolCall === true ? true : undefined,
+    staged: output.staged === true ? true : undefined,
+    async_launched: output.status === "async_launched" ? true : undefined,
+  };
+}
+
 /** A project command with the same spelling must never receive a reset. */
 function hasClear(commands) {
   return commands.some((x) => x.name === "clear" && x.builtin === true);
@@ -372,6 +387,20 @@ function project(e) {
           task_type,
         })),
       };
+    case "tool_progress": {
+      // Progress can be a heartbeat or a child's retry. Neither
+      // is a command result. Keep provider error details private.
+      const retry = e.subagent_retry;
+      return {
+        type,
+        ...ids,
+        tool_use_id: e.tool_use_id,
+        elapsed_time_seconds: e.elapsed_time_seconds,
+        heartbeat: e.heartbeat,
+        task_id: e.task_id,
+        subagent_retry: retry && { agent_id: retry.agent_id, attempt: retry.attempt, max_retries: retry.max_retries },
+      };
+    }
     case "stream_event": {
       const { type: kind, index, message, content_block, delta } = e.event;
       // Completed assistant blocks share a message ID and carry no
@@ -396,6 +425,7 @@ function project(e) {
     case "assistant":
     case "user": {
       const blocks = Array.isArray(e.message.content) ? e.message.content : [];
+      const singleResult = type === "user" && blocks.filter((b) => b.type === "tool_result").length === 1;
       const budget = { left: 96 * 1024 };
       return {
         type,
@@ -417,6 +447,7 @@ function project(e) {
                 type: b.type,
                 tool_use_id: b.tool_use_id,
                 is_error: b.is_error,
+                ...resultFlags(singleResult ? e.tool_use_result : undefined),
                 ...resultText(b.content, budget),
               }];
             default:

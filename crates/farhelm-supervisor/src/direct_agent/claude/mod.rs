@@ -282,13 +282,7 @@ impl Query {
             && !self.noticed_unknown
             && !matches!(
                 event["name"].as_str(),
-                Some(
-                    "tool_progress"
-                        | "rate_limit_event"
-                        | "tool_use_summary"
-                        | "auth_status"
-                        | "prompt_suggestion"
-                )
+                Some("rate_limit_event" | "tool_use_summary" | "auth_status" | "prompt_suggestion")
             )
         {
             self.noticed_unknown = true;
@@ -838,7 +832,12 @@ pub(crate) mod tests {
     fn unknown_notice_once_across_adoption() {
         let (plan, mut q) = opening();
         let update = |name: &str| json!({"type":"event","event":{"type":"unknown","name":name}});
-        assert!(step(&mut q, &plan, update("tool_progress")).is_empty());
+        let heartbeat = json!({"type":"event","event":{
+            "type":"tool_progress","tool_use_id":"t","parent_tool_use_id":null,
+            "elapsed_time_seconds":31,"heartbeat":true,"task_id":"task"
+        }});
+        assert!(step(&mut q, &plan, heartbeat).is_empty());
+        assert!(step(&mut q, &plan, update("rate_limit_event")).is_empty());
         assert_eq!(step(&mut q, &plan, update("future")).events.len(), 1);
         assert!(step(&mut restore(&q), &plan, update("another")).is_empty());
     }
