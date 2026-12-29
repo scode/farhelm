@@ -1168,9 +1168,11 @@ systemd or SSH substrate ran.
   file names existing, byte budgets and summary caps held or carrying a recorded allowance and no allowance that waives
   nothing, shared contracts at their participants' nearest common module, every bullet of the root `AGENTS.md`
   "Instructions by path" list parsing, and no citation of the old root specs outside the material allowed to keep one.
-  History words in current rules, code citing a part's rules that its module does not declare, a repository file a rule
-  names whose own routing does not list that rule, Rust code using a module its owner does not declare as a dependency,
-  and old-citation allowlist entries whose line no longer exists are warnings (`--warnings` prints them) for the
+  While a plan is queued, its report and the executor's blocked questions can cite rules its PRs introduce. The checker
+  still checks the goal and answers. It checks those questions and the report when the plan leaves the queue. History
+  words in current rules, code citing a part's rules that its module does not declare, a repository file a rule names
+  whose own routing does not list that rule, Rust code using a module its owner does not declare as a dependency, and
+  old-citation allowlist entries whose line no longer exists are warnings (`--warnings` prints them) for the
   spec-compliance review, never failures. Seconds, no network, nothing compiled. It is a gate, not a judgment call: run
   it before creating or updating a PR that edits a spec file or manifest, adds, moves or deletes a file, or adds or
   changes a rule-ID citation, and in every landing round after the careful rebase (`plans/.agents/landing.md`, "A

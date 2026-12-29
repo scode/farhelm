@@ -120,7 +120,7 @@ second clippy run on floating stable is needed.
   exact instruction citations and shorthand in plans and historical records)
 - `python3 -B scripts/spec-for check` (the module spec tree's structural checks, including explicit file and rule pairs
   in current rules and source comments) and `python3 -B scripts/test-spec-for.py` (routing, including rules found by
-  test path, and structural checks)
+  test path, and structural checks including when to validate citations in blocked questions and plan reports)
 - `cd website && bun install --frozen-lockfile && bun run build`, and `cd website/feedback-tests && node --test`
 - `node --test website/scripts/release-notes.test.mjs` after installing website dependencies
 - `python3 scripts/install-pinned-cargo-deny.py`, then `<printed directory>/cargo-deny --locked check licenses sources`

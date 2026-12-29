@@ -3076,7 +3076,7 @@ class ReferenceChecksTest(unittest.TestCase):
 
         Spec: `plans/reports/<slug>.report.md` is exempt from check 6 while `<slug>.md` has a `- [<state>] ` entry in
         `plans/queue/INDEX.md`; once `<slug>.md` leaves `INDEX.md` (landed), its report is checked like any other file.
-        Plan files in `plans/queue/` and reports only mentioned in `INDEX.md` prose are never exempt.
+        Plan instructions and reports only mentioned in `INDEX.md` prose are never exempt.
         """
         files = base_files()
         files["plans/queue/INDEX.md"] = (
@@ -3105,6 +3105,38 @@ class ReferenceChecksTest(unittest.TestCase):
         )
         errors_after = check_errors(files)
         self.assertIn("plans/reports/alpha.report.md:1: cites R-QQQ11, which is no rule", errors_after)
+
+    def test_blocked_question_can_name_a_draft_rule_until_landing(self):
+        """A question reaches main before the rule it discusses, and answering preserves it verbatim.
+
+        Defer that citation in both forms. Keep checking the goal and the answer at their original lines,
+        including other quotes. Once the queue drops the plan, even the question must resolve.
+        """
+        index = "plans/queue/INDEX.md"
+        path = "plans/queue/alpha.md"
+        files = base_files()
+        files[index] = "- [blocked] `alpha.md` — awaiting an answer\n"
+        goal = "Goal R-QQQ11\n\n"
+        question = "Blocked while landing on 2026-12-29 (claim abc123).\n\n### Retry\n\nChange R-QQQ12?"
+        files[path] = goal + "## Blocked\n\n" + question + "\n\n## More\nR-QQQ13\n"
+        errors = check_errors(files)
+        self.assertIn(f"{path}:1: cites R-QQQ11", errors)
+        self.assertNotIn("R-QQQ12", errors)
+        self.assertIn(f"{path}:12: cites R-QQQ13", errors)
+
+        files[index] = "- [in-flight def456] `alpha.md` — resumed\n"
+        quoted = "\n".join(("> " + line).rstrip() for line in question.splitlines())
+        files[path] = (
+            goal + "## Decisions\n\n### 2026-12-29: answer to a blocked question\n\n"
+            "The question, as the executor put it:\n\n"
+            f"{quoted}\n\nThe maintainer's answer:\n\nKeep R-QQQ14.\n\n> Also R-QQQ15.\n"
+        )
+        errors = check_errors(files)
+        self.assertNotIn("R-QQQ12", errors)
+        self.assertIn(f"{path}:17: cites R-QQQ14", errors)
+        self.assertIn(f"{path}:19: cites R-QQQ15", errors)
+        files[index] = "Formerly `alpha.md`.\n"
+        self.assertIn(f"{path}:13: cites R-QQQ12", check_errors(files))
 
     def test_duplicate_ids_across_files(self):
         """IDs are global: one ID, one rule, or a grep for it lands in two places."""

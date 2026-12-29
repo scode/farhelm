@@ -224,9 +224,10 @@ open questions are input for the spec-compliance review.
 3. dependency visibility (`depends` only; `wire_depends` is exempt);
 4. spec file grammar, and rule IDs unique across all spec files;
 5. `enforced_by` targets exist, and a `test:` or `lint:` file holds its name;
-6. rule citations anywhere in the repository (frozen material, the ledger, unlanded plan reports and this tool's own
-   files aside) resolve to a rule or a retired ID. In current rules and source comments an explicit spec path beside
-   a live ID or list of IDs must name the file defining each rule. Scan Rust, Python, shell, JavaScript, TypeScript,
+6. rule citations anywhere in the repository (frozen material, the ledger and this tool's own files aside) resolve
+   to a rule or a retired ID. Defer checks on plan reports and executor questions until the plan lands.
+   In current rules and source comments an explicit spec path beside a live ID or list of IDs must name the file
+   defining each rule. Scan Rust, Python, shell, JavaScript, TypeScript,
    TOML and whole-line YAML comments. Ambiguous paths and loose prose are left alone;
 7. every product part other than `global` has an implementer;
 8. size budgets and summary caps, each waived only by its own kind of `[[allowance]]` (`size` or `summary`), and no
@@ -4402,6 +4403,31 @@ def plan_files(tree: Tree) -> tuple[set[str], set[str]]:
     return plans - queued, queued
 
 
+def plan_question_lines(text: str) -> set[int]:
+    """Locate the executor's questions in a queued plan, including ones preserved by `queue answer`.
+
+    Like a delivery report, a question can discuss a rule introduced by a still-open PR. Only the question
+    gets that latitude. The answer becomes part of the goal, even when it includes quotes of its own.
+    """
+    lines = text.split("\n")
+    questions = set()
+    section = ""
+    for i, fenced in enumerate(code_flags(lines)):
+        line = lines[i]
+        if not fenced and line.startswith("## "):
+            section = line[3:].strip()
+        elif section == "Blocked":
+            questions.add(i + 1)
+        elif not fenced and section == "Decisions" and line == "The question, as the executor put it:":
+            # plans-queue.py quotes the entire removed section, including blank lines, as one block.
+            j = i + 2
+            while j < len(lines) and (lines[j] == ">" or lines[j].startswith("> ")):
+                j += 1
+            if lines[j:j + 2] == ["", "The maintainer's answer:"]:
+                questions.update(range(i + 3, j + 1))
+    return questions
+
+
 def unlanded_plan_reports(tree: Tree) -> set[str]:
     """Reports under plans/reports/ whose plan is still listed in plans/queue/INDEX.md.
 
@@ -5345,7 +5371,7 @@ def run_checks(mapping: Mapping) -> CheckResult:
         old_exact, old_prefixes = _split_exempt(old_full_exempt)
     else:
         old_exact, old_prefixes = set(), ()
-        queued_plans, partial_exempt, both_set = set(), (), set()
+        queued_plans, partial_exempt, both_set = plan_files(tree)[1], (), set()
     # Check 17 reads Rust sources in the same pass; its warnings are held back to its own slot like check 12's.
     crates = workspace_crates(tree)
     dependency_warnings: list[str] = []
@@ -5363,6 +5389,7 @@ def run_checks(mapping: Mapping) -> CheckResult:
             dependency_warnings += undeclared_dependencies(mapping, path, text, crates, dependency_owner_cache)
         if want_rule and "R-" in text:
             cited = set()
+            question_lines = None
             line_no = 1
             pos = 0
             for start, rule_id in _iter_rule_citations(text):
@@ -5372,6 +5399,11 @@ def run_checks(mapping: Mapping) -> CheckResult:
                 if rule_id not in rule_index and rule_id not in mapping.retired:
                     line_no += text.count("\n", pos, start)
                     pos = start
+                    if path in queued_plans:
+                        if question_lines is None:
+                            question_lines = plan_question_lines(text)
+                        if line_no in question_lines:
+                            continue
                     errors.append(f"{path}:{line_no}: cites {rule_id}, which is no rule and not retired")
             if cited and ".md" in text:
                 errors.extend(paired_citation_errors(mapping, path, text, rule_index))
