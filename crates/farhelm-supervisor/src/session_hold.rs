@@ -39,7 +39,9 @@
 //! it again works. The supervisor's orderly shutdown narrows the first case
 //! by waiting briefly for its pending launches to show "held".
 
-use crate::launch::{AGENT_ID_ENV_VAR, SESSION_ID_ENV_VAR, TAB_ID_ENV_VAR};
+use crate::launch::{
+    AGENT_ID_ENV_VAR, ExecStep, SESSION_ID_ENV_VAR, TAB_ID_ENV_VAR, format_exec_failure,
+};
 use crate::version_lock::{self, LOCK_FD_ENV};
 use anyhow::Context;
 use std::ffi::OsString;
@@ -178,11 +180,7 @@ pub fn run_hold(exe: &Path, spec_path: &Path, window: &[OsString]) -> anyhow::Er
     let error = Command::new(program).args(args).exec();
     let report = record_start_failure(
         spec_path,
-        format!(
-            "exec_failed argv0={} errno={}",
-            program.to_string_lossy(),
-            error.raw_os_error().unwrap_or(-1)
-        ),
+        format_exec_failure(ExecStep::LoginShell, program, &error),
     );
     anyhow::Error::from(error).context(report)
 }

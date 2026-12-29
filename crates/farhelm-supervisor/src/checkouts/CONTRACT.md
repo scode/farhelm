@@ -121,7 +121,9 @@ checkouts, sessions-delete and checkouts-trash parts; the rules here add the sup
   preparation needs no cache path.
 - R-NNCYK: The cache commands run in the session terminal with the launch markers, environment scrubbing and
   `GIT_TERMINAL_PROMPT=1`; for a directly integrated agent they run in its agent host's child, their output shown as
-  notices, with `GIT_TERMINAL_PROMPT=0` (detail).
+  notices, with `GIT_TERMINAL_PROMPT=0` (detail). When the cache lock is held, a launch's own preparation first prints
+  and flushes one line naming the repository without guessing who holds the lock, then waits. Background work waits
+  silently.
 - R-RY0K3: A cache error names the cache path and fails the clone stage; the clone stage covers the whole cache
   sequence, including the refusal to restart after an interruption.
 - R-M9SDT: An unavailable cache fails the clone stage rather than cloning without it, and the checkout ends with no
@@ -319,7 +321,12 @@ child, whose output shows as notices while the protocol starts (`crates/farhelm-
 sets `GIT_TERMINAL_PROMPT=0`, so a fetch that needs credentials fails at once instead of waiting on input nobody can
 give.
 
-enforced_by: test:crates/farhelm-supervisor/src/launch.rs::git_preparation_prompts_only_when_the_launch_has_a_terminal
+Before blocking on a held cache lock, the shim prints and flushes one line naming the repository, in the terminal or,
+for a directly integrated agent, as a startup notice (R-8SQ2T). The holder can be another checkout, a background build
+or cache cleanup, and the line does not claim to know which.
+
+enforced_by: test:crates/farhelm-supervisor/src/launch.rs::git_preparation_prompts_only_when_the_launch_has_a_terminal,
+test:crates/farhelm-supervisor/src/launch.rs::a_busy_cache_reports_the_wait_before_blocking
 
 ### R-RY0K3: Cache errors and the clone stage
 

@@ -375,8 +375,7 @@ const CODEX_HOME_PROBE_ANSWER: &str =
 /// logs one line per home probe.
 const CODEX_HOME_PROBES: &str = "codex.home-probes";
 
-/// The words that open the launch failure the shim reports when Codex could
-/// not be asked for its home (`launch::home_probe_refusal`).
+/// The words that open the refusal when Codex runs but gives no answer.
 const PROBE_REFUSAL: &str = "Farhelm could not ask Codex where its configuration folder is";
 
 /// Create the named fixture entry points without changing PATH.
@@ -2341,7 +2340,11 @@ async fn missing_opencode_only_exits_once_the_model_guard_runs() {
         panic!("expected a shim exec failure, got {status:?}");
     };
     assert!(
-        detail.contains("exec_failed argv0=opencode errno=2:"),
+        detail.contains("Farhelm could not run “opencode”")
+            && detail.contains("was not found")
+            && detail.contains("login shell puts it on PATH")
+            && detail.contains("aliases and functions")
+            && detail.contains(&std::io::Error::from_raw_os_error(libc::ENOENT).to_string()),
         "{detail}"
     );
 

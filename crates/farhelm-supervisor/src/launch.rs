@@ -400,7 +400,7 @@ pub struct HomeProbe {
     /// in the launch failure sentinel ([`home_probe_refusal`]).
     pub agent_name: String,
     /// What a person can do about a probe that got no answer, in the
-    /// integration's own words, which the refusal ends with. The shim cannot
+    /// integration's own words. R-JNRYZ says when to omit it. The shim cannot
     /// word it itself: what the program must pass through (Codex's
     /// `app-server`) is the integration's business, not the shim's
     /// (R-48XTJ). Empty (the serde default) ends the refusal after its
@@ -1608,6 +1608,71 @@ pub fn waypoint_path_for_spec(spec_path: &Path) -> PathBuf {
     LaunchArtifacts::from_spec_path(spec_path).waypoint
 }
 
+/// Which program Farhelm tried to start. The same missing file means
+/// different things before shell startup and after the shell has set PATH.
+pub(crate) enum ExecStep {
+    Program,
+    /// A preparation child whose spawn also has to enter a directory.
+    InDirectory,
+    HomeProbe,
+    ScopeWrapper,
+    LoginShell,
+}
+
+/// The complete launch error, suitable for the terminal and the sentinel.
+/// Only the program belongs here. Arguments can contain a prompt, a whole
+/// shell command or the user's post-clone script.
+pub(crate) fn format_exec_failure(
+    step: ExecStep,
+    program: &std::ffi::OsStr,
+    error: &std::io::Error,
+) -> String {
+    let program = farhelm_proto::text::escaped(&program.to_string_lossy());
+    match step {
+        ExecStep::ScopeWrapper => {
+            return format!("Farhelm could not run the scope wrapper “{program}”. {error}.");
+        }
+        ExecStep::LoginShell => {
+            return format!("Farhelm could not start the login shell “{program}”. {error}.");
+        }
+        ExecStep::Program | ExecStep::InDirectory | ExecStep::HomeProbe => {}
+    }
+
+    // ENOENT can mean a missing program, #! interpreter or loader. With
+    // current_dir (ready-checkout Git and post-clone commands) the directory
+    // can also have disappeared before spawn. EACCES can mean a directory
+    // denied access or a noexec mount, so suggest checking the execute bit
+    // without claiming to know it's missing.
+    let lead = format!("Farhelm could not run “{program}”.");
+    let advice = match error.kind() {
+        std::io::ErrorKind::NotFound => {
+            let missing = if matches!(step, ExecStep::InDirectory) {
+                "The program, an interpreter it needs, or the working folder was not found."
+            } else {
+                "The program or an interpreter it needs was not found."
+            };
+            let check = if program.contains('/') {
+                "Check the path and, for a script, the interpreter named on its first line."
+            } else {
+                "Install it on this host or make sure your login shell puts it on PATH. \
+                 Shell aliases and functions aren't used. Check any interpreter the program needs."
+            };
+            format!("{missing} {check}")
+        }
+        std::io::ErrorKind::PermissionDenied => {
+            "Permission was denied. Check that the file is executable.".to_owned()
+        }
+        _ => return format!("{lead} {error}."),
+    };
+    match step {
+        ExecStep::HomeProbe => format!("{lead} {error}. {advice}"),
+        ExecStep::InDirectory => {
+            format!("{lead} {advice} Also check that the working folder is accessible. {error}.")
+        }
+        _ => format!("{lead} {advice} {error}."),
+    }
+}
+
 /// Mark successful shell handoff, then replace this process with the scope wrapper.
 /// The wrapper receives the ordinary shim argv appended verbatim. Nothing is printed
 /// before exec, no environment is changed, and the spec remains for the shim to consume.
@@ -1646,11 +1711,7 @@ pub fn exec_wrapped_launch(
         .exec();
     let report = record_launch_failure(
         status_path,
-        format!(
-            "scope wrapper exec_failed argv0={} errno={}: {error}",
-            Path::new(program).display(),
-            error.raw_os_error().unwrap_or(-1)
-        ),
+        format_exec_failure(ExecStep::ScopeWrapper, program, &error),
         &crate::files::RealFs,
     );
     anyhow::Error::from(error).context(report)
@@ -1756,11 +1817,9 @@ pub fn exec_launch_spec_with_seam(
         None
     };
     // Checkout preparation (session-terminal clone + post-clone hook),
-    // when this launch carries one. Every abort path inside has already
-    // written the durable sentinel and printed the actionable error to
-    // the terminal, so an Err here is just "do not exec, report and
-    // exit"; the terminal and any partial checkout are left in place for
-    // inspection, exactly like a failed exec.
+    // when this launch carries one. Preparation records the failure in
+    // the sentinel. Return the same error so main prints it once and leaves
+    // the terminal and any partial checkout available for inspection.
     if let Some(preparation) = &spec.preparation
         && let Err(e) = run_checkout_preparation(&spec, preparation, status_path, seam)
     {
@@ -1909,11 +1968,7 @@ pub fn exec_launch_spec_with_seam(
         tracing::warn!(%error, "could not clear the failed launch's handoff marker");
     }
     discard_profile();
-    let report = format!(
-        "exec_failed argv0={} errno={}: {err}",
-        spec.argv[0],
-        err.raw_os_error().unwrap_or(-1)
-    );
+    let report = format_exec_failure(ExecStep::Program, command.get_program(), &err);
     let report = record_launch_failure(status_path, report, seam);
     anyhow::Error::from(err).context(report)
 }
@@ -2056,15 +2111,15 @@ const HOME_PROBE_STDOUT_CAP: usize = 64 * 1024;
 /// while it shuts down, and caps what a wrapper that lingers can cost.
 const HOME_PROBE_EXIT_GRACE: Duration = Duration::from_secs(2);
 
-/// Why a home probe gave no usable home, worded to sit inside the refusal's
-/// "could not ask <agent> where its configuration folder is (…)"
-/// ([`home_probe_refusal`]). Only diagnostic stderr belongs here. Stdout
-/// carries protocol replies and must never reach the sentinel.
+/// Why a home probe gave no usable home. Only diagnostic stderr belongs
+/// here. Stdout carries protocol replies and must never reach the sentinel.
 #[derive(Debug, PartialEq, Eq)]
 enum HomeProbeFailure {
-    /// The program could not be started (missing, not executable).
+    /// The full refusal when a program couldn't start or the probe's exit
+    /// suggests that. Configuration advice would send the user looking in
+    /// the wrong place.
     NotStarted(String),
-    /// Running or reading it failed after the start.
+    /// A bad probe description or an error setting up or running the check.
     Failed(String),
     /// The ending and any escaped diagnostic, already stripped of credentials.
     Unanswered(String),
@@ -2073,7 +2128,7 @@ enum HomeProbeFailure {
 impl std::fmt::Display for HomeProbeFailure {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            HomeProbeFailure::NotStarted(error) => write!(f, "it could not be started: {error}"),
+            HomeProbeFailure::NotStarted(error) => f.write_str(error),
             HomeProbeFailure::Failed(error) => write!(f, "running it failed: {error}"),
             HomeProbeFailure::Unanswered(reason) => f.write_str(reason),
         }
@@ -2143,6 +2198,38 @@ async fn ask_profile_home(
     match asked {
         Ok(Asked::Answered(home)) => Ok(home),
         Ok(Asked::Unanswered(end, stderr)) => {
+            // A shell usually returns 127 for a missing command and 126
+            // when it found the file but couldn't execute it. An unwrapped
+            // script can do the same (e.g. /usr/bin/env looking for Node).
+            // Either can also return those codes itself. This is a clue
+            // about an unanswered probe, never a way to classify the
+            // session's own exit. A descendant can keep the pipe open past
+            // the deadline even when the wrapper already exited.
+            let code = match &end {
+                ProbeEnd::Exited(output) => output.status.code(),
+                ProbeEnd::TimedOut(status) | ProbeEnd::OutputOverCap(status) => {
+                    status.and_then(|status| status.code())
+                }
+            };
+            let diagnostic = if stderr.is_empty() {
+                String::new()
+            } else {
+                format!(", error output: {}", probe_stderr(&stderr, &command))
+            };
+            if let Some(code @ (126 | 127)) = code {
+                let cause = if code == 127 {
+                    "a command was not found"
+                } else {
+                    "a file could not be executed"
+                };
+                let agent = &probe.agent_name;
+                return Err(HomeProbeFailure::NotStarted(format!(
+                    "The startup check for {agent} exited with status {code}{diagnostic}. \
+                     This usually means {cause}. If you use a wrapper prefix, check that it runs \
+                     {agent} and passes all its arguments through. Check that {agent} is installed \
+                     and on PATH and that any runtime or interpreter it needs is available."
+                )));
+            }
             let mut reason = match end {
                 ProbeEnd::Exited(output) => format!(
                     "it exited without naming a usable folder, {}",
@@ -2157,14 +2244,20 @@ async fn ask_profile_home(
                     format!("it printed too much output, {}", stopped_check(status))
                 }
             };
-            if !stderr.is_empty() {
-                reason.push_str(", error output: ");
-                reason.push_str(&probe_stderr(&stderr, &command));
-            }
+            reason.push_str(&diagnostic);
             Err(HomeProbeFailure::Unanswered(reason))
         }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            Err(HomeProbeFailure::NotStarted(error.to_string()))
+        Err(error)
+            if matches!(
+                error.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::PermissionDenied
+            ) =>
+        {
+            Err(HomeProbeFailure::NotStarted(format_exec_failure(
+                ExecStep::HomeProbe,
+                command.as_std().get_program(),
+                &error,
+            )))
         }
         Err(error) => Err(HomeProbeFailure::Failed(error.to_string())),
     }
@@ -2258,7 +2351,7 @@ fn shim_profile_home(probe: &HomeProbe, spec: &LaunchSpec) -> Result<PathBuf, Ho
     // A spec is data from disk; an empty argv must not reach the indexing in
     // `home_probe_command`.
     if probe.argv.is_empty() {
-        return Err(HomeProbeFailure::NotStarted("it has no program".into()));
+        return Err(HomeProbeFailure::Failed("the check has no program".into()));
     }
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -2271,18 +2364,16 @@ fn shim_profile_home(probe: &HomeProbe, spec: &LaunchSpec) -> Result<PathBuf, Ho
     ))
 }
 
-/// The launch failure a home probe without a usable answer leaves in the
-/// launch failure sentinel, which is the error the user sees on the session:
-/// which agent could not be asked, why, and the integration's advice.
-///
-/// Worded for the person who has to fix it, not for Farhelm: it says the
-/// session was not started rather than that a file could not be written,
-/// because the profile never got as far as a write.
+/// The whole error the session shows. R-JNRYZ says which failures get
+/// the integration's advice and which already have their own remedy.
 fn home_probe_refusal(probe: &HomeProbe, failure: &HomeProbeFailure) -> String {
+    if let HomeProbeFailure::NotStarted(refusal) = failure {
+        return refusal.clone();
+    }
     let agent = &probe.agent_name;
     let refusal = format!(
-        "Farhelm could not ask {agent} where its configuration folder is ({failure}), \
-         so it did not start this session without its settings."
+        "Farhelm could not ask {agent} where its configuration folder is ({failure}). \
+         Farhelm did not start {agent}."
     );
     match probe.advice.trim() {
         "" => refusal,
@@ -3156,17 +3247,16 @@ pub fn preparation_lock_path(state_path: &Path) -> PathBuf {
     state_path.with_extension("lock")
 }
 
-/// The shim-side preparation run: clone, hook, Ready, agent — inside the
-/// session terminal, under a per-checkout flock, with every abort path
-/// durable and visible.
+/// The shim prepares a checkout under its own flock before starting the
+/// program. Git and the hook share the session terminal or, for a directly
+/// integrated agent, the stream that feeds startup notices.
 ///
 /// Returns `Ok(())` when the ordinary agent exec should proceed (either
 /// setup just completed or a prior `Ready` says it already did). On any
 /// abort this function has ALREADY written the launch sentinel (the
 /// ordinary classification evidence) and — when the state's meaning
 /// allows it — recorded `Failed`, and returns `Err` whose chain carries
-/// the user-facing message; the caller prints it to the terminal and
-/// never execs.
+/// the user-facing message. The caller prints it and never execs.
 ///
 /// ## Order of the checks, and why the lock comes before the state read
 ///
@@ -3188,7 +3278,15 @@ fn run_checkout_preparation(
     // This is not the helm's validation re-run for politeness: the shim is
     // the last writer and treats its input as untrusted.
     if let Err(reason) = validate_preparation(preparation) {
-        return abort_preparation(preparation, status_path, seam, "validate", reason, true);
+        return abort_preparation(
+            spec,
+            preparation,
+            status_path,
+            seam,
+            "validate",
+            reason,
+            true,
+        );
     }
 
     // Identity: the directory the clone is aimed at must still be the
@@ -3209,6 +3307,7 @@ fn run_checkout_preparation(
         Ok(metadata) => (metadata.dev(), metadata.ino()),
         Err(e) => {
             return abort_preparation(
+                spec,
                 preparation,
                 status_path,
                 seam,
@@ -3220,6 +3319,7 @@ fn run_checkout_preparation(
     };
     if identity != (preparation.directory_device, preparation.directory_inode) {
         return abort_preparation(
+            spec,
             preparation,
             status_path,
             seam,
@@ -3246,6 +3346,7 @@ fn run_checkout_preparation(
         Ok(lock) => lock,
         Err(e) => {
             return abort_preparation(
+                spec,
                 preparation,
                 status_path,
                 seam,
@@ -3271,6 +3372,7 @@ fn run_checkout_preparation(
         Ok(Some(record)) => record,
         Ok(None) => {
             return abort_preparation(
+                spec,
                 preparation,
                 status_path,
                 seam,
@@ -3290,6 +3392,7 @@ fn run_checkout_preparation(
             // whatever is there — the file is the evidence, and a
             // `Failed` write would destroy it.
             return abort_preparation(
+                spec,
                 preparation,
                 status_path,
                 seam,
@@ -3310,6 +3413,7 @@ fn run_checkout_preparation(
         }
         state @ (PreparationState::CloneStarted | PreparationState::HookStarted) => {
             return abort_preparation(
+                spec,
                 preparation,
                 status_path,
                 seam,
@@ -3325,6 +3429,7 @@ fn run_checkout_preparation(
         }
         PreparationState::Failed { stage, detail } => {
             return abort_preparation(
+                spec,
                 preparation,
                 status_path,
                 seam,
@@ -3353,6 +3458,7 @@ fn run_checkout_preparation(
         seam,
     ) {
         return abort_preparation(
+            spec,
             preparation,
             status_path,
             seam,
@@ -3369,7 +3475,7 @@ fn run_checkout_preparation(
         }
     });
     if let Err(detail) = clone_result {
-        return abort_preparation(preparation, status_path, seam, "clone", detail, true);
+        return abort_preparation(spec, preparation, status_path, seam, "clone", detail, true);
     }
 
     // Post-clone hook, if the helm resolved one. Run as
@@ -3387,6 +3493,7 @@ fn run_checkout_preparation(
             seam,
         ) {
             return abort_preparation(
+                spec,
                 preparation,
                 status_path,
                 seam,
@@ -3397,10 +3504,27 @@ fn run_checkout_preparation(
         }
         let mut hook_command = post_clone_command(&preparation.shell, hook, spec);
         hook_command.current_dir(cwd);
-        if let Err(detail) = run_preparation_child_process(&mut hook_command, "post-clone") {
-            // The hook's own text is user content; the report names the
-            // stage and the exit status only.
-            return abort_preparation(preparation, status_path, seam, "post-clone", detail, true);
+        if let Err(error) =
+            run_preparation_child_process(&mut hook_command, "The post-clone command")
+        {
+            let repo = checkout_repository(preparation);
+            let failure = CheckoutFailure {
+                detail: format!(
+                    "The checkout of {repo} succeeded, but the post-clone command failed. \
+                     Farhelm did not start the program. {error}"
+                ),
+                advice: CheckoutAdvice::PostClone,
+                cache: None,
+            };
+            return abort_preparation(
+                spec,
+                preparation,
+                status_path,
+                seam,
+                "post-clone",
+                failure,
+                true,
+            );
         }
     }
 
@@ -3411,6 +3535,7 @@ fn run_checkout_preparation(
         seam,
     ) {
         return abort_preparation(
+            spec,
             preparation,
             status_path,
             seam,
@@ -3549,6 +3674,57 @@ fn scrub_git_repository_environment(command: &mut std::process::Command) {
     }
 }
 
+/// Display the repository the user chose. The validated URL adds one .git
+/// suffix even if the repository name itself already ends in .git.
+fn checkout_repository(preparation: &CheckoutPreparation) -> &str {
+    let url = preparation.clone_url.as_str();
+    let repo = url.strip_prefix("https://github.com/").unwrap_or(url);
+    repo.strip_suffix(".git").unwrap_or(repo)
+}
+
+/// The cache also serves background builds. Keep the operation and OS or Git
+/// error useful on their own, without assuming the caller has a terminal.
+#[derive(Debug, thiserror::Error)]
+#[error("{detail}")]
+pub(crate) struct CacheFailure {
+    problem: CacheProblem,
+    detail: String,
+}
+
+/// Only a fetch or clone that actually ran warrants suggesting that the user
+/// check access to GitHub. A failed init is local even though Git ran.
+#[derive(Debug)]
+enum CacheProblem {
+    Local,
+    Init,
+    FetchOrClone,
+    NotStarted,
+    RecordUse,
+}
+
+impl From<String> for CacheFailure {
+    fn from(detail: String) -> Self {
+        Self {
+            problem: CacheProblem::Local,
+            detail,
+        }
+    }
+}
+
+impl CacheFailure {
+    /// A spawn error supersedes the diagnosis we'd give for a nonzero exit.
+    fn git(error: ChildFailure, on_exit: CacheProblem) -> Self {
+        Self {
+            problem: if error.ran() {
+                on_exit
+            } else {
+                CacheProblem::NotStarted
+            },
+            detail: error.to_string(),
+        }
+    }
+}
+
 /// Refresh the cache under its existing lock and produce an independent clone.
 /// The working-copy lock is held first; the cache lock spans dissociation.
 /// Cleanup belongs to the background attempt after this stage, because the
@@ -3557,7 +3733,8 @@ fn scrub_git_repository_environment(command: &mut std::process::Command) {
 fn clone_with_repo_cache(
     spec: &LaunchSpec,
     preparation: &CheckoutPreparation,
-) -> Result<(), String> {
+) -> Result<(), CheckoutFailure> {
+    let repo = checkout_repository(preparation);
     clone_from_repo_cache(
         &preparation.repo_cache_path,
         &preparation.clone_url,
@@ -3566,7 +3743,41 @@ fn clone_with_repo_cache(
         spec.protocol_stdio,
         || git_preparation_command(spec),
         || Ok(()),
+        || {
+            // The protocol pre-step redirects this same stream to startup
+            // notices. A closed stream must not abort a checkout.
+            use std::io::Write as _;
+            let mut output = std::io::stdout().lock();
+            let _ = writeln!(
+                output,
+                "Farhelm: waiting for other work on this host's cached copy of {repo} to finish. \
+                 If another session is checking it out, it may be waiting for credentials."
+            );
+            let _ = output.flush();
+        },
     )
+    .map_err(|failure| {
+        let mut report = match failure.problem {
+            CacheProblem::Local | CacheProblem::Init => CheckoutFailure::clone(
+                format!("Could not prepare Farhelm's cached copy of {repo} on this host."),
+                matches!(failure.problem, CacheProblem::Init),
+            ),
+            CacheProblem::FetchOrClone => CheckoutFailure {
+                detail: format!("Could not clone {repo} from GitHub."),
+                advice: CheckoutAdvice::GitHub,
+                cache: None,
+            },
+            CacheProblem::RecordUse => CheckoutFailure::clone(
+                format!(
+                    "The clone of {repo} finished, but Farhelm could not record its cache use."
+                ),
+                false,
+            ),
+            CacheProblem::NotStarted => return CheckoutFailure::clone(failure.detail, false),
+        };
+        report.cache = Some(failure.detail);
+        report
+    })
 }
 
 /// Choose whether a cache refresh may consolidate while its caller waits.
@@ -3598,6 +3809,11 @@ const CACHE_CLEANUP_CONFIG: [&str; 6] = [
 /// flock, before *any* Git child; it must never recreate startup-removed content.
 /// The flock spans fetch, optional cleanup and dissociation. Clone itself never
 /// starts automatic cleanup, even when its cache refresh is a background build.
+/// Only a busy cache invokes `on_wait`, once, before the blocking flock.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Keep the foreground and background callers' cleanup, output and lock policies explicit"
+)]
 pub(crate) fn clone_from_repo_cache(
     cache: &Path,
     clone_url: &str,
@@ -3606,15 +3822,53 @@ pub(crate) fn clone_from_repo_cache(
     quiet: bool,
     mut make_git: impl FnMut() -> std::process::Command,
     verify_target_after_lock: impl FnOnce() -> Result<(), String>,
-) -> Result<(), String> {
-    let result: Result<(), String> = (|| {
+    on_wait: impl FnOnce(),
+) -> Result<(), CacheFailure> {
+    use crate::repo_cache::RefreshFailure;
+    // Name the generation Git used once. Selection and lock errors concern
+    // the repository as a whole and have only the permanent key to report.
+    let mut generation = None;
+    let result: Result<(), CacheFailure> = (|| {
         validate_repo_cache_path(cache)?;
-        let lock =
-            crate::repo_cache::acquire(cache).map_err(|e| format!("could not lock cache: {e}"))?;
+        let lock_error = |e| format!("could not lock cache: {e}");
+        let lock = crate::repo_cache::open_lock(cache).map_err(lock_error)?;
+        if !lock.try_acquire().map_err(lock_error)? {
+            on_wait();
+            lock.acquire().map_err(lock_error)?;
+        }
         verify_target_after_lock()?;
         let physical = crate::repo_cache::refresh(cache, &lock, |path| {
             init_and_fetch(path, clone_url, cleanup, quiet, &mut make_git)
-                .map_err(|detail| format!("{}: {detail}", path.display()))
+        })
+        .map_err(|error| match error {
+            RefreshFailure::Local(detail) => CacheFailure::from(detail),
+            RefreshFailure::Prepare {
+                path,
+                first,
+                mut last,
+            } => {
+                // Both attempts share the permanent key. The fresh path alone
+                // would attribute the selected copy’s failure to its replacement.
+                if first.is_none() {
+                    generation = Some(path);
+                }
+                // A failed rebuild does not erase a fetch that already ran.
+                // Keep both statuses, but give identical spawn advice only once.
+                if let Some(first) = first {
+                    if matches!(first.problem, CacheProblem::FetchOrClone) {
+                        last.problem = CacheProblem::FetchOrClone;
+                    }
+                    if !matches!(first.problem, CacheProblem::NotStarted)
+                        || first.detail != last.detail
+                    {
+                        last.detail = format!(
+                            "Refreshing the existing cache failed ({}). Rebuilding the cache also failed: {last}",
+                            first.detail.trim_end_matches('.')
+                        );
+                    }
+                }
+                last
+            }
         })?;
 
         // Git before 2.55.0 can lose a cached commit's tree during dissociation
@@ -3629,13 +3883,27 @@ pub(crate) fn clone_from_repo_cache(
             .arg(&physical)
             .args(["--dissociate", "--", clone_url])
             .arg(target);
-        run_preparation_child_process(&mut clone, "clone")
-            .map_err(|detail| format!("{}: {detail}", physical.display()))?;
-        lock.mark_used()
-            .map_err(|e| format!("could not record cache use: {e}"))?;
+        run_preparation_child_process(&mut clone, "clone").map_err(|error| {
+            generation = Some(physical);
+            CacheFailure::git(error, CacheProblem::FetchOrClone)
+        })?;
+        lock.mark_used().map_err(|e| CacheFailure {
+            problem: CacheProblem::RecordUse,
+            detail: format!("updating the last-use time: {e}"),
+        })?;
         Ok(())
     })();
-    result.map_err(|detail| format!("repository cache {}: {detail}", cache.display()))
+    result.map_err(|mut failure| {
+        let path = generation.as_deref().unwrap_or(cache).display();
+        failure.detail = match failure.problem {
+            CacheProblem::NotStarted => format!(
+                "{} (repository cache {path})",
+                failure.detail.trim_end_matches('.')
+            ),
+            _ => format!("repository cache {path}: {}", failure.detail),
+        };
+        failure
+    })
 }
 
 /// Populate one bare cache. Checkout recovery can run the same Git sequence
@@ -3646,10 +3914,11 @@ fn init_and_fetch(
     cleanup: CacheCleanup,
     quiet: bool,
     make_git: &mut impl FnMut() -> std::process::Command,
-) -> Result<(), String> {
+) -> Result<(), CacheFailure> {
     let mut init = make_git();
     init.args(["init", "--bare", "-q"]).arg(physical);
-    run_preparation_child_process(&mut init, "cache init")?;
+    run_preparation_child_process(&mut init, "cache init")
+        .map_err(|error| CacheFailure::git(error, CacheProblem::Init))?;
 
     let mut fetch = make_git();
     // Explicit --git-dir satisfies safe.bareRepository=explicit. Foreground
@@ -3671,6 +3940,7 @@ fn init_and_fetch(
         "+refs/tags/*:refs/tags/*",
     ]);
     run_preparation_child_process(&mut fetch, "cache fetch")
+        .map_err(|error| CacheFailure::git(error, CacheProblem::FetchOrClone))
 }
 
 /// Consolidate an existing cache when the background attempt has no spare to build.
@@ -3715,46 +3985,155 @@ fn validate_repo_cache_path(cache: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// A spawn failure has no child output to consult. Git's exit status,
+/// including 126 or 127, always counts as a command that ran.
+#[derive(Debug, thiserror::Error)]
+enum ChildFailure {
+    #[error("{0}")]
+    NotStarted(String),
+    #[error("{0}")]
+    Ran(String),
+}
+
+impl ChildFailure {
+    fn ran(&self) -> bool {
+        matches!(self, Self::Ran(_))
+    }
+}
+
 /// Run one preparation Git or hook child with the caller's I/O configuration.
 /// This synchronous boundary has no timeout: visible preparation permits
 /// credential prompts and slow networks, with Stop/Delete owning the process
 /// tree. Background callers instead run inside the spare guard's deadline and
 /// owner tether, with terminal prompts disabled by their command factory.
 ///
-/// The returned detail names the stage's failure reason only — exit
-/// status or spawn error — never the command text itself (the hook is
+/// The returned detail names the failure reason only — exit status,
+/// spawn or wait error — never the command text itself (the hook is
 /// user-authored content that must not land in logs or sentinels).
 fn run_preparation_child_process(
     command: &mut std::process::Command,
     stage: &'static str,
-) -> Result<(), String> {
-    match command.status() {
+) -> Result<(), ChildFailure> {
+    let mut child = command.spawn().map_err(|error| {
+        let step = if command.get_current_dir().is_some() {
+            ExecStep::InDirectory
+        } else {
+            ExecStep::Program
+        };
+        ChildFailure::NotStarted(format_exec_failure(step, command.get_program(), &error))
+    })?;
+    match child.wait() {
         Ok(status) if status.success() => Ok(()),
-        Ok(status) => Err(match status.code() {
+        Ok(status) => Err(ChildFailure::Ran(match status.code() {
             Some(code) => format!("{stage} exited with status {code}"),
             None => format!("{stage} was terminated by a signal"),
-        }),
-        Err(e) => Err(format!("could not start the {stage} command: {e}")),
+        })),
+        Err(e) => Err(ChildFailure::Ran(format!(
+            "{stage} started, but Farhelm could not wait for it: {e}"
+        ))),
     }
 }
 
-/// One abort path of [`run_checkout_preparation`]: record `Failed` in the
-/// state file (when `overwrite_state` allows it), write the ordinary
-/// launch sentinel, print the actionable message to the terminal, and
-/// return the error the shim exits with. Nothing is exec'd after this.
+/// Restart quotes the cause from the previous launch. Only the first launch
+/// can point at its own output and give instructions for trying again.
+#[derive(Debug)]
+pub(super) struct CheckoutFailure {
+    detail: String,
+    advice: CheckoutAdvice,
+    /// Keep long paths after the advice so the reason and remedy stay together.
+    cache: Option<String>,
+}
+
+/// A stage alone can't tell us what to suggest. For instance, a failure to
+/// record CloneStarted belongs to the clone stage but ran no Git command.
+#[derive(Debug)]
+enum CheckoutAdvice {
+    General,
+    Clone { git_output: bool },
+    GitHub,
+    PostClone,
+}
+
+impl From<String> for CheckoutFailure {
+    fn from(reason: String) -> Self {
+        Self {
+            detail: format!("Farhelm could not prepare this session's checkout: {reason}"),
+            advice: CheckoutAdvice::General,
+            cache: None,
+        }
+    }
+}
+
+impl CheckoutFailure {
+    /// An ordinary clone and a failed ready checkout share the same retry
+    /// rule, even when a partial move means there was no Git failure.
+    fn clone(detail: String, git_output: bool) -> Self {
+        Self {
+            detail,
+            advice: CheckoutAdvice::Clone { git_output },
+            cache: None,
+        }
+    }
+
+    /// Include the cache path and stage evidence in both versions of the error.
+    fn with_cache(&self, mut text: String) -> String {
+        if let Some(cache) = &self.cache {
+            text.push_str(&format!(" ({cache})"));
+        }
+        text
+    }
+
+    /// The protocol pre-step sends the same child output to startup notices
+    /// that a terminal launch leaves in its scrollback (R-20EX4).
+    fn message(&self, spec: &LaunchSpec) -> String {
+        let output = if spec.protocol_stdio {
+            "the session's startup output"
+        } else {
+            "the session's terminal"
+        };
+        let mut text = self.detail.clone();
+        if matches!(self.advice, CheckoutAdvice::General) {
+            return text;
+        }
+        if !text.ends_with('.') {
+            text.push('.');
+        }
+        match self.advice {
+            CheckoutAdvice::GitHub | CheckoutAdvice::Clone { git_output: true } => {
+                text.push_str(&format!(" See Git's output in {output}."));
+            }
+            CheckoutAdvice::PostClone => text.push_str(&format!(" See {output}.")),
+            CheckoutAdvice::General | CheckoutAdvice::Clone { git_output: false } => {}
+        }
+        if matches!(self.advice, CheckoutAdvice::GitHub) {
+            text.push_str(
+                " Check the repository name, your access to it and the network connection.",
+            );
+        }
+        text.push_str(" Restart cannot repeat a failed checkout. To try again, use Clone or start a new session with a new checkout.");
+        self.with_cache(text)
+    }
+}
+
+/// Preserve the cause for Restart and give this launch the full message
+/// in both its sentinel and its exit error. Returning that error from
+/// `main` already prints it. Printing here too would show it twice.
 ///
 /// `overwrite_state` is false for the refusals that must PRESERVE the
 /// existing evidence (unreadable state, an unfinished state, a lock
 /// failure): the state file's meaning is the restart rules' input, and a
 /// refusal is not a new fact about the working copy.
 fn abort_preparation(
+    spec: &LaunchSpec,
     preparation: &CheckoutPreparation,
     status_path: &Path,
     seam: &dyn crate::files::FaultSeam,
     stage: &str,
-    detail: String,
+    failure: impl Into<CheckoutFailure>,
     overwrite_state: bool,
 ) -> anyhow::Result<()> {
+    let failure = failure.into();
+    let mut message = failure.message(spec);
     if overwrite_state {
         // Best-effort: a Failed write that itself fails is folded into
         // the message; the sentinel below still carries the evidence.
@@ -3763,29 +4142,17 @@ fn abort_preparation(
             &preparation.working_copy_id,
             &PreparationState::Failed {
                 stage: stage.to_string(),
-                detail: detail.clone(),
+                detail: failure.with_cache(failure.detail.clone()),
             },
             seam,
         ) {
-            let detail = format!(
-                "{detail}; additionally, recording the failure durably \
-                 failed: {e}"
-            );
-            let report = record_launch_failure(
-                status_path,
-                format!("preparation failed at stage {stage}: {detail}"),
-                seam,
-            );
-            eprintln!("checkout preparation failed: {detail}");
-            return Err(anyhow::anyhow!(report));
+            if !message.ends_with('.') {
+                message.push('.');
+            }
+            message.push_str(&format!(" Farhelm also could not save this failure: {e}."));
         }
     }
-    let report = record_launch_failure(
-        status_path,
-        format!("preparation failed at stage {stage}: {detail}"),
-        seam,
-    );
-    eprintln!("checkout preparation failed: {detail}");
+    let report = record_launch_failure(status_path, message, seam);
     Err(anyhow::anyhow!(report))
 }
 
@@ -3887,7 +4254,8 @@ impl PreparationLock {
         Ok(())
     }
 
-    /// Skip an active cache during startup without delaying surviving sessions.
+    /// Startup skips an active cache. Foreground checkout keeps a successful
+    /// probe or announces the wait before blocking on this same descriptor.
     /// An independently opened descriptor observes a held lock, even in this
     /// process; only a genuine would-block result means someone else owns it.
     pub(crate) fn try_acquire(&self) -> std::io::Result<bool> {
@@ -4103,8 +4471,14 @@ mod tests {
                 );
                 Err("deliberately removed target".into())
             },
+            || panic!("an uncontended cache must not report a wait"),
         );
-        assert!(result.unwrap_err().contains("deliberately removed target"));
+        assert!(
+            result
+                .unwrap_err()
+                .to_string()
+                .contains("deliberately removed target")
+        );
         assert!(
             !git_marker.exists(),
             "not even cache init may precede verification"
@@ -4363,6 +4737,7 @@ mod tests {
         std::fs::create_dir_all(spec.parent().unwrap()).unwrap();
         std::fs::write(&spec, b"private spec").unwrap();
         let missing = tmp.path().join("absent-wrapper");
+        assert!(!missing.try_exists().unwrap());
         let output = wrapped_launch_child_command(
             &spec,
             Path::new("/farhelm"),
@@ -4372,13 +4747,13 @@ mod tests {
         .unwrap();
         assert_eq!(output.status.code(), Some(1), "{output:?}");
         let sentinel = std::fs::read_to_string(status_path_for_spec(&spec)).unwrap();
-        assert!(
-            sentinel.contains(&format!(
-                "scope wrapper exec_failed argv0={} errno={}",
+        assert_eq!(
+            sentinel,
+            format!(
+                "Farhelm could not run the scope wrapper “{}”. {}.",
                 missing.display(),
-                libc::ENOENT
-            )),
-            "{sentinel}"
+                std::io::Error::from_raw_os_error(libc::ENOENT)
+            )
         );
         assert!(waypoint_path_for_spec(&spec).is_file());
         assert_eq!(std::fs::read(&spec).unwrap(), b"private spec");
@@ -4648,7 +5023,7 @@ mod tests {
             sentinel, on_disk,
             "the reader must hand back the exact bytes the shim wrote, not a paraphrase"
         );
-        assert!(sentinel.contains("exec_failed"));
+        assert!(sentinel.contains("Farhelm could not run"));
     }
 
     /// Item 17's directory case: the status path naming a DIRECTORY rather
@@ -4715,6 +5090,18 @@ mod tests {
         assert!(format!("{err:#}").contains("not valid UTF-8"));
     }
 
+    /// A missing login shell fails before shell startup can set PATH.
+    /// Name that step and preserve the OS explanation without suggesting
+    /// changes to the agent or the shell's startup files.
+    #[farhelm_testtrace::test]
+    fn formatter_names_the_login_shell_without_agent_install_advice() {
+        let error = std::io::Error::from_raw_os_error(libc::ENOENT);
+        assert_eq!(
+            format_exec_failure(ExecStep::LoginShell, "/bin/zsh".as_ref(), &error),
+            format!("Farhelm could not start the login shell “/bin/zsh”. {error}.")
+        );
+    }
+
     /// The shim's own end-to-end path from a spec on disk to a durable
     /// sentinel: an argv0 GUARANTEED not to exist (a name inside this
     /// test's own fresh tempdir, never created — item 23: the old version
@@ -4751,21 +5138,25 @@ mod tests {
         };
         std::fs::write(&spec_path, serde_json::to_vec(&spec).unwrap()).unwrap();
 
+        assert!(!missing_binary.try_exists().unwrap());
         let rendered = run_exec_failure_child(&spec_path, "real");
         assert!(
-            rendered.contains("exec_failed"),
+            rendered.contains("Farhelm could not run"),
             "error chain should surface the exec-failure report: {rendered}"
         );
         assert!(
-            !rendered.contains("working directory"),
+            !rendered.contains("working folder") && !rendered.contains("working directory"),
             "successful directory entry must not mislabel a missing program: {rendered}"
         );
 
         let status_path = status_path_for_spec(&spec_path);
         let content = std::fs::read_to_string(&status_path).unwrap();
         assert!(
-            content.contains("exec_failed")
-                && content.contains(&missing_binary.to_string_lossy()[..]),
+            content.contains("Farhelm could not run")
+                && content.contains(&missing_binary.to_string_lossy()[..])
+                && content.contains("Check the path")
+                && !content.contains("PATH")
+                && content.contains(&std::io::Error::from_raw_os_error(libc::ENOENT).to_string()),
             "sentinel content must name the exec failure and the argv0 that failed: {content:?}"
         );
         let mode = std::fs::metadata(&status_path)
@@ -4828,7 +5219,7 @@ mod tests {
                 "{report}"
             );
             assert!(report.contains(directory.to_str().unwrap()), "{report}");
-            assert!(!report.contains("exec_failed"), "{report}");
+            assert!(!report.contains("Farhelm could not run"), "{report}");
         }
     }
 
@@ -4922,12 +5313,20 @@ mod tests {
         };
         std::fs::write(&spec_path, serde_json::to_vec(&spec).unwrap()).unwrap();
 
+        let mode = std::fs::metadata(&non_executable)
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o111, 0);
         let rendered = run_exec_failure_child(&spec_path, "real");
-        assert!(rendered.contains("exec_failed"));
+        assert!(rendered.contains("Permission was denied"));
 
         let content = std::fs::read_to_string(status_path_for_spec(&spec_path)).unwrap();
         assert!(
-            content.contains("exec_failed"),
+            content.contains(&non_executable.to_string_lossy()[..])
+                && content.contains("Permission was denied")
+                && content.contains("Check that the file is executable")
+                && content.contains(&std::io::Error::from_raw_os_error(libc::EACCES).to_string()),
             "a non-executable target must still classify as a recorded exec failure: {content:?}"
         );
     }
@@ -5133,7 +5532,7 @@ mod tests {
 
         let rendered = run_exec_failure_child(&spec_path, "fail-at-write");
         assert!(
-            rendered.contains("exec_failed"),
+            rendered.contains("Farhelm could not run"),
             "the exec failure remains the reported root cause: {rendered}"
         );
         assert!(
@@ -5795,7 +6194,7 @@ exec sleep 60
             assert!(crate::repo_cache::current(key, &lock).unwrap().is_none());
             crate::repo_cache::refresh(key, &lock, |physical| {
                 populate(physical);
-                Ok(())
+                Ok::<_, ()>(())
             })
             .unwrap()
         }
@@ -6162,6 +6561,9 @@ exec sleep 60
             }
             other => panic!("unknown prep child scenario: {other}"),
         };
+        // Production returns this error from main. The test exits directly
+        // below, so it has to reproduce main's stderr diagnostic itself.
+        eprintln!("Error: {error:?}");
         let wrote_error = std::fs::write(
             spec_path.with_extension("child-error"),
             format!("{error:#}"),
@@ -7161,7 +7563,11 @@ esac
         assert!(hook_pos < agent_pos, "hook output must precede the agent's");
         // The state file recorded Ready (asserted above), the sentinel
         // was never written (no failure).
-        assert!(!fixture.sentinel_contains("exec_failed"));
+        assert!(
+            !status_path_for_spec(&fixture.spec_path)
+                .try_exists()
+                .unwrap()
+        );
     }
 
     /// A missing field in an old launch spec must deserialize, then fail its
@@ -7181,8 +7587,11 @@ esac
         assert!(fixture.preparation.repo_cache_path.as_os_str().is_empty());
         let (report, terminal, _) = fixture.run_shim_in_child();
         assert!(
-            report.contains("preparation failed at stage clone")
-                && report.contains("predate repository caching"),
+            report.contains("cached copy of example/repo")
+                && report.contains("predate repository caching")
+                && !report.contains("Git's output")
+                && !report.contains("GitHub")
+                && !report.contains("network"),
             "{report}: {terminal}"
         );
         assert!(no_stage_ran(&fixture));
@@ -7242,11 +7651,27 @@ esac
             );
             assert!(report.contains(fixture.preparation.repo_cache_path.to_str().unwrap()));
             let (init, _) = read_recorded_argv(&prefix.with_extension("argv.init"));
+            // Only a failed fetch reached GitHub. A broken local cache
+            // must not send the user looking for repository access.
+            assert!(
+                report.contains("See Git's output in the session's terminal"),
+                "{report}"
+            );
+            assert_eq!(
+                report.contains("Could not clone example/repo from GitHub."),
+                stage == "fetch",
+                "{report}"
+            );
+            assert_eq!(
+                report.contains("cached copy of example/repo"),
+                stage == "init",
+                "{report}"
+            );
             let physical = init.last().unwrap();
             assert_ne!(Path::new(physical), fixture.preparation.repo_cache_path);
             assert!(
-                report.contains(physical),
-                "error must name the Git directory: {report}"
+                report.matches(physical.as_str()).count() == 1,
+                "error must name the Git directory once: {report}"
             );
             assert!(!Path::new(physical).exists());
             assert!(
@@ -7279,9 +7704,9 @@ esac
             "the shim must refuse with a report: terminal={terminal}"
         );
         assert!(
-            fixture.sentinel_contains("validate"),
-            "the sentinel must name the validate stage: {}",
-            fixture.sentinel_contains("")
+            fixture.sentinel_contains("Farhelm could not prepare this session's checkout:")
+                && fixture.sentinel_contains("shell metacharacter"),
+            "the sentinel must identify the checkout and the reason for refusal: {report}"
         );
         assert!(
             report.contains("shell metacharacter"),
@@ -7300,6 +7725,65 @@ esac
     // durable state naming the failed stage.
     // ---------------------------------------------------------------------
 
+    /// A direct integration sends Git diagnostics to startup notices. The
+    /// saved cause must still make sense on a later launch with no such output.
+    #[farhelm_testtrace::test]
+    fn checkout_output_advice_belongs_to_the_current_launch() {
+        let fixture = build_d1_fixture(None);
+        let mut spec: LaunchSpec =
+            serde_json::from_slice(&std::fs::read(fixture.write_spec()).unwrap()).unwrap();
+        let failure = CheckoutFailure::clone("Fetch failed.".into(), true);
+        assert!(failure.message(&spec).contains("session's terminal"));
+        spec.protocol_stdio = true;
+        assert!(failure.message(&spec).contains("session's startup output"));
+        assert_eq!(failure.detail, "Fetch failed.");
+    }
+
+    /// A missing shell fails after cloning. The shell path is useful for
+    /// repair, while the user's command must stay out of the diagnostic.
+    #[farhelm_testtrace::test]
+    fn missing_hook_shell_does_not_blame_clone() {
+        let mut fixture = build_d1_fixture(Some("private-hook-body".into()));
+        let missing = fixture.bin_dir().join("absent-shell");
+        assert!(!missing.exists());
+        fixture.preparation.shell = missing.display().to_string();
+        let (report, terminal, _) = fixture.run_shim_in_child();
+        assert!(
+            report.contains("checkout of example/repo succeeded")
+                && report.contains("absent-shell"),
+            "{report}"
+        );
+        assert!(!report.contains("private-hook-body") && !terminal.contains("private-hook-body"));
+        assert!(
+            matches!(fixture.state().unwrap(), PreparationState::Failed { stage, detail } if stage == "post-clone" && !detail.contains("private-hook-body"))
+        );
+    }
+
+    /// A warm cache gets one rebuild attempt. If Git cannot even start,
+    /// repeating the repair instructions makes the second failure look distinct.
+    #[farhelm_testtrace::test]
+    fn warm_cache_reports_missing_git_once() {
+        let fixture = build_d1_fixture(None);
+        let selected = fixture.seed_cache(|_| {});
+        assert_eq!(fixture.selected_cache(), Some(selected));
+        std::fs::remove_file(fixture.bin_dir().join("git")).unwrap();
+        let (report, _, _) = fixture.run_shim_in_child();
+        assert_eq!(
+            report.matches("Farhelm could not run “git”").count(),
+            1,
+            "{report}"
+        );
+        let PreparationState::Failed { detail, .. } = fixture.state().unwrap() else {
+            panic!("missing Git must fail checkout");
+        };
+        assert_eq!(
+            detail.matches("Farhelm could not run “git”").count(),
+            1,
+            "{detail}"
+        );
+        assert!(!report.contains("Git's output"));
+    }
+
     /// D3: with NO `git` anywhere on the child-only PATH, the clone's
     /// spawn itself fails — the shim must record Failed{stage: clone},
     /// leave the ordinary sentinel, print the stage error, and never
@@ -7310,21 +7794,23 @@ esac
         std::fs::remove_file(fixture.bin_dir().join("git")).unwrap();
         let (report, terminal, _status) = fixture.run_shim_in_child();
         assert!(
-            report.contains("preparation failed at stage clone")
-                && report.contains("could not start"),
+            report.contains("git")
+                && report.contains("PATH")
+                && report.contains(fixture.preparation.repo_cache_path.to_str().unwrap())
+                && !report.contains("Git's output"),
             "the report must name the clone spawn failure: {report}"
         );
-        assert!(fixture.sentinel_contains("preparation failed at stage clone"));
+        assert!(fixture.sentinel_contains("PATH"));
         match fixture.state().unwrap() {
             PreparationState::Failed { stage, detail } => {
                 assert_eq!(stage, "clone");
-                assert!(detail.contains("could not start"));
+                assert!(detail.contains("git") && detail.contains("PATH"));
             }
             other => panic!("expected Failed at clone, got {other:?}"),
         }
         assert!(no_stage_ran(&fixture));
         assert!(
-            terminal.contains("checkout preparation failed"),
+            terminal.contains("git") && terminal.contains("PATH"),
             "the terminal must show the stage error: {terminal}"
         );
     }
@@ -7349,9 +7835,20 @@ esac
             report.contains("clone exited with status 1"),
             "the report must name the clone exit status: {report}"
         );
-        assert!(fixture.sentinel_contains("preparation failed at stage clone"));
+        assert!(fixture.sentinel_contains("Could not clone example/repo from GitHub."));
+        assert!(fixture.sentinel_contains("use Clone"));
+        assert!(
+            terminal.contains("Git's output in the session's terminal"),
+            "{terminal}"
+        );
         match fixture.state().unwrap() {
-            PreparationState::Failed { stage, .. } => assert_eq!(stage, "clone"),
+            PreparationState::Failed { stage, detail } => {
+                assert_eq!(stage, "clone");
+                // Restart can quote the cause, but this terminal and the retry
+                // instructions belong only to the original launch.
+                assert!(detail.contains("clone exited with status 1"));
+                assert!(!detail.contains("terminal") && !detail.contains("use Clone"));
+            }
             other => panic!("expected Failed at clone, got {other:?}"),
         }
         let partial = fixture.tmp.path().join("checkout").join(".git-partial");
@@ -7384,10 +7881,10 @@ esac
         .unwrap();
         let (report, terminal, _status) = fixture.run_shim_in_child();
         assert!(
-            report.contains("post-clone exited with status 43"),
+            report.contains("post-clone command exited with status 43"),
             "the report must name the stage and status: {report}"
         );
-        assert!(fixture.sentinel_contains("preparation failed at stage post-clone"));
+        assert!(fixture.sentinel_contains("The checkout of example/repo succeeded"));
         assert!(
             !fixture.sentinel_contains("hook-body-ran"),
             "the durable sentinel must never carry the hook's command text"
@@ -7432,7 +7929,8 @@ esac
         let report = std::fs::read_to_string(fixture.spec_path.with_extension("child-error"))
             .unwrap_or_default();
         assert!(
-            report.contains("could not durably record CloneStarted"),
+            report.contains("Farhelm could not prepare this session's checkout:")
+                && report.contains("could not durably record CloneStarted"),
             "the first failed transition must be the root cause: {report}"
         );
         assert!(
@@ -7501,14 +7999,14 @@ esac
             report.contains("did not finish") && report.contains("CloneStarted"),
             "the refusal must name the state and the no-retry rule: {report}"
         );
-        assert!(fixture.sentinel_contains("preparation failed at stage restart"));
+        assert!(fixture.sentinel_contains("Farhelm could not prepare this session's checkout:"));
         assert_eq!(
             fixture.state().unwrap(),
             PreparationState::CloneStarted,
             "the refusal must not overwrite the state evidence"
         );
         assert!(no_stage_ran(&fixture));
-        assert!(terminal.contains("checkout preparation failed"));
+        assert!(terminal.contains("Farhelm could not prepare this session's checkout:"));
     }
 
     /// D3 restart rules: a durable Failed state must be refused with the
@@ -7540,7 +8038,7 @@ esac
             "the refusal must not overwrite the state evidence"
         );
         assert!(no_stage_ran(&fixture));
-        assert!(fixture.sentinel_contains("preparation failed at stage restart"));
+        assert!(fixture.sentinel_contains("Farhelm could not prepare this session's checkout:"));
     }
 
     /// D3 fail-closed contract: an ABSENT state file is an error, never a
@@ -7555,7 +8053,7 @@ esac
             report.contains("does not exist") && report.contains("never treated as NotStarted"),
             "absence must be refused loudly: {report}"
         );
-        assert!(fixture.sentinel_contains("preparation failed at stage state-read"));
+        assert!(fixture.sentinel_contains("Farhelm could not prepare this session's checkout:"));
         assert!(
             !fixture.preparation.state_path.exists(),
             "the refusal must not recreate the state file"
@@ -7593,14 +8091,15 @@ esac
         fixture.preparation.directory_inode += 1;
         let (report, _terminal, _status) = fixture.run_shim_in_child();
         assert!(
-            report.contains("cwd-identity") && report.contains("was replaced"),
+            report.contains("Farhelm could not prepare this session's checkout:")
+                && report.contains("was replaced"),
             "the identity refusal must be actionable: {report}"
         );
         match fixture.state().unwrap() {
             PreparationState::Failed { stage, .. } => assert_eq!(stage, "cwd-identity"),
             other => panic!("expected Failed at cwd-identity, got {other:?}"),
         }
-        assert!(fixture.sentinel_contains("preparation failed at stage cwd-identity"));
+        assert!(fixture.sentinel_contains("Farhelm could not prepare this session's checkout:"));
         assert!(no_stage_ran(&fixture));
     }
 
@@ -7797,7 +8296,7 @@ esac
 
         /// Direct take tests can distinguish declined from failed without
         /// substituting a fake clone implementation for production fallback.
-        fn take(&self) -> Result<bool, String> {
+        fn take(&self) -> Result<bool, CheckoutFailure> {
             let spec = self.spec();
             spare_take::take(&spec, &self.prep.preparation, &spec.status_file)
         }
@@ -7849,7 +8348,7 @@ esac
                         .unwrap()
                         .contains("fatal:")
                 );
-                assert!(result.unwrap_err().contains("cache fetch"));
+                assert!(result.unwrap_err().message(&spec).contains("cache fetch"));
             } else {
                 result.unwrap();
             }
@@ -8143,7 +8642,10 @@ esac
         fixture.install_wrapper("if [ \"$7\" = fetch ]; then exit 23; fi");
         let (report, terminal, _) = fixture.prep.run_shim_in_child();
         assert!(
-            report.contains("spare fetch exited with status 23"),
+            report.contains("fetch exited with status 23")
+                && report.contains("placed no files")
+                && report.contains("Git's output")
+                && !report.contains("spare fetch"),
             "{report} {terminal}"
         );
         assert!(
@@ -8252,7 +8754,8 @@ esac
                 assert!(
                     result
                         .unwrap_err()
-                        .contains("spare fetch exited with status 23")
+                        .detail
+                        .contains("fetch exited with status 23")
                 );
             } else {
                 assert!(!result.unwrap());
@@ -8277,6 +8780,7 @@ esac
             fixture
                 .take()
                 .unwrap_err()
+                .detail
                 .contains("allocated checkout is not empty")
         );
         assert_eq!(std::fs::read_to_string(path).unwrap(), "occupied");
@@ -8576,6 +9080,41 @@ esac
         assert_eq!(fixture.take().unwrap(), pair < (2, 48));
     }
 
+    /// A new entry after enumeration prevents the final rmdir. The checkout
+    /// is complete, so advice about a partial move would mislead the user.
+    #[farhelm_testtrace::test]
+    fn spare_take_failed_cleanup_keeps_the_complete_checkout() {
+        let fixture = SpareFixture::new();
+        let spec = fixture.spec();
+        let failure = spare_take::take_with_rename(
+            &spec,
+            &fixture.prep.preparation,
+            &spec.status_file,
+            &mut |from, name, to, target| {
+                crate::working_copies::rename_at_noreplace(from, name, to, target)?;
+                if name == c".git" {
+                    std::fs::create_dir(fixture.leftover(".repo:claimed-").join("late"))?;
+                }
+                Ok(())
+            },
+            crate::spare_checkouts::trash_name,
+        )
+        .unwrap_err();
+        assert!(fixture.leftover(".repo:claimed-").join("late").is_dir());
+        assert!(
+            Path::new(&fixture.prep.preparation.cwd)
+                .join("changed.txt")
+                .is_file()
+        );
+        let message = failure.message(&spec);
+        assert!(
+            message.contains("files are in place")
+                && message.contains("could not remove the leftover folder"),
+            "{message}"
+        );
+        assert!(!message.contains("Git's output"), "{message}");
+    }
+
     /// An empty destination after the first failed move permits trashing the
     /// spare and cloning. Once .git moved, both halves must stay in place.
     #[farhelm_testtrace::test]
@@ -8615,7 +9154,10 @@ esac
             );
             assert!(failed_move, "the take must reach the injected move failure");
             if fail_after_git {
-                assert!(result.unwrap_err().contains("partial move"));
+                let failure = result.unwrap_err();
+                assert!(failure.detail.contains("Some files are already"));
+                assert!(failure.detail.contains("entry move failure"));
+                assert!(!failure.message(&spec).contains("Git's output"));
                 assert!(
                     fixture
                         .leftover(".repo:claimed-")
@@ -8663,7 +9205,10 @@ esac
             },
             crate::spare_checkouts::trash_name,
         );
-        assert!(result.unwrap_err().contains("uncertain destination"));
+        let failure = result.unwrap_err();
+        assert!(failure.detail.contains("Files may already"));
+        assert!(failure.detail.contains("lost rename reply"));
+        assert!(!failure.message(&spec).contains("Git's output"));
         assert!(
             Path::new(&fixture.prep.preparation.cwd)
                 .join(".git")
@@ -8815,7 +9360,22 @@ esac
                 )
                 .unwrap();
             }
-            assert!(fixture.take().unwrap_err().contains("destination"));
+            let failure = fixture.take().unwrap_err();
+            let message = failure.message(&fixture.spec());
+            assert!(
+                message.contains("ready checkout") && message.contains("placed no files"),
+                "{message}"
+            );
+            assert!(
+                message.contains(if replaced { "replaced" } else { "not empty" }),
+                "{message}"
+            );
+            assert!(
+                message.contains("use Clone")
+                    && !message.contains("Git's output")
+                    && !message.contains("GitHub"),
+                "{message}"
+            );
             assert!(fixture.slot.join(".git").is_dir());
             assert!(!fixture.calls().contains(" fetch "));
         }
@@ -8834,7 +9394,9 @@ esac
         fixture.advance();
         let (report, terminal, _) = fixture.prep.run_shim_in_child();
         assert!(
-            report.contains("spare fast-forward exited with status 24"),
+            report.contains("fast-forward exited with status 24")
+                && report.contains("Git may already have changed some files")
+                && report.contains("Git's output"),
             "{report} {terminal}"
         );
         assert_eq!(
@@ -9624,11 +10186,20 @@ esac
             false,
             git_command,
             || Ok(()),
+            || (),
         )
-        .unwrap_err();
+        .unwrap_err()
+        .to_string();
         assert_eq!(
             unavailable.matches("cache fetch exited").count(),
             2,
+            "{unavailable}"
+        );
+        assert!(
+            unavailable.starts_with(&format!(
+                "repository cache {}: Refreshing the existing cache failed (cache fetch exited",
+                cache_key.display()
+            )),
             "{unavailable}"
         );
         assert!(!failed_checkout.exists());
@@ -9799,6 +10370,7 @@ esac
             false,
             git_command,
             || Ok(()),
+            || (),
         )
         .unwrap();
         let latest_cache = fixture.selected_cache().unwrap();
@@ -10024,7 +10596,7 @@ esac
             "the partial checkout evidence is retained"
         );
         assert!(!marker.with_extension("agent").exists(), "no agent spawn");
-        assert!(fixture.sentinel_contains("preparation failed at stage restart"));
+        assert!(fixture.sentinel_contains("Farhelm could not prepare this session's checkout:"));
         assert_eq!(
             std::fs::read(hook_calls).unwrap(),
             b"hook\n",
@@ -10145,6 +10717,81 @@ esac
         assert!(status.success(), "the contender exits cleanly");
         assert_eq!(fixture.state().unwrap(), PreparationState::Ready);
         assert!(!fixture.sentinel_contains(""), "no sentinel on success");
+    }
+
+    /// A background cache operation can leave the terminal blank before even
+    /// the first Git command. The shim must have flushed one repository-specific
+    /// notice by the time the kernel shows it waiting, and resume after release
+    /// without printing the notice again.
+    #[farhelm_testtrace::test]
+    #[cfg(target_os = "linux")]
+    fn a_busy_cache_reports_the_wait_before_blocking() {
+        let fixture = build_d1_fixture(Some("echo hook-body-ran".to_string()));
+        let cache = &fixture.preparation.repo_cache_path;
+        // Hold just the cache lock, like background consolidation. A second
+        // open description checks that the lock really excludes a contender.
+        let held = crate::repo_cache::acquire(cache).unwrap();
+        let probe = crate::repo_cache::open_lock(cache).unwrap();
+        assert!(!probe.try_acquire().unwrap());
+        let output = fixture.tmp.path().join("shim-stdout");
+        let mut shim = ReapedPrepChild(
+            fixture
+                .shim_command()
+                .stdout(std::fs::File::create(&output).unwrap())
+                .spawn()
+                .unwrap(),
+        );
+        assert!(
+            poll_until(Duration::from_secs(30), || {
+                assert!(
+                    shim.0.try_wait().unwrap().is_none(),
+                    "shim exited before waiting, state: {:?}",
+                    fixture.state()
+                );
+                preparation_flock_is_waiting(shim.0.id(), &held.0)
+            }),
+            "no cache waiter, still locked: {:?}, state: {:?}",
+            probe.try_acquire().map(|free| !free),
+            fixture.state()
+        );
+        assert!(no_stage_ran(&fixture));
+        // libtest can print a banner first. Read stdout while the shim is
+        // blocked so flushing on exit alone can't satisfy this assertion.
+        let waiting = std::fs::read_to_string(&output).unwrap();
+        let notice = "Farhelm: waiting for other work on this host's cached copy of \
+                      example/repo to finish. If another session is checking it out, \
+                      it may be waiting for credentials.\n";
+        assert!(waiting.ends_with(notice), "{waiting:?}");
+        drop(held);
+        assert!(
+            poll_until(Duration::from_secs(30), || {
+                shim.0.try_wait().unwrap().is_some()
+            }),
+            "shim did not finish after cache release, state: {:?}",
+            fixture.state()
+        );
+        assert!(shim.0.wait().unwrap().success());
+        assert_eq!(fixture.state().unwrap(), PreparationState::Ready);
+        let finished = std::fs::read_to_string(output).unwrap();
+        assert_eq!(
+            finished.matches("Farhelm: waiting").count(),
+            1,
+            "{finished}"
+        );
+    }
+
+    /// Most launches acquire the cache immediately. Even the first clone
+    /// into an empty cache must not suggest that some other work delayed it.
+    #[farhelm_testtrace::test]
+    fn an_uncontended_cache_skips_the_wait_notice() {
+        let fixture = build_d1_fixture(Some("echo hook-body-ran".to_string()));
+        let probe = crate::repo_cache::open_lock(&fixture.preparation.repo_cache_path).unwrap();
+        assert!(probe.try_acquire().unwrap(), "premise: cache lock is free");
+        drop(probe);
+        let (report, terminal, status) = fixture.run_shim_in_child();
+        assert!(status.success(), "{report}: {terminal}");
+        assert_eq!(fixture.state().unwrap(), PreparationState::Ready);
+        assert!(!terminal.contains("Farhelm: waiting"), "{terminal}");
     }
 
     /// Different checkouts of one repository wait on the same cache lock.
@@ -10581,7 +11228,10 @@ esac
         std::fs::write(&fixture.spec_path, serde_json::to_vec(&spec).unwrap()).unwrap();
         let (_report, terminal, _status) =
             fixture.run_written_shim_in_child(None, &[("CODEX_HOME", home.as_os_str())], &[]);
-        assert!(fixture.sentinel_contains("exec_failed"), "{terminal}");
+        assert!(
+            fixture.sentinel_contains("Farhelm could not run “missing-agent-program”"),
+            "{terminal}"
+        );
         assert!(!written.exists(), "a failed exec takes its profile back");
     }
 
@@ -10663,8 +11313,8 @@ esac
         stand_in_run_by(dir, name, "/bin/sh", body)
     }
 
-    /// Write an executable script `name` into `dir` that `interpreter` runs,
-    /// for the stand-in that needs Bash's `read -t`.
+    /// Choose the script's interpreter explicitly for Bash's `read -t` or
+    /// to exercise a missing interpreter on an otherwise executable file.
     fn stand_in_run_by(dir: &Path, name: &str, interpreter: &str, body: &str) -> PathBuf {
         std::fs::create_dir_all(dir).unwrap();
         let path = dir.join(name);
@@ -10868,6 +11518,167 @@ esac
         );
         command.env("GH_TOKEN", "fixture-token");
         assert_eq!(probe_stderr(bytes.as_bytes(), &command), "[redacted]");
+    }
+
+    /// The same ENOENT can come from an absent executable or an existing
+    /// script with a missing interpreter. Both need program advice. A
+    /// wrapped probe that cannot start Bash must name Bash itself.
+    #[farhelm_testtrace::test]
+    async fn home_probe_start_errors_name_the_program() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let mut spec = probe_spec(dir, dir, &[]);
+        // Keep even system programs off this child's PATH, so a missing
+        // bash exercises the actual wrapped argv without running the line.
+        spec.env = vec![("PATH".into(), dir.to_str().unwrap().into())];
+        let interpreter = dir.join("missing-interpreter");
+        assert!(!interpreter.try_exists().unwrap());
+        let script = stand_in_run_by(dir, "script", interpreter.to_str().unwrap(), "exit 1");
+        assert_ne!(
+            std::fs::metadata(&script).unwrap().permissions().mode() & 0o111,
+            0
+        );
+        let denied = dir.join("denied");
+        std::fs::write(&denied, b"").unwrap();
+        assert_eq!(
+            std::fs::metadata(&denied).unwrap().permissions().mode() & 0o111,
+            0
+        );
+        assert!(!dir.join("bash").try_exists().unwrap());
+        for (probe, errno, advice) in [
+            (
+                codex_like_probe(&["bash", "-c", "codex app-server"]),
+                libc::ENOENT,
+                "login shell",
+            ),
+            (
+                codex_like_probe(&[script.to_str().unwrap()]),
+                libc::ENOENT,
+                "first line",
+            ),
+            (
+                codex_like_probe(&[denied.to_str().unwrap()]),
+                libc::EACCES,
+                "executable",
+            ),
+        ] {
+            let failure = probe_home(&probe, &spec, Duration::from_secs(10))
+                .await
+                .unwrap_err();
+            let HomeProbeFailure::NotStarted(message) = &failure else {
+                panic!("{failure:?}");
+            };
+            assert_eq!(&home_probe_refusal(&probe, &failure), message);
+            assert!(message.contains(&probe.argv[0]), "{message}");
+            assert!(
+                message.contains(&std::io::Error::from_raw_os_error(errno).to_string()),
+                "{message}"
+            );
+            assert!(message.contains(advice), "{message}");
+            assert!(!message.contains("configuration folder") && !message.contains(PROBE_ADVICE));
+        }
+    }
+
+    /// A wrapper can drop app-server and a script can lose its runtime.
+    /// Neither exit identifies the missing program. Show the likely cause
+    /// and what to check, without exposing protocol output or credentials.
+    #[farhelm_testtrace::test]
+    async fn home_probe_126_and_127_point_to_the_command_chain() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let env = PROBE_TOKEN_NAMES.map(|name| {
+            (
+                name,
+                if name == "GH_TOKEN" {
+                    "private-token"
+                } else {
+                    ""
+                },
+            )
+        });
+        let spec = probe_spec(dir, dir, &env);
+        stand_in(
+            dir,
+            "drop-argument",
+            "program=$1\nshift 2\nexec \"$program\" \"$@\"",
+        );
+        stand_in(
+            dir,
+            "codex",
+            r#"echo hidden-stdout
+case "$1" in
+  --listen) printf 'lost\nargument' >&2; exit 126 ;;
+  app-server) printf '%s' "$GH_TOKEN" >&2; exit 127 ;;
+  *) exit 99 ;;
+esac"#,
+        );
+        for (probe, code, cause, diagnostic) in [
+            (
+                codex_like_probe(&[
+                    "bash",
+                    "-c",
+                    "drop-argument codex app-server --listen stdio://",
+                ]),
+                126,
+                "a file could not be executed",
+                "lost<U+000A>argument",
+            ),
+            (
+                codex_like_probe(&["codex", "app-server", "--listen", "stdio://"]),
+                127,
+                "a command was not found",
+                "[redacted]",
+            ),
+        ] {
+            let failure = probe_home(&probe, &spec, Duration::from_secs(10))
+                .await
+                .unwrap_err();
+            assert!(
+                matches!(failure, HomeProbeFailure::NotStarted(_)),
+                "{failure:?}"
+            );
+            let message = home_probe_refusal(&probe, &failure);
+            assert!(
+                message.contains(&format!("Codex exited with status {code}")),
+                "{message}"
+            );
+            assert!(
+                message.contains(&format!("usually means {cause}")),
+                "{message}"
+            );
+            assert!(message.contains(diagnostic), "{message}");
+            for check in [
+                "wrapper prefix",
+                "passes all its arguments",
+                "installed",
+                "PATH",
+                "runtime",
+            ] {
+                assert!(message.contains(check), "{message}");
+            }
+            for omitted in [
+                "hidden-stdout",
+                "private-token",
+                "configuration folder",
+                PROBE_ADVICE,
+            ] {
+                assert!(!message.contains(omitted), "{message}");
+            }
+        }
+    }
+
+    /// A malformed stored probe has no program to name. Keep the context
+    /// and the integration's advice so the reason can stand on its own.
+    #[farhelm_testtrace::test]
+    fn an_empty_probe_keeps_the_configuration_advice() {
+        let tmp = tempfile::tempdir().unwrap();
+        let probe = codex_like_probe(&[]);
+        let failure =
+            shim_profile_home(&probe, &probe_spec(tmp.path(), tmp.path(), &[])).unwrap_err();
+        assert!(matches!(failure, HomeProbeFailure::Failed(_)));
+        let message = home_probe_refusal(&probe, &failure);
+        assert!(message.contains("configuration folder") && message.contains("has no program"));
+        assert!(message.ends_with(PROBE_ADVICE));
     }
 
     /// Spec: a probe that gives no usable home fails with a reason and
@@ -11152,8 +11963,8 @@ esac
         let sentinel = std::fs::read_to_string(artifacts.status()).unwrap_or_default();
         let refusal = format!(
             "Farhelm could not ask Codex where its configuration folder is (it exited without \
-             naming a usable folder, exit status: 17, error output: bad<U+000A>wrapper), so it did not \
-             start this session without its settings. {PROBE_ADVICE}"
+             naming a usable folder, exit status: 17, error output: bad<U+000A>wrapper). \
+             Farhelm did not start Codex. {PROBE_ADVICE}"
         );
         assert_eq!(sentinel, refusal, "the sentinel is the refusal, whole");
         assert!(
@@ -11213,8 +12024,8 @@ esac
         assert_eq!(without_advice.advice, "");
     }
 
-    /// Spec: a refusal for a probe with no advice ends after its first
-    /// sentence, with no trailing space; one with advice appends it after a
+    /// Spec: a refusal for an unanswered probe with no advice ends after the
+    /// explanation, with no trailing space. One with advice appends it after a
     /// single space.
     ///
     /// Why: `advice` is optional (empty is its serde default), and the
@@ -11232,7 +12043,7 @@ esac
                 &HomeProbeFailure::Unanswered("it did not answer within 30 seconds".into())
             ),
             "Farhelm could not ask Codex where its configuration folder is (it did not answer \
-             within 30 seconds), so it did not start this session without its settings."
+             within 30 seconds). Farhelm did not start Codex."
         );
         let advised = HomeProbe {
             advice: "Check the wrapper.".to_string(),
@@ -11240,7 +12051,7 @@ esac
         };
         assert!(
             home_probe_refusal(&advised, &HomeProbeFailure::Unanswered("no answer".into()))
-                .ends_with("without its settings. Check the wrapper."),
+                .ends_with("did not start Codex. Check the wrapper."),
         );
     }
 }

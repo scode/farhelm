@@ -184,7 +184,7 @@ async fn a_missing_command_program_exits_127_without_an_exec_failure_sentinel() 
     wait_for(&mut live, &mut terminal, "no-such-shell-program", 20).await;
     let text = String::from_utf8_lossy(&terminal);
     assert!(text.contains("bash:"), "expected Bash's diagnostic: {text}");
-    assert!(!text.contains("exec_failed"), "{text}");
+    assert!(!text.contains("Farhelm could not run"), "{text}");
     assert!(
         !status_path_for_spec(&spec_path_for_launch(h.state.path(), &session.id, 0)).exists(),
         "the shim execed Bash successfully and must leave no failure sentinel",

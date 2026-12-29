@@ -24,9 +24,9 @@ The note under the post-clone field says only when the command runs
 (`crates/gui/farhelm-gui/src/settings/checkout_field.rs:60-62`). The docs page for custom commands says that bare
 commands like `claude` "work the same way they do in a terminal", which is not true for an alias.
 
-Fix: mention aliases and functions in the message for a program that was not found
-(`missing-agent-shows-raw-exec-error.md` rewrites that message), in the post-clone field's note and in the docs, each
-with the remedy: put the program on PATH, or load the function in the command, for example by sourcing `nvm.sh` first.
+The missing-program message now explains that Farhelm does not use shell aliases or functions. The post-clone field and
+docs still need to explain how to put the program on PATH or load the function in the command, for example by sourcing
+`nvm.sh` first.
 
 Rules that might seem to cover it: R-C35HY (`CONTRACT/session-creation.md`) and R-6G6MQ (launch module) say that login
 shell aliases and unexported functions are not inherited by command launches and wrappers. They state it without a

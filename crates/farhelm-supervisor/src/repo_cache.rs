@@ -79,16 +79,29 @@ pub(crate) fn current(cache: &Path, _held: &PreparationLock) -> io::Result<Optio
     )))
 }
 
+/// Keep the error that stopped the refresh intact. A fetch can fail in the
+/// selected cache and the rebuild can then fail before Git even starts. The
+/// launcher needs to distinguish those outcomes without parsing diagnostics.
+#[derive(Debug)]
+pub(crate) enum RefreshFailure<E> {
+    Local(String),
+    Prepare {
+        path: PathBuf,
+        first: Option<E>,
+        last: E,
+    },
+}
+
 /// Refresh a selected cache in place using Git's own locking. If that fails,
 /// prepare one fresh generation before changing the selection. An upgrade
 /// also builds in a fresh path, leaving the legacy cache available on failure.
-pub(crate) fn refresh(
+pub(crate) fn refresh<E>(
     cache: &Path,
     held: &PreparationLock,
-    mut prepare: impl FnMut(&Path) -> Result<(), String>,
-) -> Result<PathBuf, String> {
-    let previous =
-        current(cache, held).map_err(|e| format!("could not read cache selection: {e}"))?;
+    mut prepare: impl FnMut(&Path) -> Result<(), E>,
+) -> Result<PathBuf, RefreshFailure<E>> {
+    let previous = current(cache, held)
+        .map_err(|e| RefreshFailure::Local(format!("could not read cache selection: {e}")))?;
     let mut previous_error = None;
     if let Some(path) = &previous
         && path
@@ -105,12 +118,14 @@ pub(crate) fn refresh(
     let fresh = private_path(cache, &format!("{GENERATION_PREFIX}{id}"));
     // Reserve the new name before Git runs. Even an unexpected UUID collision
     // must fail here instead of opening another generation in place.
-    fs::create_dir(&fresh).map_err(|e| format!("could not create cache directory: {e}"))?;
+    fs::create_dir(&fresh)
+        .map_err(|e| RefreshFailure::Local(format!("could not create cache directory: {e}")))?;
     if let Err(error) = prepare(&fresh) {
         retire(&fresh);
-        return Err(match previous_error {
-            Some(first) => format!("{first}; rebuilding the cache also failed: {error}"),
-            None => error,
+        return Err(RefreshFailure::Prepare {
+            path: fresh,
+            first: previous_error,
+            last: error,
         });
     }
 
@@ -121,7 +136,7 @@ pub(crate) fn refresh(
         id.as_bytes(),
         &crate::files::RealFs,
     )
-    .map_err(|e| format!("could not publish cache selection: {e}"))?;
+    .map_err(|e| RefreshFailure::Local(format!("could not publish cache selection: {e}")))?;
     if let Some(path) = previous {
         retire(&path);
     }
@@ -557,7 +572,7 @@ mod tests {
     /// debris that would be eligible once the next sweep reads the selector.
     fn selected_and_debris(cache: &Path) -> (PathBuf, PathBuf) {
         let lock = acquire(cache).unwrap();
-        let selected = refresh(cache, &lock, |_| Ok(())).unwrap();
+        let selected = refresh(cache, &lock, |_| Ok::<_, ()>(())).unwrap();
         let debris = private_path(cache, &format!("{GENERATION_PREFIX}{}", Uuid::new_v4()));
         fs::create_dir(&debris).unwrap();
         assert_eq!(current(cache, &lock).unwrap().as_ref(), Some(&selected));
@@ -953,10 +968,14 @@ mod tests {
             assert!(fresh.is_dir());
             assert!(failed_path.replace(fresh.to_owned()).is_none());
             fs::write(fresh.join("partial"), "fetched objects").unwrap();
-            Err("unavailable remote".into())
+            Err("unavailable remote")
         });
-        assert_eq!(error.unwrap_err(), "unavailable remote");
         let failed_path = failed_path.unwrap();
+        assert!(matches!(
+            error.unwrap_err(),
+            RefreshFailure::Prepare { path, first: None, last: "unavailable remote" }
+                if path == failed_path
+        ));
         assert!(!failed_path.exists());
         assert!(current(&cache, &lock).unwrap().is_none());
 
@@ -965,7 +984,7 @@ mod tests {
             assert_ne!(fresh, failed_path);
             assert!(cache.join("objects").exists());
             fs::write(fresh.join("objects"), "migrated objects").unwrap();
-            Ok(())
+            Ok::<_, ()>(())
         })
         .unwrap();
         assert_eq!(current(&cache, &lock).unwrap().as_ref(), Some(&selected));
@@ -983,7 +1002,7 @@ mod tests {
     fn sweep_reclaims_only_unselected_owned_paths() {
         let (state, cache, lock_path) = fixture(1);
         let lock = acquire(&cache).unwrap();
-        let selected = refresh(&cache, &lock, |_| Ok(())).unwrap();
+        let selected = refresh(&cache, &lock, |_| Ok::<_, ()>(())).unwrap();
         assert!(selected.is_dir());
 
         let debris_dir = private_path(&cache, &format!("{GENERATION_PREFIX}{}", Uuid::new_v4()));

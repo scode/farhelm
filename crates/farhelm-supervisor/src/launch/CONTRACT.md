@@ -87,9 +87,10 @@ the environment a launch hands the agent, and checkout preparation in the sessio
 - R-JNRYZ: A profile's home probe runs the given argv with one request line on stdin, in the agent's directory and
   environment minus the session token and supervisor socket, as its own process group, killed however the probe ends
   (except what Farhelm may not signal, such as `sudo`, which it waits for only briefly), with stdout and stderr capped,
-  one deadline and no use of the terminal to ask for input; no usable answer refuses the launch through the sentinel,
-  naming the agent, the reason, exit status when available, bounded control-escaped stderr (never stdout) and the
-  probe's advice, and writes no profile and no record (detail).
+  one deadline and no use of the terminal to ask for input. Without a usable answer the shim refuses the launch through
+  the sentinel and writes no profile or record. It names the agent or the program it could not run, gives the reason,
+  any observed exit status and bounded control-escaped stderr (never stdout). It ends with the probe's advice except on
+  a missing program or interpreter, permission denial at start, or exit 126 or 127 (detail).
 - R-1C96D: The startup sweep keeps every profile record (`.codex-profile`); unwind once nothing of the launch runs, a
   superseding Restart and Delete unlink the file it names (regular `farhelm-` files only) best-effort.
 
@@ -347,13 +348,21 @@ that cannot be started, a timeout and a flood are no answer. The probe is not gi
 for input there gets none; one that can't go on without it leaves the probe without an answer.
 
 With no answer, the shim refuses the launch through the sentinel before it records or writes anything, so no profile and
-no profile record are left behind. The sentinel's text is the error the session shows: Farhelm could not ask the agent
-where its configuration folder is, the reason, any observed exit status and bounded control-escaped stderr (never
-stdout), that the session was not started without its settings, then the probe's advice (Codex's names `app-server`,
-says that a wrapper can't ask for input in the terminal here, and points to a custom command that has to set permissions
-and effort itself). With an answer, the home is used as reported: a write there that fails refuses the launch like any
-other unwritable home (R-R2YMX). The shim never falls back to the login shell's home for a profile with a probe. Codex's
-use of it is R-T7RS3.
+no profile record are left behind. The sentinel's text is the error the session shows. Each refusal gives the reason,
+any observed exit status and bounded control-escaped stderr, never stdout.
+
+When starting the probe fails with `NotFound` or `PermissionDenied`, the error names its program (Bash for a wrapped
+launch) and says what to check. When the probe exits 126 or 127, the error says that a command probably could not be run
+(126) or found (127). A wrapper or script can itself exit with either code. The error says to check that any wrapper
+prefix runs the agent and passes all its arguments through, that the agent is installed and on `PATH`, and that any
+runtime it needs is installed. Neither case mentions the configuration folder or gives the probe's advice.
+
+Every other refusal says that Farhelm could not ask the agent where its configuration folder is and did not start the
+session's agent, then gives the probe's advice (Codex's names `app-server`, says that a wrapper can't ask for input in
+the terminal here, and points to a custom command that has to set permissions and effort itself).
+
+With an answer, the home is used as reported: a write there that fails refuses the launch like any other unwritable home
+(R-R2YMX). The shim never falls back to the login shell's home for a profile with a probe. Codex's use of it is R-T7RS3.
 
 Why: an agent's command can change its home after the login shell (a wrapper prefix, a wrapper program on `PATH`), and
 an agent that ignores a profile it cannot find makes a file in the wrong home a silent loss. Running the command itself
@@ -370,6 +379,8 @@ test:crates/farhelm-supervisor/src/service/core.rs::codex_profiles_carry_a_home_
 test:crates/farhelm-supervisor/src/launch.rs::a_home_probe_sends_one_request_and_reads_its_answer,
 test:crates/farhelm-supervisor/src/launch.rs::a_home_probe_follows_a_wrapper_that_moves_the_home,
 test:crates/farhelm-supervisor/src/launch.rs::a_home_probe_without_a_usable_answer_says_why,
+test:crates/farhelm-supervisor/src/launch.rs::home_probe_start_errors_name_the_program,
+test:crates/farhelm-supervisor/src/launch.rs::home_probe_126_and_127_point_to_the_command_chain,
 test:crates/farhelm-supervisor/src/launch.rs::a_hung_home_probe_times_out_and_leaves_nothing_running,
 test:crates/farhelm-supervisor/src/launch.rs::the_shim_writes_the_profile_where_the_probe_says_or_refuses_the_launch,
 test:crates/farhelm-supervisor/src/launch.rs::a_profile_home_probe_round_trips_and_defaults_to_none,

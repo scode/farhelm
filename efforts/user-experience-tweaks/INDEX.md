@@ -3,8 +3,8 @@
 [Effort brief](../user-experience-tweaks.md)
 
 - [Agent commands](#agent-commands) (4)
-- [Agent setup and restart](#agent-setup-and-restart) (11)
-- [Checkouts and trash](#checkouts-and-trash) (8)
+- [Agent setup and restart](#agent-setup-and-restart) (9)
+- [Checkouts and trash](#checkouts-and-trash) (7)
 - [Containers and sandboxes](#containers-and-sandboxes) (18)
 - [Conversations and agent activity](#conversations-and-agent-activity) (22)
 - [Credentials and sign-in](#credentials-and-sign-in) (6)
@@ -14,7 +14,7 @@
 - [Installation and updates](#installation-and-updates) (12)
 - [Keyboard and accessibility](#keyboard-and-accessibility) (7)
 - [Launch templates](#launch-templates) (14)
-- [Launcher](#launcher) (34)
+- [Launcher](#launcher) (33)
 - [Notifications and feedback](#notifications-and-feedback) (5)
 - [Prompts and forms](#prompts-and-forms) (20)
 - [Requests and approvals](#requests-and-approvals) (5)
@@ -42,15 +42,6 @@
   not repeat the request" and gives no next step.
 
 ## Agent setup and restart
-
-- [`missing-agent-shows-raw-exec-error.md`](missing-agent-shows-raw-exec-error.md) — Starting an agent that is not
-  installed on the host shows `exec_failed argv0=claude errno=2: No such file or directory (os error 2)`
-  (`supervisor/src/launch.rs:1685`), which never says the agent is missing and reads like a problem with the project
-  folder.
-
-- [`missing-codex-blamed-on-config-folder.md`](missing-codex-blamed-on-config-folder.md) — Starting Codex on a host
-  without it says Farhelm could not ask Codex where its configuration folder is and to check
-  `app-server --listen stdio://` pass-through (`supervisor/src/launch.rs:2035`), never that Codex was not found.
 
 - [`restart-setup-question-hides-benefit.md`](restart-setup-question-hides-benefit.md) — The Restart setup question for
   Grok and Antigravity explains the lasting configuration change but never what declining costs, and Settings calls the
@@ -89,10 +80,6 @@
   user's terminal but is not found by Farhelm, and no message, setting or docs page mentions aliases or functions.
 
 ## Checkouts and trash
-
-- [`failed-checkout-error-hides-cause.md`](failed-checkout-error-hides-cause.md) — A clone that fails for a wrong name,
-  missing access or no network shows 'repository cache <path>: cache fetch exited with status 128' (`launch.rs:3264`),
-  naming neither the repository nor the cause, nor saying Git's reason is in the terminal.
 
 - [`stuck-trash-names-no-real-location.md`](stuck-trash-names-no-real-location.md) — A failed trash removal says to
   check permissions (`trash_remover.rs:243`) but not of which file, and the folder was renamed to a hidden `.rm:` name
@@ -632,10 +619,6 @@
 - [`launch-pill-covers-agent-prompt.md`](launch-pill-covers-agent-prompt.md) — While a new container or sandbox is
   prepared, its progress box lies over the bottom middle of the window, where agents draw their input line, for the
   whole wait, and it cannot be closed, moved or shrunk.
-
-- [`checkout-wait-leaves-terminal-blank.md`](checkout-wait-leaves-terminal-blank.md) — When another checkout of the same
-  repository is being prepared on a host, a new session waits for it with an empty terminal and soon reads Idle, with
-  nothing saying that it waits, for minutes or without limit if the other one is at a password prompt.
 
 - [`typed-repository-not-selected.md`](typed-repository-not-selected.md) — A user who types `acme/bar` in Repository and
   presses Tab sees the field filled in, yet Launch answers "Select a GitHub repository before launching" until they go

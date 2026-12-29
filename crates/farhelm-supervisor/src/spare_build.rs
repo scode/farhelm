@@ -80,7 +80,8 @@ fn read_spec(path: &Path) -> anyhow::Result<BuildSpec> {
 /// A clone target must already exist and is checked under the cache lock, so
 /// startup removal cannot be undone by this step. Consolidation has no checkout
 /// target to verify and never creates one. Both modes write a receipt only after
-/// all requested Git work succeeds.
+/// all requested Git work succeeds. The helper can wait on another checkout
+/// but has no session of its own to show a wait notice in.
 pub fn build_spare(path: &Path) -> anyhow::Result<()> {
     let spec = read_spec(path)?;
     match &spec.target {
@@ -96,12 +97,13 @@ pub fn build_spare(path: &Path) -> anyhow::Result<()> {
                     .verify()
                     .map_err(|error| format!("building target: {error:#}"))
             },
-        ),
+            || (),
+        )?,
         None => crate::launch::consolidate_repo_cache(&spec.cache, || {
             crate::launch::background_git_command(&spec.farhelm_bin_dir)
-        }),
+        })
+        .map_err(anyhow::Error::msg)?,
     }
-    .map_err(anyhow::Error::msg)?;
     crate::files::write_private_file_sync(&receipt_path(path), b"true", &crate::files::RealFs)?;
     Ok(())
 }
