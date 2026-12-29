@@ -1425,6 +1425,125 @@ fn drawn(
     (terminal, window)
 }
 
+/// A colored link on dark cells keeps its white underline, even when the same link crosses reversed
+/// text and a light ANSI background. Check the actual quads so the paint paths can't silently fall back
+/// to one color per row. Only the underline takes its ink from the program's changed defaults.
+#[gpui::test]
+fn selection_and_link_ink_follow_each_background(cx: &mut TestAppContext) {
+    let screen = serde_json::json!([
+        [0, {"w":false, "r":[
+            [0, 3, "abc", [0, 4, -1]],
+            [3, 1, "d", [0, 5, -1]],
+            [4, 2, "ef", [flags::INVERSE, -1, -1]],
+            [6, 2, "gh", [0, 0, 15]],
+            [10, 2, "ij", [0, 0, 15]]
+        ]}]
+    ]);
+    let cursor = serde_json::json!({"x":0,"y":0,"visible":false,"shape":"block","blink":false});
+    let (terminal, _window) = drawn(16, 1, screen, cursor, cx);
+    let white = TerminalColor::of(TERMINAL.foreground);
+    let dark = TerminalColor::of(TERMINAL.background);
+    let check = |cx: &mut TestAppContext, fg: TerminalColor, bg: TerminalColor, reversed: bool| {
+        let mut element = terminal.read_with(cx, |view, _| view.element());
+        assert_eq!(style::defaults(element.state), (fg, bg));
+        assert!(element.line(0).unwrap().shaped.borrow().is_some());
+        // Supply the ranges after hit testing, in unit cells. Both cut into a run. The selection
+        // also covers the gap and extends past the last glyph, where the pane shows through.
+        element.cell = size(1., 10.);
+        // A second stretch on this row starts in a gap and skips the earlier runs.
+        element.underlined = vec![(0, 1..7), (0, 9..11)];
+        element.selected = vec![(0, 1..14)];
+        let mut quads = Vec::new();
+        let record =
+            |quad: gpui::PaintQuad| (quad.bounds.left(), quad.bounds.right(), quad.background);
+        element.paint_link_underline(Bounds::default(), |quad| {
+            assert_eq!((quad.bounds.top(), quad.bounds.bottom()), (px(9.), px(10.)));
+            quads.push(record(quad));
+        });
+        let ansi_ink = if reversed { fg } else { bg };
+        assert_eq!(
+            quads,
+            [
+                (px(1.), px(4.), gpui::Background::from(fg.hsla(1.))),
+                (px(4.), px(6.), gpui::Background::from(bg.hsla(1.))),
+                (px(6.), px(7.), gpui::Background::from(ansi_ink.hsla(1.))),
+                (px(9.), px(10.), gpui::Background::from(fg.hsla(1.))),
+                (px(10.), px(11.), gpui::Background::from(ansi_ink.hsla(1.))),
+            ]
+        );
+        quads.clear();
+        element.paint_selection(Bounds::default(), |quad| {
+            assert_eq!((quad.bounds.top(), quad.bounds.bottom()), (px(0.), px(10.)));
+            quads.push(record(quad));
+        });
+        let light_fill = gpui::Background::from(white.hsla(SELECTION_ALPHA));
+        let dark_fill = gpui::Background::from(dark.hsla(SELECTION_ALPHA));
+        let (plain, inverse) = if reversed {
+            (dark_fill, light_fill)
+        } else {
+            (light_fill, dark_fill)
+        };
+        assert_eq!(
+            quads,
+            [
+                (px(1.), px(4.), plain),
+                (px(4.), px(6.), inverse),
+                (px(6.), px(8.), dark_fill),
+                (px(8.), px(10.), plain),
+                (px(10.), px(12.), dark_fill),
+                (px(12.), px(14.), plain),
+            ]
+        );
+    };
+    check(cx, white, dark, false);
+    terminal.update(cx, |view, cx| {
+        let mut state = view.state.unwrap();
+        state.default_fg = Some(Color::Rgb {
+            r: 0x1d,
+            g: 0x1f,
+            b: 0x21,
+        });
+        state.default_bg = Some(Color::Rgb {
+            r: 0xf0,
+            g: 0xc6,
+            b: 0x74,
+        });
+        let bytes = GridOutput::State(state).encode().unwrap();
+        let (_, applied) = view.apply([GridOutput::decode(&bytes).unwrap()], cx);
+        applied.unwrap();
+    });
+    cx.run_until_parked();
+    check(
+        cx,
+        TerminalColor::of(TERMINAL.ansi[0]),
+        TerminalColor::of(TERMINAL.ansi[3]),
+        true,
+    );
+
+    // With just OSC 11 set, both defaults can be light enough to lose
+    // a thin underline even when they are distinct.
+    for value in [0xff, 0xd8] {
+        terminal.update(cx, |view, cx| {
+            let mut state = view.state.unwrap();
+            state.default_fg = None;
+            state.default_bg = Some(Color::Rgb {
+                r: value,
+                g: value,
+                b: value,
+            });
+            let bytes = GridOutput::State(state).encode().unwrap();
+            let (_, applied) = view.apply([GridOutput::decode(&bytes).unwrap()], cx);
+            applied.unwrap();
+        });
+        cx.run_until_parked();
+        let mut element = terminal.read_with(cx, |view, _| view.element());
+        element.underlined = vec![(0, 0..3)];
+        let mut inks = Vec::new();
+        element.paint_link_underline(Bounds::default(), |quad| inks.push(quad.background));
+        assert_eq!(inks, [gpui::Background::from(dark.hsla(1.))]);
+    }
+}
+
 /// One shaped run as `paint_rows` places it: the run's wire column and width (its background box), and each glyph
 /// piece's column within the run, width and text. A piece is drawn at the run's column plus its own, times the cell
 /// width, and clipped to its width in cells.

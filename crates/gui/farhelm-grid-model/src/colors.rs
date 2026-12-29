@@ -204,6 +204,16 @@ pub fn contrast(a: Rgb, b: Rgb) -> f64 {
     (a.max(b) + 0.05) / (a.min(b) + 0.05)
 }
 
+/// Pick the caller's ink with higher contrast against the cell background, preferring the first on a tie.
+/// A program can swap the terminal defaults, so neither candidate is assumed to be the lighter one.
+pub fn contrasting_ink(bg: Rgb, light: Rgb, dark: Rgb) -> Rgb {
+    if contrast(bg, light) >= contrast(bg, dark) {
+        light
+    } else {
+        dark
+    }
+}
+
 /// WCAG relative luminance of an sRGB color, in 0..=1.
 fn luminance(color: Rgb) -> f64 {
     let linear = |channel: u8| {
@@ -325,6 +335,20 @@ mod tests {
         // #777777 on white is the textbook "just fails AA" gray, 4.48:1.
         let gray = contrast(Rgb::from_hex(0x777777), white);
         assert!((gray - 4.48).abs() < 0.01, "{gray}");
+    }
+
+    /// A white highlight disappears on reversed text. Pick against the resolved background even when the
+    /// program has also exchanged the default colors, so the nominal foreground is now the darker candidate.
+    #[test]
+    fn contrasting_ink_follows_the_background_in_either_palette_order() {
+        let palette = palette();
+        let light = palette.foreground;
+        let dark = palette.background;
+        for (first, second) in [(light, dark), (dark, light)] {
+            assert_eq!(contrasting_ink(dark, first, second), light);
+            assert_eq!(contrasting_ink(light, first, second), dark);
+            assert_eq!(contrasting_ink(indexed(&palette, 231), first, second), dark);
+        }
     }
 
     /// Dim text is drawn at half alpha over its own background, and the background itself never dims. The blend is

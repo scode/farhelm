@@ -20,7 +20,7 @@
 - [Requests and approvals](#requests-and-approvals) (4)
 - [Sessions and window controls](#sessions-and-window-controls) (43)
 - [Settings and configuration transfer](#settings-and-configuration-transfer) (4)
-- [Terminal and shell tabs](#terminal-and-shell-tabs) (18)
+- [Terminal and shell tabs](#terminal-and-shell-tabs) (17)
 - [Tunnels](#tunnels) (3)
 
 ## Agent commands
@@ -1012,10 +1012,6 @@
 - [`double-click-word-takes-punctuation.md`](double-click-word-takes-punctuation.md) — Double-clicking a name in a
   terminal also copies a full stop, colon, semicolon or table border that follows it, so a pasted branch or file name
   fails.
-
-- [`selection-invisible-on-light-background.md`](selection-invisible-on-light-background.md) — Selecting text on a white
-  or reversed background, such as a pager's status line, shows no highlight, so the user can't see what they selected
-  and copied.
 
 - [`terminal-lacks-middle-and-right-click.md`](terminal-lacks-middle-and-right-click.md) — In a terminal, right-click
   offers no Copy or Paste menu, and on Linux middle-click pastes nothing and a selection doesn't fill the buffer other

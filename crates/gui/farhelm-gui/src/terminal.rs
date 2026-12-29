@@ -49,7 +49,7 @@ use std::sync::Arc;
 
 use farhelm_grid_model::{
     ApplyEffects, Cursor, CursorShape, Damage, GridError, GridModel, GridOutput, GridRow, LinkKind,
-    Position, Selection, SelectionMode, TerminalLink, TerminalState, ViewRow, Viewport,
+    Position, Selection, SelectionMode, TerminalLink, TerminalState, ViewRow, Viewport, colors,
     display_text, web_target,
 };
 use farhelm_input_mapping::Platform;
@@ -344,8 +344,7 @@ fn notice_text(state: Option<TerminalState>) -> &'static str {
     }
 }
 
-/// The local selection's opacity over the terminal's white (`SELECTION_COLOR`, `rgba(255, 255, 255, 0.3)`, in
-/// grid-terminal.js at the reference commit).
+/// Keep the old app's selection opacity (`SELECTION_COLOR` in grid-terminal.js) for both light and dark ink.
 const SELECTION_ALPHA: f32 = 0.3;
 
 /// One terminal's committed screen and its scrollback, and the view that paints them.
@@ -1364,48 +1363,113 @@ impl Element for TerminalElement {
                 return;
             }
             self.paint_rows(bounds, window, cx);
-            self.paint_link_underline(bounds, window);
-            self.paint_selection(bounds, window);
+            self.paint_link_underline(bounds, |quad| window.paint_quad(quad));
+            self.paint_selection(bounds, |quad| window.paint_quad(quad));
             self.paint_cursor(bounds, window, cx);
         });
     }
 }
 
 impl TerminalElement {
-    /// Underline the hovered link's cells: a one-pixel line along the bottom of each covered cell, in the terminal's
-    /// default foreground, as the old app's link layer drew it (`border-bottom: 1px solid currentColor`).
-    fn paint_link_underline(&self, bounds: Bounds<Pixels>, window: &mut Window) {
-        let (fg, _) = style::defaults(self.state);
-        for (row, columns) in &self.underlined {
-            let origin = bounds.origin
-                + point(
-                    px(f32::from(columns.start) * self.cell.width),
-                    px((*row as f32 + 1.) * self.cell.height - 1.),
-                );
-            let width = f32::from(columns.end - columns.start) * self.cell.width;
-            window.paint_quad(fill(
-                Bounds::new(origin, size(px(width), px(1.))),
-                fg.hsla(1.),
-            ));
+    /// Visit each stretch of equal background in the requested columns exactly once. Prepaint has already
+    /// resolved reverse video and the program's defaults. Gaps between runs show the pane background, and
+    /// changes to the glyphs alone shouldn't split a selection into separate boxes.
+    fn background_spans(
+        &self,
+        row: usize,
+        columns: Range<u16>,
+        mut visit: impl FnMut(Range<u16>, TerminalColor),
+    ) {
+        let Some(line) = self.line(row) else {
+            return;
+        };
+        let shaped = line.shaped.borrow();
+        let runs = shaped.as_deref().unwrap_or_default();
+        let (_, default) = style::defaults(self.state);
+        let mut start = columns.start;
+        let mut bg = default;
+        let mut change = |at: u16, next| {
+            if next != bg {
+                if start < at {
+                    visit(start..at, bg);
+                }
+                start = at;
+                bg = next;
+            }
+        };
+
+        // A link can have many separate stretches on one row. Skip straight to the first overlapping run.
+        let first = runs.partition_point(|run| run.col + run.width <= columns.start);
+        let mut end = columns.start;
+        for run in &runs[first..] {
+            if run.col >= columns.end {
+                break;
+            }
+            if end < run.col {
+                change(end, default);
+            }
+            change(run.col.max(columns.start), run.style.bg);
+            end = run.col + run.width;
+        }
+        if end < columns.end {
+            change(end, default);
+        }
+        if start < columns.end {
+            visit(start..columns.end, bg);
         }
     }
 
-    /// Paint the local selection over the text: one box per row, from its first selected column to its last, in the
-    /// old app's `SELECTION_COLOR`, white at 30% (the terminal palette's foreground token is that white), drawn over
-    /// the glyphs as the old selection layer was.
-    fn paint_selection(&self, bounds: Bounds<Pixels>, window: &mut Window) {
-        let color = TerminalColor::of(TERMINAL.foreground).hsla(SELECTION_ALPHA);
+    /// Underline only the stretches the hover resolved. Use the terminal defaults so a link in colored
+    /// text on the usual dark background still gets the same white line as a plain link.
+    fn paint_link_underline(&self, bounds: Bounds<Pixels>, mut paint: impl FnMut(gpui::PaintQuad)) {
+        // A one-pixel line needs more contrast than the threshold for
+        // deciding whether the program meant to hide the text itself.
+        const UNDERLINE_CONTRAST: f64 = 3.0;
+        let (fg, bg) = style::defaults(self.state);
+        for (row, columns) in &self.underlined {
+            self.background_spans(*row, columns.clone(), |columns, ground| {
+                let ink = colors::contrasting_ink(ground.rgb(), fg.rgb(), bg.rgb());
+                // A program can change just its background to white and draw dark text.
+                // If even the better default disappears, use the selection palette.
+                let ink = if colors::contrast(ink, ground.rgb()) < UNDERLINE_CONTRAST {
+                    let palette = theme::TERMINAL_GRID;
+                    colors::contrasting_ink(ground.rgb(), palette.foreground, palette.background)
+                } else {
+                    ink
+                };
+                let origin = bounds.origin
+                    + point(
+                        px(f32::from(columns.start) * self.cell.width),
+                        px((*row as f32 + 1.) * self.cell.height - 1.),
+                    );
+                let width = f32::from(columns.end - columns.start) * self.cell.width;
+                paint(fill(
+                    Bounds::new(origin, size(px(width), px(1.))),
+                    TerminalColor::from(ink).hsla(1.),
+                ));
+            });
+        }
+    }
+
+    /// Paint the local selection over the glyphs. The program can change the background we draw on,
+    /// but its OSC 10/11 colors shouldn't tint the selection itself.
+    fn paint_selection(&self, bounds: Bounds<Pixels>, mut paint: impl FnMut(gpui::PaintQuad)) {
+        let palette = theme::TERMINAL_GRID;
         for (row, columns) in &self.selected {
-            let origin = bounds.origin
-                + point(
-                    px(f32::from(columns.start) * self.cell.width),
-                    px(*row as f32 * self.cell.height),
-                );
-            let width = f32::from(columns.end - columns.start) * self.cell.width;
-            window.paint_quad(fill(
-                Bounds::new(origin, size(px(width), px(self.cell.height))),
-                color,
-            ));
+            self.background_spans(*row, columns.clone(), |columns, ground| {
+                let ink =
+                    colors::contrasting_ink(ground.rgb(), palette.foreground, palette.background);
+                let origin = bounds.origin
+                    + point(
+                        px(f32::from(columns.start) * self.cell.width),
+                        px(*row as f32 * self.cell.height),
+                    );
+                let width = f32::from(columns.end - columns.start) * self.cell.width;
+                paint(fill(
+                    Bounds::new(origin, size(px(width), px(self.cell.height))),
+                    TerminalColor::from(ink).hsla(SELECTION_ALPHA),
+                ));
+            });
         }
     }
 
