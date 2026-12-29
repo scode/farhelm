@@ -92,8 +92,8 @@ use farhelm_proto::provisioning::{PlanSteps, ProbeReply};
 use farhelm_proto::ui_channel::{HostView, SshQuestion, SshQuestionTarget};
 use gpui::{
     AnyElement, AnyWindowHandle, App, AppContext as _, ClickEvent, Context, Entity, FocusHandle,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render, Styled as _, Subscription,
-    WeakEntity, Window, div, px,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render,
+    StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window, div, px,
 };
 use serde::Deserialize as _;
 use serde::de::IgnoredAny;
@@ -1589,14 +1589,18 @@ fn field(label: &'static str, input: impl IntoElement, palette: &theme::Palette)
         .into_any_element()
 }
 
-/// A field's help (`.host-dialog-help`): 12-pixel text in the quiet ink at a line height of 1.5.
-fn help(words: &'static str, palette: &theme::Palette) -> AnyElement {
+/// Keep the paragraph available for an accessible name before erasing its type (R-R6TZG).
+fn help_paragraph(words: &'static str, palette: &theme::Palette) -> gpui::Div {
     div()
         .text_size(metrics::TEXT_SM)
         .line_height(px(18.))
         .text_color(theme::color(palette.fg_1))
         .child(words)
-        .into_any_element()
+}
+
+/// The Tensorlake form interleaves help with controls in a single list of elements.
+fn help(words: &'static str, palette: &theme::Palette) -> AnyElement {
+    help_paragraph(words, palette).into_any_element()
 }
 
 impl Render for AddHostDialog {
@@ -1810,6 +1814,8 @@ impl AddHostDialog {
     /// the controls show the same route as the retained probe.
     fn ssh_fields(&self, palette: &theme::Palette, busy: bool, cx: &Context<Self>) -> AnyElement {
         const TAILSCALE_HELP: &str = "Verify the host's SSH key through Tailscale instead of ~/.ssh/known_hosts, and resolve Tailscale node names.";
+        const FORWARDING_HELP: &str = "Farhelm disables SSH agent forwarding, so keep an SSH key on the remote host for Git over SSH, or choose a \
+            GitHub token in Host settings → Credentials for github.com over HTTPS.";
         let dialog = cx.weak_entity();
         div()
             .flex()
@@ -1829,6 +1835,10 @@ impl AddHostDialog {
             ))
             .child(help(destination_help(self.tailscale), palette))
             .child(help("Farhelm checks that it can reach the destination before adding it.", palette))
+            .child(help_paragraph(FORWARDING_HELP, palette)
+                .id("add-host-forwarding-help")
+                .role(Role::Note)
+                .aria_label(FORWARDING_HELP))
             .child(div().flex().flex_col().gap(px(LABEL_GAP))
                 .child(Checkbox::new(
                     "add-host-tailscale", "Tailscale host", HoverHelp::tooltip(TAILSCALE_HELP), Role::CheckBox,

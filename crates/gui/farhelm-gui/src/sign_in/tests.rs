@@ -833,6 +833,35 @@ fn last_attempt(app: &mut MainWindow, state: HostStateView, outcome: Option<Sign
     settle(app.cx);
 }
 
+/// Both connections can ask for the same password. The popover must explain the separate sign-ins
+/// even on the first prompt, so a second prompt needn't look like a refusal (R-D1FSJ).
+#[gpui::test]
+fn a_saved_address_explains_both_ssh_connections(cx: &mut TestAppContext) {
+    for (purpose, expected) in [
+        (
+            SshConnectionPurpose::Sessions,
+            "For sessions. Farhelm signs in separately for setup and updates.",
+        ),
+        (
+            SshConnectionPurpose::Setup,
+            "For setup and updates. Farhelm signs in separately for sessions.",
+        ),
+    ] {
+        let mut app = open(cx, &[], connecting(2, None));
+        let prompt = SshQuestion {
+            purpose,
+            ..question(FIRST, 2, "Password:", false)
+        };
+        publish(&mut app.helm, &[prompt], &[], app.cx);
+        assert_eq!(label(app.cx, ANSWER).as_deref(), Some("Answer"));
+        click(app.cx, ANSWER);
+        assert_eq!(
+            label(app.cx, "ssh-sign-in-purpose").as_deref(),
+            Some(expected)
+        );
+    }
+}
+
 /// A refusal describes the previous attempt. It says nothing about the
 /// passphrase just entered when SSH goes on to ask for a code.
 #[gpui::test]

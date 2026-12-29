@@ -674,10 +674,16 @@ impl Render for QuestionPopover {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = theme::palette(cx);
         let purpose = HostSentence::new("ssh-sign-in-purpose");
+        // Either connection can ask first. Explain why both can ask without implying that an earlier
+        // answer worked or failed. A check of a new address needs to identify that address instead.
         let purpose = match (&self.new_address, self.purpose) {
             (Some(address), _) => purpose.text("To check the new address ").mono(address),
-            (None, SshConnectionPurpose::Sessions) => purpose.text("For sessions"),
-            (None, SshConnectionPurpose::Setup) => purpose.text("For setup and updates"),
+            (None, SshConnectionPurpose::Sessions) => {
+                purpose.text("For sessions. Farhelm signs in separately for setup and updates.")
+            }
+            (None, SshConnectionPurpose::Setup) => {
+                purpose.text("For setup and updates. Farhelm signs in separately for sessions.")
+            }
         };
         layers::surface(cx)
             .id("ssh-sign-in-popover")

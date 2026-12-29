@@ -240,7 +240,8 @@ panel's layout is in part `hosts-ui`; Tensorlake sandboxes add their own rules i
   same answer or the previous one may not have been accepted. When the user retries a host's saved address after its
   last sessions sign-in was refused (R-K0SBY), a notice above the first question that takes an answer says that the last
   sign-in was not accepted. Later questions of the same attempt, and setup questions (including Add host and new-address
-  checks), don't show that retry notice.
+  checks), don't show that retry notice. For a saved address the purpose line explains that Farhelm signs in separately
+  for sessions and for setup and updates. For a new-address check it names only the address (R-17698).
 - R-CVWH9: A security-key notice gives the touch instruction and **Cancel**, and closes when SSH stops waiting for the
   touch.
 - R-GN80N: A host's rail avatar carries an amber key while sign-in is waiting or needed.
@@ -1068,7 +1069,12 @@ address after its last sessions sign-in was refused (R-K0SBY), a notice above th
 says that the last sign-in was not accepted. Later questions of the same attempt, and setup questions (including Add
 host and new-address checks), don't show that retry notice.
 
-enforced_by:
+For a saved address (`new_address` is `None`), the purpose line names the connection asking the question and explains
+why the other connection can ask too. A sessions prompt says Farhelm signs in separately for setup and updates. A setup
+prompt says Farhelm signs in separately for sessions. For a new-address check (R-17698), the line names only the
+address.
+
+enforced_by: test:crates/gui/farhelm-gui/src/sign_in/tests.rs::a_saved_address_explains_both_ssh_connections,
 test:crates/gui/farhelm-gui/src/sign_in/tests.rs::an_expired_question_keeps_typing_out_of_the_terminal_until_dismissed,
 test:crates/gui/farhelm-gui/src/sign_in/tests.rs::only_the_first_prompt_of_a_sessions_retry_explains_the_refusal,
 test:crates/gui/farhelm-gui/src/sign_in/tests.rs::setup_prompts_explain_repeats_without_blaming_an_earlier_sign_in,

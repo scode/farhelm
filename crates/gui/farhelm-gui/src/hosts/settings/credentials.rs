@@ -93,14 +93,14 @@ const INTRO: &str = "Assign credentials from Settings → Credentials to this ho
 /// Adoption clears the old choices. Once the form freezes, this advice can contradict the save result (R-KRECB).
 const OFFLINE_HELP: &str =
     "If this host is offline, Farhelm sends the saved credentials the next time it connects.";
-/// The help under the GitHub token picker. It says that the token replaces the user's own credential helpers, because an
-/// SSH host may have one set up that then stops answering for github.com (R-AJ5AV). Unlike the recipe editor's help, it
-/// can promise that Git's configuration files stay as they are: Farhelm edits one on an environment host (R-2DMB9) and
-/// none here. Removing the assignment leaves the token in running processes' environments (R-GGTZ5).
-const GITHUB_HELP: &str = "Sessions and terminals on this host get this token as GH_TOKEN, and Git in them uses it for \
-                           github.com over HTTPS instead of your own credential helpers. Farhelm does not edit Git's \
-                           configuration files. Running programs keep the old token even if you choose None. Once the \
-                           host receives the change, restart agent sessions and open new terminal tabs.";
+/// Explain both Git transports here. Someone relying on a forwarded key can get a surprise
+/// even if Git works in their own SSH session (R-R70J7). Keep the helper and restart advice
+/// specific to ordinary SSH hosts (R-AJ5AV, R-2DMB9, R-GGTZ5).
+const GITHUB_HELP: &str = "Farhelm disables SSH agent forwarding, so keep an SSH key on this host for Git over SSH. \
+                           Choose a GitHub token here to use it instead of your own credential helpers for github.com \
+                           over HTTPS. Sessions and terminals on this host get the token as GH_TOKEN. Running programs \
+                           keep the old token even if you choose None. Once the host receives the change, restart \
+                           agent sessions and open new terminal tabs.";
 
 /// One of the two agents whose endpoint the host chooses.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1044,7 +1044,12 @@ impl Render for HostCredentialsSection {
         );
         let github = self
             .picker_group(&GITHUB, None, self.github.value(), cx)
-            .child(help(GITHUB_HELP, palette));
+            .child(
+                help(GITHUB_HELP, palette)
+                    .id("host-credentials-github-help")
+                    .role(Role::Note)
+                    .aria_label(GITHUB_HELP),
+            );
         // The intro and the catalog's loading or Retry lines lead the card; each choice is a row of its own.
         let words: SharedString = if self.identity_changed {
             INTRO.into()
