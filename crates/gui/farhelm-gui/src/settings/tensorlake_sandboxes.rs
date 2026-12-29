@@ -153,6 +153,11 @@ pub(super) struct Sandboxes {
 }
 
 impl Sandboxes {
+    /// Without a saved key the page has no Refresh button to receive a search handoff.
+    pub(super) fn search_focus(&self) -> Option<gpui::FocusHandle> {
+        self.key_saved().then(|| self.refresh_focus.refresh.clone())
+    }
+
     /// The list over `account`, the opening's, in the dialog `surface`. It reads once the account says a key is saved.
     pub(super) fn new(
         account: Entity<TensorlakeAccount>,

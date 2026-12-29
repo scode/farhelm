@@ -38,10 +38,9 @@
 //!   helm refuses that delete too. Otherwise it asks first in the editor's footer, starting on Cancel (R-RW2E7).
 //! - **An open editor follows each read.** A read's answer refreshes the open editor's credential, so its use line and
 //!   Delete's availability follow it without touching the unsaved secret (R-CQFT2: "Reference changes
-//!   refresh an open credential editor"). The old app read again whenever the helm's change feed moved; the helm pushes
-//!   neither credentials nor recipes over the UI channel, so here a change an agent or the command line makes while the
-//!   section stays shown arrives with the next read, and a Delete it made stale is refused by the helm with its own words
-//!   (`docs/gpui/parity/settings-and-hosts.md`, "Deviations").
+//!   refresh an open credential editor"). The editor refreshes its use lists on the next catalog read
+//!   (R-FJKDA). Until then, a new reference can leave Delete available. Show the helm's refusal in place
+//!   when a recipe or host now uses the credential (R-CQFT2).
 
 mod editor;
 
@@ -66,7 +65,7 @@ use crate::layers;
 use crate::local_time::{self, Zone};
 use crate::operations::{Command, Work};
 use crate::theme::{self, metrics};
-pub(super) use editor::Editor;
+pub(super) use editor::{Editor, FailedAction};
 
 /// `.host-settings-section`'s gap between a group's rows.
 const GROUP_GAP: f32 = 14.;
@@ -217,7 +216,7 @@ fn malformed(
 
 /// One of the overview's two lists, by its place in [`LISTS`]. Each list holds one credential kind.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Group(usize);
+pub(super) struct Group(usize);
 
 /// What one list says and is found by, and the kind of credential its Add makes.
 struct List {
@@ -256,10 +255,12 @@ const LISTS: [List; 2] = [
 ];
 
 /// The fixed names of the credential lists and their Add buttons. Saved names belong to the user.
-pub(super) fn search_lists() -> impl Iterator<Item = (&'static str, &'static str, &'static str)> {
+pub(super) fn search_lists()
+-> impl Iterator<Item = (Group, &'static str, &'static str, &'static str)> {
     LISTS
         .iter()
-        .map(|list| (list.add_id, list.heading, list.add))
+        .enumerate()
+        .map(|(i, list)| (Group(i), list.add_id, list.heading, list.add))
 }
 
 /// The section's opening words: who uses these entries (R-WTKZZ added SSH hosts beside recipes), and why by name.
@@ -299,9 +300,9 @@ pub(super) struct Credentials {
     catalog: Option<Vec<Credential>>,
     /// Why the last read failed, until a read answers.
     unreadable: Option<HostText>,
-    /// The editor's draft stays here even if a key error temporarily brings back the overview.
+    /// The editor's draft stays here even if search or a key error temporarily brings back the overview.
     editor: Option<Entity<Editor>>,
-    /// A failed key save can bring the overview forward without dropping the credential draft.
+    /// Search or a failed key save can bring the overview forward without dropping the credential draft.
     key_revealed: bool,
     /// The hosts the last done replacement did not reach, until the next editor closes (Back and Cancel included).
     undelivered: Vec<DeliveryFailure>,
@@ -309,8 +310,13 @@ pub(super) struct Credentials {
     /// tell a fresh report, which keeps Settings open on this overview, from one already seen.
     delivery_generation: u64,
     key: Entity<TensorlakeKey>,
-    /// Each list's Add button, by list, where focus goes when an editor closes, except after a closing save that missed
-    /// hosts ([`Credentials::close_editor`]).
+    /// The row to restore when its ephemeral Edit button disappears, and any surviving opener (R-DK175).
+    edited: Option<String>,
+    opener: Option<gpui::WeakFocusHandle>,
+    focused_edit: super::editing::FocusedEdit,
+    /// Only the row being restored needs a stable handle across frames.
+    linked: Option<(String, FocusHandle)>,
+    /// Search targets the group's Add, also the fallback when no row remains.
     add: [FocusHandle; 2],
     /// The Settings footer's Close button, owned by the dialog. When a close's save missed hosts, focus that the
     /// closing editor took with it goes there rather than to a control in the page, whose reveal could scroll the lines
@@ -336,6 +342,10 @@ impl Credentials {
             undelivered: Vec::new(),
             delivery_generation: 0,
             key,
+            linked: None,
+            edited: None,
+            opener: None,
+            focused_edit: Default::default(),
             add: [(); 2].map(|_| cx.focus_handle().tab_stop(true)),
             window: window.window_handle(),
         };
@@ -397,6 +407,18 @@ impl Credentials {
         self.key.clone()
     }
 
+    /// Search cannot hand off to Add until the list loads, or while an editor owns the draft.
+    pub(super) fn add_focus(&self, group: Group) -> Option<FocusHandle> {
+        (self.catalog.is_some() && self.editor.is_none()).then(|| self.add[group.0].clone())
+    }
+
+    /// A late catalog reply can redraw the list before the focus handoff completes.
+    fn link_to(&mut self, name: &str, cx: &mut Context<Self>) -> FocusHandle {
+        let handle = cx.focus_handle().tab_stop(true);
+        self.linked = Some((name.to_owned(), handle.clone()));
+        handle
+    }
+
     /// An open editor replaces the overview and its key field. Preserve the draft when search visits this section.
     pub(super) fn key_focus(&self, cx: &App) -> Option<gpui::FocusHandle> {
         self.visible_editor()
@@ -446,7 +468,22 @@ impl Credentials {
         }
         let mark = Mark::take(cx);
         let parent = cx.weak_entity();
+        self.edited = existing.as_ref().map(|row| row.name.clone());
+        self.opener = super::editing::editor_opener(
+            window,
+            cx,
+            self.edited.as_deref(),
+            &mut self.linked,
+            &mut self.focused_edit,
+        );
         let editor = cx.new(|cx| Editor::new(parent, group, existing, window, cx));
+        // The overview can be showing instead of the editor when its reply arrives.
+        cx.observe(&editor, |section, _, cx| {
+            if section.key_revealed {
+                cx.notify();
+            }
+        })
+        .detach();
         let target = editor.read(cx).start(cx);
         self.editor = Some(editor);
         focus::focus_in_layer(&target, &mark, window, cx);
@@ -462,7 +499,7 @@ impl Credentials {
     }
 
     /// Back, Cancel and successful writes close the editor even if the user moved on. If the user
-    /// waited, return to the group's Add button, except when a closing save missed hosts and focus
+    /// waited, return to the opener or the nearest row, except when a closing save missed hosts and focus
     /// needs to stay clear of the page (see below).
     ///
     /// `undelivered` replaces the overview's delivery failures. Back and Cancel clear them. Read the catalog
@@ -471,9 +508,14 @@ impl Credentials {
     ///
     /// The editor that calls this is always the open one: Back and Cancel are unavailable while its save or Delete is
     /// out, and Add is unavailable while an editor is open, so no other editor can open before the reply.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Delete and replacement carry different results, but share the same focus and close guards"
+    )]
     fn close_editor(
         &mut self,
         group: Group,
+        deleted: Option<&str>,
         undelivered: Vec<DeliveryFailure>,
         closing: Option<Mark>,
         mark: &Mark,
@@ -494,12 +536,13 @@ impl Credentials {
         // there, and so does the closest remaining control when the coordinator's recovery (R-KR9GC) picks one for
         // focus the closing editor took with it (Escape pressed in its secret field, say). So that save leaves focus
         // where the close question left it while that control is still drawn (the Close that asked, say), and otherwise
-        // asks recovery for the footer's Close, which sits outside the scrolling page. An ordinary Save keeps the move
-        // to Add: nothing scrolls the overview to its top then, so skipping it would only lose the keyboard's place.
+        // asks recovery for the footer's Close, which sits outside the scrolling page. An ordinary Save that missed hosts
+        // still falls back to Add to keep those lines nearby (R-JTP60). When Edit held focus this remains a
+        // gap against R-DK175 under R-R42A3.
         //
         // Use the latest close press for both moves. A close can come after the editor's own Save, or well
         // before this save if another form went first. Input since the close rules out both the preference
-        // and the move to Add. Recovery then picks the closest control as usual (R-RW94D, R-8E0C9).
+        // and the return to the list. Recovery then picks the closest control as usual (R-RW94D, R-8E0C9).
         let press = closing.unwrap_or(*mark);
         if closing.is_some() && missed_hosts {
             let close = self.settings_close.clone();
@@ -513,14 +556,42 @@ impl Credentials {
                 }
             }
         } else {
-            focus::focus_after_editor_close(&self.add[group.0], &press, window, self.window, cx);
+            let target = self
+                .opener
+                .take()
+                .and_then(|handle| handle.upgrade())
+                .filter(|prior| {
+                    self.linked.as_ref().is_none_or(|(name, handle)| {
+                        handle != prior
+                            || (Some(name.as_str()) != deleted
+                                && self.catalog.iter().flatten().any(|row| row.name == *name))
+                    })
+                })
+                .or_else(|| {
+                    if missed_hosts {
+                        return None;
+                    }
+                    // The reread has not answered yet. Exclude only a confirmed deletion from the last catalog.
+                    let edited = self.edited.as_deref()?;
+                    let names = self
+                        .catalog
+                        .as_ref()?
+                        .iter()
+                        .filter(|row| Group::of(row.kind) == group)
+                        .map(|row| row.name.as_str())
+                        .filter(|name| Some(*name) != deleted);
+                    let name = super::editing::return_row(edited, names)?;
+                    Some(self.link_to(&name, cx))
+                })
+                .unwrap_or_else(|| self.add[group.0].clone());
+            focus::focus_after_editor_close(&target, &press, window, self.window, cx);
         }
         cx.notify();
     }
 
     /// One list: its heading with Add, then a row per credential with Edit, or "None saved.".
     fn group(
-        &self,
+        &mut self,
         group: Group,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -562,70 +633,79 @@ impl Credentials {
             .collect();
         let none = (loaded && listed.is_empty()).then(|| choices::help("None saved.", cx));
         let zone = local_time::zone(cx);
-        let rows = listed.into_iter().map(|credential| {
-            let edit_label = format!("Edit {}", credential.name);
-            let existing = credential.clone();
-            let weak = weak.clone();
-            // `.recipe-row`: the name, its use and when it was saved, beside its Edit.
-            div()
-                .id(ElementId::Name(
-                    format!("credential-{}", credential.name).into(),
-                ))
-                .role(Role::ListItem)
-                .aria_label(SharedString::from(credential.name.clone()))
-                .flex()
-                .items_center()
-                .gap(px(10.))
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(2.))
-                        .flex_1()
-                        .min_w_0()
-                        .child(
-                            div()
-                                .font_family(crate::assets::TERMINAL_FONT)
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(theme::color(palette.fg_0))
-                                .child(credential.name.clone()),
-                        )
-                        .child(
-                            div()
-                                .text_size(metrics::TEXT_SM)
-                                .text_color(theme::color(palette.fg_1))
-                                .child(usage(
-                                    ElementId::Name(
-                                        format!("credential-{}-usage", credential.name).into(),
-                                    ),
-                                    Some(credential),
-                                )),
-                        )
-                        .child(
-                            div()
-                                .text_size(metrics::TEXT_SM)
-                                .text_color(theme::color(palette.fg_1))
-                                .child(saved_status(credential, zone)),
-                        ),
-                )
-                .child(
-                    Button::new(
-                        format!("credential-edit-{}", credential.name),
-                        "Edit",
-                        HoverHelp::tooltip(edit_label.clone()).beside_list(false),
-                        Role::Button,
+        let rows = listed
+            .into_iter()
+            .map(|credential| {
+                let edit_label = format!("Edit {}", credential.name);
+                let existing = credential.clone();
+                let weak = weak.clone();
+                // `.recipe-row`: the name, its use and when it was saved, beside its Edit.
+                div()
+                    .id(ElementId::Name(
+                        format!("credential-{}", credential.name).into(),
+                    ))
+                    .role(Role::ListItem)
+                    .aria_label(SharedString::from(credential.name.clone()))
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.))
+                            .flex_1()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .font_family(crate::assets::TERMINAL_FONT)
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(theme::color(palette.fg_0))
+                                    .child(credential.name.clone()),
+                            )
+                            .child(
+                                div()
+                                    .text_size(metrics::TEXT_SM)
+                                    .text_color(theme::color(palette.fg_1))
+                                    .child(usage(
+                                        ElementId::Name(
+                                            format!("credential-{}-usage", credential.name).into(),
+                                        ),
+                                        Some(credential),
+                                    )),
+                            )
+                            .child(
+                                div()
+                                    .text_size(metrics::TEXT_SM)
+                                    .text_color(theme::color(palette.fg_1))
+                                    .child(saved_status(credential, zone)),
+                            ),
                     )
-                    .accessible_name(edit_label)
-                    .tier(Tier::Neutral)
-                    .disabled(self.editor.is_some())
-                    .on_click(move |_, window, cx| {
-                        let existing = existing.clone();
-                        let _ = weak.update(cx, |view, cx| {
-                            view.open_editor(group, Some(existing), window, cx)
+                    .child({
+                        let edit = Button::new(
+                            format!("credential-edit-{}", credential.name),
+                            "Edit",
+                            HoverHelp::tooltip(edit_label.clone()).beside_list(false),
+                            Role::Button,
+                        )
+                        .accessible_name(edit_label)
+                        .tier(Tier::Neutral)
+                        .disabled(self.editor.is_some())
+                        .on_click(move |_, window, cx| {
+                            let existing = existing.clone();
+                            let _ = weak.update(cx, |view, cx| {
+                                view.open_editor(group, Some(existing), window, cx)
+                            });
                         });
-                    }),
-                )
-        });
+                        edit.focus(&self.focused_edit.draw(
+                            &credential.name,
+                            self.linked.as_ref(),
+                            window,
+                            cx,
+                        ))
+                    })
+            })
+            .collect::<Vec<_>>();
         div()
             .id(ElementId::Name(
                 format!("credentials-{}", group.words().add_id).into(),
@@ -655,15 +735,15 @@ impl Credentials {
                     .child(card::rows(
                         none.into_iter()
                             .map(IntoElement::into_any_element)
-                            .chain(rows.map(IntoElement::into_any_element)),
+                            .chain(rows.into_iter().map(IntoElement::into_any_element)),
                         cx,
                     )),
             )
     }
 
-    /// The overview: the delivery failures of the last replacement, the help, the warning, the Tensorlake key form and
-    /// the two lists.
-    fn overview(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    /// A search can uncover the overview while a draft is still open. Keep Resume above even a long
+    /// list of delivery failures. A closing Save drops the editor, leaving those failures first.
+    fn overview(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let palette = theme::palette(cx);
         let mut parts: Vec<AnyElement> = self
             .undelivered
@@ -686,7 +766,8 @@ impl Credentials {
         if let Some(editor) = self.editor.as_ref().filter(|_| self.key_revealed) {
             let target = editor.read(cx).start(cx);
             let weak = cx.weak_entity();
-            parts.push(
+            parts.insert(
+                0,
                 div()
                     .flex()
                     .child(

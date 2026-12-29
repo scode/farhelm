@@ -403,7 +403,7 @@ enforced_by: review
 Beyond R-KXZ37 (opening Settings never creates the key): `GET /api/tensorlake` only reports the key: ready, not created,
 or unreadable.
 
-Why: Settings mounts every section when it opens, so a read that generated the key would leave one on every helm.
+Why: Visiting Credentials can read the Tensorlake account even when the user has never asked to create an SSH key.
 
 enforced_by:
 test:crates/farhelm-helm/src/tensorlake/tests.rs::the_ssh_key_is_created_only_on_request_with_private_permissions,

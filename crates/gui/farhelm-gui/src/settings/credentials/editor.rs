@@ -33,6 +33,13 @@ use crate::theme;
 /// `.credential-editor`'s gap between its parts.
 const EDITOR_GAP: f32 = 12.;
 
+/// Either refusal can stop Close, but the sidebar's save warning only describes one of them.
+#[derive(Clone, Copy)]
+pub(in crate::settings) enum FailedAction {
+    Save,
+    Delete,
+}
+
 /// One credential's editor (see the parent module's docs). A view of its own, dropped by Back, Cancel, a done save or
 /// delete, or the dialog closing. Back and Cancel are unavailable while a save or the Delete is out (R-32JTB:
 /// waiting for the helm's round trip is expected), so while the dialog stays open the editor that sent a
@@ -52,6 +59,9 @@ pub(in crate::settings) struct Editor {
     /// stood then. Shown while the secret is unchanged ([`Editor::error`]), so an edit of the secret drops it as the old
     /// editor's `oninput` did; an edit of the name drops it outright. Replaced by the next Save or Delete.
     error: Option<(HostText, String)>,
+    /// An unchanged replacement or a Delete can fail with no dirty draft to stop Close. Keep the
+    /// refusal outstanding until either the editor or the overview draws it in the pinned frame.
+    unseen: std::cell::Cell<Option<FailedAction>>,
     /// Whether the editor's Delete is out.
     deleting: bool,
     /// The Delete question, while it is up in the footer's place, frozen on the credential's name.
@@ -96,6 +106,7 @@ impl Editor {
             existing,
             name,
             error: None,
+            unseen: Default::default(),
             deleting: false,
             delete_question: None,
             delete_focus: cx.focus_handle().tab_stop(true),
@@ -129,8 +140,23 @@ impl Editor {
     }
 
     /// Record `words` as why the last action did not happen, against the secret as it stands now.
-    fn fail(&mut self, words: HostText) {
+    fn fail(&mut self, action: FailedAction, words: HostText) {
+        self.unseen.set(Some(action));
         self.error = Some((words, self.secret_value().to_owned()));
+    }
+
+    /// A new attempt or an edit can retire the error before the next draw.
+    pub(in crate::settings) fn unseen_error(&self) -> Option<FailedAction> {
+        self.error()?;
+        self.unseen.get()
+    }
+
+    /// Search can leave the editor behind the overview. Both pages have room for the same
+    /// refusal, even though only the editor gets its actions.
+    pub(in crate::settings) fn draw_error(&self, cx: &App) -> Option<AnyElement> {
+        let reason = self.error()?;
+        self.unseen.set(None);
+        Some(choices::failure_outcome("credential-error", reason, cx).into_any_element())
     }
 
     /// The error to show: the last one, while the secret is still what it was when it came.
@@ -220,7 +246,7 @@ impl Editor {
         let name = self.name(cx);
         let kind = self.kind;
         if let Some(problem) = malformed(&name, kind, replacing, &secret) {
-            self.fail(HostText::from_host(problem));
+            self.fail(FailedAction::Save, HostText::from_host(problem));
             cx.notify();
             return false;
         }
@@ -243,10 +269,12 @@ impl Editor {
                     Outcome::Done(body) => {
                         let undelivered = delivery_failures(replacing, body.clone());
                         let _ = editor.parent.update(cx, |parent, cx| {
-                            parent.close_editor(group, undelivered, closing, &mark, None, cx)
+                            parent.close_editor(group, None, undelivered, closing, &mark, None, cx)
                         });
                     }
-                    Outcome::Refused(refusal) => editor.fail(refusal.words.clone()),
+                    Outcome::Refused(refusal) => {
+                        editor.fail(FailedAction::Save, refusal.words.clone())
+                    }
                     Outcome::Accepted(_) => {}
                 }
             },
@@ -330,6 +358,7 @@ impl Editor {
                 return;
             }
         };
+        let deleted = name.to_owned();
         let key = OpKey::credential(name);
         let mark = Mark::take(cx);
         let group = self.group;
@@ -345,13 +374,21 @@ impl Editor {
                 match settled.outcome.clone() {
                     Outcome::Done(_) => {
                         let _ = parent.update(cx, |parent, cx| {
-                            parent.close_editor(group, Vec::new(), None, &mark, None, cx)
+                            parent.close_editor(
+                                group,
+                                Some(&deleted),
+                                Vec::new(),
+                                None,
+                                &mark,
+                                None,
+                                cx,
+                            )
                         });
                     }
                     Outcome::Refused(refusal) => {
                         let _ = editor.update(cx, |editor, cx| {
                             editor.deleting = false;
-                            editor.fail(refusal.words);
+                            editor.fail(FailedAction::Delete, refusal.words);
                             cx.notify();
                         });
                     }
@@ -376,7 +413,7 @@ impl Editor {
         cx.notify();
     }
 
-    /// Back and Cancel: drop the editor and its text, with focus back on its list's Add button; the overview's
+    /// Back and Cancel: drop the editor and its text, restoring focus to the opener or row; the overview's
     /// delivery-failure lines go and the catalog is read again, as the old editor's `on_done(Vec::new())` did. Nothing
     /// while a save or the Delete is out: the editor waits for the helm's answer, whose done reply closes it with that
     /// save's delivery failures and whose refusal keeps the draft with the helm's words.
@@ -387,7 +424,7 @@ impl Editor {
         let mark = Mark::take(cx);
         let group = self.group;
         let _ = self.parent.update(cx, |parent, cx| {
-            parent.close_editor(group, Vec::new(), None, &mark, Some(window), cx)
+            parent.close_editor(group, None, Vec::new(), None, &mark, Some(window), cx)
         });
     }
 
@@ -465,16 +502,14 @@ impl Editor {
                 .child(cancel)
                 .child(save)
         });
-        let error = this.error();
+        let error = this.draw_error(cx);
         let outcome = (error.is_some() || busy).then(|| {
             let palette = theme::palette(cx);
             div()
                 .flex()
                 .flex_col()
                 .gap(px(6.))
-                .children(
-                    error.map(|reason| choices::failure_outcome("credential-error", reason, cx)),
-                )
+                .children(error)
                 .children(busy.then(|| {
                     // The same line for both kinds of work, naming the one that is out.
                     let progress = if this.deleting {

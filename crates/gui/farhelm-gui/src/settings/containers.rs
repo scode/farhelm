@@ -254,6 +254,8 @@ pub(super) struct Containers {
     failure: Option<Failure>,
     /// Hosts whose Keep sessions running button this page last drew and no update has taken away since.
     lingering_drawn: HashSet<i64>,
+    /// Measured even when the list is empty so search can reveal its status.
+    leftovers_bounds: super::transfer::LineMeasurement,
     /// Refresh, where focus goes when a Delete or Keep sessions running button that held it disappears.
     refresh_focus: choices::RefreshFocus,
     /// Follows the store, to check the hosts that need it and end a superseded refusal ([`Containers::follow`]).
@@ -261,6 +263,14 @@ pub(super) struct Containers {
 }
 
 impl Containers {
+    /// Refresh stays drawn even for an empty list, so it can identify the scroll container.
+    pub(super) fn leftovers_region(&self) -> super::editing::CloseScroll {
+        super::editing::CloseScroll::region(
+            self.refresh_focus.refresh.clone(),
+            self.leftovers_bounds.clone(),
+        )
+    }
+
     /// Let the golden wait for a real leftover read before asking the same question as Delete.
     #[cfg(test)]
     pub(super) fn first_leftover_for_golden(&self) -> Option<ContainerLeftoverView> {
@@ -296,6 +306,7 @@ impl Containers {
             deleting: false,
             failure: None,
             lingering_drawn: HashSet::new(),
+            leftovers_bounds: Default::default(),
             refresh_focus: choices::RefreshFocus::new(surface, cx),
             _following: session::observe_current(cx, |section: &mut Self, cx| section.follow(cx)),
         };
@@ -810,7 +821,7 @@ impl Render for Containers {
                 .collect(),
             (None, Some(_)) => Vec::new(),
         };
-        let leftovers = div()
+        let leftovers = super::editing::measured_group(&self.leftovers_bounds)
             .id("containers-leftovers")
             .role(Role::Region)
             .aria_label("Containers not on this helm")

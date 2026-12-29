@@ -12,14 +12,14 @@
 - [Files and attachments](#files-and-attachments) (3)
 - [Host setup and connections](#host-setup-and-connections) (28)
 - [Installation and updates](#installation-and-updates) (7)
-- [Keyboard and accessibility](#keyboard-and-accessibility) (6)
+- [Keyboard and accessibility](#keyboard-and-accessibility) (5)
 - [Launch templates](#launch-templates) (8)
 - [Launcher](#launcher) (33)
 - [Notifications and feedback](#notifications-and-feedback) (2)
 - [Prompts and forms](#prompts-and-forms) (14)
 - [Requests and approvals](#requests-and-approvals) (4)
 - [Sessions and window controls](#sessions-and-window-controls) (43)
-- [Settings and configuration transfer](#settings-and-configuration-transfer) (2)
+- [Settings and configuration transfer](#settings-and-configuration-transfer) (1)
 - [Terminal and shell tabs](#terminal-and-shell-tabs) (16)
 - [Tunnels](#tunnels) (3)
 
@@ -436,10 +436,6 @@
 - [`settings-section-leaves-focus-far-away.md`](settings-section-leaves-focus-far-away.md) — A keyboard user who picks a
   section in Settings stays on its button and has to tab past every section below it, 22 presses from Appearance, to
   reach the page's first control. No key leads into the page.
-
-- [`closing-settings-editor-loses-place.md`](closing-settings-editor-loses-place.md) — A keyboard user who closes the
-  editor of one credential or recipe lands on the button that adds a new one, not on the item they edited, so they tab
-  through the list again and Enter opens a blank form.
 
 - [`template-editor-ignores-enter.md`](template-editor-ignores-enter.md) — Pressing Enter in a template's Name or
   another one-line field does nothing, although it saves in Rename and in Save as template, so a keyboard user has to
@@ -874,10 +870,6 @@
 - [`settings-fields-ignore-enter.md`](settings-fields-ignore-enter.md) — Pressing Enter after typing a checkout folder,
   pasting a token or key, or filling a custom agent's fields in Settings does nothing and says nothing, although Enter
   saves a host's name in Host settings and submits Add host.
-
-- [`search-result-opens-page-top.md`](search-result-opens-page-top.md) — Choosing "Grace period", "Priority" or "GitHub
-  tokens" in Settings search opens its page at the top, with the setting further down and unmarked, while neighboring
-  results jump to theirs; with a credential editor open, that editor covers the result.
 
 ## Terminal and shell tabs
 

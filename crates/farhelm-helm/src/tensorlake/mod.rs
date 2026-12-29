@@ -338,9 +338,8 @@ impl Tensorlake {
     }
 
     /// The settings snapshot the routes return. Read-only: it reports
-    /// Farhelm's ssh key as it is on disk and never creates one, so opening
-    /// Settings (which mounts every section) leaves no credential behind for
-    /// someone who never uses Tensorlake. Generation happens on an explicit
+    /// Farhelm's SSH key as it is on disk. Visiting Credentials also reads this
+    /// snapshot, even for someone who never uses Tensorlake. Generation happens on an explicit
     /// Settings request or as part of an add probe.
     pub(crate) async fn settings(&self) -> anyhow::Result<Settings> {
         let config = self.0.store.tensorlake_config().await?;
@@ -399,10 +398,8 @@ impl Tensorlake {
 /// gateway's known_hosts file ([`ssh`]) live in it, and every user of either
 /// (the key store, the snapshot builder, a host's connections) finds them
 /// through here, so they cannot disagree about where the files are.
-/// Absolute because the registration command names the public key by path,
-/// and an ssh option naming a relative path would mean something else in
-/// another working directory; it also never starts with `~`, which ssh
-/// would expand.
+/// SSH needs absolute paths so changing the working directory cannot change
+/// which files it opens. A leading `~` would also be expanded by SSH.
 pub(crate) fn tensorlake_dir(state_dir: &Path) -> std::io::Result<std::path::PathBuf> {
     Ok(std::path::absolute(state_dir)?.join("tensorlake"))
 }

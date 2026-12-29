@@ -120,6 +120,76 @@ impl EditState {
     }
 }
 
+/// Remember which Edit had keyboard focus before a click replaced the list. The ordinary button handle
+/// lasts only while drawn, so keep the name too. Only one row can have focus, even in a long catalog.
+#[derive(Default)]
+pub(super) struct FocusedEdit(Option<(String, gpui::WeakFocusHandle)>);
+
+impl FocusedEdit {
+    /// Use the incoming link's handle when present. Draw the others with ordinary keyed handles so
+    /// tabbing through the list doesn't invalidate a pending link.
+    pub(super) fn draw(
+        &mut self,
+        name: &str,
+        linked: Option<&(String, FocusHandle)>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> FocusHandle {
+        let handle = match linked {
+            Some((target, handle)) if target == name => handle.clone(),
+            _ => focus::control_handle(
+                gpui::ElementId::Name(format!("edit-focus-{name}").into()),
+                window,
+                cx,
+            ),
+        };
+        if handle.is_focused(window) {
+            self.0 = Some((name.to_owned(), handle.downgrade()));
+        }
+        handle
+    }
+}
+
+/// A click can leave focus in Search or move it to the dialog on mouse-down. Remember the control that
+/// preceded the latter move. Keep a different row's Edit alive across the editor only if it held focus.
+pub(super) fn editor_opener(
+    window: &Window,
+    cx: &App,
+    edited: Option<&str>,
+    linked: &mut Option<(String, FocusHandle)>,
+    row: &mut FocusedEdit,
+) -> Option<gpui::WeakFocusHandle> {
+    let focused = window.focused(cx)?;
+    let prior = if crate::layers::top_container(window, cx).as_ref() == Some(&focused) {
+        focus::focus_as_the_press_began(cx)?
+    } else {
+        focused
+    };
+    if let Some((name, handle)) = row.0.take()
+        && handle.upgrade().as_ref() == Some(&prior)
+        && Some(name.as_str()) != edited
+    {
+        *linked = Some((name, prior.clone()));
+    }
+    (!linked
+        .as_ref()
+        .is_some_and(|(name, handle)| Some(name.as_str()) == edited && *handle == prior))
+    .then(|| prior.downgrade())
+}
+
+/// Return to the edited name, or its successor after deletion. Only the last row falls back to its
+/// predecessor. Neither list needs a permanent focus handle per row.
+pub(super) fn return_row<'a>(edited: &str, names: impl Iterator<Item = &'a str>) -> Option<String> {
+    let mut previous = None;
+    for name in names {
+        if name >= edited {
+            return Some(name.to_owned());
+        }
+        previous = Some(name);
+    }
+    previous.map(str::to_owned)
+}
+
 /// Stage the visible result of a rejected close after the earlier key write settles. The interaction tests drive the
 /// close and receipt ordering. This fixture uses the real masked inputs and conflict reveal to pin the resulting view. The
 /// message needs two typed keys that differ, so it makes the Tensorlake page's form too, by showing that page once.
@@ -624,7 +694,7 @@ pub(super) struct CloseRefusal {
 
 /// A switch or choice whose refused save stopped a close, for the reveal that brings its failure line into view
 /// ([`CloseScroll`]). Most are found by their search target; the Terminal link choice is not one, since search opens a
-/// choice group at its section's top (R-2KR14), so it is named here on its own.
+/// web link group at its section's top (R-2KR14), so it is named here on its own.
 #[derive(Clone, Copy)]
 pub(super) enum RefusedControl {
     /// A switch with a search target, resolved the way opening that search result resolves it.
@@ -688,7 +758,31 @@ pub(super) enum PageEnd {
     Bottom,
 }
 
+/// The invisible canvas follows the group's complete layout, including its caption. The anchor
+/// identifies the scroll container only. It need not be anywhere near the measured group.
+pub(super) fn measured_group(measurement: &transfer::LineMeasurement) -> Div {
+    let measurement = measurement.clone();
+    div().relative().child(
+        gpui::canvas(
+            move |bounds, _, _| measurement.set(Some(bounds)),
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full(),
+    )
+}
+
 impl CloseScroll {
+    /// Search starts from the top so a long group keeps its heading in view.
+    pub(super) fn region(anchor: FocusHandle, bounds: transfer::LineMeasurement) -> Self {
+        Self {
+            from: PageEnd::Top,
+            reveal: Some(Reveal::Region(anchor, bounds)),
+        }
+    }
+
     pub(super) fn from(&self) -> PageEnd {
         self.from
     }
@@ -701,6 +795,8 @@ impl CloseScroll {
 
 /// The control a [`CloseScroll`] reveals, named in a way that still holds once the page is drawn.
 pub(super) enum Reveal {
+    /// A search result with no focus target. Revealing the anchor first would scroll to an unrelated field.
+    Region(FocusHandle, transfer::LineMeasurement),
     /// A control with a focus handle of its own, the same in every frame.
     Control(FocusHandle),
     /// A long message takes precedence over its button (R-5YFKT).
@@ -718,6 +814,12 @@ impl Reveal {
     /// exactly as tall as the viewport.
     pub(super) fn show(self, window: &mut Window, cx: &mut App) {
         let (control, line) = match self {
+            Reveal::Region(anchor, measurement) => {
+                if let Some(bounds) = measurement.get() {
+                    focus::reveal_bounds(&anchor, bounds, window, cx);
+                }
+                return;
+            }
             Reveal::Control(control) => (control, None),
             Reveal::Transfer(control, measurement) => (control, measurement.get()),
             Reveal::LinkEntry(entry) => {
@@ -1185,7 +1287,7 @@ impl SettingsDialog {
         self.show_page(Section::Credentials, window, cx);
     }
 
-    fn show_credential_key(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn show_credential_key(&mut self, cx: &mut Context<Self>) {
         if let Some(credentials) = &self.credentials {
             credentials.update(cx, credentials::Credentials::reveal_key);
         }
@@ -1388,6 +1490,19 @@ impl SettingsDialog {
             .iter()
             .find(|r| &r.section == section && self.needs_warning(r, cx))
             .cloned()
+            .or_else(|| {
+                // Navigation is built before the footer clears the mark. Don't show a warning
+                // in the very frame that shows the reason. Close still waits for the actual draw.
+                if *section != Section::Credentials
+                    || (self.shown == Section::Credentials && !self.search.active())
+                {
+                    return None;
+                }
+                match self.unseen_credential_refusal(cx)? {
+                    (credentials::FailedAction::Save, refusal) => Some(refusal),
+                    (credentials::FailedAction::Delete, _) => None,
+                }
+            })
     }
 
     /// The reload can leave the draft clean. Discard or a later save can also do that without drawing
@@ -1405,10 +1520,28 @@ impl SettingsDialog {
     }
 
     /// Close reveals the first unseen clean failure, even if a later save failed with a dirty draft.
-    fn unseen_clean_refusal(&self, cx: &App) -> Option<&CloseRefusal> {
+    fn unseen_clean_refusal(&self, cx: &App) -> Option<CloseRefusal> {
         self.unseen_refusals
             .iter()
             .find(|r| self.needs_warning(r, cx))
+            .cloned()
+            .or_else(|| {
+                self.unseen_credential_refusal(cx)
+                    .map(|(_, refusal)| refusal)
+            })
+    }
+
+    /// Direct Save and Delete bypass the page save loop. Both the sidebar and Close need to
+    /// check the editor itself when search can hide the reply and there's no draft to mark.
+    fn unseen_credential_refusal(
+        &self,
+        cx: &App,
+    ) -> Option<(credentials::FailedAction, CloseRefusal)> {
+        let editor = self.credentials.as_ref()?.read(cx).editor()?;
+        let view = editor.read(cx);
+        let action = view.unseen_error()?;
+        (view.edit_state(cx) == EditState::Clean)
+            .then(|| (action, CloseRefusal::edit(&Edit::Credential(editor))))
     }
 
     /// The shown page is being drawn, not covered by search results, so a refusal waiting on it counts as seen. Called
@@ -1424,7 +1557,7 @@ impl SettingsDialog {
             return false;
         }
         // The Credentials key and missed deliveries live on the overview. Drawing an editor on that same
-        // page doesn't show either, and drawing the overview doesn't show an editor's failure.
+        // page doesn't show either. The overview can show the error, but only the editor offers its actions.
         let visible = |editor| {
             self.credentials
                 .as_ref()
@@ -1631,7 +1764,7 @@ impl SettingsDialog {
             && !layers::has_interactive_child(layer, window, cx)
         {
             let moved = saving.is_some_and(|press| focus::has_moved_on(&press, cx));
-            if let Some(refusal) = self.unseen_clean_refusal(cx).cloned() {
+            if let Some(refusal) = self.unseen_clean_refusal(cx) {
                 if moved
                     && let Some(edit) = self
                         .loaded(cx)
@@ -1739,7 +1872,7 @@ impl SettingsDialog {
         }
         self.close_waiting = None;
         // Kept until the page is drawn: a second Close before that frame must stop here too, not close unseen.
-        if let Some(refusal) = self.unseen_clean_refusal(cx).cloned() {
+        if let Some(refusal) = self.unseen_clean_refusal(cx) {
             self.show_close_refusal(&refusal, window, cx);
             return Dismissal::Stay;
         }

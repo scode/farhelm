@@ -23,9 +23,9 @@ enforced_by: test:crates/gui/farhelm-gui/src/settings/credential_tests.rs::back_
 ### R-FJKDA: A catalog read refreshes an open editor without its secret
 
 Beyond R-CQFT2: Each catalog read's answer refreshes an open credential editor's use metadata (which recipes and which
-ordinary SSH hosts use it) without touching its unsaved secret draft. The helm pushes neither credentials nor recipes
-over the UI channel, and a host push does not carry the catalog's use lists, so a change made elsewhere (a recipe or a
-host choosing the credential) while the section stays shown arrives with the next read.
+ordinary SSH hosts use it) without touching its unsaved secret draft. The helm does not push the credential catalog over
+the UI channel. The next catalog read supplies the editor's updated use lists when a recipe or host changes its
+credential.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/settings/credential_tests.rs::an_open_editor_follows_a_fresh_read_and_keeps_its_secret

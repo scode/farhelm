@@ -15,10 +15,10 @@
 //!
 //! The pair is generated only on an explicit action (Settings → Tensorlake,
 //! Create SSH key, or an add-host probe), by running `ssh-keygen` with explicit
-//! arguments and no shell. Reading the settings never generates it: Settings
-//! mounts every section when it opens, and a key created then would leave an
-//! unencrypted credential on every helm, Tensorlake user or not. It is generated into a
-//! fresh temporary directory and renamed into place as a whole, so a helm
+//! arguments and no shell. Reading the settings from Credentials must not leave
+//! an unencrypted key on the helm of someone who never uses Tensorlake.
+//! The pair is generated in a fresh temporary directory and renamed into
+//! place as a whole, so a helm
 //! that dies mid-generation leaves either no key or a complete one, never a
 //! private key without its public half.
 //!
@@ -111,9 +111,8 @@ pub(crate) struct SshKeyStore {
 }
 
 impl SshKeyStore {
-    /// `tensorlake_dir` must be absolute: the registration command names the
-    /// public key by path, and a relative path would mean something else in
-    /// whatever directory the user runs it from.
+    /// `tensorlake_dir` must be absolute so SSH can locate the key from any
+    /// working directory. The registration command carries the public key text.
     pub(crate) fn new(tensorlake_dir: PathBuf) -> Self {
         Self::with_keygen(tensorlake_dir, Arc::new(SshKeygen))
     }

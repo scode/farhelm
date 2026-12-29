@@ -84,8 +84,9 @@ error rule and its full list of best-effort exceptions are in the global part.
   counts.
 - R-BD379: Cmd+F (Mac) or Ctrl+F (Linux) moves focus to Settings search, except where a Linux text field uses Ctrl+F to
   move its caret.
-- R-2KR14: A click or Enter on a search result opens it and reveals its control, or the top of its section for a choice
-  group, a help entry or a control that is unavailable at that moment (result cards and marking in detail).
+- R-2KR14: A click or Enter on a search result opens it and reveals its control or group. A help entry, a group or list
+  that starts its page, or a control that is unavailable at that moment shows the top of its section (focus, an open
+  credential editor, result cards and marking in detail).
 - R-X1F3D: Escape in the Settings search field clears the query before it closes the dialog.
 
 **Saving and closing**
@@ -454,11 +455,26 @@ test:crates/gui/farhelm-gui/src/settings/tests.rs::ctrl_f_keeps_focus_in_a_setti
 The results are grouped in cards by section, with matching words emphasized and the current result marked with the
 selection fill.
 
-A control that is unavailable when its result is chosen (a switch or select still loading) can't take focus, so the
-result shows the top of its section and focus stays in the search field. A switch or select that becomes available
-before the user does anything else then takes focus.
+A result for a control moves focus to it. Some results are for a group: **Grace period**, **Priority**, **Quiet hours
+priority**, **Containers not on this helm** and **Cached repositories**. Those scroll the group into view and leave
+focus in the search field. A credential list moves focus to its **Add**.
+
+Choosing a Credentials result while a credential editor is open shows the overview and keeps the draft. **Resume editing
+credential** sits at the top to go back to it. Because the open editor makes **Add** unavailable, choosing a credential
+list then shows the top of the overview with focus in the search field.
+
+A help entry, and a group or page-level list drawn first on its page (**Sounds**, **Color theme**, the **Terminal** link
+choice, **Recipes** and **Container hosts**), show the top of the section with focus in the search field. So does a
+control that is unavailable or still loading (including **Sandboxes not on this helm** without a saved Tensorlake key).
+If that control becomes available before the user does anything else (R-8E0C9), it then takes focus.
 
 enforced_by:
+test:crates/gui/farhelm-gui/src/settings/search/tests.rs::search_reveals_notification_groups_without_leaving_search,
+test:crates/gui/farhelm-gui/src/settings/search/tests.rs::search_reveals_empty_lists,
+test:crates/gui/farhelm-gui/src/settings/search/tests.rs::search_reveals_credentials_without_losing_the_editor,
+test:crates/gui/farhelm-gui/src/settings/search/tests.rs::tensorlake_search_waits_for_the_account,
+test:crates/gui/farhelm-gui/src/settings/search/tests.rs::tensorlake_search_uses_copy_but_skips_unavailable_refresh,
+test:crates/gui/farhelm-gui/src/settings/search/tests.rs::command_search_focuses_the_command,
 test:crates/gui/farhelm-gui/src/settings/search/tests.rs::search_skips_hidden_sections_and_enters_the_selected_switch,
 test:crates/gui/farhelm-gui/src/settings/search/tests.rs::idle_auto_suspend_search_reveals_the_picker,
 test:crates/gui/farhelm-gui/src/settings/search/tests.rs::a_top_result_reveals_the_start_of_the_current_scrolled_page,

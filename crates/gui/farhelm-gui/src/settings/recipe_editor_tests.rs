@@ -28,6 +28,77 @@ use crate::operations::{OpKey, Work};
 use crate::session;
 use crate::test_support::{bounds, click, focus_in, focused_id, frame, keys, settle};
 
+/// A second row must remain the keyboard user's place across repeated opens, including a
+/// Save. Reopening also exercises the linked handle left by the first return.
+#[gpui::test]
+fn recipe_edit_returns_to_the_second_row(cx: &mut TestAppContext) {
+    let rows = || {
+        vec![
+            entry("alpha", idle(), Value::Null),
+            entry("beta", idle(), Value::Null),
+        ]
+    };
+    let (mut helm, cx) = show(cx, rows());
+    for exit in ["recipe-back", "recipe-cancel", "recipe-save"] {
+        reach(cx, "recipe-edit-beta");
+        keys(cx, "space");
+        let read = one_command(&mut helm);
+        assert_eq!(read.path, "/api/credentials");
+        helm.reply(read.id, 200, Some(json!([])));
+        settle(cx);
+        if exit == "recipe-save" {
+            fill(cx, "recipe-disk", "30");
+        }
+        click(cx, exit);
+        if exit == "recipe-save" {
+            let save = one_command(&mut helm);
+            assert_eq!(save.method, Method::Put);
+            helm.reply(save.id, 200, Some(entry("beta", idle(), Value::Null)));
+            settle(cx);
+        }
+        assert_eq!(
+            focused_id(cx).as_deref(),
+            Some("recipe-edit-beta"),
+            "{exit}"
+        );
+    }
+    // A macOS click on another row should preserve the keyboard user's place on beta.
+    cx.update(|_, cx| crate::focus::set_click_focuses_controls(false, cx));
+    open_editor_with(&mut helm, cx, "recipe-edit-alpha", json!([]));
+    click(cx, "recipe-back");
+    assert_eq!(focused_id(cx).as_deref(), Some("recipe-edit-beta"));
+}
+
+/// Unlike a repeated open, a first click has no linked row. Keep the Tab position even though
+/// opening another recipe replaces the entire list and drops its ordinary button handles.
+#[gpui::test]
+fn first_recipe_click_keeps_the_keyboard_row(cx: &mut TestAppContext) {
+    let (mut helm, cx) = show(
+        cx,
+        vec![
+            entry("alpha", idle(), Value::Null),
+            entry("beta", idle(), Value::Null),
+        ],
+    );
+    cx.update(|_, cx| crate::focus::set_click_focuses_controls(false, cx));
+    reach(cx, "recipe-edit-beta");
+    open_editor_with(&mut helm, cx, "recipe-edit-alpha", json!([]));
+    click(cx, "recipe-back");
+    assert_eq!(focused_id(cx).as_deref(), Some("recipe-edit-beta"));
+}
+
+/// When button presses leave focus in Search, Back should restore Search instead of picking a row.
+#[gpui::test]
+fn recipe_click_returns_to_search(cx: &mut TestAppContext) {
+    let (mut helm, cx) = show(cx, one_recipe());
+    cx.update(|_, cx| crate::focus::set_click_focuses_controls(false, cx));
+    click(cx, "settings-search-field");
+    assert!(focus_in(cx, "settings-search-field"));
+    open_editor_with(&mut helm, cx, "recipe-edit-rust-dev", json!([]));
+    click(cx, "recipe-back");
+    assert!(focus_in(cx, "settings-search-field"));
+}
+
 /// Kit's Paste shortcut in a text field on this platform.
 const PASTE: &str = if cfg!(target_os = "macos") {
     "cmd-v"

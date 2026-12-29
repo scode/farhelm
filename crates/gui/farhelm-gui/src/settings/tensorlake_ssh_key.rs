@@ -102,6 +102,15 @@ pub(super) struct SshKey {
 }
 
 impl SshKey {
+    /// Search targets whichever action the account offers. A link requesting creation must never land on Copy.
+    pub(super) fn search_focus(&self, cx: &App) -> Option<FocusHandle> {
+        match self.status(cx)? {
+            SshKeyStatus::Ready { .. } => Some(self.copy_focus.clone()),
+            SshKeyStatus::NotCreated => Some(self.create_focus.clone()),
+            SshKeyStatus::Unavailable { .. } => None,
+        }
+    }
+
     /// The group over `account`, the opening's, drawn in `window`.
     pub(super) fn new(
         account: Entity<TensorlakeAccount>,

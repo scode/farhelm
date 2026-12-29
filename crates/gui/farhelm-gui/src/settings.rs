@@ -946,6 +946,8 @@ pub(crate) struct SettingsDialog {
     spare_focus: FocusHandle,
     /// Pending clears and their last answers belong to this opening, even while another section is showing.
     cache_clears: HashMap<i64, checkouts::CacheClear>,
+    /// The whole group, including the empty state. The heading alone would clip the first row.
+    cache_bounds: transfer::LineMeasurement,
     /// Notifications' ntfy alerts form, made the first time the section is shown in this opening, which is when it
     /// reads the helm's settings once for this opening.
     ntfy: Option<Entity<ntfy::NtfyAlerts>>,
@@ -1081,6 +1083,7 @@ impl SettingsDialog {
             spare: Configured::new(),
             spare_focus: cx.focus_handle().tab_stop(true),
             cache_clears: HashMap::new(),
+            cache_bounds: Default::default(),
             ntfy: None,
             file_types: None,
             voice: voice::Controls::new(window, cx),
@@ -1189,8 +1192,14 @@ impl SettingsDialog {
                     let key =
                         cx.new(|cx| TensorlakeKey::new(account, Place::Credentials, window, cx));
                     let close = self.close_focus.clone();
-                    self.credentials =
-                        Some(cx.new(|cx| credentials::Credentials::new(key, close, window, cx)));
+                    let view = cx.new(|cx| credentials::Credentials::new(key, close, window, cx));
+                    cx.observe(&view, |dialog, _, cx| {
+                        dialog.finish_handover(cx);
+                        // The dialog owns the pinned refusal even while the overview hides its editor.
+                        cx.notify();
+                    })
+                    .detach();
+                    self.credentials = Some(view);
                 }
             }
         }
@@ -1304,7 +1313,20 @@ impl SettingsDialog {
     /// position.
     fn search_target(&self, target: Target, cx: &App) -> Option<FocusHandle> {
         match target {
-            Target::Top => None,
+            Target::Top
+            | Target::Grace
+            | Target::Priority
+            | Target::QuietPriority
+            | Target::Leftovers
+            | Target::CachedRepositories => None,
+            Target::CredentialGroup(group) => self.credentials.as_ref()?.read(cx).add_focus(group),
+            Target::SshKey => self.tensorlake_section.as_ref()?.read(cx).ssh_focus(cx),
+            Target::Sandboxes => self
+                .tensorlake_section
+                .as_ref()?
+                .read(cx)
+                .sandboxes_focus(cx),
+            Target::CustomAgentCommand => Some(self.custom_editor()?.read(cx).command_focus(cx)),
             Target::Choice(choice) => Some(self.switches[Self::index(choice)].focus.clone()),
             Target::IdleAutoSuspend => Some(self.idle_focus.clone()),
             Target::CodexTrustLink => Some(self.codex_trust_link.clone()),
@@ -1406,8 +1428,33 @@ impl SettingsDialog {
         }
     }
 
-    /// Clear the query before showing the result's section. While a control is unavailable or an entry has no target,
-    /// reveal the top of the selected section by moving to the field alongside it (R-2KR14).
+    /// A group has no single focus target. Use a permanent control on the page to locate its scroll
+    /// container and this frame's group bounds to decide how far to scroll (R-2KR14).
+    fn search_region(&self, target: Target, cx: &App) -> Option<editing::CloseScroll> {
+        match target {
+            Target::Leftovers => Some(self.containers.as_ref()?.read(cx).leftovers_region()),
+            Target::CachedRepositories => Some(editing::CloseScroll::region(
+                self.search_target(Target::CheckoutFolder, cx)?,
+                self.cache_bounds.clone(),
+            )),
+            Target::Grace | Target::Priority | Target::QuietPriority => {
+                let form = self.ntfy.as_ref()?.read(cx);
+                let bounds = match target {
+                    Target::Grace => &form.grace_bounds,
+                    Target::Priority => &form.priority_bounds,
+                    _ => &form.quiet_priority_bounds,
+                };
+                Some(editing::CloseScroll::region(
+                    ntfy::Field::Topic.input(form).focus_handle(cx),
+                    bounds.clone(),
+                ))
+            }
+            _ => None,
+        }
+    }
+
+    /// Showing a section clears the previous reveal. Schedule a group reveal afterwards and keep
+    /// focus in Search whenever the result cannot take it.
     fn open_search_target(
         &mut self,
         section: Section,
@@ -1418,7 +1465,11 @@ impl SettingsDialog {
         self.search.clear(window, cx);
         let mark = Mark::take(cx);
         self.show(section, window, cx);
+        if self.shown == Section::Credentials {
+            self.show_credential_key(cx);
+        }
         if !self.focus_or_wait(target, &mark, window, cx) {
+            self.close_scroll = self.search_region(target, cx);
             self.page_scroll.set_offset(gpui::Point::default());
             self.search.focus(window, cx);
         }
@@ -1463,6 +1514,9 @@ impl SettingsDialog {
                 | Target::SpareCheckout
                 | Target::NtfySwitch(_)
                 | Target::NtfyQuietHour(_)
+                | Target::CredentialGroup(_)
+                | Target::SshKey
+                | Target::Sandboxes
                 | Target::TensorlakeAsk
                 | Target::TensorlakeSshKey
                 | Target::CustomAgentResumption
@@ -2442,6 +2496,14 @@ impl Render for SettingsDialog {
         };
         let (mut frame, notices) = match editor_footer {
             Some((actions, notices, _)) => (frame.footer_actions(actions), notices),
+            None if !searching && self.shown == Section::Credentials => {
+                let error = self
+                    .credentials
+                    .as_ref()
+                    .and_then(|view| view.read(cx).editor())
+                    .and_then(|editor| editor.read(cx).draw_error(cx));
+                (frame, error)
+            }
             None => (frame, None),
         };
         // Search can hide both the affected page and its navigation row. The
