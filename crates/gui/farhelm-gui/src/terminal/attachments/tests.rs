@@ -1547,6 +1547,39 @@ fn a_pasted_image_is_uploaded_under_a_generated_name(cx: &mut TestAppContext) {
     let _held = h.upload(UploadSource::Bytes(b"jpeg bytes".to_vec()), "pasted-2.jpg");
 }
 
+/// R-E2PP7. A completed upload must leave no active queue behind, but losing that queue on a switch
+/// must not reuse the last screenshot's name. Only a fresh UI session starts the sequence over.
+#[gpui::test]
+fn paste_numbers_survive_remount_and_reset_with_the_ui_session(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    for expected in ["pasted-1.png", "pasted-2.png", "pasted-1.png"] {
+        h.cx.update(|_, cx| local_state::select("s2", cx));
+        let (owner, _stream) = h.add("s2", None);
+        test_support::click(h.cx, EXTRA_PANE);
+        let png = Image::from_bytes(ImageFormat::Png, b"screenshot".to_vec());
+        h.paste(vec![ClipboardEntry::Image(png)]);
+        let answer = h.upload_in("s2", UploadSource::Bytes(b"screenshot".to_vec()), expected);
+        h.answer(answer, Ok(format!("/attachments/{expected}")));
+        assert!(h.cx.update(|_, cx| active_targets(cx)).is_empty());
+        h.cx.update(|_, cx| local_state::select("s1", cx));
+        drop(owner);
+        h.remove_added();
+
+        if expected == "pasted-2.png" {
+            h.helm.break_channel();
+            settle(h.cx);
+            assert!(h.cx.update(|_, cx| h.session.read(cx).is_retired()));
+            let mut snapshot = preferences();
+            snapshot.push(test_support::sessions(&["s1", "s2"]));
+            h.helm.connect(snapshot);
+            settle(h.cx);
+            h.session =
+                h.cx.update(|_, cx| h.connection.read(cx).session().cloned())
+                    .expect("the channel is back with a fresh UI session");
+        }
+    }
+}
+
 /// R-ZT4FW: "pasted text that merely looks like a path is still text". Specified: a pasted absolute path is typed as a
 /// paste, and nothing is uploaded or shown. Replaces the old spec's "pasted text that looks like a path arrives as
 /// text, with nothing uploaded".

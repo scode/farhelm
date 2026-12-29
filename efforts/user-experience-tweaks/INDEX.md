@@ -16,7 +16,7 @@
 - [Launch templates](#launch-templates) (14)
 - [Launcher](#launcher) (33)
 - [Notifications and feedback](#notifications-and-feedback) (2)
-- [Prompts and forms](#prompts-and-forms) (20)
+- [Prompts and forms](#prompts-and-forms) (18)
 - [Requests and approvals](#requests-and-approvals) (4)
 - [Sessions and window controls](#sessions-and-window-controls) (43)
 - [Settings and configuration transfer](#settings-and-configuration-transfer) (4)
@@ -702,10 +702,6 @@
 
 ## Prompts and forms
 
-- [`restored-prompt-caret-at-start.md`](restored-prompt-caret-at-start.md) — After a switch back to a half-written
-  prompt, an Up recall or a take-back, the caret sits before the first letter, so what you type next lands in front of
-  the text.
-
 - [`too-long-refusal-names-no-limit.md`](too-long-refusal-names-no-limit.md) — Pasting a long log into an Antigravity
   (Farhelm) prompt gives "This prompt is too long to send. Shorten it and try again.", without the limit, the size, or
   the hint that it can go as a file.
@@ -720,10 +716,6 @@
 
 - [`closed-session-file-refusal-unnamed.md`](closed-session-file-refusal-unnamed.md) — Dropping a file on a session
   whose agent has ended repeats the sentence already on screen and never says that the file was not attached.
-
-- [`attachment-chip-click-removes-it.md`](attachment-chip-click-removes-it.md) — The whole label of an attached file is
-  its remove button, with no undo, no preview and no way to read a long name, so users can't check which screenshot they
-  attached.
 
 - [`agent-command-descriptions-unreadable.md`](agent-command-descriptions-unreadable.md) — The slash menu cuts an agent
   command's name and description to about 40 characters, and hovering shows only "Send this command to the agent as a
