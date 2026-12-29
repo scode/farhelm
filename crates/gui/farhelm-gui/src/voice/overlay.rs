@@ -250,9 +250,9 @@ pub(crate) fn indicator(
                     window.use_keyed_state(("voice-meter", status.stream), cx, |window, cx| {
                         Meter::start(window, level.clone(), cx)
                     });
-                meter.read(cx).rms
+                Some(meter.read(cx).rms)
             } else {
-                0.
+                None
             };
             audio = Some((elapsed, rms));
         }
@@ -321,7 +321,7 @@ pub(crate) fn draw(
     picker: Option<Line>,
     placement: Placement<'_>,
     opacity: f32,
-    audio: Option<(u64, f32)>,
+    audio: Option<(u64, Option<f32>)>,
     not_saved: bool,
     cx: &App,
 ) -> Div {
@@ -381,33 +381,37 @@ pub(crate) fn draw(
     };
     if let Some((elapsed, rms)) = audio {
         let elapsed = format!("{}:{:02}", elapsed / 60, elapsed % 60);
-        // A square root gives quiet speech a visible share of the bar.
-        pill = pill
-            .child(
-                div()
-                    .id("voice-level")
-                    .flex_none()
-                    // Keep the time and warning on the readiness row at the 320 px pane floor.
-                    .w(px(if beside_meter { 20. } else { 52. }))
-                    .h(px(6.))
-                    .rounded(px(3.))
-                    .bg(theme::color(palette.border))
-                    .child(
-                        div()
-                            .h_full()
-                            .rounded(px(3.))
-                            .w(relative(rms.sqrt()))
-                            .bg(theme::color(ink)),
-                    ),
-            )
-            .child(
-                div()
-                    .id("voice-elapsed")
-                    .role(Role::Label)
-                    .aria_label(elapsed.clone())
-                    .flex_none()
-                    .child(elapsed),
-            );
+        // Keep the slot even when the meter is off. An activation click must
+        // release over the same Send or Cancel button it pressed.
+        let slot = div()
+            .flex_none()
+            .w(px(if beside_meter { 20. } else { 52. }))
+            .h(px(6.));
+        let meter = if let Some(level) = rms {
+            // A square root gives quiet speech a visible share of the bar.
+            slot.id("voice-level")
+                .debug_selector(|| "voice-level".into())
+                .rounded(px(3.))
+                .bg(theme::color(palette.border))
+                .child(
+                    div()
+                        .h_full()
+                        .rounded(px(3.))
+                        .w(relative(level.sqrt()))
+                        .bg(theme::color(ink)),
+                )
+                .into_any_element()
+        } else {
+            slot.into_any_element()
+        };
+        pill = pill.child(meter).child(
+            div()
+                .id("voice-elapsed")
+                .role(Role::Label)
+                .aria_label(elapsed.clone())
+                .flex_none()
+                .child(elapsed),
+        );
     }
     if beside_meter {
         pill = pill.child(warning());

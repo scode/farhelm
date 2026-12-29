@@ -30,14 +30,14 @@ connection for dictation.
   keeps earlier audio (R-2P4J5).
 - R-CTAZT: You can edit or reset the preamble. The configuration bundle carries the shortcut and preamble and leaves the
   microphone choice local. Apply the same validation on import, including the 2,000-character ASCII allowlist.
-- R-EF4P7: Only the first real audio buffer turns amber Opening microphone into green Listening. Show the live level and
-  elapsed time without resizing the terminal. Keep a microphone failure before any audio arrives until the user
-  dismisses it, chooses a microphone, dictates again or leaves (detail). Earlier refusals and “no audio recorded” go by
-  themselves. Expose both states, and an error or note shown in their place, to assistive technology and announce each
-  as it appears, without the elapsed time or the level. Only while a lone modifier is held to record, show, expose to
-  assistive technology and announce once that another key cancels the recording. Follow the placement, controls, motion
-  and reduced-motion limits below. If saving audio to disk fails while recording, warn and announce it once without
-  disturbing readiness.
+- R-EF4P7: Only the first real audio buffer turns amber Opening microphone into green Listening. Show elapsed time
+  without resizing the terminal, and the live level only while the window is active and motion isn't reduced, without
+  moving the controls. Keep a microphone failure before any audio arrives until the user dismisses it, chooses a
+  microphone, dictates again or leaves (detail). Earlier refusals and “no audio recorded” go by themselves. Expose both
+  states, and an error or note shown in their place, to assistive technology and announce each as it appears, without
+  the elapsed time or the level. Only while a lone modifier is held to record, show, expose to assistive technology and
+  announce once that another key cancels the recording. Follow the placement, controls, motion and reduced-motion limits
+  below. If saving audio to disk fails while recording, warn and announce it once without disturbing readiness.
 - R-2P4J5: An open recording prevents idle auto-suspend. Only Cancel, plain Escape while recording (after keyboard
   capture, focus-taking layers and the half-second guard; also cancel any sidebar drag or Shift sweep), Discard and a
   held modifier's cancel gesture (R-6VHWT) throw speech away. While continuing a kept recording, Cancel and plain Escape
@@ -222,12 +222,14 @@ announcing readiness again.
 
 In a terminal, pulse an inset amber glow inside any host frame, then show steady green. Float the interactive pill at
 bottom center inside the pane, below dialogs, menus and link disclosures. Neither the grid nor the PTY changes size. In
-a directly integrated agent show the status above the composer in normal flow. Show the input, elapsed seconds and RMS
-level, plus Send and Cancel in hands-free mode. A kept recording takes the same place with its own controls (R-3J7J9),
-without taking focus. Use the shared one-second clock for elapsed time. Animate only in active windows, at most ten
-times a second, and stay static under reduced motion.
+a directly integrated agent show the status above the composer in normal flow. Show the input and elapsed seconds, plus
+Send and Cancel in hands-free mode. Show the RMS level only while the window is active and motion isn't reduced. Leave
+out the track and fill otherwise without moving the controls, since an empty bar looks like a dead microphone. A kept
+recording takes the same place with its own controls (R-3J7J9), without taking focus. Use the shared one-second clock
+for elapsed time. Animate only in active windows, at most ten times a second, and stay static under reduced motion.
 
-enforced_by: test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_dismiss_spares_the_terminal,
+enforced_by: test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_meter_leaves_the_buttons_in_place,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_dismiss_spares_the_terminal,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_error_outlasts_the_picker,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_no_audio_expires_without_a_picker,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::voice_error_leaves_room_for_answers,

@@ -30,50 +30,51 @@ pub(super) fn voice_input(_: &SceneState, _: &mut Window, cx: &mut App) -> AnyEl
         since: ticker::wall_now(cx),
         level: Default::default(),
     };
-    let pane = |id: &'static str, phase: &Phase, audio: Option<(u64, f32)>, not_saved: bool| {
-        div()
-            .id(id)
-            .relative()
-            .flex_1()
-            .w_full()
-            .bg(theme::color(theme::DARK.bg_0))
-            .child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .border(px(4.))
-                    .border_color(theme::color(theme::DARK.accent)),
-            )
-            .child(overlay::draw(
-                phase,
-                matches!(phase, Phase::Error(_)).then(|| overlay::dismiss_button(true)),
-                match phase {
-                    Phase::Opening => overlay::Controls::Hint,
-                    Phase::Listening { .. } => overlay::Controls::Buttons,
-                    Phase::Error(_) | Phase::Note(_) => overlay::Controls::Neither,
-                },
-                match phase {
-                    Phase::Note(_) => None,
-                    Phase::Error(_) => Some("Unavailable".into()),
-                    Phase::Opening | Phase::Listening { .. } => {
-                        Some("Studio USB Microphone".into())
-                    }
-                },
-                overlay::Placement::Terminal,
-                1.,
-                audio,
-                not_saved,
-                cx,
-            ))
-    };
+    let pane =
+        |id: &'static str, phase: &Phase, audio: Option<(u64, Option<f32>)>, not_saved: bool| {
+            div()
+                .id(id)
+                .relative()
+                .flex_1()
+                .w_full()
+                .bg(theme::color(theme::DARK.bg_0))
+                .child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .border(px(4.))
+                        .border_color(theme::color(theme::DARK.accent)),
+                )
+                .child(overlay::draw(
+                    phase,
+                    matches!(phase, Phase::Error(_)).then(|| overlay::dismiss_button(true)),
+                    match phase {
+                        Phase::Opening => overlay::Controls::Hint,
+                        Phase::Listening { .. } => overlay::Controls::Buttons,
+                        Phase::Error(_) | Phase::Note(_) => overlay::Controls::Neither,
+                    },
+                    match phase {
+                        Phase::Note(_) => None,
+                        Phase::Error(_) => Some("Unavailable".into()),
+                        Phase::Opening | Phase::Listening { .. } => {
+                            Some("Studio USB Microphone".into())
+                        }
+                    },
+                    overlay::Placement::Terminal,
+                    1.,
+                    audio,
+                    not_saved,
+                    cx,
+                ))
+        };
     div()
         .size_full()
         .flex()
         .flex_col()
         .gap(px(8.))
         .child(pane("opening", &Phase::Opening, None, false))
-        .child(pane("listening", &listening, Some((78, 0.25)), false))
-        .child(pane("unsaved", &listening, Some((78, 0.25)), true))
+        .child(pane("listening", &listening, Some((78, Some(0.25))), false))
+        .child(pane("unsaved", &listening, Some((78, Some(0.25))), true))
         .child(pane(
             "disconnected",
             &Phase::Error(

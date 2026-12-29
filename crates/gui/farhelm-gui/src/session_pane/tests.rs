@@ -3146,6 +3146,44 @@ mod voice {
         assert!(transfers.take().is_empty());
     }
 
+    /// A frozen empty meter looks like a dead input. Hide it without moving
+    /// the buttons across activation, and keep reporting time even without motion.
+    #[gpui::test]
+    fn voice_meter_leaves_the_buttons_in_place(cx: &mut TestAppContext) {
+        let (mut fleet, mic, _transfers) = live(cx);
+        let motion = |cx: &mut VisualTestContext, active, reduced| {
+            cx.update(|_, cx| crate::ticker::set_reduced_motion(reduced, cx));
+            if active {
+                cx.update(|window, _| window.activate_window());
+            } else {
+                cx.deactivate_window();
+            }
+            settle(cx);
+            cx.update(|window, cx| assert_eq!(crate::ticker::is_active(window, cx), active));
+        };
+        let buttons = |cx: &mut VisualTestContext| {
+            ["voice-send", "voice-cancel"].map(|id| test_support::bounds(cx, id))
+        };
+        motion(fleet.cx, true, false);
+        listen(&mut fleet, &mic, 0);
+        let positions = buttons(fleet.cx);
+        assert!(test_support::drawn(fleet.cx, "voice-level"));
+        for (active, reduced) in [(true, true), (false, false)] {
+            motion(fleet.cx, active, reduced);
+            assert!(!test_support::drawn(fleet.cx, "voice-level"));
+            assert_eq!(buttons(fleet.cx), positions);
+            let before = test_support::label(fleet.cx, "voice-elapsed").unwrap();
+            test_support::advance(fleet.cx, Duration::from_secs(1));
+            assert_ne!(
+                test_support::label(fleet.cx, "voice-elapsed").unwrap(),
+                before
+            );
+            motion(fleet.cx, true, false);
+            assert!(test_support::drawn(fleet.cx, "voice-level"));
+            assert_eq!(buttons(fleet.cx), positions);
+        }
+    }
+
     /// The pill must announce real readiness without resizing the PTY.
     /// A refused choice leaves that same recording live and cancellable.
     /// Each state is announced politely as it comes. The clock beside it is not, or a screen reader

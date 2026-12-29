@@ -8,7 +8,7 @@
 - [Containers and sandboxes](#containers-and-sandboxes) (18)
 - [Conversations and agent activity](#conversations-and-agent-activity) (22)
 - [Credentials and sign-in](#credentials-and-sign-in) (6)
-- [Dictation](#dictation) (5)
+- [Dictation](#dictation) (4)
 - [Files and attachments](#files-and-attachments) (4)
 - [Host setup and connections](#host-setup-and-connections) (33)
 - [Installation and updates](#installation-and-updates) (11)
@@ -300,9 +300,6 @@
 - [`withheld-dictation-send-unexplained.md`](withheld-dictation-send-unexplained.md) — Dictated prompts normally send
   themselves; when Farhelm leaves one in the input instead, nothing says so, and the user waits for an agent that never
   started.
-
-- [`level-bar-empty-under-reduce-motion.md`](level-bar-empty-under-reduce-motion.md) — Users with macOS Reduce Motion
-  see an empty level bar however loudly they speak, so a working microphone looks dead.
 
 - [`default-microphone-never-named.md`](default-microphone-never-named.md) — With the default choice, neither the pill,
   the microphone menu nor Settings names the device in use, so a user on the wrong microphone cannot see it.
