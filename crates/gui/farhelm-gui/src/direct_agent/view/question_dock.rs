@@ -604,7 +604,7 @@ impl DirectAgentView {
             || crate::voice::overlay::for_surface(cx.entity_id(), cx).is_some()
             || actions::key_capture_armed(cx)
             || self.slash.is_open(window, cx)
-            || state.is_some_and(|state| state.holds_marked_text(window, cx))
+            || state.is_some_and(|state| state.holds_marked_text(cx))
     }
 
     /// Note that the user is using the editor, which holds a form that arrives next back for a moment.

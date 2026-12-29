@@ -5644,9 +5644,12 @@ impl DirectAgentView {
             Some(_) if self.replace_locked(cx) => return,
             Some(state) => {
                 self.sync_draft(cx);
+                // Ctrl+C ends composition, so history needs the visible suffix
+                // even when the editor is showing a recalled entry.
+                let shown = self.visible_draft(cx);
                 self.invalidate_voice_steer();
                 state.set_text("", window, cx);
-                self.end_history_walk(HistoryExit::Interrupt(Box::new(self.shown_draft())), cx);
+                self.end_history_walk(HistoryExit::Interrupt(Box::new(shown)), cx);
                 // set_text raises no edit. A menu left open here would take the next Escape
                 // even though the cleared editor has no rows for it to show.
                 self.follow_slash(false, window, cx);
@@ -6286,7 +6289,7 @@ impl DirectAgentView {
         if self.editor_has_focus(window, cx)
             && self.slash_shown_open(window, cx).is_some()
             && let Some(composer) = &self.composer
-            && !composer.state.holds_marked_text(window, cx)
+            && !composer.state.holds_marked_text(cx)
             && self.slash.page_note(up)
         {
             cx.stop_propagation();
@@ -6367,7 +6370,7 @@ impl DirectAgentView {
         else {
             return false;
         };
-        if state.holds_marked_text(window, cx) {
+        if state.holds_marked_text(cx) {
             return false;
         }
         // The open slash-command menu takes the arrows ahead of the prompt history, even on a wrapped row.
@@ -6401,8 +6404,8 @@ impl DirectAgentView {
         self.browse(older, &state, window, cx)
     }
 
-    /// Moving away and back still gives the next arrow to the editor. Observe each change since recall,
-    /// including mouse selections.
+    /// A selection change can end arrow recall. The same observer sees a composition
+    /// end even when Kit has no further edit to report.
     fn composer_moved(&mut self, cx: &mut Context<Self>) {
         if let Some(walk) = &mut self.history
             && let Some(at) = walk.recall_caret
@@ -6411,6 +6414,35 @@ impl DirectAgentView {
         {
             walk.recall_caret = None;
         }
+
+        // An empty preedit can cancel a mark without an edit event, leaving
+        // only the upload's saved copy out of date. A final
+        // notification from a replaced editor must leave its successor's copy alone.
+        if self.history.is_none()
+            && let Some(composer) = &self.composer
+            && !composer.state.holds_marked_text(cx)
+            && self.attachments.read(cx).is_attached(cx.entity_id())
+            && (composer.state.text(cx).as_ref() != self.slash.draft.text
+                || !self.draft_is_current(cx))
+        {
+            self.keep_draft(cx);
+        }
+    }
+
+    /// Compare the same fields as `shown_draft` in place, without cloning the
+    /// draft on every caret movement. The store drops drafts with neither text
+    /// nor chips.
+    fn draft_is_current(&self, cx: &App) -> bool {
+        let Some(saved) = drafts::prompt_ref(&self.target.session, cx) else {
+            return self.slash.draft.text.is_empty() && self.chips.is_empty();
+        };
+        saved.draft == self.slash.draft
+            && saved.recordings == self.recordings
+            && saved
+                .attachments
+                .iter()
+                .map(|(name, path)| (name, path))
+                .eq(self.chips.iter().map(|chip| (&chip.name, &chip.path)))
     }
 
     /// A missing reminder follows its undelivered ID. A matching echo or local
@@ -6666,11 +6698,30 @@ impl DirectAgentView {
         let draft = self
             .history
             .as_ref()
-            .map_or_else(|| self.shown_draft(), |walk| walk.draft.clone());
+            .map_or_else(|| self.visible_draft(cx), |walk| walk.draft.clone());
         drafts::keep_prompt(&self.target.session, draft, cx);
     }
 
-    /// Snapshot the editor for Up or Ctrl+C, leaving button ids on this view.
+    /// A new view or a history entry gets the visible text without the IME
+    /// that could cancel it. Move ranges and interpret the word on that copy alone.
+    fn visible_draft(&self, cx: &App) -> PromptDraft {
+        let mut draft = self.shown_draft();
+        if let Some(composer) = &self.composer
+            && composer.state.holds_marked_text(cx)
+        {
+            let text = composer.state.text(cx);
+            let before = &draft.draft.text;
+            follow_instructions(&mut draft.recordings, before, &text);
+            if before != text.as_ref() {
+                draft.draft.kind.edit(before, &text, None);
+                draft.draft.reopen = false;
+                draft.draft.text = text.to_string();
+            }
+        }
+        draft
+    }
+
+    /// Snapshot the committed draft for Up, leaving button ids on this view.
     fn shown_draft(&self) -> PromptDraft {
         PromptDraft {
             draft: self.slash.draft.clone(),
@@ -6683,10 +6734,17 @@ impl DirectAgentView {
         }
     }
 
-    /// Kit can display marked text before reporting a change. Apply the same edit rule
-    /// before saving or acting on the draft. Every programmatic replacement installs its
-    /// own kind and text together, so it never looks like a user edit here.
+    /// Only committed edits can change the live draft's meaning. An upload can
+    /// finish while the user can still cancel a marked suffix on a returned
+    /// `/clear`. Forgetting that it was a message would let Enter run the command.
     fn sync_draft(&mut self, cx: &App) {
+        if self
+            .composer
+            .as_ref()
+            .is_some_and(|composer| composer.state.holds_marked_text(cx))
+        {
+            return;
+        }
         self.apply_draft_edit(None, cx);
     }
 
@@ -6883,7 +6941,7 @@ impl DirectAgentView {
     ) -> Option<Target> {
         // The menu can still show the last committed rows during composition.
         // Even the same spelling under a mark belongs to the input method.
-        if self.replace_locked(cx) || self.composer.as_ref()?.state.holds_marked_text(window, cx) {
+        if self.replace_locked(cx) || self.composer.as_ref()?.state.holds_marked_text(cx) {
             self.slash.pressed = None;
             return None;
         }
@@ -7242,7 +7300,7 @@ impl DirectAgentView {
                     && draft == self.slash.draft
                     && let Some(state) = self.composer_state()
                     && state.text(cx).as_ref() == draft.text
-                    && !state.holds_marked_text(window, cx)
+                    && !state.holds_marked_text(cx)
                 {
                     state.set_text("", window, cx);
                     self.end_history_walk(
@@ -7878,7 +7936,7 @@ impl DirectAgentView {
         else {
             return;
         };
-        if state.holds_marked_text(window, cx) {
+        if state.holds_marked_text(cx) {
             // Replacing Kit's text now would discard the input method's uncommitted edit.
             self.refusal = Some(ViewRefusal::Static(
                 "Audio attached without a preamble. Finish typing.",

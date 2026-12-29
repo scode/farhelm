@@ -16,10 +16,6 @@ consequences.
 - [`trailing-completed-replacement-clear-receive-held.md`](trailing-completed-replacement-clear-receive-held.md) — A
   message typed during a clear that fails can be sent automatically into a different viewer's new conversation.
 
-- [`trailing-cancelling-composition-upload-turn-returned.md`](trailing-cancelling-composition-upload-turn-returned.md) —
-  A file upload finishing while the user composes text after a returned /clear message can make Enter start a new
-  conversation after the user cancels composition. That can erase other undelivered prompts.
-
 ## High priority: material UX degradation
 
 - [`cjk-punctuation-joins-printed-links.md`](cjk-punctuation-joins-printed-links.md) — `URLS` and `SENTENCE_END`

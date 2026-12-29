@@ -903,7 +903,10 @@ alone never set following (R-Q76YA). Keep uncertain-send and upload notices apar
 Forms arriving over the menu wait on the activity line (R-YC4WY). Typing `/` puts away automatically opened forms. While
 a blocking one waits refuse `/clear` and bare requests for choices locally. The host refuses submitted setting values.
 
-enforced_by:
+enforced_by: test:tests.rs::ime_upload_cancel_keeps_returned_clear_literal,
+test:tests.rs::ime_upload_commit_edits_the_returned_word,
+test:tests.rs::ime_upload_remount_drops_the_changed_command_pick,
+test:tests.rs::ime_upload_interrupt_keeps_the_visible_suffix,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/slash_menu.rs::permission_tab_never_adopts_a_new_revision,
 test:tests.rs::replace_closes_the_menu_but_keeps_the_pick, test:tests.rs::replace_sends_a_refused_clear_to_history,
 test:tests.rs::a_clear_with_something_in_the_way_keeps_the_draft,
@@ -1386,6 +1389,9 @@ its place until settled so a refusal still reaches the right draft.
 
 enforced_by: test:tests/draft_kind.rs::an_ended_draft_scrolls_and_copies_the_original_text,
 test:tests.rs::replace_restores_the_draft_set_aside_for_history,
+test:tests.rs::ime_upload_cancel_keeps_returned_clear_literal, test:tests.rs::ime_upload_commit_edits_the_returned_word,
+test:tests.rs::ime_upload_remount_drops_the_changed_command_pick,
+test:tests.rs::ime_upload_interrupt_keeps_the_visible_suffix,
 test:tests/questions.rs::a_reopened_session_keeps_the_answers_of_the_same_form_only,
 test:tests/action_notes.rs::a_switch_preserves_only_interrupted_actions,
 test:tests/action_notes.rs::a_delivered_message_outlives_the_run,

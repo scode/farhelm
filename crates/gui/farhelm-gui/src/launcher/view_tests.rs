@@ -6757,7 +6757,7 @@ fn a_dead_key_in_a_sequence_leaves_no_accent_in_a_launcher_field(cx: &mut TestAp
     cx.simulate_event(press("dead_acute", None));
     settle(cx);
     assert!(
-        !cx.update(|window, cx| search.holds_marked_text(window, cx)),
+        !cx.update(|_, cx| search.holds_marked_text(cx)),
         "the field is no longer composing"
     );
     assert_eq!(cx.update(|_, cx| search.text(cx).to_string()), "abc");

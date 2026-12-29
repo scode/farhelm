@@ -992,7 +992,7 @@ impl TextInputState {
     /// window that is not active, the marked text is a leftover no key can be part of. Read without focus, it would
     /// hold back the session shortcuts and a direct agent's answer keys (R-VDCN9).
     pub(crate) fn is_composing(&self, window: &mut Window, cx: &mut App) -> bool {
-        self.focus_handle(cx).is_focused(window) && self.holds_marked_text(window, cx)
+        self.focus_handle(cx).is_focused(window) && self.holds_marked_text(cx)
     }
 
     /// Make sure that Kit lands no text it is still reading for this field, however long that read takes, for an owner
@@ -1003,7 +1003,7 @@ impl TextInputState {
     /// A field that holds an input method's marked text is left alone, so that no text is set under the composition.
     /// Marking that text has already moved the revision.
     pub(crate) fn abandon_paste(&self, window: &mut Window, cx: &mut App) {
-        if self.holds_marked_text(window, cx) {
+        if self.holds_marked_text(cx) {
             return;
         }
         let selections = self.selections(cx);
@@ -1075,22 +1075,21 @@ impl TextInputState {
         }
     }
 
-    /// Whether the field holds marked text, focused or not: the half of [`Self::is_composing`] that Kit stores, until
-    /// it commits the text once the field has lost focus. Tests read it to show whether a composition is still there.
-    pub(crate) fn holds_marked_text(&self, window: &mut Window, cx: &mut App) -> bool {
-        let marked = match &self.0 {
-            Field::Line(input) => input.update(cx, |state, cx| state.marked_text_range(window, cx)),
+    /// Marked text stays provisional even after focus moves, until Kit processes the blur.
+    /// A background upload saving the draft needs that distinction without a window.
+    pub(crate) fn holds_marked_text(&self, cx: &App) -> bool {
+        match &self.0 {
+            Field::Line(input) => input.read(cx).is_composing(),
             Field::Row(area) | Field::Area(area) | Field::Composer(area) => {
-                area.update(cx, |state, cx| state.marked_text_range(window, cx))
+                area.read(cx).is_composing()
             }
-        };
-        marked.is_some_and(|range| !range.is_empty())
+        }
     }
 
     /// Remove the marked text, if there is any, as a cancelled composition does. The owner hears of no edit, since it
     /// never heard of the marked text either.
     fn discard_composition(&self, window: &mut Window, cx: &mut App) {
-        if !self.holds_marked_text(window, cx) {
+        if !self.holds_marked_text(cx) {
             return;
         }
         // Removing the text leaves Kit's note of what the field held before it, which its unmark then clears. Kit
@@ -1372,7 +1371,7 @@ impl TextInputState {
     /// Linux cancels a composition by replacing the marked range with an empty string.
     /// Kit reports the resulting edit even if the text is back where it started.
     #[cfg(test)]
-    pub(super) fn cancel_composition_for_test(&self, window: &mut Window, cx: &mut App) {
+    pub(crate) fn cancel_composition_for_test(&self, window: &mut Window, cx: &mut App) {
         match &self.0 {
             Field::Line(input) => input.update(cx, |state, cx| {
                 state.replace_text_in_range(None, "", window, cx)

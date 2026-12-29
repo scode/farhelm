@@ -915,8 +915,9 @@ pub(crate) fn prompt(session: &str, cx: &App) -> Option<PromptDraft> {
     prompt_ref(session, cx).cloned()
 }
 
-/// Reading just the text on a recovery card needn't copy all the attachment paths.
-fn prompt_ref<'a>(session: &str, cx: &'a App) -> Option<&'a PromptDraft> {
+/// Recovery cards and composer notifications can inspect a draft without
+/// copying the text and every attachment path on each redraw or caret move.
+pub(crate) fn prompt_ref<'a>(session: &str, cx: &'a App) -> Option<&'a PromptDraft> {
     let drafts = cx.try_global::<PromptDrafts>()?;
     (drafts.ui == session::current_ui_session(cx))
         .then(|| drafts.drafts.get(session))
