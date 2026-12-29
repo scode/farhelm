@@ -13,10 +13,6 @@ consequences.
 
 ## Highest priority: security or data loss
 
-- [`trailing-bulk-replace-warning-below-fold.md`](trailing-bulk-replace-warning-below-fold.md) — After reviewing the
-  list and returning to its top, a user can confirm the same-looking batch while a session further down has gained its
-  first shell. That shell can be ended without a visible update.
-
 - [`trailing-launcher-replace-hidden-tab-warning.md`](trailing-launcher-replace-hidden-tab-warning.md) — Enter can close
   a shell the user never saw mentioned, even after waiting for the screen to settle.
 

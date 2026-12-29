@@ -4230,8 +4230,8 @@ fn a_reword_keeps_the_lane_the_question_was_asked_in(cx: &mut TestAppContext) {
 
 // ---- Warnings above the scrolling list ---------------------------------------------------------------------------
 
-const MAY_RUN: &str = "1 session may still be running.";
-const CLOSE_TABS: &str = "Open terminal tabs in 1 session will close.";
+pub(super) const MAY_RUN: &str = "1 session may still be running.";
+pub(super) const CLOSE_TABS: &str = "Open terminal tabs in 1 session will close.";
 const LAST_SANDBOX: &str = "Checkouts in sandboxes skip Trash. Deleting the last session permanently removes the \
     entire sandbox and all its files.";
 const LAST_CONTAINER: &str = "Checkouts in containers skip Trash. Deleting the last session permanently removes the \
@@ -4239,7 +4239,7 @@ const LAST_CONTAINER: &str = "Checkouts in containers skip Trash. Deleting the l
 
 /// Check what a screen reader gets *before* reaching the list. The same words in a row below the fold wouldn't
 /// help. Even when the last warning goes away the question itself must still be there.
-fn assert_warnings(cx: &mut VisualTestContext, expected: &[&str]) {
+pub(super) fn assert_warnings(cx: &mut VisualTestContext, expected: &[&str]) {
     let nodes = frame(cx);
     let index = |id: &str| {
         nodes
@@ -4262,14 +4262,15 @@ fn assert_warnings(cx: &mut VisualTestContext, expected: &[&str]) {
     assert!(band.bottom() <= test_support::bounds(cx, "prompt-body").top());
 }
 
-const ORDER: [&str; 25] = [
+pub(super) const ORDER: [&str; 25] = [
     "a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p", "q", "r", "s",
     "t", "u", "v", "w", "x", "y",
 ];
 
-/// The last two sessions (x and y) carry all the risks. Keep the other 23 on an ordinary host so even a single
-/// environment session at the bottom has to change the initial focus.
-fn long_question<'a>(
+/// The last two sessions (x and y) carry all the risks. The first 23 are ordinary, ended, resumable
+/// sessions on host 1. They push both rows out of sight without contributing to the warning counts
+/// or making an environment Delete start on Cancel.
+pub(super) fn long_question<'a>(
     cx: &'a mut TestAppContext,
     action: &'static str,
     tail: [(Fixture, usize); 2],

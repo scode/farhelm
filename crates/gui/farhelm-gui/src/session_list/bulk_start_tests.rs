@@ -3,8 +3,8 @@
 //! and shows each row's wait, and which rows it leaves out and why. In the real main view over the helm client's fake,
 //! as the bulk Stop and Delete tests run ([`super::bulk_tests`], whose fixtures these share).
 //!
-//! Rows are marked by real Ctrl-clicks and the bar's Restart/Replace pressed by a real click. Unless R-4B1FS calls
-//! for a question, requests go out on that click. The fake answers commands in the order the window
+//! Mark rows by Ctrl-clicking (by range for the long list), then click the bar's Restart/Replace. Unless R-4B1FS
+//! calls for a question, requests go out on that click. The fake answers commands in the order the window
 //! sent them, so a test answers the list's own session queries ([`settle_queries`]) before the lifecycle requests it
 //! means to answer, and never answers one past a request it is holding.
 
@@ -20,7 +20,7 @@ use super::bulk::{
     CHANGED_WHILE_ASKING, CHANGED_WHILE_WAITING, DELETE_ID, ENVIRONMENT_FROZEN, NONE_CAN_START,
     REPLACE_WOULD_END, START_ID, START_LABEL, STOP_ID,
 };
-use super::bulk_tests::skip_notices;
+use super::bulk_tests::{CLOSE_TABS, MAY_RUN, ORDER, assert_warnings, long_question, skip_notices};
 use super::environment_tests::{
     Provider, connected, deleting, environment_host, push_host, registry, suspended_at,
 };
@@ -764,6 +764,7 @@ fn a_tab_beside_a_possibly_running_agent_makes_replace_ask(cx: &mut TestAppConte
     press(cx);
     assert_asks(cx, "Replace 1 session?");
     assert!(consequence(cx, "a").starts_with(CLOSES_ONE_TAB));
+    assert_warnings(cx, &[MAY_RUN, CLOSE_TABS]);
     assert!(settle_queries(&mut fake).is_empty());
 }
 
@@ -832,6 +833,106 @@ fn keep_draft(key: &str, cx: &mut gpui::App) {
     draft.draft.text = "private prompt".to_owned();
     crate::drafts::keep_prompt(key, draft, cx);
     assert_eq!(crate::drafts::prompt_text(key, cx), Some("private prompt"));
+}
+
+/// Restart can stop an agent but keeps the session's tabs and draft. Count each risk
+/// independently so d's tabs and draft don't inflate the losses on a and b.
+#[gpui::test]
+fn bulk_restart_replace_counts_only_the_sessions_at_risk(cx: &mut TestAppContext) {
+    let run = "ab".repeat(16);
+    let (mut fake, _list, cx) = open_list(
+        cx,
+        snapshot(
+            &[
+                (unresumable("a"), 2),
+                (
+                    session("b")
+                        .ended_failed_direct(&run)
+                        .restart_offer("not_captured"),
+                    0,
+                ),
+                (session("c").terminal_missing(), 0),
+                (session("d").ended_failed_direct(&run), 1),
+            ],
+            false,
+        ),
+    );
+    requests(&mut fake);
+    cx.update(|_, cx| {
+        keep_draft("b", cx);
+        keep_draft("d", cx);
+    });
+    mark(
+        cx,
+        &[
+            "session-row-a",
+            "session-row-b",
+            "session-row-c",
+            "session-row-d",
+        ],
+    );
+    press(cx);
+    assert_asks(cx, "Restart 2 sessions and replace 2?");
+    assert!(consequence(cx, "b").contains("unsent draft"));
+    assert_warnings(
+        cx,
+        &[
+            MAY_RUN,
+            CLOSE_TABS,
+            "Unsent drafts or message copies in 1 session will be lost.",
+        ],
+    );
+}
+
+/// A first tab on the last replacement changes what Confirm would close. The user must
+/// see the new count even with that row offscreen. A click begun before the change must do nothing.
+#[test]
+fn bulk_replace_pins_a_late_tab_below_the_fold() {
+    use crate::launcher::view_tests::{paints_words_whole, with_real_text_system};
+    use crate::test_support::bounds;
+    use gpui::{Modifiers, MouseButton};
+
+    with_real_text_system(|cx| {
+        // Give each replacement its own host so the fresh click sends both without
+        // waiting for any of the 23 restarts on the first host to finish.
+        let (mut fake, cx) = long_question(
+            cx,
+            START_ID,
+            [(unresumable("x"), 1), (unresumable("y").host(3), 0)],
+            None,
+        );
+        cx.simulate_resize(crate::bootstrap::MIN_WINDOW_SIZE);
+        test_support::settle(cx);
+        show_next_frame(cx);
+        let check = |cx: &mut VisualTestContext, line: &str| {
+            assert!(bounds(cx, "bulk-target-y").top() >= bounds(cx, "prompt-body").bottom());
+            assert_warnings(cx, &[line]);
+            assert!(paints_words_whole(cx, "prompt-top-band", line));
+        };
+        check(cx, CLOSE_TABS);
+        let at = test_support::center(cx, "prompt-confirm");
+        cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+        push(&mut fake, &ORDER, &[(unresumable("y").host(3), 1)], cx);
+        show_next_frame(cx);
+        check(cx, "Open terminal tabs in 2 sessions will close.");
+        assert!(bounds(cx, "prompt-confirm").contains(&at));
+        cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+        test_support::settle(cx);
+        assert!(settle_queries(&mut fake).is_empty());
+        assert!(drawn(cx, "prompt"));
+
+        confirm(cx);
+        let sent = settle_queries(&mut fake);
+        assert_eq!(
+            paths(&sent),
+            [
+                "/api/sessions/a/restart",
+                "/api/sessions/x/replace",
+                "/api/sessions/y/replace"
+            ]
+        );
+        assert_eq!(field(&sent[2], "only_if_agent_ended"), json!(true));
+    });
 }
 
 /// A listing that says the previous run ended can arrive while the conversation
