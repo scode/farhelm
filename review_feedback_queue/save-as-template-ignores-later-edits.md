@@ -31,3 +31,23 @@ different case.
 
 Confidence: confirmed from source, not run. Suggested bucket: `other`. This came from the whole-product user-experience
 review at the reviewed commit. The problem is still in the source on main as of 2026-12-24.
+
+## Further evidence through 6551db14
+
+A user can keep editing the initial prompt while the template saves. A successful reply closes the launcher and discards
+those changes.
+
+Review launch-2/l13 at 4c759e1d5381c5944b4443eca07b0ba690631f9f (existing handoff in #6592's launcher save path)
+
+Under crates/gui/farhelm-gui/src, launcher/view/save.rs:71-99 captures the candidate on panel open.
+templates/save_panel.rs:220-278 sends that snapshot and protects the template name. launcher/view.rs:3566-3568 holds
+fields for Restart setup only. Lines 3142-3157,4078-4082 leave an ordinary initial prompt beside the panel, and
+:1379-1382 accepts edits. Trace typing into this field after submission. launcher/view/save.rs:146-153 closes regardless
+of later input. R-QYKWR requires closing on success but does not require allowing those edits. Hold the draft during
+this short write, including before redraw, without losing text on refusal.
+
+Suggested bucket: high, loss of potentially lengthy unsent form edits during delayed replies. No submitted work lost.
+Confidence: confirmed from source.
+
+Possible coverage: R-PQZPJ fixes the candidate and R-QYKWR governs success. Neither accepts dropping later edits with
+rationale.

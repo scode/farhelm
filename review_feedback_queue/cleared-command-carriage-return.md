@@ -28,3 +28,24 @@ Confidence: confirmed by source
 Possible cover: none
 
 Proposed drop: none
+
+## Further evidence through 6551db14
+
+A multi-cursor paste into a stored post-clone command can leave a new carriage return in the command instead of a plain
+line break.
+
+Review composer-5/l7 at 9cace0a08e98a78c996992e9d5dabdcb766d206b
+
+CONTRACT/terminal-links.md:35-42 now explicitly promises lone CR conversion. The detail at 202-208 already did, so the
+behavior predates the commit and the amended summary overstates it. Under crates/gui/farhelm-gui/src,
+settings/checkout_field.rs:192 uses an ordinary growing box. components/text_input.rs:2320-2329 delegates synchronous
+pastes with as many LF-delimited pieces as cursors to Kit. gpui-base 1.1.0 input/base/state.rs:3826-3839 strips CR only
+at piece ends. An interior lone CR survives, and components/text_input.rs:1641-1646 skips normalization because the
+existing value contains a stored CR (R-GG4C8). The Settings save at settings/checkout_field.rs:208-211 retains the
+nonblank command verbatim, so the extra CR reaches the write. Compare components/tests/text_input.rs:1048-1057, which
+checks CRLF only. Normalize the incoming pieces before distribution as in the spelled path, preserving existing returns.
+
+Suggested bucket: other, unusual combination of stored CR and multiline clipboard content with multiple cursors.
+Confidence: confirmed by source inspection only.
+
+Possible coverage: none

@@ -37,3 +37,32 @@ at reword and dispatch.” A settled host phase after the answer is therefore ma
 control is allowed.
 
 Proposed drop: none
+
+## Further evidence through 6551db14
+
+A session that becomes unavailable while waiting behind another session can lose its retry mark and get an unnecessary
+request.
+
+Review lifecycle-4/l3 at 9ceb3eb5fba37093edd970c5ba3ca3e5ece23601 adds mark retention but inherits an incomplete
+dispatch check.
+
+Synthesis resolves ordering for a queued Restart. Under crates/gui/farhelm-gui/src/session_list, bulk.rs:1954-1956 and
+:621-625 exclude a frozen environment at press and confirmation. environment.rs:208-214 treats suspended/stopped as
+frozen, but :423-430 and ../hosts/offers.rs:417-435 only hold a changing or deleting host or a pending read. With an
+unchanged ended row, menu.rs:988-994 and bulk.rs:696-715,1761-1799 miss suspension alone.
+crates/farhelm-proto/src/lib.rs:1685-1687 checks only status and missing terminal. bulk.rs:755-761 dispatches,
+restart.rs:797-826 sends, and bulk.rs:1894-1903 prunes even on refusal. R-QJK5S excludes suspended environments and
+R-Q4DVY keeps changed rows marked. Check start_refusal at dispatch while preserving busy and deletion distinctions.
+
+Suggested bucket: other, unnecessary request and lost mark. Confidence: confirmed by source, no timing observed. An
+external suspension can already be known to the helm when the first Restart reaches it, but not yet shown on the
+desktop. manager.rs:5815-5835 publishes it and hosts.rs:187-191 projects it.
+crates/farhelm-helm/src/ui_channel.rs:242-257,925-950,1232-1249 refreshes Sessions then Hosts BEFORE the first reply
+even on refusal. A host-only update is unnecessary. The client preserves the order on one items channel
+(crates/farhelm-helm-client/src/channel.rs:527-542,688-715). aggregate.rs:8-11,289 and sessions.rs:697-706 retain cached
+rows with a stale flag. For a previously ended resumable row, GUI session_list/stop.rs:124-126, restart.rs:61-65,451-453
+and bulk.rs:429-435,835-842 keep the same ended state, offer and guard regardless of stale. Check the two ended
+resumable rows with suspension published before the first reply. No manual or automatic suspension by the busy UI is
+required.
+
+Possible coverage: R-Q4DVY treats busy and in-flight environment deletion as refusal, not settled suspension.

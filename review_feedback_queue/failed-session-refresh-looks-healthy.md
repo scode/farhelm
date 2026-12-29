@@ -44,3 +44,25 @@ different fault.
 
 This came from the whole-product user-experience review at the reviewed commit. It rests on reading the source; nothing
 was built or run.
+
+## Further evidence through 6551db14
+
+If a host still accepts commands but cannot refresh its sessions, the Stop card continues presenting the previous
+activity and tab count without saying they are last known. A user deciding whether to interrupt work has no indication
+on the card that the update failed.
+
+Review lifecycle-11/l5 at 58f15468136ee280c79563ebe6df94bccc1a3b63
+
+Source only. crates/farhelm-helm/src/manager.rs:381-405,7586-7595,7680 and :17661-17685 establish Connected plus Failed
+with retained rows. crates/farhelm-helm/src/aggregate.rs:289 marks only disconnected rows stale.
+crates/farhelm-helm/src/approvals.rs:916-946 forwards that bit alone. Consequently
+crates/gui/farhelm-gui/src/approvals/model.rs:939-966 omits the qualifier and region.rs:475-482 sees no freshness
+change. Compare ui_channel_tests.rs:3777 onward, which only disconnects a cached host. Derive Stop freshness from the
+same host snapshot's refresh health as well as connectivity and cover failure and recovery with unchanged rows.
+
+Suggested bucket: other. An incorrect freshness indication is established. The zero guard still applies, and status does
+not limit the run. Confidence: confirmed code path, likely product discrepancy because stale has a narrower meaning for
+session list rows.
+
+Possible coverage: R-9X5HR specifies the sidebar stale field based on connectivity. R-1K60C separately requires the card
+to identify stale or unavailable information. No explicit acceptance of failed refresh readings as current on this card.

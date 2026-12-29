@@ -35,3 +35,20 @@ from the settled finding `upload-into-ended-terminal-vanishes.md`. Keys and past
 Possible cover: R-7BF1B and R-DQE5Y keep the ended terminal viewable and say nothing about typing.
 
 This came from the whole-product user-experience review, by source reading only.
+
+## Further evidence through 6551db14
+
+A dictation app checking the focused field can paste into a program that has already exited. The text goes nowhere.
+
+Review voice-1/l2 at 8bfed536bf66d0e74ff6f90886217a1ad0620d13
+
+Source confirms crates/gui/farhelm-gui/src/terminal/attached.rs:3021-3032 gives every non-inert is_live() grid
+MultilineTextInput. At :876-878 this tests the connection, and :1227-1236 handles exit without clearing live. As
+:1920-1935 explains, the last screen stays connected with input silently discarded. Ordinary paste at :1887-1905 only
+consults unready for the warning strip. Gate the role with unready(cx).is_none(). Extend the focused accessibility tree
+assertion to cover a committed exit while the stream stays attached, before retirement.
+
+Suggested bucket: other. Misleading accessibility state, no established loss of the source dictation. Confidence:
+confirmed for role from static source. External dictation software behavior untested.
+
+Possible coverage: R-7BF1B retains the screen.

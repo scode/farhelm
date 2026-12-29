@@ -38,3 +38,22 @@ allows no other case. The plan `launch-answers-tell-the-truth` rewords this noti
 session arrives. R-RY0KN covers a late launch that fails.
 
 Found by the whole-product user-experience review. Source reading only; nothing was run.
+
+## Further evidence through 6551db14
+
+A late Restart can finish, clear the session’s waiting message and even report failure in Notifications while a banner
+still says Farhelm is waiting for the host.
+
+Review messages-12/l1 at 921dafaf5322a482e1b9afc969d0e3c0d5065d58
+
+In crates/gui/farhelm-gui/src/, launcher/launch.rs:1274,1318-1325,1705-1719 stores StillWaiting on the returned form
+when the user moved on. Refresh at 1757-1767 keeps the same kind until opening or reset. notices.rs:385-395 makes a
+present-tense claim, even though session_list/outcome.rs:142-178 clears the shared line independently. Compare a marked
+timeout followed by a late failure with the text generated on the next banner refresh. Keep the form but state that the
+host had not confirmed by the deadline, preserving advice to check Notifications. That works even for creates with no
+row.
+
+Suggested bucket: other, misleading persistent status. Confidence: confirmed by source.
+
+Possible coverage: R-B403W and R-G2CDR require retaining the draft and message but do not require a continuing claim
+about current host status.

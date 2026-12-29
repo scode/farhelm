@@ -1,6 +1,6 @@
 # Trailing code review checkpoint
 
-Last reviewed commit: `4ef2ac63c64b516487d49fa5fc4c1cd44dff5372`
+Last reviewed commit: `6551db148c9fe44ad0125d55eba7a14b752ebafe`
 
 This is the exclusive starting point for the next trailing code review of `main`. Advance it only after completing the
 procedure in `review_feedback_queue/.agents/trailing-review.md`, together with any resulting queue updates. A proposed
@@ -9,110 +9,265 @@ checkpoint reaches `main` only when its review-result PR is merged.
 This file holds only the checkpoint and the latest run's completion record. Earlier runs' records are in
 `review_feedback_queue/TRAILING_REVIEW_HISTORY.md`.
 
-## Review through 4ef2ac63
+## Review through 6551db14
 
-The review covers `a0074f6bfa0191327f5153bc9e35a56e26375e58..4ef2ac63c64b516487d49fa5fc4c1cd44dff5372`. The 313 whole
-commits cost 99,924 lines, counting additions and deletions per commit across all paths with rename detection. The next
-commit, `1ae68abc72b7ceb3dcb8c9582fd07b29d2235cd2`, would bring that to 100,067. The 100,000-line limit determines where
-to resume, even though main has moved on.
+The review covered 4ef2ac63c64b516487d49fa5fc4c1cd44dff5372..6551db148c9fe44ad0125d55eba7a14b752ebafe. Of 2,019 commits,
+611 touched product code, tests, module contracts, executable tools or configuration. The inventory includes 6,595 such
+path changes. It excludes ordinary documentation, release prose, decision records, plans, queue entries and other
+workflow metadata. Each patch was reviewed at its own revision.
 
-170 commits touched the review scope. Of 2,522 path occurrences, 824 were product code or tests, 346 module
-specifications, 43 executable tools or configuration and one shipped notice. The remaining 1,308 were workflow metadata,
-historical records, prose or static illustrations. The inventory gives the reason per path. A private adaptation of the
-review script pinned the cutoff separately from the checkpoint on main and used Codex for the reviewers.
+All 142 primary reviewers used gpt-6.3-astra at medium effort through Codex, with up to 48 running at once. Their
+delivery audits account for 616105 lines including headers and context (32902916 bytes). Clipped reads received no
+credit. Complete reads covered the affected ranges. The only unrecognized events were configuration updates. No assigned
+ranges remain unread.
 
-All 30 reviewers used `gpt-6.3-astra` at medium effort. The final delivery audits cover 98,457 patch lines including
-headers and context (5,278,311 bytes). Two clipped reads received no credit. Complete reads cover the assigned ranges.
-The only unrecognized events were configuration updates. There were no unread ranges or outstanding interface questions.
-This was source and contract review without runtime reproductions.
+Each reviewer synthesized on turn two. The 557 turns include 262 discovery passes. All ended with an empty search after
+the last relevant input. No interface question remains open. The table counts distinct findings first reported on each
+search pass. A question mark marks an additional concern unverified after investigation. A zero can reflect a duplicate,
+a withdrawal or a subsequent correction. Split commits appear in each group that read part of them.
 
-The table gives the session, assignment and new distinct findings per discovery pass. A question mark means unverified
-after investigation. The reviewers synthesized on turn two. All ended discovery with no new in-scope findings. The last
-host-connection pass repeated the Update all finding and the last uninstall pass found only an expressly accepted
-logical-host case. There were 90 discovery passes in 157 turns, including seven later recording turns that did no
-discovery.
+| Group         | Commits                                                                                                                                                                                                                 | Lines | Session                              | Turns | New per discovery pass |
+| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----: | ------------------------------------ | ----: | ---------------------- |
+| hosts-1       | 1ae68abc 88331399 9256e7ec e8e7dc1f d238a50b 6fe814b9 2837c6f1 19786278 71691de1 7bfe3156 4842e181 e71e05b2 ac678700 45ae7e88 e429a204 9dd3a466 a502bdd5 2c21643e ba4a23c2 9ad2d2c9 2bb7a508                            |  4805 | 01a2beee-040e-7800-85bc-e32f70a39972 |     4 | 1, 0                   |
+| hosts-2       | db69e2fc a73762a5 66b97140 5df98fd7 59546a5f                                                                                                                                                                            |  4671 | 01a2beee-03fe-73b3-84ed-d1e176254df3 |     4 | 0                      |
+| hosts-3       | e188eec2 f92f31f1 07f04012 fe51daaf 32918213 bd52f9e0 ac34f9a3 63905237 dbacc49e e960f23a 719b5c45 03fe72a0                                                                                                             |  4368 | 01a2beee-03ef-7ae0-afc7-f9fce3fab424 |     3 | 0                      |
+| hosts-4       | 5ddc267c 1c06d21f ecf293d1 2e9f2efa 6e2f7dc0 2f46653c ca60f013 b85523f0 6e258a9b                                                                                                                                        |  4655 | 01a2beee-03fd-7452-ab27-8006ebb8e829 |     5 | 1, 0 + 1?, 0           |
+| hosts-5       | de5b4884                                                                                                                                                                                                                |  5669 | 01a2beee-03ef-73a2-a549-57f872c408b2 |     4 | 1, 0                   |
+| hosts-6       | b9979d92 18457105 bd3c47d9 25f4ceeb                                                                                                                                                                                     |  4763 | 01a2beee-0a5c-7c41-9e39-de1956869dd9 |     3 | 0                      |
+| hosts-7       | bbf7aa77 eb63d852 8e5326c3 0331e497                                                                                                                                                                                     |  5240 | 01a2beee-0a5f-79c3-8079-f88535f3fd2c |     3 | 0                      |
+| hosts-8       | 56ad37e1 88116c5c 17c8a910 8cc5f919                                                                                                                                                                                     |  5129 | 01a2beee-0a8b-7870-9a83-e03c6a8de585 |     5 | 1, 1, 0                |
+| hosts-9       | 95ed178e b2c49939 4de9fa8c 5161519b 952550ed                                                                                                                                                                            |  4750 | 01a2beee-0a79-77b0-80fe-a9f79fc1cbbd |     5 | 1, 1, 0                |
+| hosts-10      | 652e7545 828ec3d6 eef31813 3fa75d75                                                                                                                                                                                     |  4930 | 01a2beee-0ace-7682-9857-2e5ea9affe35 |     3 | 0                      |
+| hosts-11      | 1cd2855a 1579132b                                                                                                                                                                                                       |  4684 | 01a2beee-0a5e-7992-a57d-e5e00ea4575e |     3 | 0                      |
+| hosts-12      | ac55bc0b 39072d9b                                                                                                                                                                                                       |  4558 | 01a2beee-0a6e-7582-b754-e8d1dbed0de6 |     5 | 1, 1, 0                |
+| hosts-13      | d8d36006 50dc5f35 3c00935a d75575fd                                                                                                                                                                                     |  4915 | 01a2beee-0a71-7cc3-aa06-61ed606fe1a4 |     3 | 0                      |
+| hosts-14      | b0b16174 61fabee8 98b09e05 a84edcff                                                                                                                                                                                     |  4912 | 01a2beee-0ac2-73a0-b08d-6fe4a9e12d1a |     3 | 0                      |
+| hosts-15      | 635570c7 5a560158 1790000f                                                                                                                                                                                              |  4942 | 01a2beee-0a7d-7302-9ba5-0b6012b2c00d |     3 | 0                      |
+| hosts-16      | 39072d9b                                                                                                                                                                                                                |  5037 | 01a2beee-0fd4-7791-8d36-67c550d28aec |     4 | 1, 0                   |
+| hosts-17      | 2fd65826 5c85508c 482246d6 4002de62 a7332c00 b49d322d                                                                                                                                                                   |  5079 | 01a2bef0-f63a-7c73-8d94-1fca73dd0831 |     5 | 0, 0, 0                |
+| hosts-18      | 078adc2c 38b53166 ab10497a 42fbfebb 980938f5 19b343dd                                                                                                                                                                   |  4639 | 01a2bef1-7b0e-7860-b0b4-3f77dd2e451a |     3 | 0                      |
+| lifecycle-1   | ef086fbb bfe3fdf9 d2182e86 6ad9debd 9851e875 a4760913 54f9ec19 a5d08de9 eab33359 a3b5d3e5 c3f1df4b 3510b900 322cd4b4 8a633838 37addeb4 ef2f095e 18bc015e 4f7b2589 20e39e85 3af03924 6bfd43c9 87125df7 7e36d74d 0af9139e |  4477 | 01a2bef1-9be7-72f1-9622-df1deeb66ee2 |     3 | 0                      |
+| lifecycle-2   | 345fc298 00be9a2e 0055e57f 2a9778d3 ec2b948c 631d9103 cc798797 1acc3dd8                                                                                                                                                 |  4559 | 01a2bef1-d363-7773-b718-d7d2cedcaaa4 |     3 | 0                      |
+| lifecycle-3   | 2a9778d3                                                                                                                                                                                                                |  4746 | 01a2bef1-e486-78f3-91a2-1b13cf4cdf44 |     4 | 1, 0                   |
+| lifecycle-4   | b2f2c196 9ceb3eb5 05340f35 9e1b6ccc 32b2eb1d 08409b41                                                                                                                                                                   |  4258 | 01a2bef1-f583-70d2-a226-90b52d58b1be |     4 | 1, 0                   |
+| lifecycle-5   | 8d74d70d 3e26b563 2a47d800 48860712 c45dfcca                                                                                                                                                                            |  4774 | 01a2bef1-f56e-71f0-a4d6-b9a7d107e0c5 |     5 | 0 + 1?, 1, 0           |
+| lifecycle-6   | f6dacf0c 2b379b79 0b3a5c5d                                                                                                                                                                                              |  4365 | 01a2bef2-1b67-77b2-9599-e79e819de241 |     3 | 0                      |
+| lifecycle-7   | 83c8f603 e026edce                                                                                                                                                                                                       |  4618 | 01a2bef2-25cd-7d73-aab5-348b2c196d67 |     5 | 1, 1, 0                |
+| lifecycle-8   | e44ba28b 7873034e 04859e8e e286c6ef 5851f69d                                                                                                                                                                            |  4552 | 01a2bef2-35f7-7ff0-81b7-d3f243605011 |     6 | 1, 0, 1, 0             |
+| lifecycle-9   | 319f41ed 53967463 3fb1b16c 17530045 1e029efb f8852029 ddfda2ff                                                                                                                                                          |  4632 | 01a2bef2-3b4c-7ce0-92da-20fb001d1320 |     3 | 0                      |
+| lifecycle-10  | 33914d7c b0c1012a                                                                                                                                                                                                       |  4788 | 01a2bef2-4eef-7d20-a711-2cf5c7778063 |     4 | 0, 0                   |
+| lifecycle-11  | 58f15468 944e6031                                                                                                                                                                                                       |  3523 | 01a2bef2-9bd2-7112-ac43-b0ffaad582a1 |     3 | 0                      |
+| launch-1      | 4f0be56d a29505ca c0cc50b7 57a70a86 ea886363 b606f043 4da0a9eb 2feb2bde 2fa833d0 c19d5bb5 104ff5ab efe3504f 5030768f 226782c6 9d8a589e                                                                                  |  4536 | 01a2bef2-ef71-7bf3-ab55-3f0282aa6cdc |     3 | 0                      |
+| launch-2      | 24707d50 db98662a e2980be9 16bc6a1d d59fb309 15db8297 3e9497ad a777b2c1 97bdb038                                                                                                                                        |  4746 | 01a2bef3-6de6-70d2-9967-9131b6389955 |     6 | 1, 2, 2, 0             |
+| launch-3      | f2fb8ca1 d7945b2f 51a4c779 973ad53e                                                                                                                                                                                     |  4744 | 01a2bef3-6d76-7772-96ba-f315a737bf5b |     3 | 0                      |
+| launch-4      | 58ea8862 961869dc 151195a5 9e386243                                                                                                                                                                                     |  4680 | 01a2bef3-9e6b-77e1-99cd-2c984b5da69b |     3 | 0                      |
+| launch-5      | 8dfe535a 899e908a 67d1a911 c90d1028                                                                                                                                                                                     |  4748 | 01a2bef3-9d81-7703-bef3-aa19e9515678 |     3 | 0                      |
+| launch-6      | 1b949d50 daec1140 df8ef626 fc13f98e 2e08b367 85921e6a 1286efdb                                                                                                                                                          |  4822 | 01a2bef3-9e8b-7761-9fef-578eb94f1d0a |     5 | 1, 1, 0                |
+| launch-7      | 7d6ed7ca 42be1f69 bac8b2be 7315dc54                                                                                                                                                                                     |  4787 | 01a2bef3-9ece-7bc0-a96e-91d1016a6a22 |     4 | 0                      |
+| launch-8      | 03786dec 2f134a10                                                                                                                                                                                                       |  4850 | 01a2bef3-9e8c-70b3-aef1-68a05fab046c |     4 | 0, 0                   |
+| launch-9      | 03786dec 6468665d 3dedef33 d6763a0f 14d09677                                                                                                                                                                            |  4481 | 01a2bef3-9e17-7401-8acd-8b0e0c50dcbb |     4 | 2, 0                   |
+| launch-10     | cc4ae54b ad29d80f 761c77d1                                                                                                                                                                                              |  4244 | 01a2bef3-9e6f-7072-a310-7495bfd7e558 |     6 | 0, 1, 1, 0             |
+| launch-11     | 37a77aae                                                                                                                                                                                                                |  4743 | 01a2bef3-9edb-7153-a8f2-9cec89c4c180 |     4 | 1, 0                   |
+| launch-12     | c294cdc6 ea7d7137                                                                                                                                                                                                       |  3473 | 01a2bef3-9eef-75f2-bdc3-e11a2f77be6a |     3 | 0                      |
+| launch-13     | e038d521                                                                                                                                                                                                                |  2530 | 01a2bef3-9edb-7a01-9626-5a872a023739 |     4 | 1, 0                   |
+| launch-14     | 56d651cc                                                                                                                                                                                                                |  3012 | 01a2bef3-9e6c-7752-9002-f2a1122bf1e6 |     7 | 1, 0 + 1?, 1, 1, 0     |
+| misc-1        | 47f356ab 60e6e656 6319ea5b 49decf6c be870057 1ce936cb 92886d4d 29383855 1a7ff1ac 36f3a187 5c3dac01 ca9ffa14 f111119b 94a94c3e 18b2ee0b 7a1f6930 1c94f4c3 c84dddb2 7ba55887 561ac834                                     |  4890 | 01a2bef3-9f45-7e02-83a1-8873100c52ed |     6 | 0 + 1?, 1, 0           |
+| misc-2        | 97914af2 8d27b019 286845dd 27274f10 f61c97ca 6993e5d1 201d1a39 66d3d508 2b6640f2 4772ebf7 baad7994 24042967 9cdc7fa0 59a2d7a2 44da693b                                                                                  |  4433 | 01a2bef3-9e89-7273-ba33-393c9d37e33c |     3 | 0                      |
+| misc-3        | 4e583137 2c4f969d 11a354a0 0f6d7a84 206fdd82 323a10de d39b9770 b8d84c38 69b3d9ef                                                                                                                                        |  4988 | 01a2bef3-9f22-7b91-bfb5-c329ed8c7e0e |     3 | 0                      |
+| misc-4        | 6316e9c2 475ae8e3 6633a8e9 113d82af e19001c9                                                                                                                                                                            |  5191 | 01a2bef3-9ed9-7f60-a7ae-ad1189c14f37 |     3 | 0                      |
+| misc-5        | 83becce0 321c9907 cf82e61b 18e828cf 75d6645d 51e1363e 935f6d5d                                                                                                                                                          |  4680 | 01a2bef3-9ef8-7382-b867-fccc233bcf36 |     4 | 0, 0                   |
+| misc-6        | 2b6f1b91 c2a4bee9 b91feabd c72cc0f8 90c741c3 4e7c87a8                                                                                                                                                                   |  4812 | 01a2bef3-9ff0-7dc1-bf3e-eaae53ace2cd |     3 | 0                      |
+| misc-7        | f2a01012                                                                                                                                                                                                                |  2120 | 01a2bef3-9fa0-7191-bd58-b075b90a5863 |     6 | 1, 1, 1, 0             |
+| environment-1 | d7d9bc78 95405774 7bdf3a3c 5265506a 1b58608e 727eb34f 71660a04 edb304af 42beb169 7196ecf5 7fc0171f d2e33cd6 a8963340 b924f101 fbf53fd9 80640642 e1e44a9c c4a2792e 113faf04 841f3e7d 104157cb                            |  4404 | 01a2bef3-a03f-7013-9b77-b1d63ac2362c |     3 | 0                      |
+| environment-2 | a7f5507a 99390b72 07a71dc1 a0009f71                                                                                                                                                                                     |  5097 | 01a2bef3-9f7a-7922-963c-2fe2f7f6c1a9 |     3 | 0                      |
+| environment-3 | 3551b169 95f7b4e6 3909805a 09cc1516 4e2fd898                                                                                                                                                                            |  4944 | 01a2bef3-9eda-7143-b97f-a1f1f18e2891 |     5 | 1, 0                   |
+| environment-4 | 6d2d6ef9 7b5c8fcf a629153a 5cdeb8c1                                                                                                                                                                                     |  4637 | 01a2bef3-9f5e-7f91-b040-e31b0b3c1249 |     3 | 0                      |
+| environment-5 | b771b1db 3beb0eb4 d9e9c747 2c363e88 3a918aaa                                                                                                                                                                            |  4364 | 01a2bef3-9fc7-7a51-9065-5fa8da886f83 |     4 | 1, 0                   |
+| environment-6 | 2b2efa4f c38f60ca 8c205646 b0d78dea                                                                                                                                                                                     |  4962 | 01a2bef3-9f82-75a2-a3ee-caea8ed6471c |     3 | 0                      |
+| environment-7 | f47a1140 c9ad8251 825588b1 cd1c497a 65d95237                                                                                                                                                                            |  4921 | 01a2bef3-a09a-71e1-bcfa-401f479bbfea |     5 | 1, 1, 0                |
+| environment-8 | 1bc85c88 b7ad1b7f                                                                                                                                                                                                       |  2534 | 01a2bef3-a00f-7660-8b95-c429ede69832 |     3 | 0                      |
+| voice-1       | 33db586c 924a48e1 d0ed5c30 1054a074 79dc0cde b11701e2 e011a053 8bfed536 a039ad68 844c96d4 9f83f757 f4887063 3b423b2a 3d235e74                                                                                           |  4619 | 01a2bef3-9ff1-70f2-9f64-f0a664b6c067 |     3 | 0                      |
+| voice-2       | a3217e38 e03dbe85 ea7a5a8b 45e4f43c                                                                                                                                                                                     |  2992 | 01a2bef3-a007-7c31-a41d-30a96df66ead |     3 | 0                      |
+| terminal-1    | 0adc1143 16cc1fc5 7ddf0628 67a6682e 2f5de4c8 9b4c5502 bb0edcc1 737db4c7 be189cef 8b88ee92 efbd772c 3681d09f 79bd42d5                                                                                                    |  4049 | 01a2bef3-a0cb-72d2-97ab-3d74f0dfc4d7 |     4 | 0                      |
+| terminal-2    | fe5abe14 2bf4f1b2 605f8a51 60a7efd3                                                                                                                                                                                     |  4499 | 01a2bef3-a000-7480-99fd-fc00b0fd5942 |     3 | 0                      |
+| terminal-3    | 2c9f01ac                                                                                                                                                                                                                |  4339 | 01a2bef3-a072-7543-b033-3d48001583fe |     6 | 1, 0, 0                |
+| terminal-4    | 92bec5e5 06f575db 36ca4b72                                                                                                                                                                                              |  3361 | 01a2bef3-a0b0-7773-823e-08611b94d9f0 |     3 | 0                      |
+| terminal-5    | f0c7ecf1                                                                                                                                                                                                                |  4380 | 01a2bef6-6b6e-7e53-819f-7f1110476eec |     4 | 2, 0                   |
+| terminal-6    | 909ed533                                                                                                                                                                                                                |  2596 | 01a2bef6-84d7-7720-9049-385d09d6b8c5 |     4 | 0, 0                   |
+| terminal-7    | 1255f0c0                                                                                                                                                                                                                |  2868 | 01a2bef6-8e11-76d3-abd9-d83bc2b35eaf |     4 | 1, 0                   |
+| terminal-8    | da3e4a1e                                                                                                                                                                                                                |  3864 | 01a2bef7-1fdc-7483-809e-5a825a496abe |     3 | 0                      |
+| navigation-1  | 55645008 a5a2a1b7 d4e290bc ae2bf3fa 19202a95 45e60400 cee1dab0 7ad5dbb9 24b7994e c360aa03 0e9c3bda                                                                                                                      |  4779 | 01a2bef7-4d01-7320-b650-2ba016303c25 |     3 | 0                      |
+| navigation-2  | 1c0fe6df 67c1f613 7d3cfb6b b0f63dae cd7a8c1d 817276b2 90c2dd38 37c70914 0caf1404 44e8adbe 12ceda38 56117b49                                                                                                             |  4775 | 01a2bef7-60ea-7011-a59f-7c9e9ad55949 |     3 | 0                      |
+| navigation-3  | 76b36d32 5bafd0ff 02355b13 ae0d73d2 abfac29a                                                                                                                                                                            |  4449 | 01a2bef8-106d-7033-8c3e-51bbbec706a0 |     3 | 0                      |
+| navigation-4  | 60c1971f 31ff0618 22463439 397863cc                                                                                                                                                                                     |  4215 | 01a2bef8-72d2-78a2-b691-65cf56b60334 |     3 | 0                      |
+| navigation-5  | 18aa6cde                                                                                                                                                                                                                |  3094 | 01a2bef8-786c-7973-ad17-350e3345e77b |     3 | 0                      |
+| navigation-6  | 5e79128d                                                                                                                                                                                                                |  1835 | 01a2bef8-878a-7141-8f18-c06389c688df |     6 | 0 + 1?, 1, 1, 0        |
+| codex-1       | 68bd1422 40a77bed 83efc2ce 1a7162b1                                                                                                                                                                                     |  4381 | 01a2bef8-a7c1-7ab3-b770-27c4a48d8f24 |     3 | 0                      |
+| codex-2       | 83efc2ce                                                                                                                                                                                                                |  5071 | 01a2bef8-accc-7bd1-95c2-95c201e3cde4 |     3 | 0                      |
+| codex-3       | 1a7162b1                                                                                                                                                                                                                |  4795 | 01a2bef8-be71-7d70-a5f4-af9a41eeac8c |     4 | 1, 0                   |
+| codex-4       | 88d4fd33                                                                                                                                                                                                                |  4809 | 01a2bef8-c362-7f93-a928-171f033c87b5 |     6 | 1, 0 + 1?, 1, 0        |
+| codex-5       | 88d4fd33                                                                                                                                                                                                                |  5358 | 01a2bef8-c8c8-70e3-9bfa-0fd23b785d59 |     6 | 1, 2, 1, 0             |
+| codex-6       | 76da7162                                                                                                                                                                                                                |  5022 | 01a2bef8-d88a-7c01-a16e-dd2d996ac93e |     3 | 0                      |
+| codex-7       | 76da7162 4202cc9c                                                                                                                                                                                                       |  5204 | 01a2bef8-e308-7a73-bdda-0c0144f2eea8 |     6 | 0 + 1?, 0, 1, 0        |
+| codex-8       | 4202cc9c                                                                                                                                                                                                                |  3533 | 01a2bef8-e311-7481-be44-e4e965f09bb6 |     6 | 1, 0, 0, 0             |
+| codex-9       | 4202cc9c                                                                                                                                                                                                                |  5709 | 01a2bef9-37f5-7420-bb05-1bf0819d91a1 |     8 | 3, 0 + 1?, 1, 1, 1, 0  |
+| codex-10      | 0fcde06d                                                                                                                                                                                                                |  4368 | 01a2bef9-4863-7632-9b52-3a1f16a12f08 |     3 | 0                      |
+| codex-11      | 0fcde06d                                                                                                                                                                                                                |  5075 | 01a2bef9-5282-7b70-8dd5-8c1ee06b0314 |     7 | 2, 2, 1, 1, 0          |
+| codex-12      | 0fcde06d 48dc0d23                                                                                                                                                                                                       |  4593 | 01a2bef9-85e6-7241-b3ce-dd286ed26d62 |     4 | 0, 0                   |
+| codex-13      | ee9bd6df                                                                                                                                                                                                                |  4347 | 01a2bef9-85fe-7311-9c94-8933098dbbe0 |     4 | 1, 0                   |
+| codex-14      | 49244895                                                                                                                                                                                                                |  4543 | 01a2bef9-9233-7eb3-b1fd-af3074216bc5 |     3 | 0                      |
+| codex-15      | e7a81f73                                                                                                                                                                                                                |  2755 | 01a2bef9-925e-7fc3-8330-2aa13671428f |     3 | 0                      |
+| codex-16      | fe592960                                                                                                                                                                                                                |  3564 | 01a2bef9-9d6e-7ae2-ad9f-9bab187712b3 |     5 | 2, 1, 0                |
+| agent-1       | 3c6c5dab dbf6bbdd cde7248e efff26ae e26857b7 44fde9ca 2ae26b43 de1bfd72 22509e9e 70a3dfa9 dd42987b be00e9f9 b99e727a fbd39bc9 f8b17af1                                                                                  |  4417 | 01a2bef9-a8f7-7f10-a447-c4d68934844f |     6 | 0 + 1?, 1, 0           |
+| agent-2       | bd8bf55c fb9c0cb6 7ba0054a d5ab9c46 f6e74377 ddb930f3 383e61a8                                                                                                                                                          |  4742 | 01a2bef9-a8e6-77d3-9958-fd23dc5e6ce6 |     3 | 0                      |
+| agent-3       | 21e1cac8 abea561c e534f39a d6a92c49                                                                                                                                                                                     |  4502 | 01a2bef9-ae65-7d21-b97c-f2654b56b2db |     5 | 1, 2, 0                |
+| agent-4       | 88294d2c 9f296fa8 bdd3dffe 898326a6 bb9ca28f                                                                                                                                                                            |  4424 | 01a2bef9-b9a3-77f1-b4e1-982689778f29 |     4 | 1, 0                   |
+| agent-5       | 0ec8074a 9b0a07a5 8e878203 685d30ea 061401af                                                                                                                                                                            |  4652 | 01a2bef9-ddd6-7110-a980-f335eb348b85 |     4 | 2, 0                   |
+| agent-6       | b721e68b a98cf36c                                                                                                                                                                                                       |  3169 | 01a2bef9-e802-7f62-bf9a-3c19e2442f93 |     4 | 0                      |
+| agent-7       | bb561490                                                                                                                                                                                                                |  3106 | 01a2bef9-eec4-78c2-a55a-0974301720a7 |     3 | 0                      |
+| focus-1       | 9262de52 807c0d33 25042fde 749ed806 49ede8eb 1d3da781 9d582a12 3b9f04f4 78442d25 981d0a88 06a4af38 efcdc429 1f164471                                                                                                    |  3918 | 01a2bef9-f8e8-73d0-b523-8ca6c3813d42 |     4 | 1, 0                   |
+| focus-2       | a36b5f25 e179f996 023bc9ac 88f7caf3 ddef6cd9                                                                                                                                                                            |  4663 | 01a2befa-033f-7893-af51-f3b1df1fe892 |     4 | 1, 0                   |
+| focus-3       | c539fa4f 4f428f24                                                                                                                                                                                                       |  2172 | 01a2befa-08c1-7e90-b959-050aee3acc35 |     4 | 0                      |
+| focus-4       | f41b21b5                                                                                                                                                                                                                |  2550 | 01a2befa-1dc8-7802-affb-f1d62df65e3a |     3 | 0                      |
+| release-1     | 95e2e7b4 f65321a4 140f7ffe 06786fe6 3b9ab17f c2752e78 79cd1b77 7bf33481                                                                                                                                                 |  2353 | 01a2befa-1dc8-74b3-8959-a4be7336b3e5 |     3 | 0                      |
+| release-2     | 46c3a05b                                                                                                                                                                                                                |  4154 | 01a2befa-2e51-7701-8bdc-3ad5ba8c3c5f |     3 | 0                      |
+| settings-1    | bd173f0e e3a2db6d 5cfd4258 6e60362e 99ae5d88 b3ee093d cad2937d fba803ae 2ac72248 ba0989ce 816bfaaf 567e5940 4f9a6c0d                                                                                                    |  4229 | 01a2befa-2e87-74c1-94e1-a8f07a8ef58d |     3 | 0                      |
+| settings-2    | 55781a0b 8906d091 11e57bd2                                                                                                                                                                                              |  4613 | 01a2befa-2e5f-7b50-bfa5-db253579419f |     3 | 0                      |
+| settings-3    | df7912e7 e482cb42 a5ad09fa 160605a7                                                                                                                                                                                     |  3224 | 01a2befa-5b0e-7e61-99df-ceaaee94aab7 |     3 | 0                      |
+| settings-4    | 15cb208d 65a90984                                                                                                                                                                                                       |  4214 | 01a2befa-7c28-70b3-9ecf-799653c50bf4 |     7 | 2, 1, 2, 1, 0          |
+| settings-5    | 071c404d                                                                                                                                                                                                                |  3774 | 01a2befa-7be9-7463-9ed1-dc21eb53e8ba |     5 | 0, 0                   |
+| settings-6    | 071c404d                                                                                                                                                                                                                |  2514 | 01a2befa-8c0d-7fe2-8f32-f2facc5fc729 |     3 | 0                      |
+| tooling-1     | 1393ef26 6ffd13cd b340378d cb02ed77 f7432353 1da014ca d5d29cf5 ef366371 30b7ab77 9a6a741f 8d126935                                                                                                                      |  3031 | 01a2befa-aa70-7bd1-935e-8bc730475c7f |     6 | 0 + 1?, 1 + 1?, 1, 0   |
+| messages-1    | ac2cff2c 0c224ff3 f48959b1 3cb887dd 177da803 cfc73709 1bde3a6f d352f5c5 26e985cf fe3648f0 bf7813dd                                                                                                                      |  4544 | 01a2befa-ba15-7e93-9505-f9c93fe1fe46 |     3 | 0                      |
+| messages-2    | 6cd8d759 8bf83ef5 2bbcc29e 8ade105e                                                                                                                                                                                     |  4285 | 01a2befa-e1f9-7633-a37e-3c08f57fdcb2 |     3 | 0                      |
+| messages-3    | 8bf83ef5 5d8f9419 f28e3812                                                                                                                                                                                              |  4366 | 01a2befa-ec76-7860-a4ed-6859e1b90ea2 |     5 | 0, 1, 0                |
+| messages-4    | 79a7286a c664df93                                                                                                                                                                                                       |  5121 | 01a2befa-f6bb-7a03-a242-04351dcead78 |     4 | 2, 0                   |
+| messages-5    | 5d8f9419                                                                                                                                                                                                                |  5540 | 01a2befb-17b6-7b93-af13-b25037bf0b00 |     6 | 0, 1, 2, 0             |
+| messages-6    | c664df93                                                                                                                                                                                                                |  4839 | 01a2befb-67dc-7eb2-9bc8-b27b42b4b8ed |     3 | 0                      |
+| messages-7    | 6a14eb78 5a91396c                                                                                                                                                                                                       |  4657 | 01a2befb-6d10-7383-b236-067cb4600bd1 |     4 | 0                      |
+| messages-8    | 6a14eb78                                                                                                                                                                                                                |  4821 | 01a2befb-9618-7330-aa63-7a98cc23efec |     3 | 0                      |
+| messages-9    | 6a14eb78 02b3bf76 d2446de0                                                                                                                                                                                              |  4863 | 01a2befb-d84d-72e0-86f4-3d2f32e13e11 |     3 | 0                      |
+| messages-10   | bd48358c fef83e68                                                                                                                                                                                                       |  4269 | 01a2befb-dcf4-7071-b08e-1c6cddb1ae21 |     5 | 1, 1, 0                |
+| messages-11   | bd48358c 1c9087c0                                                                                                                                                                                                       |  5052 | 01a2befc-0164-75a3-b609-f8a7f2eb3e11 |     4 | 0, 0                   |
+| messages-12   | 921dafaf 6f9daf6a                                                                                                                                                                                                       |  4556 | 01a2befc-102f-74a3-a67e-84add9ff99ca |     6 | 1, 1, 1, 0             |
+| messages-13   | a0741ad3 d4c66c2e ddf83b47                                                                                                                                                                                              |  4513 | 01a2befc-5c06-7f20-9fda-60dd7822911c |     3 | 0                      |
+| messages-14   | 5a053d40 d3750eed 0b0869dc                                                                                                                                                                                              |  4551 | 01a2befc-71cd-7ea3-a6b9-a97445b5c909 |     3 | 0                      |
+| messages-15   | c3967540 fa420478 84f3f03d                                                                                                                                                                                              |  4175 | 01a2befc-7770-7601-8e17-ed3ee15af35d |     3 | 0                      |
+| messages-16   | c3967540 524987b3                                                                                                                                                                                                       |  4637 | 01a2befc-7d1a-71e1-ae38-b812c3f29c4d |     3 | 0                      |
+| composer-1    | f6d820c2 9d0cfc45 52dfe9ad                                                                                                                                                                                              |  3954 | 01a2befc-7d0e-75f0-82eb-7d1ecf707649 |     4 | 1, 0                   |
+| composer-2    | 9d0cfc45 792f2928                                                                                                                                                                                                       |  4893 | 01a2befc-8c8f-7400-b9d4-36207564786c |     3 | 0                      |
+| composer-3    | 9d0cfc45 8bf54d0e                                                                                                                                                                                                       |  5050 | 01a2befc-aa24-73b2-a15c-e4f801fbb334 |     3 | 0                      |
+| composer-4    | 52dfe9ad                                                                                                                                                                                                                |  4273 | 01a2befc-af5c-7511-9777-c51a634bf997 |     3 | 0                      |
+| composer-5    | 9cace0a0                                                                                                                                                                                                                |  3099 | 01a2befc-dc9f-7943-b8b8-039908f713f7 |     5 | 0 + 1?, 1 + 1?, 0      |
+| composer-6    | 1c09beda                                                                                                                                                                                                                |  2067 | 01a2befc-e23b-7403-95df-c06fb87f6b3c |     3 | 0                      |
+| chat-1        | 5c89980f 856a8555 7a1e0010 b7c4b8c8 087d7191 a4133469 313d731a 70605215 3e3c3543                                                                                                                                        |  4678 | 01a2befc-e816-75f2-a871-3e9c7729e523 |     4 | 0, 0                   |
+| chat-2        | d9ecf9d5 fc14cddb d1507234                                                                                                                                                                                              |  4488 | 01a2befc-fb30-70d2-8ee0-fb2c656791dc |     3 | 0                      |
+| chat-3        | 7ed2e742 f95d00ee                                                                                                                                                                                                       |  4642 | 01a2befd-09dd-76b0-b573-27aa3fc58187 |     5 | 1, 1, 0                |
+| chat-4        | be36ef95 57a39908 f38295ce eb504f00 c2dcd441                                                                                                                                                                            |  4788 | 01a2befd-1046-7e90-bb64-730d7d8df6cb |     5 | 1, 1, 0                |
+| chat-5        | cc0c7be1 4309f9fe e039d4df 1ea315ca 6c304b37                                                                                                                                                                            |  4789 | 01a2befd-19ef-7cc1-9312-a2170a770bd9 |     3 | 0                      |
+| chat-6        | 3cc4aff6 c06c5335 6945c2c3 ced02a7d de164cf3 15a24f90                                                                                                                                                                   |  4668 | 01a2befd-4357-7192-ba06-5fd82f08b405 |     3 | 0                      |
+| chat-7        | 6a67ac92 494e947b 52b57a6c                                                                                                                                                                                              |  4179 | 01a2befd-4334-7ed1-9d0c-dbdb03f90da7 |     3 | 0                      |
+| chat-8        | 72b25ab4 350f4156 6d0fd91e                                                                                                                                                                                              |  4635 | 01a2befd-4dff-7973-b24c-08cccfc0ebdd |     3 | 0                      |
+| chat-9        | dbdbb482                                                                                                                                                                                                                |  5048 | 01a2befd-78d9-7e51-a172-4b3ffc1068b2 |     4 | 1, 0                   |
+| chat-10       | 2b93add7 4c921e92                                                                                                                                                                                                       |  3392 | 01a2befd-7f44-7fc3-9e29-5e4087521da3 |     3 | 0                      |
 
-| Group and PRs                                                                                            | Patch lines | Session                              | Turns | New per search            |
-| -------------------------------------------------------------------------------------------------------- | ----------: | ------------------------------------ | ----: | ------------------------- |
-| bulk-actions #6308, #6309, #6310, #6311, #6312, #6313, #6314, #6318                                      |        4652 | 01a2be9f-5764-7062-b441-15656038c7ed |     7 | 2, 1, 0, 1, 0             |
-| tabs #6337, #6338, #6339, #6340, #6341, #6315, #6317                                                     |        2329 | 01a2be9f-5919-7e11-b604-5f4d0f755a7e |     6 | 1, 1, 1, 0                |
-| recovery #6342, #6343, #6344                                                                             |        3713 | 01a2be9f-5636-70b3-8b98-e85174d366c9 |     6 | 1, 1, 1, 0                |
-| templates #6292, #6293, #6294, #6295, #6296, #6297, #6298, #6299                                         |        2675 | 01a2be9f-558e-7e01-aa77-6d3727e2456b |     8 | 2, 1, 1, 1, 0             |
-| agent-lifecycle #6358, #6359, #6360                                                                      |        4132 | 01a2be9f-5c53-77e3-85c4-b3be4b0321cb |     6 | 1, 1, 1, 0                |
-| agent-setup #6361, #6362, #6363, #6465, #6466, #6467                                                     |        2182 | 01a2be9f-5a8f-7b33-807d-988be39a8983 |     5 | 1, 0                      |
-| restart #6364, #6365, #6366, #6367, #6391, #6455, #6456, #6457, #6458, #6468, #6469, #6470, #6471, #6472 |        3074 | 01a2be9f-605d-73c1-8f2b-3c58782a7c8a |     4 | 1, 0                      |
-| activity #6372, #6373, #6374, #6375, #6377, #6378                                                        |        3339 | 01a2be9f-58cd-7b21-ad00-af438478159f |     5 | 1, 1, 0                   |
-| notifications #6379, #6380, #6381, #6382, #6383                                                          |        2132 | 01a2be9f-76c5-7110-b13f-2159c56e5901 |     3 | 0                         |
-| checkouts #6326, #6327, #6328, #6329, #6330, #6331, #6332, #6459                                         |        1988 | 01a2be9f-6d38-75e2-b7d4-2d41a5d9f856 |     4 | 0                         |
-| launcher #6322, #6323, #6324, #6336                                                                      |        4266 | 01a2be9f-7c15-7753-be19-09d232920082 |     4 | 1, 0                      |
-| launch-confirm #6368, #6369, #6370, #6371, #6440, #6392                                                  |        4385 | 01a2be9f-77ed-7ef3-a566-ae1108f7a76e |     5 | 1, 1, 0                   |
-| messages #6301, #6316, #6320, #6325, #6376                                                               |        4555 | 01a2be9f-7d1d-7032-aad2-b8f805756b83 |     7 | 0 + 1?, 1, 2, 1, 0        |
-| ssh #6334, #6335, #6345, #6346, #6347, #6348, #6349                                                      |        4771 | 01a2be9f-8740-7d10-ae64-e1ecbe9bebff |     6 | 1, 1, 1, 0                |
-| uninstall #6384, #6386, #6387, #6388, #6389, #6390                                                       |        4483 | 01a2be9f-8599-7781-8df5-9bc82d686d35 |     6 | 1, 1, 0                   |
-| reconnect #6404, #6405, #6406, #6407, #6408, #6409, #6410                                                |        3095 | 01a2be9f-8c91-7291-a450-43d0b272f7dd |    11 | 1, 1, 1, 1, 1, 1, 1, 1, 0 |
-| host-connection #6412                                                                                    |        3403 | 01a2bea4-87ab-7221-b84a-84d9f298b12d |     4 | 2, 0                      |
-| hosts #6415, #6416, #6417, #6418, #6420, #6422                                                           |        3730 | 01a2bea4-b5f4-7d53-a54a-3d6448d02d31 |     3 | 0                         |
-| host-status #6411, #6424, #6426                                                                          |        2761 | 01a2bea4-8b94-7bf3-9151-c5468e75f53d |     6 | 1, 1, 0                   |
-| desktop #6419, #6421, #6423, #6425, #6427, #6428, #6454, #6397, #6398, #6399, #6400                      |        3990 | 01a2bea3-d12d-71b0-b4be-4e4ef81b5dc1 |     4 | 0                         |
-| maintenance #6393, #6394, #6414, #6450, #6451, #6452, #6453, #6521, #6429, #6430, #6431                  |        2171 | 01a2bea4-c563-7b31-a827-d1e7b2010e8a |     4 | 1, 0                      |
-| release-checks #6395, #6396, #6401, #6402, #6403, #6413                                                  |        1388 | 01a2bea5-413e-70d1-bf30-d6e3d903c533 |     4 | 1, 0                      |
-| terminal-tests #6433, #6434, #6435, #6436, #6437, #6438, #6439, #6461, #6462, #6463, #6464               |        2421 | 01a2bea5-9328-77c3-8e8e-819e288a96f1 |     4 | 1, 0                      |
-| sandbox-build #6351, #6352, #6353, #6354, #6355, #6356, #6357                                            |        4287 | 01a2bea5-68b8-74c0-a64a-20fd46c11691 |     5 | 1, 0 + 1?, 0              |
-| sandbox-keys #6432                                                                                       |        5374 | 01a2bea5-85da-7fa0-bd79-61365e4299c1 |     6 | 1, 1, 0, 0                |
-| key-storage #6432                                                                                        |        2967 | 01a2bea7-15bd-7a62-9f89-08a68ce6485f |     8 | 1, 1, 0, 2, 1, 0          |
-| key-ui #6432                                                                                             |        2820 | 01a2bea5-d801-7903-a34c-e7de39f54504 |     3 | 0                         |
-| transport #6441, #6442, #6443, #6446, #6447, #6448                                                       |        2686 | 01a2bea5-9f42-77c0-9215-50d06489c064 |     7 | 1, 2, 1, 0                |
-| host-check #6449                                                                                         |        2820 | 01a2bea5-ef15-7912-a2e7-94d727ac4aeb |     3 | 0                         |
-| uploads #6350, #6444, #6445                                                                              |        1868 | 01a2bea7-235e-7a53-a0fb-11a2d8258c00 |     3 | 0                         |
+Before recording checks, 511 distinct reports remain. The consolidated decisions identify 477 supported by source and 34
+unverified after investigation. Reviewers used static evidence. No runtime reproductions were attempted. There are no
+open leads or missing, stale or conflicting decisions.
 
-The 272 active reports include 13 duplicates. Of the 259 distinct reports, 248 are supported by source and 11 are
-unverified after investigation. These counts precede the recording checks. There were also 390 candidates set aside and
-one withdrawal. The withdrawn report combined a Mac-only tunnel action with a Linux shutdown wait. The consolidated log
-has no unresolved leads, conflicting decisions or stale records.
+- agent-1/l4 — A hidden row's Replace question may put its answers below the window with no scroll path. (omitted after
+  recording checks)
+- agent-1/l6 — A Replace answer scrolled out of the list can take Enter before its new recovery card is shown.
+- agent-6/f1 — Feedback Cancel immediately discards a draft despite the general editor dismissal rule
+- codex-11/l1 — Early goal output and worker starts before the resume reply are silently ignored (omitted after
+  recording checks)
+- codex-4/l12 — A second sequential goal before a steer reply would fail the session as overlapping (omitted after
+  recording checks)
+- codex-7/l6 — A child command could go uncounted if it starts before parentage is confirmed or arrives after turn
+  completion (omitted after recording checks)
+- codex-7/l8 — Blocking displacement can restore cancelled composition text in an optional answer (omitted after
+  recording checks)
+- codex-9/f1 — Late spawn confirmation can put the first assignment beside a subsequent child turn (omitted after
+  recording checks)
+- codex-9/f2 — Commands started by an old conversation’s still-working child after /clear are omitted from background
+  work (omitted after recording checks)
+- codex-9/l1 — A command started before child linkage disappears from background tracking when its turn ends (omitted
+  after recording checks)
+- codex-9/l9 — A live thread start during an early activity lookup can lose to an older idle reply (omitted after
+  recording checks)
+- composer-5/l10 — Undo during composition can undo the meaning of an earlier paste one step too soon (omitted after
+  recording checks)
+- composer-5/l8 — A spelled paste can commit unfinished input-method text that ordinary Paste replaces (omitted after
+  recording checks)
+- composer-6/l1 — Long drafts can crowd the transcript out of a small closed chat at maximum zoom (omitted after
+  recording checks)
+- environment-8/l4 — A host round trip during checkout setup refresh can leave the launcher waiting for a reply it
+  already discarded (omitted after recording checks)
+- focus-1/l2 — Scrolling a sidebar control fully out of view can put its old help over an open popover for a frame
+- focus-3/l1 — A tall approval queue can still cover Linux window buttons during a dialog (omitted after recording
+  checks)
+- focus-4/l3 — M ignores right clipping only at widths below the shipped minimum (omitted after recording checks)
+- hosts-4/l14 — A late session-absent answer skips the tunnel cleanup performed for the same timely answer (omitted
+  after recording checks)
+- hosts-8/l2 — Import can pass its live check before a conflict freezes and begin replacement afterwards
+- launch-14/l7 — A composition started under a held setup button may retire the question during the save (omitted after
+  recording checks)
+- launch-5/l2 — Reconfirming a pending default releases it for any further replacement before history settles (omitted
+  after recording checks)
+- launch-5/l3 — A host pick from the old frame can clear the folder warning for a replacement installation (omitted
+  after recording checks)
+- lifecycle-5/l9 — Desktop license output may silently succeed on a read-only stdout (omitted after recording checks)
+- messages-4/l1 — A dropped ACP configuration notification can leave the old model’s context on screen (omitted after
+  recording checks)
+- misc-1/l5 — Wayland would skip automatic session selection if an input method resent composition text without a press
+  during a pending create (omitted after recording checks)
+- misc-1/l9 — Held Backspace can cross a shell exit after a click followed solely by input-method keys (omitted after
+  recording checks)
+- navigation-1/l1 — Offset marks may change spacing at RTL row breaks (omitted after recording checks)
+- navigation-6/l6 — Bell Retry can leave the loss warning beyond keyboard reach under a tall host title
+- settings-2/l2 — Wayland input-method digits can queue a template despite the keypad exclusion (omitted after recording
+  checks)
+- terminal-8/f1 — A receipt timeout reports a lost connection even if only output failed (omitted after recording
+  checks)
+- tooling-1/l4 — Interrupted boat manifest copy could leave warm runs repeatedly reporting missing references (omitted
+  after recording checks)
+- tooling-1/l6 — Two executors flagging the same stall could both get permission to notify (omitted after recording
+  checks)
+- voice-2/l7 — A fresh modifier immediately after native activation may be sampled as already down (omitted after
+  recording checks)
 
-The following records document what the reviewers could establish and what evidence would settle the rest.
+The primary reviewers used 53,214,435 uncached input tokens, 2,441,195,328 cached input tokens and 2,413,984 output
+tokens. The 597 active reports include 86 duplicates. The six final recording turns preserved the disputed findings
+under their original IDs. No further discovery ran on those turns.
 
-- `agent-lifecycle/l3` concerns a surviving program on a second Delete. Whether the pinned process survives a hangup
-  remains open.
-- `checkouts/f1` concerns losing a session record after a reboot. The rule names the gap without explaining why that
-  loss is accepted.
-- `host-check/l2` needs an automatic update scan to overtake manual admission.
-- `host-status/l4` needs recovery before the held Resume reply. `host-status/l9` concerns whether Launch authorizes
-  waking a host that still looked connected.
-- `messages/l12` depends on the remaining space at maximum zoom.
-- `release-checks/l1` depends on a guest staging command outliving the caller.
-- `sandbox-build/l9` needs a retry to overtake the pending key write. `sandbox-build/l13` needs a legacy snapshot record
-  whose origin is unclear.
-- `transport/l2` needs a listed machine without visible deletion progress at the deadline.
-- `uninstall/l7` depends on how a service manager reports a moved file.
+One coverage reviewer compared all 596 original reports, seven revised records and six later revisions. Its initial
+programmatic search left a reading gap. The same reviewer read the entire index, filters, routed summaries and matching
+sections directly before completing the comparisons. The 58 independent reviewers used the same model and effort. They
+checked 333 decisions on 309 records, agreeing with 316, disagreeing with 13 and leaving four ambiguous. Agreement to a
+merge preserves the other report's evidence. Two reports about when Codex first mentions a command remain distinct,
+though the check agreed that neither establishes the required ordering in shipped Codex.
 
-One coverage reviewer compared 331 records with the queue, filters, known issues, decisions, plans and contracts at
-`bcdbb36d44c4704a63acb8475406929d4e65aee2`. The same reviewer completed the routed reading and checked eight revised
-records. Later changes inform what to record. They do not extend the reviewed range.
+The Trash question can freeze different checkouts under indistinguishable totals. That stays in highest pending
+confirmation of the timing. A prompt carried across a failed clear and a host takeover also stays in highest under the
+rule for disputed reductions. The reviewers recommend high for unintended dispatch, with no established loss of work.
+The recipe import warning still deserves review even though the missing draft predates the change. Save as template
+moves to high because even edits made during the write can be lost. The report about clearing cached checkouts concerns
+the assurance made to the user. The deletion of an older nested checkout itself is an accepted gap.
 
-34 independent reviewers checked 162 entries. They agreed with 136, disagreed with nine and found 17 ambiguous. The
-original reviewers recorded eight revised findings, including the missing coverage of a slow wrapper in a timeout test
-and the advice to delete an item at the plugin path even when it is a file. The latter is in the highest bucket because
-following that advice can delete unrelated work. The same priority applies to possible loss of a Linux supervisor and to
-test cleanup that could affect a process outside the test. The rules describe those cases without clearly explaining
-acceptance at that scope. An unseen target in Update all keeps the higher of the two proposed priorities because an
-unwanted update can prevent reconnection.
+The result is based on 5a5aa4bdc64ba86631ac3c011831fc01126a67ab. The 27 intervening commits did not move the checkpoint.
+The same coverage reviewer reconciled 14 affected comparisons. A fresh reviewer agreed with all three updated exclusions
+in recheck.json. The folder click fix landed in #7187. The earlier decision about sending a different recording stands.
+A sustained Cancel press losing newly added speech and a single Enter reaching a recovery card after group collapse
+remain separate from the two removed entries. The latter still depends on layout and event timing.
 
-Three further independent checks agreed on new grounds for omitting revised reports. Main now renames templates
-atomically and guards a newly required wake even after editing the folder. The missing progress notice during a slow
-machine removal still lacks an established route. These decisions leave four new items unverified after investigation,
-concerning the second Delete, the session record after reboot, automatic update admission and a key write outliving a
-timeout.
+Four new items remain unverified after investigation. They concern import during a host identity conflict, scrolling to
+the permanent deletion warning, Replace on a recovery card and a tooltip covering a menu. The feedback extension also
+leaves open whether the general editor rule applies to Cancel. Each file records the evidence and remaining premise.
 
-The result adds 201 items (9 highest, 7 high and 185 other), extends six and omits 52 distinct reports. The extensions
-cover disconnected paste, a change of installation during an automatic update, unseen Update all targets, the
-unavailable card after a host answers, a manual update check during download cancellation and recipe cleanup timeouts.
-Their priorities are unchanged. The result is based on `e02477187331da05b7e29edec6dd2284c42adca5`. No intervening change
-moved the checkpoint or changed an extended item.
+The result adds 415 items (highest 37, high 15, other 363), extends 16 existing entries with 18 distinct reports and
+omits 78 distinct reports.
 
-Private run `0b45d342-2503-4b03-b6d3-8d2e13b16f9a` holds `plan.json`, `summary.json` with per-pass IDs and
-`review/inventory.tsv`. Each group under `review/` has its patch, manifest, `findings.jsonl`, `report.md`, progress,
-numbered replies and delivery audits. See `review/dispositions.jsonl` and `review/consolidated.json` for the counts. The
-recording evidence is in `coverage/combined.jsonl`, `coverage/revised.jsonl`, `register.json`, `verdicts.json`,
-`recheck.json`, `rechecked.json` and `actions.json`. Primary reviewers used 12,575,260 uncached input, 613,112,191
-cached input and 632,335 output tokens.
+Private run 932d91ff-e140-48fa-8b21-49db548638a5 retains plan.json, summary.json with per-pass IDs, register.json,
+verdicts.json and review/inventory.tsv. Each group under review/ has its source.patch, manifest.json, findings.jsonl,
+progress.md, report.md, replies and numbered delivery audits. See review/dispositions.jsonl and review/consolidated.json
+for the decisions and review/coverage/ for the original and revised assessments.
