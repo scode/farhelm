@@ -47,3 +47,50 @@ Opus review led to the test corrections and clearer comments. The spec review ca
 reader labels, and clarified how a successful rename differs from an external deletion. The follow-up review verified
 the corrections at `df5b5174`. The warning tests check the condition and focus, with the border wiring checked by
 inspection. The user-facing text review was clean.
+
+### Landing
+
+If someone deletes a template while you are editing it, Farhelm now keeps your edits as a new template. Saving them
+under another name can no longer remove a replacement that took the old name, as long as Farhelm saw the deletion.
+
+This landed in the same round as uninstall-manual-advice, which only changes the advice for removing Farhelm. Since the
+work began, main had gained ten documentation changes from highest-triage-spec-clarifications and no program changes.
+None of them concern templates.
+
+One independent reviewer checked the whole change again and a second compared it with the other plan and everything main
+had gained. They found no bugs. The first asked for two wording fixes, which I made and checked myself:
+
+- One sentence in the written rule said saving can never affect a replacement. It now says that holds once the editor
+  has seen the deletion. The limits in the executor's report still apply.
+- The description of one test still said the editor keeps the deleted template. The test expects a new template, and the
+  description now says so.
+
+I left nothing else over.
+
+**Run at landing.** I ran the first two on both plans together, on a Linux cloud machine because the test worker
+couldn't be reached. After that I changed only two comments and one sentence of a rule across the two plans, so the
+results still apply. The rest ran on the final version.
+
+- All 7,703 unit tests of the desktop app passed (`25707d0c-f864-4cdd-932a-81fe50463dfa`). Another 28 aren't part of a
+  normal run and were left out.
+- The full screenshot comparison matched with no pictures changed (`7360cabb-c255-4bd2-aae0-5fe4797c8370`).
+- The specification, changelog, instruction and whitespace checks passed, and so did the formatting check of the two
+  Rust files I edited. The Markdown formatter complains only about older entries in the archive of triage outcomes,
+  which must stay as they are.
+
+```sh
+cargo nextest run --locked -p farhelm-gui --lib
+python3 scripts/check-gui-goldens.py
+python3 -B scripts/spec-for check
+python3 releasing/check-changelog.py format
+python3 scripts/check-agents-md.py
+git diff --check
+rustfmt --edition 2024 --check <edited files>
+dprint check <changed Markdown files>
+```
+
+**Reused.** I didn't rerun the lint or the test delay check that the executor reports above. Main gained no program
+changes since they ran, and this plan's code landed as delivered apart from that test description. The template tests
+ran again as part of the desktop app's unit tests.
+
+**Skipped.** I ran nothing on a Mac. This change is in the shared template editor and has no Mac-specific part.
