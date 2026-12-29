@@ -1,8 +1,5 @@
 //! The supervisor end of the host's Claude SDK adapter.
 mod input;
-// Only the supervisor's launch tests run readiness until the new
-// launch choice supplies a trusted folder and an authorized command.
-#[cfg_attr(not(test), expect(dead_code))]
 pub(crate) mod probe;
 mod queue;
 mod runtime;

@@ -205,8 +205,8 @@ The spec also calls an agent type a harness, after the vendor program behind it.
 
 **When a launch fails**
 
-- R-WN0VK: Precondition failures (nonexistent directory, unknown template, unreachable host) fail the create with a
-  visible error and no session.
+- R-WN0VK: Precondition failures (nonexistent directory, unknown template, unreachable host or failed Claude (Farhelm)
+  readiness check) fail the create with a visible error and no session.
 - R-158VX: A created session's launch failure shows on it: Error if the program handed to exec could not start, Exited
   if it started then ended; a directly integrated agent whose protocol session cannot be opened or kept shows Error,
   also after its process ends; a session kept after its create failed with no host left shows Error, even if its program
@@ -846,7 +846,12 @@ test:crates/farhelm-supervisor/src/service/core.rs::a_deleted_sessions_retry_key
 
 ### R-WN0VK: Precondition failures
 
-enforced_by: test:crates/farhelm/tests/e2e/session_lifecycle.rs::create_in_missing_directory_errors, review
+For Claude (Farhelm) in an existing folder, check the host prerequisites under the authorized launch wrapper before
+creating the session (R-9GVWJ). A later failure opening the conversation belongs to the session (R-158VX).
+
+enforced_by: test:crates/farhelm/tests/e2e/session_lifecycle.rs::create_in_missing_directory_errors,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::claude_create_refuses_before_recording_a_session,
+review
 
 ### R-158VX: Error and Exited
 

@@ -1923,11 +1923,71 @@ pub(super) fn run_initial_checkpoint(
     )
 }
 
+/// Start with the saved selection for both readiness and the live driver.
+/// Only the live driver gets the initial prompt and instructions. A Restart
+/// can also replace the model and effort together.
+fn direct_plan(cwd: String, selection: Option<&farhelm_proto::LaunchSelection>) -> LaunchPlan {
+    LaunchPlan {
+        cwd,
+        conversation: None,
+        model: selection.and_then(|s| s.model.clone()),
+        effort: selection
+            .and_then(|s| s.effort.as_ref())
+            .map(|e| e.as_cli_arg().to_string()),
+        exact_config_overrides: false,
+        // The command needn't carry a flag even for YOLO.
+        guarded: selection
+            .is_none_or(|s| s.permissions != Some(farhelm_proto::LaunchPermission::Yolo)),
+        guarded_reviewer: selection.and_then(|s| s.guarded_reviewer),
+        initial_prompt: None,
+        system_prompt_append: None,
+        restart: false,
+    }
+}
+
 impl Supervisor {
+    /// A replay that already has an outcome never comes here. Keep the
+    /// host path out of the stored launch so a retry that really starts
+    /// a process has to resolve it again on the current installation.
+    pub(super) async fn prepare_create_adapter(
+        &self,
+        request: &mut super::LaunchRequest,
+    ) -> Result<Option<crate::direct_agent::claude::probe::Installation>, &'static str> {
+        if !crate::direct_agent::needs_claude_adapter(request.snapshot.kind) {
+            return Ok(None);
+        }
+        let selection = request
+            .launch
+            .agent_selection()
+            .ok_or("Missing Claude (Farhelm) launch settings.")?;
+        // Canonicalizing a second time could silently accept a symlink
+        // that changed between approval and validation. The helm must
+        // send the approved canonical spelling itself.
+        if request.canonical_cwd.as_deref() != Some(request.cwd.as_str())
+            || request.launch_cwd != request.cwd
+        {
+            return Err("Farhelm couldn't verify the approved Claude (Farhelm) folder.");
+        }
+        let mut plan = direct_plan(request.launch_cwd.clone(), Some(selection));
+        plan.conversation = request.named_conversation.clone();
+        // Leave room in the host reply window for probe cleanup and spawn.
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(8);
+        let (argv, installation) = self
+            .prepare_claude(
+                &plan,
+                selection.workspace_trust,
+                selection.wrapper_prefix.as_deref(),
+                std::mem::take(&mut request.argv),
+                deadline,
+            )
+            .await?;
+        request.argv = argv;
+        Ok(Some(installation))
+    }
+
     /// Check the approved path itself before entering it for shell startup.
     /// The caller must supply this start's trust decision. A terminal Claude
     /// trust entry, even one for the exact home folder, has no bearing here.
-    #[cfg(test)]
     async fn check_claude_folder(
         &self,
         cwd: &str,
@@ -1975,7 +2035,6 @@ impl Supervisor {
     ///
     /// Keep the literal argv for prepare_launch. Only the probe needs
     /// the executable projection here. Both use the same quoting rules.
-    #[cfg(test)]
     pub(super) async fn prepare_claude(
         &self,
         plan: &LaunchPlan,
@@ -2123,41 +2182,21 @@ impl Supervisor {
         // A saved pair replaces both launch selectors. Falling back one
         // field at a time would resurrect the launch's effort after a
         // switch to a model with no effort option.
-        let (model, effort, exact_config_overrides) = match start.config_overrides {
-            Some(saved) => (saved.model, saved.effort, true),
-            None => (
-                selection
-                    .as_ref()
-                    .and_then(|selection| selection.model.clone()),
-                selection
-                    .as_ref()
-                    .and_then(|selection| selection.effort.as_ref())
-                    .map(|effort| effort.as_cli_arg().to_string()),
-                false,
-            ),
-        };
-        let plan =
-            LaunchPlan {
-                cwd: cwd.clone(),
-                conversation: start.conversation,
-                model,
-                effort,
-                exact_config_overrides,
-                // The saved permission is authoritative. A protocol can
-                // request YOLO without a corresponding command-line flag.
-                guarded: selection.as_ref().is_none_or(|selection| {
-                    selection.permissions != Some(farhelm_proto::LaunchPermission::Yolo)
-                }),
-                guarded_reviewer: selection.as_ref().and_then(|s| s.guarded_reviewer),
-                initial_prompt: start.initial_prompt,
-                // The pointer and the launch's extra instructions, as a hooked
-                // agent's `{farhelm_args}` would carry them, or nothing when
-                // instructions are off (R-035YF).
-                system_prompt_append: self.seams.agent_instructions.announces().then(|| {
-                    crate::agent_kind::instructions_with(start.extra_instructions.as_deref())
-                }),
-                restart: start.restart,
-            };
+        let mut plan = direct_plan(cwd.clone(), selection.as_ref());
+        if let Some(saved) = start.config_overrides {
+            plan.model = saved.model;
+            plan.effort = saved.effort;
+            plan.exact_config_overrides = true;
+        }
+        plan.conversation = start.conversation;
+        plan.initial_prompt = start.initial_prompt;
+        plan.restart = start.restart;
+        // A hooked agent would get this through `{farhelm_args}` (R-035YF).
+        plan.system_prompt_append = self
+            .seams
+            .agent_instructions
+            .announces()
+            .then(|| crate::agent_kind::instructions_with(start.extra_instructions.as_deref()));
         let Some(initial_checkpoint) =
             run_initial_checkpoint(snapshot.kind, start.installation, plan, start.carried)
         else {

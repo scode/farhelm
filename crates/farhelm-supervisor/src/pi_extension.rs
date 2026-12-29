@@ -70,7 +70,6 @@ pub(crate) const OMP_ASSET: VendorAsset = VendorAsset {
 /// The agent host keeps the Node process alive across supervisor upgrades.
 /// Keep the file identity separate from the protocol version. Even a change
 /// that preserves the protocol needs a new file name (R-TA0BV).
-#[cfg(test)]
 pub(crate) const CLAUDE_ADAPTER: VendorAsset = VendorAsset {
     directory: "claude",
     file_name: "claude-v1.mjs",

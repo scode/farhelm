@@ -35,8 +35,8 @@
 //!
 //! **Best-effort atomic** ([`overwrite_private_file_sync`]). Write a fresh 0600
 //! temp file, `fsync` it, `rename` it over the destination; no fsync of
-//! the parent directory. Launch profiles, persistent agent hooks and the
-//! reporter extensions of Pi and OMP (`farhelm_supervisor`'s `pi_extension`)
+//! the parent directory. Launch profiles, persistent agent hooks, the Claude
+//! adapter and the Pi and OMP reporters (`farhelm_supervisor`'s `pi_extension`)
 //! use it: a launch that finds its file missing writes it again, while a
 //! torn one could go on being refused or misread. The description beside
 //! each dictated recording uses it
