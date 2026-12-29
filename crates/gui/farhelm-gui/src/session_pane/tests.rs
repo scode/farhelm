@@ -7337,6 +7337,94 @@ mod voice {
         assert!(transfers.take().is_empty());
     }
 
+    /// A key after release is unrelated to the initiating modifier. Keep
+    /// permission advice visible while that key reaches the terminal.
+    #[gpui::test]
+    fn voice_error_survives_modifier_release(cx: &mut TestAppContext) {
+        let (fleet, mic, _transfers) = live(cx);
+        fleet.cx.simulate_event(option(61, true));
+        mic.starts.borrow()[0]
+            .events
+            .try_send(VoiceEvent::Failed("Disconnected.".into()))
+            .unwrap();
+        settle(fleet.cx);
+        fleet.cx.simulate_event(option(61, false));
+        keys(fleet.cx, "x");
+        test_support::advance(fleet.cx, Duration::from_secs(10));
+        assert_eq!(fleet.input(0), [letter("x", 88)]);
+        assert!(test_support::drawn(fleet.cx, "voice-dismiss"));
+    }
+
+    /// A send before the first sample leaves a timed message. It must never
+    /// offer a picker whose anchor can disappear during device selection.
+    #[gpui::test]
+    fn voice_no_audio_expires_without_a_picker(cx: &mut TestAppContext) {
+        let (mut fleet, mic, _transfers) = live(cx);
+        hands_free_opening(&mut fleet);
+        click(fleet.cx, "voice-send");
+        mic.starts.borrow()[0]
+            .events
+            .try_send(VoiceEvent::Finished {
+                samples: vec![],
+                capped: false,
+            })
+            .unwrap();
+        settle(fleet.cx);
+        let status = fleet.cx.update(|_, cx| controller::status(cx).unwrap());
+        assert!(
+            matches!(status.phase, controller::Phase::Error(reason) if reason.contains("No audio recorded"))
+        );
+        assert!(status.label.is_none() && status.dismiss.is_none());
+        test_support::advance(fleet.cx, Duration::from_secs(8));
+        assert!(fleet.cx.update(|_, cx| controller::status(cx).is_none()));
+    }
+
+    /// A microphone error can outlive the old eight-second timeout. Dismiss
+    /// returns to the grid and the second click must not select text underneath.
+    #[gpui::test]
+    fn voice_dismiss_spares_the_terminal(cx: &mut TestAppContext) {
+        let (mut fleet, mic, _transfers) = live(cx);
+        hands_free_opening(&mut fleet);
+        mic.starts.borrow()[0]
+            .events
+            .try_send(VoiceEvent::Failed("Check microphone access.".into()))
+            .unwrap();
+        settle(fleet.cx);
+        test_support::advance(fleet.cx, Duration::from_secs(10));
+        let at = test_support::center(fleet.cx, "voice-dismiss");
+        click(fleet.cx, "voice-dismiss");
+        settle(fleet.cx);
+        assert!(terminal_focused(fleet.cx));
+        assert!(fleet.cx.update(|_, cx| controller::status(cx).is_none()));
+        test_support::click_again(fleet.cx, at);
+        assert!(terminal_focused(fleet.cx));
+        assert!(fleet.input(0).is_empty());
+    }
+
+    /// Choosing a device can take longer than reading a transient notice.
+    /// Keep both the menu and its anchor alive until the user leaves this tab.
+    #[gpui::test]
+    fn voice_error_outlasts_the_picker(cx: &mut TestAppContext) {
+        let (mut fleet, mic, _transfers) = live(cx);
+        hands_free_opening(&mut fleet);
+        mic.starts.borrow()[0]
+            .events
+            .try_send(VoiceEvent::Failed("Disconnected.".into()))
+            .unwrap();
+        settle(fleet.cx);
+        if cfg!(target_os = "macos") {
+            click(fleet.cx, "voice-input");
+        }
+        test_support::advance(fleet.cx, Duration::from_secs(10));
+        if cfg!(target_os = "macos") {
+            assert!(test_support::label(fleet.cx, "voice-device-usb").is_some());
+            keys(fleet.cx, "escape");
+        }
+        assert!(test_support::label(fleet.cx, "voice-dismiss").is_some());
+        open_shell(&mut fleet);
+        assert!(fleet.cx.update(|_, cx| controller::status(cx).is_none()));
+    }
+
     /// Above a composer, an error is drawn in a box that scrolls, not on the
     /// pill, and must be announced there as well (R-EF4P7).
     #[gpui::test]

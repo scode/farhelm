@@ -2844,6 +2844,7 @@ impl Render for AttachedTerminal {
             (Some(status), _) => Some(
                 crate::voice::overlay::indicator(
                     status,
+                    &self.refusal_line.presses,
                     crate::voice::overlay::Placement::Terminal,
                     window,
                     cx,

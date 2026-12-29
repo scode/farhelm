@@ -8,7 +8,7 @@
 - [Containers and sandboxes](#containers-and-sandboxes) (18)
 - [Conversations and agent activity](#conversations-and-agent-activity) (22)
 - [Credentials and sign-in](#credentials-and-sign-in) (6)
-- [Dictation](#dictation) (6)
+- [Dictation](#dictation) (5)
 - [Files and attachments](#files-and-attachments) (4)
 - [Host setup and connections](#host-setup-and-connections) (33)
 - [Installation and updates](#installation-and-updates) (11)
@@ -306,9 +306,6 @@
 
 - [`default-microphone-never-named.md`](default-microphone-never-named.md) — With the default choice, neither the pill,
   the microphone menu nor Settings names the device in use, so a user on the wrong microphone cannot see it.
-
-- [`microphone-menu-closes-while-choosing.md`](microphone-menu-closes-while-choosing.md) — When the chosen microphone is
-  missing, the message and the open list of replacements both vanish eight seconds after the message appeared.
 
 ## Files and attachments
 

@@ -41,8 +41,8 @@ the test in R-8E0C9.
   header's Close put away one part of it (detail), cancel no further download (R-XWERQ), press no Discard, Continue or
   Send on a kept recording's bar or notice and no live Send or Cancel while opening the microphone or listening
   (R-3J7J9) and reach nothing under the file status line or refused-click explanation that the first click put away
-  (R-GJ3JZ), the upload messages it dismissed in a terminal or chat (R-EDBS2) or a prompt setting menu. They activate no
-  other prompt setting or choice.
+  (R-GJ3JZ), the upload messages it dismissed in a terminal or chat (R-EDBS2), a dictation message it dismissed
+  (R-EF4P7) or a prompt setting menu. They activate no other prompt setting or choice.
 - R-V4P1S: New terminal immediately selects and focuses the opening tab. Its completion never takes the user back after
   a switch. Once the user has moved on, a later result moves no focus, opens no dialog and switches no session, except
   that a Replace whose source is still selected selects its replacement (still moving no focus), and that an open
@@ -363,7 +363,8 @@ The launcher's header Close puts away search results, a highlighted item, Save a
 it closes the launcher and discards the draft. The later clicks of a double-click on it neither put away another part
 nor close the launcher.
 
-enforced_by:
+enforced_by: test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::voice_dismiss_absorbs_the_second_grid_click,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::voice_dismiss_spares_the_chat_link,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/strip.rs::a_double_click_picks_once_and_leaves_the_work_folded,
 test:crates/gui/farhelm-gui/src/layers/downloads/tests.rs::a_double_click_cancels_only_one_download,
 test:vendor/gpui_platform_linux/src/linux/wayland/client.rs::wayland_click_counts_a_late_second_press,

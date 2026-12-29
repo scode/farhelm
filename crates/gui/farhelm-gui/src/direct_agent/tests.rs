@@ -9619,6 +9619,7 @@ pub(crate) fn overflowing_ask() -> PermissionRequest {
 /// the hint always needs a line of its own, and a kept recording explains itself.
 #[derive(Clone, Copy)]
 enum Recording {
+    Error,
     Held,
     HandsFree,
     UnsavedHold,
@@ -9658,6 +9659,13 @@ impl Harness<'_> {
     /// Draw the listening state in the real view. This harness has no session pane to
     /// route a trigger through, so supply the status at the controller boundary.
     fn show_recording(&mut self, recording: Recording) {
+        if matches!(recording, Recording::Error) {
+            self.cx.update(|_, cx| {
+                crate::voice::controller::show_microphone_error(self.view.entity_id(), cx)
+            });
+            self.present();
+            return;
+        }
         if matches!(recording, Recording::Kept) {
             self.keep_recording();
             return;
@@ -9700,6 +9708,18 @@ impl Harness<'_> {
 
     /// Every control has to fit in the space the editor sets aside, even with the longest picker label.
     fn assert_recording_fits(&mut self, nodes: &[gpui::DriverNode], asking: bool) {
+        if self.has_element("voice-dismiss") {
+            let bar = node_bounds(nodes, "voice-status");
+            assert!(bar.size.height <= px(crate::voice::overlay::kept_room(asking)));
+            for id in ["voice-message", "voice-dismiss"]
+                .into_iter()
+                .chain(cfg!(target_os = "macos").then_some("voice-input"))
+            {
+                let item = node_bounds(nodes, id);
+                assert!(!item.is_empty() && bar.intersect(&item) == item);
+            }
+            return;
+        }
         if self.has_element("voice-kept") {
             let bar = node_bounds(nodes, "voice-kept");
             let room = px(crate::voice::overlay::kept_room(asking));
@@ -9839,6 +9859,43 @@ fn a_kept_recording_fits_the_narrowest_pane() {
             node_bounds(&nodes, "voice-kept").bottom() <= node_bounds(&nodes, COMPOSER_ID).top()
         );
     });
+}
+
+/// A link can move under Dismiss when the microphone message disappears.
+/// Only a fresh click should open it, even when the same pointer position is used.
+#[test]
+fn voice_dismiss_spares_the_chat_link() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        let url = format!("https://example.com/{}", "wrapped/".repeat(50));
+        h.reply_printing(&[&url]);
+        h.choose();
+        h.show_recording(Recording::Error);
+        let button = test_support::bounds(h.cx, "voice-dismiss");
+        let center = test_support::center(h.cx, "voice-dismiss");
+        h.click_at(center);
+        h.present();
+        assert!(h.editor_focused());
+        let at = points_across(button)
+            .into_iter()
+            .find(|at| h.read(|view, _| view.links.on_link(0, *at)))
+            .expect("the button covers the link");
+        h.show_recording(Recording::Error);
+        h.click_at(at);
+        h.present();
+        assert!(h.read(|view, _| view.links.on_link(0, at)));
+        test_support::click_again(h.cx, at);
+        assert_eq!(h.cx.opened_url(), None);
+        h.click_at(at);
+        assert_eq!(h.cx.opened_url().as_deref(), Some(url.as_str()));
+    });
+}
+
+/// A device failure can wait indefinitely. It must leave the full answer
+/// controls visible in the narrowest pane at every text size.
+#[test]
+fn voice_error_leaves_room_for_answers() {
+    wrapped_ask(Some(Recording::Error));
 }
 
 /// Check the same wrapped answers without the bar or with any of its layouts.

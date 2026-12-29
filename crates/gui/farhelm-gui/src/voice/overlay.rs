@@ -74,8 +74,11 @@ pub(crate) enum Placement<'a> {
 /// state's tallest form so the cap stays put as the elapsed time grows.
 /// Keep a compact hold within 66 px so a 420 px pane still has the 354 px
 /// the editor reserves for a slash menu and permission controls.
-/// Even a brief refusal can make a long draft scroll until it expires.
+/// Persistent errors must leave room for questions even if never dismissed.
 pub(crate) fn composer_room(status: &Status, asking: bool) -> f32 {
+    if asking && status.dismiss.is_some() {
+        return kept_room(true);
+    }
     // Beside a question the warning shares a row. Elsewhere it takes a line and the gap above it.
     let extra = if status.not_saved && !asking {
         HINT_LINE + 8.
@@ -102,8 +105,8 @@ pub(crate) fn composer_room(status: &Status, asking: bool) -> f32 {
 }
 
 /// Room for a kept bar in its tallest form at the pane's 320 px floor: the message box, one row of buttons (they need
-/// 260 of the 304 px), and the regular bar's gap, padding and border. Unlike a refusal, this bar stays until the user
-/// deals with it, so beside a question it has to leave the same room as a compact hold.
+/// 260 of the 304 px), and the regular bar's gap, padding and border. Like a microphone error, this bar stays until
+/// the user deals with it, so beside a question it has to leave the same room as a compact hold.
 pub(crate) fn kept_room(asking: bool) -> f32 {
     if asking {
         3. + KEPT_TEXT_COMPACT + 27.
@@ -218,6 +221,7 @@ pub(crate) enum Controls {
 /// Switching tabs can park the owner without ever rendering it again.
 pub(crate) fn indicator(
     status: Status,
+    presses: &crate::terminal::disclosure::MessagePresses,
     placement: Placement<'_>,
     window: &mut Window,
     cx: &mut App,
@@ -267,8 +271,19 @@ pub(crate) fn indicator(
         Phase::Error(_) if !cfg!(target_os = "macos") => None,
         _ => status.label,
     };
+    let dismiss = status.dismiss.map(|id| {
+        let presses = presses.clone();
+        // As with upload messages, let focus recovery handle a disappearing
+        // button. A click that didn't take focus must leave the user where they were.
+        dismiss_button(terminal).on_click(move |event, _, cx| {
+            if controller::dismiss_message(id, cx) && matches!(event, gpui::ClickEvent::Mouse(_)) {
+                presses.dismissed_by_pointer(cx);
+            }
+        })
+    });
     draw(
         &status.phase,
+        dismiss,
         controls,
         picker,
         placement,
@@ -279,6 +294,20 @@ pub(crate) fn indicator(
     )
 }
 
+/// The golden scenes use this same compact button without a live controller.
+pub(crate) fn dismiss_button(terminal: bool) -> Button {
+    Button::new(
+        "voice-dismiss",
+        "Dismiss",
+        HoverHelp::tooltip("Dismiss this dictation message"),
+        Role::Button,
+    )
+    .compact()
+    .on_dark(!terminal)
+    .first_click_only(true)
+    .tier(Tier::Neutral)
+}
+
 /// The floating pill follows the app appearance. A direct agent's bar sits on the dark transcript
 /// in either appearance, so tint that ground with the recording state and keep the ink light.
 #[allow(
@@ -287,6 +316,7 @@ pub(crate) fn indicator(
 )]
 pub(crate) fn draw(
     phase: &Phase,
+    dismiss: Option<Button>,
     controls: Controls,
     picker: Option<Line>,
     placement: Placement<'_>,
@@ -339,7 +369,11 @@ pub(crate) fn draw(
                     readiness.text_color(theme::color(ink)).line_height(px(17.)),
                 )
                 .on_dark(true)
-                .max_height(px(48.)),
+                .max_height(px(if compact && dismiss.is_some() {
+                    KEPT_TEXT_COMPACT
+                } else {
+                    48.
+                })),
             ),
         )
     } else {
@@ -389,6 +423,7 @@ pub(crate) fn draw(
             pill.child(div().flex_none().ml_auto().child(picker))
         };
     }
+    pill = pill.children(dismiss);
     if controls == Controls::Hint {
         // Take a separate flex line even in a wide terminal. The direct
         // agent's inherited monospace would wrap at the minimum pane width.

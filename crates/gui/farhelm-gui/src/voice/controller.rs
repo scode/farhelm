@@ -285,6 +285,9 @@ pub(crate) struct Status {
     pub label: Option<Line>,
     /// Gives a replacement stream its own meter even if Opening lasted less than a frame.
     pub stream: u64,
+    /// A persistent message owns its Dismiss button across redraws. A release
+    /// from an older frame must never dismiss a replacement message.
+    pub dismiss: Option<u64>,
     pub phase: Phase,
 }
 
@@ -312,6 +315,7 @@ impl Status {
             toggle: true,
             continuing: false,
             not_saved: false,
+            dismiss: None,
             lone_modifier: false,
             uid,
             label: None,
@@ -441,7 +445,7 @@ struct Stream {
 pub(crate) struct Controller {
     capture: Option<Capture>,
     interrupted: Option<Outage>,
-    message: Option<(Status, ticker::Deadline)>,
+    message: Option<(Status, Option<ticker::Deadline>)>,
     serial: u64,
 }
 
@@ -463,6 +467,20 @@ pub(crate) fn status(cx: &App) -> Option<Status> {
     state.message.as_ref().map(|(status, _)| status.clone())
 }
 
+/// Exercise the persistent error layout without opening a real microphone.
+#[cfg(test)]
+pub(crate) fn show_microphone_error(target: EntityId, cx: &mut App) {
+    let mut status = Status::for_kept(target, None);
+    status.label = Some("Studio USB Microphone with a long device name".into());
+    current(cx).unwrap().update(cx, |state, cx| {
+        state.microphone_error(
+            status,
+            "Microphone disconnected. Choose another microphone or System Default.".into(),
+            cx,
+        );
+    });
+}
+
 /// Surface layout tests mount the editor without the session pane that routes microphone events.
 /// Use the transient status slot to draw the hold hint or hands-free controls without a live stream.
 #[cfg(test)]
@@ -472,6 +490,7 @@ pub(crate) fn show_listening(target: EntityId, held: bool, not_saved: bool, cx: 
         toggle: !held,
         continuing: false,
         not_saved,
+        dismiss: None,
         lone_modifier: true,
         uid: None,
         label: Some("Studio USB Microphone with a long device name".into()),
@@ -482,7 +501,10 @@ pub(crate) fn show_listening(target: EntityId, held: bool, not_saved: bool, cx: 
         },
     };
     current(cx).unwrap().update(cx, |state, cx| {
-        state.message = Some((status, ticker::after(Duration::from_secs(8), cx, |_| {})));
+        state.message = Some((
+            status,
+            Some(ticker::after(Duration::from_secs(8), cx, |_| {})),
+        ));
         redraw(target, cx);
     });
 }
@@ -552,6 +574,7 @@ fn press_shortcut(lone_modifier: bool, window: &mut Window, cx: &mut App) -> boo
         continuing: false,
         not_saved: false,
         lone_modifier,
+        dismiss: None,
         phase: Phase::Opening,
         uid: preference(cx, |p| p.voice_input_device_uid.clone()),
     };
@@ -704,7 +727,36 @@ pub(crate) fn interrupt_target(id: EntityId, why: Stopped, cx: &mut App) {
             .is_some_and(|v| v.status.target == id)
     }) {
         interrupt(why, cx);
+    } else if let Some(controller) = current(cx) {
+        controller.update(cx, |state, cx| {
+            if state
+                .message
+                .as_ref()
+                .is_some_and(|(status, _)| status.target == id)
+            {
+                state.clear_message(cx);
+            }
+        });
     }
+}
+
+/// Return whether the button still belonged to the message on screen. Only
+/// an actual dismissal should absorb the rest of a pointer click sequence.
+pub(super) fn dismiss_message(id: u64, cx: &mut App) -> bool {
+    current(cx).is_some_and(|controller| {
+        controller.update(cx, |state, cx| {
+            if state
+                .message
+                .as_ref()
+                .is_some_and(|(status, _)| status.dismiss == Some(id))
+            {
+                state.clear_message(cx);
+                true
+            } else {
+                false
+            }
+        })
+    })
 }
 
 /// Both the shortcut and the pill stop the same stream. The handle stays
@@ -1174,13 +1226,12 @@ impl Controller {
         redraw(capture.status.target, cx);
         match capture.recording {
             Some(id) => recordings::keep(id, Stopped::Microphone(reason), cx),
-            None => self.message(capture.status, Phase::Error(reason), cx),
+            None => self.microphone_error(capture.status, reason, cx),
         }
     }
 
-    /// A microphone took too long to open, or a switch to finish. A hands-free
-    /// user may be away longer than the pill's eight seconds, so leave a notice
-    /// they can read on return.
+    /// A microphone took too long to open, or a switch to finish. Leave a window
+    /// notice even if the user returns to a different session.
     fn never_ready(&mut self, capture: Capture, cx: &mut Context<Self>) {
         redraw(capture.status.target, cx);
         let recording = capture.recording;
@@ -1213,10 +1264,22 @@ impl Controller {
         self.failed(capture, reason.into(), cx);
     }
 
-    /// Keep errors on the affected surface briefly, without keeping the
-    /// microphone or the Escape binding alive for the message's lifetime.
+    /// Let the user read permission instructions or choose a replacement
+    /// microphone at their own pace. No timer may take down the open menu.
+    fn microphone_error(&mut self, mut status: Status, reason: String, cx: &mut Context<Self>) {
+        self.serial += 1;
+        status.dismiss = Some(self.serial);
+        status.toggle = false;
+        status.phase = Phase::Error(reason);
+        redraw(status.target, cx);
+        self.message = Some((status, None));
+    }
+
+    /// Brief refusals and progress notes never offer the microphone menu.
+    /// Losing its anchor on expiry would close it under the user's pointer.
     fn message(&mut self, mut status: Status, phase: Phase, cx: &mut Context<Self>) {
         status.phase = phase;
+        status.label = None;
         status.toggle = false;
         let owner = cx.weak_entity();
         let expire = ticker::after(Duration::from_secs(8), cx, move |cx| {
@@ -1227,7 +1290,7 @@ impl Controller {
             });
         });
         redraw(status.target, cx);
-        self.message = Some((status, expire));
+        self.message = Some((status, Some(expire)));
     }
 
     /// Re-enumerate for every segment. A pinned input is an explicit choice,

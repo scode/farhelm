@@ -2441,6 +2441,8 @@ retired: R-976QA
   put it away. This applies the maintainer's decision to ignore stray input, and is one more exception to a fresh press
   after a dismissal counting as ordinary input. Without it the second click acted on the text that the message had
   covered. Source: triage outcome `top-message-click-acts-underneath.md`, executed by plan `terminal-links-open-whole`.
+- 2026-12-29 (R-6V6DF, R-EF4P7): Dismiss on a dictation message absorbs later clicks in the same sequence. Otherwise a
+  second click can act on text the message covered. Source: plan `dictation-pill-feedback`.
 - 2026-12-28 (R-6V6DF, R-EDBS2): the plan extended the same protection to Dismiss on upload messages in terminals and
   chats. The second click could select text and replace the clipboard after the strip disappeared. The next independent
   click still works immediately. Source: plan `absorb-upload-dismiss-clicks`.

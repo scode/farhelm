@@ -2067,6 +2067,19 @@ fn a_waiting_form_holds_back_a_prompt_and_a_clear(cx: &mut TestAppContext) {
     assert!(h.sent().is_empty());
 }
 
+/// A persistent microphone error holds no recording. Waiting for dismissal
+/// would leave a blocking question stranded in the strip (R-YC4WY).
+#[gpui::test]
+fn voice_error_allows_a_blocking_question(cx: &mut TestAppContext) {
+    let mut h = Harness::waiting(cx);
+    h.show_recording(super::Recording::Error);
+    h.ask(coffee("q1"));
+    assert!(h.dock_drawn());
+    assert!(h.has_element("voice-dismiss"));
+    let nodes = test_support::frame(h.cx);
+    h.assert_recording_fits(&nodes, true);
+}
+
 /// Why: a kept recording can wait for days. If it counted as work in the editor, every question in that session would
 /// stay a strip until the user dealt with it (R-YC4WY).
 ///

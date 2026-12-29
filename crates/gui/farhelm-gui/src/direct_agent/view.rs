@@ -13970,8 +13970,15 @@ impl Render for DirectAgentView {
         // Keep the activity line and the recording inside the slash menu's anchor so the menu can't cover either.
         // Like the draft it stays in full view while the transcript and permission details shrink.
         // A tap can replace the hint with buttons without changing the recording phase.
+        // A microphone error can outlive a question arriving in the dock.
+        // Reserve and draw the same compact bar on that very frame.
+        let compact_voice = asking
+            || (compact_kept
+                && voice
+                    .as_ref()
+                    .is_some_and(|status| status.dismiss.is_some()));
         let voice_room = match (&voice, &kept) {
-            (Some(status), _) => crate::voice::overlay::composer_room(status, asking),
+            (Some(status), _) => crate::voice::overlay::composer_room(status, compact_voice),
             (None, Some(_)) => crate::voice::overlay::kept_room(compact_kept),
             (None, None) => 0.,
         };
@@ -13989,6 +13996,7 @@ impl Render for DirectAgentView {
             .children(voice.map(|status| {
                 crate::voice::overlay::indicator(
                     status,
+                    self.links.message_presses(),
                     crate::voice::overlay::Placement::AboveComposer {
                         // A listening recording made the view hold the one-second clock above. Lend only
                         // that one: the 30-second age clock would leave the recording's count stale.
@@ -13997,7 +14005,7 @@ impl Render for DirectAgentView {
                             .as_ref()
                             .filter(|(period, _)| *period == Cadence::Seconds)
                             .map(|(_, clock)| clock),
-                        asking,
+                        asking: compact_voice,
                     },
                     window,
                     cx,
