@@ -42,8 +42,8 @@ once confirmed (R-2P4J5).
 
 ## Summary
 
-- R-WJQ5D: Query inputs on demand and at start. Resolve System Default or match the pinned UID. Report a missing or lost
-  device without switching inputs. Display names follow R-07RYQ.
+- R-WJQ5D: List inputs on demand and at start, marking any known default. When opening it, report its name or that it's
+  unknown (R-07RYQ). Honor pins by UID. Report loss or absence without switching.
 - R-22S1P: Only the first nonempty PCM buffer signals readiness, even if silent. Publish RMS atomically without
   per-buffer redraws. Report input loss, also when no buffer arrives within five seconds after macOS starts the
   recording (R-2P4J5). Bound each opening (including live switches) with a ten-minute `ticker::Deadline` that survives
@@ -70,9 +70,13 @@ once confirmed (R-2P4J5).
 
 ### R-WJQ5D: Input selection
 
-System Default resolves to the current default input. A specific choice follows the device UID across enumeration
-changes. Two devices can have the same name. A missing device or disconnect during capture must never silently switch
-the recording to a different input. Treat device names as external text when displaying them (R-07RYQ).
+System Default resolves to the current default input. Mark it in the list when known. A failed default lookup must still
+leave the connected inputs available. After permission is granted, report the name of the input opened for System
+Default or that its name is unknown. The default may have changed during the permission prompt.
+
+A specific choice follows the device UID across enumeration changes. Two devices can have the same name. A missing
+device or disconnect during capture must never silently switch the recording to a different input. Treat device names as
+external text when displaying them (R-07RYQ).
 
 enforced_by: review
 

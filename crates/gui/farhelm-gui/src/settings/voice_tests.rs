@@ -10,6 +10,7 @@ use super::tests::{
 };
 use super::{Choice, Section, SettingsDialog, voice};
 use crate::test_support::{click, keys, settle};
+use crate::voice::InputDevice;
 use crate::{actions, layers};
 
 /// The preamble's Discard.
@@ -268,20 +269,29 @@ fn reset_waits_for_save_before_clearing_the_override(cx: &mut TestAppContext) {
     assert_eq!(one_save(&mut helm).1, json!({"voice_preamble":null}));
 }
 
-/// A device appears between showing the page and opening its list.
-/// No audio stream may be needed to enumerate or select it.
-struct Inputs(std::cell::Cell<u32>);
+/// Change the Mac's answer independently of Settings. Only an explicit
+/// query should reveal the change, and it must never open an audio stream.
+struct Inputs {
+    queries: std::cell::Cell<u32>,
+    list: std::cell::RefCell<Result<Vec<InputDevice>, String>>,
+}
+
+impl Inputs {
+    /// Start with no inputs so a later hot-plug needs a fresh query.
+    fn install(cx: &mut gpui::VisualTestContext) -> std::rc::Rc<Self> {
+        let inputs = std::rc::Rc::new(Self {
+            queries: Default::default(),
+            list: std::cell::RefCell::new(Ok(Vec::new())),
+        });
+        cx.update(|_, cx| crate::voice::install(inputs.clone(), cx));
+        inputs
+    }
+}
+
 impl crate::voice::VoiceRecorder for Inputs {
-    fn devices(&self) -> Result<Vec<crate::voice::InputDevice>, String> {
-        self.0.set(self.0.get() + 1);
-        Ok(if self.0.get() == 1 {
-            vec![]
-        } else {
-            vec![crate::voice::InputDevice {
-                uid: "usb".into(),
-                name: "Desk".into(),
-            }]
-        })
+    fn devices(&self) -> Result<Vec<InputDevice>, String> {
+        self.queries.set(self.queries.get() + 1);
+        self.list.borrow().clone()
     }
     fn start(
         &self,
@@ -306,14 +316,26 @@ fn opening_the_list_refreshes_inputs_and_a_refusal_restores_the_pin(cx: &mut Tes
             ..Default::default()
         },
     );
-    let inputs = std::rc::Rc::new(Inputs(Default::default()));
-    cx.update(|_, cx| crate::voice::install(inputs.clone(), cx));
+    let inputs = Inputs::install(cx);
     open_settings(cx);
     click(cx, section_button(Section::Voice));
     assert!(painted(cx).contains("Saved microphone unavailable"));
-    assert_eq!(inputs.0.get(), 1, "the page saw only the empty device list");
+    assert_eq!(
+        inputs.queries.get(),
+        1,
+        "the page saw only the empty device list"
+    );
+    *inputs.list.borrow_mut() = Ok(vec![InputDevice {
+        uid: "usb".into(),
+        name: "Desk".into(),
+        default: true,
+    }]);
     click(cx, voice::DEVICE);
-    assert_eq!(inputs.0.get(), 2, "opening the picker queried inputs again");
+    assert_eq!(
+        inputs.queries.get(),
+        2,
+        "opening the picker queried inputs again"
+    );
     assert!(drawn(cx, "settings-voice-device-option-usb"));
     click(cx, "settings-voice-device-option-usb");
     let (id, body) = one_save(&mut helm);
@@ -322,4 +344,80 @@ fn opening_the_list_refreshes_inputs_and_a_refusal_restores_the_pin(cx: &mut Tes
     settle(cx);
     assert!(drawn(cx, "settings-voice-device-error"));
     assert!(painted(cx).contains("Saved microphone unavailable"));
+}
+
+/// The closed control names the last default Settings saw. Both ways of
+/// refreshing it must drop stale names, even when macOS can still list
+/// inputs but can't identify the default or the whole query fails.
+#[gpui::test]
+fn system_default_follows_the_last_input_query(cx: &mut TestAppContext) {
+    use crate::host_text::tests::{painted_words, paints_isolated};
+    use crate::session_list::tests::{texts_within, within};
+    use crate::test_support::{frame, label};
+
+    const DEFAULT: &str = "settings-voice-device-option-";
+    let (mut helm, cx, _) = open_rail(cx, &Preferences::default());
+    let inputs = Inputs::install(cx);
+    let devices = |default: Option<&str>| {
+        *inputs.list.borrow_mut() = Ok([("usb", "Desk"), ("bt", "Air\u{202e}")]
+            .into_iter()
+            .map(|(uid, name)| InputDevice {
+                uid: uid.into(),
+                name: name.into(),
+                default: default == Some(uid),
+            })
+            .collect());
+    };
+    let check = |cx: &mut gpui::VisualTestContext, id: &str, expected: &str| {
+        let nodes = frame(cx);
+        let node = within(&nodes, id)[0];
+        let spoken = if id == voice::DEVICE {
+            &node.value
+        } else {
+            &node.label
+        };
+        assert_eq!(spoken.as_deref(), Some(expected));
+        assert!(
+            texts_within(&nodes, id)
+                .iter()
+                .any(|line| painted_words(&line.text) == expected)
+        );
+    };
+    devices(Some("usb"));
+    open_settings(cx);
+    click(cx, section_button(Section::Voice));
+    check(cx, voice::DEVICE, "System Default (Desk)");
+
+    devices(Some("bt"));
+    click(cx, voice::DEVICE);
+    check(cx, DEFAULT, "System Default (Air<U+202E>)");
+    assert!(
+        texts_within(&frame(cx), DEFAULT)
+            .iter()
+            .any(|line| paints_isolated(&line.text, "Air<U+202E>"))
+    );
+    assert_eq!(
+        label(cx, "settings-voice-device-option-bt").as_deref(),
+        Some("Air<U+202E>")
+    );
+    keys(cx, "escape");
+    check(cx, voice::DEVICE, "System Default (Air<U+202E>)");
+
+    devices(None);
+    click(cx, section_button(Section::Sessions));
+    click(cx, section_button(Section::Voice));
+    check(cx, voice::DEVICE, "System Default");
+    click(cx, voice::DEVICE);
+    check(cx, DEFAULT, "System Default");
+    assert!(drawn(cx, "settings-voice-device-option-bt"));
+    keys(cx, "escape");
+
+    *inputs.list.borrow_mut() = Err("Can't list microphones.".into());
+    click(cx, voice::DEVICE);
+    check(cx, DEFAULT, "System Default");
+    assert!(!drawn(cx, "settings-voice-device-option-bt"));
+    keys(cx, "escape");
+    assert!(drawn(cx, "settings-voice-device-unavailable"));
+    check(cx, voice::DEVICE, "System Default");
+    assert!(sent(&mut helm).is_empty());
 }

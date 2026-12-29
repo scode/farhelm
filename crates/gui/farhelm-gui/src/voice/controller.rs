@@ -21,7 +21,7 @@ use gpui::{
 
 use super::files::{Stopped, Undelivered};
 use super::notice::Destination as Recipient;
-use super::overlay::Refusal;
+use super::overlay::{self, Refusal};
 use super::recordings::{self, RecordingId, Subject};
 use super::{Level, MAX_SAMPLES, Recording, VoiceEvent, recorder};
 use crate::direct_agent::DirectAgentView;
@@ -416,7 +416,8 @@ impl Destination {
     }
 }
 
-/// What changes the state of a recording: every [`VoiceEvent`] except its audio, which goes straight to the holder.
+/// Events that change recording state. Audio goes straight to the holder
+/// and the bound device name only updates the pill.
 enum Report {
     Ready,
     Finished { samples: Vec<i16>, capped: bool },
@@ -1023,7 +1024,7 @@ impl Capture {
     /// Close before draining so a racing send either joins this recording or fails. The GUI task
     /// never yields between receiving and handling a buffer. A queued failure bars upload (R-D30DP).
     fn collect(&mut self, cx: &mut App) -> Option<Stopped> {
-        use VoiceEvent::{Failed, Finished, Ready, Samples};
+        use VoiceEvent::{Bound, Failed, Finished, Ready, Samples};
         let stream = self.stream.take()?;
         let sender_gone = !stream.queued.close();
         while let Ok(event) = stream.queued.try_recv() {
@@ -1034,10 +1035,22 @@ impl Capture {
                     return None;
                 }
                 Failed(reason) => return Some(Stopped::Microphone(reason)),
-                Ready => {}
+                Bound(_) | Ready => {}
             }
         }
         sender_gone.then(|| Stopped::Microphone("Microphone stopped. Try recording again.".into()))
+    }
+
+    /// Correct the provisional name without touching readiness or its deadline.
+    /// Send hides the chip while the recorder drains its last samples.
+    fn bound(&mut self, name: Option<String>, cx: &mut Context<Controller>) {
+        let label = overlay::pill_default_label(name.map(HostText::from_host).as_ref());
+        if self.status.label.as_ref() != Some(&label) {
+            self.status.label = Some(label);
+            if self.intent != Intent::Send {
+                redraw(self.status.target, cx);
+            }
+        }
     }
 
     /// Hand audio to the holder at once. Nothing redraws for it.
@@ -1385,7 +1398,12 @@ impl Controller {
                     .host(&HostText::from_host(device.name))
                     .into()
             } else {
-                "System Default".into()
+                // Give the pill a provisional name while macOS asks for permission.
+                let default = devices
+                    .into_iter()
+                    .find(|d| d.default)
+                    .map(|d| HostText::from_host(d.name));
+                overlay::pill_default_label(default.as_ref())
             });
             backend.start(status.uid.clone(), remaining, level.clone(), tx)
         };
@@ -1405,9 +1423,23 @@ impl Controller {
                 let event = rx.recv().await.unwrap_or_else(|_| {
                     VoiceEvent::Failed("Microphone stopped. Try recording again.".into())
                 });
-                // Audio counts whatever the stream was asked to do next. Only a change in save status
-                // needs a redraw, which the holder requests itself.
                 let event = match event {
+                    VoiceEvent::Bound(name) => {
+                        let updated = owner.update(cx, |state, cx| {
+                            if state.serial == serial
+                                && let Some(capture) = &mut state.capture
+                                && capture.status.uid.is_none()
+                            {
+                                capture.bound(name, cx);
+                            }
+                        });
+                        if updated.is_err() {
+                            break;
+                        }
+                        continue;
+                    }
+                    // Audio counts whatever the stream was asked to do next. Only a change in
+                    // save status needs a redraw, which the holder requests itself.
                     VoiceEvent::Samples(samples) => {
                         let heard = owner.update(cx, |state, cx| {
                             if state.serial == serial

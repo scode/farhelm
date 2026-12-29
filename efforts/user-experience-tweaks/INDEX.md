@@ -8,7 +8,7 @@
 - [Containers and sandboxes](#containers-and-sandboxes) (18)
 - [Conversations and agent activity](#conversations-and-agent-activity) (22)
 - [Credentials and sign-in](#credentials-and-sign-in) (2)
-- [Dictation](#dictation) (3)
+- [Dictation](#dictation) (2)
 - [Files and attachments](#files-and-attachments) (3)
 - [Host setup and connections](#host-setup-and-connections) (28)
 - [Installation and updates](#installation-and-updates) (7)
@@ -268,9 +268,6 @@
 - [`dictation-limit-gives-no-warning.md`](dictation-limit-gives-no-warning.md) — A long dictation is cut off
   mid-sentence at ten minutes and submitted, and neither the recording pill nor Settings mentions the limit before it is
   hit.
-
-- [`default-microphone-never-named.md`](default-microphone-never-named.md) — With the default choice, neither the pill,
-  the microphone menu nor Settings names the device in use, so a user on the wrong microphone cannot see it.
 
 ## Files and attachments
 

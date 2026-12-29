@@ -5,7 +5,7 @@
 use super::{Refused, Section, SettingsDialog, Target, card, choices, editing};
 use crate::components::{Button, HoverHelp, Select, SelectOption, TextInput, TextInputState};
 use crate::drafts::{Draft, DraftInput};
-use crate::host_text::{HostSentence, HostText};
+use crate::host_text::HostSentence;
 use crate::operations::OpKey;
 use crate::voice::{ModifierEdge, ModifierTracker, overlay};
 use crate::{actions, session, theme};
@@ -36,7 +36,7 @@ pub(super) struct Controls {
     pub(super) device: Draft<Option<String>>,
     pub(super) shortcut_focus: FocusHandle,
     pub(super) device_focus: FocusHandle,
-    devices: Result<Vec<(String, HostText)>, String>,
+    devices: Result<Vec<overlay::ListedDevice>, String>,
     capture: Option<ModifierTracker>,
     invalid: Option<&'static str>,
     _activation: Subscription,
@@ -269,20 +269,20 @@ impl SettingsDialog {
         } else {
             prefs.and_then(|p| p.voice_input_device_uid.as_deref())
         };
-        let mut options = vec![SelectOption::new(
+        let devices = controls.devices.as_deref().unwrap_or_default();
+        let default = devices.iter().find(|d| d.default).map(|d| &d.name);
+        let mut options = vec![SelectOption::sentence(
             "",
-            "System Default",
+            overlay::system_default_sentence("voice-default", default),
             HoverHelp::tooltip("Follow your Mac's current microphone"),
         )];
-        if let Ok(devices) = &controls.devices {
-            options.extend(devices.iter().map(|(uid, name)| {
-                SelectOption::sentence(
-                    uid.clone(),
-                    HostSentence::new("voice-device").host(name),
-                    HoverHelp::tooltip("Use this microphone"),
-                )
-            }));
-        }
+        options.extend(devices.iter().map(|device| {
+            SelectOption::sentence(
+                device.uid.clone(),
+                HostSentence::new("voice-device").host(&device.name),
+                HoverHelp::tooltip("Use this microphone"),
+            )
+        }));
         let refresh = cx.weak_entity();
         let choose = cx.weak_entity();
         let picker = Select::new(
