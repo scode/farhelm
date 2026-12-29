@@ -581,3 +581,19 @@ unaffected runtime checks.
 ## Release note
 
 No release note needed.
+
+## Blocked
+
+Blocked on 2026-12-29 (claim cef26f).
+
+Can the executor hand off these CLI fixes if the only errors from `python3 -B scripts/spec-for check` are the two
+unchanged citations in the terminal plan? The landing check would still have to pass before merge.
+
+The fixes let agents use prompt files with Windows line endings, explain why a second supervisor cannot start, and tell
+callers how to retry timed-out listings safely. The plan requires a clean repository-wide spec check. Both the base and
+the stack have two references to a missing rule (`R-SA04J`) in `plans/queue/terminal-input-and-scroll.md`. The CLI plan
+cannot edit another plan or rebase mid-stack.
+
+I recommend allowing handoff for these two exact baseline errors and keeping the clean check at landing. That lets
+review proceed without allowing a merge while the references are broken. The alternative is to hold this stack until the
+terminal plan is corrected on main and an executor can resume on the corrected base.
