@@ -68,7 +68,13 @@ your hosts, in the agent's replies, changes, question forms, and approval reques
 offers those agents no terminal and no file reading or writing through the protocol: the agent runs commands and edits
 files with its own tools under your account on the host, as it would in a terminal, and Farhelm adds no access of its
 own. For **Codex (Farhelm)**, Farhelm never sends a Codex API endpoint, refuses command approvals, and warns that with
-automatic folder trust off Codex itself can still save trust for a new project before the first message.
+automatic folder trust off Codex itself can still save trust for a new project before the first message. Mid-session
+permission changes require live consent to the shown offer without changing launch settings (switching modes in
+**Antigravity (Farhelm)** never removes a YOLO launch bypass, and `/clear` restores launch permissions), the session
+list shows a green shield only with current verified evidence of checks (falling back to amber with a hover reason
+whenever Farhelm cannot verify current permissions, including while disconnected), and Markdown web links whose label
+differs from their destination open from the label only after the full address is disclosed on hover or in the label's
+menu.
 
 It will also cover Tensorlake's API, which the helm calls over HTTPS with your saved API key (including automatic status
 checks, idle auto-suspension for registered sandboxes, and checking which recorded sandboxes and snapshots a replacement
@@ -81,7 +87,8 @@ so delete them there or revoke them with the vendor. It will also cover the
 credentials (unencrypted)** (in which case it holds them in plain text and should be deleted once imported), leaves SSH
 host outbound tunnels out unless you check **Include SSH host outbound tunnels**, and leaves your pinned microphone
 choice and kept voice recordings local. Farhelm never stores Claude Code or Codex subscription logins or sends them to
-your hosts; the only agent credentials it supplies are API endpoints. When a host or recipe has a chosen GitHub token,
+your hosts; the only agent credentials it supplies are API endpoints, streamed directly from memory to sandboxes and
+containers without creating a local temporary staging file on your Mac. When a host or recipe has a chosen GitHub token,
 Farhelm passes it to Git for `github.com` over HTTPS through the process environment (without editing Git configuration
 files on SSH hosts), replacing your own Git credential helpers for `github.com` and preventing Git from handing the
 token to other helpers to save. A recipe's

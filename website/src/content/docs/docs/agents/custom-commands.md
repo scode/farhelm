@@ -58,9 +58,10 @@ When you declare an **Agent type**:
 - **You get that agent's status reading** (such as waiting-for-approval detection on Claude Code and Codex) instead of
   generic running/idle activity.
 - **You get conversation tracking** through [agent hook injection](/docs/how-it-works/agent-hook-injection/) where the
-  agent supports it (unless a Claude command passes its own `--settings` flag — see below).
-  [Grok](/docs/agents/grok/#setup) and [Antigravity](/docs/agents/antigravity/#set-up-restart) still require their
-  opt-in hook setup in Settings before conversations are captured.
+  agent supports it (unless a Claude command passes its own `--settings` flag — see below). For
+  [Grok](/docs/agents/grok/#setup) and [Antigravity](/docs/agents/antigravity/#set-up-restart), capture needs a
+  reporting hook installed on the host: enabling opt-in setup in **Settings → Agents** installs and updates it, while a
+  hook already on disk can still report conversations even with setup turned off.
 - **You can opt into Restart** by checking **Resume** and writing a **Resume command** that uses `{conversation}` for
   the captured conversation ID (or verified session file path for [Pi](/docs/agents/pi/) and [OMP](/docs/agents/omp/)).
 
@@ -86,9 +87,10 @@ A few details to watch out for when declaring an agent:
 
 - For **Claude Code**, a custom command can pass `--settings` (unlike **Custom** permission flags on the **Agent** tab,
   which refuse it). If your start or resume command contains `--settings` before any bare `--`, Farhelm keeps your flag
-  and leaves out its tracking hooks so it does not override your settings, and **Restart** may be unavailable. Passing
-  `--settings` indirectly (through a wrapper script, variable, or after `--`) can instead let Farhelm's `--settings`
-  override yours, since Claude Code honors only the last one.
+  and leaves out its tracking hooks so it does not override your settings, and **Restart** may be unavailable
+  (**Restart** and **Restart with…** explain when tracking was skipped for `--settings`, host policy, or an unavailable
+  Pi or OMP extension). Passing `--settings` indirectly (through a wrapper script, variable, or after `--`) can instead
+  let Farhelm's `--settings` override yours, since Claude Code honors only the last one.
 - For **Codex**, put `{farhelm_args}` where Codex accepts `--no-daemon` (before subcommands like `resume`, not after
   `exec`). Codex commands can also use `{codex:trusted-cwd}` or `{codex:untrusted-cwd}` as standalone words if you want
   Farhelm to substitute its trust markers.

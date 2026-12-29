@@ -49,7 +49,9 @@ While containers or built recipe images still exist on a container host:
 - **Remove and Forget**: **Remove** refuses while the machine is reachable so Farhelm does not lose its path to clean
   up. If the machine is gone, unreachable, or cannot be confirmed, **Remove** offers **Forget this host** (confirming
   **Forget host**, which always asks even with **Remove hosts without asking** on) to drop Farhelm's records without
-  touching anything left on that machine — including delivered credentials.
+  touching anything left on that machine — including delivered credentials. (If a container host with no recorded
+  machine identity still answers over SSH before disconnecting or timing out, Farhelm withholds **Forget this host** so
+  you can fix SSH and clean up its containers and images instead.)
 
 ## Recipes and images
 
@@ -71,11 +73,12 @@ launching a container session for a recipe builds any missing image on that cont
 first launch. **Settings → Recipes** lists your Tensorlake account and each eligible container host separately under
 each recipe so you can see where the recipe is ready, what is blocking it, and where cleanup is pending. Farhelm's
 prepared supervisor layer on top of the built software image refreshes automatically after 24 hours or after a Farhelm
-version change; editing a recipe's base image or packages does not auto-rebuild on launch — **Settings → Recipes** and
-the session launcher warn that the recipe changed since the image was built, and new containers keep using the old image
-until you click **Rebuild** for that host. If a Podman check or build fails, Farhelm shows the command's error output
-and exit status, and the previous working image stays in use. Superseded images Farhelm built are cleaned up once no
-container uses them; your own base images are never deleted.
+version change; editing a recipe's base image or packages does not auto-rebuild on launch — while the updated base can
+still run in a container, **Settings → Recipes** and the session launcher warn that the recipe changed since the image
+was built, and new containers keep using the old image until you click **Rebuild** for that host (switching a recipe to
+a Tensorlake-only base immediately marks it incompatible in **New container** instead). If a Podman check or build
+fails, Farhelm shows the command's error output and exit status, and the previous working image stays in use. Superseded
+images Farhelm built are cleaned up once no container uses them; your own base images are never deleted.
 
 ## Starting a container session
 

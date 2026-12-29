@@ -35,19 +35,28 @@ will also cover [Antigravity (Farhelm)](/docs/agents/antigravity/#antigravity-fa
 [Codex (Farhelm)](/docs/agents/codex/#codex-farhelm) sessions: the agent runs on its host in a small Farhelm process of
 its own, so a turn keeps going, and an approval request or waiting question form keeps waiting, while the host's
 supervisor restarts or updates, while Farhelm is closed, and, for a session on a remote host, while your Mac sleeps or
-loses its connection to that host (partial question-form answers survive session switches while waiting, though quitting
-discards them with a warning; in **Codex (Farhelm)**, background subagents and commands can also outlive a turn and keep
-running across `/clear`). The prompts waiting in its [queue](/docs/using/work-in-a-session/#send-prompts) are kept there
-too, so they survive switching sessions, closing or updating Farhelm, a lost connection and a supervisor restart, and go
-out in order once the agent can take them (messages typed while `/clear` is opening a new conversation are held in the
-desktop app instead, so closing the app loses them). Queued prompts do not survive the agent's run: **Restart** starts
-with nothing queued and warns about messages the earlier run did not receive (or may not have received), letting you
-recall them with `Up` until a new conversation opens; an agent that ends or stops talking to Farhelm warns the same way.
-That process keeps the transcript in memory, up to a limit: a gap notice marks output it could not keep while nothing
-read it, an approval request lost in such a gap is withdrawn with a notice, and a host reboot loses the transcript and
-queued prompts (while Farhelm stays open, the interrupted session keeps the last queue the app saw for copying before
-you restart or replace), while **Restart** can still continue the conversation and keeps accepted `/model` and `/effort`
-choices across `/clear` and plain **Restart** (in **Codex (Farhelm)**, once a turn confirms them; **Restart with…**
-resets them on submit). It will also cover interrupted
+loses its connection to that host (partial question-form answers survive session switches while waiting; quitting,
+closing the main window, or restarting to update warns before discarding visible unfinished input — nonblank drafts,
+active recovery notices, partial answers, draft attachments, and an edited first message in the session launcher — while
+messages available only through `Up` prompt history can be lost without a warning; in **Codex (Farhelm)**, background
+subagents and commands can also outlive a turn and keep running across `/clear`). The prompts waiting in its
+[queue](/docs/using/work-in-a-session/#send-prompts) are kept there too, so they survive switching sessions, closing or
+updating Farhelm, a lost connection and a supervisor restart, and go out in order once the agent can take them (messages
+typed while `/clear` is opening a new conversation are held in the desktop app instead, so closing the app loses them).
+Queued prompts do not survive the agent's run: **Restart** starts with nothing queued and warns about messages the
+earlier run did not receive (or may not have received), letting you recall them (along with their attachments) with `Up`
+until a new conversation opens; an agent that ends or stops talking to Farhelm warns the same way. Whenever a host goes
+offline, **Session unavailable** lets you view and copy drafts and unfinished messages still held on your Mac, showing
+which may have reached the agent. That process keeps the transcript in memory, up to a limit: a gap notice marks output
+it could not keep while nothing read it, an approval request lost in such a gap is withdrawn with a notice, and a host
+reboot loses the transcript and queued prompts (while Farhelm stays open, the interrupted session keeps the last queue
+the app saw for copying before you restart or replace), while **Restart** can still continue the conversation and keeps
+accepted `/model` and `/effort` choices across `/clear` and plain **Restart** (in **Codex (Farhelm)**, once a turn
+confirms them; **Restart with…** resets them on submit). Mid-session `/permission` choices never alter launch settings:
+**Restart** and `/clear` return to launch permissions (and in **Antigravity (Farhelm)**, switching modes never removes a
+YOLO launch bypass), while run-long permission warnings stay latched across supervisor restarts and `/clear` until
+**Restart** or **Replace**. It will also cover interrupted
 [voice recordings](/docs/using/work-in-a-session/#dictate-a-prompt), which are saved privately on your Mac and survive
-session switches, quitting Farhelm, and crashes until delivered or discarded.
+session switches, quitting Farhelm, and crashes until delivered or discarded (if disk saving fails, the recording stays
+in memory and quitting loses it, with a warning on the recording bar even when another recording in the same session is
+the unsaved one).

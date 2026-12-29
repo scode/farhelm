@@ -186,8 +186,10 @@ Queue templates in the order you want them applied (later templates win on any o
   word rather than queueing a shortcut, and `Backspace` edits the word in progress.
 
 Press `Enter` to apply the queued templates in order and launch immediately. If the combined setup is still incomplete,
-hits a conflict, or requires YOLO confirmation, Farhelm opens the session launcher with the merged choices already
-filled in.
+hits a conflict, automatically gives an agent more permissions than an earlier template did, or requires YOLO
+confirmation, Farhelm opens the session launcher with the merged choices already filled in so you can review before
+launching. It also tells you when a sequence drops a model, effort, or approval choice, even if it launches directly
+without opening the launcher.
 
 Inside an open session launcher, `Cmd+X` works the same way except `Enter` applies the sequence to your current draft
 without launching. In a text field outside the launcher — or when text is selected in a launcher field — `Cmd+X` keeps

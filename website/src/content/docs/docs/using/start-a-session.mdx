@@ -34,13 +34,13 @@ The **Destination** section at the top of the session launcher sets the host, th
 
 **Host** lists your Mac and any [remote hosts](/docs/get-started/add-a-remote-host/) you have added. The same menu also offers **New sandbox** for a [sandbox session](/docs/using/tensorlake-sandboxes/#give-each-session-its-own-sandbox) (a session in a Tensorlake sandbox of its own, created from a recipe when the session starts — always listed, and tagged **needs setup** with a link to **Settings → Tensorlake** until configured), and **New container** for an experimental [container session](/docs/agents/containerized-sessions/) whenever a host has usable Podman.
 
-For an existing folder, enter an absolute path or a `~` path (`~` expands once to your home folder on the chosen host; relative paths and `~user` forms are refused). Click **Browse** to pick a folder on that host one level at a time. On a connected host, Farhelm checks the path shortly after you stop typing and warns under **Folder** if the path does not exist.
+For an existing folder, enter an absolute path or a `~` path (`~` expands once to your home folder on the chosen host; relative paths and `~user` forms are refused). Click **Browse** to step up (**Parent**) and down through folders on that host before clicking **Use** to apply the chosen folder (opening a symlink selects the folder it points to; **Cancel** leaves **Folder** unchanged). Folders whose names start with `.` appear last, unreadable folders keep the previous level open so you can type the path in **Folder** directly, and folders skipped for non-UTF-8 names are listed with examples. On a connected host, Farhelm checks the path shortly after you stop typing and warns under **Folder** if the path does not exist.
 
 **Session name** is optional. Leave it blank to let Farhelm generate a name from the folder or repository; you can rename any session later.
 
 ## Choose the agent and how it runs
 
-Below Destination, the **Agent** tab covers built-in coding agents, registered [custom agents](/docs/agents/custom-agents/), and plain **Bash** or **Zsh** [shells](/docs/agents/shells/). The **Command** tab runs an arbitrary shell command instead (see [Custom commands](/docs/agents/custom-commands/)). Switching tabs keeps your draft on each side.
+Below Destination, the **Agent** tab covers built-in coding agents, registered [custom agents](/docs/agents/custom-agents/), and plain **Bash** or **Zsh** [shells](/docs/agents/shells/). The **Command** tab runs an arbitrary shell command instead (see [Custom commands](/docs/agents/custom-commands/)). Switching tabs keeps your draft on each side; pressing `Enter` on the inactive **Agent** or **Command** tab shows that tab first and waits for a second press to launch so you can see what will run.
 
 <Screenshot
   name="start-a-session/harness-and-model"
@@ -54,7 +54,7 @@ Leave **Model** blank to use the agent's own default. Earlier model versions sit
   alt="The Effort and Permissions rows in the session launcher."
 />
 
-Most agents default to **Guarded**, while Pi, OpenCode, and Goose default to **YOLO**. See [Agents — Permission modes](/docs/agents/#permission-modes) for what each mode means per agent. Farhelm remembers your last explicit permission choice across launches, except when it was an agent's default — so launching a default-YOLO agent will not silently switch your next Claude or Codex session to YOLO. If switching agents drops an unsupported mode and lands on a less restricted one, a red banner appears across the top of the launcher with an **Undo** button.
+Most agents default to **Guarded**, while Pi, OpenCode, and Goose default to **YOLO**. See [Agents — Permission modes](/docs/agents/#permission-modes) for what each mode means per agent. Farhelm remembers your last explicit permission choice across launches, except when it was an agent's default — so launching a default-YOLO agent will not silently switch your next Claude or Codex session to YOLO. If switching agents — or picking an agent or model via search from the **Command** tab — drops an unsupported mode and lands on a less restricted one, a red banner appears across the top of the launcher with an **Undo** button.
 
 **Custom** replaces Farhelm's permission flags with your own literal command-line flags (split into words without shell expansion). Because Farhelm does not inspect what those flags allow, every **Custom** launch counts as YOLO.
 
@@ -62,7 +62,7 @@ Expand **More options** at the bottom of the form to set an optional **Wrapper p
 
 ### Supply the first message
 
-For supported agents, the **Initial prompt** box above **More options** sends a first message automatically as soon as the session starts. Press `Enter` inside the box for line breaks; it does not submit the launcher.
+For supported agents, the **Initial prompt** box above **More options** sends a first message automatically as soon as the session starts. Press `Enter` inside the box for line breaks; it does not submit the launcher. If you have edited an initial prompt, Farhelm warns before quitting, closing the main window, or restarting to update if doing so would discard it.
 
 An initial prompt is sent once for that launch only. **Restart**, **Clone**, and **Replace** never repeat it, though a [launch template](/docs/using/launch-templates/) can supply one on every launch. Goose, Pi, custom agents, shells, and command launches do not offer an initial prompt.
 

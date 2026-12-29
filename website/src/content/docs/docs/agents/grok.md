@@ -30,8 +30,9 @@ supervisor has `GROK_HOME` set) before each Grok launch. Any manual hooks you ha
 :::note
 
 Turning off setup stops future installations and updates. An installed hook can still report the conversation ID to
-Farhelm, so **Restart** may still become available. To stop those reports, delete `~/.grok/hooks/farhelm.json` (or
-`$GROK_HOME/hooks/farhelm.json`) on every host where you started Grok while setup was on.
+Farhelm, so **Restart** may still become available. Deleting `~/.grok/hooks/farhelm.json` (or
+`$GROK_HOME/hooks/farhelm.json`) on every host where you started Grok while setup was on prevents future launches from
+loading it; an already-running Grok session may keep reporting conversation IDs until it exits.
 
 Uninstalling Farhelm also leaves the file in place. Outside Farhelm, the hook answers Grok silently. Hooks installed by
 an updated supervisor do the same after you uninstall Farhelm.

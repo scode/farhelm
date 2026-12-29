@@ -291,10 +291,11 @@ SHOTS = [
         park="id:host-settings-heading",
         annotations=[
             Highlight("id:host-yolo-without-asking", pad=4),
-            # Right of the switch, which sits at the dialog's right edge, so the setting's own words stay readable.
+            # Push past the dialog's right edge so the callout sits in the right margin and leaves the setting's copy
+            # readable.
             Callout("id:host-yolo-without-asking",
                     "On: YOLO launches on this host start without asking. Off: Farhelm asks every time.",
-                    side="right"),
+                    side="right", dx=190),
         ],
     ),
 ]

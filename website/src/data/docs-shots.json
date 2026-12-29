@@ -1,9 +1,9 @@
 {
   "_comment": "Written by scripts/publish-docs-shots.sh; never edit by hand. See docs/docs-shots/SPEC.md.",
   "base": "https://raw.githubusercontent.com/scode/farhelm",
-  "captured_at": "2026-12-28T07:22:28Z",
-  "captured_from": "56117b498020b78f7cee909c233bf2031cf7e521",
-  "commit": "f2b5b64fbed56517cc11d8d2b0c89a69d05a5785",
+  "captured_at": "2026-12-29T08:36:37Z",
+  "captured_from": "ab7d0d0f0a96f8c8e74fc1e464a3fb495c0511c5",
+  "commit": "17dd189207529328267d1c8ae102ecbdd883caa9",
   "shots": {
     "add-a-remote-host/add-button": {
       "height": 678,
@@ -58,7 +58,7 @@
       "width": 616
     },
     "manage-hosts/app-settings": {
-      "height": 1827,
+      "height": 2021,
       "width": 1819
     },
     "manage-hosts/details": {
@@ -502,7 +502,7 @@
       "width": 1866
     },
     "session-list/statuses": {
-      "height": 956,
+      "height": 860,
       "width": 1368
     },
     "session-list/trash-button": {
@@ -535,7 +535,7 @@
     },
     "start-a-session/host-yolo-setting": {
       "height": 949,
-      "width": 2056
+      "width": 2060
     },
     "start-a-session/launch-button": {
       "height": 496,
@@ -575,7 +575,7 @@
     },
     "work-in-a-session/header": {
       "height": 302,
-      "width": 1458
+      "width": 1444
     },
     "work-in-a-session/tabs": {
       "height": 348,
