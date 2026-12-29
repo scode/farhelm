@@ -7,9 +7,8 @@
 //!
 //! - **Export.** Credentials and SSH host tunnels each require a separate opt-in whenever Settings opens. **Export
 //!   configuration…** asks for a destination in the system's Save panel and then has the helm client write the
-//!   helm's bundle there. The file is written only once the helm's whole answer has arrived; nothing is left behind on
-//!   a failure (R-BX66A). A danger banner says what the file then holds in the clear, and the line under the button
-//!   says where the file went, or why it was not written.
+//!   helm's bundle there. R-BX66A describes what can remain on failure. A danger banner says what the file holds
+//!   in the clear, and the line under the button shows the destination or the error.
 //! - **Import, step one: inspect.** **Import configuration…** asks for a file in the system's Open panel, sends it to
 //!   the helm to inspect, and asks the import question only from that inspection, which is what says what the file
 //!   holds and which version wrote it. Nothing changes before the user answers. The question is the centered, fallible kind

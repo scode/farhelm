@@ -13,10 +13,6 @@ consequences.
 
 ## Highest priority: security or data loss
 
-- [`trailing-moved-export-folder-keeps-copy.md`](trailing-moved-export-folder-keeps-copy.md) — Renaming the folder
-  containing an in-progress export can leave a partial file behind even on normal quit. It may contain the credentials
-  the user chose to include.
-
 - [`trailing-bulk-replace-warning-below-fold.md`](trailing-bulk-replace-warning-below-fold.md) — After reviewing the
   list and returning to its top, a user can confirm the same-looking batch while a session further down has gained its
   first shell. That shell can be ended without a visible update.
