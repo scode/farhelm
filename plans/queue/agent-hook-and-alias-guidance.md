@@ -681,3 +681,23 @@ repairs. Any rule change not listed in `### Must change` that qualifies under `.
 ## Release note
 
 No release note needed.
+
+## Blocked
+
+Blocked on 2026-12-29 (claim 45906b).
+
+Can the conversation tracking and shell help drafts proceed with only the existing Clippy failures?
+
+Both drafts passed their targeted tests, including all 436 selected tests together. The launcher now explains why
+Restart needs conversation tracking and warns that both Replace choices delete the old session and may stop background
+jobs. Settings and the launcher explain why shell aliases and unexported functions can fail. Screenshot, spec and
+wording reviews are complete.
+
+The plan requires every check to pass and explicitly rules out protocol edits. Strict Clippy stops on an unchanged
+protocol enum. Checking the GUI separately finds the same four errors on both drafts in unchanged code, two large enums
+and two unnecessary clones in tests. The GUI lint check passed with just those two lint categories allowed and
+dependencies excluded. Nothing in the drafts changes lint settings.
+
+I recommend accepting those existing diagnostics for this plan only, with no new Clippy errors allowed. The alternative
+is to wait for a separate cleanup and rerun strict Clippy before delivery. That preserves a completely clean check but
+delays the help and deletion warnings for unrelated changes. Drafts #7391 and #7395 are ready for that decision.
