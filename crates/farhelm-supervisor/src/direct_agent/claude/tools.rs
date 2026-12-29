@@ -84,7 +84,7 @@ impl Call {
     /// A saved row can outlive this process and several later
     /// launches. Keep the run tag even when the SDK ID looks unique.
     fn id(&self, run: u64) -> String {
-        format!("c{run:016x}-{}", self.number)
+        call_id(run, self.number)
     }
 
     /// Losing track of a call doesn't tell us when the work ended.
@@ -104,6 +104,10 @@ impl Call {
     }
 }
 
+fn call_id(run: u64, number: u64) -> String {
+    format!("c{run:016x}-{number}")
+}
+
 /// Claude may reuse an ID after a call finishes. Keep the run
 /// counter even with nothing open, and remember recent result
 /// envelopes so a replay can't finish the new call.
@@ -116,6 +120,47 @@ pub(super) struct Tools {
 }
 
 impl Tools {
+    /// Charge the actual link against the approval budget before
+    /// committing a reservation. A request alone can't evict a call.
+    pub(super) fn approval_id(&self, run: u64, sdk: &str, name: &str) -> Option<String> {
+        if let Some(call) = self.open.iter().find(|c| c.sdk == sdk) {
+            return (call.name == name).then(|| call.id(run));
+        }
+        if self.open.len() == LIMIT {
+            return None;
+        }
+        Some(call_id(run, self.last.checked_add(1)?))
+    }
+
+    /// Admission and reservation share one driver step. No start can
+    /// consume the number between the budget check and this call.
+    pub(super) fn commit_approval(
+        &mut self,
+        run: u64,
+        sdk: &str,
+        name: &str,
+        out: &mut Effects,
+    ) -> Result<(), &'static str> {
+        self.reserve(run, sdk, name, out).map(|_| ())
+    }
+
+    /// Compare the minted ID. A replacement in the same assistant
+    /// message can already have taken the previous call's SDK ID.
+    pub(super) fn contains_id(&self, run: u64, id: &str) -> bool {
+        let Some(number) = id.rsplit_once('-').and_then(|(_, n)| n.parse::<u64>().ok()) else {
+            return false;
+        };
+        self.open
+            .iter()
+            .any(|c| c.number == number && c.id(run) == id)
+    }
+
+    /// Only started work can outlive the root turn. A withdrawal
+    /// alone may still be followed by the original assistant block.
+    pub(super) fn forget_unstarted(&mut self) {
+        self.open.retain(|c| c.owner.is_some());
+    }
+
     /// Preserve the original format 15 fixtures until the first call.
     /// An empty list alone doesn't mean the counter is disposable.
     pub(super) fn is_empty(&self) -> bool {

@@ -28,7 +28,7 @@ struct Wait {
     sdk: String,
     /// Keep the child identity for activity accounting. The quoted
     /// display isn't a lookup key for the task list.
-    agent: String,
+    agent: Option<String>,
     /// Local run number for activity accounting only. The callback
     /// alone addresses an answer.
     run: u64,
@@ -47,7 +47,9 @@ pub(super) struct Requests {
 impl Requests {
     /// Eviction would reset the run number under a pending request.
     pub(super) fn tracks(&self, agent: &str) -> bool {
-        self.pending.iter().any(|w| w.agent == agent)
+        self.pending
+            .iter()
+            .any(|w| w.agent.as_deref() == Some(agent))
     }
 
     /// Several calls from one run keep it waiting until the last
@@ -55,7 +57,7 @@ impl Requests {
     pub(super) fn waiting(&self, agent: &str, run: u64) -> bool {
         self.pending
             .iter()
-            .any(|w| w.agent == agent && w.run == run)
+            .any(|w| w.agent.as_deref() == Some(agent) && w.run == run)
     }
 
     pub(super) fn is_empty(&self) -> bool {
@@ -100,10 +102,10 @@ impl Requests {
                 || !callbacks.insert(&w.callback)
                 || !valid(&w.sdk)
                 || !sdk.insert(&w.sdk)
-                || !valid(&w.agent)
+                || w.agent.as_deref().is_some_and(|id| !valid(id))
                 || w.request.request_id != handle(run, &w.callback)
-                || !w.request.child
-                || w.request.tool_call.is_some()
+                || w.request.child != w.agent.is_some()
+                || w.request.tool_call.is_some() == w.request.child
                 || w.request.body.is_empty()
                 || w.request.options != choices()
                 || Event::PermissionRequested(w.request.clone())
@@ -435,7 +437,47 @@ fn refusal(action: Option<Request>, id: &str, cwd: &str) -> &'static str {
 }
 
 impl Query {
-    /// Only admit a complete child Write after setup. A child has
+    /// A root approval dies with its turn or call. A replacement
+    /// using the same SDK ID has no claim on the previous answer.
+    fn current_call(&self, id: &str) -> bool {
+        self.turns.accepts_approvals() && self.tools.contains_id(self.run_tag, id)
+    }
+
+    /// On adoption, reject a dangling approval even if the request
+    /// and the tool table each passed their own format checks.
+    pub(super) fn validate_links(&self) -> Result<(), &'static str> {
+        if self.requests.pending.iter().any(|w| {
+            w.request
+                .tool_call
+                .as_deref()
+                .is_some_and(|id| !self.current_call(id))
+        }) {
+            return Err(INVALID);
+        }
+        Ok(())
+    }
+
+    /// Cancellation has to settle the adapter promise too.
+    /// A child can keep working across several root turns, even
+    /// under the same SDK tool ID.
+    pub(super) fn retire_requests(&mut self, out: &mut Effects) {
+        if self.turns.active().is_none() {
+            self.tools.forget_unstarted();
+        }
+        for i in (0..self.requests.pending.len()).rev() {
+            let Some(id) = self.requests.pending[i].request.tool_call.as_deref() else {
+                continue;
+            };
+            if self.current_call(id) {
+                continue;
+            }
+            let wait = self.requests.pending.remove(i);
+            deny(&wait.callback, out).expect("a validated callback UUID fits a denial");
+            resolve(wait.request.request_id, None, out);
+        }
+    }
+
+    /// Only admit a complete Write after setup. A child has
     /// no root transcript row, even if the SDK tool IDs coincide.
     /// Keep declining defaultToNo until the viewer can suppress its
     /// single-key approval shortcut.
@@ -467,28 +509,59 @@ impl Query {
             {
                 return Err(INVALID);
             }
-            if let Some(agent) = action.agent.clone()
-                && !action.default_to_no
+            if !action.default_to_no
                 && action.mcp_server.is_none()
                 && action.name == "Write"
                 && action.input.len() == 2
                 && matches!(action.input.get("file_path"), Some(Json::Text(path)) if path.starts_with('/') && !path.contains('\0'))
                 && matches!(action.input.get("content"), Some(Json::Text(_)))
             {
+                if action.agent.is_none() && !self.turns.accepts_approvals() {
+                    // A callback racing Escape gets the same quiet
+                    // denial as one already waiting when Escape won.
+                    if self.turns.interrupted() {
+                        return deny(&callback, out);
+                    }
+                    return decline(
+                        &callback,
+                        "Farhelm declined a Claude request because it couldn't confirm an active turn.",
+                        out,
+                    );
+                }
                 let sdk = action.request_id.clone();
+                let agent = action.agent.clone();
+                let tool = action.tool.clone();
                 let action = parsed.take().expect("checked above");
                 if let Some(mut request) = action.permission(&id, cwd) {
+                    let run = if let Some(child) = &agent {
+                        self.tasks.request_run(child)?
+                    } else {
+                        let Some(link) = self.tools.approval_id(self.run_tag, &tool, "Write")
+                        else {
+                            return decline(
+                                &callback,
+                                "Farhelm couldn't match this request to a Claude tool call.",
+                                out,
+                            );
+                        };
+                        request.tool_call = Some(link);
+                        0
+                    };
                     request.requested_at_ms = out.event_time;
                     let before = self.tasks.project(&self.requests);
                     self.requests.pending.push(Wait {
                         callback: callback.clone(),
                         sdk,
-                        run: self.tasks.request_run(&agent)?,
+                        run,
                         agent,
                         request,
                     });
                     if self.requests.fit() {
                         let wait = self.requests.pending.last().expect("just inserted");
+                        if !wait.request.child {
+                            self.tools
+                                .commit_approval(self.run_tag, &tool, "Write", out)?;
+                        }
                         out.event(Event::PermissionRequested(wait.request.clone()));
                         self.tasks.publish(before, &self.requests, out);
                         return Ok(());
@@ -504,18 +577,30 @@ impl Query {
                 }
             }
         }
-        Command::Reply {
-            id: &callback,
-            decision: Decision::Deny,
-        }
-        .send(out, OutboundKind::Protocol)
-        .map_err(|_| INVALID)?;
-        out.notice(
-            NoticeKind::Warning,
-            reason.unwrap_or_else(|| refusal(parsed, &id, cwd)).into(),
-        );
-        Ok(())
+        decline(
+            &callback,
+            reason.unwrap_or_else(|| refusal(parsed, &id, cwd)),
+            out,
+        )
     }
+}
+
+/// A refused callback still needs an explicit answer so the Query
+/// can continue without waiting on a request no viewer can see.
+fn deny(callback: &str, out: &mut Effects) -> Result<(), &'static str> {
+    Command::Reply {
+        id: callback,
+        decision: Decision::Deny,
+    }
+    .send(out, OutboundKind::Protocol)
+    .map_err(|_| INVALID)
+}
+
+/// Explain a refusal the user didn't request.
+fn decline(callback: &str, reason: &str, out: &mut Effects) -> Result<(), &'static str> {
+    deny(callback, out)?;
+    out.notice(NoticeKind::Warning, reason.into());
+    Ok(())
 }
 
 #[cfg(test)]

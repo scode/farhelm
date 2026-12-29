@@ -24,6 +24,11 @@ const INVALID: &str =
 struct Submission {
     prompt: String,
     sdk: String,
+    /// A provisional dispatch can still be rejected locally outside
+    /// a step that could send denials. Wait for the host write before
+    /// attaching root decisions. This says nothing about SDK pickup.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    written: bool,
     pickup_deadline: Option<u64>,
 }
 
@@ -119,6 +124,28 @@ impl Turns {
         self.open.as_ref().map(|turn| turn.active)
     }
 
+    /// An interrupted root keeps its clock while the result is in
+    /// flight, but can't obtain any more approvals.
+    pub(super) fn accepts_approvals(&self) -> bool {
+        self.open
+            .as_ref()
+            .is_some_and(|t| !t.interrupted && t.submission.as_ref().is_none_or(|s| s.written))
+    }
+
+    /// A pending interrupt receipt alone can refer to an earlier turn.
+    pub(super) fn interrupted(&self) -> bool {
+        self.open.as_ref().is_some_and(|turn| turn.interrupted)
+    }
+
+    /// A late receipt mustn't authorize a different provisional turn.
+    pub(super) fn written(&mut self, id: &str) {
+        if let Some(s) = self.open.as_mut().and_then(|t| t.submission.as_mut())
+            && s.prompt == id
+        {
+            s.written = true;
+        }
+    }
+
     /// The shared queue may have other holds (setup, approvals or a
     /// clear). This answers only whether the root can take new work.
     pub(super) fn busy(&self) -> bool {
@@ -153,6 +180,7 @@ impl Turns {
                 uncertain: false,
             },
             submission: Some(Submission {
+                written: false,
                 prompt: prompt.prompt_id.clone().expect("checked at dispatch"),
                 sdk,
                 pickup_deadline: Some(now.saturating_add(PICKUP_MS)),

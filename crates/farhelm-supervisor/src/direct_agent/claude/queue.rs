@@ -195,6 +195,7 @@ impl Query {
             .is_some_and(|turn| Some(turn.turn) == number)
         {
             self.turns.interrupt(out)?;
+            self.retire_requests(out);
         }
         Ok(())
     }
