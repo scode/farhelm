@@ -334,7 +334,7 @@ struct Layer {
     /// [`Popover::traps_tab`] off, whose Tab follows the page instead ([`tab_through`]).
     traps_tab: bool,
     /// Where closing it returns focus: `opener`, unless its opener named home or a control ([`Dialog::returns_to`],
-    /// [`Popover::returns_to`]).
+    /// [`Popover::returns_to`]). A raised warning from a card overrides this with `CardWarning`.
     returns_to: focus::ReturnTo,
     /// What a dismissal of it does ([`Dialog::on_dismiss`], [`Popover::on_dismiss`]); `None` always closes.
     on_dismiss: Option<DismissHook>,
@@ -1979,11 +1979,9 @@ fn close_taking(
             _ if bottom.from_card && stack.read(cx).requires_safe_return(window, cx) => {
                 focus::ReturnTo::Safe
             }
-            // Only the tunnel warning is raised. The focus coordinator checks the actual
-            // landing, including when the old control goes away on the next frame.
-            _ if bottom.from_card && bottom.above_region => focus::ReturnTo::CardWarning,
             focus::ReturnTo::HomeOnEscape if why == CloseCause::Dismissed => focus::ReturnTo::Home,
             focus::ReturnTo::HomeOnEscape => focus::ReturnTo::Opener,
+            // Quit can inherit the card warning return without its drawing order (R-9B0KF).
             other => other.clone(),
         };
         focus::return_to(
@@ -2871,6 +2869,10 @@ pub fn above_approval_region(id: LayerId, window: &mut Window, cx: &mut App) {
     stack.update(cx, |stack, cx| {
         if let Some(layer) = stack.layers.iter_mut().find(|layer| layer.id == id) {
             layer.above_region = true;
+            // A surviving Quit inherits the return policy but must not keep covering cards (R-9B0KF).
+            if layer.from_card {
+                layer.returns_to = focus::ReturnTo::CardWarning;
+            }
             cx.notify();
         }
     });
@@ -2905,6 +2907,10 @@ pub fn opened_from_approval_card(id: LayerId, window: &mut Window, cx: &mut App)
         if let Some(layer) = layer {
             layer.parent = None;
             layer.from_card = true;
+            // Either marker can arrive first. Only a raised card warning skips destructive openers (R-EN4P4).
+            if layer.above_region {
+                layer.returns_to = focus::ReturnTo::CardWarning;
+            }
         }
     });
 }

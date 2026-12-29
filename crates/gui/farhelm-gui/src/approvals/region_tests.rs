@@ -2991,6 +2991,15 @@ fn refusal_in(nodes: &[DriverNode], id: &str) -> Option<String> {
     )
 }
 
+/// Exercise real card expiry in a main window on either platform. Only the Mac offers this button in production.
+pub(crate) fn offer_tunnel(helm: &mut FakeHelm, cx: &mut VisualTestContext) {
+    cx.update(|window, cx| region::install_offering(TunnelOffer::Offered, window, cx));
+    push(helm, &[tunnel_link()], &[]);
+    settle(cx);
+    cx.executor().advance_clock(ARM_DELAY);
+    settle(cx);
+}
+
 /// A link whose card offers Tunnel and open when the region is installed with the Mac app's offer.
 fn tunnel_link() -> PendingApproval {
     let mut link = stop("a", "box");

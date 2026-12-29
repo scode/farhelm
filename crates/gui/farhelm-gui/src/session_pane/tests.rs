@@ -8175,6 +8175,49 @@ mod voice {
         assert!(fleet.cx.update(|_, cx| recordings::waiting(cx).is_empty()));
     }
 
+    /// Quit inherits the expired warning's safe return, but not its place above cards. Enter after
+    /// cancelling Quit must reach the terminal even if Discard had focus when the card opened its warning.
+    #[gpui::test]
+    fn quit_outlives_card_warning_over_recording_discard(cx: &mut TestAppContext) {
+        use crate::approvals::region_tests::{offer_tunnel, push};
+        let (mut fleet, mic, _transfers) = live(cx);
+        fleet.cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+        let folder = save_recordings(fleet.cx);
+        lose_the_microphone(&mut fleet, &mic, 0);
+        let id = kept(&mut fleet).unwrap().id;
+        let cx = &mut *fleet.cx;
+        let main = cx.update(|window, _| window.window_handle());
+        cx.cx.update(|cx| {
+            crate::desktop::quit_when_closed(main, cx);
+            let mut draft = crate::drafts::PromptDraft::default();
+            draft.draft.text = "unfinished".into();
+            crate::drafts::keep_prompt("b", draft, cx);
+        });
+        offer_tunnel(&mut fleet.helm, cx);
+        test_support::focus_without_pressing(cx, "voice-discard");
+        click(cx, "approval-a-answer-tunnel-and-open");
+        settle(cx);
+        assert!(cx.update(|w, cx| crate::layers::above_approval_region_open(w, cx)));
+        cx.dispatch_action(crate::actions::Quit);
+        settle(cx);
+        push(&mut fleet.helm, &[], &["a"]);
+        settle(cx);
+        assert!(!cx.update(|w, cx| crate::layers::above_approval_region_open(w, cx)));
+        assert!(test_support::drawn(cx, "prompt-cancel"));
+        click(cx, "prompt-cancel");
+        settle(cx);
+        assert!(!test_support::any_open(cx));
+        assert!(terminal_focused(cx));
+        keys(cx, "enter");
+        settle(cx);
+        assert!(matches!(
+            fleet.input(0).as_slice(),
+            [(GridInput::Key { key, .. }, true)] if key == "Enter"
+        ));
+        assert_eq!(kept(&mut fleet).unwrap().id, id);
+        assert_eq!(saved_audio(&folder, id), [1, 0, 2, 0]);
+    }
+
     /// A banner restyles its actions. Discard must still be unsafe for a card return there
     /// and on the original bar. Continue, by contrast, should keep its place (R-XY93X).
     #[gpui::test]
