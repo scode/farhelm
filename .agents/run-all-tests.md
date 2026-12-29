@@ -111,7 +111,8 @@ second clippy run on floating stable is needed.
   dedicated status propagation, preservation of the old app and command files, and a start witness for custom report
   forwarding after the version claim succeeds. Both check the microphone usage description and location advice on fresh
   install and update. They also check the advice after an older installer succeeds and verify its exit status survives a
-  failed handoff or a broken pipe.
+  failed handoff or a broken pipe. Both cover unreachable release and checksum URLs, harmless curl warnings and the
+  closing note for unsupported login shells.
 - `dprint check`
 - `python3 -B deflake/test-deflake.py` (deflake tooling, including state-root ownership and sweep base ancestry). The
   recorder's own tests are listed below.

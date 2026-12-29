@@ -11,7 +11,7 @@
 - [Dictation](#dictation) (3)
 - [Files and attachments](#files-and-attachments) (4)
 - [Host setup and connections](#host-setup-and-connections) (33)
-- [Installation and updates](#installation-and-updates) (11)
+- [Installation and updates](#installation-and-updates) (10)
 - [Keyboard and accessibility](#keyboard-and-accessibility) (6)
 - [Launch templates](#launch-templates) (14)
 - [Launcher](#launcher) (33)
@@ -482,10 +482,6 @@
 - [`unsupported-login-shell-not-mentioned.md`](unsupported-login-shell-not-mentioned.md) — Farhelm supports only bash
   and zsh as login shells. The installer doesn't mention it, and the alert that can follow tells the user to check
   startup files that are fine.
-
-- [`installer-network-failure-says-http-000.md`](installer-network-failure-says-http-000.md) — If the installer can't
-  reach its site, it says 'could not determine the latest release (HTTP 000)' and to set FARHELM_VERSION, which fails
-  the same way. It hides the real reason and doesn't say that it ignores proxy settings in ~/.curlrc.
 
 - [`slow-startup-shows-nothing.md`](slow-startup-shows-nothing.md) — Farhelm waits up to 30 seconds for the login shell,
   and longer for its background service, before any window opens. With slow shell startup files it looks at every launch

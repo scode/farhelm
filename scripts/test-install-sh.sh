@@ -338,6 +338,7 @@ start_server() {
   cat >"$server_py" <<'PY'
 import http.server
 import os
+import socket
 import sys
 import time
 
@@ -402,13 +403,20 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
 
 os.chdir(root)
-http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()
+server = http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler)
+# Keep a second port bound but never listen on it. Curl gets a real
+# connection refusal and no other test can take the port between requests.
+with socket.socket() as refused:
+    refused.bind(("127.0.0.1", 0))
+    with open(sys.argv[4], "w") as f:
+        print(refused.getsockname()[1], file=f)
+    server.serve_forever()
 PY
 
   SERVER_PORT=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1]); s.close()')
   SERVER_LOG="$WORKDIR/server.log"
   : >"$SERVER_LOG"
-  python3 "$server_py" "$root" "$SERVER_PORT" "$SERVER_LOG" &
+  python3 "$server_py" "$root" "$SERVER_PORT" "$SERVER_LOG" "$WORKDIR/refused-port" &
   SERVER_PID=$!
 
   local tries=100
@@ -1588,7 +1596,8 @@ INSTALL_K1="$HOME_K1/.local/bin"
 mkdir -p "$INSTALL_K1"
 printf '#!/bin/sh\necho my own wrapper\n' >"$INSTALL_K1/farhelm"
 K1_OWN=$(cat "$INSTALL_K1/farhelm")
-run_install "$TOOLCHAIN_FULL" "$HOME_K1" "$BASE/good" 1.2.3
+# Pin a supported shell for the exact text, including basename's treatment of trailing slashes.
+run_install "$TOOLCHAIN_FULL" "$HOME_K1" "$BASE/good" 1.2.3 SHELL=/bin/bash/
 check "K1 (the user's own farhelm): the install exits 0" [ "$RC" -eq 0 ]
 K1_KEPT=$(kept_files "$INSTALL_K1")
 check "K1: exactly one kept copy exists" [ "$(printf '%s\n' "$K1_KEPT" | grep -c .)" -eq 1 ]
@@ -1974,31 +1983,41 @@ done
 # from a verified installer-owned pair, so kept-file notices cannot hide a
 # wrong update classification. The exact update report also rules out the
 # fresh-install feedback invitation, which unattended updates inside the app
-# must not print.
+# must not print. Pin SHELL even in the empty case. Bash as /bin/sh can
+# fill in an unset SHELL from the test runner's account.
 # ===========================================================================
 echo
 echo "== closing-message contract =="
 assert_closing_message_contract() {
-  local label=$1 is_update=$2
+  local label=$1 is_update=$2 login_shell=$3
   local home="$WORKDIR/home-report-$label"
   if [ "$is_update" = yes ]; then
     run_install "$TOOLCHAIN_FULL" "$home" "$BASE/good" 1.2.3
     check "report ($label): update premise succeeds" [ "$RC" -eq 0 ]
     check "report ($label): update premise is the current layout" assert_current_record "$home"
   fi
-  run_install "$TOOLCHAIN_FULL" "$home" "$BASE/good-v2" 1.2.4
+  run_install "$TOOLCHAIN_FULL" "$home" "$BASE/good-v2" 1.2.4 SHELL="$login_shell"
   check "report ($label): install succeeds" [ "$RC" -eq 0 ]
   local expected
   if [ "$is_update" = yes ]; then
     expected='✅ Farhelm 1.2.4 is ready.
 
-   Quit and reopen Farhelm to finish updating. Your sessions keep running.
-   Keep Farhelm in Applications in your home folder for updates.'
+   Quit and reopen Farhelm to finish updating. Your sessions keep running.'
   else
-    expected="✅ Farhelm 1.2.4 is installed.
+    expected='✅ Farhelm 1.2.4 is installed.
 
-   Open Farhelm from Spotlight or ~/Applications.
-   Keep Farhelm in Applications in your home folder for updates.
+   Open Farhelm from Spotlight or ~/Applications.'
+  fi
+  expected+='
+   Keep Farhelm in Applications in your home folder for updates.'
+  if [ "$login_shell" = /opt/homebrew/bin/fish ]; then
+    expected+='
+
+   Farhelm supports only bash and zsh as login shells.
+   With your current shell, agents, terminal tabs or Farhelm itself may fail to start.'
+  fi
+  if [ "$is_update" = no ]; then
+    expected+="
 
 💬 I'd love to hear what you think, even a quick throwaway
    comment. In Farhelm, click ? at the foot of the navigation
@@ -2014,8 +2033,9 @@ assert_closing_message_contract() {
   check "report ($label): redirected stderr has no escapes" not_contains "$ERR" $'\033'
   check "report ($label): no progress on redirected stderr" not_contains "$ERR" 'Downloading Farhelm'
 }
-assert_closing_message_contract fresh no
-assert_closing_message_contract update yes
+assert_closing_message_contract fresh no /bin/zsh
+assert_closing_message_contract update yes ""
+assert_closing_message_contract fish no /opt/homebrew/bin/fish
 
 # NO_COLOR must not be needed to make redirected output safe to consume.
 # Both unset and set cases are covered; the exact-report cases above use unset.
@@ -2052,7 +2072,7 @@ def capture(label, stdout_tty, stderr_tty, no_color=None, linux=False):
     env = dict(PATH=linux_tools if linux else tools,
                HOME=str(Path(work) / ("tty-home-" + label)),
                FARHELM_INSTALL_TEST_BASE_URL=base + "/good",
-               FARHELM_VERSION="1.2.3", TERM="xterm")
+               FARHELM_VERSION="1.2.3", TERM="xterm", SHELL="/bin/bash")
     if no_color is not None:
         env["NO_COLOR"] = no_color
     buffers = [bytearray(), bytearray()]
@@ -2600,6 +2620,22 @@ check "M2 (helm mirror variable set): the download goes to get.farhelm.io over H
   contains "$(head -n 1 "$M2_LOG")" "https://get.farhelm.io/"
 check "M2 (helm mirror variable set): the installer does not mention it" not_contains "$ERR" "FARHELM_RELEASE_BASE_URL"
 
+# The double exits before writing even a status or a curl diagnostic.
+# Each fetch gets just one more attempt to recover that diagnostic and
+# still gives the user a next step if curl stays silent.
+connection_advice='Check your internet connection or proxy settings and try again.'
+assert_missing_status() {
+  local url="https://get.farhelm.io/$1"
+  check "$1: one diagnostic retry at the same URL" [ "$(cat "$M2_LOG")" = "$url
+$url" ]
+  check "$1: missing status still reports a connection failure" [ "$RC:$ERR" = "1:❌ could not reach $url
+$connection_advice" ]
+}
+assert_missing_status v1.2.3/SHA256SUMS
+: >"$M2_LOG"
+run_install "$TOOLS_M2" "$HOME_M2" "" ""
+assert_missing_status latest
+
 # A loopback test URL that redirects to another host must still only talk
 # to this machine: the redirect names remote.invalid, which cannot resolve,
 # so the install only succeeds if every connection was pinned to loopback.
@@ -2610,6 +2646,45 @@ run_install "$TOOLCHAIN_FULL" "$HOME_M3" "$BASE/redirect-remote" 1.2.3
 check "M3 (loopback URL redirecting to another host): install exits 0" [ "$RC" -eq 0 ]
 check "M3 (loopback URL redirecting to another host): the redirected requests reached this machine" \
   [ "$(grep -c 'redirect-real' "$SERVER_LOG")" -gt "$M3_BEFORE" ]
+
+# Pinning a version skips /latest but still needs the site's checksums.
+# Neither failure should suggest a version pin or leave anything in HOME.
+# Match the whole diagnostic so even an error from an EXIT trap fails.
+refused_origin="http://127.0.0.1:$(cat "$WORKDIR/refused-port")"
+refused_rc=0
+curl -q -fsS --noproxy '*' --connect-timeout 5 -o /dev/null "$refused_origin/latest" 2>/dev/null || refused_rc=$?
+check "unreachable origin: curl cannot connect" [ "$refused_rc" -eq 7 ]
+for endpoint in latest SHA256SUMS; do
+  version=""
+  url="$refused_origin/latest"
+  if [ "$endpoint" = SHA256SUMS ]; then
+    version=1.2.3
+    url="$refused_origin/v$version/SHA256SUMS"
+  fi
+  for config in absent present; do
+    home="$WORKDIR/home-refused-$endpoint-$config"
+    mkdir "$home"
+    advice=$connection_advice
+    if [ "$config" = present ]; then
+      # If curl ever reads this file, its diagnostic won't reach us.
+      printf 'stderr = "/dev/null"\n' >"$home/.curlrc"
+      advice+='
+The installer ignores ~/.curlrc. Export https_proxy or CURL_CA_BUNDLE, or set it on the sh side of the pipe.'
+    fi
+    before=$(find_snapshot "$home")
+    run_install "$MAC_TOOLS" "$home" "$refused_origin" "$version"
+    label="unreachable $endpoint (.curlrc $config)"
+    check "$label: exits 1 without a report" [ "$RC:$OUT" = "1:" ]
+    # The wording and elapsed time after curl's error code vary by release.
+    diagnostic=$(printf '%s\n' "$ERR" | grep -m 1 -E '^curl: \(7\) .+' || true)
+    check "$label: includes curl's connection error" [ -n "$diagnostic" ]
+    check "$label: only the cause and applicable advice" [ "$ERR" = "using FARHELM_INSTALL_TEST_BASE_URL=$refused_origin
+❌ could not reach $url
+$diagnostic
+$advice" ]
+    check "$label: HOME unchanged" [ "$(find_snapshot "$home")" = "$before" ]
+  done
+done
 
 # ===========================================================================
 # Scenario: the latest release comes from the origin's /latest (G1-G4).
@@ -2645,7 +2720,25 @@ check "short /latest: premise: the partial body is a valid version prefix" \
 
 HOME_G1="$WORKDIR/home-g1"
 mkdir -p "$HOME_G1"
-run_install "$MAC_TOOLS" "$HOME_G1" "$BASE/latest-good" ""
+# A warning on stderr must never become part of the version we parse.
+# Leave the response and exit code entirely up to the real curl.
+TOOLS_G1="$WORKDIR/toolchain-g1"
+make_toolchain "$TOOLS_G1" curl
+cat >"$TOOLS_G1/curl" <<'CURLEOF'
+#!/bin/sh
+for arg do
+  case "$arg" in
+    */latest)
+      echo 'harmless warning on stderr' >&2
+      touch "$NOISE_MARKER"
+      ;;
+  esac
+done
+exec "$REAL_CURL" "$@"
+CURLEOF
+chmod 755 "$TOOLS_G1/curl"
+run_install "$TOOLS_G1" "$HOME_G1" "$BASE/latest-good" "" REAL_CURL="$MAC_TOOLS/curl" NOISE_MARKER="$WORKDIR/noise"
+check "G1: curl printed a warning fetching /latest" [ -f "$WORKDIR/noise" ]
 check "G1: an unpinned install exits 0" [ "$RC" -eq 0 ]
 check "G1: it asked the origin for /latest" contains "$(cat "$SERVER_LOG")" "GET /latest-good/latest "
 check "G1: it fetched the checksums of the tag /latest named" \
