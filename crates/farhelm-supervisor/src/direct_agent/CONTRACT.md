@@ -682,7 +682,7 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
   undelivered entry. Warn on broken-stdin loss (which fails a start whose agent outlives it by five seconds) and
   uncheckpointed loss after reconnect (detail). On a Codex protocol failure withdraw unsafe writes still in the
   runtime's hands. Hold the old root's unsubscribe and the new one's first prompt until capture withdrawal. Publish live
-  permission changes only after durable acceptance.
+  permission changes only after durable acceptance. Save a distinct SDK UUID with each Claude (Farhelm) dispatch.
 - R-2G0T3: Pending permission requests survive viewer disconnects and supervisor restarts with their fixed arrival
   action and options independent of trimmed history. On Codex allow only exact pending edits and explicit turn-scoped
   access, including for verified child turns. Decline commands. Withdraw a changed proposal. After lost output use
@@ -789,19 +789,22 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
   the runtime's prompt queue (R-ACCKR) unless retracted, and refuse past its bounds or while waiting, ended,
   backpressured, or unreadable (detail).
 - R-S4ME6: A steer joins the turn the viewer saw, keeping its clock, or comes back without starting a turn. Explicit
-  Queue waits for a new turn. Child requests and nonblocking forms hold neither back. For agents that split, a prompt
-  during a turn ends the open turn as superseded (with no `finished_at_ms`) in the same step and starts the new one
-  (carrying over running tool calls), except while a permission request or a form is pending or after a cancel (detail).
+  Queue waits for a new turn. Claude (Farhelm) always waits. Only a matching root result finishes a dispatched prompt.
+  Keep waiting through a pickup timeout, an outstanding interrupt or reported queued work. Autonomous replies have their
+  own clock (detail). Child requests and nonblocking forms hold neither back. For agents that split, a prompt during a
+  turn ends the open turn as superseded (with no `finished_at_ms`) in the same step and starts the new one (carrying
+  over running tool calls), except while a permission request or a form is pending or after a cancel (detail).
 - R-ACCKR: During a live ACP permission change refuse new prompts from every sender before queueing, by ID where
   applicable. Otherwise prompts the agent cannot take yet wait in one queue in arrival order (steers go first during
   their turn, up to 16 prompts and 128 KiB, refusing past either). Each keeps one ID across queue updates, release and
   adoption. Every change reaches live viewers as one whole-queue update. Record every open prompt and the 64 most
   recently accepted settled ones by prompt ID in acceptance order, tracking which an accepted checkpoint holds. Refuse
   repeated IDs still in the record or undelivered list and new prompts while 64 or more sent prompts lack evidence of a
-  read (evidence and settlement in detail). Return protocol refusals and expired steers by ID to the sending attachment
-  if still present. Keep other prompts the agent did not get or may not have got, with their text and file paths, in a
-  separate list across Restart. Warn for each prompt, distinguishing possible from certain loss and quoting its escaped
-  start when available. Count its files and advise adding only those missing on recall. Give totals for several prompts
+  read (evidence and settlement in detail). Claude (Farhelm) requires the input UUID on a root reply and echoes the
+  prompt before the turn starts. Return protocol refusals and expired steers by ID to the sending attachment if still
+  present. Keep other prompts the agent did not get or may not have got, with their text and file paths, in a separate
+  list across Restart. Warn for each prompt, distinguishing possible from certain loss and quoting its escaped start
+  when available. Count its files and advise adding only those missing on recall. Give totals for several prompts
   together (bounds and accepted gaps in detail).
 
 ## Rules
@@ -1425,6 +1428,9 @@ Persist the intent, replacement or cancellation and dispatch boundary before rep
 live conversation. Invalidate undispatched requests when authority expires. Reconcile a dispatched request by ID and
 authoritative evidence on recovery. Withhold unsafe work while an outcome is uncertain. Never resend an ambiguous
 change. Stop remains available.
+
+Each Claude (Farhelm) prompt write pairs the private submission ID with a fresh SDK input UUID. Only the UUID goes to
+the adapter. Retain that association across adoption. Never retry on timeout.
 
 Each Codex prompt write carries the submission ID and a separate supervisor-minted ID for `clientUserMessageId`
 (R-QEZRK). Only the second goes to Codex. It must fit a stream ID and be unique among the outstanding writes. A reply
@@ -2985,6 +2991,13 @@ test:/crates/farhelm/tests/e2e/direct_agents.rs::a_prompt_during_a_turn_goes_at_
 
 ### R-S4ME6: Prompts during a turn
 
+**Claude (Farhelm).** Never send mid-turn. Warn if pickup remains unconfirmed after a minute. Neither a timeout nor an
+idle notification proves a prompt finished. Wait for a root result naming its input UUID (R-ACCKR). An interrupt goes
+out once per turn. Wait for its receipt too, in either order, and hold further input while Claude reports queued turns.
+An interrupt request alone doesn't prove cancellation. Report a failed model call even in a successful result envelope.
+When Claude starts work on its own, start timing at the first root reply output. An empty bookkeeping result alone opens
+no turn.
+
 The session advertises `Wait`, `Split` or `Steer`. A waiting agent takes no prompt until the open turn ends.
 
 **Codex (Steer).** An explicit Queue waits for a new turn, as does a prompt that names no observed turn. Only a default
@@ -3039,7 +3052,9 @@ user answers it, or until it is withdrawn (its turn ended, R-HCKBW). A viewer ca
 still queued (R-HCKBW). The runtime never reorders or takes back a prompt already taken for delivery to the agent
 (R-PXT0D).
 
-enforced_by: test:codex/tests.rs::a_child_wait_never_holds_the_root, test:codex/tests.rs::one_prompt_has_one_fate,
+enforced_by: test:claude/turns.rs::late_receipt_after_silence,
+test:claude/turns.rs::interrupt_and_result_in_either_order, test:claude/turns.rs::autonomous_turn_has_its_own_clock,
+test:codex/tests.rs::a_child_wait_never_holds_the_root, test:codex/tests.rs::one_prompt_has_one_fate,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_prompt_during_a_turn_ends_it_and_goes_at_once_to_an_agent_that_takes_one,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::an_agent_cannot_report_supersession,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::prompts_wait_while_a_permission_is_pending_or_a_cancel_was_sent,
@@ -3080,6 +3095,11 @@ launch's first prompt before it goes out), or sent (in the write-ahead record or
 With 64 or more sent and unread, refuse a new prompt saying the agent is not reading. A prompt taken back is settled.
 When a run ends, fails or loses its session, an open prompt never handed over is undelivered, and one handed over is
 uncertain. A prompt the host discards is undelivered even on a continuing run.
+
+For Claude (Farhelm), echo the prompt before starting the turn. A stream event, assistant message or result on the
+current root proves pickup only for the input UUIDs it names. One result can cover several prompts or none. An echo, a
+write or child activity proves nothing. Check the sequence of results across the whole process, including results
+without input IDs. A gap means lost output.
 
 For Codex, a successful start reply or the root user message echoing the supervisor's `clientUserMessageId` proves a
 read. A steer needs its own accepted reply naming the expected turn. During recovery only, a root `userMessage` with
@@ -3150,7 +3170,8 @@ following it takes its list with it (R-8D35C). Once the host is gone the supervi
 Restarts, including an unreachable replacement, until a new host takes over (R-KTME5) or the supervisor's own exit
 (R-VVYHG).
 
-enforced_by: test:codex/tests.rs::recovery_settles_a_steer_before_releasing_the_queue,
+enforced_by: test:claude/input.rs::merged_inputs_survive_adoption, test:claude/input.rs::only_root_evidence_counts,
+test:claude/input.rs::pickup_is_atomic, test:codex/tests.rs::recovery_settles_a_steer_before_releasing_the_queue,
 test:codex/tests/switch.rs::settlement_releases_the_queue,
 test:codex/recovery.rs::a_delivery_receipt_is_the_client_id_of_a_user_message,
 test:codex/requests/tests.rs::a_child_does_not_hold_the_root,

@@ -1,0 +1,591 @@
+//! An SDK result is the end of a unit of work, which needn't be
+//! the user's. In particular, Claude can react to a task notification
+//! between the dispatch of a prompt and the first reply naming it.
+
+use super::super::driver::{Effects, OutboundKind};
+use super::super::prompts::QueuedPrompt;
+use super::input::Inputs;
+use super::wire::Command;
+use farhelm_proto::direct_agent::{ActiveTurn, DirectAgentOutput as Event, NoticeKind, StopReason};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+/// A submit hook can swallow a prompt. Don't wait silently forever,
+/// and don't infer failure from a slow first reply either.
+const PICKUP_MS: u64 = 60_000;
+const INVALID: &str = "Claude didn't report how the turn ended.";
+
+/// Keep the SDK identity after pickup so a repeated stamp on the result
+/// still closes the right turn. A turn Claude started has no submission.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Submission {
+    prompt: String,
+    sdk: String,
+    pickup_deadline: Option<u64>,
+}
+
+/// An interrupt is a request. Keep the clock and stop target until
+/// Claude supplies the outcome, even after receiving the receipt.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Turn {
+    active: ActiveTurn,
+    submission: Option<Submission>,
+    interrupted: bool,
+}
+
+/// Root work can still hold the queue after its visible clock stops.
+/// Save both so adoption cannot release a waiting prompt too soon.
+#[derive(Default, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Turns {
+    pub(super) inputs: Inputs,
+    last: u64,
+    open: Option<Turn>,
+    /// A result can precede the interrupt receipt. The next prompt
+    /// mustn't become the target of an interrupt still in transit.
+    interrupt_pending: bool,
+    sdk_queued: bool,
+}
+
+impl Turns {
+    /// The runtime uses this same identity for the live stop button
+    /// and the one shown after adoption.
+    pub(super) fn active(&self) -> Option<ActiveTurn> {
+        self.open.as_ref().map(|turn| turn.active)
+    }
+
+    /// The shared queue may have other holds (setup, approvals or a
+    /// clear). This answers only whether the root can take new work.
+    pub(super) fn busy(&self) -> bool {
+        self.open.is_some() || self.sdk_queued || self.interrupt_pending
+    }
+
+    /// A stop addressed to an old prompt must never interrupt its successor.
+    pub(super) fn prompt_turn(&self, prompt: &str) -> Option<u64> {
+        let turn = self.open.as_ref()?;
+        (turn.submission.as_ref()?.prompt == prompt).then_some(turn.active.turn)
+    }
+
+    /// Allocate a clock only at dispatch, never when the prompt joins
+    /// the queue. Its echo and start both precede any SDK output.
+    pub(super) fn dispatch(
+        &mut self,
+        session: &str,
+        prompt: &QueuedPrompt,
+        now: u64,
+        out: &mut Effects,
+    ) -> Result<(), &'static str> {
+        if self.busy() {
+            return Err("Claude is still working.");
+        }
+        let turn = self.last.checked_add(1).ok_or("Too many turns.")?;
+        let sdk = self.inputs.send(session, prompt, turn, now, out)?;
+        self.last = turn;
+        self.open = Some(Turn {
+            active: ActiveTurn {
+                turn,
+                started_at_ms: now,
+                uncertain: false,
+            },
+            submission: Some(Submission {
+                prompt: prompt.prompt_id.clone().expect("checked at dispatch"),
+                sdk,
+                pickup_deadline: Some(now.saturating_add(PICKUP_MS)),
+            }),
+            interrupted: false,
+        });
+        Ok(())
+    }
+
+    /// Observe the first actual output of an autonomous turn. A session
+    /// state update alone can just be bookkeeping for an earlier result.
+    fn autonomous(&mut self, out: &mut Effects) -> Result<(), &'static str> {
+        self.last = self.last.checked_add(1).ok_or("Too many turns.")?;
+        let started_at_ms = out.event_time.unwrap_or_default();
+        self.open = Some(Turn {
+            active: ActiveTurn {
+                turn: self.last,
+                started_at_ms,
+                uncertain: false,
+            },
+            submission: None,
+            interrupted: false,
+        });
+        out.event(Event::TurnStarted {
+            turn: self.last,
+            started_at_ms,
+        });
+        Ok(())
+    }
+
+    /// Once pickup is established there is no time limit on the reply.
+    pub(super) fn deadline(&self) -> Option<u64> {
+        self.open.as_ref()?.submission.as_ref()?.pickup_deadline
+    }
+
+    /// Expiry changes neither the prompt record nor permission to send
+    /// the next prompt. A late reply can still establish pickup.
+    pub(super) fn expire(&mut self, now: u64, out: &mut Effects) {
+        if self.deadline().is_some_and(|at| at <= now)
+            && let Some(submission) = self.open.as_mut().and_then(|t| t.submission.as_mut())
+        {
+            submission.pickup_deadline = None;
+            out.notice(
+                NoticeKind::Warning,
+                "Claude hasn't confirmed reading the prompt. Later prompts will wait. Sending it again could repeat work."
+                    .into(),
+            );
+        }
+    }
+
+    /// Escape and a policy failure can race. Send at most one interrupt
+    /// for a turn even if its receipt reports failure.
+    pub(super) fn interrupt(&mut self, out: &mut Effects) -> Result<(), &'static str> {
+        let turn = self.open.as_mut().ok_or("Claude has no open turn.")?;
+        if turn.interrupted {
+            return Err(
+                "Farhelm already asked Claude to interrupt this turn. Use Stop to end the session.",
+            );
+        }
+        if self.interrupt_pending {
+            return Err(
+                "Claude is still handling the previous interrupt. Try again when it finishes.",
+            );
+        }
+        Command::Interrupt
+            .send(out, OutboundKind::Cancel)
+            .map_err(|_| INVALID)?;
+        turn.interrupted = true;
+        self.interrupt_pending = true;
+        Ok(())
+    }
+
+    /// A local refusal leaves stdin usable. The runtime records the
+    /// loss and defers any further dispatch to an admitted step.
+    pub(super) fn lost(&mut self, id: &str, out: &mut Effects) {
+        self.inputs.forget(id);
+        if self.prompt_turn(id).is_some() {
+            out.notice(NoticeKind::Error, "The prompt didn't reach Claude.".into());
+            self.finish(StopReason::Error, None, out);
+        }
+    }
+
+    /// Even a successful receipt doesn't say whether the turn stopped.
+    /// The SDK can explicitly report that inputs remain queued.
+    pub(super) fn receipt(
+        &mut self,
+        failed: bool,
+        queued: Option<&[String]>,
+        out: &mut Effects,
+    ) -> Result<(), &'static str> {
+        if !std::mem::take(&mut self.interrupt_pending) {
+            return Err("Claude sent an unexpected interrupt response.");
+        }
+        if failed || queued.is_none() {
+            out.notice(
+                NoticeKind::Warning,
+                "Claude didn't confirm the interrupt. Work may continue.".into(),
+            );
+        } else if let Some(ids) = queued.filter(|ids| !ids.is_empty()) {
+            // Even a listed prompt can be subject to the SDK's
+            // first-command abort latch. Don't retry the interrupt.
+            let ours = self
+                .open
+                .as_ref()
+                .and_then(|turn| turn.submission.as_ref())
+                .is_some_and(|s| ids.contains(&s.sdk));
+            out.notice(
+                NoticeKind::Warning,
+                if ours {
+                    "Claude still had this prompt queued at the interrupt. It may run. Use Stop to end the session."
+                } else {
+                    "Claude still has queued input. Work may continue."
+                }.into(),
+            );
+        }
+        Ok(())
+    }
+
+    /// Process all SDK events in order. The caller handles session
+    /// transitions and checks policy before releasing any waiting input.
+    /// Return true only for evidence naming the current user submission.
+    pub(super) fn observe(
+        &mut self,
+        event: &Value,
+        session: &str,
+        out: &mut Effects,
+    ) -> Result<bool, &'static str> {
+        // A fatal startup result can omit both counters. The adapter
+        // deliberately withholds the associated raw error text.
+        if event["type"] == "result" && !event["startup_failure_reason"].is_null() {
+            return Err(match event["startup_failure_reason"].as_str() {
+                Some("config_file_invalid") => {
+                    "Claude couldn't read its configuration. Check Claude Code on the session host."
+                }
+                Some("org_signin_ended" | "gateway_signin_required") => {
+                    "Sign in to Claude Code on the session host and try again."
+                }
+                Some("resume_target_not_found") => {
+                    "Claude couldn't find the saved conversation on the session host."
+                }
+                _ => "Claude couldn't start. Check Claude Code on the session host.",
+            });
+        }
+        let active = self.open.as_mut().and_then(|turn| turn.submission.as_mut());
+        let matched =
+            self.inputs
+                .observe(event, session, active.as_ref().map(|s| s.sdk.as_str()), out)?;
+        if !super::root(event, session) {
+            return Ok(false);
+        }
+        if let Some(submission) = active
+            && matched
+        {
+            submission.pickup_deadline = None;
+        }
+        match event["type"].as_str() {
+            Some("stream_event" | "assistant") if self.open.is_none() => self.autonomous(out)?,
+            Some("result") => {
+                self.sdk_queued = event["queued_turn_count"].as_u64().ok_or(INVALID)? > 0;
+                let closing = self
+                    .open
+                    .as_ref()
+                    .filter(|t| t.submission.is_none() || matched);
+                let interrupted =
+                    self.interrupt_pending || self.open.as_ref().is_some_and(|t| t.interrupted);
+                let reason = outcome(event, interrupted, out)?;
+                if closing.is_none() {
+                    return Ok(false);
+                }
+                self.finish(reason, out.event_time, out);
+            }
+            _ => {}
+        }
+        Ok(matched)
+    }
+
+    /// A synthetic close has no reliable finish time. A real result
+    /// observed during journal replay is likewise undated.
+    fn finish(&mut self, stop_reason: StopReason, at: Option<u64>, out: &mut Effects) {
+        if let Some(turn) = self.open.take() {
+            out.event(Event::TurnFinished {
+                turn: turn.active.turn,
+                stop_reason,
+                finished_at_ms: at.filter(|_| !turn.active.uncertain),
+            });
+        }
+    }
+}
+
+/// A successful SDK envelope can still describe a failed model call.
+/// Never quote raw errors or claim an execution failure was the user's stop.
+fn outcome(
+    event: &Value,
+    interrupted: bool,
+    out: &mut Effects,
+) -> Result<StopReason, &'static str> {
+    let error = event["is_error"].as_bool().ok_or(INVALID)?;
+    let subtype = event["subtype"].as_str().ok_or(INVALID)?;
+    let message = match event["terminal_reason"].as_str() {
+        Some("aborted_streaming" | "aborted_tools") if interrupted => {
+            return Ok(StopReason::Cancelled);
+        }
+        Some("hook_stopped" | "stop_hook_prevented") => "A Claude hook stopped the turn.",
+        Some("budget_exhausted") => "Claude reached its spending limit.",
+        Some("five_hour_line_reached") => "Claude reached a usage limit.",
+        Some("blocking_limit" | "rapid_refill_breaker") => {
+            "Claude reached a limit and stopped the turn."
+        }
+        Some("prompt_too_long") => "The prompt exceeded Claude's context window.",
+        Some("api_error" | "model_error") => "Claude couldn't get a reply from the model.",
+        Some("max_turns") => return Ok(StopReason::MaxTurnRequests),
+        _ if subtype == "error_max_turns" => return Ok(StopReason::MaxTurnRequests),
+        _ if subtype == "error_max_budget_usd" => "Claude reached its spending limit.",
+        Some("completed") if error => "Claude finished the turn with an error.",
+        Some("completed" | "background_requested" | "conversation_ended") | None
+            if subtype == "success" && !error =>
+        {
+            return Ok(match event["stop_reason"].as_str() {
+                Some("max_tokens") => StopReason::MaxTokens,
+                Some("refusal") => StopReason::Refusal,
+                _ => StopReason::EndTurn,
+            });
+        }
+        _ => "Claude couldn't finish the turn.",
+    };
+    out.notice(NoticeKind::Error, message.into());
+    Ok(StopReason::Error)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    const SESSION: &str = "407d5934-84d9-4802-b662-d78a1e80c30e";
+
+    /// Take the UUID from the actual write. The private ID is used only
+    /// to check the stop target and the read notification.
+    fn started() -> (Turns, String) {
+        let mut turns = Turns::default();
+        let mut out = Effects::observed(10);
+        let prompt = QueuedPrompt {
+            prompt_id: Some("one".into()),
+            text: "hello".into(),
+            attachments: vec![],
+            recordings: vec![],
+            intent: Default::default(),
+            steer_turn: None,
+        };
+        turns.dispatch(SESSION, &prompt, 10, &mut out).unwrap();
+        assert_eq!(turns.prompt_turn("one"), Some(1));
+        assert_eq!(out.outbound.len(), 1);
+        let command: Value = serde_json::from_slice(&out.outbound[0].bytes).unwrap();
+        (turns, command["id"].as_str().unwrap().into())
+    }
+
+    /// An autonomous result carries no submission ID. Give it the
+    /// same result counter as every other message ending a turn.
+    fn result(index: u64) -> Value {
+        json!({"type":"result","result_index":index,"session_id":SESSION,"subtype":"success",
+            "is_error":false,"queued_turn_count":0,"terminal_reason":"completed","stop_reason":"end_turn"})
+    }
+
+    /// Idle can arrive after the next dispatch. Even an unrelated result
+    /// followed by a timeout mustn't release the next waiting prompt.
+    #[farhelm_testtrace::test]
+    fn late_receipt_after_silence() {
+        let (mut turns, sdk) = started();
+        let mut out = Effects::observed(70_000);
+        for event in [
+            result(0),
+            json!({"type":"system","subtype":"session_state_changed","state":"idle","session_id":SESSION}),
+            json!({"type":"assistant","parent_tool_use_id":"child","session_id":SESSION,"user_message_uuid":sdk}),
+        ] {
+            assert!(!turns.observe(&event, SESSION, &mut out).unwrap());
+        }
+        assert_eq!(turns.deadline(), Some(60_010));
+        turns.expire(60_009, &mut out);
+        assert!(out.is_empty());
+        turns.expire(60_010, &mut out);
+        turns.expire(65_000, &mut out);
+        assert!(matches!(
+            &out.events[..],
+            [Event::Notice {
+                kind: NoticeKind::Warning,
+                ..
+            }]
+        ));
+        assert!(out.outbound.is_empty());
+        assert_eq!(turns.deadline(), None);
+        assert!(turns.busy());
+        let mut reply = result(1);
+        reply["user_message_uuid"] = json!(sdk);
+        assert!(turns.observe(&reply, SESSION, &mut out).unwrap());
+        assert_eq!(out.read_prompts, ["one"]);
+        assert!(!turns.busy());
+        assert!(matches!(
+            out.events.last(),
+            Some(Event::TurnFinished {
+                turn: 1,
+                stop_reason: StopReason::EndTurn,
+                finished_at_ms: Some(70_000)
+            })
+        ));
+    }
+
+    /// Whichever arrives first, an interrupt and a result must both
+    /// settle before the next dispatch. Adoption mustn't repeat Escape.
+    #[farhelm_testtrace::test]
+    fn interrupt_and_result_in_either_order() {
+        for receipt_first in [true, false] {
+            let (mut turns, sdk) = started();
+            let mut out = Effects::default();
+            turns.interrupt(&mut out).unwrap();
+            let mut turns: Turns =
+                serde_json::from_value(serde_json::to_value(turns).unwrap()).unwrap();
+            assert!(turns.interrupt(&mut out).is_err());
+            assert_eq!(out.outbound.len(), 1);
+            assert_eq!(out.outbound[0].kind, OutboundKind::Cancel);
+            if receipt_first {
+                turns.receipt(false, Some(&[]), &mut out).unwrap();
+                assert!(turns.busy());
+                assert_eq!(turns.prompt_turn("one"), Some(1));
+            }
+            let mut reply = result(0);
+            reply["user_message_uuid"] = json!(sdk);
+            reply["terminal_reason"] = json!("aborted_tools");
+            turns.observe(&reply, SESSION, &mut out).unwrap();
+            assert_eq!(turns.prompt_turn("one"), None);
+            assert!(matches!(
+                &out.events[..],
+                [Event::TurnFinished {
+                    turn: 1,
+                    stop_reason: StopReason::Cancelled,
+                    finished_at_ms: None
+                }]
+            ));
+            if !receipt_first {
+                assert!(turns.busy());
+                turns.receipt(false, Some(&[]), &mut out).unwrap();
+            }
+            assert!(!turns.busy());
+        }
+    }
+
+    /// Escape can hit notification work before the prompt starts.
+    /// Warn about that exact prompt, without treating the notification's
+    /// abort as a failure or claiming a second interrupt went out.
+    #[farhelm_testtrace::test]
+    fn interrupt_misses_the_queued_prompt() {
+        let (mut turns, sdk) = started();
+        let mut out = Effects::default();
+        turns.interrupt(&mut out).unwrap();
+        turns
+            .receipt(false, Some(std::slice::from_ref(&sdk)), &mut out)
+            .unwrap();
+        let mut abort = result(0);
+        abort["terminal_reason"] = json!("aborted_streaming");
+        turns.observe(&abort, SESSION, &mut out).unwrap();
+        assert!(
+            matches!(&out.events[..], [Event::Notice{kind: NoticeKind::Warning, text}] if text.contains("this prompt"))
+        );
+        assert_eq!(turns.prompt_turn("one"), Some(1));
+        assert!(turns.interrupt(&mut out).unwrap_err().contains("Stop"));
+        assert_eq!(out.outbound.len(), 1);
+        let mut reply = result(1);
+        reply["user_message_uuid"] = json!(sdk);
+        turns.observe(&reply, SESSION, &mut out).unwrap();
+        assert!(matches!(
+            out.events.last(),
+            Some(Event::TurnFinished {
+                stop_reason: StopReason::EndTurn,
+                ..
+            })
+        ));
+    }
+
+    /// Claude can start its own work before the receipt for an earlier
+    /// turn. Refuse Escape until it can address that new turn.
+    #[farhelm_testtrace::test]
+    fn interrupt_during_an_older_receipt() {
+        let (mut turns, sdk) = started();
+        let mut out = Effects::observed(100);
+        turns.interrupt(&mut out).unwrap();
+        let mut reply = result(0);
+        reply["user_message_uuid"] = json!(sdk);
+        turns.observe(&reply, SESSION, &mut out).unwrap();
+        turns
+            .observe(
+                &json!({"type":"assistant","session_id":SESSION}),
+                SESSION,
+                &mut out,
+            )
+            .unwrap();
+        assert_eq!(turns.active().unwrap().turn, 2);
+        assert!(turns.interrupt(&mut out).unwrap_err().contains("previous"));
+        assert_eq!(out.outbound.len(), 1);
+        turns.receipt(false, Some(&[]), &mut out).unwrap();
+        turns.interrupt(&mut out).unwrap();
+        assert_eq!(out.outbound.len(), 2);
+    }
+
+    /// A local loss can only close its provisional turn, with no
+    /// duration and no input sent while the runtime settles the loss.
+    #[farhelm_testtrace::test]
+    fn unwritten_prompt_retires_its_clock() {
+        let (mut turns, _) = started();
+        let mut out = Effects::observed(100);
+        turns.lost("other", &mut out);
+        assert!(turns.busy());
+        assert!(out.is_empty());
+        turns.lost("one", &mut out);
+        assert!(!turns.busy());
+        assert!(out.outbound.is_empty());
+        assert!(matches!(
+            out.events.last(),
+            Some(Event::TurnFinished {
+                turn: 1,
+                stop_reason: StopReason::Error,
+                finished_at_ms: None
+            })
+        ));
+    }
+
+    /// Fatal startup results don't have normal counters. Keep the
+    /// actionable diagnosis without forwarding configuration contents.
+    #[farhelm_testtrace::test]
+    fn startup_failure_precedes_sequence_checks() {
+        let mut turns = Turns::default();
+        let mut out = Effects::default();
+        let event = json!({"type":"result","startup_failure_reason":"config_file_invalid","errors":["private"]});
+        let message = turns.observe(&event, SESSION, &mut out).unwrap_err();
+        assert!(message.contains("configuration"));
+        assert!(!message.contains("private"));
+        assert!(out.is_empty());
+    }
+
+    /// The success subtype alone can't distinguish a clean end from
+    /// a hook or provider failure. Don't guess which limit was reached.
+    #[farhelm_testtrace::test]
+    fn distinguish_terminal_reasons() {
+        for (reason, error, expected, detail) in [
+            ("rapid_refill_breaker", true, StopReason::Error, "a limit"),
+            ("blocking_limit", true, StopReason::Error, "a limit"),
+            (
+                "five_hour_line_reached",
+                true,
+                StopReason::Error,
+                "usage limit",
+            ),
+            ("hook_stopped", false, StopReason::Error, "hook"),
+            ("completed", true, StopReason::Error, "with an error"),
+            ("background_requested", false, StopReason::EndTurn, ""),
+            ("conversation_ended", false, StopReason::EndTurn, ""),
+            ("max_turns", true, StopReason::MaxTurnRequests, ""),
+        ] {
+            let mut event = result(0);
+            event["terminal_reason"] = json!(reason);
+            event["is_error"] = json!(error);
+            let mut out = Effects::default();
+            assert_eq!(outcome(&event, false, &mut out), Ok(expected), "{reason}");
+            if detail.is_empty() {
+                assert!(out.is_empty());
+            } else {
+                assert!(
+                    matches!(&out.events[..], [Event::Notice{kind:NoticeKind::Error,text}] if text.contains(detail))
+                );
+            }
+        }
+    }
+
+    /// Start the autonomous clock on the first reply. A success
+    /// envelope can carry an API failure. Preserve the error
+    /// without copying diagnostics. Queued work still holds the next send.
+    #[farhelm_testtrace::test]
+    fn autonomous_turn_has_its_own_clock() {
+        let mut turns = Turns::default();
+        let mut out = Effects::observed(123);
+        let event = json!({"type":"assistant","session_id":SESSION});
+        turns.observe(&event, SESSION, &mut out).unwrap();
+        assert_eq!(turns.active().unwrap().started_at_ms, 123);
+        let mut reply = result(0);
+        reply["terminal_reason"] = json!("api_error");
+        reply["queued_turn_count"] = json!(1);
+        reply["errors"] = json!(["private"]);
+        turns.observe(&reply, SESSION, &mut out).unwrap();
+        assert!(matches!(&out.events[..], [
+            Event::TurnStarted{turn:1,..},
+            Event::Notice{kind:NoticeKind::Error,text},
+            Event::TurnFinished{turn:1,stop_reason:StopReason::Error,..}
+        ] if !text.contains("private")));
+        assert!(turns.active().is_none());
+        assert!(turns.busy());
+        turns.observe(&result(1), SESSION, &mut out).unwrap();
+        assert!(!turns.busy());
+        assert!(out.read_prompts.is_empty());
+        assert_eq!(out.events.len(), 3);
+    }
+}
