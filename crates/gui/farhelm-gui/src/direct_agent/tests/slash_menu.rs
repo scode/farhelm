@@ -1092,6 +1092,156 @@ fn the_whole_command_wins_over_a_longer_name(cx: &mut TestAppContext) {
     assert_eq!(h.sent(), [send_prompt("/review")]);
 }
 
+/// An unavailable restoration can become available between keystrokes.
+/// Neither Tab nor the frozen command list may leave a dead choice behind.
+#[test]
+fn permission_clear_refreshes_after_work_ends() {
+    for (tab, reconnect) in [(false, false), (true, false), (true, true)] {
+        crate::launcher::view_tests::with_real_text_system(|cx| {
+            let mut h = harness(cx);
+            let mut meta = live_permission();
+            let offer = meta.permissions.as_mut().unwrap();
+            offer.restore_on_clear = Some(offer.choices[0].clone());
+            let mut busy = meta.clone();
+            let old = busy.permissions.as_mut().unwrap();
+            old.binding = None;
+            old.unavailable = Some("Wait for the agent.".into());
+            h.open_menu(busy, if tab { "/cle" } else { "/clear" });
+            if tab {
+                keys(h.cx, "tab");
+                h.present();
+            }
+            h.menu_stands_still();
+            keys(h.cx, "enter");
+            assert!(h.helm.commands().is_empty());
+            if reconnect {
+                reattach_undrawn(&mut h, advertising(snapshot(vec![], None, vec![]), meta));
+            } else {
+                h.send(DirectAgentOutput::SessionMetaUpdated(meta));
+            }
+            h.present();
+            assert_eq!(h.draft_text(), "/clear", "tab {tab}, reconnect {reconnect}");
+            keys(h.cx, "enter");
+            h.present();
+            h.menu_stands_still();
+            assert!(h.menu_open(), "tab {tab}, reconnect {reconnect}");
+            assert!(h.helm.commands().is_empty());
+            keys(h.cx, "enter");
+            let sent = h.helm.commands();
+            assert_eq!(sent.len(), 1, "tab {tab}, reconnect {reconnect}");
+            assert_eq!(sent[0].method, farhelm_helm_client::Method::Post);
+            assert_eq!(sent[0].path, "/api/sessions/s1/permissions");
+            assert_eq!(sent[0].body.as_ref().unwrap()["target"], "restore_on_clear");
+            assert!(h.sent().is_empty());
+        });
+    }
+}
+
+/// Escape leaves the text in place. A typed clear cannot authorize
+/// restoring Full access while its disclosure is no longer on screen.
+#[test]
+fn permission_clear_reopens_after_escape_before_restoring_full_access() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        let mut meta = live_permission();
+        let offer = meta.permissions.as_mut().unwrap();
+        offer.current = Some("read-only".into());
+        offer.restore_on_clear = Some(offer.choices[0].clone());
+        h.open_menu(meta, "/clear");
+        keys(h.cx, "escape");
+        h.present();
+        assert!(!test_support::drawn(h.cx, slash::MENU_ID));
+        keys(h.cx, "enter");
+        h.present();
+        h.menu_stands_still();
+        assert!(h.helm.commands().is_empty());
+        assert!(h.sent().is_empty());
+        assert!(
+            test_support::label(h.cx, "direct-agent-slash-clear")
+                .is_some_and(|text| text.contains("Permissions return to Full access"))
+        );
+        keys(h.cx, "enter");
+        let (_, body) = test_support::one_command(
+            &mut h.helm,
+            farhelm_helm_client::Method::Post,
+            "/api/sessions/s1/permissions",
+        );
+        assert_eq!(body["target"], "restore_on_clear");
+        assert!(h.sent().is_empty());
+    });
+}
+
+/// Returning to broader launch permissions is itself a grant. A fast
+/// Enter may reveal the restoration, but only a fresh press may send it.
+#[test]
+fn permission_clear_requires_the_restoration_to_be_shown() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        let mut meta = live_permission();
+        let offer = meta.permissions.as_mut().unwrap();
+        offer.current = Some("read-only".into());
+        offer.restore_on_clear = Some(offer.choices[0].clone());
+        h.attach(advertising(snapshot(vec![], None, vec![]), meta));
+        h.choose();
+        h.type_in("/clear");
+        h.enter_before_next_frame();
+        h.present();
+        h.menu_stands_still();
+        assert!(h.helm.commands().is_empty());
+        assert!(h.sent().is_empty());
+        keys(h.cx, "enter");
+        let (id, body) = test_support::one_command(
+            &mut h.helm,
+            farhelm_helm_client::Method::Post,
+            "/api/sessions/s1/permissions",
+        );
+        assert_eq!(body["target"], "restore_on_clear");
+        assert!(h.sent().is_empty());
+
+        // The event stream can beat the HTTP receipt. A late receipt
+        // must not start holding prompts for a clear that already failed.
+        h.send(DirectAgentOutput::ClearRefused {
+            text: "Could not start a new conversation.".into(),
+        });
+        h.present();
+        h.helm.reply(id, 200, Some(body["request"].clone()));
+        settle(h.cx);
+        h.present();
+        h.replace_and_enter("next");
+        assert_eq!(h.sent(), [send_prompt("next")]);
+    });
+}
+
+/// Voice upload can finish while a different viewer is changing modes.
+/// The recording and the draft must survive both the wait and its end.
+#[gpui::test]
+fn permission_switch_holds_voice_and_editor_input(cx: &mut TestAppContext) {
+    use farhelm_proto::direct_agent::permissions::*;
+    let mut h = harness(cx);
+    let mut meta = live_permission();
+    let offer = meta.permissions.as_mut().unwrap();
+    offer.scope = PermissionScope::Immediately;
+    h.attach(advertising(snapshot(vec![], None, vec![]), meta.clone()));
+    h.choose();
+    let upload = h.voice_upload("Listen");
+    meta.permissions.as_mut().unwrap().pending = Some(PendingPermissionChange {
+        request: [8; 16],
+        choice: "native".into(),
+        dispatched: true,
+    });
+    h.send(DirectAgentOutput::SessionMetaUpdated(meta.clone()));
+    upload.answer(Ok("/srv/voice-1.wav".into()));
+    h.present();
+    keys(h.cx, "enter");
+    assert!(h.sent().is_empty());
+    meta.permissions.as_mut().unwrap().pending = None;
+    h.send(DirectAgentOutput::SessionMetaUpdated(meta));
+    h.present();
+    assert!(h.sent().is_empty());
+    assert_eq!(h.draft_text(), "Listen");
+    assert_eq!(h.read(|v, _| v.chips()), ["/srv/voice-1.wav"]);
+}
+
 /// A fast typist hasn't seen a menu for this draft yet. One Enter should run Farhelm's command
 /// exactly once, even when the agent offers another command by the same name.
 #[gpui::test]

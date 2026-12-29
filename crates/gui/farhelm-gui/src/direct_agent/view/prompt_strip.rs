@@ -245,6 +245,7 @@ impl Pick {
     fn new(agent: slash::AgentOrigin, row: &slash::Entry, window: &Window) -> Self {
         let words = HostSentence::new("direct-agent-pick-words").text("/");
         let command = match row {
+            slash::Entry::Restore(_) => words.text("clear"),
             slash::Entry::Builtin(command) => words.text(command.name()),
             slash::Entry::Agent { name, .. } => words.host(name),
             slash::Entry::Choice {

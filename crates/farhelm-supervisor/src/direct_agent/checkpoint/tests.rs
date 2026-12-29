@@ -1088,7 +1088,33 @@ fn check_adopted(format: u16, names: &[&'static str]) -> Vec<(&'static str, Vec<
                 .unwrap_or_else(|error| panic!("reading {}: {error}", view_path.display())),
         )
         .expect("view JSON");
-        let (snapshot, status) = restored(name, &golden);
+        let (mut snapshot, status) = restored(name, &golden);
+        // Older unguarded ACP launches already carry the skip flag.
+        // Check its new display separately, then compare every original
+        // field against the view written by that version.
+        let skip = !name.starts_with("codex-") && body_of(&golden)["plan"]["guarded"] == false;
+        let bypass = farhelm_proto::direct_agent::permissions::PermissionSummary {
+            launch_bypass: true,
+            possible_bypass: true,
+            ..Default::default()
+        };
+        if skip {
+            let DirectAgentOutput::Snapshot(ref mut state) = snapshot else {
+                unreachable!()
+            };
+            let offer = state
+                .meta
+                .permissions
+                .take()
+                .expect("known launch override");
+            assert_eq!(offer.summary, bypass);
+            assert!(offer.current.is_none() && offer.pending.is_none() && offer.binding.is_none());
+            assert!(
+                offer.choices.is_empty()
+                    && offer.restore_on_clear.is_none()
+                    && offer.unavailable.is_some()
+            );
+        }
         // The views through format 10 predate two required wire
         // fields. Among those formats only 10 recorded the count,
         // and only clear-configuring has passed the opening step.
@@ -1163,6 +1189,12 @@ fn check_adopted(format: u16, names: &[&'static str]) -> Vec<(&'static str, Vec<
                 ", ended_before_opening:",
                 ", permission_summary: None, ended_before_opening:",
                 1,
+            );
+        }
+        if skip {
+            expected = expected.replace(
+                "permission_summary: None",
+                &format!("permission_summary: Some({bypass:?})"),
             );
         }
         assert_eq!(expected, status, "{name} restores differently");
@@ -1440,7 +1472,19 @@ fn format_fourteen_blobs_match_the_golden_fixtures() {
     let goldens = check_adopted(FORMAT_V14, &names);
     for ((name, blob), (_, golden)) in written.into_iter().zip(goldens) {
         let (written_header, written_body) = frozen_part(&blob);
-        let (_, golden_body) = frozen_part(&golden);
+        let (_, mut golden_body) = frozen_part(&golden);
+        // These fixtures predate the adapters in this same unreleased
+        // format. Pin their added evidence without replacing the original
+        // bytes or relying on the current writer to supply expectations.
+        if matches!(
+            name,
+            "mid-turn" | "clear-configuring" | "clear-opening" | "permission-history"
+        ) {
+            golden_body["driver"]["live_modes"] = json!({"valid":true,"observed":false,"possible":false,"request":null,"changed":false});
+        }
+        if !name.starts_with("codex-") && golden_body["plan"]["guarded"] == false {
+            golden_body["runtime"]["permission_history"] = json!({"last_request":null,"observed_unrestricted":false,"accepted_unrestricted":false,"possible_bypass":true});
+        }
         assert_eq!(
             written_header,
             header(FORMAT_V14),
@@ -2469,6 +2513,8 @@ fn permission_history_requires_format_fourteen() {
     let bytes = encode(saved);
     assert_eq!(decode(&bytes).unwrap().permission_history, Some(history));
     let mut body = body_of(&bytes);
+    // Isolate the history gate from the driver's own format-14 gate.
+    body["driver"].as_object_mut().unwrap().remove("live_modes");
     assert!(decode(&blob_in(FORMAT_V13, &body)).is_err());
     body["runtime"]["permission_history"] = json!(null);
     assert!(decode(&blob_in(FORMAT_V13, &body)).is_err());
@@ -2506,6 +2552,12 @@ fn blob_in(format: u16, body: &serde_json::Value) -> Vec<u8> {
 /// Remove only the fields a pre-10 checkpoint couldn't contain, so
 /// testing an older format's constraints still reaches those checks.
 fn remove_prompt_record(body: &mut Value) {
+    // Neither side of a pre-10 save knew about live mode changes.
+    body["driver"].as_object_mut().unwrap().remove("live_modes");
+    body["runtime"]
+        .as_object_mut()
+        .unwrap()
+        .remove("permission_history");
     let runtime = body["runtime"].as_object_mut().unwrap();
     for field in ["record", "undelivered", "conversation"] {
         runtime.remove(field);

@@ -4199,8 +4199,18 @@ impl DirectAgentView {
         }
         // A fresh snapshot replaces the conversation the menu was drawn over.
         // Retire it before an input event can reach handlers on the old frame.
-        if snapshot || (was_open && self.closed().is_some()) {
+        if snapshot
+            || (was_open && self.closed().is_some())
+            || self.slash.obsolete_restore(self.transcript.meta())
+        {
             self.slash.interrupt(cx);
+            // A reconnect alone preserves an explicit Farhelm command
+            // over an agent command with the same name. Only obsolete
+            // restoration terms require another presentation.
+            if self.slash.obsolete_restore(self.transcript.meta()) {
+                self.slash.draft.kind = DraftKind::Typed;
+                self.keep_current_ranges(cx);
+            }
         } else if self.slash.obsolete_permissions(self.transcript.meta()) {
             self.slash.interrupt(cx);
             if self.permission_request.is_none() {
@@ -4991,7 +5001,13 @@ impl DirectAgentView {
             }
         } else {
             let run = draft.kind.run(&draft.text, meta);
-            if matches!(run, Run::Permission { .. }) {
+            if matches!(run, Run::Permission { .. } | Run::Restore(_))
+                || (matches!(run, Run::NewConversation)
+                    && meta
+                        .permissions
+                        .as_ref()
+                        .is_some_and(|o| o.restore_on_clear.is_some()))
+            {
                 if self.blocking_question() {
                     self.refusal = Some(ViewRefusal::Static(question_dock::QUESTION_FIRST_TEXT));
                     cx.notify();
@@ -5070,7 +5086,18 @@ impl DirectAgentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.permission_request.is_some() {
+        if self.permission_request.is_some()
+            || self
+                .transcript
+                .meta()
+                .permissions
+                .as_ref()
+                .is_some_and(|offer| {
+                    offer.scope
+                        == farhelm_proto::direct_agent::permissions::PermissionScope::Immediately
+                        && offer.pending.is_some()
+                })
+        {
             self.refusal = Some(ViewRefusal::Static(PERMISSION_SEND_WAIT));
             cx.notify();
             return;
@@ -6803,7 +6830,32 @@ impl DirectAgentView {
                 return;
             }
             Run::Permission { binding, id } => {
-                self.change_permission(binding, id, true, window, cx);
+                self.change_permission(binding, Some(id), true, window, cx);
+                return;
+            }
+            Run::Restore(binding) => {
+                if let Some(obstacle) = self.clear_obstacle() {
+                    self.clear_refusal = Some(ClearRefusal::Obstacle {
+                        obstacle,
+                        request: self.clear_request(obstacle).map(str::to_owned),
+                    });
+                    cx.notify();
+                    return;
+                }
+                if let Some(binding) = binding {
+                    self.change_permission(binding, None, true, window, cx);
+                } else {
+                    let reason = self
+                        .transcript
+                        .meta()
+                        .permissions
+                        .as_ref()
+                        .and_then(|o| o.unavailable.clone());
+                    self.refusal = Some(ViewRefusal::Slash(slash::Refusal::PermissionUnavailable(
+                        reason,
+                    )));
+                    cx.notify();
+                }
                 return;
             }
             Run::NewConversation => Some(DirectAgentInput::NewConversation),
@@ -6833,13 +6885,16 @@ impl DirectAgentView {
         cx.notify();
     }
 
-    /// Both menus authorize one exact live offer. Keep the editor intact
+    /// Both menus authorize one exact live offer. An absent choice ID
+    /// means the user chose the disclosed restoration on the clear
+    /// row. Only that action can start a new conversation.
+    /// Keep the editor intact
     /// until the helm acknowledges this request. Edits made while waiting
     /// belong to a new draft, even on the same attachment.
     fn change_permission(
         &mut self,
         binding: farhelm_proto::direct_agent::permissions::PermissionBinding,
-        id: String,
+        id: Option<String>,
         slash: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -6850,7 +6905,9 @@ impl DirectAgentView {
         let change = PermissionChange {
             request,
             binding,
-            target: PermissionTarget::Choose(id.clone()),
+            target: id
+                .clone()
+                .map_or(PermissionTarget::RestoreOnClear, PermissionTarget::Choose),
         };
         let refuse = |view: &mut Self, reason, cx: &mut Context<Self>| {
             view.refusal = Some(ViewRefusal::Static(reason));
@@ -6888,7 +6945,8 @@ impl DirectAgentView {
             offer.binding == Some(binding)
                 && slash::permission_available(offer)
                 && offer.pending.is_none()
-                && offer.current.as_ref() == Some(&id)
+                && id.is_some()
+                && offer.current == id
         }) {
             return refuse(self, "This is already the current setting.", cx);
         }
@@ -6905,6 +6963,7 @@ impl DirectAgentView {
         ) else {
             return refuse(self, NOT_CONNECTED_TEXT, cx);
         };
+        let restore = id.is_none();
         let draft = slash.then(|| self.slash.draft.clone());
         let weak = cx.weak_entity();
         let win = window.window_handle();
@@ -6917,7 +6976,7 @@ impl DirectAgentView {
             move |result, cx| {
                 let _ = win.update(cx, |_, window, cx| {
                     let _ = weak.update(cx, |view, cx| {
-                        view.permission_reply(request, draft, result, window, cx);
+                        view.permission_reply(request, draft, restore, result, window, cx);
                     });
                 });
             },
@@ -6926,9 +6985,18 @@ impl DirectAgentView {
             return refuse(self, NOT_CONNECTED_TEXT, cx);
         }
         self.permission_request = Some(request);
-        self.actions
-            .borrow_mut()
-            .permission(request, id, self.chat());
+        if let Some(id) = id {
+            self.actions
+                .borrow_mut()
+                .permission(request, id, self.chat());
+        } else {
+            // Start the same hold as ordinary clear at dispatch. The
+            // opening and even its refusal can precede the HTTP reply.
+            self.clear_kind = self.slash.draft.kind.clone();
+            self.actions.borrow_mut().clear(self.chat());
+            self.outbox.borrow_mut().clearing(true);
+            self.jump = true;
+        }
         if slash {
             self.voice_generation = self.voice_generation.wrapping_add(1);
         }
@@ -6961,6 +7029,7 @@ impl DirectAgentView {
         &mut self,
         request: [u8; 16],
         draft: Option<Kept>,
+        restore: bool,
         result: Result<Option<serde_json::Value>, HostText>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -6970,6 +7039,14 @@ impl DirectAgentView {
         }
         self.finish_permission_wait();
         self.actions.borrow_mut().permission_answered(request);
+        // A failed POST has no guaranteed stream event to end a
+        // speculative hold. Leave a witnessed opening to the stream.
+        if restore
+            && !matches!(&result, Ok(Some(answer)) if answer == &serde_json::json!(request))
+            && opening(self.unanswered.as_ref().map(|u| &u.change)).is_none()
+        {
+            self.outbox.borrow_mut().clearing(false);
+        }
         match result {
             Ok(Some(answer)) if answer == serde_json::json!(request) => {
                 if let Some(draft) = draft
@@ -6979,7 +7056,14 @@ impl DirectAgentView {
                     && !state.holds_marked_text(window, cx)
                 {
                     state.set_text("", window, cx);
-                    self.end_history_walk(HistoryExit::Setting, cx);
+                    self.end_history_walk(
+                        if restore {
+                            HistoryExit::Clear
+                        } else {
+                            HistoryExit::Setting
+                        },
+                        cx,
+                    );
                     self.follow_slash(false, window, cx);
                 }
             }

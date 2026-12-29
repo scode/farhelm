@@ -58,6 +58,12 @@ pub(crate) trait AcpAdapter: Send + Sync {
     /// Whether switching to this mode makes the agent run without asking,
     /// which latches observed YOLO (R-X3YRS/R-P951M).
     fn is_unrestricted_mode(&self, mode: &ModeInfo) -> bool;
+
+    /// Only an adapter can describe a documented native mode. An
+    /// unfamiliar ID still has its supplied name and an unknown risk.
+    fn mode_explanation(&self, _mode: &ModeInfo, _skip: bool) -> Option<&'static str> {
+        None
+    }
     /// Whether a conversation ID the agent names can be the session's
     /// captured conversation: what a clear checks before it switches to a
     /// new conversation, since one the capture refuses would leave Restart
@@ -142,6 +148,23 @@ impl AcpAdapter for AntigravityAcp {
 
     fn is_unrestricted_mode(&self, mode: &ModeInfo) -> bool {
         bypass_offset(&mode.id).is_some() || bypass_offset(&mode.name).is_some()
+    }
+
+    fn mode_explanation(&self, mode: &ModeInfo, skip: bool) -> Option<&'static str> {
+        if self.is_unrestricted_mode(mode) {
+            return None;
+        }
+        Some(match (mode.id.as_str(), skip) {
+            ("default", false) => "Your permission rules still apply.",
+            ("default", true) => "Use the default mode.",
+            ("auto", false) => {
+                "Allow edits and safe commands automatically. Your permission rules still apply."
+            }
+            ("auto", true) => "Allow edits and safe commands automatically.",
+            ("accept-edits", _) => "Allow workspace edits without asking.",
+            ("plan", _) => "Access limits are unconfirmed.",
+            _ => return None,
+        })
     }
 
     fn accepts_conversation(&self, id: &str) -> bool {

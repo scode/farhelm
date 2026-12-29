@@ -304,6 +304,9 @@ fn breaks_line(ch: char) -> bool {
 pub(crate) enum Entry {
     /// One of Farhelm's own commands, listed whether or not the agent offers what it changes.
     Builtin(Builtin),
+    /// Freeze the restoration with the displayed row. A new mode list
+    /// or viewer invalidates even an identically named launch policy.
+    Restore(std::sync::Arc<PermissionOffer>),
     /// A command the agent advertised, as it wrote it.
     Agent {
         name: HostText,
@@ -484,7 +487,17 @@ impl Catalog {
                         || meta.permissions.is_some()
                         || listed_commands(meta).any(|cmd| cmd.name == "permission")
                 })
-                .map(Entry::Builtin)
+                .map(|command| {
+                    if command == Builtin::Clear
+                        && let Some(offer) = meta
+                            .permissions
+                            .as_deref()
+                            .filter(|o| o.restore_on_clear.is_some())
+                    {
+                        return Entry::Restore(std::sync::Arc::new(offer.clone()));
+                    }
+                    Entry::Builtin(command)
+                })
                 .collect(),
             choices,
             note: selection.and_then(|pick| {
@@ -546,6 +559,7 @@ impl Catalog {
                 self.commands
                     .iter()
                     .filter(|entry| match entry {
+                        Entry::Restore(_) => "clear".starts_with(&filter),
                         Entry::Builtin(command) => command.name().starts_with(&filter),
                         Entry::Agent { name, .. } => name.raw().to_lowercase().starts_with(&filter),
                         Entry::Choice { .. } => false,
@@ -607,6 +621,7 @@ pub(crate) fn entries(query: Query<'_>, meta: &SessionMeta) -> Vec<Entry> {
 pub(crate) fn default_highlight(query: Query<'_>, entries: &[Entry]) -> usize {
     let exact = match query {
         Query::Commands { filter } => entries.iter().position(|entry| match entry {
+            Entry::Restore(_) => filter == "clear",
             Entry::Builtin(command) => command.name() == filter,
             Entry::Agent { name, .. } => name.raw() == filter,
             Entry::Choice { .. } => false,
@@ -708,7 +723,7 @@ impl Entry {
     /// Whose command this row is; `None` for a choice.
     pub(crate) fn origin(&self) -> Option<Origin> {
         match self {
-            Entry::Builtin(_) => Some(Origin::Farhelm),
+            Entry::Restore(_) | Entry::Builtin(_) => Some(Origin::Farhelm),
             Entry::Agent { .. } => Some(Origin::Agent),
             Entry::Choice { .. } => None,
         }
@@ -802,6 +817,9 @@ fn child_indexes(entries: &[Entry]) -> Vec<usize> {
 pub(crate) enum Run {
     /// Start a new conversation, or refuse and change nothing (R-QHC43).
     NewConversation,
+    /// Only the row carrying this binding can authorize a clear
+    /// that would restore a different permission setting.
+    Restore(Option<PermissionBinding>),
     /// Put this text in the editor and leave it there: a value command without its value, whose choices the menu then
     /// lists.
     Fill(String),
@@ -912,6 +930,19 @@ impl Entry {
     /// What running this row does (Enter on it, or a click).
     pub(crate) fn run(&self, meta: &SessionMeta) -> Run {
         match self {
+            Entry::Restore(offer) => Run::Restore(
+                offer
+                    .binding
+                    .filter(|_| self.offered(meta) && permission_available(offer)),
+            ),
+            Entry::Builtin(Builtin::Clear)
+                if meta
+                    .permissions
+                    .as_ref()
+                    .is_some_and(|o| o.restore_on_clear.is_some()) =>
+            {
+                Run::Refuse(Refusal::PermissionUnavailable(None))
+            }
             Entry::Builtin(Builtin::Clear) => Run::NewConversation,
             Entry::Builtin(Builtin::Permission) => permission_run("", meta),
             Entry::Choice {
@@ -957,7 +988,7 @@ impl Entry {
     /// completed even if the user closes the menu with Escape.
     pub(crate) fn completion(&self) -> String {
         match self {
-            Entry::Builtin(Builtin::Clear) => "/clear".to_owned(),
+            Entry::Restore(_) | Entry::Builtin(Builtin::Clear) => "/clear".to_owned(),
             Entry::Builtin(command) => command.drill_down(),
             Entry::Agent { name, .. } if Builtin::named(name.raw()).is_some() => {
                 format!("/{}", name.raw())
@@ -1429,6 +1460,7 @@ impl Entry {
     /// A choice's ID is local to its setting, so matching just the ID could change another option.
     pub(crate) fn same_action(&self, other: &Self) -> bool {
         match (self, other) {
+            (Self::Restore(a), Self::Restore(b)) => a == b,
             (Self::Builtin(a), Self::Builtin(b)) => a == b,
             (
                 Self::Choice {
@@ -1460,6 +1492,7 @@ impl Entry {
     /// just like a withdrawal. The next Enter checks again, with the same pick.
     pub(crate) fn offered(&self, meta: &SessionMeta) -> bool {
         match self {
+            Self::Restore(offer) => meta.permissions.as_deref() == Some(offer.as_ref()),
             Self::Builtin(_) => true,
             Self::Choice {
                 command: Builtin::Permission,
@@ -1602,6 +1635,7 @@ pub(crate) fn incomplete(run: &Run, text: &str, meta: &SessionMeta) -> bool {
         // A bare setting is a complete request for choices, even after Escape.
         Run::Fill(_)
         | Run::Refuse(_)
+        | Run::Restore(_)
         | Run::NewConversation
         | Run::SetConfig { .. }
         | Run::Permission { .. } => false,
@@ -1739,6 +1773,25 @@ pub(crate) enum Target {
 }
 
 impl Slash {
+    /// A turn can end with /clear still selected. Retire both the old
+    /// disclosure and any Tab completion bound to it. The next Enter
+    /// must show the new terms before it can authorize a reset.
+    pub(super) fn obsolete_restore(&self, meta: &SessionMeta) -> bool {
+        let stale = |entry: &Entry| match entry {
+            Entry::Restore(_) => !entry.offered(meta),
+            Entry::Builtin(Builtin::Clear) => meta
+                .permissions
+                .as_ref()
+                .is_some_and(|o| o.restore_on_clear.is_some()),
+            _ => false,
+        };
+        self.draft.kind.pick().is_some_and(stale)
+            || self
+                .opening
+                .as_ref()
+                .is_some_and(|menu| menu.shown.entries.iter().any(stale))
+    }
+
     /// Check the frozen catalog even when the filter hid every row. An offer
     /// can also expire while the user is still typing the command word.
     pub(super) fn obsolete_permissions(&self, meta: &SessionMeta) -> bool {
@@ -2099,7 +2152,8 @@ impl Slash {
         // Permission choices need a visible warning even after an arrow.
         // Tab can only edit the draft. The next Enter still needs to
         // see that completed text and the same fully disclosed choice.
-        let permission = !completing && row.permission_offer().is_some();
+        let permission =
+            !completing && (row.permission_offer().is_some() || matches!(row, Entry::Restore(_)));
         if permission || !matches!(shown.highlighted, Some(Highlight::Arrow(_))) {
             // A fast key after typing can have only its own draw (R-5NHH8).
             // After a wheel scroll, check both it and the last shown frame.
@@ -2211,6 +2265,7 @@ impl Frame {
             top >= viewport.top() - slack
                 && (bounds.bottom() + offset <= viewport.bottom() + slack
                     || (entry.permission_offer().is_none()
+                        && !matches!(entry, Entry::Restore(_))
                         && bounds.size.height > viewport.size.height
                         && top < viewport.bottom()))
         };
@@ -2348,6 +2403,27 @@ impl Render for SlashMenu {
                 .first()
                 .and_then(Entry::permission_offer)
                 .is_some();
+        // A restoration must fit alongside its origin even on a phone-width
+        // pane. Wrap its disclosure and keep the origin slot intact for
+        // every command in the same list.
+        let room = (view
+            .read(cx)
+            .slash_width()
+            .unwrap_or(window.viewport_size().width)
+            - px(16.))
+        .max(px(0.));
+        let menu_width = if permission {
+            px(390.).min(room)
+        } else if shown
+            .entries
+            .iter()
+            .any(|entry| matches!(entry, Entry::Restore(_)))
+        {
+            px(MENU_WIDTH).min(room)
+        } else {
+            px(MENU_WIDTH)
+        };
+        let command_width = (px(COMMAND_TEXT_WIDTH) - (px(MENU_WIDTH) - menu_width)).max(px(0.));
         let connection = view.read(cx).connection();
         let agent = view.read(cx).slash_agent();
         let palette = theme::palette(cx);
@@ -2368,18 +2444,7 @@ impl Render for SlashMenu {
                     .rounded(px(8.))
                     .when(palette.dark, |el| el.bg(theme::color(palette.bg_1)))
             })
-            .w(if permission {
-                px(390.).min(
-                    (view
-                        .read(cx)
-                        .slash_width()
-                        .unwrap_or(window.viewport_size().width)
-                        - px(16.))
-                    .max(px(0.)),
-                )
-            } else {
-                px(MENU_WIDTH)
-            })
+            .w(menu_width)
             .max_h(px(if permission { 460. } else { MENU_MAX_HEIGHT }))
             // Shrinkable below its rows' height, so the layer manager's cap to the room above the anchor
             // (`Anchor::capped_to_room_above`) shortens the list, which then scrolls, rather than being cut off. The
@@ -2431,8 +2496,17 @@ impl Render for SlashMenu {
                 children.push(heading(origin, agent, palette));
             }
             let selected = Some(index) == shown.highlighted.map(Highlight::index);
-            children
-                .push(row(entry.clone(), selected, agent, palette, &self.view).into_any_element());
+            children.push(
+                row(
+                    entry.clone(),
+                    selected,
+                    agent,
+                    palette,
+                    &self.view,
+                    command_width,
+                )
+                .into_any_element(),
+            );
         }
         // Keep the note inside the scrollable list so even the shortest popover still has room for a row.
         // It follows all the options, leaving their child indexes and the keyboard walk unchanged.
@@ -2480,6 +2554,7 @@ impl Render for SlashMenu {
 /// the filter changes the rows above it.
 pub(crate) fn row_id(entry: &Entry) -> SharedString {
     match entry {
+        Entry::Restore(_) => format!("{MENU_ID}-clear").into(),
         Entry::Builtin(builtin) => format!("{MENU_ID}-{}", builtin.name()).into(),
         Entry::Agent { name, .. } => agent_row_id(name.raw()),
         // A replacement setting can reuse a choice ID. Include the whole action in
@@ -2580,10 +2655,30 @@ fn row(
     agent: AgentOrigin,
     palette: &Palette,
     view: &WeakEntity<DirectAgentView>,
+    command_width: Pixels,
 ) -> OptionRow {
     let id = row_id(&entry);
     let words = HostSentence::new(SharedString::from(format!("{id}-words")));
     let (words, help) = match &entry {
+        Entry::Restore(offer) => {
+            let choice = offer.restore_on_clear.as_ref().expect("restoration row");
+            (
+                if offer.summary.launch_bypass
+                    && offer.scope
+                        == farhelm_proto::direct_agent::permissions::PermissionScope::Immediately
+                {
+                    words
+                        .text("/clear — Start a new conversation. Mode returns to ")
+                        .host(&HostText::from_host(choice.name.as_str()))
+                        .text(". Skip permissions stays on.")
+                } else {
+                    words
+                        .text("/clear — Start a new conversation. Permissions return to ")
+                        .host(&HostText::from_host(choice.name.as_str()))
+                },
+                HoverHelp::tooltip(Builtin::Clear.description()),
+            )
+        }
         Entry::Builtin(builtin) => (
             words.text(format!("/{} — {}", builtin.name(), builtin.description())),
             HoverHelp::tooltip(builtin.description()),
@@ -2659,8 +2754,8 @@ fn row(
                     .child(
                         div()
                             .flex_none()
-                            .w(px(COMMAND_TEXT_WIDTH))
-                            .truncate()
+                            .w(command_width)
+                            .when(!matches!(entry, Entry::Restore(_)), |el| el.truncate())
                             .child(words.named_by_parent()),
                     )
                     .child(pill_slot(

@@ -114,6 +114,14 @@ linux/direct-agent-prompt-opening--dark.png 463651766d7e77d01c36d0acba0048f0b4c2
 linux/direct-agent-prompt-opening--light.png 59a2cb23e517d2fa1012aff5dd7dab508a85bb08
 linux/direct-agent-prompt-opening-compact--dark.png 7b23d8cd9c939b86294c47476de0cebfe1c07c0a
 linux/direct-agent-prompt-opening-compact--light.png a74847eb07fa514d5d31d2be610ac917026cabba
+linux/direct-agent-prompt-permission-agy-after-compact--dark.png 489d23125a8a3155ea8144d73e1c4ab5ac39c756
+linux/direct-agent-prompt-permission-agy-after-compact--light.png 5b4f39ec0d4d4f0f841a39f6b60461309a5c6c06
+linux/direct-agent-prompt-permission-agy-after-wide--dark.png 921b4eaa803c837f9b577132c645c8538cd94742
+linux/direct-agent-prompt-permission-agy-after-wide--light.png 442f12afd3fb47bf72a44d8466b6cf65d10e46f4
+linux/direct-agent-prompt-permission-agy-clear-compact--dark.png 8dac71d098dea4a852ef6ac04a8d6e7a03ea9601
+linux/direct-agent-prompt-permission-agy-clear-compact--light.png 084d01430a81063f7b512c1dff9cde2160929d59
+linux/direct-agent-prompt-permission-agy-clear-wide--dark.png 68bde175b3b4e854878f444f8d0bcdb3ebdc5e38
+linux/direct-agent-prompt-permission-agy-clear-wide--light.png d9d8caf714ac11db5c32c1c2a4a4735fa2237497
 linux/direct-agent-prompt-permission-agy-slash-compact--dark.png e33b57b5dbbbd85b846db1c360e0ad1067c650f5
 linux/direct-agent-prompt-permission-agy-slash-compact--light.png 47fa33df79989998a9aba44c24c9bb64e806eac2
 linux/direct-agent-prompt-permission-agy-slash-wide--dark.png 9ee11510b183f89f996c325c160d2430a4f34beb

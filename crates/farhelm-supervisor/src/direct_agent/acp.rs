@@ -148,6 +148,7 @@
 
 use std::collections::VecDeque;
 
+use farhelm_proto::direct_agent::permissions::*;
 use farhelm_proto::direct_agent::{
     ActiveTurn, ClearObstacle, CommandInfo, ConfigCategory, ConfigChoice, ConfigOption,
     ContextUsage, DIRECT_AGENT_MAX_ID_BYTES, DIRECT_AGENT_MAX_LIST,
@@ -165,7 +166,7 @@ use serde_json::{Value, json};
 use super::antigravity::AcpAdapter;
 use super::checkpoint::{
     FORMAT_V1, FORMAT_V3, FORMAT_V4, FORMAT_V5, FORMAT_V6, FORMAT_V7, FORMAT_V8, FORMAT_V9,
-    FORMAT_V10,
+    FORMAT_V10, FORMAT_V14,
 };
 use super::driver::{
     DirectAgentDriver, DriverPhase, DriverView, Effects, LaunchPlan, OpenWork, OutboundKind,
@@ -433,9 +434,72 @@ const STEP_BOUND: StepBound = StepBound {
 
 // ---- State --------------------------------------------------------------------
 
+/// Format 14 records the difference between a mode the agent reported
+/// and a request whose reply might never arrive. A legacy mode list may
+/// already have been trimmed or deduplicated, so it cannot grant access.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LiveModes {
+    valid: bool,
+    /// A withdrawn menu needs an uncertainty warning even if the
+    /// conversation never left its initial mode. Older saves with no
+    /// evidence at all retain their read-only display.
+    #[serde(default, skip_serializing_if = "is_false")]
+    lost: bool,
+    observed: bool,
+    possible: bool,
+    /// Only the typed route creates this correlation. Legacy calls keep
+    /// their existing retirement rules but never confirm a live choice.
+    request: Option<[u8; 16]>,
+    /// Skip permissions leaves the agent's native mode alone. Remember
+    /// which mode it supplied so a later report can be compared with it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    opening: Option<String>,
+    /// A live pick can change what clearing the conversation will do.
+    /// Keep the disclosure required even if the next menu is malformed.
+    changed: bool,
+}
+
+impl LiveModes {
+    /// Omit the field when there is no evidence or request to recover.
+    fn empty(&self) -> bool {
+        self == &Self::default()
+    }
+
+    /// Validate before any trimming. A malformed sibling or duplicate
+    /// could be a second meaning for the label the user selects.
+    fn valid_menu(options: &[Value], id: &str) -> bool {
+        let mut matching = options.iter().filter(|option| option["id"] == id);
+        let Some(option) = matching.next() else {
+            return false;
+        };
+        if matching.next().is_some() || option["type"] != "select" {
+            return false;
+        }
+        let Some(choices) = option["options"].as_array() else {
+            return false;
+        };
+        let mut ids = std::collections::HashSet::new();
+        !choices.is_empty()
+            && choices.len() <= MAX_PERMISSION_CHOICES
+            && choices.iter().all(|choice| {
+                choice.get("options").is_none()
+                    && choice["value"].as_str().is_some_and(|value| {
+                        !value.trim().is_empty() && fits_stream_id(value) && ids.insert(value)
+                    })
+                    && choice["name"]
+                        .as_str()
+                        .is_some_and(|name| !name.trim().is_empty() && clamp_label(name) == name)
+            })
+            && option["currentValue"]
+                .as_str()
+                .is_some_and(|current| ids.contains(current))
+    }
+}
+
 /// The ACP driver's checkpointed state. Part of checkpoint formats 1 to
-/// 12: frozen within a format, so a field is never changed or removed,
-/// and a new variant of one of its enums, or a new field, is a new format
+/// 14. Format 14 adds live mode evidence. Each format stays frozen,
+/// so a new variant of one of its enums or a new field needs a new format
 /// (`super::checkpoint`; format 2 added [`Phase::Clearing`] and
 /// [`Call::NewConversation`]; format 3 replaced `open_tools` with
 /// `run_tag`, `next_call` and `calls`. Format 4 added saved settings and
@@ -503,6 +567,8 @@ pub(crate) struct AcpState {
     /// the opening reply the list of modes is empty, so no switch can
     /// latch YOLO yet.
     yolo: bool,
+    #[serde(default, skip_serializing_if = "LiveModes::empty")]
+    live_modes: LiveModes,
     /// Update kinds already shown as unhandled.
     unhandled: Vec<String>,
     /// Lines of stdout that were not protocol messages.
@@ -1265,6 +1331,7 @@ impl AcpState {
             meta: SessionMeta::default(),
             plan: Vec::new(),
             yolo: false,
+            live_modes: LiveModes::default(),
             unhandled: Vec::new(),
             noise_lines: 0,
             continues_none: false,
@@ -1831,6 +1898,23 @@ impl AcpDriver {
             }
         }
         questions_fit(&state.questions)?;
+        // The saved correlation cannot identify an arbitrary startup
+        // step or grant permission to retry an unmatched native write.
+        if state.live_modes.request.is_some()
+            && (state.phase != Phase::Ready
+                || state
+                    .requests
+                    .iter()
+                    .filter(|rpc| {
+                        rpc.call
+                            .user_mode_switch(adapter.mode_config_option_id())
+                            .is_some()
+                    })
+                    .count()
+                    != 1)
+        {
+            return Err("a live permission change without its mode request".into());
+        }
         Ok(AcpDriver {
             initial_id: format!("initial-{:016x}", state.run_tag),
             legacy_clear: Vec::new(),
@@ -2294,7 +2378,7 @@ impl AcpDriver {
             return;
         }
         self.state.session_id = conversation;
-        self.apply_opening_config(result.config_options.as_deref(), false);
+        self.apply_opening_config(result.config_options.as_deref(), false, plan.guarded);
         // The adapter's answer lives only here, in the advertised meta: viewers
         // read it from there, and the driver reads its own decision back from
         // it ([`Self::mid_turn_open`]), so a run restored from a checkpoint
@@ -2712,7 +2796,14 @@ impl AcpDriver {
     /// Only the opening reply establishes the starting mode. A clear
     /// with no configuration can reuse the old choices to request a
     /// switch, but never the old current mode to confirm Guarded.
-    fn apply_opening_config(&mut self, options: Option<&[Value]>, clear: bool) {
+    fn apply_opening_config(&mut self, options: Option<&[Value]>, clear: bool, guarded: bool) {
+        self.state.live_modes.changed = false;
+        self.state.live_modes.lost = false;
+        self.state.live_modes.valid = self
+            .adapter
+            .mode_config_option_id()
+            .zip(options)
+            .is_some_and(|(id, opts)| LiveModes::valid_menu(opts, id));
         let meta = &mut self.state.meta;
         // Even a Restart into the same conversation needs a new sample.
         // A refused clear never gets here.
@@ -2727,6 +2818,12 @@ impl AcpDriver {
         if let Some(options) = options {
             meta.config_options = config_options(options, self.adapter.mode_config_option_id());
         }
+        self.state.live_modes.opening = if !guarded && self.state.live_modes.valid {
+            meta.current_mode.clone()
+        } else {
+            None
+        };
+        self.state.live_modes.observed |= self.current_mode_is_unrestricted();
     }
 
     /// The agent reported its configuration options in full, after the
@@ -2768,6 +2865,13 @@ impl AcpDriver {
             )
         {
             let report = mode_from_config_options(options, id, self.adapter);
+            if LiveModes::valid_menu(options, id) {
+                self.state.live_modes.valid = true;
+                self.state.live_modes.lost = false;
+            } else {
+                let reported = report.as_ref().and_then(|(_, current)| current.as_deref());
+                self.lose_mode_evidence(plan, reported);
+            }
             // Only an omitted current value permits the conservative
             // inference. Dropping the whole option withdraws the menu.
             let unconfirmed = match &report {
@@ -2962,6 +3066,7 @@ impl AcpDriver {
         } else if !unconfirmed.is_some_and(|switch| self.assume_unrestricted_switch(switch)) {
             self.state.meta.current_mode = None;
         }
+        self.state.live_modes.observed |= self.current_mode_is_unrestricted();
         if was_guarded {
             self.guard_not_applied("the agent switched out of its asking mode", out);
         }
@@ -3053,7 +3158,10 @@ impl AcpDriver {
     /// sent yet. One warning names every change retired, since whether the
     /// agent made any of them is unknown.
     ///
-    /// A retired switch to a mode that does not ask counts as made: the
+    /// A typed request has a separate saved warning. Retire it without
+    /// reporting a current value that the agent never confirmed.
+    ///
+    /// For legacy requests a switch to a mode that does not ask counts as made: the
     /// session shows that mode, and the YOLO latch fires as it would had
     /// the retired switches been answered in order (R-3CZP5). Ignoring its
     /// answer would otherwise hide a switch the agent may well have made,
@@ -3127,6 +3235,19 @@ impl AcpDriver {
             self.explicit_change(option, *explicit, *effort) == Some(Carried::Model)
         }) {
             self.set_context(None, out);
+        }
+        if !switches.is_empty() && self.state.live_modes.request.take().is_some() {
+            // A cancelled wait does not cancel a native permission change.
+            // Leave the exact legacy inference below for older calls.
+            self.state.live_modes.possible |= switches
+                .iter()
+                .any(|s| s.unrestricted || self.mode_is_unrestricted(&s.id));
+            self.state.live_modes.changed = true;
+            self.state.meta.current_mode = None;
+            out.event(DirectAgentOutput::SessionMetaUpdated(
+                self.state.meta.clone(),
+            ));
+            return;
         }
         // Replay the switches in the order they were asked for, from the
         // mode shown now: each one into a mode that does not ask, from any
@@ -3313,7 +3434,8 @@ impl AcpDriver {
         self.state.tool_state_lost = None;
         self.state.meta.commands.clear();
         let options_reported = result.config_options.is_some();
-        self.apply_opening_config(result.config_options.as_deref(), true);
+        let restoring = self.needs_restoration(plan);
+        self.apply_opening_config(result.config_options.as_deref(), true, plan.guarded);
         self.legacy_clear.clear();
         out.fresh_transcript = true;
         out.event(DirectAgentOutput::SessionMetaUpdated(
@@ -3326,6 +3448,29 @@ impl AcpDriver {
                 Ok(step) => steps.extend(step),
                 Err(()) => return,
             }
+        }
+        if restoring {
+            // Name the launch policy only after the agent has committed
+            // the switch. A refused clear leaves the old mode in effect.
+            let mode = self.restore_mode(plan);
+            let label = self
+                .state
+                .meta
+                .modes
+                .iter()
+                .find(|m| Some(&m.id) == mode.as_ref())
+                .map(|m| m.name.as_str());
+            let notice = if plan.guarded {
+                format!(
+                    "New conversation. Restoring permissions to {}.",
+                    label.unwrap_or("Guarded")
+                )
+            } else if let Some(label) = label {
+                format!("New conversation. Mode: {label}. Skip permissions stays on.")
+            } else {
+                "New conversation. Mode unknown. Skip permissions stays on.".to_owned()
+            };
+            out.notice(NoticeKind::Info, notice);
         }
         steps.extend(pair.steps(!options_reported));
         self.state.startup = steps;
@@ -3894,6 +4039,53 @@ impl AcpDriver {
         };
         let call = self.state.requests.remove(index).call;
         let requested_mode = call.user_mode_switch(self.adapter.mode_config_option_id());
+        if let Some(switch) = &requested_mode
+            && self.state.live_modes.request.take().is_some()
+        {
+            // The reply is authoritative only for this session and RPC.
+            // Retiring the correlation before inspecting a success also
+            // makes a duplicate or late answer incapable of confirming it.
+            match result {
+                Err(message) => out.notice(
+                    NoticeKind::Warning,
+                    format!(
+                        "The agent refused the mode change: {}",
+                        clamp_label(&message)
+                    ),
+                ),
+                Ok(result) => {
+                    let correct_session = result
+                        .get("sessionId")
+                        .is_none_or(|id| id.as_str() == self.state.session_id.as_deref());
+                    let options = result
+                        .get("configOptions")
+                        .and_then(Value::as_array)
+                        .filter(|_| correct_session);
+                    let unrestricted = switch.unrestricted || self.mode_is_unrestricted(&switch.id);
+                    if let Some(options) = options {
+                        self.reported_config_options(options, None, false, plan, out);
+                    }
+                    // Even a malformed success can have applied the pick.
+                    // Record it after processing a possible menu withdrawal.
+                    self.state.live_modes.changed = true;
+                    if options.is_none() || !self.state.live_modes.valid {
+                        self.state.meta.current_mode = None;
+                        self.state.live_modes.possible |= unrestricted;
+                        out.notice(NoticeKind::Warning, Self::missing_mode_warning(&switch.id));
+                    } else if self.state.meta.current_mode.as_ref() != Some(&switch.id) {
+                        out.notice(
+                            NoticeKind::Warning,
+                            "The agent reported a different permission mode. Check Permissions."
+                                .into(),
+                        );
+                    }
+                    out.event(DirectAgentOutput::SessionMetaUpdated(
+                        self.state.meta.clone(),
+                    ));
+                }
+            }
+            return;
+        }
         match (call, result) {
             (Call::Initialize, Ok(result)) => {
                 // Nothing is opened over a protocol this driver doesn't
@@ -5580,6 +5772,45 @@ fn is_notification_head(head: &[u8]) -> bool {
 }
 
 impl AcpDriver {
+    /// Losing the list isn't itself a change. Preserve any disclosure
+    /// already due before discarding the current mode, so an ordinary
+    /// clear still works after a gap and a known change stays protected.
+    fn lose_mode_evidence(&mut self, plan: &LaunchPlan, reported: Option<&str>) {
+        if self.state.live_modes.valid {
+            // A malformed menu can still announce a switch. Compare that
+            // ID with the last usable target before replacing the list.
+            // A gap supplies no ID, so retain the previous comparison.
+            self.state.live_modes.changed = match (reported, self.restore_mode(plan)) {
+                (Some(current), Some(target)) => current != target,
+                _ => self.needs_restoration(plan),
+            };
+            self.state.live_modes.lost = true;
+            self.state.live_modes.valid = false;
+        }
+    }
+
+    /// Guarded setup selects an asking mode. With the launch bypass,
+    /// the agent itself chooses the initial mode of a new conversation.
+    fn restore_mode(&self, plan: &LaunchPlan) -> Option<String> {
+        if plan.guarded {
+            self.adapter.guarded_mode(&self.state.meta.modes)
+        } else {
+            self.state.live_modes.opening.clone()
+        }
+    }
+
+    /// Reports can change the mode without a local pick. Conversely, a
+    /// pick back to the launch mode makes an ordinary clear sufficient.
+    fn needs_restoration(&self, plan: &LaunchPlan) -> bool {
+        let live = &self.state.live_modes;
+        if live.valid
+            && let Some(target) = self.restore_mode(plan)
+        {
+            return self.state.meta.current_mode.as_ref() != Some(&target);
+        }
+        live.changed
+    }
+
     /// Even an identical pair is a new decision. After a gap the store
     /// can hold a later choice than the one the driver recovered.
     fn accept_pair(&mut self, pair: SavedChoices) {
@@ -5791,6 +6022,158 @@ impl DirectAgentDriver for AcpDriver {
         }
     }
 
+    /// A native report and a launch override are independent. Even an
+    /// agent with no mode menu must keep the launch warning visible.
+    fn permission_offer(&self, plan: &LaunchPlan) -> Option<Box<PermissionOffer>> {
+        let option = self.adapter.mode_config_option_id()?;
+        let live = &self.state.live_modes;
+        // Older saves carry the displayed mode but no proof that the
+        // whole option was checked. Keep their existing read-only view
+        // until fresh evidence arrives. A startup bypass is always known.
+        if plan.guarded && live.empty() && !self.state.yolo {
+            return None;
+        }
+        let modes = &self.state.meta.modes;
+        let choices: Vec<_> = modes
+            .iter()
+            .map(|mode| {
+                let unrestricted = self.adapter.is_unrestricted_mode(mode);
+                PermissionChoice {
+                    id: mode.id.clone(),
+                    name: mode.name.clone(),
+                    explanation: self
+                        .adapter
+                        .mode_explanation(mode, !plan.guarded)
+                        .map(str::to_owned),
+                    risk: if unrestricted {
+                        PermissionRisk::Unrestricted
+                    } else if self.adapter.is_guarded_mode(&mode.id) {
+                        PermissionRisk::Restricted
+                    } else {
+                        PermissionRisk::Unknown
+                    },
+                }
+            })
+            .collect();
+        let current = live
+            .valid
+            .then(|| self.state.meta.current_mode.clone())
+            .flatten();
+        let active = choices
+            .iter()
+            .find(|choice| Some(&choice.id) == current.as_ref());
+        let pending = live.request.and_then(|request| {
+            let switch = self
+                .state
+                .requests
+                .iter()
+                .find_map(|rpc| rpc.call.user_mode_switch(Some(option)))?;
+            Some(PendingPermissionChange {
+                request,
+                choice: switch.id,
+                dispatched: true,
+            })
+        });
+        let restore_on_clear = if self.needs_restoration(plan) {
+            Some(if plan.guarded {
+                let guarded = self.adapter.guarded_mode(modes);
+                choices
+                    .iter()
+                    .find(|c| Some(&c.id) == guarded.as_ref())
+                    .cloned()
+                    .unwrap_or_else(|| PermissionChoice {
+                        id: "guarded".into(),
+                        name: "Guarded".into(),
+                        risk: PermissionRisk::Restricted,
+                        explanation: None,
+                    })
+            } else {
+                choices
+                    .iter()
+                    .find(|c| Some(&c.id) == live.opening.as_ref())
+                    .cloned()
+                    .unwrap_or_else(|| PermissionChoice {
+                        id: "launch".into(),
+                        name: "the agent's starting mode".into(),
+                        risk: PermissionRisk::Unknown,
+                        explanation: None,
+                    })
+            })
+        } else {
+            None
+        };
+        // With no usable mode list, finishing a turn cannot make the
+        // menu actionable. Keep that explanation stable across turns.
+        let unavailable = if !live.valid || choices.is_empty() {
+            Some("The agent hasn't supplied a usable list of modes.".into())
+        } else if !self.conversation_fits() {
+            Some("This conversation's ID isn't valid, so you can't change permissions here.".into())
+        } else {
+            self.new_conversation_refusal(plan).map(|reason| {
+                format!(
+                    "Can't change permissions: {}.",
+                    reason.trim_end_matches('.')
+                )
+            })
+        };
+        let summary = PermissionSummary {
+            risk: active.map_or(PermissionRisk::Unknown, |c| c.risk),
+            source: if active.is_some() {
+                PermissionEvidence::Reported
+            } else {
+                PermissionEvidence::Unknown
+            },
+            launch_bypass: !plan.guarded,
+            observed_unrestricted: live.observed,
+            possible_bypass: live.possible || (self.state.yolo && !live.observed),
+            pending_elevation: pending.as_ref().is_some_and(|p| {
+                !choices
+                    .iter()
+                    .any(|c| c.id == p.choice && c.risk == PermissionRisk::Restricted)
+            }),
+            ..Default::default()
+        };
+        Some(Box::new(PermissionOffer {
+            binding: None,
+            scope: PermissionScope::Immediately,
+            choices,
+            current,
+            pending,
+            summary,
+            restore_on_clear,
+            unavailable,
+        }))
+    }
+
+    /// The runtime has already bound consent to this viewer. Recheck
+    /// availability here under the prompt lock before creating the RPC.
+    fn change_permission(
+        &mut self,
+        change: &PermissionChange,
+        plan: &LaunchPlan,
+        out: &mut Effects,
+    ) -> Result<(), String> {
+        let mut offer = self
+            .permission_offer(plan)
+            .ok_or("This agent doesn't offer modes.")?;
+        offer.binding = Some(change.binding);
+        if !offer.permits(change) {
+            return Err("Check the current permission choices.".into());
+        }
+        match &change.target {
+            PermissionTarget::RestoreOnClear => self.clear(plan, out),
+            PermissionTarget::Choose(id) => {
+                let option = self
+                    .adapter
+                    .mode_config_option_id()
+                    .ok_or("No mode setting.")?;
+                self.state.live_modes.request = Some(change.request);
+                self.send_set_config(option.into(), id.clone(), false, out);
+                Ok(())
+            }
+        }
+    }
+
     fn on_input(
         &mut self,
         input: DirectAgentInput,
@@ -5798,6 +6181,23 @@ impl DirectAgentDriver for AcpDriver {
         now_ms: u64,
         out: &mut Effects,
     ) -> Result<(), String> {
+        if self.state.live_modes.request.is_some()
+            && matches!(
+                &input,
+                DirectAgentInput::SendPrompt { .. }
+                    | DirectAgentInput::SetConfigOption { .. }
+                    | DirectAgentInput::SetMode { .. }
+                    | DirectAgentInput::NewConversation
+            )
+        {
+            return Err("Wait for the permission change or stop waiting before continuing.".into());
+        }
+        if matches!(&input, DirectAgentInput::NewConversation)
+            && self.new_conversation_refusal(plan).is_none()
+            && self.needs_restoration(plan)
+        {
+            return Err("Review the launch permissions before clearing.".into());
+        }
         self.omit_replay_time(out);
         match input {
             DirectAgentInput::SendPrompt {
@@ -5989,6 +6389,7 @@ impl DirectAgentDriver for AcpDriver {
         if self.state.phase == Phase::NotStarted {
             return;
         }
+        self.lose_mode_evidence(plan, None);
         // Even a gap during a clear that leaves the old conversation
         // open may have hidden a model switch.
         self.set_context(None, out);
@@ -6137,6 +6538,12 @@ impl DirectAgentDriver for AcpDriver {
         // Each prompt still waiting for a turn is said to be lost, as the
         // runtime does for a message it could not write.
         self.drop_queued(why.words(), out);
+        // An exit can overtake the mode reply. Retire the correlation
+        // with its RPC so the final checkpoint remains readable and
+        // carries the same warning as an interrupted wait.
+        if self.state.live_modes.request.is_some() {
+            self.retire_setting_changes(u64::MAX, CutShort::GivenUp, out);
+        }
         self.state.requests.clear();
         match self.state.phase {
             Phase::Ready | Phase::Failed { .. } => {}
@@ -6748,6 +7155,9 @@ pub(crate) fn state_fits_format(format: u16, saved: &Value) -> Result<(), String
     // the fourth, and the timestamp is the seventh field of PermissionWait.
     // AcpState itself needs no positional check: an array has none of the
     // named fields every format is required to hold below.
+    if format < FORMAT_V14 && has("live_modes") {
+        return Err("live modes require format 14".into());
+    }
     if format < FORMAT_V10
         && (has("prompt_requests")
             || saved
@@ -7625,7 +8035,7 @@ enum CarriedChoice {
 /// conversation under a turn.
 ///
 /// Each check is a property every build that writes checkpoints keeps
-/// (formats 1 to 13, R-AE47K), so no session a running host holds is
+/// (formats 1 to 14, R-AE47K), so no session a running host holds is
 /// refused by it:
 ///
 /// - A turn opens only in a ready session: the launch prompt moves the

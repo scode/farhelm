@@ -1223,6 +1223,42 @@ static SCENES: &[Scene] = &[
         },
     },
     Scene {
+        name: "direct-agent-prompt-permission-agy-after-wide",
+        size: (1074., 944.),
+        draw: direct_agent::draw,
+        setup: |state, window, cx| {
+            window.set_driver_enabled(true);
+            direct_agent::setup(state, direct_agent::Frame::PermissionAgyAfter, cx);
+        },
+    },
+    Scene {
+        name: "direct-agent-prompt-permission-agy-after-compact",
+        size: (414., 1004.),
+        draw: direct_agent::draw,
+        setup: |state, window, cx| {
+            window.set_driver_enabled(true);
+            direct_agent::setup(state, direct_agent::Frame::PermissionAgyAfter, cx);
+        },
+    },
+    Scene {
+        name: "direct-agent-prompt-permission-agy-clear-wide",
+        size: (1074., 944.),
+        draw: direct_agent::draw,
+        setup: |state, window, cx| {
+            window.set_driver_enabled(true);
+            direct_agent::setup(state, direct_agent::Frame::PermissionAgyClear, cx);
+        },
+    },
+    Scene {
+        name: "direct-agent-prompt-permission-agy-clear-compact",
+        size: (414., 1004.),
+        draw: direct_agent::draw,
+        setup: |state, window, cx| {
+            window.set_driver_enabled(true);
+            direct_agent::setup(state, direct_agent::Frame::PermissionAgyClear, cx);
+        },
+    },
+    Scene {
         name: "direct-agent-prompt-permission-pending-wide",
         size: (1074., 944.),
         draw: direct_agent::draw,

@@ -104,34 +104,36 @@ session-creation and agent-cli-launch parts cover launching them. Their alerts a
   row that opens keeps what was asked and answered. Keep partial answers across session switches while the same form
   waits. If quitting would discard those answers, name their sessions and allow cancellation (R-WP6AH). Chat stays chat
   (detail).
-- R-ATSYP: The host refuses new prompts while 64 or more sent prompts have no sign of a read (R-ACCKR). Prompts typed in
-  a connected session go straight to the host's single prompt queue, except while `/clear` opens a conversation. Then
-  the app holds them for that conversation or gives them back (closing the app loses them). The host's queue survives
-  session switches, app restarts, disconnects and supervisor restarts. Explain when queued messages await the end of a
-  turn asked to stop, including after reconnect. Show a slow take-back as pending until settled. The host sends them in
-  order once the agent is ready or the turn ends, with two exceptions. Antigravity (Farhelm) takes a message at once and
-  ends its open turn (R-7SXR6). In Codex (Farhelm) Enter steers the open turn and Queue or Ctrl+Enter waits for a new
-  one (R-H7VBZ). A message for the open turn comes back if that turn ends before it goes out. From a focused permission
-  answer Escape only returns to the active form field or draft (R-N40W8). Otherwise Escape takes back the newest queued
-  prompt shown (into the editor, or, if the editor holds anything, the prompt with its available attachments into the
-  prompt history). A newer prompt of the user's own still on its way comes first. Escape takes it back if waiting and
-  stops its turn if running. Skip prompts already asked for on this attachment. With none, Escape stops the agent,
-  whatever the editor holds and also while a form waits, one action per fresh press (`Ctrl+C` and edge cases in detail).
-  A stop or take-back interrupted by a reconnect leaves a note if the refreshed session doesn't show that it worked. The
-  note stays until the user acts or the session shows otherwise. Nothing is retried (exceptions in R-A70GF). When Escape
-  or Ctrl+C tries to stop work while disconnected, say this press did not stop the agent. Send nothing and never retry
-  it. Keep any separate note about an earlier stop. The built-in `/clear` never touches waiting prompts (R-QHC43). These
-  key actions apply only to presses and repeats that dictation has not consumed under R-6VHWT. While a blocking form
-  waits (R-YC4WY), Enter keeps the draft and says why and Ctrl+C doesn't stop the turn. Escape puts an open form away
-  first. A child permission alone leaves root messages free to go out. Restart starts with an empty queue. The host
-  warns about each prompt the agent did not get or may not have got and keeps its text for Up, even across Restart,
-  until a new conversation opens or the oldest entries give way with a warning (128 prompts, 1 MiB encoded, exceptions
-  in detail). While a sent or returned message remains in history, Up restores its available files and recordings, even
-  files alone. It sets the draft and its files aside and sends nothing. Recalled and returned messages start with the
-  caret at the end. Up and Down move through wrapped rows before stepping through history, except that consecutive
-  history steps keep browsing until the user edits or moves the caret or selection. Stepping back out restores the
-  draft's caret and selection. Name each known missing file and count the rest. After a host reboot the app keeps the
-  last queue it saw in memory for copying, with delivery marked unknown when the host cannot settle it.
+- R-ATSYP: While Antigravity (Farhelm) changes permissions, refuse new prompts before queueing, explain the wait and
+  keep the draft, files and recordings without automatic submission. The host refuses new prompts while 64 or more sent
+  prompts have no sign of a read (R-ACCKR). Prompts typed in a connected session go straight to the host's single prompt
+  queue, except while `/clear` opens a conversation. Then the app holds them for that conversation or gives them back
+  (closing the app loses them). The host's queue survives session switches, app restarts, disconnects and supervisor
+  restarts. Explain when queued messages await the end of a turn asked to stop, including after reconnect. Show a slow
+  take-back as pending until settled. The host sends them in order once the agent is ready or the turn ends, with two
+  exceptions. Antigravity (Farhelm) takes a message at once and ends its open turn (R-7SXR6). In Codex (Farhelm) Enter
+  steers the open turn and Queue or Ctrl+Enter waits for a new one (R-H7VBZ). A message for the open turn comes back if
+  that turn ends before it goes out. From a focused permission answer Escape only returns to the active form field or
+  draft (R-N40W8). Otherwise Escape takes back the newest queued prompt shown (into the editor, or, if the editor holds
+  anything, the prompt with its available attachments into the prompt history). A newer prompt of the user's own still
+  on its way comes first. Escape takes it back if waiting and stops its turn if running. Skip prompts already asked for
+  on this attachment. With none, Escape stops the agent, whatever the editor holds and also while a form waits, one
+  action per fresh press (`Ctrl+C` and edge cases in detail). A stop or take-back interrupted by a reconnect leaves a
+  note if the refreshed session doesn't show that it worked. The note stays until the user acts or the session shows
+  otherwise. Nothing is retried (exceptions in R-A70GF). When Escape or Ctrl+C tries to stop work while disconnected,
+  say this press did not stop the agent. Send nothing and never retry it. Keep any separate note about an earlier stop.
+  The built-in `/clear` never touches waiting prompts (R-QHC43). These key actions apply only to presses and repeats
+  that dictation has not consumed under R-6VHWT. While a blocking form waits (R-YC4WY), Enter keeps the draft and says
+  why and Ctrl+C doesn't stop the turn. Escape puts an open form away first. A child permission alone leaves root
+  messages free to go out. Restart starts with an empty queue. The host warns about each prompt the agent did not get or
+  may not have got and keeps its text for Up, even across Restart, until a new conversation opens or the oldest entries
+  give way with a warning (128 prompts, 1 MiB encoded, exceptions in detail). While a sent or returned message remains
+  in history, Up restores its available files and recordings, even files alone. It sets the draft and its files aside
+  and sends nothing. Recalled and returned messages start with the caret at the end. Up and Down move through wrapped
+  rows before stepping through history, except that consecutive history steps keep browsing until the user edits or
+  moves the caret or selection. Stepping back out restores the draft's caret and selection. Name each known missing file
+  and count the rest. After a host reboot the app keeps the last queue it saw in memory for copying, with delivery
+  marked unknown when the host cannot settle it.
 - R-Z6HX9: Replies render as styled monospace markdown with clickable web links and file paths (never touching a visible
   escape, R-TVR0D), subject to destination disclosure (R-99F5K) and Mac Cmd-click tunneling (R-EAST9), whatever the
   terminals' web link choice. Of labels that differ from their targets, only qualifying Markdown web labels (R-NFHM0)
@@ -177,31 +179,34 @@ session-creation and agent-cli-launch parts cover launching them. Their alerts a
   terminal size (in a pane too short beside a request, values under their labels are at most control size, detail).
   Labels and controls keep the size of the app's controls (detail). The surface counts as an open terminal for the text
   size shortcut.
-- R-QHC43: Typing `/` at the start of a single-line prompt opens a non-focusing menu above the editor and ask bar with
-  built-ins (`/model`, `/effort`, `/permission`, `/clear`) and agent commands (excluded names, Escape, fragment
-  reopening and setting choices in detail), visibly and accessibly distinguished by origin (Farhelm's mark vs. the
-  session's harness mark, quiet section headers, truncation-safe origin labels, and screen-reader origin prefixes); on
-  duplicate names such as `/clear`, Farhelm's built-in always lists first and runs on a typed name plus Enter unless an
-  agent command was explicitly picked, completed or recalled. A picked agent command or choice the agent isn't listing
-  is refused, never replaced. A nonblocking form leaves slash commands available. Farhelm's `/clear` starts a fresh
-  conversation only when the agent is ready, no turn, permission request, blocking form or waiting message stands in the
-  way and the connected conversation has been on screen. Opening one removes the old conversation's undelivered messages
-  from Up (R-ATSYP). Otherwise it changes nothing, keeps the draft where the app can tell, and says what is in the way.
-  When the app refuses `/clear` because of work, a message, a permission request, a question, a setting change or
-  another clear, remove that explanation once its reason changes or ends, even if something else still blocks the
-  command. Leave other warnings alone and never retry the command. Background work alone allows `/clear`. Warn in the
-  new conversation what keeps running and how to end it with Restart or, when unavailable, Stop. A `/clear` or setting
-  change interrupted by a reconnect leaves a note if the refreshed session shows it neither done nor pending. The note
-  stays until the user acts or the session shows otherwise. Nothing is retried (exceptions in R-A70GF). The app can ask
-  for a clear after Escape targeted a message on its way (the host still checks). If a reconnect leaves delivery
-  uncertain, say so and keep the text under Up (R-A70GF). The prompt strip shows a pill naming a pick when the menu
-  isn't drawn. After any pill, lead with the session's short agent name when known, even before settings arrive. Keep
-  that identity accessible once in full even if hidden (mark and fit in detail). Show reported settings only, except
-  that Codex (Farhelm) shows the host-accepted Model and Effort together immediately. Hover Model, Effort or available
-  Permissions to preview choices, or click or use the keyboard to choose without disturbing the draft. Leave a known
-  unsent idle pick unqualified. Show other pending and unconfirmed picks with a muted status where it fits (detail).
-  Keep confirmed values available during work, explain when idle picks expire and give retry advice once if verification
-  fails. Refuse `/clear` while checking a switch after a turn (timing in detail).
+- R-QHC43: When a clear would change permissions, name the restored setting in the built-in row. If unseen, Enter
+  reveals it and only a fresh Enter proceeds. Name it again on opening. Keep Skip permissions visible beside
+  Antigravity's mode and on every row, even without a current mode. Typing `/` at the start of a single-line prompt
+  opens a non-focusing menu above the editor and ask bar with built-ins (`/model`, `/effort`, `/permission`, `/clear`)
+  and agent commands (excluded names, Escape, fragment reopening and setting choices in detail), visibly and accessibly
+  distinguished by origin (Farhelm's mark vs. the session's harness mark, quiet section headers, truncation-safe origin
+  labels, and screen-reader origin prefixes); on duplicate names such as `/clear`, Farhelm's built-in always lists first
+  and runs on a typed name plus Enter unless an agent command was explicitly picked, completed or recalled. A picked
+  agent command or choice the agent isn't listing is refused, never replaced. A nonblocking form leaves slash commands
+  available. Farhelm's `/clear` starts a fresh conversation only when the agent is ready, no turn, permission request,
+  blocking form or waiting message stands in the way and the connected conversation has been on screen. Opening one
+  removes the old conversation's undelivered messages from Up (R-ATSYP). Otherwise it changes nothing, keeps the draft
+  where the app can tell, and says what is in the way. When the app refuses `/clear` because of work, a message, a
+  permission request, a question, a setting change or another clear, remove that explanation once its reason changes or
+  ends, even if something else still blocks the command. Leave other warnings alone and never retry the command.
+  Background work alone allows `/clear`. Warn in the new conversation what keeps running and how to end it with Restart
+  or, when unavailable, Stop. A `/clear` or setting change interrupted by a reconnect leaves a note if the refreshed
+  session shows it neither done nor pending. The note stays until the user acts or the session shows otherwise. Nothing
+  is retried (exceptions in R-A70GF). The app can ask for a clear after Escape targeted a message on its way (the host
+  still checks). If a reconnect leaves delivery uncertain, say so and keep the text under Up (R-A70GF). The prompt strip
+  shows a pill naming a pick when the menu isn't drawn. After any pill, lead with the session's short agent name when
+  known, even before settings arrive. Keep that identity accessible once in full even if hidden (mark and fit in
+  detail). Show reported settings only, except that Codex (Farhelm) shows the host-accepted Model and Effort together
+  immediately. Hover Model, Effort or available Permissions to preview choices, or click or use the keyboard to choose
+  without disturbing the draft. Leave a known unsent idle pick unqualified. Show other pending and unconfirmed picks
+  with a muted status where it fits (detail). Keep confirmed values available during work, explain when idle picks
+  expire and give retry advice once if verification fails. Refuse `/clear` while checking a switch after a turn (timing
+  in detail).
 - R-3VV6W: While connected, ready and still open, Antigravity (Farhelm) and Codex (Farhelm) show the last available
   context reading for this run, conversation and model on the prompt strip, even when idle or waiting for an answer
   (resets and size limits in detail). Use spare space only, dropping the eight segments before the percentage (rounding
