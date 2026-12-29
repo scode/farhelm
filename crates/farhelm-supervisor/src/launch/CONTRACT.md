@@ -54,11 +54,12 @@ the environment a launch hands the agent, and checkout preparation in the sessio
   markers and the working directory; rc files are not read again and ordinary aliases and unexported functions are not
   inherited.
 - R-V1J5W: That Bash still honors an inherited `BASH_ENV` and exported Bash functions; Farhelm does not suppress them.
-- R-9GVWJ: Only `LaunchSpec.argv` and two probes for wrapped launches use `["bash", "-c", line]`. The probes check the
-  profile home (R-JNRYZ) or a Codex (Farhelm) resume (R-KA324). A missing program in the launch line is an ordinary Bash
-  exit (usually 127). In a home probe it refuses launch. In a resume probe it leaves the thread unverified. Inspect with
-  the capture's wrapper for the GUI. For an agent request run only the authorized command and check the stored launch
-  before a Restart probe (R-KA324).
+- R-9GVWJ: Only `LaunchSpec.argv` and three probes for wrapped launches use `["bash", "-c", line]`. The probes check the
+  profile home (R-JNRYZ), a Codex (Farhelm) resume (R-KA324) or Claude (Farhelm) readiness (R-A6JEC). A missing program
+  in the launch line is an ordinary Bash exit (usually 127). In a home or readiness probe it refuses launch. In a Codex
+  resume probe it leaves the thread unverified. Inspect Codex with the capture's wrapper for the GUI. For an agent
+  request run only the authorized command and check the stored launch before a Restart probe (R-KA324). Check Claude
+  only in the trusted folder with the actual launch command (detail).
 - R-TP897: The shim runs that Bash vector in the session's environment, container sessions use the same path, and
   unwrapped agent launches and legacy snapshots keep direct exec.
 - R-XQKAZ: For an unwrapped Grok Build agent launch, require a bounded version check on the target host before exec and,
@@ -231,10 +232,17 @@ agent-requested Restart probe, verify that the stored launch still matches the a
 capture's accepted launch, including its wrapper, even when the user proposes an edit. The mutation checks again with
 the launch it would run (R-KA324).
 
+For Claude (Farhelm), check the exact wrapper prefix against the selection and require the literal suffix
+`node -- {claude_adapter}`. Only the supervisor fills that final argument with the absolute path of the private
+versioned adapter. Refuse launch if Farhelm can't publish or verify the file. After folder trust and authorization, use
+the same filled command for readiness and launch. Select the operation on stdin. The readiness check gets no session
+credential.
+
 A missing Bash at the shim still produces its exec sentinel (an **error** classification, R-HWJTJ).
 
 enforced_by:
-test:crates/farhelm/tests/e2e/command_shell.rs::a_missing_command_program_exits_127_without_an_exec_failure_sentinel
+test:crates/farhelm/tests/e2e/command_shell.rs::a_missing_command_program_exits_127_without_an_exec_failure_sentinel,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::claude_readiness_binds_the_wrapped_command
 
 ### R-TP897: One launch path
 

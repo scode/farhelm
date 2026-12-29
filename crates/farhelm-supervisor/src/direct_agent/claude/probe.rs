@@ -54,15 +54,15 @@ enum Reply {
 /// Only these two paths are needed after readiness. In particular,
 /// don't retain arbitrary output from the user's wrapper.
 #[derive(Debug, PartialEq)]
-pub(super) struct Installation {
-    pub(super) cli: String,
-    pub(super) root: String,
+pub(crate) struct Installation {
+    pub(crate) cli: String,
+    pub(crate) root: String,
 }
 
 /// Run only after destination trust and wrapper authorization. The
 /// deadline belongs to the enclosing create or restart operation, which
 /// also needs to reserve two seconds for process group cleanup.
-pub(super) async fn inspect(
+pub(crate) async fn inspect(
     shell: std::process::Command,
     plan: &LaunchPlan,
     bin_dir: &Path,
