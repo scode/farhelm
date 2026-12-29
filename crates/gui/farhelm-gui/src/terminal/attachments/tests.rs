@@ -1273,11 +1273,13 @@ fn a_waiting_recording_mentions_one_that_uploads(cx: &mut TestAppContext) {
     assert_eq!(h.kept(Stopped::NotSent(Undelivered::Waiting)), waiting);
     let words = test_support::label(h.cx, "voice-kept-status").unwrap();
     assert!(words.ends_with(" · 1 other recording uploading"), "{words}");
+    assert!(words.contains("Another recording isn't saved."), "{words}");
     h.cx.update(|_, cx| recordings::discard(second, cx));
     h.answer(answer, Ok("/state/b".into()));
     assert_eq!(h.sent()[0], (typed("Listen. /state/b "), true));
     let words = test_support::label(h.cx, "voice-kept-status").unwrap();
     assert!(!words.contains("uploading"), "{words}");
+    assert!(!words.contains("Another recording"), "{words}");
 }
 
 /// Losing the status reading during upload leaves the prompt at the cursor. An automatic Enter

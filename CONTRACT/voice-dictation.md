@@ -52,8 +52,9 @@ connection for dictation.
   (including a cancelled continuation) or Farhelm restarts, unless the session is gone. If the session is gone, the
   notice still warns and offers to send it to the open session. A kept recording is never sent unasked. Later clicks of
   a double-click cannot operate kept Discard, Continue or Send, or live Send or Cancel while opening the microphone or
-  listening. A continued recording also stays local at ten minutes of audio, with no further continuation (R-MC1DX).
-  Farhelm saves it privately on this computer until delivery or discard.
+  listening. A continued recording also stays local at ten minutes of audio, with no further continuation (R-MC1DX). If
+  saving fails, say that quitting loses the recording, on the bar also for one it isn't showing. Farhelm saves it
+  privately on this computer until delivery or discard.
 - R-MC1DX: Send closes the microphone and uploads a WAV as a temporary prompt attachment. Until delivery, keep the local
   recording under R-3J7J9. If a listening microphone doesn't close within ten seconds of Send, send nothing, keep the
   recording and say so (R-3J7J9). If the upload fails, keep the recording with the reason, Send to retry and Discard. If
@@ -329,7 +330,8 @@ including after Continue. A fresh first click acts immediately.
 
 Keep the copy private to the user, without an expiry or a total limit. An automatic limit would throw speech away.
 Quitting or a crash may lose about the last second, or more if Farhelm has fallen behind on incoming audio, and a power
-loss more (accepted). If the disk can't take the recording, go on in memory and say that quitting loses it.
+loss more (accepted). If the disk can't take the recording, go on in memory and say that quitting loses it. The bar says
+so for any recording of its session. When that isn't the one shown, it says that another recording is meant.
 
 A later start has only what was saved. If Farhelm closed before the recording stopped, or a part couldn't be saved, the
 bar and the window notice (also the one for a session that is gone) say plainly that the end or a part may be missing. A
@@ -367,6 +369,7 @@ test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_kept_buttons_wait_f
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_start_offers_what_a_crash_cut_off,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_a_late_read_puts_the_bar_on_screen,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_a_failed_append_warns_now_and_after_recovery,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_a_saved_recording_warns_about_an_unsaved_one,
 test:crates/gui/farhelm-gui/src/voice/notice.rs::a_gone_session_still_warns_about_missing_audio,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_switching_sessions_keeps_the_speech_where_it_belongs,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_recovery_card_leaves_a_notice,

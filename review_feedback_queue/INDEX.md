@@ -50,10 +50,6 @@ consequences.
   investigation. A retry after restoring a backup might lose a restarted session if the supervisor could not settle the
   original create request. Actual replacement has not been established.
 
-- [`trailing-saved-take-hides-quit-warning.md`](trailing-saved-take-hides-quit-warning.md) — If the disk fills after one
-  saved take, the session can show two recordings and only the first one's saved status. Quitting loses the other
-  without the promised warning.
-
 - [`trailing-dismissed-save-failure.md`](trailing-dismissed-save-failure.md) — Farhelm can tell someone their
   interrupted recording is saved, learn that the save failed after they dismiss the notice, and let them quit without
   warning that the speech will be lost.
