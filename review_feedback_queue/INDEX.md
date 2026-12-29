@@ -4375,9 +4375,6 @@ consequences.
 - [`damaged-tab-reload-summary.md`](damaged-tab-reload-summary.md) — The short tab recovery rule still leaves out which
   damaged record blocks Delete and what the user can do instead.
 
-- [`recovery-tooltip-shortcut.md`](recovery-tooltip-shortcut.md) — New terminal’s tooltip is required both to name and
-  to omit the shortcut beside the recovery card
-
 - [`late-roster-restores-shell.md`](late-roster-restores-shell.md) — A returning host can switch the recovery pane to a
   remembered shell after the user has already interacted
 

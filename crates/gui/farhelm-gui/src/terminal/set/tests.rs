@@ -35,7 +35,7 @@ use crate::main_view::MainView;
 use crate::notices::{self, Notice};
 use crate::operations::HelmMarker;
 use crate::session::Connection;
-use crate::session_list::host_rail::tests::{answer_everything, filtered, one_query};
+use crate::session_list::host_rail::tests::{answer_everything, filtered, hover_help, one_query};
 use crate::session_list::lifecycle_tests::late_problem;
 use crate::session_list::tests::{
     change, listing_meta, painted, preferences, selected, session, within,
@@ -6794,29 +6794,34 @@ fn tab_work_neither_creates_a_session_nor_changes_the_host_registry() {
     }
 }
 
-/// R-DEXZZ: "While a session has an open lifecycle confirmation or pending request, another lifecycle action, New
-/// terminal or Clone on it is refused". The session's questions hang from its row and header and are not modal, so New
-/// terminal must refuse by itself, or a press would open a shell beside a Stop the user is about to confirm, or while a
-/// Stop is closing every tab. Specified: with the header's Stop question open, a press on New terminal sends nothing.
+/// A press outside the header's Stop question dismisses it. Until then New terminal must stay disabled
+/// without replacing its usual help with a request to wait. No Stop has gone out yet (R-C1C20).
 #[gpui::test]
 fn new_terminal_is_refused_while_a_lifecycle_question_is_open(cx: &mut TestAppContext) {
     let mut state = snapshot(&["t1"]);
     state.push(crate::session_list::menu_tests::plain_hosts());
     let mut window = open(cx, state);
     tab_requests(&mut window.helm);
+    assert!(!window.disabled(super::ADD_ID));
+    let usual = hover_help(window.cx, super::ADD_ID).expect("New terminal has hover help");
+    // A redraw leaves a showing tooltip alone. Start a fresh hover after the question opens.
+    let stop = test_support::center(window.cx, "session-header-stop");
+    window.point_at(stop);
     click(window.cx, "session-header-stop");
     assert!(
         window.cx.debug_bounds("prompt").is_some(),
         "the premise: Stop asks"
     );
+    assert!(window.disabled(super::ADD_ID));
+    assert_eq!(hover_help(window.cx, super::ADD_ID), Some(usual));
     click(window.cx, super::ADD_ID);
     assert_eq!(tab_requests(&mut window.helm), []);
 }
 
 /// [`new_terminal_is_refused_while_a_lifecycle_question_is_open`]'s other half: a pending request on the session.
 /// Specified: with Skip session confirmations on, the header's Stop goes out at once and, while it is unanswered, New
-/// terminal is disabled and a press on it sends nothing. The operation store refuses a second request on the session's
-/// key by itself.
+/// terminal explains the wait and a press on it sends nothing. Check the button itself since the operation store
+/// would refuse a second request even if the button still offered to open a tab.
 #[gpui::test]
 fn new_terminal_is_refused_while_a_lifecycle_request_is_pending(cx: &mut TestAppContext) {
     let mut state = skipping(&["t1"]);
@@ -6832,8 +6837,69 @@ fn new_terminal_is_refused_while_a_lifecycle_request_is_pending(cx: &mut TestApp
         .count();
     assert_eq!(stops, 1, "the premise: the Stop is out, unanswered");
     assert!(window.disabled(super::ADD_ID));
+    assert_eq!(
+        hover_help(window.cx, super::ADD_ID).as_deref(),
+        Some("Wait for the current action on this session to finish.")
+    );
     click(window.cx, super::ADD_ID);
     assert_eq!(tab_requests(&mut window.helm), []);
+}
+
+/// The inline YOLO question still owns the session after the Replace request has returned. Clicking
+/// elsewhere won't dismiss it, so New terminal must still explain the wait (R-C1C20).
+#[gpui::test]
+fn new_terminal_explains_an_inline_replace_question(cx: &mut TestAppContext) {
+    use crate::session_list::{delete, environment_tests, lifecycle_tests, replace_yolo};
+
+    let mut window = open(cx, snapshot(&[]));
+    tab_requests(&mut window.helm);
+    click(window.cx, "session-header-replace");
+    click(window.cx, "prompt-confirm");
+    let (id, _) = environment_tests::one(
+        &mut window.helm,
+        farhelm_helm_client::Method::Post,
+        "/api/sessions/a/replace",
+    );
+    lifecycle_tests::refuse_for_yolo(&mut window.helm, window.cx, id);
+    window.cx.update(|_, cx| {
+        assert!(replace_yolo::open("a", cx));
+        assert!(!delete::busy("a", cx), "the request itself has finished");
+    });
+    assert!(window.disabled(super::ADD_ID));
+    assert_eq!(
+        hover_help(window.cx, super::ADD_ID).as_deref(),
+        Some("Wait for the current action on this session to finish.")
+    );
+}
+
+/// A provider can still be suspending the environment with no request in flight in this window.
+/// The specific reason from the header must take precedence over the generic wait (R-C1C20).
+#[gpui::test]
+fn new_terminal_explains_a_suspending_environment(cx: &mut TestAppContext) {
+    use crate::session_list::environment_tests::{
+        Provider, changing, connected, environment_host, push_host, registry,
+    };
+
+    let mut state = snapshot(&[]);
+    state.push(registry(&environment_host(
+        Provider::Container,
+        connected(),
+    )));
+    let mut window = open(cx, state);
+    assert!(!window.disabled(super::ADD_ID));
+    push_host(
+        &mut window.helm,
+        &environment_host(
+            Provider::Container,
+            changing(farhelm_proto::LifecycleDirection::Suspending),
+        ),
+        window.cx,
+    );
+    assert!(window.disabled(super::ADD_ID));
+    assert_eq!(
+        hover_help(window.cx, super::ADD_ID).as_deref(),
+        Some("Suspending…")
+    );
 }
 
 /// A Restart detaches only the agent's terminal, so the pane's hold of the reconnect card during it must not reach the

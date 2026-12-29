@@ -24,15 +24,15 @@ use farhelm_helm_client::fake::transfers::{FakeAnswer, FakeTransfer, FakeTransfe
 use farhelm_helm_client::terminal::AttachmentLease;
 use farhelm_input_mapping::Platform;
 use farhelm_proto::SessionStatus;
-use farhelm_proto::grid::{GridInput, MouseEventKind};
+use farhelm_proto::grid::{GridInput, GridOutput, MouseEventKind};
 use farhelm_proto::ui_channel::{
     Collection, CollectionChanges, CollectionState, KeyedEntry, PREFERENCES_KEY,
 };
 use gpui::accesskit::Live;
 use gpui::{
     AppContext as _, ClipboardString, Context, Entity, ExternalPaths, FileDropEvent, FocusHandle,
-    ImageFormat, IntoElement, KeyDownEvent, KeyUpEvent, Keystroke, ParentElement, Render, Styled,
-    TestAppContext, VisualTestContext, Window, div, px,
+    ImageFormat, IntoElement, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, MouseButton,
+    ParentElement, Render, Styled, TestAppContext, VisualTestContext, Window, div, px,
 };
 
 use super::*;
@@ -41,7 +41,7 @@ use crate::host_text::tests::paints_isolated;
 use crate::session;
 use crate::session_list::host_rail::tests::hover_help;
 use crate::terminal::CellMetrics;
-use crate::terminal::attached::tests::mouse_mode;
+use crate::terminal::attached::tests::{FITTED, mouse_mode};
 use crate::terminal::attached::{AttachedTerminal, OpenStream, RECONNECT_CARD_ID, TerminalTarget};
 use crate::test_support::{self, keys, redraw, settle};
 use crate::voice::files::Stopped;
@@ -388,7 +388,12 @@ fn attach_stream(
             .as_mut()
             .expect("the premise: the measured terminal opened its stream");
         let asked = stream.attach();
-        for message in test_support::blank_screen(asked.cols, asked.rows) {
+        for mut message in test_support::blank_screen(asked.cols, asked.rows) {
+            // The shared blank screen discards all history. Leave room for the line a test can
+            // scroll back to while an upload runs.
+            if let GridOutput::Hello { history_cap, .. } = &mut message {
+                *history_cap = 1;
+            }
             stream.output(message);
         }
         stream.replay_complete();
@@ -675,6 +680,67 @@ impl Harness<'_> {
     /// The input the terminal sent since the last call, with whether the stream carried each to its attachment.
     fn sent(&mut self) -> Vec<(GridInput, bool)> {
         sent_on(&self.stream)
+    }
+
+    /// Put one selectable line above the blank screen and page back to it during the upload.
+    /// The first row alone then tells us whether the path moved the view.
+    fn scroll_back(&mut self) {
+        let history = serde_json::json!({
+            "t":"history", "first":0, "cols":FITTED.0,
+            "rows":[{"w":false,"r":[[0,11,"hello world",[0,-1,-1]]]}]
+        });
+        self.stream
+            .borrow_mut()
+            .as_mut()
+            .unwrap()
+            .output(serde_json::from_value(history).unwrap());
+        settle(self.cx);
+        assert_eq!(self.first_row(), "");
+        assert!(test_support::terminal_focused(self.cx));
+        keys(self.cx, "shift-pageup");
+        assert_eq!(self.first_row(), "hello world");
+    }
+
+    /// Read the top row as drawn, including history when the user has scrolled back.
+    fn first_row(&mut self) -> String {
+        self.owner.read_with(self.cx, |owner, cx| {
+            owner
+                .terminal_text(cx)
+                .unwrap()
+                .lines()
+                .next()
+                .unwrap()
+                .to_owned()
+        })
+    }
+
+    /// Start a local drag over "hello" in history and leave the button down. Check that the drag
+    /// has already selected text so a release alone can't account for the whole gesture.
+    fn start_drag(&mut self) -> gpui::Point<Pixels> {
+        self.scroll_back();
+        let (from, to) = self.owner.read_with(self.cx, |owner, cx| {
+            // place_of returns cell centers. Aim just left of each center so the boundary
+            // before the space is the end of the selection.
+            let at = |text| owner.place_of(text, cx).unwrap() - gpui::point(px(1.), px(0.));
+            (at("h"), at(" "))
+        });
+        self.cx
+            .simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+        settle(self.cx);
+        self.cx
+            .simulate_mouse_move(to, MouseButton::Left, Modifiers::none());
+        settle(self.cx);
+        assert_eq!(
+            self.owner
+                .read_with(self.cx, |owner, cx| owner.gestures(cx)),
+            (false, true, true)
+        );
+        to
+    }
+
+    /// A file paste leaves paths on the clipboard until the drag replaces them with text.
+    fn clipboard_text(&mut self) -> Option<String> {
+        self.cx.read_from_clipboard().and_then(|item| item.text())
     }
 
     /// The uploads started since the last call, as (what, proposed name, answer), all for session `s1`.
@@ -1283,7 +1349,8 @@ fn a_waiting_recording_mentions_one_that_uploads(cx: &mut TestAppContext) {
 }
 
 /// Losing the status reading during upload leaves the prompt at the cursor. An automatic Enter
-/// could answer a question the reader hasn't recognized yet.
+/// could answer a question the reader hasn't recognized yet. Once an uploaded path edits
+/// that prompt, the advice about sending the original prompt no longer applies.
 #[gpui::test]
 fn a_voice_upload_leaves_enter_to_the_user_for_unknown_status(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -1298,6 +1365,13 @@ fn a_voice_upload_leaves_enter_to_the_user_for_unknown_status(cx: &mut TestAppCo
         if words.contains("Check for an agent question before pressing Enter"))
     );
     assert!(note.dismiss.is_some());
+
+    h.paste(vec![file(real_file().to_str().unwrap())]);
+    let file = h.upload(UploadSource::File(real_file()), "Cargo.toml");
+    assert!(h.cx.update(|_, cx| crate::voice::controller::status(cx).is_some()));
+    h.answer(file, Ok("/state/Cargo.toml".into()));
+    assert_eq!(h.sent(), [(typed("/state/Cargo.toml "), true)]);
+    assert!(h.cx.update(|_, cx| crate::voice::controller::status(cx).is_none()));
 }
 
 /// Enter would submit the user's intervening edits too. They must reach the terminal immediately and
@@ -1372,6 +1446,30 @@ fn pasting_during_a_voice_upload_also_suppresses_enter(cx: &mut TestAppContext) 
     assert_eq!(h.sent(), [(typed("draft"), true)]);
     h.answer(answer, Ok("/state/a".into()));
     assert_eq!(h.sent(), [(typed("Listen. /state/a "), true)]);
+}
+
+/// Send starts watching for edits even while the recording waits behind a file. The file's path
+/// counts as input, so the dictated prompt returns to the live screen but leaves Enter to the user.
+#[gpui::test]
+fn a_file_path_suppresses_enter_for_a_queued_recording(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.agent_status(SessionStatus::Running);
+    h.paste(vec![file(real_file().to_str().unwrap())]);
+    let file = h.upload(UploadSource::File(real_file()), "Cargo.toml");
+    h.scroll_back();
+    let (id, wav) = h.dictate();
+    assert!(h.cx.update(|_, cx| recordings::uploading(id, cx)));
+    assert!(h.uploads().is_empty());
+    assert!(h.sent().is_empty());
+
+    h.answer(file, Ok("/state/Cargo.toml".into()));
+    assert_eq!(h.sent(), [(typed("/state/Cargo.toml "), true)]);
+    let voice = h.upload(UploadSource::Bytes(wav), "voice-1.wav");
+    assert_eq!(h.first_row(), "hello world");
+    h.answer(voice, Ok("/state/voice.wav".into()));
+    assert_eq!(h.sent(), [(typed("Listen. /state/voice.wav "), true)]);
+    assert_eq!(h.first_row(), "");
+    h.assert_delivered();
 }
 
 /// Looking only at the currently open dialogs would miss a dialog the user already dismissed.
@@ -1519,6 +1617,52 @@ fn a_pasted_file_is_uploaded_and_its_host_path_typed(cx: &mut TestAppContext) {
     );
     assert_eq!(h.lines(), Vec::<String>::new());
     assert!(h.uploads().is_empty(), "one upload, once");
+}
+
+/// The user can be reading and copying history when the path lands. Copy must still find the
+/// same selection even if another program has since replaced the clipboard.
+#[test]
+fn a_file_upload_keeps_the_selection_and_scroll_position() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        h.paste(vec![file(real_file().to_str().unwrap())]);
+        let answer = h.upload(UploadSource::File(real_file()), "Cargo.toml");
+        let to = h.start_drag();
+        h.cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+        settle(h.cx);
+        assert_eq!(h.clipboard_text().as_deref(), Some("hello"));
+        h.cx.write_to_clipboard(ClipboardItem::new_string("other".into()));
+        assert_eq!(h.clipboard_text().as_deref(), Some("other"));
+
+        h.answer(answer, Ok("/state/Cargo.toml".into()));
+        assert_eq!(h.sent(), [(typed("/state/Cargo.toml "), true)]);
+        assert_eq!(h.first_row(), "hello world");
+        h.cx.dispatch_action(actions::CopyTerminalSelection);
+        settle(h.cx);
+        assert_eq!(h.clipboard_text().as_deref(), Some("hello"));
+    });
+}
+
+/// The file can arrive between a drag and its release. The path must reach the program right
+/// away, with the drag still active and the selection copied only on release.
+#[test]
+fn a_file_upload_during_a_drag_still_copies_on_release() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        h.paste(vec![file(real_file().to_str().unwrap())]);
+        let answer = h.upload(UploadSource::File(real_file()), "Cargo.toml");
+        let to = h.start_drag();
+        h.answer(answer, Ok("/state/Cargo.toml".into()));
+        assert_eq!(h.sent(), [(typed("/state/Cargo.toml "), true)]);
+        assert_eq!(
+            h.owner.read_with(h.cx, |owner, cx| owner.gestures(cx)),
+            (false, true, true)
+        );
+        assert_ne!(h.clipboard_text().as_deref(), Some("hello"));
+        h.cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+        settle(h.cx);
+        assert_eq!(h.clipboard_text().as_deref(), Some("hello"));
+    });
 }
 
 /// A pasted screenshot has no file name behind it, and its name is all the agent learns of its type. Specified: image

@@ -20,6 +20,8 @@ remote-localhost tunnel hint and Cmd-click tunnels are the open-url-and-tunnels 
   mouse input. While the terminal is not live (disconnected, or still catching up after a reconnect), the wheel does
   too, except under the unreachable card (R-WHJ9X).
 - R-TASG4: Every completed selection re-copies, even one identical to the current clipboard.
+- R-8NRAE: In a focused terminal, `Cmd+C` (macOS) or `Ctrl+Shift+C` (Linux) copies the local selection again. With
+  nothing selected it leaves the clipboard alone. The key never reaches the program.
 - R-FARNY: A program's OSC 52 write to the clipboard selection copies to the system clipboard; it is the only path for a
   selection an app under mouse reporting makes itself.
 - R-SDDRG: Beyond R-FARNY, a program in an attached remote terminal may write the viewer's clipboard without a local
@@ -145,6 +147,15 @@ test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::the_wheel_scrolls_a_
 ### R-TASG4: Every selection re-copies
 
 enforced_by: test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_drag_selects_and_copies_and_a_click_does_not
+
+### R-8NRAE: The terminal copy key
+
+The key lets the user copy an existing selection after another app replaces the clipboard. Like Paste, terminal Copy
+stays out of Keyboard shortcuts (R-8SP9C).
+
+enforced_by: test:crates/gui/farhelm-gui/src/actions_tests.rs::terminal_copy_leaves_interrupt_to_the_program,
+test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::linux_copy_stays_local_with_or_without_a_selection,
+test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::select_all_and_copy_copy_the_whole_terminal
 
 ### R-FARNY: OSC 52 writes copy
 

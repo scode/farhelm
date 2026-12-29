@@ -160,6 +160,7 @@ use crate::notices::{self, Notice, RefusedTabClose};
 use crate::operations::{Command, OpKey, Outcome, Tone, Work};
 use crate::prompt::{self, ActionFrame, Answer, Question, ShownAction};
 use crate::session::{self, UiSession};
+use crate::session_list::availability::{Blocker, SessionAvailability};
 use crate::theme;
 use crate::ticker::{self, Deadline};
 use crate::voice::files::Stopped;
@@ -2701,8 +2702,10 @@ impl TerminalSet {
         // layer that holds the keyboard, and a press elsewhere only closes that layer. The rest is the refusal its
         // other lifecycle commands share, which also covers the two questions drawn in place. A tab opened under one
         // of those, a Replace's YOLO question, would take the session's key from the Replace being confirmed.
-        let refused = crate::session_list::menu::refused(&key, cx)
-            || crate::layers::focus_layer_open(window, cx);
+        // Only a refusal that survives pressing elsewhere replaces the usual help (R-C1C20).
+        // Ask the header's caret for the explanation, never for permission to open a tab.
+        let refused = crate::session_list::menu::refused(&key, cx);
+        let disabled = inert || card || refused || crate::layers::focus_layer_open(window, cx);
         let add = {
             let set = set.clone();
             IconButton::new(
@@ -2711,6 +2714,11 @@ impl TerminalSet {
                 "New terminal",
                 if card {
                     HoverHelp::tooltip(new_terminal_card_help(&key, cx))
+                } else if refused {
+                    let reason = SessionAvailability::for_live_dispatch(&key, cx)
+                        .and_then(SessionAvailability::caret_reason)
+                        .unwrap_or_else(|| Blocker::Busy.reason());
+                    HoverHelp::tooltip(reason)
                 } else {
                     // Shell exit closes the tab silently. Show the consequence before the user starts a job,
                     // in unclamped help so the warning survives wrapping in a narrow window.
@@ -2734,7 +2742,7 @@ impl TerminalSet {
             .tier(Tier::Neutral)
             .square(px(ADD_SIDE))
             .focus(&add_focus)
-            .disabled(inert || card || refused)
+            .disabled(disabled)
             .on_click(move |event, window, cx| {
                 let mark = Mark::take(cx);
                 // A key can arrive between mouse down and up. Use this activation's source, not the window's

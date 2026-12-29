@@ -185,8 +185,8 @@
 //! - The terminal's own commands have their actions, whose bindings take their keys before this listener sees them:
 //!   paste ([`actions::Paste`], [`AttachedTerminal::paste`]) and paste via file upload
 //!   ([`actions::PasteViaFileUpload`]), the page keys, Shift+PageUp and Shift+PageDown
-//!   ([`actions::ScrollTerminalPageUp`] and its sibling), and on a Mac select all and copy, Cmd+A and Cmd+C
-//!   ([`actions::SelectAllInTerminal`], [`actions::CopyTerminalSelection`]). Should one of their keys reach the
+//!   ([`actions::ScrollTerminalPageUp`] and its sibling), Copy ([`actions::CopyTerminalSelection`], R-8NRAE),
+//!   and on a Mac Cmd+A ([`actions::SelectAllInTerminal`]). Should one of their keys reach the
 //!   listener anyway it is dropped rather than sent, so a program never learns to depend on getting it.
 //! - Every other key is the running program's. `farhelm-input-mapping`'s `map_key` decides what it means (the supervisor
 //!   encodes the bytes). A key it sends as a key goes out as one, and the listener stops it there. A key it leaves to
@@ -1556,21 +1556,28 @@ impl AttachedTerminal {
         }
     }
 
+    /// Input matters on both sides of a voice paste (R-D30DP). Before it, disarm automatic
+    /// Enter. After it, retire the advice about sending the old prompt. An uploaded path
+    /// does both even though it leaves the view and selection alone.
+    fn record_user_input(&mut self, cx: &mut Context<Self>) {
+        self.user_inputs += 1;
+        crate::voice::controller::clear_terminal_note(cx.entity_id(), cx);
+    }
+
     /// Send input the user made (a key, typed or committed text, a paste, a wheel report) and bring the view back to
     /// the bottom, where it lands, as the old app did (grid-terminal.js's `sendUserInput` at the reference commit).
     ///
-    /// Two things leave the view and the selection where they are, and go through [`AttachedTerminal::send`] instead:
-    /// focus reports, which are the terminal's own, and motion with no button held, since the pointer can cross a
-    /// terminal the user is not using (R-D30DP, R-KAMR0). Each call here also counts as the user's input for a
-    /// dictated prompt on its way, which is then not submitted ([`AttachedTerminal::voice_guard`]).
+    /// Focus reports, pointer motion with no button held and ordinary upload completions go through
+    /// [`AttachedTerminal::send`] to preserve the view and selection (R-KAMR0, R-FSQB0). Of those three,
+    /// only the uploaded path counts as user input. Like each call here, it prevents automatic submission
+    /// of a dictated prompt on its way (R-D30DP, [`AttachedTerminal::voice_guard`]).
     fn send_user(&mut self, attachment: Attachment, group: Vec<GridInput>, cx: &mut Context<Self>) {
         // An inert terminal takes no input: whatever path the user's input came by (a key, committed or pasted text,
         // a wheel or mouse report), it stops here.
         if !self.is_live() || group.is_empty() || self.inert {
             return;
         }
-        self.user_inputs += 1;
-        crate::voice::controller::clear_terminal_note(cx.entity_id(), cx);
+        self.record_user_input(cx);
         // Input clears the selection and brings the view to the bottom, where it lands, as in the old app.
         if let Some(view) = &self.committed {
             view.update(cx, |view, cx| {
@@ -2232,7 +2239,10 @@ impl AttachedTerminal {
                 attachments::LANDED_IN_QUESTION
             }
             (None, Some(attachment)) => {
-                self.send_user(attachment, pasted_text(&uploaded.typed()), cx);
+                // The user may have started reading or selecting text during the upload
+                // (R-FSQB0). The path still changes what a pending dictation would submit (R-D30DP).
+                self.record_user_input(cx);
+                self.send(attachment, pasted_text(&uploaded.typed()));
                 return;
             }
         };
@@ -5089,7 +5099,7 @@ impl AttachedTerminal {
     }
 
     /// Select the screen and all reachable history ([`actions::SelectAllInTerminal`], Cmd+A on a Mac).
-    /// Cmd+C copies the selection.
+    /// Copy is a separate action (R-8NRAE).
     fn select_all(
         &mut self,
         _: &actions::SelectAllInTerminal,
@@ -5105,7 +5115,7 @@ impl AttachedTerminal {
         }
     }
 
-    /// Copy the local selection to the clipboard ([`actions::CopyTerminalSelection`], Cmd+C on a Mac). With nothing
+    /// Copy the local selection to the clipboard ([`actions::CopyTerminalSelection`], R-8NRAE). With nothing
     /// selected it does nothing, so the clipboard keeps what another program put there.
     fn copy_selection(
         &mut self,

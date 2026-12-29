@@ -96,7 +96,8 @@ terminal-core part; process cleanup in general is the process-cleanup part.
   focused terminal, prompt editor or form field.
 - R-R870F: The tab chords are consumed before they can reach a terminal program or text field.
 - R-C1C20: `Cmd+T` (macOS) / `Ctrl+Shift+T` (Linux) opens a new shell tab as New terminal does, from anywhere in the
-  main window; New terminal's tooltip names the chord.
+  main window. New terminal's tooltip names the chord, or says why no tab can be opened while the recovery card
+  (R-S4T8H), a pending request, a question drawn in place or an environment change refuses one.
 - R-453WA: `Cmd+W` (macOS) / `Ctrl+Shift+W` (Linux) closes the shown shell tab as its close button does, asking under
   that button (scrolled into view if needed) unless session confirmations are skipped. Even then it asks once if it is
   the very next input after a shown shell tab disappeared on its own and revealed this one (R-CR7XB). A shortcut ignored
@@ -522,10 +523,16 @@ review
 
 ### R-C1C20: The new-tab chord
 
-It works with the terminal focused too. While the recovery card applies, New terminal's tooltip says why no tab can be
-opened instead of naming the chord (R-S4T8H).
+It works with the terminal focused too. New terminal's tooltip gives the reason instead of naming the chord while the
+recovery card applies (R-S4T8H), and while a request on the session, a lifecycle question drawn in place or a change to
+its environment refuses a new tab (R-DEXZZ). A question hanging from the session's row or header also refuses one, but a
+press elsewhere closes it, and the tooltip doesn't change.
 
 enforced_by: test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::new_terminal_is_refused_beside_the_recovery_card,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::new_terminal_is_refused_while_a_lifecycle_question_is_open,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::new_terminal_is_refused_while_a_lifecycle_request_is_pending,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::new_terminal_explains_an_inline_replace_question,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::new_terminal_explains_a_suspending_environment,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::the_new_terminal_tab_chord_opens_a_tab_from_a_focused_terminal,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::new_terminal_names_its_shortcut, review
 

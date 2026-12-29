@@ -122,7 +122,7 @@ parts = ["launch-agent-options","open-url-and-tunnels","agent-cli-core","agent-c
 
 [[docs]]
 page = "website/src/content/docs/docs/using/keyboard-shortcuts.mdx"
-parts = ["launcher-composer","templates-quick-launch","terminal-core","terminal-tabs","keyboard-focus","desktop-chrome-and-ui","sessions-delete","destructive-consent","attachments","direct-agents","voice-dictation"]
+parts = ["launcher-composer","templates-quick-launch","terminal-core","terminal-links","terminal-tabs","keyboard-focus","desktop-chrome-and-ui","sessions-delete","destructive-consent","attachments","direct-agents","voice-dictation"]
 
 [[docs]]
 page = "website/src/content/docs/docs/using/launch-templates.mdx"
