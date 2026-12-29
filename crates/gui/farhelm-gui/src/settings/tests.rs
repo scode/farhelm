@@ -3038,6 +3038,30 @@ fn each_switch_saves_its_own_preference_field_under_the_preferences_key(cx: &mut
     }
 }
 
+/// A failed attempt to restore confirmations can leave destructive actions unguarded. Show the warning
+/// independently of the escaped reason, even when the helm sends a direction override.
+#[gpui::test]
+fn restoring_confirmations_keeps_the_warning_after_the_escaped_reason(cx: &mut TestAppContext) {
+    let (mut helm, cx, _) = open_rail(
+        cx,
+        &Preferences {
+            skip_session_confirmations: Some(true),
+            ..Default::default()
+        },
+    );
+    open_settings(cx);
+    let choice = Choice::SkipSessionConfirmations;
+    click(cx, choice.id());
+    let (id, body) = one_save(&mut helm);
+    assert_eq!(body, json!({"skip_session_confirmations": false}));
+    helm.reply(id, 503, Some(json!("disk\u{202e}full")));
+    settle(cx);
+    assert_eq!(
+        label_of(cx, &choice.error_id()).as_deref(),
+        Some("Could not save: disk<U+202E>full. Confirmations may still be off for this helm.")
+    );
+}
+
 /// R-GP73S: a failed save puts back the saved choice and shows an adjacent error, and R-898GY rules out an
 /// optimistic copy: a switch that kept the refused value would claim a choice the helm does not hold. The old spec held
 /// the reply to show the switch keeps the clicked value only while the save is pending. Specified: with naming unset
@@ -3074,7 +3098,7 @@ fn a_refused_save_restores_the_stored_value_and_shows_the_error_beside_the_switc
         failure,
         Some((
             Some(Role::Alert),
-            Some("Could not save whether to name quick-launched sessions. Try again.".to_string())
+            Some("Could not save whether to name quick-launched sessions: fixture preference save refused".to_string())
         ))
     );
     let switch = bounds(cx, "settings-name-quick-launches");
@@ -3888,7 +3912,7 @@ fn idle_auto_suspend_refusal_reveals_the_restored_custom_duration(cx: &mut TestA
     assert!(shows_whole(cx, "settings-idle-error", DIALOG_BODY));
     assert_eq!(
         label(cx, "settings-idle-error").as_deref(),
-        Some("Could not save the auto-suspend setting. Try again.")
+        Some("Could not save the auto-suspend setting: fixture preference save refused")
     );
     assert!(sent(&mut helm).is_empty());
 }
@@ -3948,7 +3972,10 @@ fn a_refused_link_choice_shows_the_stored_choice_and_a_failure_line(cx: &mut Tes
         failure,
         Some((
             Some(Role::Alert),
-            Some("Could not save the terminal link setting. Try again.".to_string())
+            Some(
+                "Could not save the terminal link setting: fixture preference save refused"
+                    .to_string()
+            )
         ))
     );
     assert!(
@@ -4406,7 +4433,7 @@ fn a_refused_appearance_save_shows_the_stored_choice_and_a_failure_line(cx: &mut
         failure,
         Some((
             Some(Role::Alert),
-            Some("Could not save the color theme. Try again.".to_string())
+            Some("Could not save the color theme: fixture preference save refused".to_string())
         ))
     );
     assert!(
@@ -7744,7 +7771,7 @@ fn a_refused_switch_save_keeps_a_waiting_close_open_on_its_page(cx: &mut TestApp
 /// allows. Whether they fit depends on how the help wraps, so the test uses the real text system (R-VE9DD); the
 /// simulated one's wider letters give the help more lines than any user gets.
 #[test]
-fn a_refused_switch_below_the_fold_is_scrolled_into_view_when_it_stops_a_close() {
+fn a_refused_switch_stays_visible_after_focus_leaves_the_departing_page() {
     crate::launcher::view_tests::with_real_text_system(|cx| {
         let (mut helm, cx, _gear) = open_rail(cx, &Preferences::default());
         cx.simulate_resize(size(px(720.), px(560.)));
@@ -7759,6 +7786,8 @@ fn a_refused_switch_below_the_fold_is_scrolled_into_view_when_it_stops_a_close()
         let (save, body) = one_put(&mut helm, "/api/checkout-spare");
         assert_eq!(body, json!({ "enabled": true }), "the premise");
         click_section(cx, Section::Sessions);
+        // The sidebar survives the switch. Focus must leave with the page to exercise recovery.
+        reach(cx, Choice::NameSessionsOnQuickLaunch.id());
         keys(cx, "escape");
         assert!(any_open(cx), "the premise: Escape waits for the save");
         helm.reply(save, 503, Some(json!("fixture spare save refused")));
@@ -9258,6 +9287,8 @@ fn send_test_sends_nothing_of_the_form_and_reports_how_it_went(cx: &mut TestAppC
     );
     cx.simulate_resize(size(px(720.), px(560.)));
     click(cx, section_button(Section::Sessions));
+    // Recovery from a disappearing switch can move the viewport even with no reveal target.
+    reach(cx, Choice::NameSessionsOnQuickLaunch.id());
     keys(cx, "escape");
     assert!(!drawn(cx, "prompt"), "Escape waits for the test");
     assert!(sent(&mut helm).is_empty(), "the test is the only request");

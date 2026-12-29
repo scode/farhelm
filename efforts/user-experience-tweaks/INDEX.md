@@ -19,7 +19,7 @@
 - [Prompts and forms](#prompts-and-forms) (14)
 - [Requests and approvals](#requests-and-approvals) (4)
 - [Sessions and window controls](#sessions-and-window-controls) (43)
-- [Settings and configuration transfer](#settings-and-configuration-transfer) (4)
+- [Settings and configuration transfer](#settings-and-configuration-transfer) (2)
 - [Terminal and shell tabs](#terminal-and-shell-tabs) (16)
 - [Tunnels](#tunnels) (3)
 
@@ -870,13 +870,6 @@
   session does not have.
 
 ## Settings and configuration transfer
-
-- [`settings-scrolls-past-refused-save.md`](settings-scrolls-past-refused-save.md) — When a switch fails to save on
-  close, Settings can scroll the explanation out of view.
-
-- [`switch-save-hides-reason.md`](switch-save-hides-reason.md) — When a Settings switch, the color theme, the web link
-  choice or the auto-suspend picker fails to save, the user reads only "Could not save ... Try again."; the reason
-  Farhelm was given is dropped, so a lasting cause such as a full disk looks like a glitch.
 
 - [`settings-fields-ignore-enter.md`](settings-fields-ignore-enter.md) — Pressing Enter after typing a checkout folder,
   pasting a token or key, or filling a custom agent's fields in Settings does nothing and says nothing, although Enter

@@ -2316,9 +2316,19 @@ impl Render for SettingsDialog {
                 editing::PageEnd::Top => self.page_scroll.set_offset(gpui::Point::default()),
                 editing::PageEnd::Bottom => self.page_scroll.scroll_to_bottom(),
             }
-            if let Some(reveal) = scroll.reveal() {
-                window.defer(cx, move |window, cx| reveal.show(window, cx));
-            }
+            // Focus recovery can scroll the page again when the focused control on the old page disappears.
+            // Restore the starting edge even for ntfy, whose error at the bottom has no control to reveal.
+            let page = self.page_scroll.clone();
+            window.defer(cx, move |window, cx| {
+                page.set_offset(match scroll.from() {
+                    editing::PageEnd::Top => gpui::Point::default(),
+                    editing::PageEnd::Bottom => gpui::point(px(0.), -page.max_offset().y),
+                });
+                if let Some(reveal) = scroll.reveal() {
+                    reveal.show(window, cx);
+                }
+                window.refresh();
+            });
         }
         let page = if searching {
             div()

@@ -179,10 +179,12 @@ impl super::SettingsDialog {
                 select,
                 None,
             ))
-            .children(draft.refusal().map(|_| {
-                failure_line(
-                    "settings-idle-error".to_owned(),
-                    "Could not save the auto-suspend setting. Try again.",
+            .children(draft.refusal().map(|reason| {
+                host_failure_line(
+                    "settings-idle-error",
+                    HostSentence::new("settings-idle-error")
+                        .text("Could not save the auto-suspend setting: ")
+                        .host(reason),
                     cx,
                 )
             }))
@@ -547,63 +549,42 @@ impl Choice {
         }
     }
 
-    /// The line shown under the switch after the helm refused its save of `sent`. The old app's words where it had
-    /// them; the sounds' switches had none, since the old app saved them on the device, so theirs are new, worded like
-    /// the others. It kept turning the session-confirmation opt-out on and the two host switches silent, a best-effort
-    /// exception that assumed an optimistic copy; the migration's orchestrator decided on 2026-11-14 that they report a
-    /// refusal too (R-GP73S), so those lines are new, worded like the others.
+    /// The lead before the helm's reason. A failed attempt to restore confirmations also needs a separate
+    /// warning about what the helm might still allow.
     fn failure(self, sent: bool) -> &'static str {
         match self {
             Choice::ShowHookSetupHint(_) => {
-                "Could not save whether to show the hook setup prompt and hint. Try again."
+                "Could not save whether to offer hook setup reminders: "
             }
-            Choice::ShowWhatsNew => "Could not save whether to show upgrade highlights. Try again.",
-            Choice::CheckAnnouncements => {
-                "Could not save whether to check for announcements. Try again."
-            }
-            Choice::SkipSessionConfirmations if !sent => {
-                "Confirmations may still be off for this helm. Try again."
-            }
+            Choice::ShowWhatsNew => "Could not save whether to show upgrade highlights: ",
+            Choice::CheckAnnouncements => "Could not save whether to check for announcements: ",
+            Choice::SkipSessionConfirmations if !sent => "Could not save: ",
             Choice::SkipSessionConfirmations => {
-                "Could not save whether to skip session confirmations. Try again."
+                "Could not save whether to skip session confirmations: "
             }
             Choice::NameSessionsOnQuickLaunch => {
-                "Could not save whether to name quick-launched sessions. Try again."
+                "Could not save whether to name quick-launched sessions: "
             }
-            Choice::ColorTerminalFrames => {
-                "Could not save whether to color terminal frames. Try again."
-            }
+            Choice::ColorTerminalFrames => "Could not save whether to color terminal frames: ",
             Choice::AutoUpdateRemoteHosts => {
-                "Could not save whether to update remote hosts automatically. Try again."
+                "Could not save whether to update remote hosts automatically: "
             }
             Choice::SkipHostSetupConfirmation => {
-                "Could not save whether to set up new hosts without asking. Try again."
+                "Could not save whether to set up new hosts without asking: "
             }
             Choice::SkipHostRemoveConfirmation => {
-                "Could not save whether to remove hosts without asking. Try again."
+                "Could not save whether to remove hosts without asking: "
             }
-            Choice::ShowClaudeTrustHint => {
-                "Could not save whether to show the Claude trust hint. Try again."
-            }
-            Choice::ShowCodexTrustHint => {
-                "Could not save whether to show the Codex trust hint. Try again."
-            }
-            Choice::ShowMuseTrustHint => {
-                "Could not save whether to show the Muse trust hint. Try again."
-            }
+            Choice::ShowClaudeTrustHint => "Could not save whether to show the Claude trust hint: ",
+            Choice::ShowCodexTrustHint => "Could not save whether to show the Codex trust hint: ",
+            Choice::ShowMuseTrustHint => "Could not save whether to show the Muse trust hint: ",
             Choice::ShowAntigravityTrustHint => {
-                "Could not save whether to show the Antigravity trust hint. Try again."
+                "Could not save whether to show the Antigravity trust hint: "
             }
-            Choice::SoundWaiting => "Could not save whether to play the waiting sound. Try again.",
-            Choice::SoundApproval => {
-                "Could not save whether to play the approval sound. Try again."
-            }
-            Choice::SoundTurnFinished => {
-                "Could not save whether to play the turn finished sound. Try again."
-            }
-            Choice::SoundSshSignIn => {
-                "Could not save whether to play the SSH sign-in sound. Try again."
-            }
+            Choice::SoundWaiting => "Could not save whether to play the waiting sound: ",
+            Choice::SoundApproval => "Could not save whether to play the approval sound: ",
+            Choice::SoundTurnFinished => "Could not save whether to play the turn finished sound: ",
+            Choice::SoundSshSignIn => "Could not save whether to play the SSH sign-in sound: ",
         }
     }
 }
@@ -747,17 +728,17 @@ pub(super) fn failure_line(id: String, text: impl Into<SharedString>, cx: &App) 
 
 /// A failure line that carries the helm's words, drawn as [`failure_line`] is under the element id `id`: `sentence`
 /// holds the app's words, if any, and the helm's as host text, which reach the screen and assistive technology only
-/// escaped (R-BHA03). The configuration switches' lines and the tunnel switch's are drawn
-/// this way.
+/// escaped (R-BHA03). The id can come from a switch's generated error name or a picker's static name.
 pub(super) fn host_failure_line(
-    id: &'static str,
+    id: impl Into<SharedString>,
     sentence: HostSentence,
     cx: &App,
 ) -> Stateful<Div> {
     let palette = theme::palette(cx);
+    let id: SharedString = id.into();
     div()
-        .id(id)
-        .debug_selector(|| id.to_owned())
+        .id(ElementId::Name(id.clone()))
+        .debug_selector(move || id.to_string())
         .role(Role::Alert)
         .aria_label(sentence.accessible_name())
         .text_size(metrics::TEXT_SM)
@@ -911,16 +892,23 @@ pub(super) fn group(
     });
     let row =
         super::card::switch_with_preview(choice.id(), toggle, choice.help(shown), preview, cx);
-    let failure = switch
-        .draft
-        .refusal()
-        .map(|_| choice.failure(*switch.draft.value()));
+    let failure = switch.draft.refusal().map(|reason| {
+        let sent = *switch.draft.value();
+        let id = choice.error_id();
+        let mut sentence = HostSentence::new(ElementId::Name(id.clone().into()))
+            .text(choice.failure(sent))
+            .host(reason);
+        if matches!(choice, Choice::SkipSessionConfirmations) && !sent {
+            sentence = sentence.text(". Confirmations may still be off for this helm.");
+        }
+        host_failure_line(id, sentence, cx)
+    });
     div()
         .flex()
         .flex_col()
         .gap(px(GROUP_GAP))
         .min_w_0()
         .child(row)
-        .children(failure.map(|failure| failure_line(choice.error_id(), failure, cx)))
+        .children(failure)
         .children(busy_line(refused, choice.id(), cx))
 }
