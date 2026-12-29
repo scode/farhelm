@@ -35,6 +35,21 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Plan decisions to revisit
 
+- **Revisit when resizing a terminal should resume following output.** Decided on the maintainer's behalf on 2026-12-29
+  after a tentative council decision. Track the top line by number so repeated prompts stay distinct. When the host
+  starts resending history, follow new output if the line is back on the live screen, even if it scrolls off again. The
+  alternative was to keep looking for matching text, which can jump to a different build attempt. From plan
+  `terminal-input-and-scroll`.
+- **Revisit losing your reading place when a supervisor restarts.** Decided on the maintainer's behalf on 2026-12-29 to
+  keep your place through a disconnect but go to the bottom when the supervisor rebuilds the terminal. The two can look
+  the same. The alternative was to save line numbers permanently and support that format across updates. From plan
+  `terminal-input-and-scroll`.
+- **Revisit following live output when a program clears terminal history.** Decided on the maintainer's behalf on
+  2026-12-29 to return to the bottom. Trying the same line number could help when the program reprints everything, but
+  could also land you on unrelated text. From plan `terminal-input-and-scroll`.
+- **Revisit how closely the terminal keeps your place on a partly trimmed line.** Decided on the maintainer's behalf on
+  2026-12-29 to accept being a few rows off when the oldest line left has lost its beginning. The alternative was to
+  count the missing columns just for that case. From plan `terminal-input-and-scroll`.
 - **Revisit letting an update shorten the history of existing terminals with very long lines.** Decided on the
   maintainer's behalf on 2026-12-26 because the plan blocked. The new limit counts how much text a terminal keeps, not
   how many rows it takes on screen. After the update it also applies to history kept before it. A terminal full of very
