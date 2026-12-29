@@ -83,11 +83,12 @@ part's; how the surface keeps them is in `INTERNALS.md`.
   blocking form waiting. Once R-51AQN's presentation checks leave Enter to the draft, outside a history walk, Enter on
   typed bare `/model` or `/effort`, trailing spaces included, opens choices even after Escape or explains what prevents
   it, sending nothing. Shift+Enter breaks the line unless dictation takes it (R-6VHWT). The menu hint names Enter and
-  Tab only with a highlight, otherwise just Esc. A blocking form (R-YC4WY) prevents prompt sends and hides the send
-  hint. A minimized optional form leaves both alone, including voice auto-send. With the form open Enter is the form's
-  unless focus is in the permission answers (R-N40W8). Require review and explicit Submit for consequential answers.
-  During a steerable turn, show and announce that Enter steers and Ctrl+Enter queues, alongside a Queue button, even
-  when settings fill the strip. With `Steer`, keep the draft if the shown destination changed and require confirmed
+  Tab only with a highlight, otherwise just Esc. Dictation hides the ordinary and menu hints, not the steering hint,
+  until the user sends or cancels or something interrupts it. A blocking form (R-YC4WY) prevents prompt sends and hides
+  the send hint. A minimized optional form leaves both alone, including voice auto-send. With the form open Enter is the
+  form's unless focus is in the permission answers (R-N40W8). Require review and explicit Submit for consequential
+  answers. During a steerable turn, show and announce that Enter steers and Ctrl+Enter queues, alongside a Queue button,
+  even when settings fill the strip. With `Steer`, keep the draft if the shown destination changed and require confirmed
   audio support before recording and again before auto-send. Keep the recording for manual submission if the voice
   checks below fail. A child permission request alone blocks voice auto-send but leaves manual starts, steering and
   Queue available.
@@ -553,6 +554,10 @@ alone is a prompt for Enter, sent as above. Enter in the editor never answers a 
 press long after sending. Tab into the answers leaves none selected. Enter there requires a choice made with Up or Down
 (R-N40W8).
 
+From when the microphone opens until the user sends or cancels, or something interrupts it, show neither the ordinary
+nor the menu hint, visibly or to assistive technology: Escape then cancels the dictation (R-Y35VV). The steering hint
+stays.
+
 Farhelm inserts a voice preamble as literal prompt text (R-27FD6). When it supplies the first word the draft is a
 message (R-51AQN). Automatic submission bypasses the command menu entirely, even for `/clear`. With `Steer`, require
 confirmed audio support before recording and again for an immediate send. Keep the recording for manual submission if
@@ -624,7 +629,8 @@ test:tests.rs::typing_over_a_recalled_agent_clear_hands_it_to_farhelms_clear,
 test:tests.rs::a_cut_back_old_recalled_prompt_with_a_hidden_argument_stays_a_prompt,
 test:tests.rs::a_paste_into_an_old_recalled_prompts_hidden_argument_keeps_it_a_prompt,
 test:tests.rs::the_key_hint_offers_escape_only_while_a_turn_runs,
-test:tests.rs::the_key_hint_names_the_menus_keys_while_the_menu_is_open
+test:tests.rs::the_key_hint_names_the_menus_keys_while_the_menu_is_open,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_hides_the_prompt_hint_until_escape_or_send
 
 ### R-XJGTX: The surface follows the terminal text size
 

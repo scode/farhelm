@@ -85069,3 +85069,20 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: change `ztnqntyszltnlrltlykxkmxoquwszqrp`, bookmark
   `plan/protect-dictated-speech/04-failed-save-notice`,
   [#7221](https://github.com/scode/farhelm/pull/7221/changes).
+
+## trailing-escape-hint-discards-dictation.md
+
+- Outcome: `fix spec+code`
+- Assessment: While dictating in a chat, the hint below the prompt can say "Esc closes" (the slash menu) or "Esc cancels
+  the turn". Escape discards the recording first. Confirmed. The hint shows only for agents that report no model, effort
+  or permission setting. Checked on main (`18aa078e2`) by reading the code (`direct_agent/view/prompt_strip.rs`), not
+  reproduced. Bucket: `highest`, borderline, since nobody has shown a user acting on the hint.
+- Decision: One question settled 4 findings: "Should Farhelm fix misleading messages about whether dictated speech is
+  safe?" The maintainer chose "Fix items 10, 11, 13, drop 12" on 2026-12-28. For this finding that means
+  `fix spec+code`. The item's text said that the hint is hidden while dictating and Escape itself stays as it is. Rule
+  to change: R-P8XKC.
+- Completion criteria: The hint, visible and accessible, is hidden from when the microphone opens until dictation ends,
+  and returns afterwards. No change to what Escape does. A test covers an open slash menu and a running turn.
+- Execution: change `rpnpmxqysluowpuympxolqqoonltvukl`, bookmark
+  `plan/protect-dictated-speech/05-dictation-key-hint`,
+  [#7222](https://github.com/scode/farhelm/pull/7222/changes).

@@ -851,3 +851,6 @@ retired: R-89Q4W
   visible even without text. Settling delivery no longer costs the prompt its chip names or recording details. The
   separate reminder still covers genuinely missing files, with only counts while closed. It shows every name where the
   pane has room. It scrolls where they don't fit. See plan `recall-prompt-attachments`.
+- 2026-12-28 (R-P8XKC): the maintainer chose to hide the prompt strip's key hint while dictating. It named another use
+  of Escape while Escape would discard the recording. What Escape does stays. Source: triage outcome
+  `trailing-escape-hint-discards-dictation.md`.
