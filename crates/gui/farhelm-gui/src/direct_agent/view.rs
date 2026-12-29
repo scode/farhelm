@@ -1983,6 +1983,9 @@ fn opening(pending: Option<&PendingChange>) -> Option<u64> {
 struct Stoppable {
     /// A form open in the editor's place, which Escape puts away.
     form: bool,
+    /// Even minimized, a blocking form rules out Ctrl+C. Its withdrawal must reach the screen
+    /// before the same turn becomes a target again (R-DBDAA, R-TS3VJ).
+    blocking_question: bool,
     /// The user's own newest prompt still on its way, by the ID it was sent with. It is newer than every held one.
     sending: Option<String>,
     /// The newest prompt the supervisor holds. This stop can only take it back.
@@ -2007,16 +2010,41 @@ struct OfflineStop {
 }
 
 impl OfflineStop {
-    /// Escape asks for the newest unconfirmed send back first. Ctrl+C
-    /// can still be aimed at its turn (R-DBDAA).
+    /// Escape takes back the newest unconfirmed send first. Ctrl+C can still target its turn.
+    /// A minimized blocking form instead suppresses Ctrl+C and leaves Escape's turn handling
+    /// alone, even alongside a permission request (R-DBDAA).
     fn from_frame(shown: &Stoppable) -> Self {
-        let interrupt = shown.turn.is_some() || shown.starting.is_some();
+        let turn = shown.turn.is_some() || shown.starting.is_some();
+        let interrupt = !shown.blocking_question && turn;
         Self {
             escape: shown.sending.is_none()
                 && shown.held.is_none()
-                && (interrupt || shown.request.is_some() || shown.pending.is_some()),
-            request_only: !interrupt && shown.request.is_some(),
+                && (turn || shown.request.is_some() || shown.pending.is_some()),
+            request_only: !turn && shown.request.is_some(),
             interrupt,
+        }
+    }
+}
+
+#[cfg(test)]
+mod offline_stop_tests {
+    use super::{OfflineStop, Stoppable};
+
+    /// Losing the connection must not suggest Ctrl+C would stop a blocked turn or demote
+    /// Escape to a request-only warning just because Ctrl+C is unavailable.
+    #[test]
+    fn a_blocking_question_only_suppresses_interrupt() {
+        for (turn, starting) in [(Some(1), None), (None, Some("prompt".into()))] {
+            let keys = OfflineStop::from_frame(&Stoppable {
+                turn,
+                starting,
+                blocking_question: true,
+                request: Some("r1".into()),
+                ..Stoppable::default()
+            });
+            assert!(!keys.interrupt);
+            assert!(keys.escape);
+            assert!(!keys.request_only);
         }
     }
 }
@@ -3799,6 +3827,13 @@ impl DirectAgentView {
         self.copy_selection(cx);
     }
 
+    /// Key dispatch can redraw a dirty test window first. Reach the empty editor's Ctrl+C
+    /// handler while it still has the snapshot from before a withdrawal.
+    #[cfg(test)]
+    pub(super) fn interrupt_before_draw(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.interrupt(window, cx);
+    }
+
     /// Deliver `output` as one batch of the current stream, as the stream's pump does, for a test that must land it in
     /// the same frame as an input event: in the test harness each delivery through the fake stream draws a frame of
     /// its own before the next event can be dispatched.
@@ -5388,6 +5423,7 @@ impl DirectAgentView {
         let turn = self.transcript.turn().map(|turn| turn.turn);
         Stoppable {
             form: self.dock_open(),
+            blocking_question: self.blocking_question(),
             sending: self.sending_newest(),
             held: self.held_newest(),
             starting: self.starting(),
@@ -5500,7 +5536,11 @@ impl DirectAgentView {
             None if self.blocking_question() => {}
             None => {
                 if let Some(shown) = self.stoppable() {
-                    self.stop_shown(&shown, StopKey::CtrlC, cx);
+                    // The live check catches a new question. This one catches a withdrawn
+                    // question the user can still see.
+                    if !shown.blocking_question {
+                        self.stop_shown(&shown, StopKey::CtrlC, cx);
+                    }
                 } else {
                     self.warn_offline(StopKey::CtrlC, window, cx);
                 }
