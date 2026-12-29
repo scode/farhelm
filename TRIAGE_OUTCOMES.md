@@ -1,23 +1,5 @@
 # Triage outcomes
 
-## trailing-cancelling-composition-upload-turn-returned.md
-
-- Outcome: `fix code`
-- Assessment: Confirmed on main (`2f226eacb`) by reading
-  `crates/gui/farhelm-gui/src/direct_agent/view.rs:4930, 6416-6439, 6900-6960, 7235`,
-  `slash.rs:861-876, 936, 1038-1065`, `vendor/gpui_platform_linux/src/linux/wayland/window.rs:1512-1515`, and supervisor
-  `runtime.rs:2407, 2642-2644, 3426`, not run live with an IME. A file upload finishing during IME composition after a
-  returned `/clear` runs `sync_draft` on provisional marked text, permanently switching `DraftKind::Message` to
-  `DraftKind::Typed`, so cancelling composition and pressing Enter runs built-in `/clear` and erases host-only
-  undelivered prompts. Bucket: `highest`.
-- Decision: Maintainer chose "Keep returned-message meaning tied only to committed edits during composition"
-  (`fix code`) on 2026-12-28.
-- Completion criteria: Prevent an async upload finishing during active IME composition (`holds_marked_text`) from
-  changing a returned message's (or picked command's) `DraftKind` while preserving voice-recording offset tracking
-  during composition. Add a regression test covering a returned `/clear` with an upload finishing mid-composition
-  followed by cancelling composition and pressing Enter.
-- Execution: planned in `plans/queue/ime-cancel-upload-returned-clear.md`
-
 ## trailing-completed-replacement-clear-receive-held.md
 
 - Outcome: `fix spec+code`

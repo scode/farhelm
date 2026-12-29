@@ -51,7 +51,7 @@ use super::view::{
     NOT_READY_TEXT, NOT_SHOWN_TEXT, NOTE_ID, POSSIBLE_TEXT, REFUSAL_ID, RETRACTED_TEXT, STATUS_ID,
     TRANSCRIPT_STOP_ID, UNSENT_TEXT, VIEW_ID, elapsed,
 };
-use super::{DirectAgentTarget, DirectAgentView, OpenDirectAgent};
+use super::{DirectAgentTarget, DirectAgentView, DraftKind, OpenDirectAgent};
 use crate::session::Connection;
 use crate::terminal::attachments::{DISMISS_ID as UPLOAD_DISMISS, STRIP_ID};
 use crate::terminal::chrome::{RECONNECT_BUSY_DELAY, RECONNECT_NOW_ID, tests as reconnect_tests};
@@ -13184,6 +13184,195 @@ fn an_upload_keeps_recording_ranges_current_during_composition(cx: &mut TestAppC
             .unwrap();
     assert_eq!(kept.draft.text, "語");
     assert_eq!(kept.recordings[0].instruction, None);
+}
+
+impl Harness<'_> {
+    /// A refusal puts the agent's /clear back as a message outside a history walk.
+    /// Leave the agent idle so nothing would prevent a mistaken built-in clear.
+    fn returned_clear(&mut self) {
+        let mut meta = settings();
+        meta.commands.push(command("clear", None));
+        self.attach(advertising(snapshot(vec![], None, vec![]), meta));
+        self.choose();
+        assert!(self.editor_focused());
+        self.type_in("/cl");
+        keys(self.cx, "down enter");
+        assert_eq!(self.sent(), [send_prompt("/clear")]);
+        self.refuse("/clear");
+        assert_eq!(self.draft_text(), "/clear");
+        assert_eq!(self.read(|v, _| v.draft_kind()), DraftKind::Message);
+    }
+
+    /// Finish the outstanding drop while the IME still owns an edit to the first
+    /// word of /clear. A new view must be able to send the visible text, but this
+    /// one can still cancel the edit and needs the original meaning.
+    fn finish_upload_while_composing(&mut self, marked: &str, visible: &str) {
+        assert!(self.editor_focused());
+        let editor = self.read(|v, _| v.composer_state()).unwrap();
+        let before = self.read(|v, _| v.draft_kind());
+        assert_ne!(before, DraftKind::Typed);
+        self.cx
+            .update(|window, cx| editor.compose_for_test(Some(marked), window, cx));
+        settle(self.cx);
+        assert!(self.cx.update(|window, cx| editor.is_composing(window, cx)));
+        assert_eq!(self.draft_text(), visible);
+        self.finish_upload(&real_file(), "/srv/file");
+        assert_eq!(self.read(|v, _| v.chips()), ["/srv/file"]);
+        assert!(self.cx.update(|window, cx| editor.is_composing(window, cx)));
+        assert_eq!(self.read(|v, _| v.draft_kind()), before);
+        let kept = self
+            .cx
+            .update(|_, cx| crate::drafts::prompt("s1", cx))
+            .unwrap();
+        assert_eq!(kept.draft.text, visible);
+        assert_eq!(kept.draft.kind, DraftKind::Typed);
+        assert!(!kept.draft.reopen);
+    }
+}
+
+/// Cancelling a suffix must undo the upload's provisional snapshot before any
+/// further input. Enter sends the returned /clear with its file and Up still
+/// reaches the old conversation's undelivered message.
+#[gpui::test]
+fn ime_upload_cancel_keeps_returned_clear_literal(cx: &mut TestAppContext) {
+    for empty_mark in [false, true] {
+        let mut app = cx.new_app();
+        check_cancelled_upload(&mut app, empty_mark);
+    }
+}
+
+/// An empty preedit can clear the mark without reporting an edit. Only the
+/// composer observer can then repair the saved copy before the next remount.
+fn check_cancelled_upload(cx: &mut TestAppContext, empty_mark: bool) {
+    let mut h = harness(cx);
+    h.returned_clear();
+    h.send(DirectAgentOutput::Prompts {
+        ledger: "test-ledger".into(),
+        accepted: 1,
+        record: vec![],
+        undelivered: vec![farhelm_proto::direct_agent::Undelivered {
+            prompt_id: "older".into(),
+            text: Some("not delivered".into()),
+            after: farhelm_proto::direct_agent::After::First,
+            attachments: vec![],
+            missing_files: 0,
+            uncertain: false,
+        }],
+        last: true,
+    });
+    assert_eq!(h.history(), ["not delivered"]);
+    h.drop_file(&real_file());
+    h.choose();
+    h.finish_upload_while_composing("日", "/clear日");
+    let editor = h.read(|v, _| v.composer_state()).unwrap();
+    h.cx.update(|window, cx| {
+        if empty_mark {
+            editor.compose_for_test(Some(""), window, cx);
+        } else {
+            editor.cancel_composition_for_test(window, cx);
+        }
+    });
+    settle(h.cx);
+    assert!(!h.cx.update(|window, cx| editor.is_composing(window, cx)));
+    assert_eq!(h.draft_text(), "/clear");
+    let kept =
+        h.cx.update(|_, cx| crate::drafts::prompt("s1", cx))
+            .unwrap();
+    assert_eq!(kept.draft.text, "/clear");
+    assert_eq!(kept.draft.kind, DraftKind::Message);
+    assert!(!kept.draft.reopen);
+    keys(h.cx, "enter");
+    assert_eq!(h.sent(), [send_prompt_with("/clear", &["/srv/file"])]);
+    assert_eq!(h.history(), ["not delivered", "/clear"]);
+    keys(h.cx, "up up");
+    assert_eq!(h.draft_text(), "not delivered");
+}
+
+/// Ctrl+C clears the editor and ends composition. Up must recover everything
+/// the user saw, including the part the input method still held.
+#[gpui::test]
+fn ime_upload_interrupt_keeps_the_visible_suffix(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.returned_clear();
+    h.drop_file(&real_file());
+    h.choose();
+    h.finish_upload_while_composing("日", "/clear日");
+    keys(h.cx, "ctrl-c");
+    assert_eq!(h.draft_text(), "");
+    keys(h.cx, "up");
+    assert_eq!(h.draft_text(), "/clear日");
+    assert_eq!(h.read(|v, _| v.draft_kind()), DraftKind::Typed);
+}
+
+/// Accepting a suffix edits the protected word even when the IME only
+/// unmarks it. Check before Enter, which can itself synchronize the draft.
+#[gpui::test]
+fn ime_upload_commit_edits_the_returned_word(cx: &mut TestAppContext) {
+    for unmark in [false, true] {
+        let mut app = cx.new_app();
+        let mut h = harness(&mut app);
+        h.returned_clear();
+        h.drop_file(&real_file());
+        h.choose();
+        let editor = h.read(|v, _| v.composer_state()).unwrap();
+        if unmark {
+            h.finish_upload_while_composing("日", "/clear日");
+            h.cx.update(|window, cx| editor.compose_for_test(None, window, cx));
+            settle(h.cx);
+        } else {
+            h.finish_upload_while_composing("に", "/clearに");
+            h.type_in("日");
+        }
+        assert!(!h.cx.update(|window, cx| editor.is_composing(window, cx)));
+        assert_eq!(h.draft_text(), "/clear日");
+        assert_eq!(h.read(|v, _| v.draft_kind()), DraftKind::Typed);
+        let kept =
+            h.cx.update(|_, cx| crate::drafts::prompt("s1", cx))
+                .unwrap();
+        assert_eq!(kept.draft.text, "/clear日");
+        assert_eq!(kept.draft.kind, DraftKind::Typed);
+    }
+}
+
+/// A remount loses the IME, so Enter must use the text the upload saved.
+/// A stale built-in pick would clear the conversation. A stale agent pick
+/// would slice the shortened text past its end looking for arguments.
+#[gpui::test]
+fn ime_upload_remount_drops_the_changed_command_pick(cx: &mut TestAppContext) {
+    for (completion, row, replace) in [
+        ("tab", clear_row(), false),
+        ("down tab", agent_clear_row(), true),
+    ] {
+        let mut app = cx.new_app();
+        let mut h = harness(&mut app);
+        let mut meta = settings();
+        meta.commands.push(command("clear", None));
+        h.attach(advertising(snapshot(vec![], None, vec![]), meta.clone()));
+        h.drop_file(&real_file());
+        h.choose();
+        assert!(h.editor_focused());
+        h.type_in("/cl");
+        keys(h.cx, completion);
+        assert_eq!(h.draft_text(), "/clear");
+        assert_eq!(h.read(|v, _| v.slash_pick()), Some(row));
+        assert!(matches!(
+            h.read(|v, _| v.draft_kind()),
+            DraftKind::Picked { written: true, .. }
+        ));
+        let visible = if replace {
+            test_support::select_all_text(h.cx);
+            "日"
+        } else {
+            "/clear日"
+        };
+        h.finish_upload_while_composing("日", visible);
+        h.remount_advertising(meta);
+        assert!(h.editor_focused());
+        assert_eq!(h.draft_text(), visible);
+        assert_eq!(h.read(|v, _| v.draft_kind()), DraftKind::Typed);
+        keys(h.cx, "enter");
+        assert_eq!(h.sent(), [send_prompt_with(visible, &["/srv/file"])]);
+    }
 }
 
 /// Even a recalled entry identical to the draft didn't get its text from this

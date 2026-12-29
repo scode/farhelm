@@ -8760,11 +8760,8 @@ fn leaving_or_hiding_a_composing_direct_agent_editor_commits_the_text_and_blocks
             == Some(crate::direct_agent::view::TRANSCRIPT_STOP_ID)
     };
     let committed = |window: &mut Window<'_>| {
-        window.cx.update(|window, cx| {
-            assert!(
-                !editor.holds_marked_text(window, cx),
-                "the composition ended"
-            );
+        window.cx.update(|_, cx| {
+            assert!(!editor.holds_marked_text(cx), "the composition ended");
             editor.text(cx)
         })
     };
