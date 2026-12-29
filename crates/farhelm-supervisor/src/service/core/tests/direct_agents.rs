@@ -118,12 +118,14 @@ async fn claude_readiness_binds_the_wrapped_command() {
             .prepare_claude(&plan, wrapper, argv.clone(), deadline())
             .await
             .unwrap();
-        crate::direct_agent::claude::tests::check_probed_start(
+        let blob = crate::service::core::direct_agents::run_initial_checkpoint(
+            AgentKind::ClaudeDirect,
+            Some(found),
             plan.clone(),
-            found,
-            "/global",
-            "/cli",
-        );
+            Vec::new(),
+        )
+        .expect("the probed Claude installation");
+        crate::direct_agent::claude::tests::check_probed_start(&blob, "/global", "/cli");
         assert_eq!(filled[..filled.len() - 1], argv[..argv.len() - 1]);
         assert_eq!(filled.last().unwrap(), asset.to_str().unwrap());
         assert_eq!(
@@ -2209,6 +2211,7 @@ async fn codex_direct_refuses_a_managed_endpoint_before_stopping() {
                 None,
                 None,
                 DirectStart {
+                    installation: None,
                     config_overrides: None,
                     conversation: None,
                     initial_prompt: None,
@@ -7980,6 +7983,7 @@ done
 fn restart_of_c1() -> Vec<u8> {
     crate::direct_agent::initial_checkpoint(
         farhelm_proto::AgentKind::AntigravityAcp,
+        None,
         crate::direct_agent::driver::LaunchPlan {
             exact_config_overrides: false,
             guarded_reviewer: None,
@@ -8131,6 +8135,7 @@ done
 "#;
     let named_start = crate::direct_agent::initial_checkpoint(
         farhelm_proto::AgentKind::AntigravityAcp,
+        None,
         LaunchPlan {
             exact_config_overrides: false,
             guarded_reviewer: None,
@@ -12922,10 +12927,11 @@ fn each_run_s_host_starts_with_a_tag_of_its_own() {
             .as_u64()
             .expect("a run tag")
     };
-    let create = tag(
-        run_initial_checkpoint(AgentKind::AntigravityAcp, plan(false), Vec::new())
-            .expect("a direct agent"),
-    );
+    let create =
+        tag(
+            run_initial_checkpoint(AgentKind::AntigravityAcp, None, plan(false), Vec::new())
+                .expect("a direct agent"),
+        );
     let carried = vec![DirectAgentOutput::AssistantTextDelta {
         item_id: "prior".into(),
         revision: 1,
@@ -12934,7 +12940,7 @@ fn each_run_s_host_starts_with_a_tag_of_its_own() {
         text: "the earlier run's reply".to_string(),
     }];
     let restart = tag(
-        run_initial_checkpoint(AgentKind::AntigravityAcp, plan(true), carried)
+        run_initial_checkpoint(AgentKind::AntigravityAcp, None, plan(true), carried)
             .expect("a direct agent"),
     );
     for run in [create, restart] {

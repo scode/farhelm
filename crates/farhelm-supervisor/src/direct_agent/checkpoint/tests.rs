@@ -17,7 +17,7 @@ use super::*;
 use crate::direct_agent::acp::tests::stop;
 use crate::direct_agent::runtime::Core;
 use crate::direct_agent::transcript::MAX_KEPT_LIST;
-use crate::direct_agent::{initial_checkpoint, new_driver, restore_driver, take_back};
+use crate::direct_agent::{fixture_driver, initial_checkpoint, restore_driver, take_back};
 
 // ---- Scripted states -------------------------------------------------------------
 
@@ -113,9 +113,7 @@ pub(in crate::direct_agent) fn fixture_options(mode: &str) -> serde_json::Value 
 /// request, a queued prompt, a message given a position and not yet
 /// written, half a line of stdout and some stderr.
 pub(crate) fn mid_turn_core() -> Core {
-    let (driver, protocol) =
-        new_driver(AgentKind::AntigravityAcp, crate::direct_agent::TEST_RUN_TAG)
-            .expect("a direct kind");
+    let (driver, protocol) = fixture_driver(AgentKind::AntigravityAcp);
     let mut core = Core::fresh(
         LaunchPlan {
             model: None,
@@ -266,9 +264,7 @@ pub(crate) fn clearing_core(configuring: bool) -> Core {
 /// `configuring` true, the step that is out and unwritten is the one
 /// carrying the model `pro`, with nothing behind it.
 pub(crate) fn clearing_core_of(guarded: bool, configuring: bool) -> Core {
-    let (driver, protocol) =
-        new_driver(AgentKind::AntigravityAcp, crate::direct_agent::TEST_RUN_TAG)
-            .expect("a direct kind");
+    let (driver, protocol) = fixture_driver(AgentKind::AntigravityAcp);
     let mut core = Core::fresh(
         LaunchPlan {
             conversation: None,
@@ -365,6 +361,7 @@ fn base_fixtures() -> Vec<(&'static str, Vec<u8>)> {
             "initial",
             initial_checkpoint(
                 AgentKind::AntigravityAcp,
+                None,
                 fixture_plan(),
                 Vec::new(),
                 crate::direct_agent::TEST_RUN_TAG,
@@ -375,6 +372,7 @@ fn base_fixtures() -> Vec<(&'static str, Vec<u8>)> {
             "restart-carried",
             initial_checkpoint(
                 AgentKind::AntigravityAcp,
+                None,
                 LaunchPlan {
                     initial_prompt: None,
                     ..fixture_plan()
@@ -411,6 +409,7 @@ fn base_fixtures() -> Vec<(&'static str, Vec<u8>)> {
             "restart-plan",
             initial_checkpoint(
                 AgentKind::AntigravityAcp,
+                None,
                 LaunchPlan {
                     initial_prompt: None,
                     restart: true,
@@ -464,9 +463,7 @@ enum ChoicePoint {
 /// The effort is still available, so setup must wait for its answer.
 fn choice_fixture(point: ChoicePoint) -> Vec<u8> {
     let fallback = matches!(point, ChoicePoint::Fallback);
-    let (driver, protocol) =
-        new_driver(AgentKind::AntigravityAcp, crate::direct_agent::TEST_RUN_TAG)
-            .expect("a direct kind");
+    let (driver, protocol) = fixture_driver(AgentKind::AntigravityAcp);
     let mut core = Core::fresh(
         LaunchPlan {
             restart: true,
@@ -833,6 +830,7 @@ fn pre_claude_fixtures() -> Vec<(&'static str, Vec<u8>)> {
 fn codex_initial() -> Vec<u8> {
     initial_checkpoint(
         AgentKind::CodexDirect,
+        None,
         LaunchPlan {
             conversation: None,
             model: None,
@@ -1616,9 +1614,7 @@ fn a_checkpoint_restores_to_the_same_checkpoint() {
 #[test]
 fn reconciliation_settles_each_message_against_the_hosts_positions() {
     let fresh = || {
-        let (driver, protocol) =
-            new_driver(AgentKind::AntigravityAcp, crate::direct_agent::TEST_RUN_TAG)
-                .expect("direct");
+        let (driver, protocol) = fixture_driver(AgentKind::AntigravityAcp);
         let mut core = Core::fresh(fixture_plan(), protocol, driver, Vec::new());
         core.begin(1);
         core.assign(100);
@@ -3687,9 +3683,7 @@ fn transcript_recordings_require_format_six_and_valid_metadata() {
 #[test]
 fn a_failed_load_restores_only_known_finish_times() {
     use farhelm_proto::direct_agent::StopReason;
-    let (driver, protocol) =
-        new_driver(AgentKind::AntigravityAcp, crate::direct_agent::TEST_RUN_TAG)
-            .expect("a direct kind");
+    let (driver, protocol) = fixture_driver(AgentKind::AntigravityAcp);
     let finish = |turn, finished_at_ms| DirectAgentOutput::TurnFinished {
         turn,
         stop_reason: StopReason::EndTurn,
@@ -4235,9 +4229,7 @@ fn corrupted_and_truncated_blobs_never_panic() {
 /// A fresh core whose agent opened conversation `s1` and is in its first
 /// turn, with nothing else said.
 fn turn_core() -> Core {
-    let (driver, protocol) =
-        new_driver(AgentKind::AntigravityAcp, crate::direct_agent::TEST_RUN_TAG)
-            .expect("a direct kind");
+    let (driver, protocol) = fixture_driver(AgentKind::AntigravityAcp);
     let mut core = Core::fresh(
         LaunchPlan {
             conversation: None,

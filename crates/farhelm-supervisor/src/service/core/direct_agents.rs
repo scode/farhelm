@@ -1867,6 +1867,9 @@ pub(super) struct SpawnedDirect {
 /// command: the conversation to continue, the first prompt and the
 /// instructions, plus the transcript a Restart carries.
 pub(super) struct DirectStart {
+    /// The paths checked under the authorized wrapper, for this launch
+    /// only. A Restart needs a new check even for the same conversation.
+    pub(super) installation: Option<crate::direct_agent::claude::probe::Installation>,
     /// Only a plain Restart can carry a saved pair. A missing choice
     /// within the pair leaves that setting to the agent.
     pub(super) config_overrides: Option<crate::store::DirectConfigOverrides>,
@@ -1907,11 +1910,13 @@ pub(super) fn inject_direct_credentials(
 /// pin that each run's tag is fresh.
 pub(super) fn run_initial_checkpoint(
     kind: AgentKind,
+    installation: Option<crate::direct_agent::claude::probe::Installation>,
     plan: LaunchPlan,
     carried: impl Into<CarriedRun>,
 ) -> Option<Vec<u8>> {
     crate::direct_agent::initial_checkpoint(
         kind,
+        installation,
         plan,
         carried,
         crate::direct_agent::fresh_run_tag(),
@@ -2111,13 +2116,14 @@ impl Supervisor {
                 }),
                 restart: start.restart,
             };
-        let Some(initial_checkpoint) = run_initial_checkpoint(snapshot.kind, plan, start.carried)
+        let Some(initial_checkpoint) =
+            run_initial_checkpoint(snapshot.kind, start.installation, plan, start.carried)
         else {
             return Err(HostSpawnFailure::Host {
                 artifacts,
                 left: HostLeft::Nothing,
                 error: anyhow::anyhow!(
-                    "a {:?} session is not a directly integrated agent",
+                    "cannot prepare the direct agent driver for {:?}",
                     snapshot.kind
                 ),
             });
@@ -4673,6 +4679,7 @@ impl Supervisor {
                 scope.as_deref(),
                 None,
                 DirectStart {
+                    installation: None,
                     // Use exactly what the new generation kept, including
                     // after a reboot when there is no runtime to ask.
                     config_overrides: claim.direct_config_overrides,

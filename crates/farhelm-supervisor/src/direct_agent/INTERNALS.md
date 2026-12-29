@@ -97,7 +97,7 @@ candidate. All history reads after a gap share one deadline (R-2G0T3). Adoption 
 
 enforced_by: test:crates/farhelm-supervisor/src/agent_kind/mod.rs::exactly_the_direct_agent_kinds_have_a_driver,
 test:checkpoint/tests.rs::claude_adoption_requires_the_matching_launch_kind, test:claude/mod.rs::timeout_is_terminal,
-test:claude/mod.rs::adopt_during_setup_and_during_prompt,
+test:claude/mod.rs::readiness_must_match_the_launch_kind, test:claude/mod.rs::adopt_during_setup_and_during_prompt,
 test:runtime/tests.rs::an_unanswered_handshake_expires_after_replay_at_its_original_deadline, review
 
 ### R-0PMVC: Explaining a failed recovery
