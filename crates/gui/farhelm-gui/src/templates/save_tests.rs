@@ -673,7 +673,7 @@ fn apply_template(draft: &mut LaunchDraft, template: LaunchTemplate) {
                 remembered: &Preferences::default(),
                 default_folder: &|_| "~".into(),
             },
-            known_recipes: &["web".into()],
+            recipes: Ok(&["web".into()]),
         },
     )
     .expect("the template applies");

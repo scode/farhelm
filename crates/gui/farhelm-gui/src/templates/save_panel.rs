@@ -228,7 +228,7 @@ impl SavePanel {
             wrapper_input: None,
         };
         if let Some(reason) = draft.refusal(self.catalog.as_deref()) {
-            return Some(plain(reason));
+            return Some(reason.with_id("save-template-error-text"));
         }
         if let Err(reason) = check_template_shape(template) {
             return Some(plain(capitalize_validation(reason)));

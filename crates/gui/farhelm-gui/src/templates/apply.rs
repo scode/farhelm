@@ -32,7 +32,7 @@
 //! destination, as in the old app).
 //!
 //! An environment placement (a recipe and place, or a legacy recipe alone, which means that recipe on the Tensorlake
-//! account) is checked against the store's recipe catalog ([`Context::known_recipes`]) and every place that exists here;
+//! account) is checked against the store's recipe catalog ([`Context::recipes`]) and every place that exists here;
 //! R-RHA5A: "a missing recipe or removed place host makes that placement inapplicable". It is replayed through the
 //! draft's Runs on edits (`LaunchDraft::choose_runs_on`, `choose_recipe` and `choose_container_host`), the ones the
 //! launcher's Runs on switch and its Recipe and Container host selects make, folder `~` included. The snapshot reports
@@ -41,7 +41,7 @@
 
 use farhelm_proto::launcher::{
     LaunchTemplate, LauncherKind, LauncherState, TemplateContext, TemplateDestination,
-    TemplateFields, TemplateRefusal, apply_template,
+    TemplateFields, TemplateRefusal, TemplateRefusalReason, apply_template,
 };
 use farhelm_proto::ui_channel::{HostStateView, HostView, Preferences};
 use farhelm_proto::{
@@ -49,11 +49,17 @@ use farhelm_proto::{
     split_wrapper_prefix,
 };
 
+use super::fields::Field as EditorField;
+use super::summary::Part;
+use crate::components::capitalize_validation;
+use crate::environment_ui::{TargetRun, unavailable_place, unavailable_recipe};
 use crate::launcher::draft::{
     Catalog, DestinationKind, Escalation, EscalationReason, Field, FolderDefault, Install,
-    LaunchDraft, Mode, RunsOn, Tab, TemplateEdits, repo_identifier, template_batch_notice,
+    LaunchDraft, Mode, RunsOn, Tab, TemplateEdits, harness_label, repo_identifier,
+    template_batch_notice,
 };
 use crate::launcher::request::is_container_host;
+use crate::permission::words::{effort_label, launch_effort_label, permission_display};
 
 /// What templates are applied against besides the draft itself, as the launcher reads it from the store when the
 /// batch arrives.
@@ -66,10 +72,8 @@ pub struct Context<'a> {
     pub catalog: Catalog<'a>,
     /// Where agent and host switches get their defaults for this batch.
     pub defaults: Defaults<'a>,
-    /// The names of the recipes the store's catalog lists, which a template's recipe must be one of. Empty while the
-    /// catalog is unreadable, which refuses every placement as naming an unavailable recipe, as the old app's refusal
-    /// path did once its catalog read failed.
-    pub known_recipes: &'a [String],
+    /// A read error matters only when the fold reaches a recipe it needs to check.
+    pub recipes: Result<&'a [String], &'a str>,
 }
 
 /// A direct launch must stay independent of earlier launches through every template in the sequence (R-JAC03).
@@ -217,7 +221,7 @@ pub fn apply(
     draft: &mut LaunchDraft,
     templates: &[LaunchTemplate],
     context: &Context<'_>,
-) -> Result<Applied, String> {
+) -> Result<Applied, Vec<Part>> {
     apply_batch(draft, templates, context, false)
 }
 
@@ -228,7 +232,7 @@ pub fn apply_sequence(
     draft: &mut LaunchDraft,
     templates: &[LaunchTemplate],
     context: &Context<'_>,
-) -> Result<Applied, String> {
+) -> Result<Applied, Vec<Part>> {
     apply_batch(draft, templates, context, true)
 }
 
@@ -239,7 +243,7 @@ fn apply_batch(
     templates: &[LaunchTemplate],
     context: &Context<'_>,
     direct_sequence: bool,
-) -> Result<Applied, String> {
+) -> Result<Applied, Vec<Part>> {
     let cleaned = check(draft, templates, context)?;
     let before = draft.clone();
     let mut edits = TemplateEdits {
@@ -369,7 +373,7 @@ fn check(
     draft: &LaunchDraft,
     templates: &[LaunchTemplate],
     context: &Context<'_>,
-) -> Result<Vec<Cleaned>, String> {
+) -> Result<Vec<Cleaned>, Vec<Part>> {
     let held = snapshot(draft, context.hosts);
     let mut state = held.clone();
     // A partial template may name the agent type later in the same batch, so the fold starts with the prompt the
@@ -395,37 +399,44 @@ fn check(
     let fold_context = TemplateContext {
         catalog: context.catalog.unwrap_or(&[]),
         known_hosts: &known_hosts,
-        known_recipes: context.known_recipes,
+        // No recipe can pass without a list. Let the fold decide which refusal wins,
+        // then report the read error if it was the missing list that stopped us.
+        known_recipes: context.recipes.unwrap_or_default(),
         known_places: &Place::all(&container_hosts),
         host_fixed: draft.holds(Field::Host),
     };
     let mut cleaned = Vec::with_capacity(templates.len());
-    for template in templates {
+    for (index, template) in templates.iter().enumerate() {
         let mut template = template.clone();
         // A workspace-trust field from an older template is ignored when applied (R-5YPHQ).
         template.fields.workspace_trust = None;
         remove_held(&mut template.fields, &held, draft);
-        if let Some(refusal) = restart_refusal(draft, &template) {
-            return Err(refusal.to_string());
+        let explain = |error| {
+            refusal(
+                error,
+                draft,
+                &templates[..=index],
+                context.hosts,
+                context.recipes.err(),
+            )
+        };
+        if let Some(error) = restart_refusal(draft, &template) {
+            return Err(explain(error));
         }
-        state = apply_template(&state, &template, &fold_context)
-            .map_err(|refusal| refusal.to_string())?;
+        state = apply_template(&state, &template, &fold_context).map_err(explain)?;
         // After the fold, so a template moving both host and folder is refused for its host first, as Restart with's
         // refusal names them. The fold's state is discarded with the whole batch on any refusal.
-        if let Some(refusal) = destination_refusal(draft, &template) {
-            return Err(refusal.to_string());
+        if let Some(error) = destination_refusal(draft, &template) {
+            return Err(explain(error));
         }
         // A repository the shared fold accepts as text must still be one the launcher can choose; checked here, before
-        // the next template, so the first refusal in the batch is the one reported, in the old app's words.
+        // the next template, so the first refusal in the batch is the one reported.
         let repository = match &template.fields.destination {
             Some(TemplateDestination::Github(repo)) => {
                 Some(template_repository(repo).map_err(|reason| {
-                    TemplateRefusal {
-                        template: template.name.clone(),
-                        field: "destination",
-                        reason,
-                    }
-                    .to_string()
+                    let mut parts = refusal_prefix(template.name.clone(), "destination");
+                    parts.extend(reason);
+                    parts
                 })?)
             }
             Some(TemplateDestination::Folder(_)) | None => None,
@@ -439,15 +450,171 @@ fn check(
     Ok(cleaned)
 }
 
-/// The repository a template's GitHub destination names, or why its text names none, quoting the text. Application and
-/// the template editor's save check ([`super::fields::Draft::refusal`]) share it, so Save refuses exactly the text that
-/// application would refuse, in the same words (R-6BFEX).
-pub(super) fn template_repository(text: &str) -> Result<GithubRepo, String> {
+/// Use the editor's labels for the fold's stable field keys. The two Approvals
+/// choices in particular have different keys, depending on the launch kind.
+fn refusal_prefix(name: String, field: &str) -> Vec<Part> {
+    let label = match field {
+        "permissions" | "YOLO answer" => EditorField::Permissions.label(),
+        "custom agent" => EditorField::Agent.label(),
+        "container" | "container settings" => EditorField::Container.label(),
+        "resume choice" => EditorField::Resume.label(),
+        _ => &capitalize_validation(field.to_owned()),
+    };
+    vec![
+        Part::Words("Template \"".into()),
+        Part::Host(name),
+        Part::Words(format!("\" was not applied. {label}: ")),
+    ]
+}
+
+/// The user can change tabs before retrying only if the same batch won't
+/// switch back or fail earlier on a field specific to the other tab.
+fn kind_remedy(draft: &LaunchDraft, batch: &[LaunchTemplate], needed: Tab) -> &'static str {
+    if draft.holds(Field::LaunchKind) {
+        return "You can't change the launch kind when restarting a session.";
+    }
+    if batch.iter().any(|t| {
+        t.fields.kind.is_some()
+            || match needed {
+                Tab::Agent => t.fields.sets_command_fields(),
+                Tab::Command => {
+                    t.fields.sets_agent_only_fields()
+                        || t.fields
+                            .agent
+                            .is_some_and(|agent| !agent.declarable_by_command())
+                }
+            }
+    }) {
+        return "Edit the conflicting launch settings in Templates.";
+    }
+    match needed {
+        Tab::Agent => "Switch to the Agent tab.",
+        Tab::Command => "Switch to the Command tab.",
+    }
+}
+
+/// Word the first refusal for the launcher's current mode. Only the templates
+/// up to and including the failed one can have supplied the conflicting choice.
+/// A template name and each quoted value need separate isolates (R-V21EK).
+fn refusal(
+    error: TemplateRefusal,
+    draft: &LaunchDraft,
+    batch: &[LaunchTemplate],
+    hosts: &[HostView],
+    recipe_error: Option<&str>,
+) -> Vec<Part> {
+    use Part::{Host, Words};
+    use TemplateRefusalReason as Reason;
+    let mut parts = refusal_prefix(error.template, error.field);
+    let runs = |run| match run {
+        TargetRun::Words(words) => Words(words.to_owned()),
+        TargetRun::Host(value) => Host(value),
+    };
+    match error.reason {
+        // The CLI explains how to quote ~. The form takes the folder as typed.
+        Reason::Text(_) if error.field == "folder" => {
+            parts.push(Words(
+                "A new sandbox or container starts in its home folder.".into(),
+            ));
+            let remedy = if batch
+                .iter()
+                .any(|t| t.fields.recipe.is_some() || t.fields.target.is_some())
+            {
+                " Change the folder in Templates."
+            } else {
+                " To use this folder, choose an existing host."
+            };
+            parts.push(Words(remedy.into()));
+        }
+        Reason::Text(text) => parts.push(Words(text)),
+        Reason::AgentFieldOnCommand => parts.push(Words(format!(
+            "This field requires an agent launch. {}",
+            kind_remedy(draft, batch, Tab::Agent)
+        ))),
+        Reason::CommandFieldOnAgent => parts.push(Words(format!(
+            "This field requires a command launch. {}",
+            kind_remedy(draft, batch, Tab::Command)
+        ))),
+        Reason::CommandAgent(agent) => parts.push(Words(format!(
+            "You can't use {} with a command launch. {}",
+            harness_label(agent),
+            kind_remedy(draft, batch, Tab::Agent)
+        ))),
+        Reason::Model { harness, value } => {
+            let agent = harness_label(harness);
+            match value {
+                Some(value) => parts.extend([
+                    Words(format!("{agent} doesn't offer \"")),
+                    Host(value),
+                    Words("\". Change or remove Model in Templates.".into()),
+                ]),
+                None => parts.push(Words(format!(
+                    "{agent} has no model choice. Remove Model in Templates."
+                ))),
+            }
+        }
+        Reason::Effort {
+            harness,
+            value,
+            choices,
+        } => {
+            let agent = harness_label(harness);
+            let reason = match choices.as_deref() {
+                None => format!("{agent} has no effort setting. Remove Effort in Templates."),
+                Some(choices) => {
+                    let value = launch_effort_label(Some(&value.into())).to_owned();
+                    parts.extend([Words(format!("{agent} doesn't offer \"")), Host(value)]);
+                    if choices.is_empty() {
+                        parts.push(Words(
+                            "\" here. Change or remove Effort in Templates.".into(),
+                        ));
+                        return parts;
+                    }
+                    let labels = choices
+                        .iter()
+                        .map(|choice| effort_label(Some(*choice)))
+                        .collect::<Vec<_>>();
+                    format!(
+                        "\" for this model. Available choices: {}.",
+                        labels.join(", ")
+                    )
+                }
+            };
+            parts.push(Words(reason));
+        }
+        Reason::Permission {
+            harness,
+            permission,
+        } => parts.push(Words(format!(
+            "{} doesn't support {}. Change or remove Approvals in Templates.",
+            harness_label(harness),
+            permission_display(Some(permission))
+        ))),
+        Reason::UnknownHost => parts.push(Words(
+            "This host is unavailable. Choose a host in Templates.".into(),
+        )),
+        Reason::MissingRecipe(name) => {
+            parts.extend(unavailable_recipe(name, recipe_error).into_iter().map(runs))
+        }
+        Reason::MissingPlace(place) => {
+            parts.extend(unavailable_place(place, hosts).into_iter().map(runs))
+        }
+    }
+    parts
+}
+
+/// The editor and application supply their own lead-ins. Keep the rejected input
+/// raw until the sentence escapes and isolates it, even if it's just a single word.
+pub(super) fn template_repository(text: &str) -> Result<GithubRepo, Vec<Part>> {
     parse_github_repo(text).map_err(|error| {
-        format!(
-            "{text:?} is not a GitHub repository ({})",
-            repository_refusal(&error)
-        )
+        vec![
+            Part::Words("\"".into()),
+            Part::Host(text.to_owned()),
+            Part::Words(format!(
+                "\" is not a GitHub repository ({}).",
+                repository_refusal(&error)
+            )),
+        ]
     })
 }
 
@@ -529,7 +696,7 @@ pub(super) fn held_refusal(
     draft: &LaunchDraft,
     template: &LaunchTemplate,
     held: &LauncherState,
-) -> Option<TemplateRefusal> {
+) -> Option<Vec<Part>> {
     let mut template = template.clone();
     remove_held(&mut template.fields, held, draft);
     // Host before destination, as Restart with names them and as the apply's fold refuses a held host first.
@@ -538,13 +705,11 @@ pub(super) fn held_refusal(
             let fields = &template.fields;
             (draft.holds(Field::Host)
                 && (fields.host.is_some() || fields.recipe.is_some() || fields.target.is_some()))
-            .then(|| TemplateRefusal {
-                template: template.name.clone(),
-                field: "host",
-                reason: "can't be changed because this session keeps its current host".into(),
-            })
+            .then(|| TemplateRefusal::held_host(&template))
         })
         .or_else(|| destination_refusal(draft, &template))
+        // Held fields never depend on either catalog or a lookup of a place.
+        .map(|error| refusal(error, draft, &[], &[], None))
 }
 
 /// Replace with's refusal of a template that still sets a destination after [`remove_held`]: another folder or any
@@ -556,7 +721,7 @@ fn destination_refusal(draft: &LaunchDraft, template: &LaunchTemplate) -> Option
         TemplateRefusal {
             template: template.name.clone(),
             field: "destination",
-            reason: "can't be changed because this session keeps its current folder".into(),
+            reason: TemplateRefusalReason::Text("This session's folder cannot change.".into()),
         }
     })
 }
@@ -593,7 +758,9 @@ fn restart_refusal(draft: &LaunchDraft, template: &LaunchTemplate) -> Option<Tem
     Some(TemplateRefusal {
         template: template.name.clone(),
         field,
-        reason: "can't be changed when restarting a session".into(),
+        reason: TemplateRefusalReason::Text(
+            "You can't change this field when restarting a session.".into(),
+        ),
     })
 }
 

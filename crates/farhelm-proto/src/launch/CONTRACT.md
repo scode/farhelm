@@ -132,7 +132,7 @@ rule here names the shared type or function every side uses, so no side keeps it
 **Templates and the catalog**
 
 - R-AZKKN: Template application is one pure function shared by UI and helm, giving a new launcher state or a refusal
-  naming the field, in launch kind, agent type, rest order.
+  naming the field, in launch kind, agent type, rest order. Each side words the refusal for its own surface.
 - R-4WMR6: `apply_template` alone combines a template's YOLO answer with the current one (R-GGHZ4). Callers never replay
   a template's own answer, and only an explicit `--yolo` or `--no-yolo` (R-RWJSJ) replaces the result.
 - R-53JY9: Choosing an agent type runs the shared `reconcile_harness_selection`, so a click, a search result and a
@@ -443,8 +443,15 @@ Beyond R-94924 (a template that does not apply is refused naming the field and a
 `farhelm_proto::launcher::apply_template`, compiled into both the UI and the helm; a launcher state plus a template
 gives a new launcher state or a refusal naming the field.
 
+The refusal carries the template and the field, and carries the reason as data wherever the two surfaces word it
+differently. The app words it with the names its forms show. The command line names a refused flag by its flag and a
+refused template by its name and field, using command-line values where the two surfaces differ (shared reasons kept
+verbatim, such as a retired agent type's, keep their shared wording). Neither side validates the template a second time.
+Either may look at what the templates set to choose the next step it suggests.
+
 enforced_by: test:crates/farhelm-proto/src/launcher.rs::a_template_applies_kind_then_agent_type_then_the_rest,
-test:crates/farhelm-proto/src/launcher.rs::a_field_that_does_not_apply_refuses_the_template_naming_it
+test:crates/farhelm-proto/src/launcher.rs::a_field_that_does_not_apply_refuses_the_template_naming_it,
+test:crates/gui/farhelm-gui/src/templates/apply_tests.rs::template_refusals_use_the_forms_labels_and_the_command_lines_words_respectively
 
 ### R-4WMR6: Combining YOLO answers
 

@@ -437,7 +437,7 @@ fn model_and_folder_refusals_keep_hidden_text_out_of_the_message(cx: &mut TestAp
             "Destination: start the folder path with / or ~/",
         ),
     ] {
-        let reason = draft(cx).refusal(None).unwrap();
+        let reason = draft(cx).refusal(None).unwrap().accessible_name();
         assert!(
             reason.starts_with(fix) && !reason.contains("private"),
             "{reason}"
@@ -988,7 +988,7 @@ fn a_refused_repository_shows_its_hidden_characters(cx: &mut TestAppContext) {
     click(cx, "templates-save");
     let text = painted(cx);
     assert!(
-        text.contains("Destination: \"acme/pro\\u{3164}ject\" is not a GitHub repository"),
+        text.contains("Destination: \"acme/pro<U+3164>ject\" is not a GitHub repository"),
         "{text}"
     );
     assert!(!text.contains('\u{3164}'), "{text}");
@@ -3939,7 +3939,8 @@ fn both_commands_save_the_redone_paste(cx: &mut TestAppContext) {
 }
 
 /// The repository input shares a box with Folder but has its own grammar. Undo must leave it in
-/// repository mode, and Redo must reach the repository refusal with the actual hidden character.
+/// repository mode. After Redo, validation must see the raw character and the refusal must
+/// spell it out the same way as the input does.
 #[gpui::test]
 fn repository_still_refuses_a_redone_hidden_character(cx: &mut TestAppContext) {
     use super::editor::Text;
@@ -3965,7 +3966,7 @@ fn repository_still_refuses_a_redone_hidden_character(cx: &mut TestAppContext) {
     click(cx, "templates-save");
     assert!(saves(&mut helm).is_empty());
     assert!(
-        painted(cx).contains("Destination: \"acme/pro\\u{3164}ject\" is not a GitHub repository"),
+        painted(cx).contains("Destination: \"acme/pro<U+3164>ject\" is not a GitHub repository"),
         "{}",
         painted(cx)
     );

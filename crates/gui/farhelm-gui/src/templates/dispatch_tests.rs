@@ -557,10 +557,79 @@ fn a_model_the_agent_type_does_not_offer_is_refused(cx: &mut TestAppContext) {
     assert!(creates(&mut helm, cx).is_empty(), "nothing was launched");
     let shown = note(cx).expect("New opened with a refusal");
     assert!(
-        shown.starts_with("Not launched. ")
-            && shown.contains("\"wrong-model\" was not applied: its model"),
+        shown.starts_with("Not launched. Template \"wrong-model\" was not applied. Model: ")
+            && shown.contains("Claude")
+            && shown.contains("gpt-x"),
         "{shown:?}"
     );
+}
+
+/// A failed recipe read with a direction override in the helm's explanation, to catch an unescaped error in New.
+pub(super) fn unreadable_recipes() -> CollectionState {
+    CollectionState {
+        collection: Collection::Recipes,
+        meta: CollectionMeta {
+            availability: Availability::Unavailable {
+                error: "read \u{202e}failed".into(),
+            },
+            ..meta(&[])
+        },
+        entries: Vec::new(),
+    }
+}
+
+/// Verify the store saw a failed read. An absent collection would exercise the loading fallback instead.
+pub(super) fn assert_recipes_unreadable(cx: &mut VisualTestContext) {
+    use crate::launcher::request::Recipes;
+    cx.update(|_, cx| {
+        let store = crate::session::current_store(cx).expect("connected window");
+        assert!(matches!(
+            Recipes::of(store.read(cx).collections()),
+            Recipes::Unreadable(_)
+        ));
+    });
+}
+
+/// A failed read says nothing about whether the recipe still exists. Quick launch must show the helm's error
+/// alongside the recipe name, leave the draft untouched and still let a shortcut apply a folder on its own.
+#[gpui::test]
+fn an_unreadable_catalog_refuses_only_templates_that_need_recipes(cx: &mut TestAppContext) {
+    let (mut helm, _connection) = started(cx);
+    helm.connect(vec![
+        listing(&[], &[]),
+        fixture_hosts(&[0, 1]),
+        bound(Some("build"), &[("1", "partial")]),
+        templates_with(template(
+            "build",
+            TemplateFields {
+                recipe: Some("web".into()),
+                ..runs_true()
+            },
+        )),
+        unreadable_recipes(),
+    ]);
+    cx.run_until_parked();
+    let (_, cx) = test_support::open_view(cx, MainView::new);
+    settle(cx);
+    assert_recipes_unreadable(cx);
+    chord(cx);
+    let sent = answer_except(&mut helm, cx, |command| {
+        command.path == "/api/environment-sessions" || command.path == "/api/sessions"
+    });
+    assert!(sent.is_empty());
+    assert_eq!(
+        note(cx).as_deref(),
+        Some(
+            "Not launched. Template \"build\" was not applied. Host: Can't check recipe \"web\". read <U+202E>failed"
+        )
+    );
+    let draft = launcher::view_tests::shown_draft(cx);
+    assert!(draft.target.is_none());
+    assert!(draft.command.command.is_empty());
+    assert!(!partial_applied(cx));
+    number_key(cx, 1);
+    assert!(partial_applied(cx));
+    assert_eq!(note(cx), None);
 }
 
 /// Assert that the shown launcher holds nothing the refused `nowhere` sets: its Command tab, its command and its YOLO

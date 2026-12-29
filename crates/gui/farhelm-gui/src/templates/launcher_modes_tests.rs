@@ -11,11 +11,11 @@
 //! mode, and Clone's draft makes a later press's effect easy to read. The page's half is
 //! `super::dispatch_tests::the_chord_and_number_keys_do_nothing_under_another_dialog`.
 //!
-//! The Clone and Replace with tests run over one session, `a`, on host9 as its recorded install `identity9`, with hosts
+//! The `fleet_window` tests run over one session, `a`, on host9 as its recorded install `identity9`, with hosts
 //! 1, 5, 9 and 11 registered, and these templates: `renamer` sets only the session name, and `elsewhere` names host1's
 //! install `identity1`. The launcher's catalog read fails, as the Replace with tests answer it, since an unread catalog
 //! refuses no choice and `a` carries the helm fixture's Codex launch, whose stored model an empty catalog would refuse.
-//! The Restart with tests list `a` idle in the plain folder `/home/user/src/a` instead (`restart_window`), each with its
+//! The Restart with tests list `a` idle in the plain folder `/home/user/src/a` instead, each with its
 //! own templates, ⚡ and number keys. The Tab test uses the dispatcher tests' window and templates
 //! (`super::dispatch_tests`).
 
@@ -31,7 +31,7 @@ use serde_json::json;
 use super::dialog_tests::{template, templates_state};
 use super::dispatch_tests::{self, chord, note, number_key, text};
 use crate::actions::SEQUENCE_PREFIX_CHORD;
-use crate::launcher::draft::Mode;
+use crate::launcher::draft::{Mode, Tab};
 use crate::launcher::entry::{open_clone, open_replace_with, open_restart_with};
 use crate::launcher::view_tests::{draft, fixture_hosts, option_name, search_focused, search_text};
 use crate::layers;
@@ -68,7 +68,7 @@ fn fleet_window<'a>(
 
 /// The real main view over the fake helm with `a`, as the caller builds it, as the only session, recorded on install
 /// `identity9` and open, hosts 1, 5, 9 and 11 registered, `templates` stored, ⚡ on `marked` if anything, and number
-/// keys `bound`.
+/// keys `bound`. The recipe read fails so a misplaced catalog check can mask a held-host refusal.
 fn window_over<'a>(
     cx: &'a mut TestAppContext,
     a: Fixture,
@@ -93,6 +93,7 @@ fn window_over<'a>(
             ..Preferences::default()
         }),
         templates_state(templates, Availability::Available),
+        dispatch_tests::unreadable_recipes(),
     ]);
     cx.run_until_parked();
     let (_, window) = test_support::open_view(cx, MainView::new);
@@ -202,7 +203,10 @@ fn replace_with_refuses_a_host_change_whole_and_takes_a_later_press(cx: &mut Tes
 
     number_key(cx, 1);
     let shown = note(cx).expect("elsewhere refused");
-    assert!(shown.contains("its host cannot change here"), "{shown:?}");
+    assert_eq!(
+        shown,
+        "Template \"elsewhere\" was not applied. Host: This session's host cannot change."
+    );
     assert_eq!(
         name_value(cx),
         before,
@@ -217,8 +221,7 @@ fn replace_with_refuses_a_host_change_whole_and_takes_a_later_press(cx: &mut Tes
     );
 
     keys(cx, &format!("{SEQUENCE_PREFIX_CHORD} 2 1 enter"));
-    let shown = note(cx).expect("the sequence refused");
-    assert!(shown.contains("its host cannot change here"), "{shown:?}");
+    assert_eq!(note(cx), Some(shown), "the sequence refused the same host");
     assert_eq!(
         name_value(cx),
         before,
@@ -233,6 +236,51 @@ fn replace_with_refuses_a_host_change_whole_and_takes_a_later_press(cx: &mut Tes
     );
     assert!(launches(&mut helm, cx).is_empty(), "nothing was sent");
     assert!(any_open(cx), "Replace with stays open");
+}
+
+/// Replace with already knows it can't move the session into a new environment. The disabled row and the
+/// shortcut must give the same reason even when the helm couldn't read the recipe list.
+#[gpui::test]
+fn a_held_host_refuses_before_an_unreadable_recipe_catalog(cx: &mut TestAppContext) {
+    let build = template(
+        "build",
+        TemplateFields {
+            recipe: Some("web".into()),
+            name: Some("other".into()),
+            ..TemplateFields::default()
+        },
+    );
+    let (mut helm, cx) = window_over(
+        cx,
+        session("a").host(9).tabs(1),
+        &[build],
+        Some("build"),
+        &[],
+    );
+    assert!(cx.update(|window, cx| open_replace_with("a", window, cx)));
+    settle(cx);
+    assert!(launches(&mut helm, cx).is_empty());
+    let before = draft(cx);
+    assert!(matches!(before.mode, Mode::ReplaceWith { .. }));
+    assert_ne!(before.name.value(), "other");
+    dispatch_tests::assert_recipes_unreadable(cx);
+    // A recipe never repeats the installed host, regardless of which hosts are listed.
+    let row = cx
+        .update(|_, cx| super::dispatch::held_row_refusal(&before, "build", &[], cx))
+        .expect("the recipe would change the host");
+    assert!(crate::host_text::tests::paints_isolated(
+        &row.drawn_text(),
+        "build"
+    ));
+    chord(cx);
+    let shown = note(cx).expect("the shortcut refused the recipe");
+    assert_eq!(
+        shown,
+        "Template \"build\" was not applied. Host: This session's host cannot change."
+    );
+    assert_eq!(row.accessible_name().as_ref(), shown.as_str());
+    assert_eq!(draft(cx).name.value(), before.name.value());
+    assert!(launches(&mut helm, cx).is_empty());
 }
 
 // ---- Tab in the launcher's sequence --------------------------------------------------------------------------------
@@ -445,7 +493,7 @@ fn restart_with_refuses_a_held_change_from_a_sequence_or_the_chord_whole(cx: &mu
     keys(cx, &format!("{SEQUENCE_PREFIX_CHORD} 1 2 enter"));
     let shown = note(cx).expect("the sequence refused");
     assert!(
-        shown.contains("its session name can't be changed when restarting a session"),
+        shown.contains("\"held-name\" was not applied. Session name: You can't change this field when restarting a session."),
         "{shown:?}"
     );
     assert_eq!(
@@ -457,7 +505,7 @@ fn restart_with_refuses_a_held_change_from_a_sequence_or_the_chord_whole(cx: &mu
     chord(cx);
     let shown = note(cx).expect("held-bolt refused");
     assert!(
-        shown.contains("its launch kind can't be changed when restarting a session"),
+        shown.contains("\"held-bolt\" was not applied. Launch kind: You can't change this field when restarting a session."),
         "{shown:?}"
     );
     assert_eq!(draft(cx).agent.effort, Some(LaunchEffort::High));
@@ -465,6 +513,50 @@ fn restart_with_refuses_a_held_change_from_a_sequence_or_the_chord_whole(cx: &mu
         refused_press(&mut helm, cx).as_deref(),
         Some("Restart error. Change a setting before restarting")
     );
+}
+
+/// Restart with hides the tabs. A model shortcut on a command session must explain the fixed launch kind
+/// without suggesting a switch the user can't make.
+#[gpui::test]
+fn a_model_on_a_restarted_command_explains_why_the_kind_cannot_change(cx: &mut TestAppContext) {
+    let a = session("a")
+        .host(9)
+        .tabs(1)
+        .unmanaged()
+        .not_launched_as_checkout()
+        .status(json!({"state": "idle"}))
+        .launch(json!({
+            "kind": "command",
+            "command": "make watch {farhelm_args}",
+            "yolo": false,
+            "agent": "codex",
+            "resume": "make watch --resume {conversation} {farhelm_args}",
+        }));
+    let model = template(
+        "model",
+        TemplateFields {
+            model: Some(Some("gpt-x".into())),
+            ..TemplateFields::default()
+        },
+    );
+    let (mut helm, cx) = window_over(cx, a, &[model], Some("model"), &[]);
+    assert!(cx.update(|window, cx| open_restart_with("a", window, cx)));
+    settle(cx);
+    assert!(launches(&mut helm, cx).is_empty());
+    assert_eq!(draft(cx).tab, Tab::Command);
+    chord(cx);
+    let shown = note(cx).expect("a command can't take a model");
+    assert!(
+        shown.contains("Model: This field requires an agent launch."),
+        "{shown}"
+    );
+    assert!(
+        shown.contains("You can't change the launch kind when restarting a session."),
+        "{shown}"
+    );
+    assert!(!shown.contains("Agent tab"), "{shown}");
+    assert_eq!(draft(cx).tab, Tab::Command);
+    assert!(launches(&mut helm, cx).is_empty());
 }
 
 /// R-JCMPE: "A template holding only equal held values applies silently as nothing", R-RXD4A: its main action is

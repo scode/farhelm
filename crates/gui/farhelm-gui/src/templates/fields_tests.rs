@@ -16,6 +16,15 @@ use super::fields::{
     Draft, Field, duplicate_name, effort_options, name_refusal, permission_options, taken_refusal,
 };
 
+impl Draft {
+    /// Compare the words a screen reader gets, including escapes, without
+    /// depending on how many runs the renderer puts in the sentence.
+    fn refusal_words(&self, catalog: Option<&[LaunchCatalogModel]>) -> Option<String> {
+        self.refusal(catalog)
+            .map(|line| line.accessible_name().to_string())
+    }
+}
+
 fn agent_fields(agent: Option<LaunchHarness>) -> TemplateFields {
     TemplateFields {
         kind: Some(LauncherKind::Agent),
@@ -181,20 +190,20 @@ fn incompatible_fields_refuse_saving_but_unknown_model_ids_fit() {
         ..TemplateFields::default()
     });
     assert_eq!(
-        switched.refusal(None).as_deref(),
+        switched.refusal_words(None).as_deref(),
         Some("Effort: doesn't apply to this launch mode or agent. Remove it to save.")
     );
     let custom_model = draft(TemplateFields {
         model: Some(Some("not-in-any-catalog".into())),
         ..agent_fields(Some(LaunchHarness::Claude))
     });
-    assert_eq!(custom_model.refusal(Some(&[])), None);
+    assert_eq!(custom_model.refusal_words(Some(&[])), None);
     let effort = draft(TemplateFields {
         effort: Some(None),
         ..agent_fields(Some(LaunchHarness::GrokBuild))
     });
     assert!(!LaunchHarness::GrokBuild.offers_effort());
-    assert!(effort.refusal(None).unwrap().starts_with("Effort: "));
+    assert!(effort.refusal_words(None).unwrap().starts_with("Effort: "));
     assert!(
         !LaunchHarness::GrokBuild.offers_model(),
         "premise: Grok Build 2.x has no model choice"
@@ -209,7 +218,7 @@ fn incompatible_fields_refuse_saving_but_unknown_model_ids_fit() {
         let unfit = "Model: doesn't apply to this launch mode or agent. Remove it to save.";
         assert_eq!(
             with_model(agent_fields(Some(LaunchHarness::GrokBuild)))
-                .refusal(None)
+                .refusal_words(None)
                 .as_deref(),
             Some(unfit),
             "{model:?} for an agent type without a model choice"
@@ -219,19 +228,19 @@ fn incompatible_fields_refuse_saving_but_unknown_model_ids_fit() {
                 kind: Some(LauncherKind::Command),
                 ..TemplateFields::default()
             })
-            .refusal(None)
+            .refusal_words(None)
             .as_deref(),
             Some(unfit),
             "{model:?} on a Command template"
         );
         assert_eq!(
-            with_model(agent_fields(None)).refusal(None),
+            with_model(agent_fields(None)).refusal_words(None),
             None,
             "{model:?} without an agent type"
         );
         assert!(
             with_model(agent_fields(Some(LaunchHarness::Grok)))
-                .refusal(None)
+                .refusal_words(None)
                 .is_some_and(|reason| reason.starts_with("Agent type: ")),
             "{model:?} with a retired agent type is refused for the agent"
         );
@@ -251,7 +260,7 @@ fn incompatible_fields_refuse_saving_but_unknown_model_ids_fit() {
     });
     assert!(
         prompt
-            .refusal(None)
+            .refusal_words(None)
             .unwrap()
             .starts_with("Initial prompt: ")
     );
@@ -261,7 +270,7 @@ fn incompatible_fields_refuse_saving_but_unknown_model_ids_fit() {
     });
     assert!(
         pi_yolo
-            .refusal(None)
+            .refusal_words(None)
             .is_some_and(|reason| reason.starts_with("Approvals: ")),
         "Pi offers no Approvals field at all"
     );
@@ -278,13 +287,13 @@ fn a_retired_agent_precedes_mode_and_wrapper_refusals() {
         ..agent_fields(Some(agent))
     });
     let expected = format!("Agent type: {retired}");
-    assert_eq!(edit.refusal(None).as_deref(), Some(expected.as_str()));
+    assert_eq!(edit.refusal_words(None).as_deref(), Some(expected.as_str()));
     edit.fields.wrapper_prefix = Some(None);
     edit.wrapper_input = Some("env 'open".into());
-    assert_eq!(edit.refusal(None).as_deref(), Some(expected.as_str()));
+    assert_eq!(edit.refusal_words(None).as_deref(), Some(expected.as_str()));
     edit.fields.agent = Some(LaunchHarness::Codex);
     edit.wrapper_input = None;
-    assert!(edit.refusal(None).unwrap().starts_with("Command: "));
+    assert!(edit.refusal_words(None).unwrap().starts_with("Command: "));
 }
 
 /// The catalog can rule out a current model only for a known agent. Without either input a refusal would
@@ -302,28 +311,28 @@ fn model_ownership_needs_a_catalog_and_an_agent() {
         model: Some(Some(" codex-only ".into())),
         ..agent_fields(None)
     });
-    assert_eq!(partial.refusal(Some(&catalog)), None);
+    assert_eq!(partial.refusal_words(Some(&catalog)), None);
     partial.fields.agent = Some(LaunchHarness::Claude);
-    assert_eq!(partial.refusal(None), None);
-    let reason = partial.refusal(Some(&catalog)).unwrap();
+    assert_eq!(partial.refusal_words(None), None);
+    let reason = partial.refusal_words(Some(&catalog)).unwrap();
     assert!(
         reason.starts_with("Model: ") && reason.contains("Switch to Codex"),
         "{reason}"
     );
     assert!(!reason.contains("codex-only"));
     partial.fields.model = Some(Some("unknown".into()));
-    assert_eq!(partial.refusal(Some(&catalog)), None);
+    assert_eq!(partial.refusal_words(Some(&catalog)), None);
     partial.fields.agent = None;
     partial.fields.model = Some(Some("   ".into()));
     assert!(
         partial
-            .refusal(None)
+            .refusal_words(None)
             .unwrap()
             .starts_with("Model: enter a model ID")
     );
     partial.fields.model = Some(None);
     assert_eq!(
-        partial.refusal(None),
+        partial.refusal_words(None),
         None,
         "an explicit default still fits"
     );
@@ -338,7 +347,7 @@ fn an_empty_folder_waits_for_save_but_a_named_home_marks_the_row() {
     let issues = farhelm_proto::launcher::check_template_save_values(&edit.fields, None);
     assert_eq!(Field::Destination.refusal(&edit.fields, &issues), None);
     assert_eq!(
-        edit.refusal(None).as_deref(),
+        edit.refusal_words(None).as_deref(),
         Some("Enter a destination, or remove this field")
     );
     edit.fields.destination = Some(TemplateDestination::Folder("~someone/work".into()));
@@ -348,13 +357,16 @@ fn an_empty_folder_waits_for_save_but_a_named_home_marks_the_row() {
         reason.contains("~user isn't supported") && !reason.contains("someone"),
         "{reason}"
     );
-    assert_eq!(edit.refusal(None), Some(format!("Destination: {reason}")));
+    assert_eq!(
+        edit.refusal_words(None),
+        Some(format!("Destination: {reason}"))
+    );
 }
 
 /// Why: the editor used to refuse only a shell on a Command template, so a template switched from Agent to Command
 /// with Antigravity (Farhelm) saved and then failed on every application (R-BKGDB, R-MDN9D). Specified: on the Command
-/// switch, Bash, Zsh and Antigravity (Farhelm) refuse saving on the agent type row with the shared reason application
-/// gives; on the Agent switch they fit, and an agent a command may declare fits the Command switch.
+/// switch, Bash, Zsh and Antigravity (Farhelm) refuse saving on the agent type row with the reason from
+/// `command_agent_refusal`. On the Agent switch they fit, and an agent a command may declare fits the Command switch.
 #[test]
 fn a_command_template_refuses_an_agent_no_command_may_declare() {
     let command = |agent| {
@@ -371,12 +383,15 @@ fn a_command_template_refuses_an_agent_no_command_may_declare() {
     ] {
         let reason = farhelm_proto::launcher::command_agent_refusal(agent).unwrap();
         assert_eq!(
-            command(agent).refusal(None),
+            command(agent).refusal_words(None),
             Some(format!("Agent type: {reason}"))
         );
-        assert_eq!(draft(agent_fields(Some(agent))).refusal(None), None);
+        assert_eq!(draft(agent_fields(Some(agent))).refusal_words(None), None);
     }
-    assert_eq!(command(LaunchHarness::Antigravity).refusal(None), None);
+    assert_eq!(
+        command(LaunchHarness::Antigravity).refusal_words(None),
+        None
+    );
 }
 
 /// Text that is not `owner/repo` can never become a checkout, so Save refuses it in application's words (R-6BFEX). Why:
@@ -391,25 +406,25 @@ fn a_repository_that_does_not_parse_refuses_saving() {
             destination: Some(destination),
             ..agent_fields(None)
         })
-        .refusal(None)
+        .refusal_words(None)
     };
     let github = |text: &str| refusal(TemplateDestination::Github(text.into()));
     assert_eq!(
         github("project").as_deref(),
-        Some("Destination: \"project\" is not a GitHub repository (expected owner/repo)")
+        Some("Destination: \"project\" is not a GitHub repository (expected owner/repo).")
     );
     assert_eq!(
         github("https://github.com/acme/project").as_deref(),
         Some(
             "Destination: \"https://github.com/acme/project\" is not a GitHub repository \
-             (use owner/repo without a URL or branch)"
+             (use owner/repo without a URL or branch)."
         )
     );
     assert_eq!(
         github("acme/pro\u{202E}ject").as_deref(),
         Some(
-            "Destination: \"acme/pro\\u{202e}ject\" is not a GitHub repository \
-             (use owner/repo without a URL or branch)"
+            "Destination: \"acme/pro<U+202E>ject\" is not a GitHub repository \
+             (use owner/repo without a URL or branch)."
         )
     );
     assert_eq!(github("acme/project"), None);
@@ -451,7 +466,7 @@ fn a_new_environment_needs_a_recipe_and_its_own_home() {
             destination,
             ..fields
         })
-        .refusal(None)
+        .refusal_words(None)
     };
     assert_eq!(refusal(agent_fields(None), folder("/src/project")), None);
     for (fields, noun) in [
@@ -496,7 +511,7 @@ fn explicit_permissions_stay_saveable_and_partial_templates_offer_all() {
         permissions: Some(Some(LaunchPermission::Guarded)),
         ..agent_fields(Some(LaunchHarness::Codex))
     });
-    assert_eq!(explicit.refusal(None), None);
+    assert_eq!(explicit.refusal_words(None), None);
 }
 
 /// Effort choices follow the agent type and model in a catalog that was read; before one is read, or with no agent
@@ -526,12 +541,12 @@ fn effort_choices_follow_a_read_catalog_only() {
         effort_options(&fields, None)
     );
     assert!(
-        draft(fields.clone()).refusal(Some(&catalog)).is_some_and(
+        draft(fields.clone()).refusal_words(Some(&catalog)).is_some_and(
             |reason| reason.starts_with("Effort: this agent or model doesn't support")
         )
     );
     assert_eq!(
-        draft(fields).refusal(None),
+        draft(fields).refusal_words(None),
         None,
         "no catalog, no catalog-based refusal"
     );
@@ -547,7 +562,7 @@ fn unfinished_text_refuses_saving() {
         ..TemplateFields::default()
     });
     assert_eq!(
-        empty_command.refusal(None).as_deref(),
+        empty_command.refusal_words(None).as_deref(),
         Some("Enter a command, or remove this field")
     );
     let empty_host = draft(TemplateFields {
@@ -555,13 +570,13 @@ fn unfinished_text_refuses_saving() {
         ..TemplateFields::default()
     });
     assert_eq!(
-        empty_host.refusal(None).as_deref(),
+        empty_host.refusal_words(None).as_deref(),
         Some("Choose a host, or remove this field")
     );
     let mut quote = draft(agent_fields(Some(LaunchHarness::Codex)));
     quote.fields.wrapper_prefix = Some(None);
     quote.wrapper_input = Some("env 'open".into());
-    let reason = quote.refusal(None).unwrap();
+    let reason = quote.refusal_words(None).unwrap();
     assert!(
         reason.chars().next().is_some_and(char::is_uppercase),
         "{reason}"
@@ -640,7 +655,7 @@ fn a_retired_container_field_refuses_until_removed() {
     assert!(Field::Container.is_set(&fields));
     assert!(!Field::Container.offered(&fields));
     assert_eq!(
-        draft(fields).refusal(None),
+        draft(fields).refusal_words(None),
         Some(format!(
             "Containerized: {}",
             farhelm_proto::RETIRED_CONTAINER_REASON
@@ -721,10 +736,10 @@ fn changing_the_agent_flags_approvals_it_does_not_offer() {
         permissions: Some(Some(LaunchPermission::SmartApprove)),
         ..agent_fields(Some(LaunchHarness::Goose))
     });
-    assert_eq!(goose.refusal(None), None);
+    assert_eq!(goose.refusal_words(None), None);
     goose.fields.agent = Some(LaunchHarness::Claude);
     assert_eq!(
-        goose.refusal(None).as_deref(),
+        goose.refusal_words(None).as_deref(),
         Some("Approvals: this agent doesn't support this approval mode. Change or remove it.")
     );
     assert_eq!(
@@ -733,7 +748,11 @@ fn changing_the_agent_flags_approvals_it_does_not_offer() {
         "the stored choice stays until the user changes it"
     );
     goose.fields.permissions = Some(None);
-    assert_eq!(goose.refusal(None), None, "the reset fits every agent");
+    assert_eq!(
+        goose.refusal_words(None),
+        None,
+        "the reset fits every agent"
+    );
     assert_eq!(
         permission_options(Some(LaunchHarness::Claude)),
         vec![
@@ -770,7 +789,7 @@ fn custom_words_must_match_their_choice() {
         ..agent_fields(Some(LaunchHarness::Codex))
     });
     assert_eq!(
-        custom_without_words.refusal(None).as_deref(),
+        custom_without_words.refusal_words(None).as_deref(),
         Some("Custom permissions need permission flags")
     );
     let stray_words = draft(TemplateFields {
@@ -779,7 +798,7 @@ fn custom_words_must_match_their_choice() {
         ..agent_fields(Some(LaunchHarness::Codex))
     });
     assert_eq!(
-        stray_words.refusal(None).as_deref(),
+        stray_words.refusal_words(None).as_deref(),
         Some("Permission flags are only allowed with custom permissions")
     );
     let custom = draft(TemplateFields {
@@ -787,7 +806,7 @@ fn custom_words_must_match_their_choice() {
         permission_flags: Some(vec!["--sandbox".into()]),
         ..agent_fields(Some(LaunchHarness::Codex))
     });
-    assert_eq!(custom.refusal(None), None);
+    assert_eq!(custom.refusal_words(None), None);
 }
 
 /// A wrapper text that parses but has not reached the fields yet refuses with its own wording rather than saving the
@@ -798,7 +817,7 @@ fn a_wrapper_text_not_yet_written_refuses() {
     pending.fields.wrapper_prefix = Some(None);
     pending.wrapper_input = Some("env A=1".into());
     assert_eq!(
-        pending.refusal(None).as_deref(),
+        pending.refusal_words(None).as_deref(),
         Some("Wrapper prefix changed while saving. Review it and try again.")
     );
 }
@@ -946,11 +965,11 @@ fn removing_a_retired_container_field_makes_the_draft_saveable() {
         ..agent_fields(Some(LaunchHarness::Claude))
     });
     assert!(
-        retired.refusal(None).is_some(),
+        retired.refusal_words(None).is_some(),
         "premise: it refuses while present"
     );
     Field::Container.remove(&mut retired.fields);
-    assert_eq!(retired.refusal(None), None);
+    assert_eq!(retired.refusal_words(None), None);
 }
 
 /// A new template starts on the Agent switch with nothing set and no name, and that empty set of fields is saveable:
@@ -968,7 +987,7 @@ fn a_new_template_starts_on_agent_with_nothing_set() {
         },
         "nothing else is set, a session-name kind included"
     );
-    assert_eq!(new.refusal(None), None);
+    assert_eq!(new.refusal_words(None), None);
 }
 
 /// Opening a template from before the switch existed infers the switch from its fields, in the draft only, so merely

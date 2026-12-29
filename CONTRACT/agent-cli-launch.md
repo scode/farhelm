@@ -224,6 +224,10 @@ test:crates/farhelm-helm/src/agent_launch.rs::placement_templates_stack_and_the_
 
 ### R-64YSH: Validated like a GUI launch
 
+The checks and the field at fault are the same as in the app (R-AZKKN). Where the two surfaces spell agent types,
+permissions, or remedies differently, the command line uses its flags and the values they accept, and a launch refusal
+never points to a tab. Reasons shared verbatim (such as a retired agent type's) keep their shared wording.
+
 The same templates can therefore launch differently from the CLI than from a GUI that preselected a remembered
 permission.
 
