@@ -413,6 +413,27 @@ mod saved {
         }
     }
 
+    /// Cancel can still arrive just after Send releases a continuation's place. Restoring its
+    /// audio must leave the next recording on screen, even across a later rename.
+    #[gpui::test]
+    fn cancelling_after_send_keeps_the_next_recording_first(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            recordings::install(cx);
+            let [first, second] = [1, 2].map(|sample| {
+                let id = recordings::begin(subject(), vec![sample], cx).unwrap();
+                recordings::keep(id, Stopped::NotReady, cx);
+                id
+            });
+            assert_eq!(recordings::kept("a", cx).unwrap().id, first);
+            let before = recordings::resume(first, cx).unwrap();
+            recordings::closing_for_send(first, cx);
+            recordings::revert(first, before, cx);
+            assert_eq!(recordings::kept("a", cx).unwrap().id, second);
+            recordings::session_listed(first, "renamed", cx);
+            assert_eq!(recordings::waiting(cx)[1].id, first);
+        });
+    }
+
     /// A full disk must not stop anyone from talking. The recording goes on in
     /// memory and says that quitting would lose it, now and after more audio.
     #[gpui::test]

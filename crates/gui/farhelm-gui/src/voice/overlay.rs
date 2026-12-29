@@ -521,8 +521,7 @@ fn place(pill: Stateful<Div>, terminal: bool, frame: Option<theme::Token>, opaci
 
 /// What a kept recording is waiting for, and what the user can do about it, or only that it's uploading. `accepts` is
 /// the surface's answer to whether it can take the existing WAV. Only recording more requires current model support.
-/// Every button acts on the recording drawn
-/// here, even if another one has become the oldest by the time of the press.
+/// Every button acts on the recording drawn here, even if a previous press has already taken it off the bar.
 ///
 /// It takes no key and never focus by itself: the user has stopped dictating and is back at the agent.
 pub(crate) fn kept_bar(

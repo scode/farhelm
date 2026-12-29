@@ -13,6 +13,10 @@ where a later entry describes one of those decisions at more length, it repeats 
   lose more than the last second. Every other ending except Cancel keeps audio already received. Source: triage outcome
   `trailing-interrupted-microphone-buffer-loss.md` and its planning page.
 
+- 2026-12-28 (R-3J7J9): the maintainer chose that the recording on a session's bar stays there until the user deals with
+  it. A failed upload or a late startup load could put another one under a press on Discard. This replaces showing the
+  oldest first. Source: triage outcome `trailing-upload-failure-shifts-discard.md`.
+
 - 2026-12-28 (R-4B1FS, R-T6SEX) The maintainer chose to keep restarting a waiting failed session whose row isn't listed,
   even if it was restarted and failed again meanwhile. Source: triage outcome
   `trailing-filtered-restart-forgets-run-change.md`.

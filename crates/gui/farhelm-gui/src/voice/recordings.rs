@@ -76,6 +76,9 @@ struct Recording {
     samples: Vec<i16>,
     /// Whether everything recorded so far is on disk, or on its way there without a reported problem.
     saved: bool,
+    /// Has a place in the waiting order. Continue reserves that place while the pill hides the bar.
+    /// Send gives it up, since the user can already be looking at the next recording if this one comes back.
+    placed: bool,
     /// The user doesn't want the window notice for this stop. In memory only, so the next start shows it again.
     dismissed: bool,
     /// Its reason is still news, for [`Kept::announce`]. Set by every stop and cleared by [`dictating_again`].
@@ -148,7 +151,7 @@ pub(crate) struct Kept {
     /// Another Send may add a second copy on the host.
     pub maybe_uploaded: bool,
     pub length: Duration,
-    /// How many recordings wait at this session. The bar shows the oldest, so it's always the first of them.
+    /// How many recordings wait at this session, including the one shown if it waits.
     pub count: usize,
     /// How many more of this session's recordings are uploading behind the one shown.
     pub uploading: usize,
@@ -163,7 +166,7 @@ pub(crate) struct Kept {
 /// Views observe this entity for changes to a bar or an indicator, including the first failed save.
 /// Receiving another buffer alone is no reason to redraw a terminal (R-22S1P).
 pub(crate) struct Recordings {
-    /// Oldest first.
+    /// Waiting order. A continuation without Send keeps its place. See [`Self::place`].
     all: Vec<Recording>,
     /// `None` keeps recordings in memory only, when the host has no folder to give.
     writes: Option<async_channel::Sender<(Uuid, Change)>>,
@@ -237,6 +240,7 @@ pub(crate) fn begin(subject: Subject, samples: Vec<i16>, cx: &mut App) -> Option
             description,
             samples: Vec::new(),
             saved,
+            placed: false,
             dismissed: false,
             news: true,
             upload: None,
@@ -314,6 +318,12 @@ pub(crate) struct Prompt {
     pub duration_ms: u64,
 }
 
+/// Send hides the pill before the microphone closes. Release a continuation's place now, since a microphone
+/// failure can bring it back without ever reaching [`sending`].
+pub(super) fn closing_for_send(id: RecordingId, cx: &mut App) {
+    change(id, cx, |recording| recording.placed = false);
+}
+
 /// The user sent it to `session`, titled `title`, whose attachment queue has taken it. The recording belongs to that
 /// session from now on, so if this fails, it waits where the user sent it.
 pub(crate) fn sending(
@@ -340,6 +350,7 @@ pub(crate) fn sending(
             recording.description.stopped = Some(Stopped::UploadRefused(CLOSED_FIRST.into()));
         }
         recording.dismissed = false;
+        recording.placed = false;
         recording.upload = Some(Upload {
             started: false,
             left: Undelivered::Switched,
@@ -588,9 +599,10 @@ pub(crate) fn resume(id: RecordingId, cx: &mut App) -> Option<Continuation> {
 pub(super) fn revert(id: RecordingId, before: Continuation, cx: &mut App) {
     if let Some(holder) = holder(cx) {
         holder.update(cx, |recordings, cx| {
-            let Some(recording) = recordings.get_mut(id.0) else {
+            let Some(index) = recordings.all.iter().position(|r| r.id == id.0) else {
                 return;
             };
+            let recording = &mut recordings.all[index];
             recording.samples.truncate(before.samples);
             recording.description.stopped = Some(before.reason);
             recording.description.uploaded = before.uploaded;
@@ -598,6 +610,7 @@ pub(super) fn revert(id: RecordingId, before: Continuation, cx: &mut App) {
             recording.dismissed = false;
             recording.news = true;
             let description = recording.description.clone();
+            recordings.place(index);
             recordings.write(
                 id.0,
                 Change::Revert {
@@ -672,7 +685,7 @@ pub(crate) fn is_saved(id: RecordingId, cx: &App) -> bool {
     })
 }
 
-/// The oldest recording waiting at `session`, or else one that is uploading there: a recording that needs the user goes
+/// The first recording waiting at `session`, or else one that is uploading there: a recording that needs the user goes
 /// before one that doesn't. A live recording's pill and a message about one go before the bar, so ask only when the
 /// surface draws neither.
 pub(crate) fn kept(session: &str, cx: &App) -> Option<Kept> {
@@ -704,7 +717,7 @@ pub(crate) fn kept(session: &str, cx: &App) -> Option<Kept> {
     })
 }
 
-/// Every recording that waits for the user, whatever its session, oldest first.
+/// Every recording that waits for the user, across sessions, in the same order as the bars.
 pub(crate) fn waiting(cx: &App) -> Vec<Waiting> {
     let Some(holder) = holder(cx) else {
         return Vec::new();
@@ -768,6 +781,17 @@ impl Recordings {
         self.all.iter_mut().find(|recording| recording.id == id)
     }
 
+    /// New arrivals wait behind every recording already on a bar (R-3J7J9). A change to a waiting
+    /// recording, e.g. a session rename, must leave it in place. So must stopping a continuation
+    /// without Send. Cancel goes through this too in case the press came just after Send.
+    fn place(&mut self, index: usize) {
+        let recording = &mut self.all[index];
+        if !recording.placed && recording.waiting().is_some() {
+            recording.placed = true;
+            self.all[index..].rotate_left(1);
+        }
+    }
+
     /// Change a recording other than by adding audio, on disk too where the description differs.
     fn change<R>(
         &mut self,
@@ -775,7 +799,8 @@ impl Recordings {
         cx: &mut Context<Self>,
         change: impl FnOnce(&mut Recording) -> R,
     ) -> Option<R> {
-        let recording = self.get_mut(id)?;
+        let index = self.all.iter().position(|r| r.id == id)?;
+        let recording = &mut self.all[index];
         let before = recording.description.clone();
         let waited_for = recording.waiting().cloned();
         let result = change(recording);
@@ -784,6 +809,7 @@ impl Recordings {
             recording.news = true;
         }
         let after = recording.description.clone();
+        self.place(index);
         if after != before {
             self.write(id, Change::Describe(after));
         }
@@ -898,25 +924,22 @@ impl Recordings {
         }));
     }
 
-    /// Put an earlier run's recordings before this run's, which may already have started.
+    /// The folder supplies the oldest first. A recording already on the bar while the folder was
+    /// being read keeps its place ahead of the whole batch.
     fn offer(&mut self, found: Vec<Found>, cx: &mut Context<Self>) {
         if found.is_empty() {
             return;
         }
-        let new = std::mem::take(&mut self.all);
-        self.all = found
-            .into_iter()
-            .map(|found| Recording {
-                id: found.id,
-                description: found.description,
-                samples: found.samples,
-                saved: true,
-                dismissed: false,
-                news: true,
-                upload: None,
-            })
-            .chain(new)
-            .collect();
+        self.all.extend(found.into_iter().map(|found| Recording {
+            id: found.id,
+            description: found.description,
+            samples: found.samples,
+            saved: true,
+            placed: true,
+            dismissed: false,
+            news: true,
+            upload: None,
+        }));
         cx.notify();
     }
 

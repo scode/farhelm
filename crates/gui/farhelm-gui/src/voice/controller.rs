@@ -951,6 +951,9 @@ impl Capture {
         if self.intent == Intent::Record && matches!(self.status.phase, Phase::Listening { .. }) {
             self.wait_timeout = Some(wait_deadline(CLOSE_TIMEOUT, Controller::never_closed, cx));
         }
+        if let Some(id) = self.recording {
+            recordings::closing_for_send(id, cx);
+        }
         self.stop(Intent::Send, cx);
     }
 

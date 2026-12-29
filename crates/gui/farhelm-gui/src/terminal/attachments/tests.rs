@@ -1228,6 +1228,36 @@ fn a_host_error_gives_its_reason_and_the_second_copy_warning(cx: &mut TestAppCon
     assert!(words.contains("may add a second copy"), "{words}");
 }
 
+/// A failed upload can come back just as the user reaches for Discard. The count changes, but the
+/// button must still throw away the recording they saw and leave the failed upload for another try.
+#[gpui::test]
+fn a_refused_voice_upload_waits_behind_the_recording_on_screen(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let answer = h.record();
+    let first = h.cx.update(|_, cx| recordings::kept("s1", cx).unwrap().id);
+    let second = h.cx.update(|_, cx| {
+        let (id, _) = recordings::six_seconds("s1", "Listen.", cx);
+        recordings::keep(id, Stopped::Switched, cx);
+        id
+    });
+    settle(h.cx);
+    assert_eq!(h.kept(Stopped::Switched), second);
+    h.answer(
+        answer,
+        Err(TransferError::Refused {
+            status: 413,
+            message: "disk full".into(),
+        }),
+    );
+    assert_eq!(h.kept(Stopped::Switched), second);
+    let words = test_support::label(h.cx, "voice-kept-status").unwrap();
+    assert!(words.contains("1 of 2 recordings"), "{words}");
+    test_support::click(h.cx, "voice-discard");
+    settle(h.cx);
+    assert_eq!(h.kept(Stopped::UploadRefused("disk full".into())), first);
+    assert_eq!(h.cx.update(|_, cx| recordings::recorded(second, cx)), 0);
+}
+
 /// A prompt sent while an older recording waits has no bar of its own. The older one's has to mention it, and a Discard
 /// from a frame drawn before the Send must not take it out of the queue.
 #[gpui::test]
