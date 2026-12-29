@@ -365,6 +365,34 @@ fn opening_the_list_refreshes_inputs_and_a_refusal_restores_the_pin(cx: &mut Tes
     assert!(painted(cx).contains("Saved microphone unavailable"));
 }
 
+/// A microphone plugged in after opening Voice first appears in the picker's own
+/// query. Typing must highlight it without saving. Enter then saves its UID.
+#[gpui::test]
+fn typing_opens_on_a_newly_connected_microphone(cx: &mut TestAppContext) {
+    let (mut helm, cx, _) = open_rail(cx, &Preferences::default());
+    let inputs = Inputs::install(cx);
+    open_settings(cx);
+    click(cx, section_button(Section::Voice));
+    super::tests::reach(cx, voice::DEVICE);
+    assert_eq!(inputs.queries.get(), 1, "Voice saw no microphones");
+    *inputs.list.borrow_mut() = Ok(vec![InputDevice {
+        uid: "usb".into(),
+        name: "Desk".into(),
+        default: false,
+    }]);
+
+    keys(cx, "d");
+    assert_eq!(inputs.queries.get(), 2);
+    assert_eq!(
+        crate::test_support::focused_id(cx).as_deref(),
+        Some("settings-voice-device-option-usb")
+    );
+    assert!(sent(&mut helm).is_empty());
+    keys(cx, "enter");
+    let (_, body) = one_save(&mut helm);
+    assert_eq!(body, json!({"voice_input_device_uid":"usb"}));
+}
+
 /// The closed control names the last default Settings saw. Both ways of
 /// refreshing it must drop stale names, even when macOS can still list
 /// inputs but can't identify the default or the whole query fails.

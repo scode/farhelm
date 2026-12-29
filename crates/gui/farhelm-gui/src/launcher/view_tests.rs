@@ -6231,6 +6231,123 @@ fn typeahead_finds_a_host_and_escape_cancels(cx: &mut TestAppContext) {
     assert_eq!(draft(cx).host, Some(1), "and chose nothing");
 }
 
+/// The two host names compete for the same first key. Start on a third host to distinguish
+/// the first match from leaving the chosen host highlighted. Both matches are unavailable.
+/// Put them at opposite ends of a scrolling list so the highlighted row can leave the screen.
+fn first_host_match<'a>(
+    cx: &'a mut TestAppContext,
+    first: &str,
+    second: &str,
+) -> &'a mut VisualTestContext {
+    let mut hosts = fixture_hosts(&[0, 1, 3, 4, 5, 6, 7, 8, 9, 2]);
+    hosts.entries[1].value["name"] = first.into();
+    hosts.entries[9].value["name"] = second.into();
+    let (_helm, cx) = launcher_with_hosts(cx, LaunchDraft::new(Some(1), "~".into(), None), hosts);
+    click_in_body(cx, "launcher-folder");
+    keys(cx, "shift-tab");
+    assert!(host_focused(cx));
+    keys(cx, "a");
+    assert!(host_focused(cx));
+    assert_eq!(selected_state(cx, "launcher-host-option-2"), Some(true));
+    cx
+}
+
+/// Leave the first match highlighted but offscreen. The field keeps focus, so its bounds
+/// alone cannot distinguish a visible match from one the wheel has hidden.
+fn scroll_first_host_match_away(cx: &mut VisualTestContext) {
+    test_support::show_next_frame(cx);
+    let menu = test_support::frame(cx)
+        .into_iter()
+        .find(|node| node.element_id.as_deref() == Some("launcher-host-list"))
+        .unwrap()
+        .bounds;
+    let row = |cx: &mut VisualTestContext| test_support::bounds(cx, "launcher-host-option-2");
+    assert!(menu.contains(&row(cx).center()));
+    cx.simulate_event(gpui::ScrollEvent {
+        position: menu.center(),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-2000.))),
+        ..Default::default()
+    });
+    test_support::show_next_frame(cx);
+    assert!(row(cx).bottom() <= menu.top(), "the first match is hidden");
+    assert!(host_focused(cx));
+    assert_eq!(selected_state(cx, "launcher-host-option-2"), Some(true));
+}
+
+/// Cycling on every repeat would skip the host whose name actually starts with both letters.
+/// If the user scrolled away, reveal that same match again before they choose it.
+#[gpui::test]
+fn host_typeahead_prefers_a_doubled_prefix(cx: &mut TestAppContext) {
+    let cx = first_host_match(cx, "aardvark", "alpha");
+    scroll_first_host_match_away(cx);
+    keys(cx, "a");
+    assert!(host_focused(cx));
+    assert!(
+        test_support::bounds(cx, "launcher-host-list")
+            .contains(&test_support::center(cx, "launcher-host-option-2"))
+    );
+    assert_eq!(selected_state(cx, "launcher-host-option-2"), Some(true));
+    assert_eq!(draft(cx).host, Some(1));
+    keys(cx, "space");
+    assert_eq!(draft(cx).host, Some(2));
+}
+
+/// The second letter keeps aardvark selected. Scrolling to alpha mustn't let the
+/// button choose the hidden host with either key, or treat Enter as Launch.
+#[gpui::test]
+fn a_typed_host_scrolled_away_cannot_be_chosen(cx: &mut TestAppContext) {
+    let cx = first_host_match(cx, "aardvark", "alpha");
+    keys(cx, "a");
+    scroll_first_host_match_away(cx);
+    for key in ["space", "enter"] {
+        keys(cx, key);
+        assert_eq!(draft(cx).host, Some(1));
+        assert!(has_node(cx, "launcher-host-list"));
+        assert!(host_focused(cx));
+    }
+}
+
+/// An arrow can land on the same host as a typed prefix. Only Enter gets the
+/// exception in R-P2EH0, even though focus never left the button.
+#[gpui::test]
+fn enter_accepts_an_arrow_selection_scrolled_away_in_the_host_list(cx: &mut TestAppContext) {
+    let cx = first_host_match(cx, "aardvark", "alpha");
+    keys(cx, "down up");
+    scroll_first_host_match_away(cx);
+    keys(cx, "space");
+    assert_eq!(draft(cx).host, Some(1));
+    assert!(has_node(cx, "launcher-host-list"));
+    keys(cx, "enter");
+    assert_eq!(draft(cx).host, Some(2));
+}
+
+/// A fresh match will reveal the row again. Space in the same burst must act on
+/// that match even if GPUI still has the old offscreen bounds (R-G9FHQ).
+#[gpui::test]
+fn space_can_choose_a_host_before_the_second_match_is_drawn(cx: &mut TestAppContext) {
+    let cx = first_host_match(cx, "aardvark", "alpha");
+    scroll_first_host_match_away(cx);
+    cx.update(|window, cx| {
+        for key in ["a", "space"] {
+            assert!(window.dispatch_keystroke(gpui::Keystroke::parse(key).unwrap(), cx));
+        }
+    });
+    settle(cx);
+    assert_eq!(draft(cx).host, Some(2));
+}
+
+/// Without a doubled prefix the second press must reach the next match, even when that host
+/// is unreachable. An auto-repeat in between must leave the highlight alone.
+#[gpui::test]
+fn host_typeahead_cycles_when_no_name_starts_with_both_letters(cx: &mut TestAppContext) {
+    let cx = first_host_match(cx, "alpha", "atlas");
+    test_support::press(cx, "a->a", true);
+    assert_eq!(selected_state(cx, "launcher-host-option-2"), Some(true));
+    keys(cx, "a");
+    assert_eq!(selected_state(cx, "launcher-host-option-3"), Some(true));
+    assert_eq!(draft(cx).host, Some(1));
+}
+
 /// Restart with keeps the source's host, so the row shows it as text and draws no picker (R-2YBBH: the held host stays
 /// visible).
 #[gpui::test]

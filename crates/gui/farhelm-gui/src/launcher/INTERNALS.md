@@ -69,7 +69,7 @@ R-J3WHH; keep its own checks' authority over a prepared draft, R-AFV1Z) is state
   outside or focus leaving close without a choice, and Enter on the closed picker presses the main action under the
   choice controls' Enter rule (a held Enter never launches).
 - R-VEBV5: Host picker typeahead matches a case-insensitive name prefix, restarts after a one-second pause and cycles on
-  a repeated letter.
+  a repeated letter when no name starts with the longer prefix.
 - R-1H5PE: Browsing the host picker never changes the draft; only a pick does, re-seeding a folder the user has not
   typed or picked.
 - R-GHNGD: Picking the host already chosen re-seeds nothing, so it cannot re-seed a Clone's folder.
@@ -276,9 +276,12 @@ test:launch_tests.rs::a_held_enter_on_the_closed_host_button_never_launches, rev
 
 ### R-VEBV5: Host picker typeahead
 
-Beyond R-D5KC3 (typeahead finds a name), the prefix match, the one-second restart and cycling.
+Host names use the same prefix matcher as choice dropdowns (R-DB88V). The picker includes unavailable hosts in the
+search (R-D5KC3).
 
-enforced_by: review
+enforced_by: test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::host_typeahead_prefers_a_doubled_prefix,
+test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::host_typeahead_cycles_when_no_name_starts_with_both_letters,
+review
 
 ### R-1H5PE: Browsing changes nothing
 

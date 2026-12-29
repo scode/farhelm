@@ -192,6 +192,11 @@ the test in R-8E0C9.
   view. Modified Home or End leaves focus alone. In the all-tabs list Up and Down also reach Close, but Home and End go
   to the first and last tab rows (R-HGHZ2). In a prompt setting menu Home and End scroll instead (R-4QMTF). Lists whose
   field or button keeps focus follow their own rules (R-9GM3R, R-D5KC3).
+- R-PNDBS: Typing on an open or closed choice dropdown highlights the first available option starting with the typed
+  text, ignoring case. Typing opens a closed dropdown on its usual option if nothing matches. Escape closes it
+  unchanged. Only Enter or Space commits the keyboard choice. Space opens a closed dropdown and never counts as typed
+  text. Typing restarts after a one-second pause. A repeated letter cycles when no option starts with the longer prefix.
+  The launcher's Host picker follows R-D5KC3.
 - R-N1BTB: While a submenu is open its parent item stays highlighted too; the keyboard focus ring is on the focused item
   only.
 - R-G9FHQ: Keys typed before a menu finishes appearing apply in order, as if typed slowly. For a live permission
@@ -1028,6 +1033,19 @@ test:crates/gui/farhelm-gui/src/templates/dialog_tests.rs::the_shortcut_menu_rev
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::home_and_end_in_all_tabs_switch_to_rows_and_skip_close_buttons,
 test:crates/gui/farhelm-gui/src/components/tests/select.rs::home_and_end_skip_unavailable_options,
 test:crates/gui/farhelm-gui/src/components/tests/select.rs::a_long_select_list_is_capped_at_the_window_and_keeps_its_focus_in_view
+
+### R-PNDBS: Type to find a dropdown option
+
+Typing on a closed dropdown opens it on the match, or on its usual starting option when nothing matches. Escape closes
+it unchanged. Unavailable options are skipped. The launcher's folder and model lists are text fields and follow their
+own rules.
+
+enforced_by: test:crates/gui/farhelm-gui/src/components/typeahead.rs::a_two_digit_hour_takes_precedence_over_cycling,
+test:crates/gui/farhelm-gui/src/components/typeahead.rs::a_miss_keeps_the_prefix_until_the_pause_exceeds_one_second,
+test:crates/gui/farhelm-gui/src/components/tests/select.rs::closed_typeahead_keeps_both_digits_before_the_next_frame,
+test:crates/gui/farhelm-gui/src/components/tests/select.rs::opening_by_typeahead_reveals_the_match_and_escape_cancels,
+test:crates/gui/farhelm-gui/src/components/tests/select.rs::typeahead_cycles_over_available_labels_only,
+test:crates/gui/farhelm-gui/src/components/tests/select.rs::unmatched_typeahead_stays_put_until_the_pause
 
 ### R-N1BTB: An open submenu's parent stays highlighted
 
