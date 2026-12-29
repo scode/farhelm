@@ -42,6 +42,15 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   10,000 lines of up to 200 columns always stay. The alternative was to keep the old allowance until the program prints
   something new, which can take much more memory and could bring back output that was already gone. From plan
   `resize-history`.
+- **Revisit letting the Trash Delete all fix use about 160 changed lines.** Decided on the maintainer's behalf on
+  2026-12-29 because the plan blocked. The triage outcome asked to bring the fix back above about 100 lines. The extra
+  room is for tests of a held click, a list still being read and a host that reconnected. The alternative was to keep
+  the limit and leave those cases without direct tests, or to defer the fix. From plan `trash-delete-all-snapshot`.
+- **Revisit leaving a permission question stuck when a Stop fails.** Decided on the maintainer's behalf on 2026-12-29
+  because the plan blocked. If someone answers a chat agent's permission question while a Stop is running and that Stop
+  then fails, the answer buttons stay disabled until the chat reconnects or the turn is stopped. This follows the
+  2026-12-24 decision to drop the same symptom with another cause. The alternative was to change the chat protocol so
+  the app can tell that the answer was refused and offer it again. From plan `idle-chat-stop-reject-message`.
 
 ## Immediate
 
