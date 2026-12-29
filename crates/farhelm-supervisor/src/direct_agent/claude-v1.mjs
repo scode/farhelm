@@ -373,14 +373,24 @@ function project(e) {
         })),
       };
     case "stream_event": {
-      const { type: kind, index, message, delta } = e.event;
+      const { type: kind, index, message, content_block, delta } = e.event;
+      // Completed assistant blocks share a message ID and carry no
+      // stream index. Preserve the opening of even an empty text block
+      // so Rust can match the completion without counting hidden blocks.
+      // Neither thinking nor a tool's partial JSON is reply text.
+      let text;
+      if (kind === "content_block_start" && content_block?.type === "text") {
+        text = content_block.text.toWellFormed();
+      } else if (kind === "content_block_delta" && delta?.type === "text_delta") {
+        text = delta.text.toWellFormed();
+      }
       return {
         type,
         ...ids,
         kind,
         index,
         message_id: message?.id,
-        text: delta?.type === "text_delta" ? delta.text.toWellFormed() : undefined,
+        text,
       };
     }
     case "assistant":

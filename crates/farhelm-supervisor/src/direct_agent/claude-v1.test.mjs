@@ -48,6 +48,18 @@ export function query({ prompt, options }) {
         yield { type:"system", subtype:"commands_changed", commands:[{name:"clear",builtin:true}] };
       }
       for await (const message of prompt) {
+        if (message.message.content === "blocks") {
+          for (const [index,content_block,delta] of [
+            [0,{type:"thinking",thinking:"private"},{type:"thinking_delta",thinking:"private"}],
+            [1,{type:"text",text:""},{type:"text_delta",text:"hello"}],
+            [2,{type:"tool_use",input:"private"},{type:"input_json_delta",partial_json:"private"}],
+            [3,{type:"text",text:"world"},{type:"text_delta",text:"!"}]
+          ]) {
+            yield {type:"stream_event",uuid:"s"+index,event:{type:"content_block_start",index,content_block}};
+            yield {type:"stream_event",uuid:"d"+index,event:{type:"content_block_delta",index,delta}};
+          }
+          continue;
+        }
         if (message.message.content === "events") {
           yield {type:"system",subtype:"task_updated",task_id:"t",patch:{status:"paused",is_backgrounded:false,error:"private"}};
           yield {type:"system",subtype:"model_refusal_fallback",retracted_message_uuids:["old"]};
@@ -363,6 +375,22 @@ test("task updates, replacement and bounded tool output", { timeout: 5000 }, asy
   assert.equal(user.blocks[1].content.length, 96 * 1024 - 4);
   assert.equal(user.blocks[1].truncated, true);
   assert.deepEqual((await f.next()).event, { type: "result", origin: "task-notification", result_index: 3 });
+});
+
+// A text block with no initial bytes still occupies a stream index.
+// Leave gaps for other blocks without copying their private payloads.
+test("only reply text crosses the partial message stream", { timeout: 5000 }, async (t) => {
+  const f = await scenario(t, "blocks");
+  for (const [index, start, delta] of [[0], [1, "", "hello"], [2], [3, "world", "!"]]) {
+    for (const [kind, uuid, text] of [
+      ["content_block_start", "s" + index, start],
+      ["content_block_delta", "d" + index, delta],
+    ]) {
+      const expected = { type: "stream_event", uuid, kind, index };
+      if (text !== undefined) expected.text = text;
+      assert.deepEqual((await f.next()).event, expected);
+    }
+  }
 });
 
 // The assistant announces a tool before asking permission. A display
