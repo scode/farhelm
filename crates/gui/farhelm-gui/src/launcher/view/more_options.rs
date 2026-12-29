@@ -174,10 +174,17 @@ impl Launcher {
                     "launcher-wrapper",
                     &self.wrapper,
                     WRAPPER_LABEL,
-                    HoverHelp::tooltip(
-                        "Command or prefix run in Bash before the agent command. Leave blank for none. Quotes and \
-                         shell expansions work normally, and no placeholders are expanded.",
-                    ),
+                    HoverHelp::paragraphs([
+                        HostSentence::new("launcher-wrapper-help-run").text(
+                            "Command or prefix run in non-interactive Bash before the launch command. \
+                             Leave blank for none. Quotes and shell expansions work normally, and no \
+                             placeholders are expanded.",
+                        ),
+                        HostSentence::new("launcher-wrapper-help-aliases").text(
+                            "Login-shell aliases and unexported shell functions aren't available — \
+                             put programs on PATH or load functions in the prefix.",
+                        ),
+                    ]),
                 )
                 .monospace(),
                 palette,

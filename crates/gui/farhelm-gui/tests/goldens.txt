@@ -522,8 +522,8 @@ linux/launcher-resuming-host--dark.png 71a44eda83a4b4691c36925c9e484d49d94d7168
 linux/launcher-resuming-host--light.png 5fec6581b44a8de1fbae65de9d053327e4479cdb
 linux/launcher-shell-help--dark.png 64d724a9040ed3e1f1ef24b24980ff95701a99c3
 linux/launcher-shell-help--light.png 45f3962479dfd0c27f1793fef8be42c0b1d8ee5e
-linux/launcher-shell-wrapper--dark.png ce12afe01885a92a28f231c2a66e952da52820a4
-linux/launcher-shell-wrapper--light.png 2c8a13a2d79c97a87670e37dd061f78091db2255
+linux/launcher-shell-wrapper--dark.png 809947706e46222bde865c2776e0a6cce04f8724
+linux/launcher-shell-wrapper--light.png 20be07fc2f2f7b0455000482414e362c0194ddab
 linux/launcher-shell-wrapper-note--dark.png 37d68b4e8a77318c72ddbc96c17772d7c43b7692
 linux/launcher-shell-wrapper-note--light.png 9ed4596e3c5de7ba525a48bc9a457cc3e90cfd45
 linux/launcher-stale-choice--dark.png 79d41eb1bcc19f2e0a4aeea01179df150f72eace
@@ -656,12 +656,12 @@ linux/settings-app--dark.png 43cb19a969ebd708c46fa0ad09f2c9b872e68b2d
 linux/settings-app--light.png c9ce00e5ffda77f1666a9f4ed1b475f2940f7308
 linux/settings-appearance--dark.png be78a7a4f2f03869b7707a3329845d084dc5ae99
 linux/settings-appearance--light.png 9a65ee18d488a01ad8adabc0eceefb8821e07a1f
-linux/settings-checkouts--dark.png 950e5e184788f3dbed8fb6c9de6d80d55c3d1326
-linux/settings-checkouts--light.png b7be4d427f1611e0aa94895a003a038dbdfe8ece
+linux/settings-checkouts--dark.png 35f5d60f36a96f60ec873840422717e3463b259d
+linux/settings-checkouts--light.png fc6844139ee2ca294bc4ad4101c0f992356d8733
 linux/settings-checkouts-capped--dark.png 79fcad0f322c14ac8199aeb70057dafe8c8f7010
 linux/settings-checkouts-capped--light.png 5ddcb08b695a3868d5f771b0e9f1e027a7432aca
-linux/settings-checkouts-edited--dark.png 01003e023dbb26c00968cbb117682074a20cce17
-linux/settings-checkouts-edited--light.png 31a1163cc79e720f1def257e315b3316a0d6b57b
+linux/settings-checkouts-edited--dark.png ff6d7b90c39b082e65e627190f3c881db4be3daf
+linux/settings-checkouts-edited--light.png 5832dd61121c4baf4345dd89e667d13dcae3d4ad
 linux/settings-claude--dark.png 998cc45a4045d8bfeadb9d173211cc4dbaf46ac0
 linux/settings-claude--light.png 6e7c046c67af1f33f7b71561b1ae57cc851b7402
 linux/settings-codex--dark.png 28db0e4252ae51b3c281cae6067dbd773f732b64

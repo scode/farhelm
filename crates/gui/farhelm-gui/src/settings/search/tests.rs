@@ -527,6 +527,7 @@ fn highlights_use_original_character_boundaries() {
 fn authored_help_and_radio_options_lead_to_their_settings() {
     let entries = catalog(Platform::Linux);
     for (query, section, id) in [
+        ("alias", Section::Checkouts, "checkout-post-clone"),
         (
             "file format",
             Section::Agent(LaunchHarness::Claude),

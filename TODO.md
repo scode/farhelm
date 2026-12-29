@@ -257,14 +257,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
     to Start, Restart, or Replace. Effort: `efforts/user-experience-tweaks.md`. Plan:
     `plans/queue/launcher-form-and-confirm-copy.md`.
 
-- - **Clarify conversation-tracking setup prompts, Replace answers, and shell alias notices.** Explain up front in the
-    Grok Build and Antigravity setup prompt and Settings that Restart needs conversation tracking (without claiming
-    declining always prevents resuming), use conversation tracking consistently across the prompt, session hint, and
-    Settings, match the setup prompt's action labels and hover help (including deletion and background-job warnings) to
-    Replace with, and note in Settings' post-clone command help and the launcher's Agent command and Wrapper prefix
-    tooltips that login-shell aliases and unexported shell functions are not available. Effort:
-    `efforts/user-experience-tweaks.md`. Plan: `plans/queue/agent-hook-and-alias-guidance.md`.
-
 - **Polish template editor keyboard, host list, field focus, and shortcut-key labels** — Explain missing model
   suggestions and add Retry on failed catalog reads, never open an empty + Add field menu, show unavailable hosts with
   accurate phase-based reasons in the editor's Host list, support fresh Enter-to-save in editable one-line editor

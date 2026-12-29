@@ -234,7 +234,9 @@ checkouts-trash part.
   If the host disappears or the list is unavailable, the card keeps that status without a button. Closing Settings drops
   the result but lets the clear finish. A configuration import that may have committed or a UI-session reset also drops
   the result.
-- R-YW714: The folder and post-clone command help explain where and when each applies (details).
+- R-YW714: The folder and post-clone command help explain where and when each applies. The command's help says it runs
+  in a non-interactive shell, that login-shell aliases and unexported shell functions aren't available, and to put tools
+  on PATH or load functions in the command (details).
 
 **Interrupted and failed creates**
 
@@ -1079,7 +1081,8 @@ test:crates/gui/farhelm-gui/src/settings/checkouts.rs::clear_cache_refuses_impor
 The folder's help explains expansion on each host, first-use folder creation, and that the default applies to hosts
 without their own folder, set in each host's settings. The command's help explains that it runs in each new checkout on
 its host, after cloning and before the agent starts, that changes affect future checkouts only, and that command-line
-host overrides keep their command.
+host overrides keep their command. It also says that the command runs in a non-interactive shell, so login-shell aliases
+and unexported shell functions aren't available, and to put tools on PATH or load functions in the command.
 
 enforced_by: review
 
