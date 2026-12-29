@@ -216,11 +216,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   launch times out connecting. Effort: `efforts/user-experience-tweaks.md`. Plan:
   `plans/queue/sandbox-environment-errors.md`.
 
-- **Approval card agent names and keyboard scrolling.** Show product agent names and custom agent display names (with
-  registration ID as extra detail, restarting the 700 ms answer pause if the displayed name changes) on agent approval
-  cards instead of internal slugs, and give overflowing approval card bodies that hold no focusable controls a keyboard
-  scroll stop. Effort: `efforts/user-experience-tweaks.md`. Plan: `plans/queue/approval-card-safety.md`.
-
 - **Installer shell/network guidance and Mac startup alerts.** Warn in the Mac installer and desktop login-shell refusal
   when the login shell is not bash or zsh, show the real connection error (and a ~/.curlrc proxy hint when applicable)
   instead of HTTP 000 when get.farhelm.io is unreachable, and retitle and clarify Mac startup failure alerts with the

@@ -157,6 +157,7 @@ pub(super) fn approval_more_below(_: &SceneState, window: &mut Window, cx: &mut 
         stop_summary_bounds: None,
         copy_id: None,
         reveal_refusal: false,
+        region_scroll: None,
         body_scroll: Some(crate::components::scroll_handle(
             "approval-more-below-body".to_owned(),
             window,
@@ -248,6 +249,7 @@ fn approval_scene(
         copy_id: None,
         reveal_refusal: false,
         body_scroll: None,
+        region_scroll: None,
     };
     div()
         .p(px(12.))
