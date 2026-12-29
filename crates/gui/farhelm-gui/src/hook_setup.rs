@@ -104,11 +104,11 @@ impl HookAgent {
         }
     }
 
-    /// Explain lasting consent in every surface that can enable it.
+    /// The launcher and Settings share this wording so both distinguish tracking from the setup choice (R-0WHNW).
     pub(crate) fn consent(self) -> String {
         let agent = self.name();
         format!(
-            "Farhelm installs its hooks in {agent}'s configuration on every host where you start it, and they stay installed afterward. Outside Farhelm, {agent} still invokes them, and they quietly do nothing."
+            "Without conversation tracking, Restart isn't available because Farhelm doesn't know which {agent} conversation to resume. Setting it up installs Farhelm's hooks in {agent}'s configuration on every host where you start it, and they stay installed afterward. Outside Farhelm, {agent} still invokes them, and they quietly do nothing."
         )
     }
 

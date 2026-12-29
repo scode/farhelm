@@ -64,24 +64,29 @@ conversations are captured and resumed is the sessions-restart part.
   not executable (older commands in detail). Grok gets no output and Antigravity gets an empty JSON object and newline.
   Both agents launch without hooks.
 - R-XCQ5R: Explicitly selecting Grok or Antigravity (TUI) offers Set up and launch, Launch without, Don't ask again,
-  once settings confirm setup off and the offer on. Picking another agent's model from the full Model list counts.
-  Recheck an unanswered offer, including a pending setup check, when its tab returns with the same agent or permission
-  Undo restores that choice. Wait until its tab is visible. Undo never repeats a cancelled or answered offer.
+  once settings confirm setup off and the offer on. In Replace with, the first two read Set up and replace and Replace
+  without, and their help says that the old session is deleted and gives the background-job warning (R-A4QZ1). Picking
+  another agent's model from the full Model list counts. Recheck an unanswered offer, including a pending setup check,
+  when its tab returns with the same agent or permission Undo restores that choice. Wait until its tab is visible. Undo
+  never repeats a cancelled or answered offer.
 - R-P8CTX: A launch pressed while Farhelm still reads whether to offer setup waits for that read: if there is nothing to
   ask it goes out with the destination set at the press (including by the same key) and any stop or replace permission
   shown then, or the launcher says why it cannot; it gives way to the offer if there is one. Closing the launcher or a
   later refused press drops it, and an edit cancels it, which the launcher says, unless that edit is itself a press of
   Launch (detail).
-- R-MDAXG: Set up and launch saves the setting before launching; Launch without writes no setting and keeps the offer
-  for the next launcher.
+- R-MDAXG: Set up and launch (Set up and replace in Replace with) saves the setting before launching; Launch without
+  (Replace without) writes no setting and keeps the offer for the next launcher.
 - R-5BEXS: Both launch answers carry the displayed destination and stop/replace permission; an unavailable draft or
   changed destination needs a fresh press (other causes in detail), and the launcher says why (one exception in detail),
   or that setup was saved if the answer saved it. While Save as template is open or a picked template waits for the
-  model list (R-4VP47), keep Set up and launch and Don't ask again unavailable. Explain why and require a fresh press.
-  While either saves, keep the launcher open, block edits and other launches, and pause Undo. Show a failure in the same
-  question before releasing the form. Cancel works as soon as the attempt settles.
+  model list (R-4VP47), keep the answer that turns setup on and Don't ask again unavailable. Explain why and require a
+  fresh press. While either saves, keep the launcher open, block edits and other launches, and pause Undo. Show a
+  failure in the same question before releasing the form. Cancel works as soon as the attempt settles.
 - R-3D40R: Don't ask again saves the agent's shared dismissal and leaves the draft open.
-- R-0WHNW: The launcher explains the lasting change setup makes to the agent's configuration.
+- R-0WHNW: The launcher's setup offer and the Settings switch share one explanation. It first says why Restart needs
+  conversation tracking, without saying that declining or turning setup off always prevents resuming. It then describes
+  the lasting change to the agent's configuration on each host and what the hooks do outside Farhelm. The offer, the
+  session hint and these Settings controls call the feature conversation tracking.
 - R-SF10P: A live Grok or Antigravity (TUI) session whose launch did not request setup shows a nonmodal, focus-free hint
   above the terminal while Restart awaits a conversation.
 - R-DWXAQ: The hint opens Settings at the setup switch, saves the shared dismissal with Don't show again, or hides once
@@ -337,6 +342,8 @@ the same agent rechecks its unanswered offer. Undo after an agent choice, search
 immediately if the restored tab is already visible.
 
 enforced_by: test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::choosing_an_antigravity_model_offers_hook_setup,
+test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::cloning_keeps_the_launch_answers_for_hook_setup,
+test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::replace_from_hook_setup_waits_for_the_applied_template,
 test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::an_unanswered_hook_offer_survives_tab_round_trips,
 test:crates/gui/farhelm-gui/src/launcher/escalation_tests.rs::undo_after_a_chip_switch_rechecks_setup_without_restoring_launch,
 test:crates/gui/farhelm-gui/src/launcher/escalation_tests.rs::a_recent_setup_reveals_only_the_matching_parked_offer,
@@ -391,12 +398,13 @@ Both answers carry the destination and any permission to stop or replace the sou
 fresh press is needed if the draft was unavailable to launch in that frame or is now, if that frame had not yet shown
 the last applied template (R-TZDNA), if the launcher has not yet shown that a waiting template was dropped, if the
 destination or the list of custom agents changed, or if the host's YOLO setting is still being saved. After "Launch
-without" the launcher then shows the reason beside Launch: the one Launch itself would show, or what changed or is still
-being saved. The one exception: while the line about a dropped template has not been shown yet, "Launch without" does
-nothing and the question stays. An answer pressed before the question's current words are on screen is not taken at all
-(R-45WFZ), and the question stays then too. After a successful save in such a case it says that Restart setup was saved
-and asks for a fresh press; if a dropped template, the list of custom agents or the YOLO setting was the cause, it says
-that too. An available sleeping host can still wake and prepare its folder or checkout.
+without" ("Replace without" in Replace with) the launcher then shows the reason beside Launch: the one Launch itself
+would show, or what changed or is still being saved. The one exception: while the line about a dropped template has not
+been shown yet, that answer does nothing and the question stays. An answer pressed before the question's current words
+are on screen is not taken at all (R-45WFZ), and the question stays then too. After a successful save in such a case it
+says that conversation tracking setup was saved and asks for a fresh press; if a dropped template, the list of custom
+agents or the YOLO setting was the cause, it says that too. An available sleeping host can still wake and prepare its
+folder or checkout.
 
 enforced_by: test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::hook_setup_success_can_resume_the_shown_host,
 test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::a_hook_setup_answer_keeps_the_replace_warning_it_showed,
@@ -420,7 +428,16 @@ enforced_by: review
 
 ### R-0WHNW: The offer explains the lasting change
 
-enforced_by: review
+The offer and Settings share one explanation. It opens with what Restart needs: without conversation tracking, Restart
+isn't available because Farhelm doesn't know which conversation to resume (R-S249S). It then describes the lasting
+change on each host and what the hooks do outside Farhelm (R-VH2PB). It does not say that declining or turning setup off
+always prevents resuming: hooks already on disk can still report (R-7ST9B, R-HR0F4), and Restart with can open a named
+conversation (R-0B625, R-C7SQB).
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::hook_setup_launch_waits_for_consent_and_keeps_the_one_off_answer,
+test:crates/gui/farhelm-gui/src/settings/tests.rs::conversation_tracking_consent_explains_restart_and_the_lasting_change,
+review
 
 ### R-SF10P: The hint for a session without setup
 

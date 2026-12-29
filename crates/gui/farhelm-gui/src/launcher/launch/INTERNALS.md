@@ -14,8 +14,9 @@ the parent's `INTERNALS.md`.
   YOLO or sandbox confirmation waits for a presented frame before its launch answers count (R-45WFZ, R-G9KB0).
 - R-ZZS4P: Hook-setup continues the launch only if available and the destination still matches; otherwise a successful
   save asks for a fresh press.
-- R-ZS29Q: Hook-setup "Launch without" makes no settings write.
-- R-0Y1C2: Set up and launch uses the prompt's inline fallible answer to wait for the setting save before starting.
+- R-ZS29Q: Hook-setup "Launch without" ("Replace without" in Replace with) makes no settings write.
+- R-0Y1C2: Set up and launch (Set up and replace in Replace with) uses the prompt's inline fallible answer to wait for
+  the setting save before starting.
 - R-MN60Z: Settings and the launcher write the setting via the same route; accepted setup launches only after a
   successful write.
 - R-NGHY8: Hook-setup while checkout preview loads is refused until a fresh press after ready; YOLO waits for the
@@ -91,8 +92,8 @@ review
 
 ### R-MN60Z: One setting route, written before launching
 
-Beyond R-MDAXG (Set up and launch saves the setting before launching), the launcher and Settings use the same route, and
-only a successful write lets the launch go.
+Beyond R-MDAXG (the answer that turns setup on saves the setting before launching), the launcher and Settings use the
+same route, and only a successful write lets the launch go.
 
 enforced_by: test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::hook_setup_success_continues_the_launch_once,
 review

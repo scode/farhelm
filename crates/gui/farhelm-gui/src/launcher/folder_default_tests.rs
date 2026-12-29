@@ -258,7 +258,7 @@ fn a_host_change_waits_for_the_new_hosts_folder(cx: &mut TestAppContext) {
     );
 }
 
-/// Saving Restart setup can outlive a host's history read. A pending default offered no launch at the answer, so the
+/// Saving hook setup can outlive a host's history read. A pending default offered no launch at the answer, so the
 /// saved setting must leave the newly shown folder for the next press.
 #[gpui::test]
 fn hook_setup_does_not_launch_into_a_folder_that_arrived_during_the_save(cx: &mut TestAppContext) {
@@ -376,7 +376,7 @@ fn hook_setup_during_folder_history(cx: &mut TestAppContext, typed: Option<&str>
         assert_eq!(
             name_of(cx, "launcher-hook-setup-saved").as_deref(),
             Some(
-                "Restart setup saved, but your session settings changed while saving. Review them and press Launch again."
+                "Conversation tracking setup saved, but your session settings changed while saving. Review them and press Launch again."
             ),
         );
         assert!(

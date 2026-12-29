@@ -3,7 +3,7 @@
 [Effort brief](../user-experience-tweaks.md)
 
 - [Agent commands](#agent-commands) (1)
-- [Agent setup and restart](#agent-setup-and-restart) (8)
+- [Agent setup and restart](#agent-setup-and-restart) (6)
 - [Checkouts and trash](#checkouts-and-trash) (6)
 - [Containers and sandboxes](#containers-and-sandboxes) (18)
 - [Conversations and agent activity](#conversations-and-agent-activity) (22)
@@ -30,14 +30,6 @@
   an agent cannot say what to do and the user cannot match its answer.
 
 ## Agent setup and restart
-
-- [`restart-setup-question-hides-benefit.md`](restart-setup-question-hides-benefit.md) — The Restart setup question for
-  Grok and Antigravity explains the lasting configuration change but never what declining costs, and Settings calls the
-  same thing by other names.
-
-- [`replace-with-setup-answers-say-launch.md`](replace-with-setup-answers-say-launch.md) — In Replace with, the Restart
-  setup question offers Set up and launch and Launch without, although both start the new session and delete the old
-  one.
 
 - [`reporter-setup-failure-gives-no-cause.md`](reporter-setup-failure-gives-no-cause.md) — When Farhelm cannot set up
   tracking for a Pi or OMP session, the notification says Restart won't work but gives neither the cause, which Farhelm

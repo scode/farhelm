@@ -415,7 +415,7 @@ impl Choice {
 
     pub(super) fn label(self) -> &'static str {
         match self {
-            Choice::ShowHookSetupHint(_) => "Offer hook setup reminders",
+            Choice::ShowHookSetupHint(_) => "Show conversation tracking reminders",
             Choice::ShowWhatsNew => "Show what's new after updates",
             Choice::CheckAnnouncements => "Check for announcements",
             Choice::SkipSessionConfirmations => "Skip session confirmations",
@@ -441,7 +441,7 @@ impl Choice {
     pub(super) fn tooltip(self) -> &'static str {
         match self {
             Choice::ShowHookSetupHint(_) => {
-                "Offer hook setup when choosing this agent and in sessions where setup was skipped"
+                "Offer conversation tracking setup when choosing this agent and in sessions where setup was skipped"
             }
             Choice::ShowWhatsNew => "Show release highlights after Farhelm upgrades",
             Choice::CheckAnnouncements => {
@@ -554,7 +554,7 @@ impl Choice {
     fn failure(self, sent: bool) -> &'static str {
         match self {
             Choice::ShowHookSetupHint(_) => {
-                "Could not save whether to offer hook setup reminders: "
+                "Could not save whether to show conversation tracking reminders: "
             }
             Choice::ShowWhatsNew => "Could not save whether to show upgrade highlights: ",
             Choice::CheckAnnouncements => "Could not save whether to check for announcements: ",

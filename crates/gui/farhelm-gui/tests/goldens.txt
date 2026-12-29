@@ -472,8 +472,8 @@ linux/launcher-experimental-agent-narrow--dark.png 7ba6b87abf55e16d5aa14fe840ee6
 linux/launcher-experimental-agent-narrow--light.png 7810bec0d376fd370108ab1d785241bf9b76ccdb
 linux/launcher-held-host-help--dark.png e3e120f846e0938e23cb2a8d5ca1e34edccf279d
 linux/launcher-held-host-help--light.png f94b9a778bd2de55dc5c6127c4cdcb8c2893c557
-linux/launcher-hook-setup--dark.png 9ad31a34e3e8dd3e0bbea6c462cb83c69397f99f
-linux/launcher-hook-setup--light.png a757e9c49209dab10c0dd5db9bc9af15fdbf9ccb
+linux/launcher-hook-setup--dark.png 90118da4f4a6313a0840c2b6a60e2a1d08ba54e6
+linux/launcher-hook-setup--light.png 9b5e3b49e1e60980feba90b8b627591e5dc21b5e
 linux/launcher-host-menu--dark.png eb2259c48bad2701c8f9cdfaeb74b9f1f7267056
 linux/launcher-host-menu--light.png f7656567f13f39f9c628625d8562dc70ea2d70b6
 linux/launcher-incomplete-custom-quick-launch--dark.png 2c5e1aadb17b4473a96411926a75a3527e5a3c11
@@ -650,8 +650,8 @@ linux/session-toolbar--dark.png 4aad15897d12fda1e5cda0d5b7374de0655ecc22
 linux/session-toolbar--light.png 597a1fd672bfa72ca6cf3980da2a5daed4563eea
 linux/session-unavailable--dark.png fda400085ba8c5fc55d3786ac4940aab44eb69ff
 linux/session-unavailable--light.png 976d9c86c2c2c2cc584a539fa1da1900bb4220bd
-linux/settings-antigravity--dark.png a0f9a0c0b36f99233d4a09c34aa39cae499408b8
-linux/settings-antigravity--light.png 53896b8af6862293ee5a06749b5d25fcc272442f
+linux/settings-antigravity--dark.png 607591cb206ceff222c7d009a5dc47406ca2c609
+linux/settings-antigravity--light.png 5957308ee9a3297d27e56450e16cedc4f61b32a7
 linux/settings-app--dark.png 43cb19a969ebd708c46fa0ad09f2c9b872e68b2d
 linux/settings-app--light.png c9ce00e5ffda77f1666a9f4ed1b475f2940f7308
 linux/settings-appearance--dark.png be78a7a4f2f03869b7707a3329845d084dc5ae99
@@ -700,8 +700,8 @@ linux/settings-export-failure--dark.png 0e718f3dd47bdcb1cb83459cc60980b2a613fc6e
 linux/settings-export-failure--light.png 124738089d12d0aff77d8ff59c50e5bbb7876f87
 linux/settings-goose--dark.png 5ab559b64752632078adbe79ab2b9f2ed7858764
 linux/settings-goose--light.png 3af55dfa5bacf8917c28283d38e075ae6dae38d4
-linux/settings-grok--dark.png b62e40f2305895caf320a4704d051a4638b66d5c
-linux/settings-grok--light.png 303a2301fbab9c8349fdb08def325dd466f79a56
+linux/settings-grok--dark.png c29fda40512c8117a87c856c1f4eea13d548f03f
+linux/settings-grok--light.png c7e8195465da0e0e09eee443336465dd154da4ba
 linux/settings-hosts--dark.png 7cd82eb464769431aa88a1a9ca52668e5ca565d8
 linux/settings-hosts--light.png ee0230cc567c6e289f89c69ed6a134c1374a6603
 linux/settings-import-clears-tunnels--dark.png 518e75601b1e272087239070078cac9937a5be81

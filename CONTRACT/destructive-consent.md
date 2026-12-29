@@ -45,7 +45,8 @@ bulk bar and marks in the session-list part.
   The prompt need not name the exact tabs. This includes Stop with the prompt skipped. The opening tab takes focus
   immediately and discards early typing. A failure keeps focus until dismissal or departure.
 - R-A4QZ1: Once the main program has exited, consent for Stop, Delete or Replace also covers its leftover background
-  jobs, reaped within the containment limits.
+  jobs, reaped within the containment limits. The help for these controls says they can stop background jobs even after
+  the agent or shell exits.
 - R-2SRFP: Only what a destructive action or a launch is shown and fenced against has to be current.
 - R-C8Q6V: GUI convenience state (labels, marks, remembered folders and selections, dialog order) may lag behind a
   delayed helm reply or an agent or CLI change (accepted).
@@ -312,6 +313,7 @@ after the agent or shell exits. Farhelm does not track such jobs or ask an extra
 reaps the ones it can identify within the containment limits of the process-cleanup part.
 
 enforced_by: test:crates/farhelm/tests/e2e/host_terminals.rs::stop_reaps_a_child_that_outlived_its_killed_host,
+test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::replace_from_hook_setup_waits_for_the_applied_template,
 test:crates/farhelm/tests/e2e/restart_with_resume.rs::a_restart_reaps_a_daemon_left_by_a_self_exited_agent,
 test:crates/gui/farhelm-gui/src/session_list/menu_tests.rs::an_ended_sessions_delete_warns_about_background_jobs_before_the_click,
 test:crates/gui/farhelm-gui/src/approvals/model_tests.rs::stop_and_delete_cards_describe_the_target_program, review

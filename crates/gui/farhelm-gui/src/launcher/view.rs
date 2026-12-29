@@ -1521,7 +1521,7 @@ impl Launcher {
     /// of its own but what it says. Focus stays where it is, so a press never moves the user out of the field they are
     /// in; when the edits remove the control that held focus, focus goes to the search box rather than to the focus
     /// coordinator's closest remaining control (R-ESBSE, R-VYHXV; the coordinator decides that in the frame that draws
-    /// the edits, `focus::recover_in_layer_to`). A Restart setup save holds off picks through presentation of
+    /// the edits, `focus::recover_in_layer_to`). A hook setup save holds off picks through presentation of
     /// any failure. Save as template keeps its captured draft. Only YOLO lets edits retire a question during
     /// its write, and that retired question no longer holds a batch back.
     ///
@@ -1717,7 +1717,7 @@ impl Launcher {
         self.refused.as_ref().map(|refused| &refused.words)
     }
 
-    /// These editors can have a lock of their own that outlasts a Restart setup save.
+    /// These editors can have a lock of their own that outlasts a hook setup save.
     fn spelled_fields(&self) -> [(&TextInputState, Input); 8] {
         [
             (&self.folder, Input::Folder),
@@ -2575,7 +2575,7 @@ impl Launcher {
     /// reply, the launcher has to stay open to receive it (R-JGR7C), and one press on Launch, Reset choices, Undo or Save
     /// as template must not throw away the launch just confirmed, so those do nothing. Each checks this itself besides
     /// being drawn busy, because a click can reach it before the frame that draws it busy. Only YOLO keeps
-    /// fields editable. Restart setup also holds the form until any refusal is shown (R-5BEXS).
+    /// fields editable. Hook setup also holds the form until any refusal is shown (R-5BEXS).
     pub(super) fn answer_saving(&self, cx: &App) -> bool {
         self.yolo_in_flight(cx) || self.hook_save_holds_form(cx)
     }
@@ -2718,7 +2718,7 @@ impl Launcher {
 // Drawing
 // ---------------------------------------------------------------------------------------------------------------------
 
-/// Run `act` if the launcher is still open and no Restart setup save holds the form.
+/// Run `act` if the launcher is still open and no hook setup save holds the form.
 /// A click can reach the last frame's controls before the frame that shows the save.
 /// The inline question owns its own buttons, including Cancel as soon as the save settles.
 fn on_launcher(
@@ -3680,7 +3680,7 @@ impl Render for Launcher {
         let weak = cx.weak_entity();
         let refusal = self.refusal(cx);
         let target = self.target(cx);
-        // Both saves hold the footer. Only Restart setup holds the rest of the form.
+        // Both saves hold the footer. Only hook setup holds the rest of the form.
         // Busy buttons stay in the tab order. The choice controls only support disabled,
         // which also takes them out of the tab order for the duration of the save.
         let holding = self.answer_saving(cx);
@@ -4099,7 +4099,7 @@ impl Render for Launcher {
             ))
             .chosen(shown_tab);
             // TabStrip has no busy state. Keep the tabs focusable but give them no
-            // draft or launch action while the Restart setup question holds the form.
+            // draft or launch action while the hook setup question holds the form.
             if self.hook_save_holds_form(cx) {
                 return tabs;
             }
@@ -4249,9 +4249,9 @@ impl Render for Launcher {
         let hook_saved = self.hook_setup_saved.map(|launch_changed| {
             let action = self.verb(cx);
             let words = if launch_changed {
-                format!("Restart setup saved, but your session settings changed while saving. Review them and press {action} again.")
+                format!("Conversation tracking setup saved, but your session settings changed while saving. Review them and press {action} again.")
             } else {
-                format!("Restart setup saved. Press {action} when you're ready.")
+                format!("Conversation tracking setup saved. Press {action} when you're ready.")
             };
             help_line_container(palette)
                 .id("launcher-hook-setup-saved")

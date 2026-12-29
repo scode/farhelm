@@ -4786,6 +4786,33 @@ fn agent_trust_reads_each_agent_once_when_shown_and_waits_for_the_answer(cx: &mu
     assert_eq!(switch_on(cx, TrustAgent::Claude.id()), Some(true));
 }
 
+/// Either agent's switch can install hooks on every host. Explain why Restart needs tracking before
+/// describing the lasting change and what the hooks do outside Farhelm, even while the switch loads.
+#[gpui::test]
+fn conversation_tracking_consent_explains_restart_and_the_lasting_change(cx: &mut TestAppContext) {
+    for agent in [HookAgent::Grok, HookAgent::Antigravity] {
+        let mut app = cx.new_app();
+        let (_helm, cx, gear) = open_rail(&mut app, &Preferences::default());
+        cx.update(|window, cx| {
+            super::open_at_hook_setup(agent, &gear, &Mark::take(cx), window, cx);
+        });
+        settle(cx);
+        let id = format!("{}-consent", agent.id());
+        let consent = test_support::label(cx, &id).expect("the setup switch explains consent");
+        let benefit = format!(
+            "Without conversation tracking, Restart isn't available because Farhelm doesn't know \
+             which {} conversation to resume.",
+            agent.name()
+        );
+        assert!(consent.starts_with(&benefit), "{consent}");
+        assert!(
+            consent.contains("on every host where you start it, and they stay installed afterward"),
+            "{consent}"
+        );
+        assert!(consent.contains("Outside Farhelm"), "{consent}");
+    }
+}
+
 /// An unknown setup switch cannot authorize a write. After reading Grok's choice, the switch writes to Grok alone,
 /// and its separate hint switch can restore the launcher question and the session hint together.
 /// A refusal that redraws the switch before the next Space cannot turn that press into another opt-in.
@@ -4825,6 +4852,12 @@ fn grok_hook_setup_and_its_hint_are_independent_settings(cx: &mut TestAppContext
     assert_eq!(switch_on(cx, agent.id()), Some(true));
     helm.reply(attempt, 403, Some(json!({ "error": "Hook setup refused" })));
     settle(cx);
+    let failure =
+        test_support::label(cx, agent.error_id()).expect("a refused write names the setting");
+    assert!(
+        failure.starts_with("Could not load or save conversation tracking setup: "),
+        "{failure}"
+    );
     assert_eq!(switch_on(cx, agent.id()), Some(false));
     assert_eq!(focused_id(cx).as_deref(), Some(agent.id()));
     // The refusal has redrawn the switch, but the on state is still the last one presented.

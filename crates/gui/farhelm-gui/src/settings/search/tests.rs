@@ -548,6 +548,11 @@ fn authored_help_and_radio_options_lead_to_their_settings() {
             super::SOUNDS_ID,
         ),
         (
+            "conversation tracking",
+            Section::Agent(LaunchHarness::GrokBuild),
+            "settings-grok-hook-setup",
+        ),
+        (
             "grok conversation hooks",
             Section::Agent(LaunchHarness::GrokBuild),
             "settings-grok-hook-setup",
