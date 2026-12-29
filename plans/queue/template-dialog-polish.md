@@ -922,3 +922,22 @@ spec corrections do not restart ordinary code review, scope reassessment, or una
 ## Release note
 
 No release note needed.
+
+## Blocked
+
+Blocked on 2026-12-29 (claim b6bfa3).
+
+Should the template dialog work wait for the command-line changes as planned? I recommend adding the missing queue
+dependency on `agent-cli-ergonomics.md` before returning `template-dialog-polish.md` to pending.
+
+For example, when a command template conflicts with a Bash session, the command line can tell the user to choose Bash on
+the Agent tab. There is no tab in the terminal. The command-line plan will point them to the conflicting command
+template or `--command` instead. Building the template changes first risks keeping that unusable advice or losing the
+fix when both plans change the same refusal. The template plan’s Dependencies section requires the command-line plan to
+land first. The queue currently allows the reverse order. The command-line plan is still pending, and its remedies and
+tests are absent from main. The template plan’s third PR expects to preserve those remedies while changing how both
+surfaces identify the reason for a refusal.
+
+Waiting delays the unrelated dialog fixes but lets us check that the command-line advice survives. To ship the dialog
+fixes sooner, split the refusal work into a later plan that waits for the command-line changes. That would require
+revising the agreed three-PR scope. No draft has been pushed.
