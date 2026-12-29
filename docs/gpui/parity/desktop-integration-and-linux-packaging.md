@@ -415,9 +415,6 @@ superseded: the bridge drives the app by its controls rather than by pixels; typ
 - **The saved window frame starts over once.** It is now saved in logical pixels, where the old app saved physical ones,
   because GPUI reports no display scale factor before a window opens; the old app's saved frame is ignored at the first
   launch after the switch, which opens at the default frame.
-- **A window on another Mac display reopens on the primary one.** GPUI reports every Mac display at the same origin and
-  window positions relative to the window's own display, and the app's startup names no display, so only positions on
-  the primary display are saved; the old app saved global positions and reopened on the display the window was last on.
 - **A window sized by hand to fill a Mac display counts as zoomed.** A window within 2 points of its display's visible
   area is saved as zoomed, because GPUI's own check wants an exact match and a window GPUI zoomed after showing it came
   out a point short on 2026-11-14 (GPUI now zooms before showing the window, which has not been checked on a Mac); so a

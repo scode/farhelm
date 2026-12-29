@@ -240,12 +240,11 @@ impl Global for FollowingActivations {}
 
 // ---- The main window's frame ----------------------------------------------------------------------------------------
 //
-// R-PQG7D: the app remembers its last ordinary window frame and whether it was maximized, and
-// restores the frame only when it fits a connected display. The rules are the desktop crate's (its `window_state`); the
-// window side only reports what the window is and puts the window where the host says.
+// The desktop keeper owns the placement rules (R-PQG7D, R-19MF7). This side translates between
+// the stable display identity in a saved frame and the display ID GPUI needs now.
 
 /// A rectangle in GPUI's logical pixels: a window's frame (its origin and content size, [`observed`]) or a display's
-/// bounds, in the coordinates GPUI places windows in (on macOS, relative to the primary display; see [`facts`]).
+/// bounds, in the coordinates GPUI places windows in (on macOS, relative to the window's display, R-19MF7).
 ///
 /// Logical, not physical: before a window exists GPUI reports displays in logical pixels only
 /// (`PlatformDisplay::bounds` and its siblings) and gives no scale factor, and a window's scale factor applies to one
@@ -280,32 +279,42 @@ impl FrameRect {
     }
 }
 
+/// Full display bounds and the stable identity where the platform supplies one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DisplayFrame {
+    pub id: Option<String>,
+    pub bounds: FrameRect,
+}
+
 /// What the host needs to know to place or remember the window, as plain values so no GPUI type crosses into the
 /// host.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FrameFacts {
-    /// The displays the window is placed among: on macOS the primary display only, on Linux every display, largest
-    /// first ([`facts`]).
-    pub displays: Vec<FrameRect>,
+    /// Primary first on macOS, largest first on Wayland.
+    pub displays: Vec<DisplayFrame>,
     /// The size the window opens at when the host restores nothing.
     pub default_size: (u32, u32),
-    /// Whether the position reported now means anything: false on Linux (Wayland reports none), and on macOS while the
-    /// window is on a display other than the primary one ([`facts`]); the host then keeps its prior position.
+    /// A Mac window's coordinates need an identifiable screen. Before opening,
+    /// the host can choose the saved screen itself.
     pub positions_trusted: bool,
 }
 
 /// Where the host wants the window to open: its frame (origin and content size, as [`Observed`] reports it), and
 /// whether it starts maximized (with `frame` the frame it restores to).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Placement {
+    /// A stable UUID to resolve for this launch, or None to let GPUI choose.
+    pub display: Option<String>,
     pub frame: FrameRect,
     pub maximized: bool,
 }
 
 /// One observation of the main window, raw: the host decides what to remember of it (a maximized or fullscreen frame
 /// must not replace the last ordinary one).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Observed {
+    /// Without a stable ID the window cannot supply a trustworthy origin.
+    pub display: Option<String>,
     /// The window's frame while it is neither maximized nor fullscreen: its origin and its content size, which is what
     /// it opens at again ([`observed`]). Not meaningful while it is maximized or fullscreen; the host keeps its last
     /// ordinary frame then.
@@ -346,48 +355,70 @@ pub struct FrameFollow {
     observe: Option<(ObserveFrame, Settled)>,
 }
 
-/// The facts of the moment, as seen from `window` once it is open: the displays the window is placed among, the default
-/// frame's size, and whether a position means anything right now.
-///
-/// NOTE: GPUI's displays and positions differ by platform, and this is where that is absorbed. On macOS it reports
-/// every display at the origin, gives a window's bounds relative to the display the window is on, and opens a window on
-/// the primary display unless told otherwise (the bootstrap names no display). So on macOS only the primary display is
-/// reported, and a position counts only while the window is on it: a window last moved to another display reopens on
-/// the primary one, at the last place it had there or centered (a recorded deviation from the old app, which saved
-/// global positions). On Linux the app runs only on Wayland (shipped builds compile no X11), which reports no positions
-/// and no primary display, so every position is untrusted and the displays come largest first, which is the one a
-/// fallback frame is sized for.
-fn facts(window: Option<&Window>, cx: &App) -> FrameFacts {
-    let primary = cx.primary_display();
-    let primary_id = primary.as_ref().map(|display| display.id());
-    let (displays, positions_trusted) = if cfg!(target_os = "linux") {
-        let mut all: Vec<_> = cx
-            .displays()
-            .into_iter()
-            .map(|display| FrameRect::of(display.bounds()))
-            .collect();
-        all.sort_by_key(|rect| std::cmp::Reverse(u64::from(rect.width) * u64::from(rect.height)));
-        (all, false)
-    } else {
-        let on_primary = window
-            .is_none_or(|window| window.display(cx).map(|display| display.id()) == primary_id);
+/// GPUI uses a process-local ID to open a window. The host only sees the stable ID.
+type Screen = (gpui::DisplayId, DisplayFrame);
+
+/// Read the window display separately from the list. GPUI can have a window
+/// without a current display while macOS rearranges the screens.
+fn facts(window: Option<&Observed>, mac: bool, cx: &App) -> (FrameFacts, Vec<Screen>) {
+    let describe = |display: std::rc::Rc<dyn gpui::PlatformDisplay>| {
         (
-            primary
-                .into_iter()
-                .map(|display| FrameRect::of(display.bounds()))
-                .collect(),
-            on_primary,
+            display.id(),
+            DisplayFrame {
+                id: if mac {
+                    display.uuid().ok().map(|u| u.to_string())
+                } else {
+                    None
+                },
+                bounds: FrameRect::of(display.bounds()),
+            },
         )
     };
+    let primary = if mac {
+        cx.primary_display().map(describe)
+    } else {
+        None
+    };
+    facts_from_displays(
+        cx.displays().into_iter().map(describe).collect(),
+        primary,
+        window,
+        mac,
+    )
+}
+
+/// The primary screen can be absent from the enumeration. Only macOS uses
+/// display-relative positions. Wayland leaves placement to the compositor.
+fn facts_from_displays(
+    mut screens: Vec<Screen>,
+    primary: Option<Screen>,
+    window: Option<&Observed>,
+    mac: bool,
+) -> (FrameFacts, Vec<Screen>) {
+    if mac {
+        if let Some(primary) = primary {
+            screens.retain(|(id, _)| *id != primary.0);
+            screens.insert(0, primary);
+        }
+    } else {
+        screens.sort_by_key(|(_, d)| {
+            std::cmp::Reverse(u64::from(d.bounds.width) * u64::from(d.bounds.height))
+        });
+    }
+    let positions_trusted = mac && window.is_none_or(|w| w.display.is_some());
+    let displays = screens.iter().map(|(_, d)| d.clone()).collect();
     let default = FrameRect::of(Bounds {
         origin: point(px(0.), px(0.)),
         size: crate::bootstrap::DEFAULT_WINDOW_SIZE,
     });
-    FrameFacts {
-        displays,
-        default_size: (default.width, default.height),
-        positions_trusted,
-    }
+    (
+        FrameFacts {
+            displays,
+            default_size: (default.width, default.height),
+            positions_trusted,
+        },
+        screens,
+    )
 }
 
 /// What the main window reports about its frame now. The frame is the window's origin with its content size: the
@@ -395,12 +426,20 @@ fn facts(window: Option<&Window>, cx: &App) -> FrameFacts {
 /// size would grow the window by its title bar on every launch until the title band makes the two equal; on Wayland
 /// they are the same). While the window is maximized or fullscreen the host keeps the ordinary frame it had before, so
 /// the frame reported then is not used.
-fn observed(window: &Window, cx: &App) -> Observed {
+fn observed(window: &Window, mac: bool, cx: &App) -> Observed {
     let frame = Bounds {
         origin: window.bounds().origin,
         size: window.viewport_size(),
     };
     Observed {
+        display: if mac {
+            window
+                .display(cx)
+                .and_then(|display| display.uuid().ok())
+                .map(|id| id.to_string())
+        } else {
+            None
+        },
         frame: FrameRect::of(frame),
         maximized: maximized(window, cx),
         fullscreen: window.is_fullscreen(),
@@ -443,13 +482,22 @@ fn bounds_of(placement: Placement) -> WindowBounds {
     }
 }
 
-/// Ask the host where the main window opens: the bounds GPUI opens it at, or `None` for the default frame, and the
+/// Ask the host where the main window opens: the bounds and display GPUI opens it on, or `None` for the default frame, and the
 /// follower [`follow_frame`] takes once the window exists. The bootstrap calls this once, before the window opens,
 /// with the host's frame as it came.
 pub fn restore_frame(
     frame: Option<FrameHost>,
     cx: &mut App,
-) -> (Option<WindowBounds>, FrameFollow) {
+) -> (Option<(WindowBounds, Option<gpui::DisplayId>)>, FrameFollow) {
+    restore_frame_with(frame, cfg!(target_os = "macos"), cx)
+}
+
+/// Resolve the host's UUID against the exact snapshot it used to choose a frame.
+fn restore_frame_with(
+    frame: Option<FrameHost>,
+    mac: bool,
+    cx: &mut App,
+) -> (Option<(WindowBounds, Option<gpui::DisplayId>)>, FrameFollow) {
     let Some(FrameHost {
         restore,
         observe,
@@ -458,16 +506,25 @@ pub fn restore_frame(
     else {
         return (None, FrameFollow { observe: None });
     };
-    let placement = restore(facts(None, cx));
+    let (facts, screens) = facts(None, mac, cx);
+    let placement = restore(facts).map(|placement| {
+        let display = placement.display.as_ref().and_then(|uuid| {
+            screens
+                .iter()
+                .find(|(_, d)| d.id.as_ref() == Some(uuid))
+                .map(|(id, _)| *id)
+        });
+        (bounds_of(placement), display)
+    });
     (
-        placement.map(bounds_of),
+        placement,
         FrameFollow {
             observe: Some((observe, settled)),
         },
     )
 }
 
-/// The entity that holds the host's callbacks and the subscription to the main window's bounds: GPUI hands bounds
+/// The entity that holds the host's callbacks and its bounds and display subscriptions. GPUI hands bounds
 /// changes only to an entity's observer, so the follower is one, kept alive by [`Following`] for the app's life.
 struct Follower {
     observe: ObserveFrame,
@@ -475,12 +532,19 @@ struct Follower {
     /// The settled call, waiting; every change moves it later, and dropping it cancels it.
     settling: Option<ticker::Deadline>,
     _bounds: Option<Subscription>,
+    _display: Option<Subscription>,
 }
 
 impl Follower {
+    /// Use one observation for both position trust and the saved display.
+    fn observe_now(&mut self, window: &Window, cx: &App) {
+        let seen = observed(window, cfg!(target_os = "macos"), cx);
+        (self.observe)(facts(Some(&seen), cfg!(target_os = "macos"), cx).0, seen);
+    }
+
     /// Report what `window` is now, and tell the host it settled once it has stayed so for [`SETTLE`].
     fn report(&mut self, window: &Window, cx: &mut Context<Self>) {
-        (self.observe)(facts(Some(window), cx), observed(window, cx));
+        self.observe_now(window, cx);
         let handle = window.window_handle();
         let follower = cx.weak_entity();
         self.settling = Some(ticker::after(SETTLE, cx, move |cx| {
@@ -495,7 +559,7 @@ impl Follower {
     /// with a bounds change, and the frame saved should be the window's state when it settled, whatever event last
     /// reported it.
     fn settle(&mut self, window: &Window, cx: &mut Context<Self>) {
-        (self.observe)(facts(Some(window), cx), observed(window, cx));
+        self.observe_now(window, cx);
         (self.settled)();
     }
 }
@@ -508,8 +572,7 @@ struct Following {
 impl Global for Following {}
 
 /// Report every change to `main`'s frame to the host, for as long as the window exists: GPUI calls its bounds
-/// observers on every move and resize, which covers maximizing, leaving it and fullscreen too, since each changes the
-/// window's bounds. The window's state at the moment it is followed is reported too, so the host starts from the frame
+/// observers on every move and resize, and display observers once the screen identity catches up. The window's state at the moment it is followed is reported too, so the host starts from the frame
 /// the window really opened at.
 ///
 /// Once the window has stopped changing for [`SETTLE`], the host hears that it settled, once (a later change starts the
@@ -523,6 +586,7 @@ pub fn follow_frame(main: AnyWindowHandle, follow: FrameFollow, cx: &mut App) {
         settled,
         settling: None,
         _bounds: None,
+        _display: None,
     });
     let followed = main.update(cx, |_, window, cx| {
         follower.update(cx, |follower, cx| {
@@ -530,6 +594,11 @@ pub fn follow_frame(main: AnyWindowHandle, follow: FrameFollow, cx: &mut App) {
                 Some(cx.observe_window_bounds(window, |follower, window, cx| {
                     follower.report(window, cx)
                 }));
+            // GPUI refreshes the cached display ID after the bounds callback. Replace
+            // that report before a quit can flush new coordinates with the old UUID.
+            follower._display = Some(cx.observe_window_display(window, |follower, window, cx| {
+                follower.report(window, cx)
+            }));
             follower.report(window, cx);
         })
     });

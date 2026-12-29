@@ -3575,7 +3575,7 @@ retired: R-M5WZD
   triage outcome `unfitting-frame-reopens-maximized.md`, plan `rules-hosts-and-app`.
 - 2026-12-29 (R-PQG7D, R-81K6B): a window just past an edge lost its size on every launch. Plan
   `mac-second-display-restore` keeps a fitting size centered, including behind a maximized window. This replaces the
-  safe size in the 2026-12-24 decision for that case.
+  safe size in the 2026-12-24 decision for that case. On macOS the window returns to its last display when connected.
 - 2026-12-26 (R-3WZ1J, R-CG77E, R-HMEQP): the sidebar narrows temporarily in a window where the saved width would clip
   the session pane. The saved width returns when there is room. Source was the maintainer's `TODO.md` entry for plan
   `sidebar-width-drag-and-read-state`.

@@ -18,7 +18,7 @@
 - [Notifications and feedback](#notifications-and-feedback) (8)
 - [Prompts and forms](#prompts-and-forms) (21)
 - [Requests and approvals](#requests-and-approvals) (6)
-- [Sessions and window controls](#sessions-and-window-controls) (57)
+- [Sessions and window controls](#sessions-and-window-controls) (56)
 - [Settings and configuration transfer](#settings-and-configuration-transfer) (9)
 - [Terminal and shell tabs](#terminal-and-shell-tabs) (21)
 - [Tunnels](#tunnels) (3)
@@ -1163,10 +1163,6 @@
 
 - [`new-group-refusal-loses-marks.md`](new-group-refusal-loses-marks.md) — A refused New group loses the marked sessions
   even though none moved.
-
-- [`mac-window-forgets-second-display.md`](mac-window-forgets-second-display.md) — A Mac user who keeps Farhelm on a
-  second monitor finds it on the primary display after every relaunch or update restart, often also shrunk to the
-  default size.
 
 - [`offline-host-refusal-names-number.md`](offline-host-refusal-names-number.md) — Restart, Replace, Rename or Delete of
   a session on an offline host fails with "host 3 is unreachable-reprobing, so this operation is refused and nothing was

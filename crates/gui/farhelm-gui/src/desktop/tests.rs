@@ -508,7 +508,11 @@ fn the_hosts_placement_is_where_the_window_opens(cx: &mut TestAppContext) {
         height: 650,
     };
     for maximized in [false, true] {
-        let (host, log) = recording_host(Some(Placement { frame, maximized }));
+        let (host, log) = recording_host(Some(Placement {
+            frame,
+            maximized,
+            display: None,
+        }));
         let (bounds, _) = cx.update(|cx| restore_frame(Some(host), cx));
         let expected = gpui::Bounds {
             origin: gpui::point(gpui::px(40.), gpui::px(30.)),
@@ -516,11 +520,14 @@ fn the_hosts_placement_is_where_the_window_opens(cx: &mut TestAppContext) {
         };
         assert_eq!(
             bounds,
-            Some(if maximized {
-                gpui::WindowBounds::Maximized(expected)
-            } else {
-                gpui::WindowBounds::Windowed(expected)
-            })
+            Some((
+                if maximized {
+                    gpui::WindowBounds::Maximized(expected)
+                } else {
+                    gpui::WindowBounds::Windowed(expected)
+                },
+                None
+            ))
         );
         let log = log.borrow();
         assert_eq!(log.restored_with.len(), 1, "asked once");
@@ -530,7 +537,7 @@ fn the_hosts_placement_is_where_the_window_opens(cx: &mut TestAppContext) {
             facts
                 .displays
                 .first()
-                .map(|display| (display.width, display.height)),
+                .map(|display| (display.bounds.width, display.bounds.height)),
             primary.map(|bounds| {
                 (
                     f32::from(bounds.size.width) as u32,
@@ -551,10 +558,90 @@ fn the_hosts_placement_is_where_the_window_opens(cx: &mut TestAppContext) {
     );
 }
 
+/// GPUI's test window always opens on the primary screen. Check the ID passed to
+/// the opener directly so two displays with identical bounds cannot hide a mix-up.
+#[gpui::test]
+fn restore_names_the_secondary_display_by_uuid(cx: &mut TestAppContext) {
+    test_support::install(cx);
+    let id = gpui::DisplayId::new(2);
+    cx.simulate_display_added(id, None);
+    cx.update(|cx| {
+        let uuid = cx
+            .displays()
+            .iter()
+            .find(|d| d.id() == id)
+            .unwrap()
+            .uuid()
+            .unwrap()
+            .to_string();
+        let frame = FrameRect {
+            x: 10,
+            y: 20,
+            width: 900,
+            height: 700,
+        };
+        let (host, log) = recording_host(Some(Placement {
+            frame,
+            display: Some(uuid.clone()),
+            maximized: false,
+        }));
+        let (opening, _) = super::restore_frame_with(Some(host), true, cx);
+        assert_eq!(opening.unwrap().1, Some(id));
+        let log = log.borrow();
+        let facts = &log.restored_with[0];
+        assert!(facts.positions_trusted);
+        assert_eq!(facts.displays.len(), 2);
+        assert_eq!(facts.displays[1].id.as_ref(), Some(&uuid));
+    });
+}
+
+/// Before opening, the keeper can restore a position. Once open it needs a UUID
+/// even on the primary display. The test platform cannot simulate a UUID failure.
+#[test]
+fn mac_positions_require_an_identified_display_only_after_opening() {
+    use super::{DisplayFrame, facts_from_displays};
+    let frame = FrameRect {
+        x: 0,
+        y: 0,
+        width: 900,
+        height: 700,
+    };
+    let screen = |n, name: &str| {
+        (
+            gpui::DisplayId::new(n),
+            DisplayFrame {
+                id: Some(name.into()),
+                bounds: frame,
+            },
+        )
+    };
+    let one = screen(1, "one");
+    let two = screen(2, "two");
+    let mut window = Observed {
+        frame,
+        display: Some("two".into()),
+        maximized: false,
+        fullscreen: false,
+    };
+    for all in [vec![two.clone()], vec![two.clone(), one.clone()]] {
+        let (facts, _) = facts_from_displays(all, Some(one.clone()), Some(&window), true);
+        assert!(facts.positions_trusted);
+        assert_eq!(facts.displays, [one.1.clone(), two.1.clone()]);
+    }
+    window.display = None;
+    let trusted = |window| {
+        facts_from_displays(vec![two.clone()], Some(one.clone()), window, true)
+            .0
+            .positions_trusted
+    };
+    assert!(trusted(None));
+    assert!(!trusted(Some(&window)));
+}
+
 /// The host remembers the frame only if it hears about every change: following the main window reports its frame at
 /// once (so the host starts from where the window really opened) and again on every resize, as the window's frame
 /// (origin and content size) in whole logical pixels, not maximized and not fullscreen here. The host's observer
-/// outlives the call that set it up: it is still called on a later resize.
+/// outlives the call that set it up: it is still called on a display notification and a later resize.
 #[gpui::test]
 fn following_the_window_reports_its_frame_at_once_and_on_every_change(cx: &mut TestAppContext) {
     test_support::install(cx);
@@ -569,7 +656,17 @@ fn following_the_window_reports_its_frame_at_once_and_on_every_change(cx: &mut T
     let handle = window.update(|window, _| window.window_handle());
     window.cx.update(|cx| follow_frame(handle, follow, cx));
     test_support::settle(window);
-    let first = log.borrow().observed.first().copied();
+    let first = log.borrow().observed.first().cloned();
+    let uuid = window.update(|w, cx| {
+        let uuid = w.display(cx).unwrap().uuid().unwrap().to_string();
+        assert_eq!(super::observed(w, true, cx).display.as_ref(), Some(&uuid));
+        assert_eq!(super::observed(w, false, cx).display, None);
+        uuid
+    });
+    assert_eq!(
+        first.as_ref().unwrap().display,
+        cfg!(target_os = "macos").then_some(uuid)
+    );
     let opened = window.update(|window, _| window.bounds());
     assert_eq!(
         first.map(|seen| (
@@ -586,9 +683,18 @@ fn following_the_window_reports_its_frame_at_once_and_on_every_change(cx: &mut T
         )),
         "reported at once"
     );
+    // Refresh interval changes use the same display notification as crossing screens,
+    // without a resize that would let the bounds subscription mask a missed event.
+    let before = log.borrow().observed.len();
+    window.cx.simulate_display_refresh_interval_change(
+        gpui::DisplayId::new(1),
+        Some(std::time::Duration::from_millis(8)),
+    );
+    test_support::settle(window);
+    assert!(log.borrow().observed.len() > before);
     window.simulate_resize(gpui::size(gpui::px(901.4), gpui::px(700.6)));
     test_support::settle(window);
-    let last = log.borrow().observed.last().copied();
+    let last = log.borrow().observed.last().cloned();
     assert_eq!(
         last.map(|seen| (seen.frame.width, seen.frame.height)),
         Some((901, 701)),

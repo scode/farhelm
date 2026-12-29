@@ -49,8 +49,9 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   global positions; the GPUI app's record (version 3) is in logical pixels; source: I0725.3.
 - undated (R-CXWY8): checking the fit against the displays' full bounds rather than their work areas kept what the old
   app did; source: I0725.6.
-- 2026-12-29 (R-CXWY8, R-R7VWC): a bad position alone could shrink a window. Plan `mac-second-display-restore` keeps a
-  fitting saved size and centers it.
+- 2026-12-29 (R-19MF7, R-TFCB6, R-CXWY8, R-R7VWC): plan `mac-second-display-restore` added an optional display UUID to
+  version 3 so a Mac window can return to its own display. Losing a display or position used to shrink a window even
+  when its size fit. The app now centers that size.
 - undated (R-19MF7): the old app, which saved global positions, put a window back on the secondary display it was last
   moved to; reopening on the primary display is a regression from it; source: I0725.8.
 - undated (R-345Y1): the old app wrote the frame once, when the window closed; GPUI's 200 ms quit budget ruled that out,
