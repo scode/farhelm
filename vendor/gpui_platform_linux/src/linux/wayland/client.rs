@@ -547,11 +547,34 @@ fn file_uri_list(paths: &FileDragPaths) -> String {
         })
 }
 
+/// The last press in the current series. Releases report its count without extending the series.
+#[derive(Default)]
 pub struct ClickState {
     last_mouse_button: Option<MouseButton>,
-    last_click: Instant,
+    last_press_time: u32,
     last_location: Point<Pixels>,
     current_count: usize,
+}
+
+impl ClickState {
+    /// Count by the times on the Wayland events. A busy client can handle the two halves of a
+    /// double-click far apart, or drain two separate clicks together. Wayland's millisecond
+    /// counter wraps, so a small interval can straddle zero.
+    fn press(&mut self, button: MouseButton, location: Point<Pixels>, time: u32) -> usize {
+        let elapsed = Duration::from_millis(time.wrapping_sub(self.last_press_time).into());
+        if elapsed < DOUBLE_CLICK_INTERVAL
+            && self.last_mouse_button == Some(button)
+            && is_within_click_distance(self.last_location, location)
+        {
+            self.current_count += 1;
+        } else {
+            self.current_count = 1;
+        }
+        self.last_press_time = time;
+        self.last_mouse_button = Some(button);
+        self.last_location = location;
+        self.current_count
+    }
 }
 
 pub(crate) struct KeyRepeat {
@@ -1108,12 +1131,7 @@ impl WaylandConnection {
                 uri_read_generation: 0,
             },
             external_drag: None,
-            click: ClickState {
-                last_click: Instant::now(),
-                last_mouse_button: None,
-                last_location: Point::default(),
-                current_count: 0,
-            },
+            click: ClickState::default(),
             repeat: KeyRepeat {
                 characters_per_second: 16,
                 delay: Duration::from_millis(500),
@@ -2597,9 +2615,9 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
             }
             wl_pointer::Event::Button {
                 serial,
+                time,
                 button,
                 state: WEnum::Value(button_state),
-                ..
             } => {
                 // Record presses only. Requests referencing this serial (popup grabs,
                 // interactive moves) are declined when given a release serial.
@@ -2638,35 +2656,16 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
                                 state = client.borrow_mut();
                             }
                         }
-                        let click_elapsed = state.click.last_click.elapsed();
-
-                        if click_elapsed < DOUBLE_CLICK_INTERVAL
-                            && state
-                                .click
-                                .last_mouse_button
-                                .is_some_and(|prev_button| prev_button == button)
-                            && is_within_click_distance(
-                                state.click.last_location,
-                                state.mouse_location.unwrap(),
-                            )
-                        {
-                            state.click.current_count += 1;
-                        } else {
-                            state.click.current_count = 1;
-                        }
-
-                        state.click.last_click = Instant::now();
-                        state.click.last_mouse_button = Some(button);
-                        state.click.last_location = state.mouse_location.unwrap();
-
+                        let position = state.mouse_location.unwrap();
+                        let click_count = state.click.press(button, position, time);
                         state.button_pressed = Some(button);
 
                         if let Some(window) = state.mouse_focused_window.clone() {
                             let input = PlatformInput::MouseDown(MouseDownEvent {
                                 button,
-                                position: state.mouse_location.unwrap(),
+                                position,
                                 modifiers: state.modifiers,
-                                click_count: state.click.current_count,
+                                click_count,
                                 first_mouse: state.enter_token.take().is_some(),
                             });
                             drop(state);
@@ -3291,6 +3290,52 @@ mod tests {
     use std::cell::Cell;
 
     use super::*;
+
+    /// The second half of a double-click on Close must not close another tab even if the
+    /// first close stalls the client. Only the 399 ms between events enters the count.
+    #[test]
+    fn wayland_click_counts_a_late_second_press() {
+        let mut clicks = ClickState::default();
+        let at = Point::default();
+        assert_eq!(clicks.press(MouseButton::Left, at, 1000), 1);
+        assert_eq!(clicks.press(MouseButton::Left, at, 1399), 2);
+    }
+
+    /// After a stall the client may handle both presses together. At the 400 ms boundary
+    /// and beyond, a second press must still work as a fresh click.
+    #[test]
+    fn wayland_click_keeps_slow_presses_separate() {
+        let mut clicks = ClickState::default();
+        let at = Point::default();
+        assert_eq!(clicks.press(MouseButton::Left, at, 1000), 1);
+        assert_eq!(clicks.press(MouseButton::Left, at, 1400), 1);
+        assert_eq!(clicks.press(MouseButton::Left, at, 2200), 1);
+    }
+
+    /// Crossing zero is ordinary. A small step backwards, though, is a long interval
+    /// in wrapping arithmetic and must start another series.
+    #[test]
+    fn wayland_click_counts_across_time_wrap() {
+        let mut clicks = ClickState::default();
+        let at = Point::default();
+        assert_eq!(clicks.press(MouseButton::Left, at, u32::MAX - 99), 1);
+        assert_eq!(clicks.press(MouseButton::Left, at, 299), 2);
+        assert_eq!(clicks.press(MouseButton::Left, at, 298), 1);
+    }
+
+    /// Quick presses still start over on a new button or past the five-pixel limit.
+    /// Each distance is from the last press, even when that press started a new series.
+    #[test]
+    fn wayland_click_still_requires_the_same_button_and_nearby_position() {
+        let mut clicks = ClickState::default();
+        let at = Point::default();
+        assert_eq!(clicks.press(MouseButton::Left, at, 0), 1);
+        assert_eq!(clicks.press(MouseButton::Right, at, 10), 1);
+        let far = point(px(6.), px(0.));
+        assert_eq!(clicks.press(MouseButton::Right, far, 20), 1);
+        let nearby = point(px(11.), px(0.));
+        assert_eq!(clicks.press(MouseButton::Right, nearby, 30), 2);
+    }
 
     #[test]
     fn ascii_ranges_map_one_to_one() {

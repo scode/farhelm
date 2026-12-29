@@ -356,6 +356,7 @@ it closes the launcher and discards the draft. The later clicks of a double-clic
 nor close the launcher.
 
 enforced_by: test:crates/gui/farhelm-gui/src/layers/downloads/tests.rs::a_double_click_cancels_only_one_download,
+test:vendor/gpui_platform_linux/src/linux/wayland/client.rs::wayland_click_counts_a_late_second_press,
 test:crates/gui/farhelm-gui/src/focus_tests.rs::enter_after_answering_a_question_reaches_the_terminal,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::an_emptied_editor_pauses_the_answers,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_pause_after_a_message_holds_clicks_and_alt_digits_and_lets_typing_through,

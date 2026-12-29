@@ -1356,11 +1356,11 @@ The GPUI crates and gpui-agent are Apache-2.0 only; each tree keeps its license 
 one search finds every modified vendored file. The later `hitbox-occlusion` layer marks its own new test,
 `mixed-font-ellipsis` the two files it changes and its new test, `zoomed-open` and `reduce-motion-observer` their new
 tests, `accessibility-press` its new test and the three files it is the first to change, and `right-to-left-wrap` the
-file it changes and its new test. `aria-disabled` and `accessibility-focus` change only files that carry the marker
-already. `interrupted-press` marks its new test. Unlike the terminal crates' patches, these layers do not mark each
-patched spot with a `Farhelm patch` comment: the first of them were carried over from the prototype that way, and the
-patch files themselves are the record of what changed. `THIRD_PARTY_NOTICES.md` has the entries, including one for the
-Lucide icons GPUI Kit bundles.
+file it changes and its new test. `aria-disabled`, `accessibility-focus` and `wayland-click-time` change only files that
+carry the marker already. `interrupted-press` marks its new test. Unlike the terminal crates' patches, these layers do
+not mark each patched spot with a `Farhelm patch` comment: the first of them were carried over from the prototype that
+way, and the patch files themselves are the record of what changed. `THIRD_PARTY_NOTICES.md` has the entries, including
+one for the Lucide icons GPUI Kit bundles.
 
 Zed's crates other than GPUI and the utility crates published with it are treated as GPL unless checked; none of their
 code is here, and none may be copied in. Every GPUI, Kit and `gpui_*` utility crate in this graph (`gpui_sum_tree`,
@@ -1392,6 +1392,7 @@ Here's what each layer changes and why, in application order. Sizes are `git app
 | `aria-disabled`          | gpui 313 / 2                                                                              | Tell screen readers which controls are unavailable          |
 | `accessibility-focus`    | gpui 63 / 17                                                                              | Let a window refuse a screen reader's focus request         |
 | `interrupted-press`      | gpui 108 / 0                                                                              | End a mouse press when a button stops taking clicks         |
+| `wayland-click-time`     | gpui_platform_linux 76 / 31                                                               | Count clicks by the time Wayland reports for each press     |
 
 Each layer was checked against the 0.3.0 source before it was ported, and only what 0.3.0 still lacks is here.
 `capture-alpha` was not carried over. It made screenshot capture use the surface's premultiplied-alpha mode: 0.3.0's
@@ -1563,6 +1564,11 @@ renderer keeps that mode with its pipelines and applies it to every frame it dra
   when painting the element without a click, auxiliary-click or drag listener. Waiting for mouse-up would miss both a
   release while the button has no hitbox and a press held through the whole interval. `tests/interrupted_press.rs`
   covers both. Drop the layer if upstream clears the press when the listeners go away.
+- **wayland-click-time.** If the client stalls after closing a tab, the second press of a double-click can arrive at the
+  handler late enough to close the next tab too. A stall before both presses can make separate clicks look like a
+  double-click. Use the time on each Wayland button event, subtracting with wraparound since the millisecond counter is
+  32 bits. Drop this layer when upstream counts clicks by event time across that wrap. The X11 backend still uses
+  handling time. Farhelm builds without it.
 
 Two Linux hunks are carried but never compiled by the workspace: the bridge's capture hook in `src/linux/x11/window.rs`
 and native-key's event conversion in `src/linux/x11/client.rs`. The workspace builds `gpui_platform` without its `x11`
@@ -1675,6 +1681,7 @@ git apply --directory=vendor/gpui_platform_macos patches/gpui/first-mouse/gpui_p
 git apply --directory=vendor/gpui patches/gpui/aria-disabled/gpui-0.3.0.patch
 git apply --directory=vendor/gpui patches/gpui/accessibility-focus/gpui-0.3.0.patch
 git apply --directory=vendor/gpui patches/gpui/interrupted-press/gpui-0.3.0.patch
+git apply --directory=vendor/gpui_platform_linux patches/gpui/wayland-click-time/gpui_platform_linux-0.3.0.patch
 ```
 
 - Remove `vendor/gpui-agent/docs/`, `vendor/gpui-agent/scripts/`, `vendor/gpui-agent/patches/` and
@@ -1726,12 +1733,12 @@ cargo test --locked --manifest-path vendor/gpui/Cargo.toml --features test-suppo
 ```
 
 The attachment-clipboard layer's Wayland tests (flavor order of the text and payload reads, file lists, fallback and
-cancellation), native-key's tests (keypad and Shift, US labels on a Russian layout) and the drop position test are unit
-tests of the Linux tree. They run from the checkout root as a package of the workspace's graph, so that the tree builds
-against the patched core it needs (a few minutes the first time):
+cancellation), native-key's tests (keypad and Shift, US labels on a Russian layout), drop position and click timing are
+unit tests of the Linux tree. They run from the checkout root as a package of the workspace's graph, so that the tree
+builds against the patched core it needs (a few minutes the first time):
 
 ```sh
-cargo test -p gpui_platform_linux --lib -- attachment_clipboard native_key_metadata motion_during_uri_read
+cargo test -p gpui_platform_linux --lib -- attachment_clipboard native_key_metadata motion_during_uri_read wayland_click
 ```
 
 The macOS parts need a Mac, and nothing runs them automatically. On one, add `--test zoomed_open` to the core command
