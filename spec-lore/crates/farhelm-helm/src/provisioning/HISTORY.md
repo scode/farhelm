@@ -133,6 +133,10 @@ retired: R-3MZ0B
   chosen because uninstall would act on a service it had not checked. Source: triage outcome
   `uninstall-stops-unmatched-supervisor.md`, planning of `host-uninstall-is-complete`.
 
+- 2026-12-28 (R-Y1A56): The maintainer accepted the symlink case in `moved-state-wrong-supervisor.md`. On 2026-12-29 the
+  maintainer confirmed the correction to the survival assumption. Linux stops the whole control group after
+  daemon-reload. Only the macOS hosts survive.
+
 ## Testing
 
 - undated (R-NK9MM, R-SVF5R, R-V1DGV): provisioning used to be gated to `ID=ubuntu`; the retired gate existed to forbid
