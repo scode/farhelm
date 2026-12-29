@@ -4,6 +4,10 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## Stop consent
 
+- 2026-12-28 (R-JGQCF) The maintainer accepted the existing limit on Stop because removing a live tab's private socket
+  corrupts Farhelm-owned state (R-EQ4P1). Only a Stop requiring zero tabs checks for hidden tabs. A Stop that counted
+  another tab can end the hidden live shell too. See triage outcome `trailing-stop-end-older-live-shell.md`.
+
 - 2026-12-26 (R-JGQCF, R-EY962) The maintainer chose to check again on the host. Work can start after an idle row
   supplied the target for Stop or Stop and suspend. The working check is independent because consent to close tabs says
   nothing about that work. Older supervisors would ignore the guard, so it requires protocol 128.
