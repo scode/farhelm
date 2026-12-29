@@ -29,10 +29,6 @@ consequences.
 - [`moved-state-wrong-supervisor.md`](moved-state-wrong-supervisor.md) — After a folder move, uninstall can stop the
   host service even though Farhelm checked the sessions of a different supervisor started by hand.
 
-- [`mac-lock-command-ownership.md`](mac-lock-command-ownership.md) — At the reviewed revision, a Mac uninstall lock
-  failure could advise deleting a replacement Terminal command. Whether all refusal paths now qualify that advice is
-  unclear.
-
 - [`nested-linux-supervisor-scope.md`](nested-linux-supervisor-scope.md) — A supervisor opened inside a Linux session
   can still exit with that session.
 
@@ -45,10 +41,6 @@ consequences.
 - [`trailing-click-begun-restart-authorize-stop.md`](trailing-click-begun-restart-authorize-stop.md) — Work that starts
   while the user holds Restart can be stopped when the button is released. The user began the click before the stop
   warning appeared.
-
-- [`trailing-clear-cache-promises-sessions-trash.md`](trailing-clear-cache-promises-sessions-trash.md) — Settings
-  assures users that clearing a host's cache leaves sessions and Trash alone. On upgrades a working checkout made by an
-  earlier Farhelm inside a ready checkout can still be removed with it.
 
 - [`trailing-trash-delete-all-rebuilds-checkout.md`](trailing-trash-delete-all-rebuilds-checkout.md) — If Trash
   refreshes before Delete all opens its question, different checkouts could be deleted under identical totals. The
