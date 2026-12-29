@@ -160,15 +160,9 @@ fn container_host_ids(cx: &App) -> Vec<i64> {
 impl Launcher {
     /// The offer and recipe controls read the same catalog and account state as the host menu. The recipes' order
     /// also determines the first usable recipe a new environment defaults to.
-    fn placement_inputs<'a>(
-        &'a self,
-        cx: &'a App,
-    ) -> (PlacementMode<'a>, Vec<RecipeView>, Vec<HostView>) {
+    fn placement_inputs<'a>(&'a self, cx: &'a App) -> (PlacementMode<'a>, Recipes, Vec<HostView>) {
         let collections = self.store.read(cx).collections();
-        let recipes = match Recipes::of(collections) {
-            Recipes::Listed(recipes) => recipes,
-            Recipes::Loading | Recipes::Unreadable(_) => Vec::new(),
-        };
+        let recipes = Recipes::of(collections);
         let mode = PlacementMode::Launch {
             last_places: collections
                 .get::<Preferences>(PREFERENCES_KEY)
@@ -182,7 +176,7 @@ impl Launcher {
     /// environment visible after its place goes away so the menu can still show the draft's choice.
     pub(super) fn offered_environments(&self, cx: &App) -> Vec<LaunchTarget> {
         let (mode, recipes, hosts) = self.placement_inputs(cx);
-        environment_choices(mode, &recipes, &hosts)
+        environment_choices(mode, recipes.listed(), &hosts)
             .into_iter()
             .filter_map(|(provider, target)| {
                 target.or_else(|| {
@@ -545,6 +539,48 @@ impl Launcher {
                 Recipes::Listed(_) | Recipes::Loading | Recipes::Unreadable(_) => None,
             },
         }
+    }
+
+    /// Absence is meaningful only after a successful read. A missing snapshot
+    /// belongs to the snapshot section, even if no recipe is ready to launch.
+    pub(super) fn empty_recipes(&self, cx: &App) -> Option<ProviderUi> {
+        let target = self.draft.target.as_ref()?;
+        Recipes::of(self.store.read(cx).collections())
+            .needs_recipe(target)
+            .then(|| ProviderUi(target.provider()))
+    }
+
+    /// Leave the placement note free to explain a host failure independently.
+    pub(super) fn empty_recipes_line(
+        &self,
+        palette: &theme::Palette,
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
+        let provider = self.empty_recipes(cx)?;
+        let label = format!(
+            "No recipe supports this {} yet. {}",
+            provider.noun(),
+            crate::launcher::destination_rows::RECIPE_HELP
+        );
+        Some(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(SETUP_GAP))
+                .child(
+                    div()
+                        .id("launcher-empty-recipes")
+                        .role(Role::Label)
+                        .aria_label(label.clone())
+                        .flex_1()
+                        .min_w_0()
+                        .text_size(metrics::TEXT_SM)
+                        .text_color(theme::color(palette.fg_2))
+                        .child(label),
+                )
+                .child(div().flex_none().child(self.recipes_button(cx)))
+                .into_any_element(),
+        )
     }
 
     /// The setup line under Folder: what [`Self::setup_needed`] says, and the button to where the user sets it up. It

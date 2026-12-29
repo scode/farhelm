@@ -302,6 +302,33 @@ fn the_chosen_segment_keeps_its_choices_and_existing_host_gives_the_host_back() 
     assert_eq!(draft.host, Some(1), "the Host row is back on host1");
 }
 
+/// A missing snapshot calls for a build, not a new recipe. An incompatible
+/// base still needs a new recipe even when the catalog isn't empty.
+#[test]
+fn creation_guidance_depends_on_base_support() {
+    let both = Recipes::Listed(vec![recipe(
+        "plain",
+        json!({ "kind": "tensorlake_ubuntu" }),
+    )]);
+    let container_only = Recipes::Listed(vec![recipe(
+        "container",
+        json!({ "kind": "container_image", "reference": "ubuntu", "user": "dev" }),
+    )]);
+    let sandbox_only = Recipes::Listed(vec![recipe(
+        "sandbox",
+        json!({ "kind": "image", "image": "ubuntu" }),
+    )]);
+    for (target, unsupported) in [
+        (container("", 1), sandbox_only),
+        (sandbox(""), container_only),
+    ] {
+        assert!(Recipes::Listed(vec![]).needs_recipe(&target));
+        assert!(unsupported.needs_recipe(&target));
+        assert!(!both.needs_recipe(&target));
+        assert!(!Recipes::Loading.needs_recipe(&target));
+    }
+}
+
 /// The recipe and container host edits act only on the environment chosen, so a stray edit (a template, the search)
 /// cannot put a draft in a new environment by the back door. Specified: without a target both do nothing; a segment
 /// entered with a target of another provider, or none, does nothing either.

@@ -21,15 +21,20 @@ launcher-composer part, launch templates and quick launch in the templates-quick
 - R-2D97P: New container shows Recipe and Container host (default: the last container host used while it is usable, else
   the first usable one); unusable-Podman hosts are disabled with a reason, and the note gives running work, host
   problems and checks priority. Show a current base incompatibility before build history or first-launch advice. Only
-  promise readiness or a build for a known compatible recipe (ordering and read failures in detail).
+  promise readiness or a build for a known compatible recipe (ordering and read failures in detail). If the loaded
+  catalog has no compatible base, explain what a recipe provides separately from the host note and link to Settings →
+  Recipes. Repeat the link on a no-recipe launch refusal in that case.
 - R-B0KFE: New sandbox shows Recipe with its built-snapshot and account prerequisites below; recipes the selected
   provider cannot support are disabled with a reason. Beside a supported recipe missing its snapshot, offer a separate
   billed Build snapshot or Retry action with Settings' prerequisites, shared progress, refusal and route to Recipes.
-  Keep launch unavailable. Building never selects or launches a recipe.
+  Keep launch unavailable. Building never selects or launches a recipe. Use New container's guidance and refusal link
+  when the loaded catalog has no compatible base (R-2D97P).
 - R-RHA5A: Templates, Clone, quick launch and recent setups carry the recipe and place together; a missing recipe or
   removed place host makes that placement inapplicable.
 - R-JWW47: The template editor offers placement through Runs on without checking readiness; only a recipe whose base the
-  provider cannot run is disabled, and a new environment cannot be saved without a recipe (details in detail).
+  provider cannot run is disabled, and a new environment cannot be saved without a recipe. In the launcher and template
+  editor, an empty Recipe menu opens on one unavailable row giving the loading state, escaped read error or where to
+  create the first recipe in Settings.
 
 **The working directory**
 
@@ -197,6 +202,10 @@ test:crates/gui/farhelm-gui/src/launcher/environment_tests.rs::choosing_a_host_l
 
 ### R-2D97P: New container's fields
 
+When the catalog lists no compatible base, explain what a recipe provides and offer **Open Settings → Recipes**. Keep
+this separate from the host note. With no recipe chosen in that case, the launch refusal offers the same link. The menu
+explains an empty or unread catalog as in R-JWW47.
+
 New container shows Recipe and Container host, defaulting to the last container host used while it is usable, else the
 first usable one. Hosts with unusable Podman are disabled with their reason. For a chosen recipe, show running work
 there first and any host refusal once, preferring the host's own reason to the place's (R-CWJ7Q). Otherwise give that
@@ -224,6 +233,9 @@ test:crates/gui/farhelm-gui/src/launcher/environment_view_tests.rs::no_note_once
 
 ### R-B0KFE: New sandbox's fields
 
+Show the same empty catalog guidance, menu explanations and launch refusal link as New container (R-2D97P). A compatible
+base without a snapshot still counts as compatible.
+
 New sandbox shows Recipe and keeps its built-snapshot and account prerequisites below it. Recipes the selected provider
 does not support are disabled with a reason.
 
@@ -248,6 +260,10 @@ review
 
 ### R-JWW47: Placement in the template editor
 
+In both the template editor and launcher, opening Recipe by keyboard or click with no options shows one unavailable row.
+Explain that recipes are loading, show a read failure with its escaped error, or say there are no recipes yet and where
+to create one in Settings.
+
 The template editor offers the placement choices through **Runs on**. It does not check readiness: a host with unusable
 Podman stays choosable with its reason, New sandbox always shows, a recipe without a built snapshot is offered, and only
 a recipe whose base the provider cannot run is disabled. Saving New container or New sandbox with no recipe chosen is
@@ -257,6 +273,9 @@ first container host, not the last one used.
 Why: a template only names a recipe and place for later launches, which check readiness themselves.
 
 enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/environment_view_tests.rs::recipe_popup_distinguishes_pending_and_failed_reads,
+test:crates/gui/farhelm-gui/src/templates/editor_tests.rs::empty_recipe_menu_explains_where_to_create_one,
+test:crates/gui/farhelm-gui/src/templates/editor_tests.rs::recipe_menu_preserves_catalog_read_state,
 test:crates/gui/farhelm-gui/src/templates/editor_tests.rs::entering_an_environment_chooses_its_first_recipe_and_place,
 test:crates/gui/farhelm-gui/src/templates/editor_tests.rs::retained_choices_and_an_unusable_only_host_stay_in_reach,
 test:crates/gui/farhelm-gui/src/templates/fields_tests.rs::a_new_environment_needs_a_recipe_and_its_own_home, review

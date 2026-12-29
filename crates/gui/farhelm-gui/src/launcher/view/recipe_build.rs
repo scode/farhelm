@@ -38,7 +38,7 @@ use crate::focus::{self, Mark};
 use crate::host_text::HostSentence;
 use crate::launcher::request::{Account, Recipes};
 use crate::settings::{
-    self, BuildSource, BuildSurface, RecipePlaces, Section, ShownBuilds, SnapshotBuild,
+    self, BuildSource, BuildSurface, Link, RecipePlaces, ShownBuilds, SnapshotBuild,
 };
 use crate::theme::{self, metrics};
 use crate::{layers, local_time, session, ticker};
@@ -289,7 +289,9 @@ impl Launcher {
         );
         let notice = self.build_notice()?;
         let finished = self.finished_builds(cx);
-        if builds.is_empty() && finished.is_empty() && !self.recipe_builds.keep_open_settings {
+        if self.empty_recipes(cx).is_some()
+            || (builds.is_empty() && finished.is_empty() && !self.recipe_builds.keep_open_settings)
+        {
             return None;
         }
         let pulse = pulse_opacity(
@@ -314,7 +316,6 @@ impl Launcher {
             .iter()
             .map(|(name, build)| self.build_row(name, build, &shown, pulse, palette, cx))
             .collect();
-        let opener = self.recipe_builds.open_settings.clone();
         let offers = (!rows.is_empty()).then(|| {
             div()
                 .flex()
@@ -349,23 +350,7 @@ impl Launcher {
                         .child(notice),
                 )
         });
-        let open_settings = Button::new(
-            "launcher-open-recipes",
-            "Open Settings → Recipes",
-            HoverHelp::tooltip("Edit recipes and manage their snapshots. Your draft stays here."),
-            Role::Button,
-        )
-        .tier(Tier::Neutral)
-        .focus(&opener)
-        // An existing build can keep running, but Settings must not cover a save error.
-        .busy(self.hook_save_holds_form(cx))
-        .on_click(super::on_launcher(
-            cx.weak_entity(),
-            move |_, window, cx| {
-                let mark = Mark::take(cx);
-                let _ = settings::open_at(Section::Recipes, &opener, &mark, window, cx);
-            },
-        ));
+        let open_settings = self.recipes_button(cx);
         Some(
             div()
                 .flex()
@@ -387,6 +372,29 @@ impl Launcher {
                 .child(div().flex().child(open_settings))
                 .into_any_element(),
         )
+    }
+
+    /// The empty catalog and snapshot section share a single safe focus target.
+    /// Both stay guarded while the hook setup answer is being saved.
+    pub(super) fn recipes_button(&self, cx: &Context<Self>) -> Button {
+        let opener = self.recipe_builds.open_settings.clone();
+        Button::new(
+            "launcher-open-recipes",
+            Link::Recipes.label(),
+            HoverHelp::tooltip("Create or edit recipes. Your draft stays here."),
+            Role::Button,
+        )
+        .tier(Tier::Neutral)
+        .focus(&opener)
+        // An existing build can keep running, but Settings must not cover a save error.
+        .busy(self.hook_save_holds_form(cx))
+        .on_click(super::on_launcher(
+            cx.weak_entity(),
+            move |_, window, cx| {
+                let mark = Mark::take(cx);
+                let _ = Link::Recipes.open(&opener, &mark, window, cx);
+            },
+        ))
     }
 
     /// The recipes whose build finished while this launcher showed it, that the user could choose now and has not.

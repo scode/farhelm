@@ -28,7 +28,6 @@
 use farhelm_proto::launcher::{
     LaunchCatalogModel, LauncherKind, TemplateDestination, TemplateNameKind, TemplateSaveIssue,
 };
-use farhelm_proto::recipes::RecipeView;
 use farhelm_proto::ui_channel::HostView;
 use farhelm_proto::{
     LaunchEffort, LaunchEffortValue, LaunchHarness, LaunchPermission, LaunchTarget,
@@ -52,6 +51,7 @@ use crate::launcher::destination_rows::{
 };
 use crate::launcher::draft::{DestinationKind, harness_label};
 use crate::launcher::model::{ModelOption, OLDER_MODELS, model_options};
+use crate::launcher::request::Recipes;
 use crate::templates::apply::install_identity;
 use crate::templates::dialog::TemplatesDialog;
 use crate::templates::fields::{Field, effort_options, permission_options};
@@ -86,8 +86,8 @@ pub(super) struct Rows<'a> {
     pub(super) hosts: &'a [HostView],
     /// Registered agents join the Agent type chooser by stable ID.
     pub(super) custom_agents: &'a [&'a farhelm_proto::custom_agents::CustomAgent],
-    /// The pushed recipe catalog, empty before it arrives or while the helm cannot read it.
-    pub(super) recipes: &'a [RecipeView],
+    /// Preserve the read state so an unavailable catalog never suggests creating a first recipe.
+    pub(super) recipes: &'a Recipes,
     /// What the Custom words' input holds now, for the words the block under it shows (empty without the input).
     pub(super) flags: &'a str,
     /// Without a catalog the editor has no model suggestions and offers every known effort level.

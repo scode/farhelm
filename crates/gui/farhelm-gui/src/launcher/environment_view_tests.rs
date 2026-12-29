@@ -743,6 +743,49 @@ fn a_ready_place_needs_a_current_recipe(cx: &mut TestAppContext) {
     }
 }
 
+/// Loading and failed reads do not imply an empty account. The popup still
+/// opens and explains why it cannot offer a recipe, including on keyboard use.
+#[gpui::test]
+fn recipe_popup_distinguishes_pending_and_failed_reads(cx: &mut TestAppContext) {
+    for failed in [false, true] {
+        let mut app = cx.new_app();
+        let mut more = vec![];
+        if failed {
+            let mut state = super::environment_launch_tests::catalog();
+            state.meta.availability = Availability::Unavailable {
+                error: "read failed".into(),
+            };
+            more.push(state);
+        }
+        let (mut helm, cx) = super::environment_launch_tests::window_with_only(
+            &mut app,
+            command_draft(),
+            hosts_after_check(),
+            plain_preferences(),
+            more,
+        );
+        answer_except(&mut helm, cx, |_| false);
+        pick_host_menu_row(cx, "launcher-host-option-New container");
+        assert_eq!(name_of(cx, "launcher-empty-recipes"), None);
+        test_support::click(cx, "launcher-recipe");
+        for key in ["space", "down", "up"] {
+            let row = name_of(cx, "launcher-recipe-option-").unwrap_or_default();
+            assert!(
+                row.contains(if failed {
+                    "Couldn't load recipes"
+                } else {
+                    "Loading recipes"
+                }),
+                "{row}"
+            );
+            keys(cx, "escape");
+            assert_eq!(name_of(cx, "launcher-recipe-option-"), None);
+            keys(cx, key);
+        }
+        assert!(name_of(cx, "launcher-recipe-option-").is_some());
+    }
+}
+
 /// With no recipe there is no build to report, but why the host can't be used still matters (R-CWJ7Q). Specified: with
 /// an empty catalog, New container on host1 shows no note; once host1's Podman check fails, the note gives that reason.
 #[gpui::test]
@@ -761,6 +804,24 @@ fn without_a_recipe_the_note_gives_only_the_hosts_reason(cx: &mut TestAppContext
         ("", Place::PodmanHost(1))
     );
     assert_eq!(name_of(cx, "launcher-place-note"), None);
+    assert!(
+        name_of(cx, "launcher-empty-recipes")
+            .is_some_and(|text| text.contains("Software and credentials"))
+    );
+    assert_eq!(
+        name_of(cx, "launcher-open-recipes").as_deref(),
+        Some("Open Settings → Recipes")
+    );
+    test_support::click(cx, "launcher-recipe");
+    assert!(
+        name_of(cx, "launcher-recipe-option-").is_some_and(|text| text.contains("No recipes yet"))
+    );
+    keys(cx, "escape");
+    test_support::click(cx, "launcher-launch");
+    assert_eq!(
+        name_of(cx, "launcher-refusal-fix").as_deref(),
+        Some("Open Settings → Recipes")
+    );
 
     let mut hosts = fixture_hosts(&[0, 1, 2]);
     let check = &mut hosts.entries[0].value["container_check"];

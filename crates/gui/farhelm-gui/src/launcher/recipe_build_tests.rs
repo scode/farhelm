@@ -506,9 +506,28 @@ fn a_build_that_moved_under_the_pointer_takes_no_press_until_shown(cx: &mut Test
 /// frame's Recipes button must do nothing. Once the refusal is visible, the same button opens Recipes.
 #[gpui::test]
 fn restart_setup_save_holds_open_settings(cx: &mut TestAppContext) {
+    for empty in [false, true] {
+        let mut app = cx.new_app();
+        assert_save_holds_recipes(&mut app, empty);
+    }
+}
+
+/// The same focus handle can belong to the build section or the empty
+/// catalog guidance. Neither may cover a failed save with Settings.
+fn assert_save_holds_recipes(cx: &mut TestAppContext, empty: bool) {
     use super::view_tests::{answer_read, grok_read, target_in_body};
     const OPEN: &str = "launcher-open-recipes";
     let (mut helm, cx) = in_new_sandbox(cx, &usable(), BuildView::Idle);
+    if empty {
+        helm.push(CollectionChanges {
+            collection: Collection::Recipes,
+            meta: meta(&[]),
+            upsert: vec![],
+            remove: vec!["plain".into(), "ready".into()],
+        });
+        settle(cx);
+        assert!(drawn(cx, "launcher-empty-recipes"));
+    }
     assert!(billed(&mut helm, cx, &usable()).is_empty());
     click_in_body(cx, "launcher-command-agent");
     test_support::click(cx, "launcher-command-agent-option-Grok Build 2.x");
@@ -541,7 +560,10 @@ fn restart_setup_save_holds_open_settings(cx: &mut TestAppContext) {
     assert_eq!(pressable(cx, OPEN), Some(true));
     click_in_body(cx, OPEN);
     answer_with(&mut helm, cx, Some(&usable()), |_| false);
-    assert!(drawn(cx, "recipe-build-plain"), "Settings shows Recipes");
+    assert!(drawn(cx, "settings-heading"));
+    if !empty {
+        assert!(drawn(cx, "recipe-build-plain"), "Settings shows Recipes");
+    }
 }
 
 /// The prerequisites live in Settings, so the launcher must say which one is missing, lead there, and notice when it is

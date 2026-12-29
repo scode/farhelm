@@ -14,7 +14,7 @@
 - [Installation and updates](#installation-and-updates) (20)
 - [Keyboard and accessibility](#keyboard-and-accessibility) (8)
 - [Launch templates](#launch-templates) (16)
-- [Launcher](#launcher) (40)
+- [Launcher](#launcher) (39)
 - [Notifications and feedback](#notifications-and-feedback) (7)
 - [Prompts and forms](#prompts-and-forms) (21)
 - [Requests and approvals](#requests-and-approvals) (6)
@@ -817,10 +817,6 @@
 
 - [`model-change-moves-restart-controls.md`](model-change-moves-restart-controls.md) — The Changed marker moves controls
   under a click in **Restart with…**.
-
-- [`no-recipes-launcher-dead-end.md`](no-recipes-launcher-dead-end.md) — A first-time user picks New container or New
-  sandbox, the Recipe list does not open, Launch says "Choose a recipe before launching", and nothing says that recipes
-  are made in Settings.
 
 - [`new-button-grey-without-reason.md`](new-button-grey-without-reason.md) — While a launch or a host change runs, for
   minutes with a new sandbox or container, New and Welcome's Start a session are grey with their ordinary hover text and

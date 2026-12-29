@@ -851,6 +851,7 @@ pub(crate) struct Launcher {
     /// temporarily hide a refusal before the change that resolves it arrives. Only render advances these, so a
     /// push and a saving close before the next frame both see the button that could have held focus.
     drawn_setup: bool,
+    drawn_empty_recipes: bool,
     drawn_fix: bool,
     /// The container host whose Keep sessions running button could still hold focus (R-8A4M7).
     lingering_drawn: Option<i64>,
@@ -1337,6 +1338,7 @@ impl Launcher {
             open_setup: cx.focus_handle().tab_stop(true),
             open_fix: cx.focus_handle().tab_stop(true),
             drawn_setup: false,
+            drawn_empty_recipes: false,
             drawn_fix: false,
             lingering_drawn: None,
             lingering_gone: false,
@@ -3852,6 +3854,8 @@ impl Render for Launcher {
             .is_some_and(|layer| layers::top_layer(window, cx) != Some(layer));
         self.template_awaits_draw = false;
         self.drawn_setup = setup.is_some() || (covered && self.drawn_setup);
+        let empty_recipes = self.empty_recipes_line(palette, cx);
+        self.drawn_empty_recipes = empty_recipes.is_some() || (covered && self.drawn_empty_recipes);
         self.lingering_drawn = None;
         if !covered {
             self.lingering_gone = false;
@@ -4069,6 +4073,7 @@ impl Render for Launcher {
             }))
             .children(self.preparation_note(palette, cx))
             .children(setup)
+            .children(empty_recipes)
             .children(recipe_builds)
             .children(self.folder_problem_line(palette, cx))
             // Keep warnings beside the fields they describe even with 200 folders open below them.
@@ -4954,7 +4959,9 @@ impl Launcher {
                 return;
             }
         }
-        if self.drawn_setup && self.setup_needed(theme::palette(cx), cx).is_none() {
+        if (self.drawn_setup && self.setup_needed(theme::palette(cx), cx).is_none())
+            || (self.drawn_empty_recipes && self.empty_recipes(cx).is_none())
+        {
             self.prefer_safe_control(window, cx);
         }
     }
