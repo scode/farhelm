@@ -2,7 +2,7 @@
 // the framing, module lookup and lifetime of the callbacks under test.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rename, rm, stat, symlink, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -120,7 +120,7 @@ async function fixture(t, prepare) {
     }
   });
   const root = join(base, "global");
-  const cwd = join(base, "project");
+  const cwd = join(await realpath(base), "project");
   const name = "@anthropic-ai/claude-agent-sdk";
   for (const prefix of [root, join(cwd, "node_modules")]) {
     const dir = join(prefix, name);
@@ -135,7 +135,7 @@ async function fixture(t, prepare) {
     );
     await writeFile(join(dir, "sdk.mjs"), prefix === root ? peer : 'throw Error("local")');
   }
-  const env = prepare ? await prepare(root, cwd) : process.env;
+  const env = { HOME: base, ...await prepare?.(root, cwd) };
   child = spawn(process.execPath, [adapter], { cwd, env });
   closed = new Promise((resolve, reject) => {
     child.on("error", reject);
@@ -165,6 +165,77 @@ async function fixture(t, prepare) {
       return frame;
     },
   };
+}
+
+// A remapped home or working folder must stop both processes before
+// SDK import. The fake package exits with a distinct code on import.
+for (const change of ["home", "ancestor", "missing", "relative", "other folder"]) {
+  for (const op of ["probe", "load"]) {
+    test(`${op} refuses ${change} before SDK import`, { timeout: 5000 }, async (t) => {
+      const f = await fixture(t, async (root, cwd) => {
+        await writeFile(join(root, "@anthropic-ai/claude-agent-sdk/sdk.mjs"), "process.exit(43)");
+        const alias = join(root, "home");
+        const target = change === "ancestor" ? join(cwd, "child") : cwd;
+        if (change === "ancestor") await mkdir(target);
+        await symlink(target, alias);
+        assert.equal(await realpath(alias), target);
+        if (change === "missing") return { HOME: undefined };
+        if (change === "relative") return { HOME: "../global" };
+        return { HOME: change === "other folder" ? join(cwd, "..") : alias };
+      });
+      const cwd = change === "other folder" ? f.root : f.cwd;
+      f.send(op, { cwd, root: f.root });
+      assert.deepEqual(await f.next(), { v: 1, type: op === "probe" ? "unavailable" : "load_failed", reason: "folder" });
+      assert.equal(await f.closed, op === "probe" ? 0 : 1);
+      assert.equal(f.stderr(), "");
+    });
+  }
+}
+
+// Keep the command unchanged when the filesystem changes. Comparing
+// the two commands alone would miss both of these cases.
+test("open rechecks the home alias", { timeout: 5000 }, async (t) => {
+  const f = await fixture(t, async (root) => {
+    const alias = join(root, "home");
+    await symlink(root, alias);
+    return { HOME: alias };
+  });
+  const alias = join(f.root, "home");
+  assert.equal(await realpath(alias), f.root);
+  f.send("load", { root: f.root, cwd: f.cwd });
+  assert.equal((await f.next()).type, "loaded");
+  await unlink(alias);
+  await symlink(f.cwd, alias);
+  assert.equal(await realpath(alias), f.cwd);
+  await expectFolderRefusal(f, f.cwd);
+});
+
+test("open refuses a replacement at the same path", { timeout: 5000 }, async (t) => {
+  const f = await fixture(t);
+  f.send("load", { root: f.root, cwd: f.cwd });
+  assert.equal((await f.next()).type, "loaded");
+  const old = f.cwd + "-old";
+  await rename(f.cwd, old);
+  await mkdir(f.cwd);
+  assert.notEqual((await stat(old, { bigint: true })).ino, (await stat(f.cwd, { bigint: true })).ino);
+  await expectFolderRefusal(f, f.cwd);
+});
+
+// A different folder in the command is itself a refusal, even when
+// the original folder and home are both still usable.
+test("open stays in the verified folder", { timeout: 5000 }, async (t) => {
+  const f = await fixture(t);
+  f.send("load", { root: f.root, cwd: f.cwd });
+  assert.equal((await f.next()).type, "loaded");
+  await expectFolderRefusal(f, f.root);
+});
+
+/** A generic SDK startup error would hide which check stopped the launch. */
+async function expectFolderRefusal(f, cwd) {
+  f.send("open", { exclude_isolation: true, cwd, cli: process.execPath, session: "test", mode: "auto" });
+  assert.deepEqual(await f.next(), { v: 1, type: "open_failed", reason: "folder" });
+  assert.equal(await f.closed, 1);
+  assert.equal(f.stderr(), "");
 }
 
 // A wrapper can pick different tools from the supervisor's. Use only the
@@ -227,7 +298,7 @@ esac
 /** Start each scenario only after the global package has opened its Query. */
 async function scenario(t, text) {
   const f = await fixture(t);
-  f.send("load", { root: f.root });
+  f.send("load", { root: f.root, cwd: f.cwd });
   assert.equal((await f.next()).type, "loaded");
   f.send("open", { exclude_isolation: true, cwd: f.cwd, cli: process.execPath, session: "test", mode: "auto" });
   assert.equal((await f.next()).type, "catalog");
@@ -239,7 +310,7 @@ async function scenario(t, text) {
 // even with a package of the same name in the project.
 test("missing global SDK", { timeout: 5000 }, async (t) => {
   const f = await fixture(t);
-  f.send("load", { root: join(f.root, "missing") });
+  f.send("load", { root: join(f.root, "missing"), cwd: f.cwd });
   assert.deepEqual(await f.next(), { v: 1, type: "load_failed", reason: "missing" });
   assert.equal(await f.closed, 1);
 });
@@ -249,7 +320,7 @@ test("missing global SDK", { timeout: 5000 }, async (t) => {
 for (const session of ["reject", "stream-error"]) {
   test(`open failure: ${session}`, { timeout: 5000 }, async (t) => {
     const f = await fixture(t);
-    f.send("load", { root: f.root });
+    f.send("load", { root: f.root, cwd: f.cwd });
     assert.equal((await f.next()).type, "loaded");
     f.send("open", { exclude_isolation: true, cwd: f.cwd, cli: process.execPath, session, mode: "auto" });
     assert.deepEqual(await f.next(), { v: 1, type: "open_failed" });
@@ -338,7 +409,7 @@ test("only a root question takes an answer", { timeout: 5000 }, async (t) => {
 // sibling request must not answer the first one or change what runs.
 test("only the live callback can approve its original input once", { timeout: 5000 }, async (t) => {
   const f = await fixture(t);
-  f.send("load", { root: f.root });
+  f.send("load", { root: f.root, cwd: f.cwd });
   assert.deepEqual(await f.next(), { v: 1, type: "loaded", version: "0.3.354" });
   f.send("open", { exclude_isolation: true, cwd: f.cwd, cli: process.execPath, session: "test", mode: "auto" });
   assert.deepEqual(await f.next(), {
@@ -376,7 +447,7 @@ test("only the live callback can approve its original input once", { timeout: 50
 // supervisor. The reset has to invalidate replies here, before it arrives.
 test("a newly available built-in clear retires the old request locally", { timeout: 5000 }, async (t) => {
   const f = await fixture(t);
-  f.send("load", { root: f.root });
+  f.send("load", { root: f.root, cwd: f.cwd });
   assert.equal((await f.next()).type, "loaded");
   f.send("open", { exclude_isolation: true, cwd: f.cwd, cli: process.execPath, session: "old", mode: "bypassPermissions" });
   const setup = [await f.next(), await f.next()];
