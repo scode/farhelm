@@ -158,9 +158,9 @@ parts it implements; this file holds the boundary facts and the gaps a caller or
   progress or a failed deletion awaiting Retry even then (R-08Z5Q).
 - R-0AM7N: For plain Stop, Restart, Rename, ordinary Delete, Replace, New terminal and closing a tab, only a 504 with
   `HelmMarker::HostReplyBound` draws as a neutral waiting line. An unmarked 504 stays a failure. Clear on newer evidence
-  for that session, action and, for a close, tab (missing rows, removals and accepted gaps in detail). A bulk action
-  that skips the session leaves it in place. Environment actions and an environment session's Delete keep their own
-  handling (R-VFSWX, R-P529B).
+  for that session, action and, for a close, tab, or when the user dismisses a session's line (missing rows, removals
+  and accepted gaps in detail). A bulk action that skips the session leaves it in place. Environment actions and an
+  environment session's Delete keep their own handling (R-VFSWX, R-P529B).
 - R-VFSWX: Stop and suspend uses typed helm markers and grouped results to distinguish Stop failures, withheld
   suspension, post-Stop recovery and the neutral deadline notice.
 - R-5939G: Beyond R-9BG71, Stop and Stop-and-suspend guard no-tabs, ended-agent and work independently, non-ended direct
@@ -545,11 +545,16 @@ nothing. A filter can hide a queued bulk target before dispatch (R-7VQSH), and t
 success. A Delete's or Replace's line also goes when the listing proves the session gone.
 
 A tab close has its own waiting line (R-W9PAV). Its notice must match the tab as well. The line also goes when the tab
-leaves the row's tab list or on the next close of that tab. The session's next operation clears the session's line, and
-a reset clears all lines. A bulk action that skips the session starts nothing on it, so the reason appears beside the
-line. R-FYHV7 lists the accepted gaps.
+leaves the row's tab list or on the next close of that tab. Dismiss or the session's next operation clears the session's
+line, and a reset clears all lines. A bulk action that skips the session starts nothing on it, so the reason appears
+beside the line. Dismissing a Replace line leaves the prompt box's timeout note and lock in place until the wait would
+otherwise end (R-DEXZZ). R-FYHV7 lists the accepted gaps.
 
 enforced_by: test:lifecycle_tests.rs::only_the_helms_timeout_waits_for_a_late_restart,
+test:lifecycle_tests.rs::dismiss_accepts_a_learned_waiting_baseline,
+test:lifecycle_tests.rs::dismiss_session_line_ignores_a_learned_baseline,
+test:lifecycle_tests.rs::dismiss_rejects_a_new_bulk_skip,
+test:lifecycle_tests.rs::replace_locks_only_its_chat_across_switches_until_a_late_failure,
 test:lifecycle_tests.rs::a_late_stop_can_settle_before_the_timeout_reply,
 test:lifecycle_tests.rs::only_a_new_problem_for_this_stop_clears_its_line,
 test:lifecycle_tests.rs::a_timed_out_replace_says_nothing_about_the_setting,
@@ -564,7 +569,7 @@ test:outcome.rs::a_notice_uses_neutral_ink_off_the_selection_fill
 For one session check `StopAndSuspendSuspendFailed` and `StopAndSuspendCleanupIncomplete` before interpreting a 504.
 Both suppress the Stop prefix and offer Suspend with a fresh activity check in the row and in the open session's pane:
 its header banner, or the recovery card while that stands in for the banner. The row menu already offers Suspend. Clear
-recovery on Suspended, Deleting or the next session action (R-CCZG5).
+recovery on Suspended, Deleting, the user's dismissal or the next session action (R-CCZG5).
 
 For a grouped request, HTTP 200 carries a `HostSuspendOutcome` and a Stop result per session. `Suspended` clears the
 operation. `Failed` after clean Stops and `SkippedCleanupIncomplete` offer the same recovery, preserving each row's
@@ -681,8 +686,8 @@ The warning (R-4QCZA) shares environment Delete's follow-up path (R-P529B) and b
 (R-4NHYT). Anchor it to the row or header control if drawn when the refusal arrives. Otherwise center it. Nothing opens
 if the user moved on (R-51X61), the session is gone or takes no new action, or the Delete belongs to a batch. For a
 header Delete (including the shortcut), nothing opens if the header no longer shows that session or has another question
-open. The refusal stays on the session in all those cases, while the warning is open and after Cancel, until the
-session's next operation (R-FYHV7).
+open. The refusal stays on the session in all those cases, while the warning is open and after Cancel, until the user
+dismisses it or starts another operation on the session (R-FYHV7).
 
 Both warnings say that confirming stops any running agent or shell and closes all open terminal tabs. The force-delete
 warning limits that promise to what Farhelm can identify and adds that an untracked shell or host process may keep

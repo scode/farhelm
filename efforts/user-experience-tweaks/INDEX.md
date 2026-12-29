@@ -14,11 +14,11 @@
 - [Installation and updates](#installation-and-updates) (7)
 - [Keyboard and accessibility](#keyboard-and-accessibility) (5)
 - [Launch templates](#launch-templates) (8)
-- [Launcher](#launcher) (33)
+- [Launcher](#launcher) (32)
 - [Notifications and feedback](#notifications-and-feedback) (1)
 - [Prompts and forms](#prompts-and-forms) (14)
 - [Requests and approvals](#requests-and-approvals) (4)
-- [Sessions and window controls](#sessions-and-window-controls) (43)
+- [Sessions and window controls](#sessions-and-window-controls) (41)
 - [Settings and configuration transfer](#settings-and-configuration-transfer) (1)
 - [Terminal and shell tabs](#terminal-and-shell-tabs) (16)
 - [Tunnels](#tunnels) (3)
@@ -497,10 +497,6 @@
   sandbox or container shows one fixed line for a wait that can pass two minutes, with no elapsed time, no session name
   and no cancel, so a slow resume looks the same as a stuck one.
 
-- [`compact-row-cuts-launch-error.md`](compact-row-cuts-launch-error.md) — In compact rows a failed launch's reason
-  shows only as hover help cut at eight short lines, and the part lost is the end, where Farhelm puts the terminal's
-  last output. The bar above it cuts the same text.
-
 - [`model-id-space-refused-at-launch.md`](model-id-space-refused-at-launch.md) — A model ID pasted with a trailing space
   looks accepted in the launcher; Launch then fails with 'model id must be one literal non-option argument without
   whitespace or control characters'.
@@ -786,10 +782,6 @@
   flight, an unanswered question, a sandbox changing state or one that failed to delete), Rename, Mark read, Pin, Mute
   and Move to group are greyed with their ordinary help. A muted session's bell still says Unmute and ignores the click.
 
-- [`cancelled-rename-leaves-unlabelled-error.md`](cancelled-rename-leaves-unlabelled-error.md) — When a rename is
-  refused and the user closes the dialog, the refusal stays in red on the session's row and across the top of the open
-  session, without saying it was about a rename, until another action on that session starts.
-
 - [`rename-paste-hides-line-break.md`](rename-paste-hides-line-break.md) — Pasting a title copied with its line ending
   leaves the Rename field looking empty, and saving is refused with "title must not contain control characters", which
   does not tell the user that an invisible line break is the cause.
@@ -809,10 +801,6 @@
 - [`hover-card-omits-failure-reason.md`](hover-card-omits-failure-reason.md) — The session hover card says only "Error"
   for a failed session and "Running" for one whose host is unreachable or suspended. In compact view the reason is only
   in the hover of a tiny icon, which the keyboard cannot reach.
-
-- [`action-error-line-cannot-be-dismissed.md`](action-error-line-cannot-be-dismissed.md) — A failed or timed-out action
-  leaves a red line on the session's row and across the open session. It has no close button and stays after the problem
-  is over, including "the host did not answer" after a slow Restart that then succeeded.
 
 - [`submenu-closes-on-diagonal-move.md`](submenu-closes-on-diagonal-move.md) — Moving the pointer diagonally from Mute
   or Move to group towards a lower entry of the open submenu crosses the next menu item, which closes the submenu at

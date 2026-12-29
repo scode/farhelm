@@ -44,7 +44,8 @@
 //!   focus, opens no dialog and switches no session (R-V4P1S). Closing its own subject is not on that list: a
 //!   successful Rename can close its editor either way, subject to the draft check in R-XRY0V.
 //! - A refusal is reported where its subject is shown. [`Operations::failure`] keeps the helm's words or the
-//!   completion's more specific explanation until the next operation on that key starts. A waiting line can also
+//!   completion's more specific explanation until the next operation on that key starts or the user dismisses
+//!   the session's line. A waiting line can also
 //!   go when a pushed row or notice settles the action (R-FYHV7, R-0AM7N).
 //!   A partial result goes in the same place ([`Operations::note`]). Nothing here retries. A feature that showed a
 //!   refusal somewhere else, such as a dialog, forgets the record ([`Operations::forget`]).
@@ -1056,6 +1057,9 @@ pub struct Failure {
     /// advice here when SSH sign-in fails before the helm can supply a plan.
     pub(crate) detail: Option<HostText>,
     pub tone: Tone,
+    /// The source chat's editor still needs the Replace wait after Dismiss (R-DEXZZ).
+    /// Keep its settlement evidence in the same slot until a push or new work retires it.
+    pub(crate) dismissed_wait: bool,
     /// A skip starts nothing. Keep its explanation beside a waiting line or host outcome
     /// so it goes away with the outcome and never changes its tone or remedy.
     pub(crate) bulk_skip: Option<String>,
@@ -1263,6 +1267,24 @@ impl RemovalLine {
 }
 
 impl Failure {
+    /// What Dismiss acts on. A pushed listing can supply a missing success baseline without
+    /// redrawing the line. That doesn't change the request the user saw. A bulk skip or a
+    /// change to the host's YOLO setting does change what the user would put away.
+    pub(crate) fn same_line(&self, other: &Self) -> bool {
+        self.work == other.work
+            && self.message == other.message
+            && self.detail == other.detail
+            && self.dismissed_wait == other.dismissed_wait
+            && self.bulk_skip == other.bulk_skip
+            && self.yolo_allowed_on == other.yolo_allowed_on
+            && match (self.tone, other.tone) {
+                (Tone::ReplyBound(a), Tone::ReplyBound(b)) => {
+                    a.request == b.request && a.action == b.action
+                }
+                (a, b) => a == b,
+            }
+    }
+
     /// An ordinary result has no command-specific remedy. Features can
     /// attach one after recording the line.
     fn line(work: Work, message: HostText, detail: Option<HostText>, tone: Tone) -> Self {
@@ -1271,6 +1293,7 @@ impl Failure {
             message,
             detail,
             tone,
+            dismissed_wait: false,
             bulk_skip: None,
             recipe_users: Vec::new(),
             yolo_allowed_on: None,
@@ -1365,10 +1388,42 @@ impl Operations {
         self.in_flight.values().any(|running| matches(running.work))
     }
 
-    /// The last refusal, partial result or notice for `key`, until the next operation on it starts or a feature forgets
-    /// it ([`Operations::forget`]). Pushed results can retire waiting lines earlier (R-0AM7N).
+    /// The refusal, partial result or notice still visible on `key`. A user can dismiss it before
+    /// another operation starts, a push settles it (R-0AM7N) or the window resets.
     pub fn failure(&self, key: &OpKey) -> Option<&Failure> {
-        self.failures.get(key)
+        self.failures
+            .get(key)
+            .filter(|line| !line.dismissed_wait || line.bulk_skip.is_some())
+    }
+
+    /// Dismissing the line says nothing about whether the source of a Replace will survive.
+    /// The chat editor follows the request even when there's nothing left to draw on the row.
+    pub(crate) fn waiting_for_replace(&self, key: &OpKey) -> bool {
+        matches!(self.failures.get(key).map(|line| line.tone),
+            Some(Tone::ReplyBound(wait)) if wait.action == LateAction::Replace)
+    }
+
+    /// Dismiss only the session outcome the user saw. The one wait that still holds the
+    /// editor read-only must keep following pushes through the ordinary settlement path.
+    pub(crate) fn dismiss_session_line(
+        &mut self,
+        key: &OpKey,
+        shown: &Failure,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.failure(key).is_some_and(|line| line.same_line(shown)) {
+            return false;
+        }
+        if self.waiting_for_replace(key)
+            && let Some(line) = self.failures.get_mut(key)
+        {
+            line.dismissed_wait = true;
+            line.bulk_skip = None;
+            cx.notify();
+        } else {
+            self.forget(key, cx);
+        }
+        true
     }
 
     /// Send `command` on `key`, as the work it names ([`Command::work`]), and call `on_settled` once the helm
@@ -1904,14 +1959,15 @@ impl Operations {
         })
     }
 
-    /// Drop the refusal or partial result recorded on `key`. A feature that showed a refusal in a dialog, for
-    /// example, can keep the host's row from reporting the same refusal twice.
+    /// Drop the recorded outcome on `key`. A dialog that showed a refusal (including Rename)
+    /// can keep the row from reporting it twice.
     /// Notifies only when there was a record to drop: forgetting a key that has none,
     /// which includes every key of a retired store, changes nothing and redraws nothing.
     ///
     /// A warning that goes away takes its retry button with it. Hosts and the lingering controls can then retire
-    /// the refusal by checking the current record against the pushed state. Otherwise, forget only a refusal the
-    /// feature did show. One that arrived after the user moved on
+    /// the refusal by checking the current record against the pushed state. For a user's Dismiss,
+    /// go through [`Self::dismiss_session_line`] to check the drawn line and preserve the editor lock.
+    /// A dialog should forget only a refusal it showed. One that arrived after the user moved on
     /// ([`Settled::user_moved_on`]) opened no dialog, so the record is the one place it is shown and must stay. Call it
     /// from the completion that showed the refusal, while the record is still that refusal's: called later, it could
     /// drop the refusal of newer work on the key, which nothing else would show.

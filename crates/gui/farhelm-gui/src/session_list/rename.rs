@@ -635,8 +635,17 @@ impl RenameEditor {
                 } else if let Outcome::Refused(refusal) = &settled.outcome
                     && let Some(operations) = session::current_operations(cx)
                     && let Some(failure) = operations.read(cx).failure(&editor.subject.key())
-                    && let Tone::ReplyBound(wait) = failure.tone
                 {
+                    let Tone::ReplyBound(wait) = failure.tone else {
+                        // The draft now owns this refusal. Clear the duplicate while this Save
+                        // still owns the session's operation slot, so Cancel leaves no stale line.
+                        if matches!(editor.subject, Subject::Session { .. }) {
+                            operations.update(cx, |operations, cx| {
+                                operations.forget(&editor.subject.key(), cx)
+                            });
+                        }
+                        return;
+                    };
                     // Share the row's classification of the 504, but only this Save's
                     // own result can settle the editor.
                     editor.title.forget_refusal();

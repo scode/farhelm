@@ -271,8 +271,8 @@ impl Inks {
 /// while the hovered list holds a moved member in its former slot. `list` is the session list
 /// the row reports activation to: a plain click opens the session and clears the marks, Shift or Cmd or Ctrl marks
 /// instead (a Shift press can also begin a sweep, which the list decides). M toggles the focused open button's
-/// mark, while Enter and Space always open. The list supplies `recovery` while it still has the window to capture the
-/// session and host shown with a post-Stop Suspend button.
+/// mark, while Enter and Space always open. The list builds `outcome` while it still has the window to measure
+/// the post-Stop Suspend button and capture the session and host it acts on.
 #[allow(
     clippy::too_many_arguments,
     reason = "one row's inputs, all drawn from by one function"
@@ -291,7 +291,7 @@ pub(super) fn row(
     focus: &super::RowFocus,
     hover: RowHover,
     list: &WeakEntity<SessionList>,
-    recovery: Option<crate::components::Button>,
+    outcome: Option<Div>,
     cx: &App,
 ) -> AnyElement {
     let palette = theme::palette(cx);
@@ -647,10 +647,7 @@ pub(super) fn row(
             outcome::row_wait_line(session.key, row, steps.spinner, selected, cx)
                 .map(|line| inset_inline(line, indent)),
         )
-        .children(
-            outcome::row_line(session.key, selected, recovery, cx)
-                .map(|line| inset_inline(line, indent)),
-        )
+        .children(outcome.map(|line| inset_inline(line, indent)))
         .children(
             replace_yolo::row_question(session.key, cx)
                 .map(|question| inset_inline(question, indent)),
@@ -839,8 +836,8 @@ fn ended_mark(
     let glyph = status::EndedGlyph::of(row)?;
     let words = status::ended_words(row, true)?;
     let id = SharedString::from(format!("{row_id}{ENDED_ID_SUFFIX}"));
-    // The words quote the host after the app's own (a stop annotation, a launch failure's detail), so help naming them
-    // is a sentence, which escapes them as the screen does.
+    // A launch failure can end with the useful part of the output. Keep the host sentence's
+    // escaping, but give it paragraph help so short help's line limit can't cut that part off.
     let sentence = |id| {
         let mut line = words.sentence(id);
         if let Some(muted) = muted {
@@ -850,7 +847,8 @@ fn ended_mark(
     };
     let help = match (&words.host, muted) {
         (None, None) => HoverHelp::tooltip(words.words.clone()),
-        _ => HoverHelp::sentence(sentence(SharedString::from(format!("{id}-help")))),
+        (None, Some(_)) => HoverHelp::sentence(sentence(SharedString::from(format!("{id}-help")))),
+        (Some(_), _) => HoverHelp::paragraphs([sentence(SharedString::from(format!("{id}-help")))]),
     };
     let help = HelpPlace::Row { selected }.place(help);
     let name = sentence(id.clone()).accessible_name();

@@ -1272,8 +1272,10 @@ const WAIT: &str = "Waiting for buildbox.";
 
 /// Keep only the fake host ends alive. Returning to a chat outside the pane's five recent visits must
 /// create a new editor, and the host must be ready to replay the conversation for that editor too.
+/// Supply transfers before connecting so the chat can show a download result under the real header.
 fn open_chats(
     cx: &mut TestAppContext,
+    transfers: Option<farhelm_helm_client::transfers::Transfers>,
 ) -> (FakeHelm, gpui::Entity<MainView>, &mut VisualTestContext) {
     use crate::direct_agent::tests::{deliver, snapshot as conversation};
     use farhelm_helm_client::fake::terminal::FakeDirectAgent;
@@ -1281,6 +1283,9 @@ fn open_chats(
     let (mut fake, connection) = started(cx);
     cx.update(|cx| {
         connection.update(cx, |connection, _| {
+            if let Some(transfers) = transfers {
+                connection.serve_transfers(transfers);
+            }
             let streams = std::cell::RefCell::new(Vec::new());
             connection.serve_direct_agents(move |attach| {
                 let (mut agent, handle, events) = FakeDirectAgent::open(&attach);
@@ -1335,13 +1340,13 @@ fn type_in_chat(
 }
 
 /// Two identical 504s differ only by the helm's marker. An ordinary refusal unlocks immediately. At
-/// the reply bound the lock must follow the session even into a new view, then lift there when a late
-/// failure reaches Notifications.
+/// the reply bound the lock must follow the session even into a new view after Dismiss,
+/// then lift there when a late failure reaches Notifications.
 #[gpui::test]
 fn replace_locks_only_its_chat_across_switches_until_a_late_failure(cx: &mut TestAppContext) {
     use crate::direct_agent::view::{COMPOSER_ID, REPLACE_STATUS_ID as STATUS};
 
-    let (mut fake, main, cx) = open_chats(cx);
+    let (mut fake, main, cx) = open_chats(cx, None);
     let first = type_in_chat(&main, cx, "a", "x", "x");
     let confirm = |fake: &mut FakeHelm, cx: &mut VisualTestContext, draft: &str| {
         choose(cx, "session-menu-a", "session-menu-replace");
@@ -1391,6 +1396,24 @@ fn replace_locks_only_its_chat_across_switches_until_a_late_failure(cx: &mut Tes
     );
     type_in_chat(&main, cx, "a", "z", "xy");
 
+    // Dismiss clears the message on both surfaces. The host can still remove the chat.
+    test_support::click(cx, "session-header-dismiss-a");
+    assert_eq!(label_of(cx, "session-outcome-a"), None);
+    assert_eq!(label_of(cx, "session-header-outcome-a"), None);
+    type_in_chat(&main, cx, "a", "z", "xy");
+
+    // A later skip has its own words to dismiss. It must neither resurrect
+    // the timeout nor replace the outstanding wait that keeps editing locked.
+    cx.update(|_, cx| skip_stop(cx));
+    test_support::settle(cx);
+    assert_eq!(
+        label_of(cx, "session-outcome-a").as_deref(),
+        Some("Stop skipped")
+    );
+    test_support::click(cx, "session-line-dismiss-a");
+    assert_eq!(label_of(cx, "session-outcome-a"), None);
+    type_in_chat(&main, cx, "a", "z", "xy");
+
     // Evict a so an editor that learned the lock only from the original dispatch can't pass.
     for row in [
         "session-row-b",
@@ -1408,6 +1431,7 @@ fn replace_locks_only_its_chat_across_switches_until_a_late_failure(cx: &mut Tes
             .starts_with("Host reply timed out.")
     );
     let second = type_in_chat(&main, cx, "a", "z", "xy");
+    assert_eq!(label_of(cx, "session-header-outcome-a"), None);
     assert_ne!(first, second, "the pane remounted the source");
     fake.push(CollectionChanges {
         collection: Collection::Notices,
@@ -1611,6 +1635,205 @@ fn only_a_new_problem_for_this_stop_clears_its_line(cx: &mut TestAppContext) {
     assert_eq!(label_of(cx, "session-header-outcome-a"), None);
 }
 
+/// A press in the transcript clears a download failure during capture, before a
+/// button could consume the click. Only a fresh press should do that when the
+/// header's Dismiss uncovers the transcript (R-6V6DF).
+#[test]
+fn repeated_header_dismiss_clicks_keep_the_download_failure() {
+    use crate::direct_agent::view::TRANSCRIPT_ID;
+    use farhelm_helm_client::fake::transfers::{FakeTransfer, FakeTransfers};
+
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let (mut transfers, handle) = FakeTransfers::new();
+        let (_fake, main, cx) = open_chats(cx, Some(handle));
+        cx.update(|window, cx| {
+            let (key, set) = main.read(cx).session_pane().read(cx).voice_set(cx).unwrap();
+            assert_eq!(key, "a");
+            let chat = set.read(cx).main().direct_agent().unwrap().clone();
+            assert!(chat.read(cx).is_live());
+            chat.update(cx, |chat, cx| {
+                chat.start_test_save(window.window_handle(), cx)
+            });
+        });
+        test_support::settle(cx);
+        let [FakeTransfer::Download { answer, .. }]: [FakeTransfer; 1] =
+            transfers.take().try_into().expect("one save")
+        else {
+            panic!("expected a download");
+        };
+        answer.answer(Err(farhelm_helm_client::TransferError::Lost(
+            "link lost".into(),
+        )));
+        // Make the refusal tall enough for the button to clear the tab strip
+        // when the line disappears. Check the resulting hit point below.
+        cx.update(|_, cx| {
+            session::current_operations(cx)
+                .unwrap()
+                .update(cx, |operations, cx| {
+                    operations.note(
+                        &OpKey::session("a"),
+                        Work::Stop,
+                        crate::host_text::HostText::from_host("Host is busy. ".repeat(120)),
+                        cx,
+                    );
+                });
+        });
+        test_support::settle(cx);
+        let status = "terminal-file-message-line";
+        let failure = test_support::label(cx, status).expect("failed download");
+        assert!(failure.contains("link lost"), "{failure}");
+        let dismiss = "session-header-dismiss-a";
+        test_support::show_next_frame(cx);
+        let button = test_support::bounds(cx, dismiss);
+        let at = gpui::point(button.left() + px(4.), button.center().y);
+        cx.simulate_mouse_move(at, None, Modifiers::none());
+        cx.simulate_click(at, Modifiers::none());
+        test_support::show_next_frame(cx);
+        assert!(!test_support::drawn(cx, dismiss));
+        // The download line itself ignores repeat clicks. Aim below it so
+        // the transcript's own capture listener has to protect the failure.
+        let transcript = test_support::bounds(cx, TRANSCRIPT_ID);
+        let message = test_support::bounds(cx, status);
+        assert!(
+            transcript.contains(&at) && at.y > message.bottom(),
+            "{at:?} {transcript:?} {message:?}"
+        );
+        assert_eq!(test_support::label(cx, status).as_ref(), Some(&failure));
+        test_support::click_again(cx, at);
+        assert_eq!(test_support::label(cx, status).as_ref(), Some(&failure));
+        // The old button sits near the right edge, where another layer can
+        // intercept a press. Exercise capture directly over the body too.
+        // The fresh click at the same point proves the transcript heard it.
+        let at = transcript.center();
+        cx.simulate_mouse_move(at, None, Modifiers::none());
+        test_support::click_again(cx, at);
+        assert_eq!(test_support::label(cx, status), Some(failure));
+        cx.simulate_click(at, Modifiers::none());
+        test_support::settle(cx);
+        test_support::redraw(cx);
+        assert_eq!(
+            test_support::label(cx, status),
+            None,
+            "{at:?} {transcript:?} {message:?}"
+        );
+    });
+}
+
+/// Draw a wait shared by the row and the header. Return the window with the
+/// button presented so a test can change the store before the next frame.
+fn waiting_restart(cx: &mut TestAppContext) -> (FakeHelm, &mut VisualTestContext) {
+    let (mut fake, cx) = open_main(cx, snapshot(&[(session("a"), 0)], true));
+    pending(&mut fake);
+    test_support::click(cx, "session-header-restart");
+    let restart = fake
+        .commands()
+        .into_iter()
+        .find(|command| command.path == "/api/sessions/a/restart")
+        .expect("Restart sent");
+    fake.reply_marked(
+        restart.id,
+        504,
+        vec![HelmMarker::HostReplyBound],
+        Some(json!(WAIT)),
+    );
+    test_support::settle(cx);
+    assert_eq!(label_of(cx, "session-outcome-a").as_deref(), Some(WAIT));
+    test_support::show_next_frame(cx);
+    (fake, cx)
+}
+
+/// A filtered row can return with a success number nobody saw at dispatch.
+/// Learning that number changes no words, so the presented Dismiss still works.
+#[gpui::test]
+fn dismiss_accepts_a_learned_waiting_baseline(cx: &mut TestAppContext) {
+    let (_fake, cx) = waiting_restart(cx);
+    // Recreate the unknown baseline without needing a whole queued batch. The
+    // row is already present so the next settlement pass will learn its number.
+    cx.update(|_, cx| {
+        session::current_operations(cx)
+            .unwrap()
+            .update(cx, |operations, cx| {
+                operations.forget_settled(
+                    |wait, _, _, _| {
+                        wait.seen = None;
+                        false
+                    },
+                    cx,
+                );
+            });
+    });
+    test_support::redraw(cx);
+    test_support::show_next_frame(cx);
+    let at = test_support::center(cx, "session-line-dismiss-a");
+    cx.update(|window, cx| {
+        let drawn = super::outcome::current_line("a", cx).unwrap();
+        super::outcome::forget_settled(cx);
+        let live = super::outcome::current_line("a", cx).unwrap();
+        assert_ne!(drawn.tone, live.tone);
+        test_support::click_before_redraw(at, window, cx);
+    });
+    test_support::settle(cx);
+    assert_eq!(label_of(cx, "session-outcome-a"), None);
+    assert_eq!(label_of(cx, "session-header-outcome-a"), None);
+}
+
+/// Check the store separately because the frame can reuse the first payload
+/// it drew. Give it a copy from before the success number was known, while
+/// the store already knows it. That number alone cannot invalidate Dismiss.
+#[gpui::test]
+fn dismiss_session_line_ignores_a_learned_baseline(cx: &mut TestAppContext) {
+    let (_fake, cx) = waiting_restart(cx);
+    cx.update(|_, cx| {
+        let mut shown = super::outcome::current_line("a", cx).unwrap();
+        let Tone::ReplyBound(wait) = &mut shown.tone else {
+            panic!("expected a waiting line");
+        };
+        assert_eq!(wait.seen.take(), Some(0));
+        session::current_operations(cx)
+            .unwrap()
+            .update(cx, |operations, cx| {
+                let key = OpKey::session("a");
+                assert!(operations.dismiss_session_line(&key, &shown, cx));
+                assert!(operations.failure(&key).is_none());
+            });
+    });
+}
+
+/// Record a skipped Stop without presenting a frame. A waiting line can
+/// still be visible under the pointer when the batch adds its explanation.
+fn skip_stop(cx: &mut gpui::App) {
+    session::current_operations(cx)
+        .unwrap()
+        .update(cx, |operations, cx| {
+            operations.skipped(
+                &OpKey::session("a"),
+                Work::Stop,
+                crate::host_text::HostText::from_host("busy"),
+                "Stop skipped".into(),
+                cx,
+            );
+        });
+}
+
+/// A skipped bulk operation appends its reason to the original wait. Deliver
+/// the click before redraw so a guard checking just the request would lose it.
+#[gpui::test]
+fn dismiss_rejects_a_new_bulk_skip(cx: &mut TestAppContext) {
+    let (_fake, cx) = waiting_restart(cx);
+    let at = test_support::center(cx, "session-line-dismiss-a");
+    cx.update(|window, cx| {
+        skip_stop(cx);
+        test_support::click_before_redraw(at, window, cx);
+    });
+    test_support::settle(cx);
+    assert_eq!(
+        label_of(cx, "session-outcome-a"),
+        Some(format!("{WAIT} · Stop skipped"))
+    );
+    test_support::click(cx, "session-line-dismiss-a");
+    assert_eq!(label_of(cx, "session-outcome-a"), None);
+}
+
 /// Choose Stop from the menu of the row whose menu button is `button`, and answer the one Stop that sends with
 /// `status` and `reply`.
 fn stop_answered(
@@ -1627,6 +1850,59 @@ fn stop_answered(
     };
     fake.reply(id, status, Some(reply));
     test_support::settle(cx);
+}
+
+/// A wheel scroll leaves the focused button mounted. Even with the row's
+/// title visible, Enter must reveal a hidden Dismiss before it can erase
+/// the error on every surface.
+#[gpui::test]
+fn enter_reveals_a_hidden_dismiss_before_clearing_the_error(cx: &mut TestAppContext) {
+    let (mut fake, cx, _) = sixty_idle_sessions(cx);
+    let (row, id) = replace_lowest_row(&mut fake, cx);
+    fake.reply(id, 409, Some(json!("A long refusal. ".repeat(10))));
+    test_support::settle(cx);
+    let menu: &'static str = Box::leak(format!("session-menu-{row}").into_boxed_str());
+    let dismiss: &'static str = Box::leak(format!("session-line-dismiss-{row}").into_boxed_str());
+    test_support::click(cx, menu);
+    test_support::keys(cx, "escape");
+    test_support::keys(cx, "tab");
+    assert_eq!(focused_id(cx).as_deref(), Some(dismiss));
+    let list = test_support::bounds(cx, "session-rows");
+    let button = test_support::bounds(cx, dismiss);
+    scroll_list(cx, button.top() - list.bottom() - px(4.));
+    assert!(test_support::bounds(cx, menu).intersects(&list));
+    assert!(!test_support::bounds(cx, dismiss).intersects(&list));
+    test_support::keys(cx, "enter");
+    assert!(test_support::bounds(cx, dismiss).intersects(&list));
+    test_support::keys(cx, "enter");
+    assert!(!drawn(cx, dismiss));
+}
+
+/// The next row slides up when the refusal goes away. The second click must
+/// leave both the open session and the marked set alone, even over that row.
+#[gpui::test]
+fn double_clicking_dismiss_keeps_marks_and_opens_no_row(cx: &mut TestAppContext) {
+    use super::marking_tests::{click_with, ctrl, markers};
+    let rows = [(session("a"), 0), (session("b"), 0), (session("c"), 0)];
+    let (mut fake, cx) = open_main(cx, snapshot(&rows, false));
+    pending(&mut fake);
+    stop_answered(&mut fake, cx, "session-menu-b", 409, json!("busy"));
+    click_with(cx, "session-row-b", ctrl());
+    assert_eq!(markers(cx), ["b"]);
+    assert_eq!(selected(cx).as_deref(), Some("a"));
+    assert_eq!(
+        label_of(cx, "session-line-dismiss-b").as_deref(),
+        Some("Dismiss")
+    );
+    test_support::click(cx, "session-line-dismiss-b");
+    assert_eq!(label_of(cx, "session-outcome-b"), None);
+    let next = test_support::center(cx, "session-row-c");
+    test_support::click_again(cx, next);
+    assert_eq!(markers(cx), ["b"]);
+    assert_eq!(selected(cx).as_deref(), Some("a"));
+    test_support::click(cx, "session-row-c");
+    assert_eq!(selected(cx).as_deref(), Some("c"));
+    assert!(markers(cx).is_empty());
 }
 
 /// The operation store files a refusal under its own session, so one row's failure is never another row's, nor
@@ -4117,7 +4393,7 @@ const CHIP: &str = "direct-agent-chip-0";
 fn chat_awaiting_yolo(
     cx: &mut TestAppContext,
 ) -> (FakeHelm, gpui::Entity<MainView>, &mut VisualTestContext) {
-    let (mut fake, main, cx) = open_chats(cx);
+    let (mut fake, main, cx) = open_chats(cx, None);
     let reach = std::rc::Rc::new(std::cell::Cell::new(crate::focus::TabReach::EveryControl));
     test_support::follow(cx, &reach);
     cx.update(|_, cx| {

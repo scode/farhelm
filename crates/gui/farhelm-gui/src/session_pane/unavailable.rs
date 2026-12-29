@@ -548,9 +548,16 @@ pub(crate) fn draw(drawn: Drawn, window: &mut Window, cx: &mut App) -> AnyElemen
     let refused = outcome::current_line(key, cx)
         .filter(|failure| failure.work == Work::Resume && notice.resume.is_some())
         .map(|failure| {
-            outcome::pane_outcome(RESUME_FAILURE_ID.into(), &failure, cx)
-                .px(px(0.))
-                .mt(px(DETAIL_GAP))
+            outcome::pane_outcome(
+                key,
+                "session-unavailable",
+                RESUME_FAILURE_ID.into(),
+                failure,
+                None,
+                cx,
+            )
+            .px(px(0.))
+            .mt(px(DETAIL_GAP))
         });
     // A session opened offline has no surface to ask. The store key also works for a selected
     // session outside the list filter. Leave the host's remedy first even for a long draft.

@@ -45,7 +45,6 @@
 use std::rc::Rc;
 
 use farhelm_helm_client::{ApiPath, Method, PathError};
-use farhelm_proto::notices::LateAction;
 use farhelm_proto::session_requests::{CreateSessionBody, ReplaceSessionBody};
 use farhelm_proto::ui_channel::SessionRow;
 use farhelm_proto::{
@@ -60,7 +59,7 @@ use super::{SessionList, delete, menu, outcome, selection};
 use crate::components::{HoverHelp, Tier};
 use crate::focus::{self, Mark};
 use crate::host_text::{HostSentence, HostText};
-use crate::operations::{Command, HelmMarker, NotStarted, OpKey, Outcome, Settled, Tone, Work};
+use crate::operations::{Command, HelmMarker, NotStarted, OpKey, Outcome, Settled, Work};
 use crate::prompt::{Answer, Question};
 use crate::{local_state, session};
 
@@ -75,8 +74,8 @@ pub(crate) enum ReplaceLock {
 
 /// Plain Replace, Replace with and even a queued bulk Replace hold the same
 /// session key. A host timeout releases that key before we know whether the
-/// old session will survive. Follow the waiting line through late settlement
-/// so switching away and back cannot reopen the editor in the meantime.
+/// old session will survive. Follow the request through late settlement so
+/// switching sessions or dismissing its waiting line cannot reopen the editor.
 pub(crate) fn lock_state(key: &str, cx: &App) -> Option<ReplaceLock> {
     if in_flight(key, cx) {
         return Some(ReplaceLock::InFlight);
@@ -84,10 +83,10 @@ pub(crate) fn lock_state(key: &str, cx: &App) -> Option<ReplaceLock> {
     if replace_yolo::open(key, cx) {
         return Some(ReplaceLock::YoloQuestion);
     }
-    match outcome::current_line(key, cx)?.tone {
-        Tone::ReplyBound(wait) if wait.action == LateAction::Replace => Some(ReplaceLock::TimedOut),
-        _ => None,
-    }
+    session::current_operations(cx)?
+        .read(cx)
+        .waiting_for_replace(&OpKey::session(key))
+        .then_some(ReplaceLock::TimedOut)
 }
 
 /// The first paragraph of Replace help explains what changes. The shared cleanup warning follows it.

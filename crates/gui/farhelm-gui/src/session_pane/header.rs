@@ -744,11 +744,11 @@ impl SessionPane {
             }
         }
         // A refused Resume from the unavailable card shows on the card, where it was pressed.
-        if let Some(line) = outcome::pane_line(key, cx)
-            && !super::unavailable::shows_resume_refusal(key, cx)
-        {
+        if !super::unavailable::shows_resume_refusal(key, cx) {
             let recovery = outcome::recovery(key, "session-header", window, cx);
-            lines.push(outcome::with_recovery(line, recovery).into_any_element());
+            if let Some(line) = outcome::pane_line(key, "session-header", recovery, cx) {
+                lines.push(line.into_any_element());
+            }
         }
         lines.extend(replace_yolo::header_question(key, row_listed, cx));
         lines

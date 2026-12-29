@@ -13809,8 +13809,12 @@ impl Render for DirectAgentView {
             // Before the layer manager closes a file display on the press, record whether the display was fully
             // visible.
             .capture_any_mouse_down(cx.listener(|view, event: &MouseDownEvent, window, cx| {
-                // A repeated Dismiss click must leave an unrelated file
-                // failure or refused link explanation on screen.
+                // Neither Dismiss gets to clear a download failure or a refused link's explanation.
+                // Only the upload strip needs to restore a link preview. For a session outcome
+                // the root stops the press before the layer manager can close the preview.
+                if focus::absorbs_click(event, cx) {
+                    return;
+                }
                 if view.links.message_presses().absorbs(event, cx) {
                     view.links.press_absorbed();
                     return;
