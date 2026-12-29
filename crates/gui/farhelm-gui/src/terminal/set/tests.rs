@@ -12564,6 +12564,125 @@ fn reboot_queue_excludes_returns_by_id(cx: &mut TestAppContext) {
         .update(|_, cx| assert!(crate::drafts::last_queue("a", cx).is_none()));
 }
 
+/// Stop the reconnect between the complete queue and the prompt record. The normal
+/// delivery helper supplies both at once, hiding the window in which a reboot can lose text.
+fn reconnect_at_queue_snapshot(window: &mut Window<'_>, agents: &OpenedAgents, texts: &[&str]) {
+    use farhelm_proto::direct_agent::DirectAgentOutput;
+    agents.borrow_mut()[0].0.drop_link();
+    settle(window.cx);
+    let DirectAgentOutput::Snapshot(mut snapshot) =
+        crate::direct_agent::tests::snapshot(Vec::new(), None, Vec::new())
+    else {
+        unreachable!()
+    };
+    snapshot.run = farhelm_proto::FailedRun::Id(FIRST_RUN);
+    snapshot.queued_prompts = queue(texts, 2);
+    {
+        let mut agents = agents.borrow_mut();
+        let agent = &mut agents[0].0;
+        agent.attach();
+        agent.output(DirectAgentOutput::Snapshot(snapshot));
+    }
+    settle(window.cx);
+}
+
+/// A reboot during catch-up must offer the latest waiting text for copying,
+/// even if the host never finishes telling us which prompts it saved.
+#[gpui::test]
+fn reboot_queue_replaces_old_text_before_catch_up_finishes(cx: &mut TestAppContext) {
+    check_interrupted_snapshot(cx, &["new"]);
+}
+
+/// An empty snapshot is also conclusive. Showing the previous queue could
+/// invite someone to send an already delivered message a second time.
+#[gpui::test]
+fn reboot_queue_clears_old_text_before_catch_up_finishes(cx: &mut TestAppContext) {
+    check_interrupted_snapshot(cx, &[]);
+}
+
+/// Check the saved copy and the card independently so a stale button cannot
+/// conceal a correct queue, or vice versa.
+fn check_interrupted_snapshot(cx: &mut TestAppContext, texts: &[&str]) {
+    let (mut window, agents) = open_direct(cx, &[]);
+    attach_direct_holding(
+        &mut window,
+        &agents,
+        0,
+        farhelm_proto::direct_agent::DirectAgentPhase::Ready,
+        FIRST_RUN,
+        queue(&["old"], 1),
+    );
+    window.cx.update(|_, cx| {
+        let waiting = crate::drafts::last_queue("a", cx).unwrap();
+        assert_eq!(waiting.borrow().messages, queue(&["old"], 1));
+    });
+    reconnect_at_queue_snapshot(&mut window, &agents, texts);
+    agents.borrow_mut()[0].0.drop_link();
+    settle(window.cx);
+    push_direct_a(&mut window, |row| {
+        row["status"] = json!({"state": "interrupted"})
+    });
+    window.cx.update(|_, cx| {
+        let waiting = crate::drafts::last_queue("a", cx).unwrap();
+        assert_eq!(waiting.borrow().messages, queue(texts, 2));
+    });
+    assert!(drawn(window.cx, CARD));
+    assert!(!drawn(window.cx, "copy-waiting-1"));
+    assert_eq!(drawn(window.cx, "waiting-unknown"), !texts.is_empty());
+    assert_eq!(drawn(window.cx, "copy-waiting-2"), !texts.is_empty());
+    if let Some(text) = texts.first() {
+        click(window.cx, "copy-waiting-2");
+        assert_eq!(
+            window
+                .cx
+                .read_from_clipboard()
+                .and_then(|item| item.text())
+                .as_deref(),
+            Some(*text)
+        );
+    }
+    assert!(sent_prompts(&agents, 0).is_empty());
+}
+
+/// An earlier attachment's returns must not filter a new snapshot. Only the
+/// completed record for this attachment can retire a waiting ID.
+#[gpui::test]
+fn reboot_queue_filters_only_the_new_attachments_returns(cx: &mut TestAppContext) {
+    use farhelm_proto::direct_agent::{After, DirectAgentOutput, Undelivered};
+    let (mut window, agents) = open_direct(cx, &[]);
+    attach_direct(&mut window, &agents, 0);
+    let returned = |id: &str| DirectAgentOutput::Prompts {
+        ledger: "test-ledger".into(),
+        accepted: 3,
+        record: Vec::new(),
+        undelivered: vec![Undelivered {
+            prompt_id: id.into(),
+            text: Some("same".into()),
+            attachments: Vec::new(),
+            missing_files: 0,
+            uncertain: false,
+            after: After::First,
+        }],
+        last: true,
+    };
+    agent_says(
+        &mut window,
+        &agents,
+        0,
+        vec![queue_updated(&["same"], 2, None)],
+    );
+    let waiting = window
+        .cx
+        .update(|_, cx| crate::drafts::last_queue("a", cx).unwrap());
+    assert_eq!(waiting.borrow().messages, queue(&["same"], 2));
+    agent_says(&mut window, &agents, 0, vec![returned("2")]);
+    assert!(waiting.borrow().messages.is_empty());
+    reconnect_at_queue_snapshot(&mut window, &agents, &["same", "same"]);
+    assert_eq!(waiting.borrow().messages, queue(&["same", "same"], 2));
+    agent_says(&mut window, &agents, 0, vec![returned("3")]);
+    assert_eq!(waiting.borrow().messages, queue(&["same"], 2));
+}
+
 /// A reconnect alone is no evidence of loss. Its full queue replaces the old one and a later
 /// empty listing must retire even the last saved message before a subsequent reboot.
 #[gpui::test]
