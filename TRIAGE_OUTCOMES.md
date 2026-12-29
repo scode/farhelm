@@ -272,25 +272,6 @@
   R-ZGZWJ / R-1K60C and add tests covering a scrolled Stop card when a tab opens from 0 to 1.
 - Execution: planned in `plans/queue/stop-card-pinned-tab-summary.md`
 
-## trailing-first-enter-leave-higher-mode.md
-
-- Outcome: `fix spec+code`
-- Assessment: Confirmed on main (`2f226eacb`) by reading
-  `crates/gui/farhelm-gui/src/launcher/view.rs:133, 3087-3126, 3625, 4084-4106, 4482-4493` and
-  `launcher/view/choices.rs:452-583`, not visually measured. In a short window or with many custom agents registered,
-  Permissions sits below the scrolling fold; on a first agent pick (no top red banner per R-5RZZ4), pressing Enter
-  switches Permissions to YOLO offscreen and a second Enter launches YOLO unseen. Bucket: `highest`.
-- Decision: One question settled 2 findings: "Picking a YOLO-default agent in New session: should Farhelm always show
-  the higher permission mode in view before Enter can launch?" The maintainer chose "Fix both — wait for display on any
-  pick, and show a compact permission label beside Launch" on 2026-12-28. For this finding that means `fix spec+code`
-  (update `CONTRACT/launcher-composer.md` R-YPHS5).
-- Completion criteria: Show a compact permission label (e.g. `Permissions: YOLO` or the matching custom-flags label)
-  beside **Launch** in the launcher's fixed footer whenever launching would use YOLO or custom permissions (covering
-  custom agents as well, without scrolling the focused agent chip offscreen), and require that footer label to be
-  presented before Enter/Launch starts the session. Update R-YPHS5 and add tests (including short window / scrolled
-  form).
-- Execution: planned in `plans/queue/launcher-yolo-visible-before-enter.md`
-
 ## trailing-repeated-primary-screen-redraws-across.md
 
 - Outcome: `fix spec+code`

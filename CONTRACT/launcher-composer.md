@@ -35,7 +35,8 @@ launch in the templates and templates-quick-launch parts; focus rules shared by 
 - R-ZHZ9W: More options folds the conversation selector and Wrapper prefix, shows set-value pills or "none set", and
   stays open while a field inside needs attention.
 - R-A646P: Footer actions sit right: Cancel, quiet Reset and Save as template, then the main action with a Return key
-  cap and an operation-and-target name.
+  cap and an operation-and-target name. On the Agent tab a compact red label to the left of Cancel keeps YOLO and Custom
+  permissions in view while the form scrolls, including YOLO selected or remembered before the first agent pick.
 - R-E3V4R: Launcher Tab order is command field, Close, the field's messages, body, footer, then the messages below the
   footer (their controls, or the messages themselves when they hold none); New, Clone and Replace with open in the
   command field, Restart with on Cancel.
@@ -118,9 +119,10 @@ launch in the templates and templates-quick-launch parts; focus rules shared by 
 - R-YPHS5: Enter on a choice button applies it then launches through the ordinary path (or shows the refusal). Switching
   tabs by keyboard or click only selects the tab. Wait for a fresh launch action after the new tab appears, even on a
   host that skips YOLO confirmation. Any agent choice (Enter, Space, click or model pick, including custom agents) that
-  raises permissions above the displayed mode (R-5RZZ4), including YOLO after a shell, waits for a fresh launch action
-  after the new mode appears, even if the host skips YOLO confirmation. Dropping a waiting template launches nothing
-  (R-4VP47). Custom instead focuses its flags editor (other controls in detail).
+  raises permissions above the displayed mode (R-5RZZ4), including YOLO after a shell, shows the new mode, keeps YOLO
+  and Custom visible in the fixed footer (R-A646P), and waits for a fresh launch action after the new mode appears, even
+  if the host skips YOLO confirmation. Dropping a waiting template launches nothing (R-4VP47). Custom instead focuses
+  its flags editor (other controls in detail).
 - R-9XP79: In the editable folder field, Enter picks an arrow-highlighted dropdown entry without launching; with none
   highlighted it launches.
 - R-9RDJC: A held Enter never launches.
@@ -217,7 +219,16 @@ test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::a_checkout_reveals_the_f
 The footer's actions sit on the right. Cancel comes first, then quiet Reset choices and Save as template where offered.
 The main action comes last with a Return key cap. Its accessible name keeps the operation and target.
 
+On the Agent tab, when launching would use YOLO or Custom permissions, show a compact red label in the fixed footer to
+the left of Cancel, alongside any host wake status. Its text and accessible name are `Permissions: YOLO` or
+`Permissions: Custom` (R-R6TZG). The label stays visible as the form scrolls and takes no keyboard focus. This includes
+registered custom agents and YOLO selected or remembered before the first agent pick. Omit it for other permission
+modes, plain shells and the Command tab.
+
 enforced_by: test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::the_footer_keeps_launch_primary_and_reset_quiet,
+test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::yolo_stays_in_view_when_the_permission_row_is_below_the_fold,
+test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::the_permission_label_tracks_the_active_agent,
+test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::the_permission_label_shares_the_footer_with_host_status,
 test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::the_launch_action_names_its_target_without_a_footer_summary,
 test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::the_footer_actions_follow_reading_order_and_wrap_to_the_command_field
 
@@ -544,13 +555,14 @@ When an agent choice raises permissions to a higher danger group (R-5RZZ4), wait
 the new mode appears on screen. This covers built-in and custom agents chosen by Enter, Space or click, and model picks
 that switch agents or reveal the Agent tab. It applies even on the first choice, without a banner or a host question.
 Compare against Guarded after a shell, before the first pick or when leaving Command, unless YOLO is already displayed
-on the active tab. Enter on the YOLO segment itself still selects it and launches in one press. Choosing Custom
-permissions instead selects the mode and focuses its required flags editor. When the choice drops a template still
-waiting for the model list, that Enter launches nothing and the launcher says that the template was not applied
-(R-4VP47). Enter on the closed host picker, agent-type or effort dropdown, YOLO radios, or Resume checkbox launches with
-the values shown, without changing them; those native controls keep their Space and arrow behavior. Action buttons keep
-their normal press. The search box, model field, YOLO confirmation and save-as-template panel keep their own Enter
-rules.
+on the active tab. Keep YOLO and Custom visible in the Agent tab's fixed footer (R-A646P) without scrolling the focused
+agent chip out of view. The frame showing that label must appear before a fresh action can launch after a permission
+increase. Enter on the YOLO segment itself still selects it and launches in one press. Choosing Custom permissions
+instead selects the mode and focuses its required flags editor. When the choice drops a template still waiting for the
+model list, that Enter launches nothing and the launcher says that the template was not applied (R-4VP47). Enter on the
+closed host picker, agent-type or effort dropdown, YOLO radios, or Resume checkbox launches with the values shown,
+without changing them; those native controls keep their Space and arrow behavior. Action buttons keep their normal
+press. The search box, model field, YOLO confirmation and save-as-template panel keep their own Enter rules.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::enter_on_a_harness_chip_chooses_it_and_presses_launch,
