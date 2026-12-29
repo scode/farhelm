@@ -423,26 +423,53 @@ reassessment, or unaffected runtime checks.
 
 No release note needed.
 
-## Blocked
+## Decisions
 
-Blocked on 2026-12-29 (claim 19185f).
+### 2026-12-29: answer to a blocked question
 
-In Trash, Delete all covers all reachable hosts and Delete all on a host covers that host alone. Suppose you see
-checkout A and a refresh swaps in B of the same size just before your click. Either button could ask about B under the
-same totals. The first click opens the question. Confirming it permanently deletes B's folder, including any work you
-haven't saved elsewhere. The draft ignores the first click if the listing changed. You must see the updated selection
-and press again.
+The question, as the executor put it:
 
-May this fix use up to 160 changed lines instead of about 100 for code and tests, and may we accept a clean lint result
-for the changed code with existing warnings reported separately? I recommend both exceptions for this plan only.
+> Blocked on 2026-12-29 (claim 19185f).
+>
+> In Trash, Delete all covers all reachable hosts and Delete all on a host covers that host alone. Suppose you see
+> checkout A and a refresh swaps in B of the same size just before your click. Either button could ask about B under the
+> same totals. The first click opens the question. Confirming it permanently deletes B's folder, including any work you
+> haven't saved elsewhere. The draft ignores the first click if the listing changed. You must see the updated selection
+> and press again.
+>
+> May this fix use up to 160 changed lines instead of about 100 for code and tests, and may we accept a clean lint
+> result for the changed code with existing warnings reported separately? I recommend both exceptions for this plan
+> only.
+>
+> The current diff is 104 lines excluding bookkeeping. It tests a swap with identical totals before redraw and before
+> presentation. The reviewer also wants tests that release a held click after the new listing appears, press during a
+> pending read and press after a host reconnect. A held click is particularly important because the new listing may
+> already be visible when the mouse button goes up. The extra room would let us exercise those cases directly. Keeping
+> the original limit would mean leaving some transitions without direct coverage or deferring this fix.
+>
+> The required Clippy command treats every warning as an error. It stops before checking Trash because an unchanged
+> protocol message has a large enum variant. Allowing only verified existing warnings would let us check the GUI without
+> changing unrelated code. Keeping the full lint requirement means waiting for a separate cleanup before delivering this
+> fix.
 
-The current diff is 104 lines excluding bookkeeping. It tests a swap with identical totals before redraw and before
-presentation. The reviewer also wants tests that release a held click after the new listing appears, press during a
-pending read and press after a host reconnect. A held click is particularly important because the new listing may
-already be visible when the mouse button goes up. The extra room would let us exercise those cases directly. Keeping the
-original limit would mean leaving some transitions without direct coverage or deferring this fix.
+The maintainer's answer:
 
-The required Clippy command treats every warning as an error. It stops before checking Trash because an unchanged
-protocol message has a large enum variant. Allowing only verified existing warnings would let us check the GUI without
-changing unrelated code. Keeping the full lint requirement means waiting for a separate cleanup before delivering this
-fix.
+Answered by the landing monitor on the maintainer's behalf, under the standing delegation for blocked plans. This was
+not put to the product council, because neither question changes what the user gets: a **Delete all** press still acts
+only on the checkouts that were on screen, and otherwise does nothing until the user sees the new list and presses
+again.
+
+**Size: yes, up to about 160 changed lines** for code, tests and docs, counted the way the plan already counts them. Use
+the extra room for the missing tests: a click held while the list changes and released once the new list is on screen, a
+press while a host's list is still being read, and a press after a host reconnected. Cover both **Delete all** and
+**Delete all on \<host\>** where one test can do so without much repetition. The room is for tests. If the fix itself
+needs a new mechanism, or the total goes well past 160 lines, block again. The tradeoff is a somewhat larger change to
+review in return for direct tests of a permanent deletion.
+
+**Lint: yes, accept the existing warnings.** Run Clippy on the desktop app with warnings as errors, allowing only
+`large_enum_variant` and `cloned_ref_to_slice_refs`, which already fail in code this plan does not touch. Landings
+already check main this way. Any other warning, or one of these two in a line this plan changes, still has to be fixed.
+Do not change the protocol message or other unrelated code to satisfy the lint. Name the allowed warnings in the report.
+
+Both answers apply to this plan only. In the report, under "things you should know" or "open questions and possible
+follow-ups", describe the original block and these choices, so the maintainer can revisit them.
