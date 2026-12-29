@@ -73,3 +73,90 @@ Whole-stack spec review found an unfinished startup line could displace a crash 
 suppress one, and some controls could be lost. I corrected these and verified them through independent delta reviews,
 including the follow-up fix for progress updates after multiline control strings. The final import cleanup was checked
 locally. The holistic Gemini 4 Neon High wording review found no issues.
+
+### Landing
+
+All three PRs merged. The round also landed shared-control-feedback and chat-transcript-ergonomics.
+
+Since the work began, main had gained session-list-nav-switcher, which changed the session list and quick switcher, and
+mac-second-display-restore, which decides where a Mac window reopens. Neither touches how chat agents report errors. The
+merge conflicts were only in the to-do list and in the index of the user experience effort. I kept every removal and
+corrected the index's counts.
+
+**What I changed.** No behavior changed. I corrected these:
+
+- **The specification promised too much.** It said that a restarted supervisor (the part of Farhelm that runs your
+  sessions on each host) never shows the crash notice for an ending you caused. That holds for Stop. It doesn't hold if
+  the supervisor itself dies in the middle of a Restart or Delete, after ending the agent but before saving that. The
+  next one can't tell why the agent ended, so the chat can show "Last output before the agent ended". The specification
+  now says so. The report's sentence that Stop, Restart and Delete suppress the notice needs the same exception. I left
+  the behavior alone because it takes a badly timed supervisor crash and costs one misleading message.
+- **Small corrections.** Two tests were missing from the specification's lists of what enforces its rules. Three notes
+  about other findings still described the old 40-line limit or the missing error details.
+
+**Reviews.** I read the whole change. Four fresh reviewers checked it against the whole specification, because it edits
+security rules, and another compared it with the round's other two plans and with what main had gained. They found the
+overstated promise. Fresh reviewers then checked my corrections, and the final version had nothing left to fix.
+
+**Leftovers.** Reviewers found both by reading the code. Neither is on the to-do list, and I recommend no follow-up for
+either.
+
+- **A Stop that failed.** Suppose Stop fails and the agent keeps running. If the supervisor then restarts and the agent
+  later crashes, the chat shows no last output, because the supervisor still has the Stop on record. The report mentions
+  this kind of gap only for Restart and Delete. I left it because it needs three rare events, and the plan chose to rely
+  on that record.
+- **A new startup message.** To keep color codes out of the output, chat agents no longer get a terminal type when they
+  start. You agreed to that during planning, but the report doesn't mention it. If your shell's startup files run `tput`
+  without checking for a terminal, its complaint can appear among the startup messages. It disappears once the agent is
+  ready. I left it because it follows from that decision and goes away by itself.
+
+The executor's suggested check of the "status 128" message remains the best next step from this plan.
+
+**Run at landing.** The slow checks ran on Linux cloud machines, because the test worker couldn't be reached. They
+covered all three plans together, on the finished version unless I say otherwise.
+
+- All 7,831 of the desktop app's unit tests passed (`6a1e4f5a-6945-45c0-a5f9-887f715e7dab`). Another 28 tests run only
+  on request. Most are speed measurements, and a few are parts of the screenshot comparison.
+- The screenshot comparison passed (`8a495644-cf4c-45dc-9383-7498bb3250a2`). No executor had compared the three plans
+  together.
+- All 3,225 of the supervisor's tests and the end-to-end tests for chat, checkouts and launches passed
+  (`8ca25aea-b732-4d24-9f5c-c7048fcb8f9f`). One of them skipped itself because the machine had no zsh. It passed in a
+  second run with zsh (`2047c98c-87a0-460d-bce3-3ee7ff35a239`). The first run was before my corrections, but in the code
+  these tests cover the corrections only added two blank lines.
+- I also ran the two tests of the scrolling fix I made to chat-transcript-ergonomics (its own landing notes explain it)
+  with one part of the fix taken out at a time. Both failed without the main part. Without the part for output that has
+  nothing after it, the test that covers that case failed (`9ee9a0c7-681b-47c3-909b-d12d5b9f98a8`,
+  `e2fc2404-fbe2-4e06-a1fe-bf6038739721`).
+- The lint passed for the desktop app, the supervisor and the `farhelm` command. I allowed three kinds of warning that
+  main already had (`large_enum_variant`, `err_expect` and `cloned_ref_to_slice_refs`), because fixing them means
+  changing code these plans don't touch.
+- The tests of the script that agents use to drive the desktop app passed, all 98 of them. They also ran before my
+  corrections, which don't touch what the script uses. These tests don't keep a run id.
+- The specification, changelog, instruction, to-do list, test delay, formatting and whitespace checks passed.
+
+```sh
+cargo nextest run --locked -p farhelm-gui --lib
+cargo nextest run --locked -p farhelm-supervisor -p farhelm --lib \
+  --test spare_builder --test agent_host_entry --test e2e -E '<selection>'
+cargo nextest run --locked -p farhelm-gui --lib \
+  -E 'test(correcting_an_expanded_command_to_failed) | test(a_command_finishing_keeps_the_body)'
+scripts/boat/boat-tests.ts goldens --lease <lease> --out <directory>
+cargo clippy --locked -p farhelm-gui --all-targets -- -D warnings <3 older lints off>
+cargo clippy --locked -p farhelm-supervisor -p farhelm --all-targets -- \
+  -D warnings <3 older lints off>
+python3 -B scripts/test-gui-agent.py
+python3 -B scripts/spec-for check
+python3 releasing/check-changelog.py format
+python3 scripts/check-agents-md.py
+python3 -B scripts/todo-picker.py check
+python -B scripts/check-test-sleeps.py
+rustfmt --edition 2024 --check <changed Rust files>
+dprint check <changed Markdown files>
+git diff --check
+```
+
+**Reused.** Nothing from the executor. The tests in the executor's report ran again as part of the supervisor's tests.
+
+**Skipped.** I didn't run the rest of the end-to-end tests, because the change only affects chat sessions and preparing
+their folders. I didn't try it against a real Antigravity or Codex. That costs money, and the tests replay their
+messages.
