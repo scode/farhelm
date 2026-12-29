@@ -85383,3 +85383,23 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   `review_feedback_queue/INDEX.md` entry with no code or spec change.
 - Execution: change `mrlsppnqlorwvvznyvznyrkwsytqvoko`, bookmark `triage/discard-highest-7`,
   [#7236](https://github.com/scode/farhelm/pull/7236/changes).
+
+## moved-state-wrong-supervisor.md
+
+- Outcome: `fix spec`
+- Assessment: Confirmed on main (`2f226eacb`) by reading `crates/farhelm-supervisor/src/service/core.rs:1549-1575`,
+  `crates/farhelm-helm/src/provisioning/service.rs:2725-2785, 3048-3056`, `backend.rs:4235-4255, 4377-4379, 4548-4552`,
+  and `macos.rs:312-355`, not reproduced. Repointing a symlinked state directory while the installed system supervisor
+  keeps holding its lock on the old folder and starting a second supervisor by hand on the new target lets remote
+  uninstall resolve `--state-dir` through today's symlink and stop the unchecked system supervisor. Modern scoped
+  sessions survive; active session loss is not established. Bucket: `highest`.
+- Decision: Maintainer chose "Accept this symlink-repoint edge case in the specification" (`fix spec`) on 2026-12-28.
+  Update `crates/farhelm-helm/src/provisioning/CONTRACT.md` R-Y1A56.
+- Completion criteria: Explicitly document in `crates/farhelm-helm/src/provisioning/CONTRACT.md` R-Y1A56 that repointing
+  a running supervisor's symlinked state directory while starting a second supervisor on the new target is accepted as
+  outside remote uninstall's service-matching guarantee, with its rationale (modern sessions survive, and remote live
+  lock verification across platforms adds disproportionate complexity for an unsupported setup).
+- Planning correction (2026-12-29): macOS hosts survive. Linux stops the whole control group.
+- Execution: change `qmxwkrnolomqmzvkppyvpzlpumxvlvol`, bookmark
+  `plan/highest-triage-spec-clarifications/01-moved-state-wrong-supervisor`,
+  [#7243](https://github.com/scode/farhelm/pull/7243/changes).

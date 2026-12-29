@@ -429,7 +429,7 @@ rule here that starts "Beyond R-..." adds to that product rule.
   (accepted gap in detail).
 - R-Y1A56: A connected host needs its supervisor service running (the Linux unit or the Mac's loaded job) on the state
   directory of the supervisor the helm is connected to; any other case, an unreadable process or directory included, is
-  refused (narrow accepted gap in detail).
+  refused (narrow accepted gaps in detail).
 - R-G0382: For a connected host, Uninstall requires the fresh probe to report exactly the recorded identity, a missing
   one included.
 - R-ESM6M: The unit systemd loaded, or the plist launchd loaded, must be the planned service file after home
@@ -1197,6 +1197,16 @@ R-F8F56. A service with no running process, or whose directory cannot be read or
 
 Accepted gap: a service that is just failing to start on the directory a hand-started supervisor already holds can match
 for a moment.
+
+Remote uninstall also accepts the risk of stopping the wrong supervisor if someone repoints the running service's state
+directory symlink and starts a second supervisor by hand on the new target. Inspection resolves the service's
+`--state-dir` through today's symlink. It can therefore check the second supervisor's sessions and stop the first
+supervisor.
+
+On macOS, `launchctl bootout` leaves the first supervisor's terminal and agent hosts running (R-KZKK4, R-NX6ZY). On
+Linux, the unit's control-group stop after `daemon-reload` ends those hosts and hangs up their sessions (R-69HF6,
+R-VFTYR, R-SCDAF). Running two supervisors on one account while repointing a live state directory symlink is unsupported
+(R-S2AWK). Verifying the live lock remotely across platforms would add disproportionate complexity for that setup.
 
 enforced_by: test:/crates/farhelm-helm/src/provisioning.rs::uninstall_refuses_hosts_whose_removal_farhelm_does_not_own,
 test:macos.rs::inspection_reads_the_running_jobs_state_directory, review

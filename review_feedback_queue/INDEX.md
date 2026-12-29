@@ -26,9 +26,6 @@ consequences.
 - [`dedicated-hook-receipt-check.md`](dedicated-hook-receipt-check.md) — Uninstall can tell you to delete a file it
   wrongly identifies as an Antigravity plugin folder. Following the advice could delete your own file.
 
-- [`moved-state-wrong-supervisor.md`](moved-state-wrong-supervisor.md) — After a folder move, uninstall can stop the
-  host service even though Farhelm checked the sessions of a different supervisor started by hand.
-
 - [`nested-linux-supervisor-scope.md`](nested-linux-supervisor-scope.md) — A supervisor opened inside a Linux session
   can still exit with that session.
 
