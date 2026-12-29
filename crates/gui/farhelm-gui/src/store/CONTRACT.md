@@ -322,9 +322,13 @@ the last known title and host display name for that full session key. Use them o
 missing. Neither label decides whether a message is at risk. While a launch with a first message is pending, the new
 session isn't known yet, so the same facts may be kept for every row listed in that time. Which of those answers counts
 is documented at `drafts::observe_launch` and `drafts::begin_launch_lookup`. A row in the store always takes precedence
-over anything kept. A UI reset discards it all.
+over anything kept. A UI reset discards it all. For returning `/clear`-held prompts when another Farhelm installation
+takes over a host (R-A70GF), `drafts::PromptDrafts` may also keep the host registry ID for each session key that owns an
+outbox, reading the live session row first and discarding it on a UI reset.
 
-enforced_by: test:crates/gui/farhelm-gui/src/desktop/tests.rs::quit_names_filtered_sessions_and_follows_renames,
+enforced_by:
+test:crates/gui/farhelm-gui/src/direct_agent/tests/clear_hold.rs::takeover_finds_hidden_outboxes_only_in_the_current_ui,
+test:crates/gui/farhelm-gui/src/desktop/tests.rs::quit_names_filtered_sessions_and_follows_renames,
 test:crates/gui/farhelm-gui/src/desktop/tests.rs::a_reset_forgets_filtered_exit_labels,
 test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::waiting_forms_follow_the_source_title_until_it_disappears,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::a_recent_agent_returns_before_its_filtered_row_and_goes_on_proven_removal,

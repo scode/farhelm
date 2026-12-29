@@ -49,25 +49,25 @@ part's; how the surface keeps them is in `INTERNALS.md`.
   separately for reboot recovery (R-F20D9). A take-back waits for its own answer. For a saved prompt listed as
   undelivered or uncertain, use the host's text under Up, keeping local text if the host omitted it and only while
   listed. During a `/clear`, hold prompts for the next conversation only. Require exactly one advance in the same known
-  run and explain a skipped conversation when giving them back. Send only when live and able to send to that
-  conversation, otherwise give them back as detailed below. On reattach, settle by ID from the whole prompt record and
-  undelivered list (table in detail). A prompt that never arrived goes back into an empty, editable box on an open
-  surface, otherwise to history. One that may have arrived goes to history as possibly delivered. One note names the
-  first and counts the others. Give missing files their own unclamped reminder directly below it, even under an open
-  form. While closed, count them in the note instead. Offer Up for recallable returns in history, even for one unsent
-  message after a disconnect. While a slash menu takes the arrows or a permission request waits over an empty editor,
-  name history without Up. Hide Up while a form replaces the editor (R-YC4WY). Restore the hint when available. A
-  put-back note retires when the editor empties (no text or chips), when the closed status line replaces the editor, on
-  `/clear`, or when leaving a walk displaces that draft into history (keep the count of the others). Refused setting
-  changes and ones leaving that draft's chips keep it. Setting changes leave every other note about prompts intact. Give
-  any count of others before the quote. While closed offer neither Up nor re-attaching. Up can recall files alone while
-  their paths survive. Keep available labels and recordings with the matching prompt even after settlement. Name known
-  missing files and count the rest (closed case above). Unsaved copies go with the UI session (replay and editing gaps
-  in detail). After a reconnect, use one separate note for unresolved stops, setting changes, `/clear` and take-backs.
-  Quote refusals the reconnect would erase without guessing what they answered. Never retry. See detail for pending
-  changes, delivery, dismissal and run changes. Apply the same draft retirement rule to an acknowledged `/permission`.
-  While Replace holds the editor read-only (R-DEXZZ), put returns and refused `/clear` commands in history and omit the
-  Up hint.
+  run and explain a skipped conversation when giving them back. Give them back as unsent if another Farhelm installation
+  takes over the host. Send only when live and able to send to that conversation, otherwise give them back as detailed
+  below. On reattach, settle by ID from the whole prompt record and undelivered list (table in detail). A prompt that
+  never arrived goes back into an empty, editable box on an open surface, otherwise to history. One that may have
+  arrived goes to history as possibly delivered. One note names the first and counts the others. Give missing files
+  their own unclamped reminder directly below it, even under an open form. While closed, count them in the note instead.
+  Offer Up for recallable returns in history, even for one unsent message after a disconnect. While a slash menu takes
+  the arrows or a permission request waits over an empty editor, name history without Up. Hide Up while a form replaces
+  the editor (R-YC4WY). Restore the hint when available. A put-back note retires when the editor empties (no text or
+  chips), when the closed status line replaces the editor, on `/clear`, or when leaving a walk displaces that draft into
+  history (keep the count of the others). Refused setting changes and ones leaving that draft's chips keep it. Setting
+  changes leave every other note about prompts intact. Give any count of others before the quote. While closed offer
+  neither Up nor re-attaching. Up can recall files alone while their paths survive. Keep available labels and recordings
+  with the matching prompt even after settlement. Name known missing files and count the rest (closed case above).
+  Unsaved copies go with the UI session (replay and editing gaps in detail). After a reconnect, use one separate note
+  for unresolved stops, setting changes, `/clear` and take-backs. Quote refusals the reconnect would erase without
+  guessing what they answered. Never retry. See detail for pending changes, delivery, dismissal and run changes. Apply
+  the same draft retirement rule to an acknowledged `/permission`. While Replace holds the editor read-only (R-DEXZZ),
+  put returns and refused `/clear` commands in history and omit the Up hint.
 - R-48NJ4: An undecodable binary frame, a repeated ID in the undelivered list or a catch-up shape breach (one snapshot,
   then the complete prompt record and list before any live event or replay marker) is a protocol fault the surface
   restarts on the terminal's fault ladder, ending on a red "Agent stream error" band. If no snapshot arrives within 60 s
@@ -268,11 +268,12 @@ The app holds prompts from the moment it asks for a `/clear` and while the super
 agent to name the new conversation. They show as `sending…`. Escape can take one back locally. Only a snapshot with
 exactly one advance in the same known run identifies the new conversation. If the number skips ahead, give the prompts
 back as unsent and explain that the conversation changed again. Send the held prompts to it in order once the surface is
-live and no longer inert, even during setup. Give them back instead if the run closes, the run or conversation changes
-again, or another clear is already waiting for a conversation or starts before they go out. Prompts typed during that
-setup go straight to the host too. Keep them held on the same run and number while the clear still waits. Give them back
-in every other case, including a refused clear or one that ends without a new snapshot. A prompt the host has no room
-for comes back too.
+live and no longer inert, even during setup. Give them back instead if another Farhelm installation takes over the host
+(leaving ordinary network disconnects holding them), if the run closes, if the run or conversation changes again, or if
+another clear is already waiting for a conversation or starts before they go out. Prompts typed during that setup go
+straight to the host too. Keep them held on the same run and number while the clear still waits. Give them back in every
+other case, including a refused clear or one that ends without a new snapshot. A prompt the host has no room for comes
+back too.
 
 Giving prompts back puts the oldest into the open surface's empty, editable box, including its chips under the names
 they showed and its recordings (R-Q6JN1). For a take-back from a queue listing, use the retained chip names for the
@@ -339,7 +340,11 @@ Accepted gap: outside a history walk, replacing the entire put-back prompt's tex
 paste (such as Select All followed by typing or pasting) never empties the editor, so the put-back note stays until the
 editor empties, a prompt or command clears the note, or the closed status line replaces the editor.
 
-enforced_by: test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::reboot_queue_follows_reconnect_and_an_empty_update,
+enforced_by:
+test:crates/gui/farhelm-gui/src/direct_agent/tests/clear_hold.rs::takeover_finds_hidden_outboxes_only_in_the_current_ui,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/clear_hold.rs::a_network_outage_keeps_the_clear_hold,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/clear_hold.rs::takeover_returns_even_ready_prompts_before_the_veil_lifts,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::reboot_queue_follows_reconnect_and_an_empty_update,
 test:tests.rs::replace_sends_a_refused_prompt_to_history, test:tests.rs::replace_sends_a_refused_clear_to_history,
 test:tests.rs::a_prompt_cut_off_by_a_reconnect_returns_to_the_editor_and_is_not_resent,
 test:tests.rs::a_cut_off_prompt_offers_up_except_while_the_menu_takes_it,

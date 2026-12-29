@@ -544,3 +544,190 @@ fn messages_held_for_clear_use_only_the_room_left_in_the_new_queue(cx: &mut Test
     assert_eq!(h.sent(), [send_prompt("fits")]);
     assert_eq!(h.draft_text(), "too many");
 }
+
+/// Push through the channel so the test catches a read of the old state.
+fn host_state(h: &mut Harness<'_>, state: Option<farhelm_proto::ui_channel::HostStateView>) {
+    let mut hosts = hosts_naming("build-box");
+    if let Some(state) = state {
+        let host = hosts
+            .entries
+            .iter_mut()
+            .find(|row| row.value["id"] == 2)
+            .unwrap();
+        host.value["state"] = serde_json::to_value(state).unwrap();
+    }
+    h.helm.push(farhelm_proto::ui_channel::CollectionChanges {
+        collection: hosts.collection,
+        meta: hosts.meta,
+        upsert: hosts.entries,
+        remove: vec![],
+    });
+    settle(h.cx);
+}
+
+/// A replacement clear can reach exactly the same conversation number.
+fn takeover(h: &mut Harness<'_>) {
+    host_state(
+        h,
+        Some(farhelm_proto::ui_channel::HostStateView::OwnedElsewhere {
+            host_identity: "identity2".into(),
+            owner: farhelm_proto::HelmOwnerRefusal {
+                tag: "other".into(),
+                owner_revision: "rev".into(),
+                connected: true,
+                last_connected_at: 1,
+            },
+            suspending_observed_at: None,
+        }),
+    );
+}
+
+/// Neither a pending clear nor a batch ready under the veil may send on take-back.
+/// Even an occupied editor must leave both messages recoverable with their files.
+#[gpui::test]
+fn takeover_returns_even_ready_prompts_before_the_veil_lifts(cx: &mut TestAppContext) {
+    use crate::direct_agent::view::{Delivery, unavailable_messages};
+    for (ready, occupied) in [(false, false), (true, false), (false, true), (true, true)] {
+        let mut app = cx.new_app();
+        let mut h = harness_with(&mut app, vec![hosts_naming("build-box")]);
+        h.attach(conversation(OLD, Some(clear(false))));
+        h.choose();
+        h.attach_file(real_file(), "/srv/notes");
+        submit_held(&mut h, "first");
+        submit_held(&mut h, "second");
+        if occupied {
+            h.type_in("draft");
+        }
+        let view = h.view.clone();
+        h.cx.update(|_, cx| view.update(cx, |view, cx| view.set_inert(true, cx)));
+        if ready {
+            reconnect(&mut h, conversation(OLD + 1, None));
+        }
+        assert_eq!(h.in_flight(), ["first", "second"]);
+        takeover(&mut h);
+        assert_eq!(h.draft_text(), if occupied { "draft" } else { "" });
+        let row = serde_json::from_value(test_support::session_entry("s1").value).unwrap();
+        let items = h.read(|_, cx| unavailable_messages("s1", &row, cx));
+        let mut items = items.into_iter();
+        if occupied {
+            let draft = items.next().unwrap();
+            assert_eq!(draft.text, "draft");
+            assert_eq!(draft.delivery, Delivery::Draft);
+        }
+        for text in ["first", "second"] {
+            let item = items.next().unwrap();
+            assert_eq!(item.text, text);
+            assert_eq!(item.delivery, Delivery::NotSent);
+        }
+        assert!(items.next().is_none());
+        host_state(&mut h, None);
+        reconnect(&mut h, conversation(OLD + 1, None));
+        h.cx.update(|_, cx| view.update(cx, |view, cx| view.set_inert(false, cx)));
+        h.present();
+        assert!(h.sent().is_empty());
+        if occupied {
+            assert_eq!(h.draft_text(), "draft");
+            assert_eq!(h.history(), ["first", "second"]);
+            h.choose();
+            keys(h.cx, "up up");
+        } else {
+            assert_eq!(h.history(), ["second"]);
+        }
+        assert_eq!(h.draft_text(), "first");
+        assert_eq!(h.read(|v, _| v.chips()), ["/srv/notes"]);
+        app.quit();
+    }
+}
+
+/// An ordinary outage leaves the immediate successor eligible for delivery.
+#[gpui::test]
+fn a_network_outage_keeps_the_clear_hold(cx: &mut TestAppContext) {
+    let mut h = harness_with(cx, vec![hosts_naming("build-box")]);
+    start_clear(&mut h);
+    submit_held(&mut h, "mine");
+    host_state(
+        &mut h,
+        Some(farhelm_proto::ui_channel::HostStateView::Unreachable {
+            cause: "transport-failure".into(),
+            last_error: "offline".into(),
+        }),
+    );
+    host_state(
+        &mut h,
+        Some(farhelm_proto::ui_channel::HostStateView::Connecting {
+            attempt: 1,
+            stage: farhelm_proto::ui_channel::ConnectionStage::ConnectingToHost,
+            last_error: None,
+        }),
+    );
+    host_state(&mut h, None);
+    reconnect(&mut h, conversation(OLD + 1, None));
+    assert_eq!(h.sent(), [send_prompt("mine")]);
+}
+
+/// A filter can remove the only row linking an outbox to its host. Exercise both a known
+/// host and an outbox created before its row arrived. Neither may follow a UI reset.
+#[gpui::test]
+fn takeover_finds_hidden_outboxes_only_in_the_current_ui(cx: &mut TestAppContext) {
+    use crate::drafts;
+    use farhelm_proto::ui_channel::{Collection, CollectionChanges, ListCounts};
+    let mut sessions = test_support::sessions(&["s1", "hidden", "other"]);
+    sessions.entries[0] = direct_sessions().entries.remove(0);
+    sessions.entries[2].value["host"] = serde_json::json!(1);
+    let mut h = harness_with_sessions(cx, sessions, vec![hosts_naming("build-box")]);
+    start_clear(&mut h);
+    submit_held(&mut h, "mounted");
+    let listed = |key: &str, cx: &gpui::App| {
+        crate::session::current_store(cx)
+            .unwrap()
+            .read(cx)
+            .collections()
+            .get::<farhelm_proto::ui_channel::SessionRow>(key)
+            .is_some()
+    };
+    assert!(!h.read(|_, cx| listed("late", cx)));
+    let [hidden, late, other] =
+        h.cx.update(|_, cx| ["hidden", "late", "other"].map(|key| drafts::outbox(key, cx)));
+    h.helm.push(CollectionChanges {
+        collection: Collection::Sessions,
+        meta: test_support::meta(&["s1", "hidden", "other", "late"]),
+        upsert: vec![test_support::session_entry("late")],
+        remove: vec![],
+    });
+    settle(h.cx);
+    assert!(h.read(|_, cx| listed("late", cx) && listed("hidden", cx)));
+    let mut meta = test_support::meta(&["s1", "other"]);
+    meta.counts = Some(ListCounts {
+        total: 4,
+        matching: Some(2),
+        truncated: false,
+    });
+    h.helm.push(CollectionChanges {
+        collection: Collection::Sessions,
+        meta,
+        upsert: vec![],
+        remove: vec!["hidden".into(), "late".into()],
+    });
+    settle(h.cx);
+    assert!(h.read(|_, cx| !listed("late", cx) && !listed("hidden", cx)));
+    for outbox in [&hidden, &late, &other] {
+        outbox.hold_without_view();
+    }
+    takeover(&mut h);
+    assert_eq!(h.draft_text(), "mounted");
+    assert!(!hidden.return_held());
+    assert!(!late.return_held());
+    assert!(other.return_held());
+    h.helm.break_channel();
+    settle(h.cx);
+    h.helm.connect(vec![
+        direct_sessions(),
+        empty_preferences(),
+        hosts_naming("build-box"),
+    ]);
+    settle(h.cx);
+    let fresh = h.cx.update(|_, cx| drafts::outbox("hidden", cx));
+    fresh.hold_without_view();
+    takeover(&mut h);
+    assert!(fresh.return_held());
+}

@@ -61,3 +61,5 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   hide the row before Quit or Replace checks it. Source: plan `visible-quit-warnings`.
 - 2026-12-28 (R-B403W): permission changes and a `/clear` that restores permissions are helm commands rather than chat
   input, so their uncertain outcomes joined the list. Source: plan `prompt-setting-help`.
+- 2026-12-29 (R-H800G): a filter can hide a chat before the user starts a clear. The outbox may keep the host ID so a
+  takeover still reaches that chat. See plan `host-takeover-mid-clear-hold`.
