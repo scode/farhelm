@@ -40,6 +40,38 @@ fn reflow_keeps_the_ordinary_line_floor() {
     }
 }
 
+/// One shrink must fit even when history is full and the largest supported screen
+/// moves all but its last row into scrollback. The last-column marks charge each
+/// line its full width and distinguish the original history from the former screen.
+#[test]
+fn a_full_maximum_screen_fits_above_a_full_history() {
+    let mut em = Emulator::with_content_budget(
+        Size {
+            columns: 1000,
+            lines: 1000,
+        },
+        5,
+    );
+    // Five ordinary lines buy one 1,000-cell history row.
+    feed(&mut em, b"\x1b[1000GH\r\n");
+    feed(&mut em, &b"\x1b[1000GS\r\n".repeat(999));
+    feed(&mut em, b"\x1b[1000GZ");
+    let grid = em.term().grid();
+    assert_eq!(grid.history_size(), 1);
+    assert_eq!(grid[Line(-1)][Column(999)].c, 'H');
+    assert!(!em.history_trimmed());
+
+    resize(&mut em, 1000, 1);
+    let grid = em.term().grid();
+    assert_eq!(grid.history_size(), 1000);
+    assert_eq!(grid[Line(-1000)][Column(999)].c, 'H');
+    for line in -999..0 {
+        assert_eq!(grid[Line(line)][Column(999)].c, 'S');
+    }
+    assert_eq!(grid[Line(0)][Column(999)].c, 'Z');
+    assert!(!em.history_trimmed());
+}
+
 /// Blank logical lines still cost space. Neither the reflow of a hidden primary screen nor
 /// a return to it should count as a scroll, but the next real blank line must displace one.
 #[test]

@@ -1158,8 +1158,9 @@ pub struct TerminalState {
     /// with OSC 11. Never a palette index or `-1`.
     #[serde(deserialize_with = "present")]
     pub default_bg: Option<Color>,
-    /// Show the loss notice when output displaced older history or
-    /// recovery couldn't keep it all. A reflow alone doesn't set this.
+    /// Show the loss notice when output or the resize surplus cap displaced
+    /// older history, or recovery couldn't keep it all (R-1Q9ZE). A reflow
+    /// that stays within the cap doesn't set this.
     pub history_trimmed: bool,
     /// The content limit displaced older output. A journal gap takes precedence
     /// because it can also affect the visible screen and the program's modes.

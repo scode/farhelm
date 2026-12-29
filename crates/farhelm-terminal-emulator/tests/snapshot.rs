@@ -2574,6 +2574,126 @@ fn checkpoint_and_output_loss_survive_together() {
     assert!(!restored.history_trimmed());
 }
 
+/// Two in-place redraws put 1,600,000 cells into history without scrolling.
+/// Each 1,000-cell line wraps to five rows. The last 200 lines fill the
+/// viewport, where erasing their wrap flags keeps them from rejoining on
+/// widening. The caller supplies a five-line budget (1,000 cells).
+fn redraw_past_resize_limit(em: &mut Emulator) {
+    let scrolled = em.term().grid().lines_scrolled_into_history();
+    common::resize(em, 1000, 1000);
+    assert_eq!(em.term().grid().history_size(), 0);
+    assert!(!em.term().grid().history_evicted());
+
+    // A mark in the last column charges the whole line. Give line 600
+    // its own mark so the second shrink has to keep the right suffix.
+    for mark in ['A', 'B'] {
+        feed(em, b"\x1b[H\x1b[J");
+        for row in 1..=1000 {
+            let last = if mark == 'A' && row == 600 { 'X' } else { mark };
+            feed(em, format!("\x1b[{row};1000H{last}").as_bytes());
+        }
+        feed(em, b"\x1b[H");
+        common::resize(em, 200, 1000);
+        if mark == 'A' {
+            assert_eq!(em.term().grid().history_size(), 4000);
+            assert!(!em.term().grid().history_evicted());
+            feed(em, b"\x1b[H\x1b[J");
+            common::resize(em, 1000, 1000);
+            assert_eq!(em.term().grid().history_size(), 800);
+            assert_eq!(em.term().grid()[Line(-201)][Column(999)].c, 'X');
+            assert!(!em.term().grid().history_evicted());
+        }
+    }
+    // 1,001,000 cells fit in 5,005 rows. The first five hold line 600.
+    let grid = em.term().grid();
+    assert_eq!(grid.lines_scrolled_into_history(), scrolled);
+    assert_eq!(grid.history_size(), 5005);
+    assert_eq!(grid[Line(-5001)][Column(199)].c, 'X');
+    assert_eq!(grid[Line(-1)][Column(199)].c, 'B');
+    assert!(grid.history_evicted());
+    assert!(em.history_trimmed());
+}
+
+/// A full checkpoint used to lose rows on restart because the live grid kept
+/// more than recovery allowed. The two must agree on both history and notice.
+#[test]
+fn redraws_hit_the_live_limit_before_a_full_checkpoint() {
+    let mut em = Emulator::with_content_budget(
+        Size {
+            columns: 1000,
+            lines: 1000,
+        },
+        5,
+    );
+    redraw_past_resize_limit(&mut em);
+    assert!(em.history_limited());
+    let full = em.snapshot(MAX).unwrap();
+    assert_eq!(&full.blob[..6], b"FHTS\x00\x02");
+    assert_eq!(full.dropped_history_lines, 0);
+    assert!(!full.dropped_screens);
+    let restored = Emulator::restore_with_content_budget(&full.blob, 5)
+        .unwrap()
+        .emulator;
+    let changes = diff(&em, &restored);
+    assert!(changes.is_empty(), "{changes:?}");
+    assert!(restored.history_limited());
+}
+
+/// A legacy checkpoint has no resize credit. Its one-time cut must not
+/// prevent the upgraded terminal from keeping the normal live surplus.
+#[test]
+fn a_v1_upgrade_gets_resize_surplus_only_after_restore() {
+    let mut old = emulator(10, 1);
+    feed(&mut old, b"a\r\nb\r\nc\r\nd\r\ne\r\nf\r\n");
+    assert_eq!(old.term().grid().history_size(), 6);
+    let blob = old.snapshot(MAX).unwrap().blob;
+    assert_eq!(&blob[..6], b"FHTS\x00\x01");
+    let mut em = Emulator::restore_with_content_budget(&blob, 5)
+        .unwrap()
+        .emulator;
+    assert_eq!(em.term().grid().history_size(), 5);
+    assert_eq!(em.term().grid()[Line(-5)][Column(0)].c, 'b');
+    assert!(em.history_limited());
+    feed(&mut em, b"\x1b[3J");
+    assert!(!em.history_trimmed());
+    redraw_past_resize_limit(&mut em);
+    assert!(em.history_limited());
+}
+
+/// Resizing cannot spend a checkpoint countdown. It can displace the oldest
+/// content when a wrapped line has already spent the count, releasing the
+/// last tick and leaving only the ordinary history limit notice.
+#[test]
+fn resize_eviction_respects_the_checkpoint_countdown() {
+    let mut live = Emulator::with_content_budget(
+        Size {
+            columns: 10,
+            lines: 1,
+        },
+        5,
+    );
+    feed(&mut live, &b"a\r\n".repeat(5));
+    assert!(!live.history_trimmed());
+    let full = live.snapshot(MAX).unwrap();
+    let cut = live.snapshot(full.blob.len() - 1).unwrap();
+    assert_eq!(cut.dropped_history_lines, 1);
+    for spent in [false, true] {
+        let mut em = Emulator::restore_with_content_budget(&cut.blob, 5)
+            .unwrap()
+            .emulator;
+        assert_eq!(em.trim_remaining(), Some(5));
+        if spent {
+            let before = em.term().grid().lines_scrolled_into_history();
+            feed(&mut em, &[b'x'; 60]);
+            assert_eq!(em.term().grid().lines_scrolled_into_history(), before + 5);
+            assert_eq!(em.trim_remaining(), Some(1));
+        }
+        redraw_past_resize_limit(&mut em);
+        assert_eq!(em.trim_remaining(), if spent { None } else { Some(5) });
+        assert_eq!(em.history_limited(), spent);
+    }
+}
+
 /// A header can claim that millions of independent blank lines came from a resize.
 /// Keep at most the budget and one maximum viewport so widening cannot multiply
 /// such a claim into millions of full-width rows.

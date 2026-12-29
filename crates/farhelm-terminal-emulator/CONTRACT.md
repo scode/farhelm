@@ -2,6 +2,7 @@
 summary = "The supervisor's terminal emulator over patched vendored alacritty/vte: query answers, modes, Unicode width policy and accepted gaps, the per-terminal memory budget; and the snapshot format (every shipped version readable forever, goldens never regenerated, blobs untrusted on restore, never fail for size)."
 depends = ["vendor"]
 implements = ["terminal-core","terminal-links","durability-and-upgrades"]
+implements_rules = ["R-KXZG3","R-TK73X","R-YHMHC"]
 
 [[allowance]]
 file = "CONTRACT.md"
@@ -64,7 +65,8 @@ in this crate.
 - R-4QTDA: A restored blob is untrusted: a corrupt or forged one costs a typed error, never a panic, unbounded memory or
   unbounded work.
 - R-GW0RR: A restore refuses screens over its cell bound before allocating anything and drops history beyond it, marked
-  trimmed; the bound is each build's policy, not the format's.
+  trimmed. Live resizes and v2 restores allow 1,000,000 extra cells above the 2,400,000-cell history budget. A v1
+  upgrade starts with no surplus. Each build sets these bounds independently of the format.
 - R-JMPVP: A snapshot is taken only at a clean boundary (parser between sequences, no synchronized update open);
   elsewhere it is refused and the previous snapshot stays.
 - R-ZYGKM: A blob records the character width table it was painted with; a reader with another table restores it anyway
@@ -80,7 +82,8 @@ in this crate.
 **Memory**
 
 - R-B1E1E: One supervisor-side terminal at full scrollback (12,000 lines of 200 columns) is budgeted 80 MiB for ordinary
-  output and bounded at about 190 MiB for hostile output.
+  output and bounded at about 190 MiB for hostile output. Live resizes allow at most 1,000,000 extra cells above the
+  2,400,000-cell history budget.
 - R-Q0KMA: A terminal's cell extras are capped at 64 MiB by a vendored cap no path can exceed; past it marks are
   dropped, colors fall back to the default and links end.
 
@@ -231,7 +234,14 @@ test:tests/snapshot.rs::streams_that_would_take_too_much_work_are_refused
 The two screens and history together must fit `MAX_RESTORE_CELLS`. History also has a `MAX_RESTORE_ROWS` limit of
 4,000,000 rows. This bounds the cost of row storage even at one column. The encoder uses the same limits.
 
+Budgeted terminals allow 1,000,000 extra cells above the 2,400,000-cell content budget on live resize and v2 restore.
+Both drop the oldest rows until the surplus fits and mark history evicted. A v1 upgrade trims to the content budget
+before adopting the live resize allowance. A checkpoint can still drop rows to fit `MAX_RESTORE_CELLS`,
+`MAX_RESTORE_ROWS` or the 16 MiB `MAX_SNAPSHOT` limit (R-AHE63).
+
 enforced_by: test:tests/snapshot.rs::oversized_blobs_are_refused_before_allocating,
+test:tests/snapshot.rs::redraws_hit_the_live_limit_before_a_full_checkpoint,
+test:tests/snapshot.rs::a_v1_upgrade_gets_resize_surplus_only_after_restore,
 test:tests/snapshot.rs::history_past_the_restore_bound_is_dropped_and_marked_trimmed
 
 ### R-JMPVP: Snapshots only at clean boundaries
@@ -263,10 +273,11 @@ test:tests/snapshot.rs::the_last_resorts_still_fit
 The blob carries how many more lines must enter history before the mark ends, so the viewer can say history was trimmed
 until the program clears its history or the history has turned over. In a terminal with a content budget, count new rows
 against the larger of the configured allowance in ordinary lines and the row count at the cut. A narrow window can fill
-that count before anything leaves history. Keep the mark until output has also displaced older content since the cut.
-Resizing alone never advances the count.
+that count before anything leaves history. Keep the mark until output or the resize surplus cap has also displaced older
+content since the cut. Resizing alone never advances the count.
 
 enforced_by: test:tests/snapshot.rs::the_trimmed_mark_survives_restores_with_its_progress,
+test:tests/snapshot.rs::resize_eviction_respects_the_checkpoint_countdown,
 test:tests/snapshot.rs::the_trimmed_mark_ends_when_the_history_has_turned_over,
 test:tests/snapshot.rs::partly_full_snapshots_count_down_a_full_allowance,
 test:tests/snapshot.rs::a_wrapped_line_cannot_expire_a_checkpoint_gap_by_itself
@@ -288,7 +299,13 @@ therefore holds at least 12 terminals per GiB doing ordinary work and at least 5
 once. Each terminal host process is bounded on its own by its journal cap and `MAX_SNAPSHOT`. The crate docs ("Memory
 budget") have the measurements and the arithmetic.
 
+Those figures describe the reference workload before any resize surplus. Repeated redraws between width changes can add
+history without scrolling. Live resizes cap the surplus at 1,000,000 cells above the 2,400,000-cell history budget,
+matching recovery and viewer bounds.
+
 enforced_by: test:tests/memory.rs::typical_output_at_full_scrollback,
+test:tests/history.rs::a_full_maximum_screen_fits_above_a_full_history,
+test:tests/snapshot.rs::redraws_hit_the_live_limit_before_a_full_checkpoint,
 test:tests/memory.rs::ordinary_reflow_uses_the_ordinary_memory_budget,
 test:tests/memory.rs::ordinary_wraps_use_the_ordinary_memory_budget,
 test:tests/memory.rs::combining_marks_and_underline_colors_on_every_cell,

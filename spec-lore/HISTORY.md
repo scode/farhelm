@@ -9,6 +9,12 @@ where a later entry describes one of those decisions at more length, it repeats 
 
 ## Maintainer-confirmed decisions
 
+- 2026-12-28 (R-KXZG3, R-1Q9ZE, R-GW0RR, R-B1E1E, R-H5R7V) The maintainer approved the same 1,000,000-cell surplus for
+  live resizes as for checkpoint recovery. A program can redraw between width changes without ever scrolling, growing
+  history indefinitely. Beyond one maximum screen of surplus, resizing can displace older content and shows the same
+  notice as output eviction. It still does not advance the checkpoint countdown. See triage outcome
+  `trailing-repeated-primary-screen-redraws-across.md`.
+
 - 2026-12-29 (R-ZGZWJ, R-1K60C) A tab could open while the user read the Always allow notes, leaving the change from
   refusing Stop to closing tabs out of sight. On December 28 the maintainer chose to pin a live tab summary above the
   answers (`trailing-stop-card-drop-zero-tab.md`). On December 29 the maintainer confirmed Option A1 for windows too

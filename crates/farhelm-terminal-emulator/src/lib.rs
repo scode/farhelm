@@ -62,7 +62,9 @@
 //! | a full title stack of maximal titles and an OSC left open | 94 MiB | 0 |
 //! | a wide character's head erased on every other cell (a snapshot of fixups) | 56 MiB | 0 |
 //!
-//! These figures describe the reference workload. A narrow grid needs
+//! These figures describe the reference workload before any resize surplus.
+//! Until output scrolls again, resizing can keep up to 1,000,000 more cells
+//! (about 23 MiB at 24 bytes per cell, before row overhead). A narrow grid needs
 //! more row headers for the same text. History stores one default cell
 //! for each run of trailing defaults, so wrapping just the last character
 //! does not add a full row of padding. The memory tests also measure a

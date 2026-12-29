@@ -23,8 +23,8 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
         let template = mem::take(&mut self.cursor.template);
 
         // Farhelm patch: changing height calls scroll_up too. Neither that movement nor
-        // rewrapping is output. Keep the content, even if a smaller screen put us over
-        // budget, and leave the output counter alone for the checkpoint loss notice.
+        // rewrapping is output. Leave the checkpoint loss countdown alone and
+        // charge the reflowed history once the viewport has its final shape.
         let budget = self.budget.take();
         let scrolled = self.lines_scrolled_into_history;
 
@@ -51,7 +51,11 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
             budget.lengths.clear();
             budget.continuing = false;
             budget.used = 0;
-            self.account_history(budget, self.history_size(), usize::MAX);
+            // Farhelm patch: repeated redraws between resizes can add history
+            // without an output scroll. Keep only the surplus that a checkpoint
+            // can restore under the content budget (R-KXZG3, R-GW0RR).
+            let ceiling = budget.limit.saturating_add(budget.resize_surplus);
+            self.account_history(budget, self.history_size(), ceiling);
         }
     }
 

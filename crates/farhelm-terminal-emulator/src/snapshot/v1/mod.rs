@@ -316,7 +316,7 @@ fn container(
     w.buf.extend_from_slice(&MAGIC);
     w.u16(emulator.snapshot_version());
     // A new cut supersedes any earlier eviction. Only a later eviction shows
-    // that output has crossed this checkpoint's new boundary.
+    // that output or the resize surplus cap displaced content after this cut.
     let limited = emulator.uses_content_budget()
         && history == emulator.primary_grid().history_size()
         && emulator.primary_grid().history_evicted();
