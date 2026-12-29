@@ -8,4 +8,3 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [in-flight ee6dab] `keep-replace-warnings-visible.md` — Keep what a Replace would lose in view while its question is answered, and name the session a Replace is about.
 - [complete] `credential-copy-cleanup.md` — Don't leave copies of sign-ins and tokens behind after an interrupted upload, a failed export or a removal.
 - [complete] `chat-sessions-after-failures.md` — Don't lose a chat with unread output in a bulk Replace, or start a second agent when a create is repeated after a restore.
-- [landing 75bb2d] `import-waits-for-recipe-delete.md` — Make a configuration import wait until a recipe Delete has been answered.

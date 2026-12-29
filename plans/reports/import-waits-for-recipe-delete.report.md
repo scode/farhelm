@@ -46,3 +46,46 @@ until cleanup finishes. The same helm check covers builds. A build alone doesn't
 Opus found no code issues. Both reviewers checked the whole change against their assigned specs. I corrected and
 verified comments locally after that review, including citations for what the helm does before and after a reply. The
 final wording review found no issues on either import screen.
+
+### Landing
+
+Farhelm now refuses to import settings while a recipe deletion is still waiting for the helm's answer, so a delayed
+Delete can't remove a recipe you just imported. You start the import again yourself once the helm has answered.
+
+This was the only plan in its round. Since the executor started, main had gained only plan bookkeeping, and moving the
+change onto the latest main altered nothing in it. The executor's full specification review therefore still applied and
+I didn't repeat it. After that review the executor changed only comments. I read the whole change myself, found nothing
+to fix and merged it as delivered.
+
+I also checked whether you could start a Delete after pressing **Import configuration…**, while the file picker is open.
+The import's own dialog covers Settings from that press, so you can't.
+
+I left the executor's three follow-ups alone. The old deletion message that can appear on an imported recipe was
+possible before this plan, and when to clear such messages is a separate choice. The leftover sandbox or container case
+is a different operation with its own feedback entry. The Settings guide is updated only by the docs flow.
+
+**Run at landing.** All 7,619 desktop unit tests passed on a Linux x86_64 cloud machine, because the test worker
+couldn't be reached (`0d7fd5bc-d489-411a-8209-94c49ebef898`). Another 28 run only on request, such as benchmarks and the
+screenshot comparison. The executor had run 99 of these tests and no lint. The lint of the desktop app passed. I turned
+off three style rules that earlier landings found main already breaks. The formatting, whitespace, specification,
+changelog, instruction and test delay checks passed. The Markdown check still reports old entries in the triage archive.
+This change only added its own entry there, and old ones stay as they were written.
+
+**Reused.** The executor's specification, code and wording reviews, as explained above.
+
+**Skipped.** The screenshot comparison, because no test scene shows the new message. The helm's tests and end-to-end
+tests, because only the desktop app changed. I ran nothing on a Mac.
+
+```sh
+cargo nextest run --locked -p farhelm-gui --lib
+cargo clippy --locked -p farhelm-gui --all-targets -- -D warnings \
+  -A clippy::large-enum-variant -A clippy::err-expect -A clippy::cloned-ref-to-slice-refs
+python3 -B scripts/spec-for check
+python3 releasing/check-changelog.py format
+python3 scripts/check-agents-md.py
+python -B scripts/check-test-sleeps.py
+python -B scripts/test-check-test-sleeps.py
+dprint check <changed Markdown files>
+cargo fmt --check
+git diff --check <base> <tip>
+```

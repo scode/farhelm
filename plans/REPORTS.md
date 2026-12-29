@@ -11,3 +11,4 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`copy-unavailable-drafts`](reports/copy-unavailable-drafts.report.md) landed 2026-12-28 in #7178: Copy unfinished messages while a host is offline.
 - [`claude-host-proof`](reports/claude-host-proof.report.md) landed 2026-12-28 in #7184, #7192, #7193, #7194, #7195, #7196, #7197: Test direct Claude launch and recovery without a real account.
 - [`folder-choice-feedback`](reports/folder-choice-feedback.report.md) landed 2026-12-28 in #7187, #7188: Ignore clicks on replaced Folder choices and explain folders skipped by Browse.
+- [`import-waits-for-recipe-delete`](reports/import-waits-for-recipe-delete.report.md) landed 2026-12-29 in #7217: Make a configuration import wait until a recipe Delete has been answered.
