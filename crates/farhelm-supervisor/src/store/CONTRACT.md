@@ -586,6 +586,9 @@ can't all be listed count as such a sign. With any of them the session and its p
 says that the refusal was not recorded. Activity times are not among the signs. Known gap: a session that ran can show
 none of them, for example when a reboot interrupted it before its launch was confirmed, and is then removed.
 
+Why: a reboot also marks a create that never started as interrupted. The row alone cannot distinguish the two. Removing
+an untouched entry lets Farhelm record the refusal and settle the retry reservation instead of leaving it pending.
+
 enforced_by: test:crates/farhelm-supervisor/src/store.rs::a_refused_retry_rollback_spares_a_session_that_shows_a_launch,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_refused_retry_keeps_a_session_with_a_later_or_unlisted_launch,
 test:crates/farhelm-supervisor/src/store.rs::a_refused_retry_rollback_spares_a_restarted_session,

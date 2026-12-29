@@ -85518,3 +85518,20 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: change `uutwzsqzlplkuouvmqvszxwpsovszrmo`, bookmark
   `plan/highest-triage-spec-clarifications/07-recovered-chat-single-check`,
   [#7249](https://github.com/scode/farhelm/pull/7249/changes).
+
+## refused-retry-no-launch-sign.md
+
+- Outcome: `fix spec`
+- Assessment: Confirmed on main (`2f226eacb`) by reading
+  `crates/farhelm-supervisor/src/service/core.rs:11548-11610, 12398-12438` and `store.rs:3786-3796, 7349-7407`, not
+  reproduced live. `#7223` added `later_launch_evidence`; `store/CONTRACT.md` R-DS43B already names the reboot known gap
+  and `store/HISTORY.md` records maintainer acceptance on 2026-12-24 and 2026-12-28, but R-DS43B's own detail text lacks
+  a `Why:`. Bucket: `high` (listed in `highest`).
+- Decision: Maintainer chose "Keep current behavior and add the reason to the specification" (`fix spec`) on 2026-12-28.
+  Update `crates/farhelm-supervisor/src/store/CONTRACT.md` R-DS43B.
+- Completion criteria: Add a concise, modest `Why:` to `crates/farhelm-supervisor/src/store/CONTRACT.md` R-DS43B
+  explaining that reboots mark never-started creates as `interrupted` in the same way, and removing an untouched entry
+  allows the retry reservation's refusal to be settled rather than left pending.
+- Execution: change `kuywpnnqwxywruwpyrprxksxqroytkpx`, bookmark
+  `plan/highest-triage-spec-clarifications/08-refused-retry-reboot-why`,
+  [#7250](https://github.com/scode/farhelm/pull/7250/changes).

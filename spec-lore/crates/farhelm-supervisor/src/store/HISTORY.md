@@ -65,6 +65,10 @@ retired: R-BB46B
 
 ## Refused create retries
 
+- 2026-12-28 (R-DS43B) The maintainer accepted removal when a session ran but left no launch evidence. A reboot can
+  leave the same record for a create that never started, and keeping that entry would leave the reservation pending. See
+  triage outcome `refused-retry-no-launch-sign.md`.
+
 - 2026-12-28 (R-DS43B): the maintainer approved that a launch record of a later launch, readable or not, or launch
   records that can't all be listed, now also keep the session of a refused retry. Until then only the session's row was
   checked, which a database restored from a backup can leave behind the launches on disk. The known gap accepted on
