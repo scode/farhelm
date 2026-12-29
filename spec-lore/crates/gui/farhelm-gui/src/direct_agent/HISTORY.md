@@ -858,3 +858,6 @@ retired: R-89Q4W
 - 2026-12-28 (R-P8XKC): the maintainer chose to hide the prompt strip's key hint while dictating. It named another use
   of Escape while Escape would discard the recording. What Escape does stays. Source: triage outcome
   `trailing-escape-hint-discards-dictation.md`.
+- 2026-12-29 (R-A70GF): another installation can abandon the clear and finish a different one at the same conversation
+  number. The maintainer chose to return waiting prompts on takeover and keep them through ordinary outages. See triage
+  outcome `trailing-completed-replacement-clear-receive-held.md`.

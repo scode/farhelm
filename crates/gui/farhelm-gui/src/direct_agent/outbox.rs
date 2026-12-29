@@ -374,6 +374,22 @@ impl<T> Outbox<T> {
         }
     }
 
+    /// Give back held prompts, including those ready under the veil, and report whether to redraw.
+    /// Another installation's clear can reach exactly the successor number ours would have.
+    /// Actual sends still need their answers even when this batch comes back.
+    pub(crate) fn return_held(&mut self) -> bool {
+        let mut changed = self.opening || self.opening_id.is_some();
+        self.opening = false;
+        self.opening_id = None;
+        for entry in &mut self.entries {
+            if entry.held() {
+                entry.state = State::Returned(HandedBack::CutOff);
+                changed = true;
+            }
+        }
+        changed
+    }
+
     /// A closed run cannot take a local prompt. Only actual sends need a later answer.
     pub(crate) fn close(&mut self) {
         self.opening = false;

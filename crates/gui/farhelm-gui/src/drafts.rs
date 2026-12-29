@@ -484,7 +484,8 @@ pub(crate) struct PromptDrafts {
     /// Filtering and collapsing adjacent choices must happen on a copy.
     history: HashMap<String, Vec<PromptDraft>>,
     /// A submitted message and the outcome of an interrupted action can both outlive the view.
-    outboxes: HashMap<String, crate::direct_agent::view::SessionOutbox>,
+    /// The host ID lets a takeover find a batch even if a filter hid the row before the clear.
+    outboxes: HashMap<String, (crate::direct_agent::view::SessionOutbox, Option<i64>)>,
     /// A host reboot can destroy even a saved queue. Keep the last observation apart from the outbox,
     /// which is allowed to forget a saved send and has the authority to dispatch a held one.
     waiting: HashMap<String, Waiting>,
@@ -521,11 +522,37 @@ fn current(cx: &mut App) -> &mut PromptDrafts {
 /// Share one outbox with whichever surface currently has this session attached. Resetting
 /// the UI forgets the map. A retiring view can only reach its own UI session's copy.
 pub(crate) fn outbox(session: &str, cx: &mut App) -> crate::direct_agent::view::SessionOutbox {
+    let host = session::current_store(cx).and_then(|store| {
+        store
+            .read(cx)
+            .collections()
+            .get::<SessionRow>(session)
+            .map(|row| row.host)
+    });
     current(cx)
         .outboxes
         .entry(session.to_owned())
-        .or_default()
+        .or_insert_with(|| (Default::default(), host))
+        .0
         .clone()
+}
+
+/// Visit every outbox, including those without a mounted view. The live listing wins
+/// over the fallback captured before filtering.
+pub(crate) fn return_held_for_host(
+    host: i64,
+    rows: &farhelm_helm_client::Collections,
+    cx: &mut App,
+) {
+    let mut changed = false;
+    for (key, (outbox, saved)) in &current(cx).outboxes {
+        if rows.get::<SessionRow>(key).map(|row| row.host).or(*saved) == Some(host) {
+            changed |= outbox.return_held();
+        }
+    }
+    if changed {
+        cx.refresh_windows();
+    }
 }
 
 /// The unavailable card can open before the session has ever had an editor. Looking up its
@@ -538,6 +565,7 @@ pub(crate) fn existing_outbox<'a>(
         .filter(|drafts| drafts.ui == session::current_ui_session(cx))?
         .outboxes
         .get(session)
+        .map(|(outbox, _)| outbox)
 }
 
 /// The stream or a pending upload can still answer after the host went offline.
@@ -790,11 +818,7 @@ pub(crate) fn last_queue(session: &str, cx: &App) -> Option<Waiting> {
 /// A Restart can be requested from the sidebar even for a chat whose view is gone.
 /// Only an existing draft store has a note to dismiss.
 pub(crate) fn restarting(session: &str, cx: &App) {
-    if let Some(outbox) = cx
-        .try_global::<PromptDrafts>()
-        .filter(|drafts| drafts.ui == session::current_ui_session(cx))
-        .and_then(|drafts| drafts.outboxes.get(session))
-    {
+    if let Some(outbox) = existing_outbox(session, cx) {
         outbox.restarting();
     }
 }
@@ -1121,6 +1145,9 @@ pub(crate) fn remember_hidden(
         let Some(row) = rows.get::<SessionRow>(key) else {
             continue;
         };
+        if let Some((_, host)) = drafts.outboxes.get_mut(key) {
+            host.get_or_insert(row.host);
+        }
         // A draft or an answer can outlive its view. Keep its label even if
         // there was no message queue to remember.
         if drafts.drafts.contains_key(key)
@@ -1193,7 +1220,7 @@ impl PromptDrafts {
                 && !self
                     .outboxes
                     .get(key)
-                    .is_some_and(|outbox| outbox.has_recovery(true) || outbox.awaits_answer())
+                    .is_some_and(|(outbox, _)| outbox.has_recovery(true) || outbox.awaits_answer())
             {
                 queue.hidden.label = None;
             }
@@ -1241,7 +1268,7 @@ impl PromptDrafts {
         cx: &App,
         mut matches: impl FnMut(Recovery<'_>) -> bool,
     ) -> bool {
-        if self.outboxes.get(key).is_some_and(|outbox| {
+        if self.outboxes.get(key).is_some_and(|(outbox, _)| {
             outbox.any_recovery(include_files, |id| matches(Recovery::Prompt(id)))
         }) {
             return true;
@@ -1298,7 +1325,7 @@ pub(crate) fn replacement_baseline(key: &str, cx: &App) -> ReplacementLoss {
             match copy {
                 Recovery::Initial => {
                     loss.initial = true;
-                    if let Some(outbox) = drafts.outboxes.get(key) {
+                    if let Some((outbox, _)) = drafts.outboxes.get(key) {
                         loss.prompts.insert(outbox.initial_id());
                     }
                 }
@@ -1326,7 +1353,7 @@ pub(crate) fn has_unwarned_replacement_loss(
                     || drafts.recovery(key, false, cx, |copy| match copy {
                         Recovery::Initial => {
                             !baseline.initial
-                                && !drafts.outboxes.get(key).is_some_and(|outbox| {
+                                && !drafts.outboxes.get(key).is_some_and(|(outbox, _)| {
                                     baseline.prompts.contains(&outbox.initial_id())
                                 })
                         }

@@ -1700,6 +1700,11 @@ pub(crate) fn unavailable_messages(
 }
 
 impl SessionOutbox {
+    /// Takeover can reach a session even while its editor is unmounted.
+    pub(crate) fn return_held(&self) -> bool {
+        self.outbox.borrow_mut().return_held()
+    }
+
     /// A saved queue entry can leave the queue before the agent accepts it.
     /// Keep the name for a possible refusal without warning about a saved send.
     pub(crate) fn awaits_answer(&self) -> bool {
@@ -1708,6 +1713,26 @@ impl SessionOutbox {
             .entries
             .iter()
             .any(|entry| entry.unsettled())
+    }
+
+    /// Seed a batch without mounting an editor after a filter hides this session.
+    #[cfg(test)]
+    pub(super) fn hold_without_view(&self) {
+        let mut outbox = self.outbox.borrow_mut();
+        outbox.observe_opening(5);
+        assert!(!outbox.send(
+            "local".into(),
+            Message {
+                text: "local".into(),
+                attachments: vec![],
+                recordings: vec![],
+                names: vec![],
+                place: None,
+            },
+            PromptIntent::Default,
+            None,
+            MidTurnBehavior::Wait
+        ));
     }
 
     /// Exit can race the first draw after a refusal. Leave the return without

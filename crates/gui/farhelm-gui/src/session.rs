@@ -47,7 +47,9 @@ use farhelm_helm_client::{
     ApiPath, ChannelConfig, ChannelEvent, ChannelEvents, ChannelHandle, ChannelState, Collections,
     CommandError, HelmConnection, HelmEndpoint, Lane, Method, Transfers,
 };
-use farhelm_proto::ui_channel::{Availability, Collection, Reply, SessionRow};
+use farhelm_proto::ui_channel::{
+    Availability, Collection, HostStateView, HostView, Reply, SessionRow,
+};
 use gpui::{
     App, AppContext as _, Context, Entity, EntityId, Global, Subscription, Task, WeakEntity,
 };
@@ -330,6 +332,18 @@ fn receive(connection: &WeakEntity<Connection>, event: ChannelEvent, cx: &mut Ap
                     store.apply(&changes, cx);
                     if changes.collection == Collection::Sessions {
                         crate::drafts::observe_launch(&changes, store.collections(), cx);
+                    } else if changes.collection == Collection::Hosts {
+                        for (key, _) in &changes.upsert {
+                            if let Some(host) = store.collections().get::<HostView>(key)
+                                && matches!(host.state, HostStateView::OwnedElsewhere { .. })
+                            {
+                                crate::drafts::return_held_for_host(
+                                    host.id,
+                                    store.collections(),
+                                    cx,
+                                );
+                            }
+                        }
                     }
                 });
             }
