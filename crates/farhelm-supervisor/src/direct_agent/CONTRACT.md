@@ -2101,9 +2101,9 @@ is the way on within the run, and Replace starts over. Such a run saved while st
 run an earlier build saved with an empty or control-character ID is handled the same way.
 
 enforced_by: test:claude/probe.rs::readiness_checks_the_bound_conversation,
-test:claude/probe.rs::deadline_covers_login_and_reply, test:claude/probe.rs::wrapper_gets_only_the_readiness_request,
-test:claude/setup.rs::guarded_needs_both_checks, test:claude/setup.rs::capabilities_belong_to_the_selection,
-test:claude/setup.rs::resume_checks_the_target_before_open,
+test:claude/mod.rs::adoption_checks_installation_before_load, test:claude/probe.rs::deadline_covers_login_and_reply,
+test:claude/probe.rs::wrapper_gets_only_the_readiness_request, test:claude/setup.rs::guarded_needs_both_checks,
+test:claude/setup.rs::capabilities_belong_to_the_selection, test:claude/setup.rs::resume_checks_the_target_before_open,
 test:claude/setup.rs::incompatible_or_unexpected_replies_stop_setup,
 test:claude/mod.rs::mismatched_root_returns_waiters, test:claude/mod.rs::guarded_conflict_interrupts_once,
 test:claude/mod.rs::conflict_before_first_turn, test:claude/mod.rs::core_gap_withdraws_launch_and_preserves_waiter,
