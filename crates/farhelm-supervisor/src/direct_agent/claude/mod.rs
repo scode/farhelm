@@ -3,6 +3,7 @@ mod input;
 pub(crate) mod probe;
 mod queue;
 mod replies;
+mod requests;
 mod runtime;
 mod setup;
 mod tasks;
@@ -197,20 +198,18 @@ impl Query {
         }
         match frame {
             Frame::Event { event } => self.observe(Value::from(event), plan, out),
-            Frame::Request { id, .. } => {
+            Frame::Request { id, fields } => {
                 if !setup::valid_uuid(&id) {
                     return Err(INVALID);
                 }
+                let reason = requests::refusal(fields);
                 Command::Reply {
                     id: &id,
                     decision: Decision::Deny,
                 }
                 .send(out, OutboundKind::Protocol)
                 .map_err(|_| INVALID)?;
-                out.notice(
-                    NoticeKind::Warning,
-                    "Farhelm declined a request it couldn't show.".into(),
-                );
+                out.notice(NoticeKind::Warning, reason.into());
                 Ok(())
             }
             Frame::Interrupt { failed, queued } => {
@@ -880,6 +879,39 @@ pub(crate) mod tests {
         init["event"]["permissionMode"] = json!("default");
         step(&mut q, &plan, init);
         assert_eq!(q.failure.as_deref(), Some(MODE));
+    }
+
+    /// An unchecked call must reach a person or be declined. Explain
+    /// the missing check without copying the command into the warning.
+    #[farhelm_testtrace::test]
+    fn unchecked_call_is_denied_once() {
+        use farhelm_proto::direct_agent::DirectAgentOutput;
+        let (plan, mut q) = opening();
+        step(
+            &mut q,
+            &plan,
+            json!({"type":"mode","mode":"auto","refused":false}),
+        );
+        assert!(q.available());
+        let id = "f511e128-2428-4b38-bb6e-e49c6807a856";
+        let out = step(
+            &mut q,
+            &plan,
+            json!({
+                "type":"request","id":id,"requestId":"sdk","toolUseID":"call",
+                "name":"Bash","input":{"command":"private"},"autoModeUnchecked":true
+            }),
+        );
+        assert_eq!(out.outbound.len(), 1);
+        assert_eq!(
+            wire::saved_line(&out.outbound[0].bytes),
+            Some(json!({"v":1,"op":"reply","id":id,"action":"deny"}))
+        );
+        assert!(
+            matches!(out.events.as_slice(), [DirectAgentOutput::Notice{kind:NoticeKind::Warning,text}]
+            if text.contains("auto mode") && !text.contains("private"))
+        );
+        assert!(q.available());
     }
 
     /// A duplicate request ID breaks the protocol even after setup.
