@@ -4,6 +4,10 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## Decisions
 
+- 2026-12-28 (R-04EA0, R-1S9PD) The maintainer chose to keep recordings whose drafts moved to history. Viewing the entry
+  still leaves it in history, while editing it brings the pending upload back to the active draft. See triage outcome
+  `trailing-recording-delivered-history-loses-local.md`.
+
 - 2026-12-28 (R-99F5K, R-NFHM0) The maintainer accepted the menu's own disclosure and chose to honor an early Enter on
   first presentation. Adding a command when a host answers could change what a sequence of arrow keys chooses. A menu
   opened while checking locality therefore stays copy-only. See the maintainer's answers in plan
