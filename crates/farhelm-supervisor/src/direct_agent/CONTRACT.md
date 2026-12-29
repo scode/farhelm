@@ -1618,17 +1618,20 @@ separate from the action. The rule can name an alias and come from a different s
 folder, requesting agent, tool, server details, blocked path, prompt, reason, rule and complete input together whenever
 supplied. Charge the quoted request against the pending permission budget. Never shorten it to fit.
 
-For Write require an absolute file path and the entire contents. No other input fields. A root request requires an
-uninterrupted turn and, for a dispatched prompt, confirmation of the host write. This doesn't establish pickup. Link by
-the supervisor's call ID (R-5B6V2). Refuse a name mismatch or a reservation without room. A withdrawal alone leaves the
-reservation for a possible start. Drop unstarted reservations when the turn ends. Deny pending root requests when the
-turn ends or is interrupted or when the linked call ends, is retracted or is evicted. Keep each request independent even
-when children share a tool ID. A child request alone leaves the root open to prompts. Deny other actions, requests
-requiring decline by default and requests before setup completes. Keep up to eight pending decisions and outstanding
-Allow receipts combined. Pending requests share 256 KiB. Only the live adapter callback can apply Allow once, with the
-unchanged input and no saved grants. A Stop targeting that request denies it alone. Checkpoint the choice with the reply
-(R-650Q4). Withdraw on callback cancellation, failure, lost output or exit. Warn if the adapter declines an approval or
-the exchange ends without confirming it. Receipt doesn't mean the tool ran.
+For built-in Read, Edit and Write require an absolute file path. Read can include a nonnegative integer offset and
+limit, a nonempty page range string and the large file flag. Farhelm passes the range through unchanged. Edit needs
+distinct original and replacement text and can specify whether to replace every match. Write needs the entire contents.
+Deny unknown fields. A root request requires an uninterrupted turn and, for a dispatched prompt, confirmation of the
+host write. This doesn't establish pickup. Link by the supervisor's call ID (R-5B6V2). Refuse a name mismatch or a
+reservation without room. A withdrawal alone leaves the reservation for a possible start. Drop unstarted reservations
+when the turn ends. Deny pending root requests when the turn ends or is interrupted or when the linked call ends, is
+retracted or is evicted. Keep each request independent even when children share a tool ID. A child request alone leaves
+the root open to prompts. Deny other actions, requests requiring decline by default and requests before setup completes.
+Keep up to eight pending decisions and outstanding Allow receipts combined. Pending requests share 256 KiB. Only the
+live adapter callback can apply Allow once, with the unchanged input and no saved grants. A Stop targeting that request
+denies it alone. Checkpoint the choice with the reply (R-650Q4). Withdraw on callback cancellation, failure, lost output
+or exit. Warn if the adapter declines an approval or the exchange ends without confirming it. Receipt doesn't mean the
+tool ran.
 
 **Codex (Farhelm).** Keep one table of pending server requests per run, forms included (R-FW5K0). A second request with
 an outstanding server ID makes a reply ambiguous, even from another thread or for an unsupported method. Fail the
@@ -1839,6 +1842,8 @@ test:claude/requests.rs::permission_separates_action_from_prompt,
 test:claude/requests.rs::root_permission_keeps_the_rule_and_input,
 test:claude/requests.rs::permission_charges_the_displayed_action, test:claude/mod.rs::independent_child_approvals,
 test:claude/mod.rs::root_approval_joins_the_start_in_either_order,
+test:claude/mod.rs::file_approval_keeps_the_complete_input,
+test:claude/requests.rs::file_approval_requires_a_known_shape,
 test:claude/mod.rs::retiring_root_approval_preserves_child, test:claude/mod.rs::root_denials_precede_the_next_prompt,
 test:claude/mod.rs::root_request_cannot_replace_a_call, test:claude/mod.rs::adoption_checks_root_approval,
 test:claude/mod.rs::child_approval_budget_and_gap, test:claude/mod.rs::adoption_preserves_the_assigned_approval,
