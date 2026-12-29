@@ -65,6 +65,12 @@ retired: R-BB46B
 
 ## Refused create retries
 
+- 2026-12-28 (R-DS43B): the maintainer approved that a launch record of a later launch, readable or not, or launch
+  records that can't all be listed, now also keep the session of a refused retry. Until then only the session's row was
+  checked, which a database restored from a backup can leave behind the launches on disk. The known gap accepted on
+  2026-12-24 stays. Source: triage outcome `trailing-retry-after-unsettled-restore.md`, plan
+  `chat-sessions-after-failures`.
+
 - 2026-12-24 (R-DS43B): the maintainer approved that a refused retry removes the earlier attempt's session only while
   its row shows no sign of a launch, and accepted as a known gap that a session that ran without leaving one is still
   removed. Until then only a later generation kept it; source: the maintainer's planning answers of 2026-12-24 for the

@@ -85157,3 +85157,23 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: change `pqvxkulpyrpuyvmmlymkqomroovzqruq`, bookmark
   `plan/chat-sessions-after-failures/01-unread-after-lost-host`,
   [#7214](https://github.com/scode/farhelm/pull/7214/changes).
+
+## trailing-retry-after-unsettled-restore.md
+
+- Outcome: `fix code`
+- Assessment: After restoring a backup taken while a session was being created, with its records unreadable or unsavable
+  at that startup, a script that repeats the original create request starts a second agent in the session. It repeats
+  the prompt, and a restarted agent may keep running unseen. Partly correct: this is established for chat sessions, the
+  loss of the session is not. The app never repeats requests this way. Checked on main (`18aa078e2`) by reading the code
+  (`service/core.rs`, `service/core/direct_agents.rs`, `store.rs` in the supervisor), not reproduced. Bucket: `high`
+  suggested.
+- Decision: One question settled 5 findings: "Which very rare failures that can cost a session, an agent or a recipe are
+  worth guarding against?" The maintainer chose "Fix items 22, 24, 26, accept 23 and 25" on 2026-12-28. For this finding
+  that means `fix code`.
+- Completion criteria: Before a repeated create request starts an agent, a later launch of that session, recorded or
+  unreadable, counts as already started or as not yet known. The clean-up of a refused retry uses the same check. A test
+  covers an unreadable later launch with a failed settlement. The same check should also fix
+  `trailing-direct-retry-overlapping-agent.md`, which is still undecided: say in the PR whether it does.
+- Execution: change `owsuzpqxxqzzqwslqxtuyxwwlrxrpstz`, bookmark
+  `plan/chat-sessions-after-failures/02-later-launch-evidence`,
+  [#7223](https://github.com/scode/farhelm/pull/7223/changes).

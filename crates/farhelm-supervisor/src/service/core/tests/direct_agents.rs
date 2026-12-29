@@ -15715,6 +15715,250 @@ async fn a_retried_create_leaves_a_restarted_sessions_older_host_alone() {
     sup.end_agent_host(&older, &id).await.expect("end the host");
 }
 
+/// A restored reservation can still be pending when reload saw the Restart
+/// but couldn't save that answer. Even a damaged record of launch 1 settles
+/// the retry. Launch 0's agent must stay alive and unadopted (R-HQJ57).
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_retry_replays_a_damaged_later_launch_after_settlement_failed() {
+    use crate::direct_agent::runtime::tests::{agent_host_answers, agent_host_in};
+    use crate::store::ReservationOutcome;
+
+    let state = StateDir::new();
+    let id = uuid::Uuid::new_v4().to_string();
+    let claim = create_claim("failed-settlement");
+    let older = agent_host_in(state.path(), &id, 0, SH_AGENT, launch(None)).await;
+    write_agent_launch_record(&state, &id, 0, &older);
+    let later = write_agent_launch_record(&state, &id, 1, &unserved_agent_socket(&state));
+    std::fs::write(&later, [0xff]).unwrap();
+    plant_row(&state, direct_row(&id, 0), Some(claim.clone())).await;
+    let db = || rusqlite::Connection::open(state.path().join("supervisor.db")).unwrap();
+    db().execute_batch(
+        "CREATE TRIGGER refuse_settlement BEFORE UPDATE OF state ON create_reservations \
+         WHEN NEW.state = 'created' BEGIN SELECT RAISE(ABORT, 'refused settlement'); END;",
+    )
+    .unwrap();
+
+    let sup = restarted_supervisor(&state).await;
+    assert!(sup.sessions.lock().await[&id].run.recovery.unreadable());
+    assert_eq!(std::fs::read(&later).unwrap(), [0xff]);
+    assert!(agent_host_answers(&older).await);
+    assert_unadopted(&sup, &id).await;
+    // A successful probe of launch 0 would give the same answer. Make
+    // that probe inconclusive so only the later record can settle this.
+    set_agents_mode(&state, 0o755);
+    assert!(matches!(
+        sup.direct_launch_evidence(&id).await,
+        LaunchEvidence::Unresolved(_)
+    ));
+    assert_eq!(
+        reservation_outcome(&sup, &claim).await,
+        ReservationOutcome::Pending
+    );
+    assert_eq!(retry_create(&sup, &claim).await.unwrap().id, id);
+    assert_eq!(
+        reservation_outcome(&sup, &claim).await,
+        ReservationOutcome::Pending
+    );
+    assert_unadopted(&sup, &id).await;
+
+    db().execute_batch("DROP TRIGGER refuse_settlement")
+        .unwrap();
+    set_agents_mode(&state, 0o700);
+    assert_eq!(retry_create(&sup, &claim).await.unwrap().id, id);
+    assert_eq!(
+        reservation_outcome(&sup, &claim).await,
+        ReservationOutcome::Created
+    );
+    assert_unadopted(&sup, &id).await;
+    assert_eq!(sup.store.session(&id).await.unwrap().unwrap().generation, 0);
+    assert!(agent_host_answers(&older).await);
+    sup.end_agent_host(&older, &id).await.expect("end the host");
+}
+
+/// Keep lookup by name working so a retry can still check the first
+/// launch's sentinel and host record. Denying those too would give the
+/// same refusal even without the check for later launches.
+#[cfg(target_os = "linux")]
+fn deny_launch_listing(state: &StateDir) -> impl FnOnce() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = state.path().join("launch");
+    let original = std::fs::metadata(&dir).unwrap().permissions();
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o300)).unwrap();
+    assert_eq!(
+        std::fs::read_dir(&dir).unwrap_err().kind(),
+        std::io::ErrorKind::PermissionDenied
+    );
+    move || std::fs::set_permissions(dir, original).unwrap()
+}
+
+/// With no trace of launch 0, overlooking a running launch 1 would let a
+/// retry start two agents in the same chat. Leave the retry open until
+/// the directory can be listed, then replay without adopting either launch.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_retry_waits_for_the_listing_then_replays_the_later_launch() {
+    use crate::direct_agent::runtime::tests::{agent_host_answers, agent_host_in};
+    use crate::store::ReservationOutcome;
+
+    let state = StateDir::new();
+    let sup = restarted_supervisor(&state).await;
+    let id = uuid::Uuid::new_v4().to_string();
+    let claim = create_claim("hidden-restart");
+    sup.store
+        .insert_session(direct_row(&id, 0), Some(claim.clone()))
+        .await
+        .unwrap();
+    let socket = agent_host_in(state.path(), &id, 1, SH_AGENT, launch(None)).await;
+    let later = write_agent_launch_record(&state, &id, 1, &socket);
+
+    // Startup secures the directory. Reproduce the failure after that step.
+    let repair = deny_launch_listing(&state);
+    let (sessions, _) = Supervisor::reload_sessions(state.path(), &sup.store, &sup.seams, true)
+        .await
+        .unwrap();
+    *sup.sessions.lock().await = sessions;
+    assert!(sup.sessions.lock().await[&id].run.recovery.unreadable());
+    assert!(later.is_file() && agent_host_answers(&socket).await);
+    assert!(matches!(
+        sup.direct_launch_evidence(&id).await,
+        LaunchEvidence::Absent
+    ));
+    assert_eq!(
+        reservation_outcome(&sup, &claim).await,
+        ReservationOutcome::Pending
+    );
+
+    let error = retry_create(&sup, &claim).await.unwrap_err();
+    let message = format!("{error:#}");
+    assert!(
+        message.contains("neither replayed nor retried")
+            && message.contains("the launch records could not be listed"),
+        "{message}"
+    );
+    assert_eq!(
+        reservation_outcome(&sup, &claim).await,
+        ReservationOutcome::Pending
+    );
+    assert_unadopted(&sup, &id).await;
+
+    repair();
+    assert_eq!(retry_create(&sup, &claim).await.unwrap().id, id);
+    assert_eq!(
+        reservation_outcome(&sup, &claim).await,
+        ReservationOutcome::Created
+    );
+    assert_unadopted(&sup, &id).await;
+    assert_eq!(sup.store.session(&id).await.unwrap().unwrap().generation, 0);
+    assert!(agent_host_answers(&socket).await);
+    sup.end_agent_host(&socket, &id)
+        .await
+        .expect("end the host");
+}
+
+/// Even if a retry saw no launch before validation, a later record at
+/// cleanup time keeps the session. A failed listing protects it too,
+/// without claiming to know that the session ran (R-DS43B).
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test]
+async fn a_refused_retry_keeps_a_session_with_a_later_or_unlisted_launch() {
+    use crate::store::ReservationOutcome;
+
+    let state = StateDir::new();
+    let id = uuid::Uuid::new_v4().to_string();
+    let claim = create_claim("refused-retry");
+    plant_row(&state, direct_row(&id, 0), Some(claim.clone())).await;
+    let sup = restarted_supervisor(&state).await;
+    let row = sup.store.session(&id).await.unwrap().unwrap();
+    let entry = sup.sessions.lock().await[&id].clone();
+    let reservation = sup
+        .store
+        .reservation(&claim.intent_key)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(reservation.outcome, ReservationOutcome::Pending);
+    assert!(matches!(
+        sup.reserved_launch_evidence(&reservation).await,
+        LaunchEvidence::Absent
+    ));
+    let later = write_agent_launch_record(&state, &id, 1, &unserved_agent_socket(&state));
+    let record = std::fs::read(&later).unwrap();
+
+    for listed in [true, false] {
+        let repair = (!listed).then(|| deny_launch_listing(&state));
+        let error = sup
+            .record_refused_create(
+                &Reserved::Retry(Box::new(reservation.clone())),
+                anyhow::anyhow!("validation failed"),
+            )
+            .await
+            .unwrap_err();
+        let message = format!("{error:#}");
+        assert!(
+            message.contains("validation failed") && message.contains("NOT spent"),
+            "{message}"
+        );
+        assert_eq!(
+            message.contains("the session already ran"),
+            listed,
+            "{message}"
+        );
+        assert_eq!(
+            message.contains("the launch records could not be listed"),
+            !listed,
+            "{message}"
+        );
+        assert_eq!(sup.store.session(&id).await.unwrap().as_ref(), Some(&row));
+        assert!(Arc::ptr_eq(&entry, &sup.sessions.lock().await[&id]));
+        assert_eq!(
+            sup.store
+                .reservation(&claim.intent_key)
+                .await
+                .unwrap()
+                .as_ref(),
+            Some(&reservation)
+        );
+        assert_eq!(std::fs::read(&later).unwrap(), record);
+        if let Some(repair) = repair {
+            repair();
+        }
+    }
+}
+
+/// An unconfirmed row alone can't settle the key. Its published runtime
+/// can, even while the launch directory can't be listed (R-FHJE0).
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_retry_replays_a_published_chat_despite_an_incomplete_listing() {
+    use crate::store::ReservationOutcome;
+
+    let (state, sup, runtime, _host) = direct_fixture().await;
+    let claim = create_claim("published");
+    sup.store
+        .insert_session(direct_row("s1", 0), Some(claim.clone()))
+        .await
+        .unwrap();
+    let repair = deny_launch_listing(&state);
+    assert_eq!(
+        reservation_outcome(&sup, &claim).await,
+        ReservationOutcome::Pending
+    );
+    assert_eq!(published_runtime(&sup, "s1").await, runtime);
+    let row = sup.store.session("s1").await.unwrap().unwrap();
+    assert_eq!(row.generation, 0);
+    assert!(row.terminal_address.is_empty() && row.conversation_source.is_none());
+    assert_eq!(row.outcome, LastOutcome::Launching);
+
+    assert_eq!(retry_create(&sup, &claim).await.unwrap().id, "s1");
+    assert_eq!(
+        reservation_outcome(&sup, &claim).await,
+        ReservationOutcome::Created
+    );
+    assert_eq!(published_runtime(&sup, "s1").await, runtime);
+    repair();
+}
+
 /// Deleting a session moved to a later launch ends the processes it left even
 /// though none of them ran in the scope the row now names.
 ///

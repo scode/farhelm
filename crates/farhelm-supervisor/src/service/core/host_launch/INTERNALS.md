@@ -16,9 +16,10 @@ CONTRACT.
 - R-3ZX8N: A create that lost to Delete or failed to confirm sweeps the agent's tree, then ends its host through
   `Shutdown` within 15 s, else by its socket within `stop-terminal-hosts`'s limits. A failed confirmation drops its
   session only when both are confirmed.
-- R-FHJE0: A retried create whose row shows no launch checks, in order, the published entry, the launch record, the
-  recorded first stage, then the recorded socket; on Linux it asks about the launch's scope first, and while the user
-  manager cannot be asked, finding nothing leaves the retry unresolved (steps in detail).
+- R-FHJE0: A retried create whose row shows no launch checks the first launch's scope on Linux, then its failure
+  sentinel (a read error leaves the retry unresolved), then any later launch's record, the published entry, the first
+  launch's record, its recorded first stage and its socket. While the user manager cannot be asked or the launch records
+  can't all be listed, finding nothing leaves the retry unresolved (steps in detail).
 - R-02JKD: An empty recorded socket counts as absence only once no live process names it; while one does, the socket is
   re-checked for up to 5 s, and the retry stays unresolved if such a process remains.
 
@@ -147,18 +148,26 @@ test:crates/farhelm-supervisor/src/service/core.rs::a_delete_that_lands_mid_laun
 ### R-FHJE0: What a retried create asks
 
 1. Whether the session's published entry holds a host (a create kept as a launching record publishes the host it could
-   not end): if so, that is the launch.
-2. Whether a launch record exists. Without one no host start of this boot ever got its spec (R-CKFZJ).
+   not end): if so, that is the launch. An unavailable terminal, published because the launch folder could not be read
+   at startup, counts too.
+2. Whether the first launch's record exists. Without one, either that launch's host start never got its spec in this
+   boot (R-CKFZJ), or its host was confirmed ended since (R-5S878).
 3. Whether the recorded first stage still runs: if so, it is waited for up to five seconds and then ended with the
    verified signal.
 4. What is at the recorded socket: a host whose tag names the session's first launch is the launch, and anything else
    that answers leaves the retry unresolved.
 
-On Linux the launch's scope is asked about before these steps: one that exists is the launch. While the user manager
-cannot be asked, these steps can still find the launch, but finding nothing leaves the retry unresolved.
+Before these steps, a retry checks the first launch's scope on Linux. An existing scope proves the launch. Next it
+checks the first launch's failure sentinel on every platform. A sentinel proves the launch. A read error leaves the
+retry unresolved. If the sentinel is absent, a launch record of a later launch, readable or not, shows that the session
+was launched. While the user manager cannot be asked or the launch records can't all be listed, these steps can still
+find the launch, but finding nothing leaves the retry unresolved.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/user_manager.rs::a_retried_create_stays_open_while_its_scope_cannot_be_asked_about,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_retry_replays_a_damaged_later_launch_after_settlement_failed,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_retry_waits_for_the_listing_then_replays_the_later_launch,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_retry_replays_a_published_chat_despite_an_incomplete_listing,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_retry_finds_the_sessions_own_published_host,
 test:crates/farhelm/tests/e2e/host_creates.rs::a_retry_waits_for_an_interrupted_first_stage_and_finds_its_host,
 test:crates/farhelm/tests/e2e/host_creates.rs::a_retry_ends_an_interrupted_first_stage_that_does_not_finish
@@ -382,7 +391,8 @@ Only a restored older database leaves a row with later launches (a terminal agen
 reload reads their records newest first. A gone host is passed over; a host whose tag names its launch moves the row to
 that launch, and reload confirms the launch and adopts that host from the same check, without asking the socket again;
 one that cannot be settled ends the search, starts no runtime for the row and records nothing (R-6EKEX). A retry never
-does this, and adopts nothing for such a row.
+moves the row, and adopts nothing for it while a later launch may still run. A later launch's record only tells it that
+the session was started again (R-JBGB5).
 
 An `agent_host` row gets no earlier-generation fallback. For a launching `agent_host` row without an address, reload and
 a keyed retry use the current launch's record to recover and confirm a host whose tag matches the session and launch

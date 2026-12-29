@@ -4,6 +4,12 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## Decisions
 
+- 2026-12-28 (R-JBGB5, R-FHJE0, R-HQJ57): the maintainer chose that a later launch of the session, recorded or
+  unreadable, counts as already started or as not yet known before a repeated create starts an agent. This narrows the
+  2026-12-24 entry's "A keyed retry still uses only the row's own": a retry now also looks for later launches' records,
+  but only to decide whether to start anything. It still adopts none of them. Source: triage outcome
+  `trailing-retry-after-unsettled-restore.md`, plan `chat-sessions-after-failures`.
+
 - undated (R-BB0YW) The old Codex run can change its goal while stopping. Decision 2 of `direct-agent-codex` requires
   checking before both stop and resume, even though a refusal at the latter boundary leaves the old run ended.
 - undated (R-TTSY5): the startup retry of failed Restart cleanup after a session's deletion was approved as an exception
