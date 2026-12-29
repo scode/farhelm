@@ -6,7 +6,7 @@
 - [Agent setup and restart](#agent-setup-and-restart) (12)
 - [Checkouts and trash](#checkouts-and-trash) (10)
 - [Containers and sandboxes](#containers-and-sandboxes) (26)
-- [Conversations and agent activity](#conversations-and-agent-activity) (32)
+- [Conversations and agent activity](#conversations-and-agent-activity) (31)
 - [Credentials and sign-in](#credentials-and-sign-in) (11)
 - [Dictation](#dictation) (6)
 - [Files and attachments](#files-and-attachments) (7)
@@ -286,10 +286,6 @@
 - [`chat-sign-in-failure-lacks-remedy.md`](chat-sign-in-failure-lacks-remedy.md) — Starting Antigravity (Farhelm) on a
   host where the agent is not signed in or not installed ends in a failed session with the agent's raw error; nothing
   says to sign in or install it there, or that Replace is then the way on.
-
-- [`agent-error-details-dropped.md`](agent-error-details-dropped.md) — When a chat agent answers with a general error
-  such as 'Internal error' and puts the cause in the error's details, Farhelm shows only the general part, so a failed
-  turn, start or Restart leaves nothing to act on.
 
 - [`transcript-selects-whole-lines-only.md`](transcript-selects-whole-lines-only.md) — In a directly integrated agent's
   conversation a drag always selects and copies whole lines, so one command, address, path or table cell inside a

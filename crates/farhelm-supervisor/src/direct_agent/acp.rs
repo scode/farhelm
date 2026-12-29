@@ -324,6 +324,58 @@ const MAX_UNHANDLED_KIND_BYTES: usize = 128;
 /// label before it is embedded, so this bound only backs that up.
 const MAX_FAILURE_DETAIL: usize = 4096;
 
+/// Only the code belongs in the log. The message and details go to the
+/// conversation, where each recipient already bounds its own notice.
+fn response_error(error: &Value, line: &[u8]) -> String {
+    if let Some(Value::Number(code)) = error.get("code") {
+        tracing::debug!(%code, "ACP request failed");
+    }
+    let message = error
+        .get("message")
+        .and_then(Value::as_str)
+        .unwrap_or("an error without a message");
+    let mut text = message.to_owned();
+    // The session list escapes line breaks, so keep our separators inline.
+    let readable = |value: &str| !value.trim().is_empty() && !message.contains(value);
+    match error.get("data") {
+        Some(Value::String(value)) if readable(value) => {
+            text.push_str(" — ");
+            text.push_str(value);
+        }
+        Some(Value::Object(_)) => {
+            // Value can sort object keys. Revisit only this uncommon kind
+            // of reply in wire order without changing how other messages
+            // or saved state serialize across the workspace.
+            #[derive(Deserialize)]
+            struct Reply {
+                error: Details,
+            }
+            #[derive(Deserialize)]
+            struct Details {
+                data: super::json::Json,
+            }
+            // Ambiguous objects with repeated keys leave the message alone.
+            use super::json::Json;
+            if let Ok(reply) = serde_json::from_slice::<Reply>(line)
+                && let Json::Object(fields) = reply.error.data
+            {
+                for (key, field) in fields.0 {
+                    if let Json::Text(value) = field
+                        && readable(&value)
+                    {
+                        text.push_str(" — ");
+                        text.push_str(&key);
+                        text.push_str(": ");
+                        text.push_str(&value);
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+    text
+}
+
 /// The warning for a damaged message that counts as lost output
 /// ([`DirectAgentDriver::on_line`]). A message too long to read has the same
 /// effect and gets the runtime's own warning.
@@ -5997,11 +6049,7 @@ impl DirectAgentDriver for AcpDriver {
                 // libraries answer success; only an error object fails.
                 let error = message.get("error").filter(|error| !error.is_null());
                 let result = match (message.get("result"), error) {
-                    (_, Some(error)) => Err(error
-                        .get("message")
-                        .and_then(Value::as_str)
-                        .unwrap_or("an error without a message")
-                        .to_string()),
+                    (_, Some(error)) => Err(response_error(error, line)),
                     (Some(result), None) => Ok(result.clone()),
                     // JSON-RPC answers with a result or an error (an
                     // explicit `"result": null` is a result). A line naming
