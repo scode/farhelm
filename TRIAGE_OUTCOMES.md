@@ -1,22 +1,5 @@
 # Triage outcomes
 
-## trailing-stale-press-after-disabled-release.md
-
-- Outcome: `fix code`
-- Assessment: You press a button just as it becomes unavailable and let go. The button keeps the press, and if the very
-  next mouse release lands on it after it works again, it fires. That can approve a request, stop a turn or close a
-  shell. Confirmed for all grouped controls (approval answers, Add host, Stop turn, Skip in a form, Keep sessions
-  running, refused confirmations, tab close, marked Restart/Replace). Checked on main (`18aa078e2`) by reading the code,
-  not reproduced. A busy button drops its click listener, and `vendor/gpui/src/elements/div.rs` clears a pending press
-  only while such a listener exists. Any release elsewhere clears it once the button works again. Bucket: `highest`.
-- Decision: One question settled 9 findings: "Which remaining stray clicks and key presses should Farhelm ignore?" The
-  maintainer chose "Fix items 1-5, drop 6-9" on 2026-12-28. For this finding that means `fix code`. It follows their
-  2026-12-24 ruling "Ignore stray input everywhere" (a press counts only for what it began on).
-- Completion criteria: A press ends when its button becomes unavailable, for every button, preferably at the shared
-  cause in the vendored GPUI (with its patch file, `vendor/README.md`) and not control by control. Tests cover an
-  approval answer and a tab close: press, unavailable, release, available again, press elsewhere, release on the button.
-- Execution: planned in `plans/queue/ignore-stray-clicks.md`
-
 ## trailing-wayland-double-close-delay.md
 
 - Outcome: `fix code`

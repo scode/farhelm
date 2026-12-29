@@ -13,10 +13,6 @@ consequences.
 
 ## Highest priority: security or data loss
 
-- [`trailing-stale-press-after-disabled-release.md`](trailing-stale-press-after-disabled-release.md) — Releasing a
-  button while it is disabled can leave the press active. A later drag can approve a request, stop work or close another
-  shell.
-
 - [`trailing-escape-hint-discards-dictation.md`](trailing-escape-hint-discards-dictation.md) — Pressing Escape to
   dismiss the menu can discard a new recording or the part added since Continue.
 

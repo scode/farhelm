@@ -586,6 +586,7 @@ test:crates/gui/farhelm-gui/src/approvals/answers_tests.rs::a_press_during_the_p
 test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::the_answers_pause_after_the_list_changes,
 test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::a_double_click_never_answers_an_approval_card,
 test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::the_answers_pause_when_the_card_moves,
+test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::a_moved_approval_needs_a_fresh_press_after_the_pause,
 test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::the_answers_stay_armed_while_they_stand_still,
 test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::in_a_tiny_window_the_wheel_scrolls_the_region_to_deny_and_deny_answers,
 test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::scrolling_the_region_by_part_of_a_pixel_starts_no_pause,

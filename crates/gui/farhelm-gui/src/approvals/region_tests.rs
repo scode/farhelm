@@ -2349,6 +2349,42 @@ fn paused_then_denied(
     command
 }
 
+/// Moving the card interrupts a press on Allow. Once the pause ends, releasing a press that began in
+/// the empty band must not approve the request. Only a new click on the answer may stop the session.
+#[gpui::test]
+fn a_moved_approval_needs_a_fresh_press_after_the_pause(cx: &mut TestAppContext) {
+    let (mut helm, cx, _) = open(cx, &[live_stop(None, Some(0), false)]);
+    let allow = "approval-a-answer-allow";
+    let left = gpui::MouseButton::Left;
+    let plain = Modifiers::none();
+    test_support::show_next_frame(cx);
+    assert!(answers_presses(cx, allow));
+    let before = drawn_at(&frame(cx), allow).center();
+    cx.simulate_mouse_down(before, left, plain);
+    band(cx, px(24.));
+    assert!(!answers_presses(cx, allow));
+    cx.simulate_mouse_up(before, left, plain);
+    test_support::advance(cx, ARM_DELAY);
+    test_support::show_next_frame(cx);
+    assert!(answers_presses(cx, allow));
+    let after = drawn_at(&frame(cx), allow).center();
+    assert!(after.y > before.y, "the card moved down");
+    cx.simulate_mouse_down(point(px(5.), px(5.)), left, plain);
+    cx.simulate_mouse_up(after, left, plain);
+    settle(cx);
+    assert!(
+        helm.commands().is_empty(),
+        "a release alone approved the stop"
+    );
+
+    click_drawn(cx, allow);
+    let (_, body) = one_command(&mut helm, Method::Post, "/api/approvals/a");
+    assert_eq!(
+        body,
+        json!({"answer": "allow", "stop_guard": StopGuard::NoOpenTabs})
+    );
+}
+
 /// Why this matters (R-6DGH0): a click aimed at one answer takes a moment to arrive, and if the card moves in that
 /// moment it lands on another answer, which can approve what the user meant to refuse. The region doesn't know what can
 /// move a card, so the pause has to follow the buttons themselves, whatever the cause.

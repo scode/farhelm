@@ -2705,6 +2705,18 @@ impl Interactivity {
 
                 let style = self.compute_style_internal(hitbox, element_state.as_mut(), window, cx);
 
+                // The element keeps its state by id, even across a frame where it can't take a
+                // click. End the press here. Without these listeners there may be no hitbox,
+                // and no mouse-up handler to clear it before the element takes clicks again.
+                if self.click_listeners.is_empty()
+                    && self.aux_click_listeners.is_empty()
+                    && self.drag_listener.is_none()
+                    && let Some(state) = &element_state
+                    && let Some(press) = &state.pending_mouse_down
+                {
+                    press.borrow_mut().take();
+                }
+
                 #[cfg(any(test, all(debug_assertions, feature = "test-support")))]
                 if let Some(debug_selector) = &self.debug_selector {
                     window

@@ -6469,6 +6469,56 @@ fn a_double_click_on_a_close_button_closes_one_tab(cx: &mut TestAppContext) {
     assert_eq!(sent[0].2, "/api/sessions/a/tabs/t2");
 }
 
+/// Cmd+W can make the close button busy while the pointer is down. After a refusal, releasing an
+/// unrelated press over the same button must not retry the DELETE. A new click may retry it.
+#[gpui::test]
+fn a_refused_close_needs_a_fresh_press_after_the_busy_frame(cx: &mut TestAppContext) {
+    use gpui::{point, px};
+    let mut window = open(cx, skipping(&["t1"]));
+    click(window.cx, T1_TAB);
+    let close = "session-terminal-close-t1";
+    let at = test_support::center(window.cx, close);
+    window.point_at(at);
+    test_support::show_next_frame(window.cx);
+    tab_requests(&mut window.helm);
+    let left = gpui::MouseButton::Left;
+    let plain = Modifiers::none();
+    window.cx.simulate_mouse_down(at, left, plain);
+    press_mac_cmd_w(&mut window);
+    let sent = tab_requests(&mut window.helm);
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].2, "/api/sessions/a/tabs/t1");
+    test_support::show_next_frame(window.cx);
+    assert_eq!(
+        window.strip_on_screen(),
+        Some(Some(("t1".to_owned(), false)))
+    );
+    assert!(!window.node(close).unwrap().flags.click);
+    window.cx.simulate_mouse_up(at, left, plain);
+    refuse_close(&mut window, sent[0].0, 500, "still running");
+    test_support::show_next_frame(window.cx);
+    assert_eq!(
+        window.strip_on_screen(),
+        Some(Some(("t1".to_owned(), true)))
+    );
+    assert!(window.node(close).unwrap().flags.click);
+    let again = test_support::center(window.cx, close);
+    window
+        .cx
+        .simulate_mouse_down(point(px(1.), px(1.)), left, plain);
+    window.cx.simulate_mouse_up(again, left, plain);
+    settle(window.cx);
+    assert!(
+        tab_requests(&mut window.helm).is_empty(),
+        "a release alone retried the close"
+    );
+
+    click(window.cx, close);
+    let retried = tab_requests(&mut window.helm);
+    assert_eq!(retried.len(), 1);
+    assert_eq!(retried[0].2, "/api/sessions/a/tabs/t1");
+}
+
 // ---- The ×'s place and when it shows ---------------------------------------------------------------------------------
 
 /// A point on shell tab `tab`'s name, clear of the leading slot the × covers: its right end.
