@@ -396,6 +396,10 @@ tooling may signal a process number it recorded earlier in that run without rech
 naming convention, such as a run's private path in a command line or the demo recorder's still-image names, and may act
 on whatever matches.
 
+Why: process numbers are very unlikely to wrap around in the few seconds a typical test holds one (R-AZJV7). Longer runs
+carry more risk. Single-user development tooling accepts it because rechecking process identity throughout the harnesses
+and scripts would complicate them for little benefit.
+
 enforced_by: review
 
 ### R-6HKFY: One tooling run per checkout

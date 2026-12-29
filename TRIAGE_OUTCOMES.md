@@ -506,18 +506,3 @@
   and add regression tests. Complexity gate: if implementation turns out significantly more complicated than the
   expected GUI-only change (~30–50 lines), stop and report as a follow-up that it was not taken due to complexity.
 - Execution: planned in `plans/queue/host-takeover-mid-clear-hold.md`
-
-## hangup-helper-number-reuse.md
-
-- Outcome: `fix spec`
-- Assessment: Confirmed on main (`2f226eacb`) by reading
-  `crates/agent-host/tests/host_lifecycle.rs:1035-1036, 1068-1069, 1093, 1124-1128` and `common/mod.rs:528-555`, reuse
-  never observed. `INTERNALS.md` R-JZ3D1 explicitly permits single-user development tooling to signal same-run PIDs
-  without rechecking (enacted 2026-10-10, `#1801`), but omits its own `Why:` sentence (the short-window rationale sits
-  in R-AZJV7 below it). Bucket: `other` (listed in `highest`).
-- Decision: Maintainer chose "Add the missing explanation to the developer-tooling rule (R-JZ3D1)" (`fix spec`) on
-  2026-12-28. Update `INTERNALS.md` R-JZ3D1.
-- Completion criteria: Add a concise, accurate `Why:` to `INTERNALS.md` R-JZ3D1 explaining why same-run process-number
-  cleanup is accepted in single-user development tooling (short exposure in tests makes wraparound vanishingly unlikely,
-  and avoiding pervasive PID-identity checks across dev tools keeps tooling simple).
-- Execution: planned in `plans/queue/highest-triage-spec-clarifications.md`
