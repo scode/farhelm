@@ -60,6 +60,23 @@ export function query({ prompt, options }) {
           }
           continue;
         }
+        if (message.message.content === "edits") {
+          const result = {type:"tool_result",tool_use_id:"edit",content:"done"};
+          const h = {oldStart:3,oldLines:1,newStart:3,newLines:1,lines:["-old","+new"]};
+          const edit = {filePath:"/a",structuredPatch:[h],gitDiff:{patch:"private"},originalFile:"private"};
+          const create = {filePath:"/a",type:"create",originalFile:null,structuredPatch:[]};
+          for (const output of [edit,{...edit,staged:true,structuredPatch:[h,h]},
+            {...create,content:"one\\ntwo"},
+            {...create,content:"x".repeat(16383)+"🌲\\nmore\\n"},
+            {...create,originalFile:undefined,content:"rebuilt"},
+            {filePath:"/a",staged:true},
+            {...edit,structuredPatch:[]},{...edit,structuredPatch:[null]},
+            {...edit,structuredPatch:[{...h,lines:["-"+"x".repeat(30000),"+last"]}]}]) {
+            yield {type:"user",message:{content:[result]},tool_use_result:output};
+          }
+          yield {type:"user",message:{content:[result,{...result,tool_use_id:"other"}]},tool_use_result:edit};
+          continue;
+        }
         if (message.message.content === "tools") {
           yield {type:"tool_progress",tool_use_id:"t",parent_tool_use_id:null,elapsed_time_seconds:31,
             heartbeat:true,task_id:"task",description:"private"};
@@ -456,6 +473,36 @@ test("task updates, replacement and bounded tool output", { timeout: 5000 }, asy
   assert.equal(user.blocks[1].content.length, 96 * 1024 - 4);
   assert.equal(user.blocks[1].truncated, true);
   assert.deepEqual((await f.next()).event, { type: "result", origin: "task-notification", result_index: 3 });
+});
+
+// Keep the edit's own hunks, never the file or unrelated Git changes.
+// The last addition still counts when the first deletion fills the frame.
+test("file changes stay with one result and retain counts across cuts", { timeout: 5000 }, async (t) => {
+  const f = await scenario(t, "edits");
+  const next = async () => (await f.next()).event.blocks[0];
+  const patch = "@@ -3,1 +3,1 @@\n-old\n+new\n";
+  const edit = { path: "/a", create: false, patch, added: 1, removed: 1, truncated: false };
+  assert.deepEqual((await next()).file_change, edit);
+  const staged = await next();
+  assert.equal(staged.staged, true);
+  assert.deepEqual(staged.file_change, { ...edit, patch: patch + patch, added: 2, removed: 2 });
+  assert.deepEqual((await next()).file_change, { ...edit, create: true, patch: "one\ntwo", added: 2, removed: 0 });
+  // The excerpt ends just before a split surrogate. Count the line
+  // after it too, without adding a blank line for the final newline.
+  assert.deepEqual((await next()).file_change, {
+    ...edit, create: true, patch: "x".repeat(16383), truncated: true, added: 2, removed: 0,
+  });
+  assert.deepEqual((await next()).file_change, { omitted: true });
+  const rewritten = await next();
+  assert.equal(rewritten.staged, true);
+  assert.equal(rewritten.file_change, undefined);
+  assert.deepEqual((await next()).file_change, { omitted: true });
+  assert.deepEqual((await next()).file_change, { omitted: true });
+  const long = (await next()).file_change;
+  assert.deepEqual(long, { ...edit, truncated: true, patch: ("@@ -3,1 +3,1 @@\n-" + "x".repeat(30000)).slice(0, 16384) });
+  const { blocks } = (await f.next()).event;
+  assert.equal(blocks.length, 2);
+  assert.ok(blocks.every((b) => !("file_change" in b)));
 });
 
 // The SDK's structured output belongs to the message as a whole.
