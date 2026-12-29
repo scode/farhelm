@@ -101,18 +101,22 @@ pub(crate) async fn install(
 ///
 /// Looks where the hooks are by default and, for an agent whose own setting can move them, under the value of that
 /// setting the caller has. A supervisor started with another value put them where this cannot see them, which is an
-/// accepted gap (R-S2GM6). Existence is all it checks: a file here may come from another Farhelm of the same user, one
-/// reason why uninstall names these and deletes none.
+/// accepted gap (R-S2GM6). Folder advice requires a real directory at the final component. File hooks still need
+/// only an entry. Neither check verifies contents or which installation wrote them, so uninstall deletes none.
 pub fn existing_places(home: &Path, grok_home: Option<&Path>) -> Vec<(AgentKind, PathBuf)> {
     let mut found = Vec::new();
     for &kind in AgentKind::ALL {
-        let standard = kind
-            .persistent_hook_place()
-            .map(|place| home.join(place.under_home));
-        for path in standard.into_iter().chain(moved_place(kind, grok_home)) {
+        let Some(hook) = kind.persistent_hook_place() else {
+            continue;
+        };
+        let standard = home.join(hook.under_home);
+        for path in std::iter::once(standard).chain(moved_place(kind, grok_home)) {
             let place = (kind, path);
             // The setting can name the default folder too.
-            if std::fs::symlink_metadata(&place.1).is_ok() && !found.contains(&place) {
+            if std::fs::symlink_metadata(&place.1)
+                .is_ok_and(|meta| !hook.is_folder || meta.is_dir())
+                && !found.contains(&place)
+            {
                 found.push(place);
             }
         }
@@ -203,6 +207,33 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    /// A plugin name can belong to a user's file or link. Only a real
+    /// directory warrants folder deletion advice. Grok still needs just an entry.
+    #[test]
+    fn uninstall_only_names_real_hook_folders() {
+        let home = tempfile::tempdir().unwrap();
+        let plugin = home.path().join(".gemini/config/plugins/farhelm");
+        let file = home.path().join(".grok/hooks/farhelm.json");
+        fs::create_dir_all(plugin.parent().unwrap()).unwrap();
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(&file, b"{}").unwrap();
+        let hooks = || existing_places(home.path(), None);
+        let grok = vec![(AgentKind::Grok, file)];
+        fs::write(&plugin, b"personal").unwrap();
+        assert_eq!(hooks(), grok);
+        fs::remove_file(&plugin).unwrap();
+        let target = home.path().join("elsewhere");
+        std::os::unix::fs::symlink(&target, &plugin).unwrap();
+        assert_eq!(hooks(), grok);
+        fs::create_dir(&target).unwrap();
+        assert_eq!(hooks(), grok);
+        fs::remove_file(&plugin).unwrap();
+        fs::create_dir(&plugin).unwrap();
+        let found = hooks();
+        assert!(found.contains(&(AgentKind::Antigravity, plugin)));
+        assert!(found.contains(&grok[0]));
+    }
 
     /// An unsupported destination should surface as a setup refusal before the
     /// installer or Antigravity's directory probe touches it.

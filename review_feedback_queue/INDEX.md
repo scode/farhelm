@@ -16,9 +16,6 @@ consequences.
 - [`rename-reverts-status-loss.md`](rename-reverts-status-loss.md) — With Skip enabled, a late rename reply can let
   Delete stop a running agent without the required question after Farhelm loses its status.
 
-- [`dedicated-hook-receipt-check.md`](dedicated-hook-receipt-check.md) — Uninstall can tell you to delete a file it
-  wrongly identifies as an Antigravity plugin folder. Following the advice could delete your own file.
-
 - [`cross-project-pending-host-name.md`](cross-project-pending-host-name.md) — A rare name collision after forgetting a
   host can delete that old sandbox and its sessions while leaving the intended sandbox untracked.
 

@@ -4809,3 +4809,5 @@ retired: R-QKS1Y
   status still describes the pair when the host cannot say which value changed.
 - 2026-12-28 (R-K6457) The maintainer chose to qualify Linux manual removal advice because an installer filename alone
   cannot establish ownership. A user may already have a backup directory named `.farhelm.old`.
+- 2026-12-28 (R-S2GM6, R-D9RM5) The maintainer chose to check that a hook folder is a real directory before recommending
+  deletion. A user file or symlink can occupy the same path.

@@ -705,8 +705,8 @@ pub(super) struct UninstallFacts {
     /// Whether the host's sessions could not be listed, because no supervisor there is connected. Terminal hosts outlive
     /// their supervisor, so even a host where nothing answers can still run sessions the uninstall would end.
     pub(super) sessions_unchecked: bool,
-    /// The agents' standard hook places that exist, which uninstall names and leaves. Only names for the plan: no
-    /// check of the installation looks at them.
+    /// The agents' standard hook places found on the host (a folder place only when it is a real directory), which
+    /// uninstall names and leaves. Only names for the plan: no check of the installation looks at them.
     pub(super) kept_hooks: Vec<(AgentKind, PathBuf)>,
 }
 

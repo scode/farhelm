@@ -507,17 +507,19 @@ terminal hosts and agent hosts are ended; Farhelm's private lib directory with t
 tmux binary an earlier release left there. Each file or directory is named by its path on the host, hosts without their
 socket paths. The host's Farhelm data directory stays, named by its path, with a note that deleting it by hand removes
 the data too. The hook files Farhelm set up for Grok and Antigravity (R-HR0F4) stay too; when they exist in their
-standard places, the plan names them and says how to delete them. The last step explains that this Farhelm forgets the
-host's settings, recent folders and recent setups, that its sessions, ended ones included, leave the list and lose their
-groups, pins, mutes and read marks, and that container templates using the host need another one. The note about the
-data directory says that session data stays there. It also says that the directory may still hold the GitHub token
-(`github-token`) and Claude Code or Codex API tokens (`agent-credentials`), and how to clear them before uninstalling.
-It says so whatever the host's current choices are, because an earlier removal may not have reached the host (R-42X20).
-The plan never promises that setting the host up again brings anything back.
+standard places, the plan names them and says how to delete them. The plan names a hook folder such as Antigravity's
+plugin folder only when the path is a real directory. It skips files and symbolic links at that path. The last step
+explains that this Farhelm forgets the host's settings, recent folders and recent setups, that its sessions, ended ones
+included, leave the list and lose their groups, pins, mutes and read marks, and that container templates using the host
+need another one. The note about the data directory says that session data stays there. It also says that the directory
+may still hold the GitHub token (`github-token`) and Claude Code or Codex API tokens (`agent-credentials`), and how to
+clear them before uninstalling. It says so whatever the host's current choices are, because an earlier removal may not
+have reached the host (R-42X20). The plan never promises that setting the host up again brings anything back.
 
 Accepted gap: a Grok hook file under a custom `GROK_HOME` is not found or named.
 
 enforced_by: test:crates/farhelm-helm/src/provisioning.rs::uninstall_plans_the_removals_and_names_the_kept_data,
+test:crates/farhelm-helm/src/provisioning.rs::uninstall_only_names_real_remote_hook_folders,
 test:crates/gui/farhelm-gui/src/hosts/uninstall/tests.rs::the_menus_uninstall_plans_asks_runs_and_leaves_a_notice,
 test:crates/farhelm-helm/src/provisioning.rs::a_retry_without_a_program_path_does_not_take_a_hook_file_for_the_program
 

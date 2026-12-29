@@ -2886,14 +2886,14 @@ impl ProvisioningService {
         // Asked last, and split off again before anything reads the rest by
         // position: these are only named in the plan, so no check below may
         // see them, and one that cannot be resolved refuses nothing.
-        let hook_places: Vec<(AgentKind, PathBuf)> = AgentKind::ALL
+        let hook_places: Vec<(AgentKind, PathBuf, bool)> = AgentKind::ALL
             .iter()
             .filter_map(|kind| {
                 let place = kind.persistent_hook_place()?;
-                Some((*kind, reach.home.join(place.under_home)))
+                Some((*kind, reach.home.join(place.under_home), place.is_folder))
             })
             .collect();
-        asked.extend(hook_places.iter().map(|(_, path)| path.as_path()));
+        asked.extend(hook_places.iter().map(|(_, path, _)| path.as_path()));
         let inspection = self
             .backend
             .inspect_uninstall(
@@ -2923,8 +2923,8 @@ impl ProvisioningService {
         let kept_hooks = hook_places
             .iter()
             .zip(hooks)
-            .filter(|(_, found)| found.exists)
-            .map(|(place, _)| place.clone())
+            .filter(|((_, _, is_folder), found)| found.exists && (!*is_folder || found.dir))
+            .map(|((kind, path, _), _)| (*kind, path.clone()))
             .collect();
         // A lib directory that is itself a symlink passes every canonical
         // check below (the binary resolves inside the link's target), yet

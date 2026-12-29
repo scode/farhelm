@@ -291,6 +291,9 @@ pub(super) struct HostPath {
     /// refuses a lib directory that is one, since `rm -rf` of the link
     /// would remove only the link and leave the installation behind.
     pub(super) symlink: bool,
+    /// Whether the final component is a real directory. A symlink to a
+    /// directory resolves to the same place but cannot justify folder advice.
+    pub(super) dir: bool,
     /// The host's `readlink -f` answer, with a verified alternate home
     /// prefix rewritten to the login home's canonical spelling. No other
     /// folder aliases are folded. `None` means the host could not resolve
@@ -4097,14 +4100,14 @@ impl ProvisioningBackend for SystemBackend {
     /// Read-only, so it runs on either transport, though only UNINSTALL
     /// planning asks and that refuses the local row before it gets here.
     ///
-    /// The output is NUL-separated: an existence flag, a symlink flag, a
+    /// The output is NUL-separated: existence, symlink and real-directory flags, a
     /// canonical path (empty when unresolvable) with a verified alternate
     /// home prefix normalized, that path before normalization, and an
     /// inside-`removed` flag, per asked path, then the default state
-    /// directory and its five fields, then the unit's `ActiveState`, then
+    /// directory and its six fields, then the unit's `ActiveState`, then
     /// its `FragmentPath` and the state directory its running supervisor was
-    /// started with, each with its five fields (a path that is not known
-    /// prints empty, then two `0` flags, two empty paths and a `0` flag,
+    /// started with, each with its six fields (a path that is not known
+    /// prints empty, then three `0` flags, two empty paths and a `0` flag,
     /// through `%s` because a literal `\00` would read the second flag's
     /// digit as part of an octal escape), then the mount points at or below
     /// each asked path's two spellings ([`MOUNT_POINTS_SH`], or on a Mac
@@ -4179,6 +4182,8 @@ resolve() {
     printf '\0'
     if [ -L "$1" ]; then printf 1; else printf 0; fi
     printf '\0'
+    if [ -d "$1" ] && [ ! -L "$1" ]; then printf 1; else printf 0; fi
+    printf '\0'
     canonical_path "$1"
     resolved=$canonical
     raw=$resolved
@@ -4219,7 +4224,7 @@ resolve() {
 }
 resolve_if_known() {
     printf '%s\0' "$1"
-    if [ -n "$1" ]; then resolve "$1"; else printf '%s\0%s\0\0\0%s\0' 0 0 0; fi
+    if [ -n "$1" ]; then resolve "$1"; else printf '%s\0%s\0%s\0\0\0%s\0' 0 0 0 0; fi
 }
 "#,
         );
@@ -4570,6 +4575,7 @@ pub(super) fn parse_uninstall_inspection(
         }
         let exists = flag(fields)?;
         let symlink = flag(fields)?;
+        let dir = flag(fields)?;
         let canonical = fields.next()?;
         let raw = fields.next()?;
         let under_removed = flag(fields)?;
@@ -4582,12 +4588,13 @@ pub(super) fn parse_uninstall_inspection(
             path,
             exists,
             symlink,
+            dir,
             canonical: resolved(canonical),
             raw: resolved(raw),
             under_removed,
         })
     }
-    /// A path the host may not know: an empty one is `None`, and its five
+    /// A path the host may not know: an empty one is `None`, and its six
     /// placeholder fields are still read and checked.
     fn known_path<'a>(fields: &mut impl Iterator<Item = &'a [u8]>) -> Option<Option<HostPath>> {
         let path = bytes_path(fields.next()?).ok()?;
