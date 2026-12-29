@@ -87,9 +87,12 @@ agent-cli-launch, and what an agent inside a sandbox or container may do in agen
 - R-RAFEN: There is no `farhelm agent replace`.
 - R-1K60C: The Stop heading names the session's main program and all terminal tabs that Stop closes. Approval covers
   even a new run while waiting and requires the same target connection. Show live status and open tab count, flag stale
-  or unavailable information and briefly pause answers on changes. If the card shows zero when answered, refuse Stop if
-  any tab is open at the check. Explain beside each Always allow offer on a Stop card that the zero-tab check covers
-  only this request. A saved permission survives a refused Stop and a later Stop can close tabs without asking.
+  or unavailable information and briefly pause answers on changes. Directly above the answers, pin the live tab count or
+  its unavailability and say whether Stop will close all open tabs or refuse if any are open. In a window too short to
+  pin it, scroll it into view once on each tab status change (R-ZGZWJ, R-AVDHZ). If the card shows zero when answered,
+  refuse Stop if any tab is open at the check. Explain beside each Always allow offer on a Stop card that the zero-tab
+  check covers only this request. A saved permission survives a refused Stop and a later Stop can close tabs without
+  asking.
 - R-C5WEG: Stop and Delete cards name the shell for Bash or Zsh, the agent for agent sessions, and otherwise "the main
   program".
 
@@ -494,10 +497,17 @@ The verb is `farhelm agent stop --session <id>`.
 
 Approval covers the session, including a new main program started while the card waits. Stop ends its main program
 (R-C5WEG) and closes all its terminal tabs. Show the current status and open terminal tab count, identify stale or
-unavailable information, update both while the card waits and briefly pause answers when either changes. If the card
-showed zero tabs, refuse Stop if any tab has opened and is still open when Stop is checked. The target connection must
-still match (R-YART0). Explain beside each Always allow offer on a Stop card that the zero-tab check covers only this
-request. A saved permission survives a refused Stop and a later Stop can close tabs without asking.
+unavailable information, update both while the card waits and briefly pause answers when either changes.
+
+Pin a compact live summary directly above the answer bar so a change in what Stop will close stays visible while the
+user scrolls the card. Show the current or last known count, or say the count is unavailable. A zero count means Stop
+will refuse if any tab is open. Otherwise, including when the count is unavailable, Stop will close all open tabs. In a
+window too short to pin the summary, keep it directly above the answers and scroll it into view once on each change in
+tab status (R-ZGZWJ, R-AVDHZ).
+
+If the card showed zero tabs, refuse Stop if any tab has opened and is still open when Stop is checked. The target
+connection must still match (R-YART0). Explain beside each Always allow offer on a Stop card that the zero-tab check
+covers only this request. A saved permission survives a refused Stop and a later Stop can close tabs without asking.
 
 enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::agent_stop_bypass_reports_tab_cleanup_without_a_guard,
 test:crates/farhelm-helm/src/agent_requests.rs::agent_stop_dispatch_uses_the_winning_answers_tab_guard,
@@ -505,6 +515,8 @@ test:crates/farhelm-helm/src/ui_channel_tests.rs::stop_approval_follows_its_unse
 test:crates/gui/farhelm-gui/src/approvals/card_tests.rs::stop_exposes_the_target_status_and_tabs,
 test:crates/gui/farhelm-gui/src/approvals/card_tests.rs::each_stop_grant_explains_what_a_retry_can_close,
 test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::stop_requires_the_rearmed_card_to_be_shown,
+test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::a_scrolled_stop_card_shows_an_opened_tab_before_allow_rearms,
+test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::a_tiny_stop_card_reveals_each_new_tab_reading_once,
 test:crates/gui/farhelm-gui/src/approvals/answers_tests.rs::only_affirmative_answers_to_a_displayed_zero_guard_stop,
 test:crates/gui/farhelm-gui/src/approvals/model_tests.rs::stop_and_delete_cards_describe_the_target_program
 

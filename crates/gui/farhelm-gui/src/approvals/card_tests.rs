@@ -108,6 +108,7 @@ fn open(cx: &mut TestAppContext, drawn: Rc<RefCell<Drawn>>) -> &mut VisualTestCo
             refusal: drawn.refusal.clone(),
             measure: None,
             bar_watch: None,
+            stop_summary_bounds: None,
             body_scroll: None,
             copy_id: None,
             reveal_refusal: false,
@@ -287,6 +288,52 @@ fn stop_exposes_the_target_status_and_tabs(cx: &mut TestAppContext) {
         painted_as_words(&nodes, "approval-req-1-fact-exit note"),
         [escaped(note)]
     );
+}
+
+/// A screen reader must reach the same tab warning as a sighted user before reaching Allow,
+/// including when the card switches to its narrow layout. Each request owns its label.
+#[gpui::test]
+fn stop_reads_the_tab_summary_before_allow(cx: &mut TestAppContext) {
+    let words = "1 open terminal tab (last known) — Stop will close all open tabs.";
+    for (id, width) in [("narrow", 320.), ("wide", 660.)] {
+        let mut approval = launch("box");
+        approval.id = id.into();
+        approval.action = ApprovalAction::Stop {
+            target: ApprovalSession {
+                id: reference("target"),
+                title: None,
+                host_name: Some("box".into()),
+                launch_kind: None,
+            },
+            facts: Some(StopFacts {
+                status: None,
+                open_tabs: Some(1),
+                stale: true,
+            }),
+        };
+        let nodes = frame(open(
+            cx,
+            Rc::new(RefCell::new(Drawn {
+                approval,
+                width,
+                busy: false,
+                refusal: None,
+                pressed: Rc::default(),
+            })),
+        ));
+        let allow = nodes
+            .iter()
+            .position(|node| {
+                node.role == Some(Role::Button) && node.label.as_deref() == Some("Allow")
+            })
+            .expect("Stop offers Allow");
+        let summary_id = format!("approval-{id}-stop-tab-summary");
+        let summary = node(&nodes[..allow], &summary_id);
+        assert_eq!(summary.role, Some(Role::Label));
+        assert_eq!(summary.label.as_deref(), Some(words));
+        assert_eq!(summary.value.as_deref(), Some(words));
+        assert_eq!(painted_as_words(&nodes, &summary_id), [words]);
+    }
 }
 
 /// Saving permission can change what happens on a retry even if nothing stopped. Each offer

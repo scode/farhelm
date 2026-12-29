@@ -24,8 +24,9 @@ what each kind of card shows is the product part's.
   session open, the main pane's top, choosing the anchor from state, never from last drawn bounds.
 - R-AX2C9: The region is at most 660 px wide with 12 px margins, and its height is capped at 75% of the pane's height
   and at the space remaining below its top (whole-window fallback: R-83KZX).
-- R-P3E9Z: Inside the cap, the card's header, From line and answer bar stay fixed while text boxes shrink to two lines
-  before the body scrolls; waiting headers scroll in their own list and the late notice sits fixed above the card.
+- R-P3E9Z: Inside the cap, the card's header, From line, overflow line, tab summary on Stop cards and answer bar stay
+  fixed while text boxes shrink to two lines before the body scrolls. Waiting headers scroll in their own list and the
+  late notice sits fixed above the card.
 - R-83KZX: When the measured fixed parts cannot fit below the anchor the region takes the whole window, and below that
   it scrolls as a whole rather than clip answers.
 
@@ -104,7 +105,8 @@ enforced_by: test:region_tests.rs::the_region_is_centered_below_the_terminal_are
 
 ### R-P3E9Z: What gives way inside the cap
 
-Beyond R-ZGZWJ, the From line is among the fixed parts, and the boxes give way before the body scrolls.
+Beyond R-ZGZWJ, the From line stays fixed along with the overflow line, any Stop tab summary and the answer bar. The
+boxes give way before the body scrolls.
 
 enforced_by: test:region_tests.rs::long_boxes_give_way_before_the_body_scrolls_and_then_the_answers_stay,
 test:region_tests.rs::a_long_queue_scrolls_in_its_own_list_below_the_card_and_the_notice
@@ -114,7 +116,8 @@ test:region_tests.rs::a_long_queue_scrolls_in_its_own_list_below_the_card_and_th
 Beyond R-AVDHZ, the minimum is the card's fixed parts at its actual width with their spacing, plus the late notice and
 the waiting list, measured as drawn (wrapping decides them), with one more frame when a measurement changes. The line
 above the answers that says how much more there is counts toward this minimum on every card, blank or not, so that its
-coming and going can't move the region.
+coming and going can't move the region. On Stop cards the same footer measurement includes the tab summary, so its
+wrapped height counts toward the minimum too.
 
 enforced_by: test:region_tests.rs::a_short_pane_gives_the_region_the_window_and_a_tiny_one_scrolls_it,
 test:region_tests.rs::a_short_window_gives_the_region_the_whole_window_without_waiting,

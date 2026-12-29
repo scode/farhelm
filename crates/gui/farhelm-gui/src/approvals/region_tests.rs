@@ -6,8 +6,8 @@
 //! cannot be answered while a dialog is open would each leave an agent waiting nine minutes or answer something the
 //! user did not mean to. Placement is a pure function, tested on numbers; the rest runs in a window over the helm
 //! client's fake, with the region installed as the main view installs it and the shared harness's focus and overlay
-//! checks after every step. Layout here runs on this test context's one-width text; the region's look in the real
-//! fonts is the running app's `app-approval-card` screenshot scene.
+//! checks after every step. Layout uses the test context's one-width text except where wrapping matters, when
+//! the tests use the app's fonts. The running app's `app-approval-card` screenshot scene checks the region's look.
 //!
 //! Several tests drive the region as a user does, where the old app's layout spec did: with the keyboard, the wheel and
 //! window resizes, with a dialog open, and in the real main window.
@@ -212,8 +212,26 @@ struct Shell {
     terminal: FocusHandle,
 }
 
+/// Record the brief warning before keyboard recovery scrolls it away.
+struct WatchSummary(Rc<Cell<bool>>);
+
+impl Global for WatchSummary {}
+
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // The final frame only tells us where focus landed. Inspect the preceding frames
+        // too, without asking for extra redraws that could mask a missing reveal.
+        if let Some(watch) = cx.try_global::<WatchSummary>() {
+            let nodes = window.driver_nodes();
+            if let (Some(region), Some(strip)) = (
+                bounds_of(nodes, "approval-region"),
+                bounds_of(nodes, STOP_SUMMARY),
+            ) && inside(region, strip)
+            {
+                visible_stop_summary(nodes, ONE_TAB);
+                watch.0.set(true);
+            }
+        }
         let pane = Anchor::for_element("test-pane-anchor", window, cx);
         region::set_pane(pane.clone(), cx);
         let band = cx.try_global::<BandAbove>().map_or(px(0.), |band| band.0);
@@ -451,6 +469,333 @@ fn stop_facts_pause_every_answer_without_moving_the_bar(cx: &mut TestAppContext)
     click(cx, answers[1]);
     let (_, body) = one_command(&mut helm, Method::Post, "/api/approvals/a");
     assert_eq!(body, json!({"answer":"always_allow_own_host"}));
+}
+
+const STOP_SUMMARY: &str = "approval-a-stop-tab-summary";
+const STOP_ALLOW: &str = "approval-a-answer-allow";
+const ZERO_TABS: &str = "0 open terminal tabs — Stop will refuse if any tab is open.";
+const ONE_TAB: &str = "1 open terminal tab — Stop will close all open tabs.";
+const STALE_TABS: &str = "2 open terminal tabs (last known) — Stop will close all open tabs.";
+
+/// A summary can have the right accessible name even when the user cannot see the line
+/// that says what Stop costs. Check the words and the clipping of the painted text too.
+fn visible_stop_summary(nodes: &[DriverNode], expected: &str) -> Bounds<Pixels> {
+    let region = drawn_at(nodes, "approval-region");
+    let strip = drawn_at(nodes, STOP_SUMMARY);
+    assert!(inside(region, strip), "summary {strip:?} in {region:?}");
+    let texts = texts_within(nodes, STOP_SUMMARY);
+    for line in &texts {
+        assert!(
+            inside(strip, line.bounds) && inside(line.visible_bounds, line.bounds),
+            "{line:?} in {strip:?}"
+        );
+    }
+    let words = texts
+        .iter()
+        .flat_map(|line| line.text.split_whitespace())
+        .collect::<Vec<_>>();
+    assert_eq!(words.join(" "), expected);
+    strip
+}
+
+/// Once the user scrolls down to read a grant, the body can no longer explain why Allow
+/// lost its zero-tab guard. Show the changed cost above Allow throughout the pause, then
+/// send exactly the answer the user saw (R-ZGZWJ, R-1K60C, R-4VRJV).
+#[test]
+fn a_scrolled_stop_card_shows_an_opened_tab_before_allow_rearms() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let (mut helm, cx, _) = open(cx, &[live_stop(Some(StopStatus::Running), Some(0), false)]);
+        cx.simulate_resize(size(px(650.), px(500.)));
+        settle(cx);
+        tab_to(cx, "approval-a-from-copy");
+        test_support::advance(cx, ARM_DELAY);
+        assert!(answers_presses(cx, STOP_ALLOW));
+        let before = frame(cx);
+        let pinned = visible_stop_summary(&before, ZERO_TABS);
+        let allow = drawn_at(&before, STOP_ALLOW);
+        assert!(pinned.bottom() <= allow.top());
+        assert!(
+            drawn_at(&before, "approval-a-grant").bottom()
+                > drawn_at(&before, "approval-a-body").bottom()
+        );
+        keys(cx, "end");
+        let end = frame(cx);
+        let body = drawn_at(&end, "approval-a-body");
+        for fact in ["open terminal tabs", "tab check"] {
+            let row = drawn_at(&end, &format!("approval-a-fact-{fact}"));
+            assert!(
+                row.bottom() <= body.top(),
+                "premise: {fact} at {row:?} above {body:?}"
+            );
+        }
+        assert!(drawn_at(&end, "approval-a-grant").bottom() <= body.bottom() + px(1.));
+        assert_eq!(visible_stop_summary(&end, ZERO_TABS), pinned);
+        push(
+            &mut helm,
+            &[live_stop(Some(StopStatus::Running), Some(1), false)],
+            &[],
+        );
+        settle(cx);
+        let updated = frame(cx);
+        assert_eq!(visible_stop_summary(&updated, ONE_TAB), pinned);
+        assert_eq!(drawn_at(&updated, STOP_ALLOW), allow);
+        assert!(inside(drawn_at(&updated, "approval-region"), allow));
+        test_support::advance(cx, Duration::from_millis(699));
+        assert!(!answers_presses(cx, STOP_ALLOW));
+        click(cx, STOP_ALLOW);
+        assert!(helm.commands().is_empty());
+        test_support::advance(cx, Duration::from_millis(1));
+        assert!(answers_presses(cx, STOP_ALLOW));
+        // click presents the newly armed button before the press.
+        click(cx, STOP_ALLOW);
+        let (_, body) = one_command(&mut helm, Method::Post, "/api/approvals/a");
+        assert_eq!(body, json!({"answer": "allow"}));
+    });
+}
+
+/// A tiny viewport can show Allow with the warning entirely above it. Each count or
+/// freshness change should bring the warning back once, leaving keyboard focus alone.
+/// Neither a resize nor a new program status warrants undoing the user's scroll (R-AVDHZ).
+#[test]
+fn a_tiny_stop_card_reveals_each_new_tab_reading_once() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        // With just the broader grant all three buttons fit on the bottom row.
+        let request = |status, count, stale| {
+            let mut request = live_stop(Some(status), count, stale);
+            request.own_host_session_action = false;
+            request
+        };
+        let (mut helm, cx, terminal) = open(cx, &[request(StopStatus::Running, Some(0), false)]);
+        cx.simulate_resize(size(px(1200.), px(48.)));
+        settle(cx);
+        let start = frame(cx);
+        let region = drawn_at(&start, "approval-region");
+        assert!(
+            drawn_at(&start, STOP_SUMMARY).top() > region.bottom(),
+            "resize alone scrolled to the summary"
+        );
+        for (count, stale, expected) in [
+            (Some(1), false, ONE_TAB),
+            (
+                Some(1),
+                true,
+                "1 open terminal tab (last known) — Stop will close all open tabs.",
+            ),
+            (
+                None,
+                true,
+                "Open terminal tabs unavailable — Stop will close all open tabs.",
+            ),
+        ] {
+            wheel(cx, region, px(2000.));
+            let end = frame(cx);
+            assert!(inside(region, drawn_at(&end, STOP_ALLOW)));
+            assert!(drawn_at(&end, STOP_SUMMARY).top() < region.top());
+            assert!(focused(cx, &terminal));
+            push(
+                &mut helm,
+                &[request(StopStatus::Running, count, stale)],
+                &[],
+            );
+            settle(cx);
+            visible_stop_summary(&frame(cx), expected);
+            assert!(focused(cx, &terminal));
+        }
+        wheel(cx, region, px(-2000.));
+        let heading = drawn_at(&frame(cx), "approval-a-heading");
+        assert_eq!(heading, drawn_at(&start, "approval-a-heading"));
+        push(&mut helm, &[request(StopStatus::Idle, None, true)], &[]);
+        settle(cx);
+        let changed = frame(cx);
+        assert_fact_label(&changed, "Status: Idle — last known");
+        assert_eq!(drawn_at(&changed, "approval-a-heading"), heading);
+        assert!(focused(cx, &terminal));
+    });
+}
+
+/// Selecting a different request keeps the region's scroll position. On returning by mouse,
+/// the user still needs to see that the zero-tab safeguard disappeared while the card was closed.
+#[test]
+fn returning_to_a_stop_card_reveals_a_tab_opened_while_away() {
+    for (count, keyboard) in [(1, false), (0, false), (1, true)] {
+        crate::launcher::view_tests::with_real_text_system(|cx| {
+            let request = |count| live_stop(Some(StopStatus::Running), Some(count), false);
+            // Keep both cards the same height so a layout change cannot expose the summary by accident.
+            let mut other = request(0);
+            other.id = "b".into();
+            let (mut helm, cx, terminal) = open(cx, &[request(0), other.clone()]);
+            visible_stop_summary(&frame(cx), ZERO_TABS);
+            cx.simulate_resize(size(px(1200.), px(96.)));
+            settle(cx);
+            let region = drawn_at(&frame(cx), "approval-region");
+            wheel(cx, region, px(2000.));
+            click(cx, "approval-b-waiting");
+            assert_eq!(expanded(cx).as_deref(), Some("b"));
+            push(&mut helm, &[request(count), other], &[]);
+            settle(cx);
+            assert_eq!(expanded(cx).as_deref(), Some("b"));
+            wheel(cx, region, px(2000.));
+            let seen = Rc::new(Cell::new(false));
+            if keyboard {
+                cx.update(|_, cx| cx.set_global(WatchSummary(seen.clone())));
+                tab_to(cx, "approval-a-waiting");
+                keys(cx, "enter");
+            } else {
+                click(cx, "approval-a-waiting");
+            }
+            settle(cx);
+            assert_eq!(
+                expanded(cx).as_deref(),
+                Some("a"),
+                "count {count}, keyboard {keyboard}"
+            );
+            if keyboard {
+                assert!(seen.get(), "the changed warning was never in view");
+                // A focused header still lands on the harmless Copy ID control, even though
+                // the changed summary needs its own reveal in another part of the card.
+                assert_eq!(focused_id(cx).as_deref(), Some("approval-a-from-copy"));
+                assert!(inside(region, drawn_at(&frame(cx), "approval-a-from-copy")));
+            } else {
+                assert!(focused(cx, &terminal));
+                if count == 0 {
+                    // Unchanged terms leave the reader at the waiting list.
+                    assert!(drawn_at(&frame(cx), STOP_SUMMARY).top() < region.top());
+                } else {
+                    visible_stop_summary(&frame(cx), ONE_TAB);
+                }
+            }
+        });
+    }
+}
+
+/// Withdrawal can reopen a Stop with different consequences. In a short window the warning
+/// and the keyboard landing are too far apart to see both in the same frame.
+#[test]
+fn withdrawing_the_focused_request_shows_the_changed_stop_before_copy_id() {
+    for remeasure in [false, true] {
+        crate::launcher::view_tests::with_real_text_system(|cx| {
+            let request = |count| live_stop(Some(StopStatus::Running), Some(count), false);
+            let (mut helm, cx, _) = open(cx, &[request(0)]);
+            visible_stop_summary(&frame(cx), ZERO_TABS);
+            // Just below Stop's fixed height, the shorter link's measurements still let the
+            // replacement pin until its first draw. At 48 px both cards scroll from the start.
+            let (height, other) = if remeasure {
+                (
+                    fixed_and_body(cx, "a").0.ceil() - px(2.),
+                    short_request("b"),
+                )
+            } else {
+                let mut other = request(0);
+                other.id = "b".into();
+                (px(48.), other)
+            };
+            push(&mut helm, &[request(0), other.clone()], &[]);
+            settle(cx);
+            click(cx, "approval-b-waiting");
+            assert_eq!(expanded(cx).as_deref(), Some("b"));
+            push(&mut helm, &[request(1), other], &[]);
+            settle(cx);
+            keys(cx, FOCUS_APPROVAL_CHORD);
+            test_support::advance(cx, ARM_DELAY);
+            tab_to(cx, "approval-b-answer-deny");
+            cx.simulate_resize(size(px(1200.), height));
+            settle(cx);
+            let region = drawn_at(&frame(cx), "approval-region");
+            tab_to(cx, "approval-b-from-copy");
+            tab_to(cx, "approval-b-answer-deny");
+            assert_eq!(focused_id(cx).as_deref(), Some("approval-b-answer-deny"));
+            let seen = Rc::new(Cell::new(false));
+            cx.update(|_, cx| cx.set_global(WatchSummary(seen.clone())));
+            push(&mut helm, &[request(1)], &["b"]);
+            settle(cx);
+            let after = frame(cx);
+            assert!(seen.get(), "the changed warning was never in view");
+            assert_eq!(focused_id(cx).as_deref(), Some("approval-a-from-copy"));
+            assert!(inside(region, drawn_at(&after, "approval-a-from-copy")));
+        });
+    }
+}
+
+/// The first draw after an update uses the old pinned height. If the summary grew,
+/// the whole region can start scrolling one frame later. Losing the reveal on that
+/// first draw would put the new warning below the window (R-83KZX).
+#[test]
+fn a_wrapped_stop_summary_reveals_when_the_region_starts_scrolling() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let zero = || live_stop(Some(StopStatus::Running), Some(0), false);
+        let stale = || live_stop(Some(StopStatus::Running), Some(2), true);
+        let (mut helm, cx, terminal) = open(cx, &[zero()]);
+        // Find a line break in the bundled font. Keep the width fixed from here on
+        // so only the tab reading can change how much pinned space the card needs.
+        let (width, fixed, short) = (280..=420)
+            .rev()
+            .step_by(10)
+            .find_map(|width| {
+                let width = px(width as f32);
+                cx.simulate_resize(size(width, px(2000.)));
+                settle(cx);
+                let short = visible_stop_summary(&frame(cx), ZERO_TABS).size.height;
+                let (fixed, _) = fixed_and_body(cx, "a");
+                push(&mut helm, &[stale()], &[]);
+                settle(cx);
+                let tall = visible_stop_summary(&frame(cx), STALE_TABS).size.height;
+                push(&mut helm, &[zero()], &[]);
+                settle(cx);
+                (tall > short + px(4.)).then_some((width, fixed, short))
+            })
+            .expect("premise: adding last known wraps the summary");
+        let height = fixed.ceil() + px(2.);
+        cx.simulate_resize(size(width, height));
+        settle(cx);
+        let before = frame(cx);
+        visible_stop_summary(&before, ZERO_TABS);
+        assert!(inside(
+            drawn_at(&before, "approval-region"),
+            drawn_at(&before, "approval-a-answer-deny")
+        ));
+        assert!(overflow_below(&before, "approval-a-body") > px(1.));
+        assert!(focused(cx, &terminal));
+        push(&mut helm, &[stale()], &[]);
+        settle(cx);
+        let after = frame(cx);
+        assert!(visible_stop_summary(&after, STALE_TABS).size.height > short);
+        assert!(drawn_at(&after, "approval-a-heading").bottom() < px(0.));
+        assert!(focused(cx, &terminal));
+        wheel(cx, drawn_at(&after, "approval-region"), px(-2000.));
+        assert!(drawn_at(&frame(cx), STOP_SUMMARY).top() > height);
+    });
+}
+
+/// Wrapping must leave all answers reachable when the fixed parts fit. The taller
+/// warning can move a button under the pointer, so Allow still has to pause and rearm.
+#[test]
+fn a_narrow_stop_card_wraps_the_summary_and_rearms_allow() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let (mut helm, cx, _) = open(cx, &[live_stop(Some(StopStatus::Running), Some(0), false)]);
+        let single = visible_stop_summary(&frame(cx), ZERO_TABS).size.height;
+        cx.simulate_resize(size(px(320.), px(800.)));
+        settle(cx);
+        test_support::advance(cx, ARM_DELAY);
+        visible_stop_summary(&frame(cx), ZERO_TABS);
+        assert!(answers_presses(cx, STOP_ALLOW));
+        push(
+            &mut helm,
+            &[live_stop(Some(StopStatus::Running), Some(2), true)],
+            &[],
+        );
+        settle(cx);
+        let nodes = frame(cx);
+        let strip = visible_stop_summary(&nodes, STALE_TABS);
+        assert!(strip.size.height > single);
+        let region = drawn_at(&nodes, "approval-region");
+        for part in ["allow", "always-allow-own-host", "always-allow", "deny"] {
+            let button = drawn_at(&nodes, &format!("approval-a-answer-{part}"));
+            assert!(strip.bottom() <= button.top() && inside(region, button));
+        }
+        assert!(!answers_presses(cx, STOP_ALLOW));
+        test_support::advance(cx, ARM_DELAY);
+        assert!(answers_presses(cx, STOP_ALLOW));
+    });
 }
 
 /// Clearing a Blocked mark can take Waiting back to unclassified with no change to the tab count.
@@ -3027,7 +3372,7 @@ fn a_later_refusal_on_the_same_card_comes_into_view_too(cx: &mut TestAppContext)
 ///
 /// Specified, in a window a little too short for the card's pinned parts, scrolled down to Deny: after a refused Deny
 /// the heading is where it was, and the reason is inside the window, below the rest of the card's text and directly
-/// above the answers.
+/// above the overflow line and Stop tab summary.
 #[gpui::test]
 fn a_refusal_shows_beside_the_answers_where_the_region_scrolls_as_a_whole(cx: &mut TestAppContext) {
     let (mut helm, cx, _terminal) = open(cx, &[stop("a", "box")]);
@@ -3377,12 +3722,12 @@ fn a_sideways_value_says_how_many_characters_are_out_of_view(cx: &mut TestAppCon
 /// How tall the line above the answers is, which every card keeps free for saying that there is more below.
 const MORE_LINE: Pixels = px(19.);
 
-/// R-ZGZWJ: a card whose body goes on below its visible part says so directly above the answers, before the user
+/// R-ZGZWJ: a card whose body goes on below its visible part says so at the top of the footer, before the user
 /// scrolls, and one whose body fits does not. The answers are pinned, so a first message or a command further down is
 /// easily never seen, and a card that showed nothing let the user allow it all the same. The line must not move the
 /// answers as it comes and goes, or a press aimed at one lands beside it. Specified, for one request of every kind at
 /// the old pane sizes: an overflowing body has the words between the body and the first answer, inside the region and no
-/// more than a line's height above it, with the number of 19.5 pixel lines that its hidden height takes, give or take
+/// more than a line's height above the Stop summary or, on other cards, the first answer, with the number of 19.5 pixel lines that its hidden height takes, give or take
 /// one; after a wheel to the body's end they are gone; every answer, and the region itself, stays where it was. A
 /// fitting body has none. Both cases occur, and in the short windows too.
 #[gpui::test]
@@ -3461,9 +3806,17 @@ fn a_card_with_more_below_says_so_directly_above_its_answers(cx: &mut TestAppCon
                 mark.top() >= body.bottom() && mark.bottom() <= first,
                 "{at}: {mark:?} is between the body and the answers"
             );
+            let next = if matches!(approval.action, ApprovalAction::Stop { .. }) {
+                let strip = drawn_at(&nodes, &id("stop-tab-summary"));
+                assert!(inside(region, strip) && strip.bottom() <= first);
+                assert!(first - strip.bottom() < MORE_LINE);
+                strip.top()
+            } else {
+                first
+            };
             assert!(
-                first - mark.bottom() < MORE_LINE,
-                "{at}: {mark:?} is directly above the answers at {first:?}"
+                mark.bottom() <= next && next - mark.bottom() < MORE_LINE,
+                "{at}: {mark:?} is directly above the next footer row at {next:?}"
             );
 
             wheel(cx, body, px(10_000.));

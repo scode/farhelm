@@ -53,6 +53,9 @@ pub const MAX_WIDTH: gpui::Pixels = px(660.);
 /// (max-width: 420px)` rule).
 pub const NARROW_WIDTH: gpui::Pixels = px(420.);
 
+/// A single frame's measurement. A missing value means the strip hasn't been laid out yet.
+pub(super) type SummaryBounds = Rc<Cell<Option<gpui::Bounds<gpui::Pixels>>>>;
+
 /// What the region knows that the request itself does not: where the card sits (its width and the waiting count) and
 /// what the user did (an answer in flight or paused, and the last answer's refusal).
 pub struct CardState {
@@ -73,6 +76,9 @@ pub struct CardState {
     /// What starts the answers' pause again when they are drawn somewhere else, for the region; `None` where no pause
     /// runs (tests, screenshot scenes).
     pub bar_watch: Option<BarWatch>,
+    /// Only a changed tab reading in a whole-region scroller needs a reveal. Capture the strip's own
+    /// bounds so a wrapped answer bar can't displace the warning above the visible area.
+    pub stop_summary_bounds: Option<SummaryBounds>,
     /// The body's scroll state, kept across frames by the region, through which a box Tab reaches below the body's fold
     /// is scrolled into view ([`crate::focus::scroll_region`]); `None` draws a plain scrolling body.
     pub body_scroll: Option<ScrollHandle>,
@@ -81,9 +87,9 @@ pub struct CardState {
     pub copy_id: Option<FocusHandle>,
 }
 
-/// The heights of a card's fixed parts (the header, the From line, and the answer bar with the line above it that says
-/// how much more there is) as they were last drawn: what the card needs however far its body gives way. The region
-/// places itself from them ([`super::region`]).
+/// The region reserves the last drawn heights of the header, From line and entire footer (R-83KZX).
+/// The footer includes the overflow cue and, on Stop cards, the live tab summary (R-ZGZWJ).
+/// A wrapped warning therefore takes space from the scrolling body before it can push the answers offscreen.
 #[derive(Clone, Default)]
 pub struct CardMeasure {
     header: Rc<Cell<gpui::Pixels>>,
@@ -173,8 +179,8 @@ pub fn card(card: &Card, state: &CardState, on_answer: OnAnswer, cx: &App) -> An
                 .into_any_element(),
         );
     }
-    // The refusal comes last, directly above what is pinned with the answers, so that it is beside the button just
-    // pressed when the region scrolls as a whole and the body doesn't (R-ZGZWJ). The old card announced it
+    // The refusal ends the body just above the overflow line and any Stop summary. It stays near the
+    // answers even when the whole region scrolls (R-ZGZWJ). The old card announced it
     // (`role="alert"`): it arrives after the user pressed, away from the button.
     if let Some(reason) = &state.refusal {
         // The scroll handle takes a child by its place among the body's children, so ask before the refusal is pushed.
@@ -238,7 +244,7 @@ pub fn card(card: &Card, state: &CardState, on_answer: OnAnswer, cx: &App) -> An
         ))
         .child(body)
         .child(measured(
-            // One part with the answers, so that the region's placement counts the line in every card's minimum.
+            // Measure the footer together, but track button movement on the answer bar alone.
             div()
                 .flex()
                 .flex_col()
@@ -247,6 +253,14 @@ pub fn card(card: &Card, state: &CardState, on_answer: OnAnswer, cx: &App) -> An
                     id: id("more"),
                     body: state.body_scroll.clone(),
                 })
+                .children(card.stop_tab_summary.as_ref().map(|summary| {
+                    stop_summary(
+                        id("stop-tab-summary"),
+                        summary,
+                        state.stop_summary_bounds.clone(),
+                        palette,
+                    )
+                }))
                 .child(answer_bar(card, state, on_answer, palette)),
             state
                 .measure
@@ -996,6 +1010,44 @@ impl RenderOnce for MoreBelow {
                 })
             })
     }
+}
+
+/// Repeat the live consequence beside the answers because the user can scroll the original tab
+/// count out of view while reading grant notes. Only the whole-region layout needs the bounds.
+fn stop_summary(
+    id: SharedString,
+    summary: &super::model::StopTabSummary,
+    capture: Option<SummaryBounds>,
+    palette: &Palette,
+) -> impl IntoElement {
+    let (background, ink, border) = if summary.closes_tabs {
+        (palette.warn_badge_bg, palette.warn, palette.warn_border)
+    } else {
+        (palette.bg_1, palette.fg_0, palette.border_row)
+    };
+    div()
+        .id(ElementId::Name(id))
+        .role(Role::Label)
+        .aria_label(summary.text.clone())
+        .relative()
+        .flex_none()
+        .mx(px(-12.))
+        .px(px(12.))
+        .py(px(5.))
+        .border_t_1()
+        .border_color(theme::color(border))
+        .bg(theme::color(background))
+        .text_color(theme::color(ink))
+        .text_size(metrics::TEXT_SM)
+        .line_height(SMALL_LINE)
+        .child(summary.text.clone())
+        .children(capture.map(|cell| {
+            gpui::canvas(move |bounds, _, _| cell.set(Some(bounds)), |_, _, _, _| {})
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+        }))
 }
 
 /// The answer buttons, wrapping in a narrow pane, with the last (Deny or Dismiss) apart at the right
