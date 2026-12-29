@@ -1696,8 +1696,8 @@ enum Source {
     Running,
     /// The direct agent's run with this id byte failed, and its process may still run.
     Failed(u8),
-    /// [`Source::Failed`] with one terminal tab open.
-    FailedWithTab(u8),
+    /// [`Source::Failed`] with the given number of open terminal tabs.
+    FailedWithTabs(u8, usize),
 }
 
 /// A failed run's id as requests and listings spell it.
@@ -1713,7 +1713,7 @@ fn list_source(helm: &mut FakeHelm, cx: &mut VisualTestContext, source: Source) 
     let (failed, tab) = match source {
         Source::Running => (false, false),
         Source::Failed(_) => (true, false),
-        Source::FailedWithTab(_) => (true, true),
+        Source::FailedWithTabs(_, tabs) => (true, tabs != 0),
     };
     assert_eq!(
         warning.contains("agent failed and may still be running"),
@@ -1736,7 +1736,9 @@ fn push_source(helm: &mut FakeHelm, cx: &mut VisualTestContext, source: Source) 
         // The kind `failed_direct` sets: a session keeps its agent across a restart.
         Source::Running => (a.agent_kind("antigravity-acp"), None),
         Source::Failed(byte) => (a.failed_direct(&run_id(byte)), Some(byte)),
-        Source::FailedWithTab(byte) => (a.failed_direct(&run_id(byte)).tabs(1), Some(byte)),
+        Source::FailedWithTabs(byte, tabs) => {
+            (a.failed_direct(&run_id(byte)).tabs(tabs), Some(byte))
+        }
     };
     let mut update = change(listing_meta(&["a", "b", "c", "d"], 5, false), &[row], &[]);
     update.upsert[0].value["host_identity"] = json!("identity9");
@@ -1865,8 +1867,54 @@ fn a_yolo_answer_follows_a_failed_source_that_works_again(cx: &mut TestAppContex
 /// answer, the retry still names run 1 but no longer allows closing a tab.
 #[gpui::test]
 fn a_yolo_answer_holds_the_failed_run_but_not_its_tabs(cx: &mut TestAppContext) {
-    let body = yolo_answer(cx, Source::FailedWithTab(1), &[Source::Failed(2)]);
+    let body = yolo_answer(cx, Source::FailedWithTabs(1, 1), &[Source::Failed(2)]);
     assert_stops_only(&body, 1);
+}
+
+/// Both counts authorize closing tabs. Only a change in the words can invalidate this press.
+/// Keep the pointer over the answer through presentation so a miss cannot explain the result.
+fn hold_across_tab_change(helm: &mut FakeHelm, cx: &mut VisualTestContext, answer: &'static str) {
+    use gpui::{Modifiers, MouseButton};
+    test_support::show_next_frame(cx);
+    let warning = |cx: &mut VisualTestContext| name_of(cx, "launcher-source-warning").unwrap();
+    assert!(warning(cx).starts_with("1 terminal tab is"));
+    let at = test_support::center(cx, answer);
+    cx.simulate_mouse_move(at, None, Modifiers::none());
+    cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+    list_source(helm, cx, Source::FailedWithTabs(1, 2));
+    test_support::show_next_frame(cx);
+    assert!(warning(cx).starts_with("2 terminal tabs are"));
+    assert_eq!(test_support::center(cx, answer), at);
+    cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+    assert!(replaces(helm, cx).is_empty());
+    assert!(name_of(cx, answer).is_some());
+
+    test_support::click(cx, answer);
+    let body = only_replace(helm, cx);
+    assert_eq!(body["failed_run"], json!(run_id(1)));
+    assert!(body.get("refuse_if_tabs_open").is_none(), "{body}");
+}
+
+/// A YOLO retry deletes the original. A changed tab count requires a fresh answer even for the same failed run.
+#[gpui::test]
+fn a_yolo_answer_held_across_a_tab_count_change_does_nothing(cx: &mut TestAppContext) {
+    let (mut helm, cx) = window_with(cx, Some("a"));
+    assert!(replace_with(cx, "a"));
+    list_source(&mut helm, cx, Source::FailedWithTabs(1, 1));
+    let refused = pressed(&mut helm, cx);
+    ask_about_yolo(&mut helm, cx, refused.id);
+    hold_across_tab_change(&mut helm, cx, "prompt-confirm");
+}
+
+/// Launch without bypasses the setup write but still deletes the original. It too needs a fresh answer.
+#[gpui::test]
+fn a_hook_answer_held_across_a_tab_count_change_does_nothing(cx: &mut TestAppContext) {
+    let (mut helm, cx) = window_with(cx, Some("a"));
+    assert!(replace_with(cx, "a"));
+    list_source(&mut helm, cx, Source::FailedWithTabs(1, 1));
+    assert!(replaces(&mut helm, cx).is_empty());
+    offer_grok_setup(&mut helm, cx);
+    hold_across_tab_change(&mut helm, cx, "prompt-alternative-1");
 }
 
 /// Push host 9, which `a` runs on, as another installation of Farhelm, connected as before.

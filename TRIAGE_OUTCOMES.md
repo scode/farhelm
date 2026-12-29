@@ -31,21 +31,3 @@
   If the window is too small for that, a changed warning is brought into view. A test covers 720x560 with a tab
   appearing while the answers are in view. Update the reference images.
 - Execution: planned in `plans/queue/keep-replace-warnings-visible.md`
-
-## trailing-launcher-replace-held-tab-count.md
-
-- Outcome: `fix code`
-- Assessment: The user holds the mouse on a Replace with answer while the warning changes from one terminal tab to two,
-  lets go, and both close. Confirmed. Extremely unlikely. Checked on main (`18aa078e2`) by reading the code
-  (`launcher/view.rs`, `SourceConsent` has no tab count; `prompt.rs`, `answer`), not reproduced. R-45WFZ
-  (`crates/gui/farhelm-gui/src/prompt/CONTRACT.md`): the wait starts again after "each change to the live warning", and
-  "If the frame that shows the current words came between the mouse button going down and coming up, an answer other
-  than Cancel does nothing." R-7KJS4 accepts losing the second tab, but not the held press. Bucket: `other` suggested.
-- Decision: Recorded on 2026-12-28 without asking, under `review_feedback_queue/.agents/triage.md`, "Preparing each
-  item": a rule states the behavior, the code contradicts it, and the fix follows. The page listed it, and the
-  maintainer did not object.
-- Completion criteria: Any change to the warning's words restarts the question's wait. Keep what the launch permits as
-  it is: different tab counts still carry the same permission. A test holds a press across a change from one tab to two.
-  If this takes more than about 100 lines of diff (code, tests and docs, without this file, the queue removal and the
-  changelog fragment), block and bring it back.
-- Execution: planned in `plans/queue/keep-replace-warnings-visible.md`

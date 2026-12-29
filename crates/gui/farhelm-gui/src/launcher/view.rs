@@ -2023,11 +2023,11 @@ impl Launcher {
         }
     }
 
-    /// What the main action stops or discards of its source. Only the alert about a pending launch can come before it.
-    /// Replace with warns because the launch button confirms deletion of the source. Restart with warns
-    /// while the agent works. Both follow the source while the launcher stays open and announce changes
-    /// without interrupting. `None` when there is nothing to say.
-    fn source_warning_line(&self, palette: &theme::Palette, cx: &App) -> Option<Stateful<Div>> {
+    /// The words shown beside Launch and any inline question. A tab count change invalidates
+    /// a held answer even when it leaves the permission in `SourceConsent` unchanged.
+    /// Replace with warns because launching deletes the original session. Restart with warns
+    /// while its agent is working. With nothing to warn about, both return `None`.
+    fn source_warning(&self, cx: &App) -> Option<String> {
         // Restart with's warning while its source works, in the same place and look: the old launcher's
         // `.launch-composer-restart-warning`, worded as it was.
         let warning = if self.source_working(cx) {
@@ -2044,6 +2044,12 @@ impl Launcher {
                 warning?
             }
         };
+        Some(warning)
+    }
+
+    /// Announce live changes without interrupting. Only the pending launch alert can come before this warning.
+    fn source_warning_line(&self, palette: &theme::Palette, cx: &App) -> Option<Stateful<Div>> {
+        let warning = self.source_warning(cx)?;
         Some(
             div()
                 .id("launcher-source-warning")
@@ -3650,6 +3656,7 @@ impl Render for Launcher {
                 .is_some_and(|(status, _)| status == "wake");
             state.show_launch(
                 yolo_source,
+                self.source_warning(cx),
                 self.shown_yolo_launch(yolo_source, cx),
                 shown_checkout_wake,
                 cx,

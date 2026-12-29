@@ -53,6 +53,8 @@ struct PressDuringRead {
 #[derive(Clone, PartialEq)]
 pub(super) struct HookAnswer {
     agent: HookAgent,
+    /// A changed warning restarts the presentation wait even when the launch is unavailable.
+    warning: Option<String>,
     shown_launch: Option<ShownHookLaunch>,
 }
 
@@ -122,6 +124,7 @@ impl HookQuestion {
             inline.refresh_value(
                 HookAnswer {
                     agent: self.agent,
+                    warning: launcher.source_warning(cx),
                     shown_launch,
                 },
                 cx,
@@ -593,6 +596,7 @@ fn ask(
         saves_preference(setup),
         HookAnswer {
             agent,
+            warning: None,
             shown_launch: None,
         },
     )

@@ -73,8 +73,10 @@ pub struct YoloAsk {
     reason: HostSentence,
     /// Whether the guarded alternative is offered.
     pub(in crate::launcher) guarded: bool,
-    /// The source warning beside this question. A lifecycle launcher sets it when drawing both together.
+    /// Permission carried through a launch, including a wait for the host setting to save.
     source: Option<SourceConsent>,
+    /// Compared only for presentation. The warning can change without changing that permission.
+    warning: Option<String>,
     /// The launch shown with this question. The host write can start it only while it still matches.
     shown: Option<ShownYoloLaunch>,
 }
@@ -142,6 +144,7 @@ impl YoloAsk {
                     && choice.harness.offers_permission(LaunchPermission::Guarded)
             }),
             source: None,
+            warning: None,
             shown: None,
         }
     }
@@ -189,6 +192,7 @@ impl YoloState {
     pub(super) fn show_launch(
         &self,
         source: SourceConsent,
+        warning: Option<String>,
         shown: Option<ShownYoloLaunch>,
         shown_checkout_wake: bool,
         cx: &mut App,
@@ -196,6 +200,7 @@ impl YoloState {
         if let Some(inline) = &self.inline {
             let mut ask = self.ask.clone();
             ask.source = Some(source);
+            ask.warning = warning;
             ask.shown = shown;
             ask.shown_checkout_wake = shown_checkout_wake;
             inline.refresh_value(ask, cx);
@@ -280,6 +285,7 @@ impl Launcher {
                 guarded: reason.offers_guarded(selection.as_ref())
                     && self.draft.guarded_still_changes(),
                 source: None,
+                warning: None,
                 shown: None,
             },
             inline: None,
