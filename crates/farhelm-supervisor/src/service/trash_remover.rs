@@ -243,6 +243,8 @@ impl Remover {
     /// failed move during Delete, the retirement marker covers the gap.
     /// For a queued removal, the in-flight ID does the same job.
     pub(super) fn failed(&self, id: &str, error: &anyhow::Error) {
+        use crate::working_copies::WorkingCopyError;
+
         let reason = if error.chain().any(|cause| {
             cause
                 .downcast_ref::<std::io::Error>()
@@ -251,10 +253,35 @@ impl Remover {
                     .downcast_ref::<rustix::io::Errno>()
                     .is_some_and(|error| matches!(error.raw_os_error(), libc::EACCES | libc::EPERM))
         }) {
-            "Permission denied while moving or removing files. Check ownership and folder permissions."
-                .to_string()
+            // A move into the removal namespace can fail before we ever
+            // enter the tree. Only the traversal or archive open can tell
+            // us which entry to name (and shorten to fit with the advice).
+            let target = match error.downcast_ref::<crate::checkout_trash::RemovalEntry>() {
+                Some(entry) => format!("for {entry}"),
+                None => "while moving or removing files".into(),
+            };
+            format!("Permission denied {target}. Check ownership and folder permissions.")
         } else {
-            format!("{error:#}").chars().take(512).collect()
+            // Verification errors name the object we opened. That name can already be stale
+            // when recovery returns. Leave it in the diagnostic log, out of the reason the
+            // bell keeps after the host disconnects (R-20W3N).
+            match error.downcast_ref::<WorkingCopyError>() {
+                Some(WorkingCopyError::IdentityMismatch { .. }) => {
+                    "Farhelm stopped cleanup because an item it checked no longer matches the folder it expected.".into()
+                }
+                Some(WorkingCopyError::CreationTimeUnconfirmed { .. }) => {
+                    "Farhelm couldn’t get the folder’s creation time to confirm it was the folder it created.".into()
+                }
+                Some(WorkingCopyError::DeviceChangedUnconfirmed { .. }) => {
+                    "The checkout folder’s device number changed. Without a creation time, Farhelm couldn’t verify the folder.".into()
+                }
+                // A relative name can start with the exact words of an old absolute-path
+                // diagnostic. Give it a fixed introduction so the bell can tell them apart.
+                _ if error.downcast_ref::<crate::checkout_trash::RemovalEntry>().is_some() => {
+                    format!("Couldn’t remove {error:#}").chars().take(512).collect()
+                }
+                _ => format!("{error:#}").chars().take(512).collect(),
+            }
         };
         let mut pending = self.pending.lock().expect("trash queue poisoned");
         pending.inflight.remove(id);
@@ -413,7 +440,8 @@ pub(super) fn start(sup: &Arc<Supervisor>) -> Handle {
                     Ok(Ok(())) => remover.succeeded(&selected),
                     Ok(Err(error)) => {
                         remover.failed(&selected, &error);
-                        warn!(checkout_id = ?selected, error = %format!("{error:#}"), "background trash removal failed; record retained until next startup")
+                        // File names in the cause chain can contain line breaks.
+                        warn!(checkout_id = ?selected, error = ?format!("{error:#}"), "background trash removal failed; record retained until next startup")
                     }
                     Err(error) => {
                         let error = anyhow::Error::from(error);
@@ -790,7 +818,8 @@ mod tests {
         worker.watch().await;
     }
 
-    /// Mode bits must cause a real filesystem refusal. Restoring only the
+    /// A real unlink refusal must identify the file inside the archive
+    /// even when the original path alone exceeds the reason limit. Restoring only the
     /// fixture permissions and explicitly retrying must then free the files.
     #[farhelm_testtrace::test]
     async fn permission_failure_is_listed_and_explicit_retry_frees_the_folder() {
@@ -807,8 +836,13 @@ mod tests {
         let root = state.path().join("checkouts");
         std::fs::create_dir(&root).unwrap();
         let original = archive(&sup, &root, "permission");
-        let locked = original.join("locked");
-        std::fs::create_dir(&locked).unwrap();
+        let deep = PathBuf::from("d".repeat(200))
+            .join("e".repeat(200))
+            .join("f".repeat(120))
+            .join("locked");
+        assert!(deep.as_os_str().len() > 512);
+        let locked = original.join(&deep);
+        std::fs::create_dir_all(&locked).unwrap();
         std::fs::write(locked.join("kept"), b"retained work").unwrap();
         let permissions = ReadonlyDirectory::new(&locked);
         assert_eq!(
@@ -838,10 +872,19 @@ mod tests {
         assert!(entry.archived_at.is_some() && entry.bytes.is_some());
         let stuck = entry.stuck.as_ref().unwrap();
         assert!(stuck.reason.contains("Permission denied"));
+        assert!(stuck.reason.chars().count() <= 512, "{}", stuck.reason);
+        assert!(stuck.reason.contains("…"), "{}", stuck.reason);
+        assert!(
+            stuck
+                .reason
+                .ends_with("/locked/kept. Check ownership and folder permissions."),
+            "{}",
+            stuck.reason
+        );
         assert!(stuck.at >= before && stuck.at <= now());
         assert!(!entry.removing);
         assert_eq!(
-            std::fs::read(Path::new(&entry.path).join("locked/kept")).unwrap(),
+            std::fs::read(Path::new(&entry.path).join(&deep).join("kept")).unwrap(),
             b"retained work"
         );
 
@@ -872,7 +915,47 @@ mod tests {
         worker.watch().await;
     }
 
-    /// A failed startup rename keeps accepted intent durable. After restoring
+    /// A failed recovery can name a hidden destination that never belonged to the checkout.
+    /// The listing still points at the original folder, and the saved reason must not give
+    /// the bell a competing location after that listing goes away (R-20W3N).
+    #[farhelm_testtrace::test]
+    async fn startup_identity_failure_keeps_the_location_out_of_the_reason() {
+        let state = StateDir::new();
+        let sup = Supervisor::new_with_exe(state.path(), dummy_exe())
+            .await
+            .unwrap();
+        let root = state.path().join("checkouts");
+        std::fs::create_dir(&root).unwrap();
+        let original = archive(&sup, &root, "startup");
+        let row = working_copies::get_working_copy(&sup.store.conn.lock(), "startup")
+            .unwrap()
+            .unwrap();
+        let destination = format!(".rm:{}", original.file_name().unwrap().to_str().unwrap());
+        working_copies::repoint_retired(&sup.store.conn.lock(), &row, &destination).unwrap();
+        let replacement = original.with_file_name(destination);
+        std::fs::write(&replacement, b"foreign").unwrap();
+        assert!(original.is_dir() && replacement.is_file());
+
+        assert!(recover(&sup).await.unwrap().unwrap().is_empty());
+        assert_eq!(std::fs::read(&replacement).unwrap(), b"foreign");
+        let listing = sup.list_checkout_trash(false).await.unwrap();
+        assert_eq!(listing.checkouts.len(), 1);
+        let entry = &listing.checkouts[0];
+        assert_eq!(Path::new(&entry.path), original);
+        let reason = &entry.stuck.as_ref().unwrap().reason;
+        assert!(
+            reason.contains("an item it checked no longer matches"),
+            "{reason}"
+        );
+        assert!(
+            !reason.contains('/') && !reason.contains(".rm:"),
+            "{reason}"
+        );
+    }
+
+    /// A failed startup rename keeps accepted intent durable. Listing and
+    /// Retry must name the folder a user can actually find even while the
+    /// journal still names the intended destination. After restoring
     /// the owned obstruction, a new supervisor with no failure memory must
     /// resume that same journal and finish freeing its folder.
     #[farhelm_testtrace::test]
@@ -930,11 +1013,42 @@ mod tests {
         );
         assert!(entry.stuck.as_ref().unwrap().at >= before);
         assert!(!entry.removing && !listing.removing);
+        assert_eq!(Path::new(&entry.path), original);
+        assert!(!original.with_file_name(&destination).exists());
+        let retry = sup
+            .delete_checkout_trash(vec!["startup".into()])
+            .await
+            .unwrap();
+        assert!(retry.removed.is_empty());
+        assert_eq!(retry.issues.len(), 1);
+        let issue = &retry.issues[0];
+        assert_eq!(Path::new(&issue.path), original);
+        assert!(
+            issue
+                .message
+                .contains(&format!("Trash lists it at {}.", original.display())),
+            "{}",
+            issue.message
+        );
+        assert!(original.exists());
+        let retried = sup.list_checkout_trash(false).await.unwrap();
+        assert_eq!(retried.checkouts[0].path, entry.path);
+        // Keep the retry's permission advice separate from its one-time reply path (R-20W3N).
+        let reason = &retried.checkouts[0].stuck.as_ref().unwrap().reason;
+        assert!(
+            reason.contains("Check ownership and folder permissions"),
+            "{reason}"
+        );
+        assert!(!reason.contains(&entry.path), "{reason}");
         let unavailable = state.path().join("unavailable");
         std::fs::rename(&root, &unavailable).unwrap();
         let missing = sup.list_checkout_trash(true).await.unwrap();
         assert_eq!(missing.checkouts[0].id, "startup");
-        assert_eq!(missing.checkouts[0].stuck, entry.stuck);
+        assert_eq!(missing.checkouts[0].stuck, retried.checkouts[0].stuck);
+        assert_eq!(
+            Path::new(&missing.checkouts[0].path),
+            original.with_file_name(&destination)
+        );
         assert!(missing.checkouts[0].bytes.is_none() && missing.issues.is_empty());
         std::fs::rename(&unavailable, &root).unwrap();
         drop(permissions);

@@ -4,7 +4,7 @@
 
 - [Agent commands](#agent-commands) (4)
 - [Agent setup and restart](#agent-setup-and-restart) (8)
-- [Checkouts and trash](#checkouts-and-trash) (7)
+- [Checkouts and trash](#checkouts-and-trash) (6)
 - [Containers and sandboxes](#containers-and-sandboxes) (18)
 - [Conversations and agent activity](#conversations-and-agent-activity) (22)
 - [Credentials and sign-in](#credentials-and-sign-in) (6)
@@ -76,10 +76,6 @@
   user's terminal but is not found by Farhelm, and no message, setting or docs page mentions aliases or functions.
 
 ## Checkouts and trash
-
-- [`stuck-trash-names-no-real-location.md`](stuck-trash-names-no-real-location.md) — A failed trash removal says to
-  check permissions (`trash_remover.rs:243`) but not of which file, and the folder was renamed to a hidden `.rm:` name
-  that Trash and the bell do not show, so the user cannot fix it.
 
 - [`trash-retry-now-shows-no-progress.md`](trash-retry-now-shows-no-progress.md) — After Retry now in the notifications
   panel the button only greys, its help says it 'can't retry right now' (`rail_notices.rs:963`), and the old failure

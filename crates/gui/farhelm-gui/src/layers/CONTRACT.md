@@ -251,7 +251,7 @@ bell, the host rail's notices and downloads panels, status sounds).
 - R-J9MZ8: Closing the rail notices panel sends one read mark if the last drawn list had unread notices, otherwise none.
   A notice that arrived after that frame stays unread.
 - R-3K871: Clear resolved sends the last drawn list's resolved ids; the helm deletes those still resolved when it acts.
-- R-N4R0V: The trash cleanup notice's actions go through the Trash dialog's own command and guards.
+- R-N4R0V: The trash cleanup notice's Retry now and Open Trash go through the Trash dialog's own command and guards.
 - R-GJKXH: The session row bell's list draws notification text as peer text and greys resolved entries, leaving them out
   of unread counts without moving the read mark.
 - R-AN2DN: The desktop remembers the SSH question IDs it has seen for its current UI session; host-level sign-in ignores

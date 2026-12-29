@@ -428,6 +428,22 @@ pub(crate) struct Snapshot {
 }
 
 impl Snapshot {
+    /// A cleanup notice can outlive both the failure and the host connection. Show a path only
+    /// from this connection's listing. A read in progress disables Retry but leaves the path available.
+    pub(crate) fn checkout_path(&self, host: i64, id: &str) -> Option<HostText> {
+        if !self.hosts_known {
+            return None;
+        }
+        self.hosts
+            .iter()
+            .find(|shown| shown.id == host && shown.connected)?
+            .listed()?
+            .checkouts
+            .iter()
+            .find(|entry| entry.id == id)
+            .map(|entry| HostText::from_host(entry.path.as_str()))
+    }
+
     /// The checkout `id` on `host` as the notices panel's Retry now would clean it now, or `None` while it may not: the
     /// registry is read, no trash delete of this window's is in flight (one at a time, as for every entry's Delete),
     /// and the host's listing shows the checkout stuck under its guards ([`HostSnapshot::retry_target`]).

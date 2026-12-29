@@ -115,14 +115,16 @@ consent for permanent deletion is in the destructive-consent part.
 - R-9X76K: One background remover per supervisor frees trash space sequentially without blocking launches, restarts or
   session Deletes.
 - R-0W9JN: A restarted supervisor resumes accepted trash removals.
-- R-M3446: A failed removal stays listed with reason and time; Retry makes one more attempt through the same checks; no
-  permission changes, other-user removal or timed retry.
+- R-M3446: A failed removal stays listed with reason, time and the folder's current path on its host, which can be
+  copied. The reason names the file or folder that failed when known. Retry makes one more attempt through the same
+  checks. There are no permission changes, other-user removals or timed retries.
 - R-TQ0QR: The trash listing reports queued or running removal separately from a retained failure; older supervisors
   omit these facts and keep their old behavior.
 
 **Cleanup failures**
 
-- R-20W3N: A trash cleanup failure appears in the rail bell with host, checkout, last size, reason and time; Retry now
+- R-20W3N: A trash cleanup failure appears in the rail bell with host, checkout, last size, reason, time and, while
+  unresolved and known from the host's current Trash listing, the folder's current path with a copy control; Retry now
   and Open Trash use the same confirmation, checks and dialog.
 - R-C5M3Z: Retry acceptance alone never resolves a cleanup notice; a later successful listing must confirm the checkout
   is gone (which listings can: R-W86AT).
@@ -466,7 +468,10 @@ test:crates/farhelm-supervisor/src/service/trash_remover.rs::startup_recovery_ke
 
 ### R-M3446: Failed removals and Retry
 
-A failed removal keeps its folder and record listed with the reason and failure time. **Retry** asks for one more
+A failed removal keeps its folder and record listed with the reason and failure time. The reason names the failing entry
+relative to the checkout's folder when the failure belongs to one, mount boundaries included (shortening a deep path
+from the front so the final name and advice stay intact). The row shows the folder's current path on its host with a
+copy control, because the folder can have a hidden `.rm:` name while removal is unfinished. **Retry** asks for one more
 attempt through the same cleanup checks. Farhelm never changes permissions or removes files as another user, and a
 running supervisor has no timed retry.
 
@@ -484,9 +489,12 @@ test:crates/farhelm-proto/src/lib.rs::checkout_trash_old_entries_default_and_stu
 
 Beyond R-T8NVH (the trash cleanup notice in the notifications-notices part): the notice in the navigation rail's bell
 carries the host, checkout, last known size, reason and failure time, and its **Retry now** and **Open Trash** actions
-use the same confirmation, cleanup checks and Trash dialog.
+use the same confirmation, cleanup checks and Trash dialog. An unresolved notice also shows the folder's current path on
+its host with a copy control whenever the host's current Trash listing supplies that checkout. Resolved notices and
+notices for an unlisted or disconnected host omit the path.
 
 enforced_by:
+test:crates/gui/farhelm-gui/src/rail_notices/tests.rs::a_retry_refusal_cannot_keep_a_stale_path_in_the_bell,
 test:crates/farhelm-helm/src/notices.rs::repeated_failures_preserve_identity_read_state_and_known_size_across_reopen,
 test:crates/gui/farhelm-gui/src/trash/dialog/tests.rs::a_failed_removal_offers_retry_through_the_same_delete, review
 

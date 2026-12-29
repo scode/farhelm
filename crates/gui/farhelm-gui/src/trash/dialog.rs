@@ -83,7 +83,7 @@ use gpui::{
 use super::listing::{self, Batch, HostSnapshot, Notice, Snapshot, Target};
 use super::{Refused, Selection, TrashButton};
 use crate::assets::Icon;
-use crate::components::{Button, DialogFrame, HoverHelp, Role, Tier};
+use crate::components::{Button, DialogFrame, HoverHelp, Role, Tier, copy_button};
 use crate::focus::{self, Mark};
 use crate::host_text::{HostSentence, HostText, Line};
 use crate::layers::{self, DismissHook, Dismissal, LayerId};
@@ -486,7 +486,7 @@ fn layout(snapshot: &Snapshot, question: Option<Option<i64>>) -> u64 {
                 checkout
                     .stuck
                     .as_ref()
-                    .map(|stuck| (&stuck.reason, stuck.at)),
+                    .map(|stuck| (&stuck.reason, stuck.at, &checkout.path)),
             )
                 .hash(&mut hasher);
         }
@@ -1133,8 +1133,8 @@ pub(super) fn entry_question(host: &HostSnapshot, target: Target) -> Option<Ques
 }
 
 /// One archived checkout (`.checkout-trash-entry`): its name, measured size and own Delete, Retry or Removing… on the
-/// first line; the repository and archive time under it; then whether removal runs or why it failed. The archive and
-/// failure times are to the minute in the viewer's local time.
+/// first line; the repository and archive time under it; then whether removal runs or why it failed
+/// and where the folder is on the host. Both times are to the minute in the viewer's local time.
 ///
 /// A press counts only once the button has been presented available (R-G9KB0).
 /// The settle pause or a re-read can end while the button has focus, and GPUI draws the newly available button in order
@@ -1249,8 +1249,14 @@ fn entry(
                 .host(&HostText::from_host(checkout.repository.as_str())),
         )
         .child(div().ml_auto().child(archived));
+    // Bound each repeated row before layout probes shape the path (R-44AXK).
+    // The frame and host card each have a one-pixel border on both sides.
+    let entry_width = px(WIDTH - 4.) - metrics::DIALOG_PAD.1 * 2.;
     let mut drawn = div()
         .id(SharedString::from(format!("trash-entry-{key}")))
+        .w(entry_width)
+        .max_w_full()
+        .flex_none()
         .flex()
         .flex_col()
         .py(px(PAD.0))
@@ -1281,10 +1287,49 @@ fn entry(
                 .child(
                     HostSentence::new(format!("trash-entry-stuck-reason-{key}"))
                         .host(&HostText::from_host(stuck.reason.as_str())),
+                )
+                .child(
+                    folder_path(
+                        format!("trash-entry-{key}"),
+                        &HostText::from_host(checkout.path.as_str()),
+                        |help| help.beside_list(false),
+                    )
+                    .mt(px(6.)),
                 ),
         );
     }
     drawn.into_any_element()
+}
+
+/// Trash and the bell show the same folder, which can have a hidden name during removal.
+/// Escape the path for display and copy the original spelling from the same frame.
+pub(crate) fn folder_path(
+    id: String,
+    path: &HostText,
+    place: impl FnOnce(HoverHelp) -> HoverHelp,
+) -> gpui::Div {
+    let copy = copy_button(
+        format!("{id}-copy-path"),
+        "Copy path",
+        place(HoverHelp::tooltip("Copy the folder’s path on this host")),
+        path.raw().to_owned(),
+    )
+    .compact();
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(8.))
+        .flex_wrap()
+        .child(
+            // Both lists give the entry a fixed width. Even in the narrower
+            // bell, the remaining 30% leaves 100 px for the gap and Copy path.
+            div()
+                .w(gpui::relative(0.7))
+                .flex_none()
+                .child(HostSentence::new(format!("{id}-path")).mono(path)),
+        )
+        .child(div().flex_none().child(copy))
 }
 
 /// A kept cleanup outcome, as an issue block: an answer that was not a cleanup report says first that some files may

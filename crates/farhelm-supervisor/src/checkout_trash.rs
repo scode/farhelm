@@ -218,17 +218,13 @@ fn open_archive(
         .join(working_copies::ARCHIVE_DIR_NAME)
         .join(archive_name(row)?);
     let parent_name = CString::new(working_copies::ARCHIVE_DIR_NAME).expect("constant name");
-    let opened = (|| {
-        let parent = open_child_dir(&root, &parent_name, confined)?;
-        let directory = open_child_dir(&parent, &name, confined)?;
-        Ok::<_, std::io::Error>((parent, directory))
-    })();
-    let (parent, directory) = match opened {
-        Ok(opened) => opened,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(error) if matches!(error.raw_os_error(), Some(libc::ELOOP | libc::ENOTDIR)) => {
-            return Err(WorkingCopyError::IdentityMismatch { path }.into());
-        }
+    // Both opens have the same confinement and absence rules. Only a
+    // failure at the second one belongs to the checkout itself.
+    let open = |parent: &fs::File, component: &CStr, is_archive: bool| match open_child_dir(
+        parent, component, confined,
+    ) {
+        Ok(directory) => Ok(Some(directory)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(error)
             if matches!(error.raw_os_error(), Some(libc::ENOSYS | libc::EPERM)) && confined =>
         {
@@ -236,9 +232,28 @@ fn open_archive(
                 "this system cannot confine permanent deletion to the archive (openat2 is unavailable or denied); folder left untouched"
             );
         }
-        Err(error) => return Err(error.into()),
+        Err(error) => {
+            let error = match error.raw_os_error() {
+                Some(libc::ELOOP | libc::ENOTDIR) => {
+                    anyhow::Error::from(WorkingCopyError::IdentityMismatch { path: path.clone() })
+                }
+                _ => error.into(),
+            };
+            Err(if is_archive {
+                error.context(RemovalEntry::folder())
+            } else {
+                error
+            })
+        }
     };
-    working_copies::verify_archived_handle(row, &directory, &path)?;
+    let Some(parent) = open(&root, &parent_name, false)? else {
+        return Ok(None);
+    };
+    let Some(directory) = open(&parent, &name, true)? else {
+        return Ok(None);
+    };
+    working_copies::verify_archived_handle(row, &directory, &path)
+        .with_context(RemovalEntry::folder)?;
     Ok(Some(OpenArchive {
         parent,
         directory,
@@ -255,6 +270,54 @@ struct RemovalFrame {
     name: CString,
     identity: rustix::fs::Stat,
     rescans: usize,
+}
+
+/// Diagnostic context for a failed removal. Keep it separate from the cause
+/// so the remover can recognize a permission failure from open or unlink.
+/// Only the original names on the opened handles ever reach filesystem calls.
+#[derive(Debug)]
+pub(crate) struct RemovalEntry(String);
+
+impl RemovalEntry {
+    /// The archive already has a separate path in Trash. Repeating its private
+    /// name here would make it look like an entry inside itself.
+    fn folder() -> Self {
+        Self("the folder itself".into())
+    }
+
+    /// Use the stack as it stood when the operation failed. After popping
+    /// a directory for rmdir, its name is a child of the remaining stack,
+    /// except when the stack is empty and we're removing the archive itself.
+    fn at(stack: &[RemovalFrame], child: Option<&CStr>) -> Self {
+        if stack.is_empty() || (stack.len() == 1 && child.is_none()) {
+            return Self::folder();
+        }
+        Self(
+            stack[1..]
+                .iter()
+                .map(|frame| frame.name.as_c_str())
+                .chain(child)
+                .map(CStr::to_string_lossy)
+                .collect::<Vec<_>>()
+                .join("/"),
+        )
+    }
+}
+
+impl std::fmt::Display for RemovalEntry {
+    /// Leave 128 of the stuck reason's 512 characters for the refusal and
+    /// advice, including when the refusal is formatted directly in the walk.
+    /// This leaves room for a full 255-byte final component on either OS.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        const LIMIT: usize = 512 - 128;
+        let length = self.0.chars().count();
+        if length > LIMIT {
+            let suffix: String = self.0.chars().skip(length - LIMIT + 1).collect();
+            write!(f, "…{suffix}")
+        } else {
+            f.write_str(&self.0)
+        }
+    }
 }
 
 /// Successful unlink operations, retained even when a later operation fails.
@@ -317,9 +380,9 @@ pub(crate) fn remove_opened_tree_with(
     counts: &mut RemovalCounts,
     open: &mut impl FnMut(std::os::fd::BorrowedFd<'_>, &CStr) -> std::io::Result<fs::File>,
 ) -> anyhow::Result<()> {
-    let metadata = rustix::fs::fstat(directory)?;
+    let metadata = rustix::fs::fstat(directory).with_context(RemovalEntry::folder)?;
     let mut stack = vec![RemovalFrame {
-        entries: Dir::read_from(directory)?,
+        entries: Dir::read_from(directory).with_context(RemovalEntry::folder)?,
         name: name.to_owned(),
         identity: metadata,
         rescans: 0,
@@ -327,35 +390,44 @@ pub(crate) fn remove_opened_tree_with(
     while !stack.is_empty() {
         let next = stack.last_mut().expect("nonempty stack").entries.next();
         if let Some(entry) = next {
-            let entry = entry?;
+            let entry = entry.with_context(|| RemovalEntry::at(&stack, None))?;
             let name = entry.file_name();
             if name.to_bytes() == b"." || name.to_bytes() == b".." {
                 continue;
             }
-            let parent = stack.last().expect("current directory").entries.fd()?;
+            let at_child = || RemovalEntry::at(&stack, Some(name));
+            let parent = stack
+                .last()
+                .expect("current directory")
+                .entries
+                .fd()
+                .with_context(|| RemovalEntry::at(&stack, None))?;
             match open(parent, name) {
                 Ok(child) => {
                     if stack.len() >= MAX_DEPTH {
                         bail!(
-                            "archive nesting exceeds the {MAX_DEPTH}-directory limit; deeper contents were left untouched"
+                            "Folder nesting exceeds the {MAX_DEPTH}-folder limit at {}. Deeper contents were left untouched.",
+                            at_child()
                         );
                     }
-                    let metadata = rustix::fs::fstat(&child)?;
+                    let metadata = rustix::fs::fstat(&child).with_context(at_child)?;
+                    let entries = Dir::new(child).with_context(at_child)?;
                     stack.push(RemovalFrame {
-                        entries: Dir::new(child)?,
+                        entries,
                         name: name.to_owned(),
                         identity: metadata,
                         rescans: 0,
                     });
                 }
                 Err(error) if matches!(error.raw_os_error(), Some(libc::ELOOP | libc::ENOTDIR)) => {
-                    rustix::fs::unlinkat(parent, name, AtFlags::empty())?;
+                    rustix::fs::unlinkat(parent, name, AtFlags::empty()).with_context(at_child)?;
                     counts.files += 1;
                 }
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
                 Err(error) if error.raw_os_error() == Some(libc::EXDEV) => {
                     bail!(
-                        "something is mounted inside this archive; the mount was left untouched; unmount it before retrying"
+                        "Something is mounted at {} inside this folder. The mount was left untouched. Unmount it before retrying.",
+                        at_child()
                     );
                 }
                 Err(error) if error.raw_os_error() == Some(libc::ENOSYS) => {
@@ -363,21 +435,26 @@ pub(crate) fn remove_opened_tree_with(
                         "this system cannot confine deletion to the archive (openat2 is unavailable)"
                     );
                 }
-                Err(error) => return Err(error.into()),
+                Err(error) => return Err(error).with_context(at_child),
             }
         } else {
             let mut completed = stack.pop().expect("completed directory");
+            let at_directory = || RemovalEntry::at(&stack, Some(&completed.name));
             let parent = match stack.last() {
-                Some(frame) => frame.entries.fd()?,
+                Some(frame) => frame.entries.fd().with_context(at_directory)?,
                 None => parent_directory.as_fd(),
             };
             // Refuse a moved/replaced name before final rmdir. A swap after this
             // check cannot lose file contents: rmdir refuses nonempty objects.
-            let current = rustix::fs::statat(parent, &completed.name, AtFlags::SYMLINK_NOFOLLOW)?;
+            let current = rustix::fs::statat(parent, &completed.name, AtFlags::SYMLINK_NOFOLLOW)
+                .with_context(at_directory)?;
             if current.st_dev != completed.identity.st_dev
                 || current.st_ino != completed.identity.st_ino
             {
-                bail!("archive directory name changed during deletion; replacement left untouched");
+                bail!(
+                    "The name of {} changed during deletion. Its replacement was left untouched.",
+                    at_directory()
+                );
             }
             match rustix::fs::unlinkat(parent, &completed.name, AtFlags::REMOVEDIR) {
                 Err(rustix::io::Errno::NOTEMPTY) if completed.rescans < REMOVAL_RESCANS => {
@@ -389,7 +466,7 @@ pub(crate) fn remove_opened_tree_with(
                     stack.push(completed);
                 }
                 result => {
-                    result?;
+                    result.with_context(at_directory)?;
                     counts.directories += 1;
                 }
             }
@@ -406,6 +483,33 @@ fn diagnostic_path(row: &WorkingCopyRow) -> String {
         .join(row.archive_destination.as_deref().unwrap_or("<unknown>"))
         .display()
         .to_string()
+}
+
+/// A journal can outlive a refused rename. Show the original folder until
+/// the hidden one exists, preferring the hidden one if both are present.
+/// A listing is only a snapshot. Deletion still has to open and verify the
+/// recorded object, even when this lookup found a directory (R-2CTJ5).
+fn display_path(row: &WorkingCopyRow) -> String {
+    let recorded = diagnostic_path(row);
+    let Some(original) = archive_name(row)
+        .ok()
+        .and_then(|name| name.strip_prefix(REMOVING_PREFIX))
+    else {
+        return recorded;
+    };
+    // Stripping the journal prefix can expose a dot component in a corrupt row.
+    if original.is_empty() || matches!(original, "." | "..") || original.contains('/') {
+        return recorded;
+    }
+    let hidden = Path::new(&recorded);
+    if hidden.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+        return recorded;
+    }
+    let visible = hidden.with_file_name(original);
+    if visible.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+        return visible.display().to_string();
+    }
+    recorded
 }
 
 /// A confirmed Delete can forget unusable ownership evidence without touching
@@ -498,7 +602,7 @@ pub(crate) fn list(db: &Db, measure_sizes: bool) -> anyhow::Result<CheckoutTrash
 }
 
 /// Registry metadata remains useful when a retained tree cannot be opened.
-/// Strip the journal marker only for display and time parsing, never for I/O.
+/// The label and timestamp use the original name even after the folder moves.
 fn listed_archive(row: &WorkingCopyRow, bytes: Option<u64>) -> ArchivedCheckout {
     let destination = row
         .archive_destination
@@ -511,7 +615,7 @@ fn listed_archive(row: &WorkingCopyRow, bytes: Option<u64>) -> ArchivedCheckout 
         id: row.id.clone(),
         name: name.into(),
         repository: format!("{}/{}", row.repo_owner, row.repo_name),
-        path: diagnostic_path(row),
+        path: display_path(row),
         archived_at: archived_at(&row.original_basename, name),
         bytes,
         removing: is_removing(row),
@@ -617,6 +721,9 @@ pub(crate) fn delete_timed(
 pub(crate) struct RetiredBatch {
     pub(crate) reply: CheckoutTrashDeleted,
     pub(crate) queued: Vec<String>,
+    /// Keep the cause of a refused retirement separate from the reply. The bell can outlive the
+    /// folder and needs the typed permission error without the reply's current location (R-20W3N).
+    pub(crate) retirement_errors: std::collections::HashMap<String, anyhow::Error>,
 }
 
 /// Keep result bookkeeping on the real delete path while tests inject only
@@ -660,6 +767,7 @@ fn delete_with_timing(
     let rows: std::collections::HashMap<_, _> =
         rows.iter().map(|row| (row.id.as_str(), row)).collect();
     let mut reply = CheckoutTrashDeleted::default();
+    let mut retirement_errors = std::collections::HashMap::new();
     let mut queued = Vec::new();
     let mut seen = HashSet::new();
     for id in ids.iter().filter(|id| seen.insert(id.as_str())) {
@@ -707,12 +815,15 @@ fn delete_with_timing(
                 };
                 reply.issues.push(CheckoutTrashIssue {
                     id: id.clone(),
-                    path: diagnostic_path(row),
+                    path: display_path(row),
                     message,
                 });
                 return;
             }
             let mut removal_started = false;
+            // A first Delete can change the recorded name even on failure.
+            // Keep that observation local to this reply (R-2CTJ5).
+            let mut current = row.clone();
             let opened_at = Instant::now();
             let outcome = if is_removing(row) {
                 resume_retirement(db, row, session_directories, &mut removal_started).map(
@@ -731,7 +842,7 @@ fn delete_with_timing(
                     opening = opened_at.elapsed();
                     let removing = Instant::now();
                     let mut journal = Duration::ZERO;
-                    let result = retire_archive(db, row, &archive, &mut journal);
+                    let result = retire_archive(db, &mut current, &archive, &mut journal);
                     removal = removing.elapsed().saturating_sub(journal);
                     update = journal;
                     result
@@ -758,13 +869,16 @@ fn delete_with_timing(
                         reply.removed.push(id.clone());
                     },
                     Err(error) => reply.issues.push(CheckoutTrashIssue {
-                        id: id.clone(), path: diagnostic_path(row),
+                        id: id.clone(), path: display_path(row),
                         message: format!("folder removed or already absent, but its trash record could not be dropped: {error:#}"),
                     }),
                 }
                 }
                 Err(error) => {
                     status = if removal_started { "failed" } else { "refused" };
+                    // Verification can fail after the rename. Resolve once here
+                    // so every part of this reply describes the same observation.
+                    let location = display_path(&current);
                     let forgotten = if !removal_started && should_forget(&error) {
                         let updating = Instant::now();
                         let result = working_copies::forget_retired(&db.lock(), id);
@@ -778,7 +892,7 @@ fn delete_with_timing(
                             Err(bookkeeping) => {
                                 status = "failed";
                                 reply.issues.push(CheckoutTrashIssue {
-                                id: id.clone(), path: diagnostic_path(row),
+                                id: id.clone(), path: location.clone(),
                                 message: format!("folder left untouched; its trash record could not be dropped: {bookkeeping:#}"),
                             });
                                 false
@@ -788,10 +902,11 @@ fn delete_with_timing(
                         false
                     };
                     let message = if removal_started {
-                        format!(
-                            "could not move this archive aside for background removal; its record is retained at {}: {error:#}",
-                            diagnostic_path(row)
-                        )
+                        let message = format!(
+                            "Could not start deleting this folder: {error:#}. Trash lists it at {location}."
+                        );
+                        retirement_errors.insert(id.clone(), error);
+                        message
                     } else if forgotten {
                         format!("folder left untouched; Farhelm no longer tracks it: {error:#}")
                     } else {
@@ -799,7 +914,7 @@ fn delete_with_timing(
                     };
                     reply.issues.push(CheckoutTrashIssue {
                         id: id.clone(),
-                        path: diagnostic_path(row),
+                        path: location,
                         message,
                     });
                 }
@@ -809,7 +924,11 @@ fn delete_with_timing(
             id, &path, status, &timing, checks, opening, removal, update, &counts,
         );
     }
-    Ok(RetiredBatch { reply, queued })
+    Ok(RetiredBatch {
+        reply,
+        queued,
+        retirement_errors,
+    })
 }
 
 /// Retained stopped sessions protect their raw, canonical and pre-migration
@@ -837,9 +956,11 @@ fn guard_session_paths(
 
 /// Journal the original name before its no-replace move. Both names stay on the
 /// same verified parent descriptor. Recovery never scans or adopts neighbours.
+/// Keep the caller's copy in sync with each successful journal write so a
+/// failure after the move can identify the folder under its new name.
 fn retire_archive(
     db: &Db,
-    row: &WorkingCopyRow,
+    row: &mut WorkingCopyRow,
     archive: &OpenArchive,
     journal: &mut Duration,
 ) -> anyhow::Result<()> {
@@ -848,9 +969,8 @@ fn retire_archive(
     let persisted = working_copies::repoint_retired(&db.lock(), row, &destination);
     *journal = started.elapsed();
     persisted?;
-    let mut pending = row.clone();
-    pending.archive_destination = Some(destination);
-    finish_retirement(db, &pending, archive, true)
+    row.archive_destination = Some(destination);
+    finish_retirement(db, row, archive, true)
 }
 
 /// Finish only the journaled rename and verify its new name before granting
@@ -862,7 +982,7 @@ fn retire_archive(
 /// authority over the original or hidden directory.
 fn finish_retirement(
     db: &Db,
-    row: &WorkingCopyRow,
+    row: &mut WorkingCopyRow,
     archive: &OpenArchive,
     restore_on_refusal: bool,
 ) -> anyhow::Result<()> {
@@ -883,11 +1003,13 @@ fn finish_retirement(
                 .strip_prefix(REMOVING_PREFIX)
                 .context("missing removal prefix")?;
             working_copies::repoint_retired(&db.lock(), row, original)?;
+            row.archive_destination = Some(original.to_owned());
         }
         return Err(error.into());
     }
     let moved = open_child_dir(&archive.parent, &destination, true)?;
-    working_copies::verify_archived_handle(row, &moved, &archive.path)?;
+    let moved_path = archive.path.with_file_name(archive_name(row)?);
+    working_copies::verify_archived_handle(row, &moved, &moved_path)?;
     archive.parent.sync_all()?;
     Ok(())
 }
@@ -959,7 +1081,7 @@ fn resume_retirement(
     // retain that journal instead of treating the failure as an initial open
     // refusal whose unusable ownership record can be deliberately forgotten.
     *rename_started = true;
-    finish_retirement(db, row, &archive, false)?;
+    finish_retirement(db, &mut row.clone(), &archive, false)?;
     Ok(true)
 }
 
@@ -1394,6 +1516,23 @@ mod tests {
         }
     }
 
+    /// A recreated visible folder must not displace the hidden name in
+    /// the listing or give a passive read authority over either tree.
+    #[farhelm_testtrace::test]
+    async fn listing_prefers_the_hidden_folder_when_both_names_exist() {
+        let fixture = Fixture::new().await;
+        journal_removal(&fixture.db.lock(), &fixture.id).unwrap();
+        fs::rename(&fixture.archive, fixture.parked()).unwrap();
+        fs::create_dir(&fixture.archive).unwrap();
+        assert!(fixture.parked().join("work").is_file());
+        let listing = list(&fixture.db, false).unwrap();
+        assert_eq!(
+            listing.checkouts[0].path,
+            fixture.parked().to_str().unwrap()
+        );
+        assert!(fixture.archive.is_dir() && fixture.parked().is_dir());
+    }
+
     /// Startup and Retry protect a retained session on either side of rename,
     /// even without registry membership, as before the admission fence existed.
     #[farhelm_testtrace::test]
@@ -1431,6 +1570,11 @@ mod tests {
             )
             .unwrap();
             assert!(retry.queued.is_empty() && retry.reply.removed.is_empty());
+            assert_eq!(retry.reply.issues[0].path, current.to_str().unwrap());
+            assert_eq!(
+                list(&fixture.db, false).unwrap().checkouts[0].path,
+                current.to_str().unwrap()
+            );
             assert!(
                 retry.reply.issues[0]
                     .message
@@ -1461,6 +1605,7 @@ mod tests {
         .unwrap();
         assert!(batch.reply.removed.is_empty() && batch.queued.is_empty());
         assert_eq!(batch.reply.issues.len(), 1);
+        assert_eq!(Path::new(&batch.reply.issues[0].path), fixture.archive);
         assert_eq!(
             fs::read(fixture.archive.join("work")).unwrap(),
             b"uncommitted work"
@@ -1474,6 +1619,9 @@ mod tests {
 
     /// A name-based rename can race replacement after the source was verified.
     /// Reopening the moved name must refuse that foreign tree before recursion.
+    /// Naming the folder in the diagnostic must preserve the identity error
+    /// that an ordinary Delete uses to recognize unusable ownership evidence.
+    /// The reply and the verifier must both use the name after the move.
     #[farhelm_testtrace::test]
     async fn retirement_rechecks_the_object_actually_moved() {
         let fixture = Fixture::new().await;
@@ -1490,12 +1638,25 @@ mod tests {
             fs::metadata(&fixture.archive).unwrap().ino()
         );
         let mut journal = Duration::ZERO;
-        assert!(retire_archive(&fixture.db, &row, &opened, &mut journal).is_err());
+        let mut current = row.clone();
+        let refused = retire_archive(&fixture.db, &mut current, &opened, &mut journal).unwrap_err();
+        assert!(!fixture.archive.exists());
+        assert_eq!(Path::new(&display_path(&current)), fixture.parked());
+        assert!(
+            refused
+                .to_string()
+                .contains(&fixture.parked().display().to_string())
+        );
         let pending = working_copies::get_working_copy(&fixture.db.lock(), &fixture.id)
             .unwrap()
             .unwrap();
         assert!(is_removing(&pending));
-        assert!(remove_retired(&fixture.db, &fixture.id).is_err());
+        let error = remove_retired(&fixture.db, &fixture.id).unwrap_err();
+        assert_eq!(error.to_string(), "the folder itself");
+        assert!(
+            should_forget(&error),
+            "identity mismatch must remain in the error chain"
+        );
         assert_eq!(
             fs::read(fixture.parked().join("foreign")).unwrap(),
             b"foreign work"
@@ -1881,14 +2042,54 @@ mod tests {
         assert!(child.is_dir());
     }
 
-    /// A reported mount refusal leaves the mounted subtree and record for a
-    /// retry. The test seam acts at the real confined-open boundary; traversal
-    /// and unlink operations still run on the actual archive descriptors.
+    /// Opening a child can fail before we know whether it's a directory.
+    /// Keep the OS error for permission advice and the relative name for
+    /// finding it. A host without openat2 can't blame that same entry.
+    #[farhelm_testtrace::test]
+    async fn a_failed_child_open_names_the_entry_unless_confinement_is_unavailable() {
+        let fixture = Fixture::new().await;
+        let row = working_copies::get_working_copy(&fixture.db.lock(), &fixture.id)
+            .unwrap()
+            .unwrap();
+        for errno in [libc::EACCES, libc::ENOSYS] {
+            let archive = open_archive(&fixture.db, &row, true).unwrap().unwrap();
+            assert!(fixture.archive.join("work").is_file());
+            let mut refused = false;
+            let error =
+                remove_archive_with(&archive, &mut RemovalCounts::default(), &mut |_, name| {
+                    assert_eq!(name, c"work");
+                    refused = true;
+                    Err(std::io::Error::from_raw_os_error(errno))
+                })
+                .unwrap_err();
+            assert!(refused);
+            if errno == libc::EACCES {
+                assert_eq!(
+                    error.downcast_ref::<RemovalEntry>().unwrap().to_string(),
+                    "work"
+                );
+                assert_eq!(
+                    error
+                        .downcast_ref::<std::io::Error>()
+                        .unwrap()
+                        .raw_os_error(),
+                    Some(errno)
+                );
+            } else {
+                assert!(error.to_string().contains("openat2"));
+                assert!(!error.to_string().contains("work"));
+            }
+        }
+    }
+
+    /// A reported mount refusal identifies the nested mount so the user can
+    /// unmount it and retry. Only the confined open fails artificially.
+    /// Traversal and unlink still use the actual archive descriptors.
     #[farhelm_testtrace::test]
     async fn removal_leaves_a_refused_mount_subtree_untouched() {
         let fixture = Fixture::new().await;
-        let mount = fixture.archive.join("mounted");
-        fs::create_dir(&mount).unwrap();
+        let mount = fixture.archive.join("build/volume");
+        fs::create_dir_all(&mount).unwrap();
         fs::write(mount.join("sentinel"), b"external mounted work").unwrap();
         assert_eq!(
             fs::read(mount.join("sentinel")).unwrap(),
@@ -1901,7 +2102,7 @@ mod tests {
             &[],
             &mut |archive, counts| {
                 remove_archive_with(archive, counts, &mut |parent, name| {
-                    if name == c"mounted" {
+                    if name == c"volume" {
                         boundary_observed = true;
                         Err(std::io::Error::from_raw_os_error(libc::EXDEV))
                     } else {
@@ -1919,9 +2120,13 @@ mod tests {
                 .message
                 .contains("some contents may already be gone")
         );
-        assert!(reply.issues[0].message.contains("mounted"));
+        assert!(
+            reply.issues[0]
+                .message
+                .contains("mounted at build/volume inside this folder")
+        );
         assert_eq!(
-            fs::read(fixture.parked().join("mounted/sentinel")).unwrap(),
+            fs::read(fixture.parked().join("build/volume/sentinel")).unwrap(),
             b"external mounted work"
         );
         assert!(
@@ -1932,8 +2137,9 @@ mod tests {
     }
 
     /// Deep archives must fail before exhausting the supervisor's process-wide
-    /// descriptors. The remaining subtree and ownership record permit recovery;
-    /// an incomplete size must never become a complete confirmation total.
+    /// descriptors. Name the first directory that would exceed the limit so
+    /// the user can find the untouched subtree. Keep its record for recovery.
+    /// An incomplete size must never become a complete confirmation total.
     #[farhelm_testtrace::test]
     async fn traversal_depth_preserves_descriptor_headroom() {
         let fixture = Fixture::new().await;
@@ -1948,15 +2154,13 @@ mod tests {
         let reply = delete(&fixture.db, std::slice::from_ref(&fixture.id), &[]).unwrap();
         assert!(reply.removed.is_empty());
         assert_eq!(reply.issues.len(), 1);
-        assert!(reply.issues[0].message.contains("nesting exceeds"));
+        let relative = deepest.strip_prefix(&fixture.archive).unwrap();
+        assert!(reply.issues[0].message.contains(&format!(
+            "nesting exceeds the 32-folder limit at {}.",
+            relative.display()
+        )));
         assert_eq!(
-            fs::read(
-                fixture
-                    .parked()
-                    .join(deepest.strip_prefix(&fixture.archive).unwrap())
-                    .join("sentinel")
-            )
-            .unwrap(),
+            fs::read(fixture.parked().join(relative).join("sentinel")).unwrap(),
             b"deep work"
         );
         assert!(
