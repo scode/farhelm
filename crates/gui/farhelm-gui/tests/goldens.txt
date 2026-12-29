@@ -366,8 +366,8 @@ linux/host-remove-confirmation--dark.png bd20569dfa0cdd63d16c1cfbe0d2c52b92763a4
 linux/host-remove-confirmation--light.png e46fa5d9735205308d1ade7ad6ae081a922c913e
 linux/host-settings-dialog--dark.png 9bc5e891b752e9981ba51866d687900d559a90d2
 linux/host-settings-dialog--light.png 493390089e57cb991114e1579837f9eaf1a6f47f
-linux/host-settings-dialog-end--dark.png 0f035ead40b2330a63eaeccdd6a3713fd83118e0
-linux/host-settings-dialog-end--light.png 2a43dc31aad9d4a493e2dc20546ea75828ee54cd
+linux/host-settings-dialog-end--dark.png ceac944d727090c03d6fd77536e4d8040ccd1578
+linux/host-settings-dialog-end--light.png dac07d8c287ed2ee5ba00933b1ae41ab3931f300
 linux/host-settings-tailscale-format--dark.png 53b6c71971df547875486c88313154fa9a96e27c
 linux/host-settings-tailscale-format--light.png 01fdaafbce27fb463fd229a0beb59ad95acce5b1
 linux/host-settings-tunnels--dark.png 546327e5e50b739a6b577dc0e61611a2a7951aea

@@ -478,6 +478,8 @@ fn every_base_accepts_optional_packages_and_refuses_apt_options() {
 ///
 /// Why: credentials belong to the separate catalog. An at-sign introduces
 /// credentials in the authority and is a literal character in the path.
+/// A user fixing a typo needs to know which part failed. Check the entire
+/// refusal because repeating even part of a pasted URL can expose a secret.
 #[test]
 fn endpoint_urls_and_credential_names_are_checked() {
     for good in [
@@ -486,31 +488,74 @@ fn endpoint_urls_and_credential_names_are_checked() {
         "HTTP://Example.COM:443/",
         "http://[::1]:8080/path",
         "https://api.example.com/@team/v1",
+        "http://ollama-server:1/v1",
+        "https://[::1]:65535",
     ] {
         assert_eq!(check_base_url(good), Ok(()), "{good:?}");
     }
+    assert_eq!(check_base_url(""), Err("enter a base URL"));
     for bad in [
-        "",
         "ftp://host",
-        "http://",
         "http://user:pw@host",
+        "http://user@host/path",
         "http://host?x=1",
         "http://host#frag",
-        "http://host:0",
-        "http://host:65536",
-        "http://host:abc",
-        "http://ho st",
+        "http://host\\path",
+        "http://host/\0",
+        "http://host/é",
+        "127.0.0.1:8080",
+        &format!("http://host/{}", "x".repeat(BASE_URL_CAP)),
+    ] {
+        assert_eq!(
+            check_base_url(bad),
+            Err("use an http or https base URL without credentials, query or fragment"),
+            "{bad:?}"
+        );
+    }
+    for bad in [
+        "http://",
+        "http://:11434/v1",
+        "http://ollama_server:11434/v1",
+        "http://[]",
+        "http://[bad]:8080",
         "http://[::1",
         "http://[::1]x",
         "http://-host",
-        "127.0.0.1:8080",
     ] {
-        assert!(check_base_url(bad).is_err(), "{bad:?}");
+        assert_eq!(
+            check_base_url(bad),
+            Err(
+                "use a valid host name (letters, digits, dots and hyphens), IPv4 address or bracketed IPv6 address"
+            ),
+            "{bad:?}"
+        );
     }
-    assert_eq!(
-        check_base_url("http://user@host/path"),
-        Err("use an http or https base URL without credentials, query or fragment")
-    );
+    for bad in [
+        "http://host:114340/v1",
+        "http://host:0",
+        "http://host:65536",
+        "http://host:/v1",
+        "http://host:abc",
+        "http://[::1]:000001",
+    ] {
+        assert_eq!(
+            check_base_url(bad),
+            Err("port must be a whole number from 1 to 65535"),
+            "{bad:?}"
+        );
+    }
+    for bad in [
+        "http://ho st",
+        "http://host/\t",
+        "http://host\n",
+        "http://host/\u{a0}",
+    ] {
+        assert_eq!(
+            check_base_url(bad),
+            Err("base URL can't contain spaces, tabs or line breaks"),
+            "{bad:?}"
+        );
+    }
     let with_token = |name: Option<&str>| {
         let mut save = recipe();
         save.claude = Some(EndpointSave {

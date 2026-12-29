@@ -151,9 +151,11 @@ See `crates/farhelm-proto/src/ui_channel.rs` and its `path` module for the chann
   helm and helm client.
 - R-P7EN8: Helm and UI share stable lowercase appearance words via `farhelm_proto::host_appearance`; reordering never
   reinterprets saved values and unknown words are refused at HTTP.
-- R-KRECB: Only ordinary SSH hosts carry named credential choices; Save replaces all if the required opened identity
-  matches at commit, reporting delivery separately (only confirmation counts as sent, failures never undo saves);
-  `used_by_hosts` is untrusted and any host may carry a delivery warning (detail).
+- R-KRECB: Only ordinary SSH hosts carry named credential choices. Save replaces all if the required opened identity
+  matches at commit. Report delivery separately. Distinguish a host offline when the helm publishes the saved choices
+  from unconfirmed delivery. Promise later delivery only while identity is unchanged. Only confirmation counts as sent.
+  Failures give a reason and never undo saves. `used_by_hosts` is untrusted and any host may carry a delivery warning
+  (detail).
 - R-1Z8ZE: Only ordinary SSH hosts carry their own outbound tunnel list and separate live status. Save requires the
   identity seen at open and the whole list, rejecting unknown fields. Export defaults off independently of credentials.
   Inspection and import count only the tunnels an import installs and their hosts, excluding a host whose identity
@@ -320,12 +322,17 @@ for a recipe. `Credential.used_by_hosts` holds host display names, which are unt
 and environment hosts alike. Neither the environment view nor a provider-specific view duplicates it.
 
 `SavedHostCredentials` reports delivery separately from the committed selection. Only confirmed delivery of that
-selection counts as sent. Report a failed attempt with its reason and distinguish unconfirmed delivery, including a
-skipped, interrupted or offline attempt. A later connection state or warning proves nothing about this delivery. The
-reason can say that delivery is still in progress at the reply bound (R-MBSGY). A failure never undoes the save.
+selection counts as sent. Report a failed attempt with its reason. Report separately when the host had no live
+connection when the helm published the saved choices for delivery (R-M6FBY). This save sent nothing. The next connection
+delivers the stored choices (R-HK5RP). The GUI promises that later delivery only while the host's identity is unchanged.
+Distinguish unconfirmed delivery, including a skipped, interrupted or superseded attempt. A later connection state or
+warning proves nothing about this delivery. The reason can say that delivery is still in progress at the reply bound
+(R-MBSGY). A failure never undoes the save.
 
 enforced_by:
 test:crates/farhelm-proto/src/ui_channel.rs::host_credential_saves_require_an_explicit_identity_even_when_unknown,
+test:crates/gui/farhelm-gui/src/hosts/settings/tests.rs::a_done_save_says_whether_the_host_received_it,
+test:crates/gui/farhelm-gui/src/hosts/settings/tests.rs::first_contact_before_an_offline_save_reply_keeps_the_confirmation,
 test:crates/gui/farhelm-gui/src/hosts/settings/tests.rs::a_credential_draft_cannot_follow_a_host_to_a_new_installation,
 test:crates/farhelm-helm/src/hosts.rs::an_ssh_hosts_credential_choices_save_and_block_deleting_what_they_name,
 test:crates/farhelm-helm/src/hosts.rs::saving_a_disconnected_ssh_hosts_credentials_commits_them_with_no_delivery_failure,

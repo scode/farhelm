@@ -1391,9 +1391,13 @@ pub struct SavedHostCredentials {
 pub enum HostCredentialDelivery {
     /// The host received this selection, including any withdrawals.
     Confirmed,
-    /// No receipt for this selection. The host may be offline or have reconnected mid-delivery.
-    /// Even on a healthy connection, no file may need updating or a later save may have
-    /// superseded these choices before delivery.
+    /// No live connection when the helm published the saved choices for delivery.
+    /// This save sent nothing. The next connection picks up the stored choices
+    /// for that installation (R-KRECB).
+    Offline,
+    /// No receipt for this selection (R-KRECB). The connection may have ended
+    /// mid-delivery, a later save may have superseded these choices, or no file
+    /// may have needed updating.
     Unconfirmed,
     /// Why the attempt failed to confirm delivery. Work still in progress at the reply bound can finish later
     /// (R-MBSGY), so the reason can describe a wait that expired.

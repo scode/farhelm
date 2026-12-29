@@ -13,7 +13,7 @@ use farhelm_common::recipe_credentials::CODEX_ENDPOINT_TOKEN_ENV;
 use farhelm_proto::ControlMsg;
 use farhelm_proto::credentials::{CreateCredential, CredentialKind, SaveCredential};
 use farhelm_proto::tensorlake::recipes::EndpointSave;
-use farhelm_proto::ui_channel::HostCredentialDelivery::{Confirmed, Failed, Unconfirmed};
+use farhelm_proto::ui_channel::HostCredentialDelivery::{Confirmed, Failed, Offline, Unconfirmed};
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::atomic::Ordering;
@@ -5730,8 +5730,9 @@ async fn an_unrelated_replacement_does_not_hide_an_ssh_save_passs_failure() {
 /// reply bound with the still-delivering text, and the delivery completes once
 /// the lock is free, clearing the warning an earlier refused push left. A
 /// failed push leaves a warning that `forget` removes.
-/// Dropping the last lease cancels a push still waiting and drops the client,
-/// after which `push_host` reports unconfirmed delivery and sends nothing.
+/// Dropping the last lease cancels a waiting push, leaving its delivery
+/// unconfirmed. A new save after that or after `forget` has no client to
+/// push to, so it reports the host offline and sends nothing.
 #[farhelm_testtrace::test]
 async fn slow_ended_and_forgotten_ssh_connections_settle_cleanly() {
     let f = SshFixture::new().await;
@@ -5807,7 +5808,7 @@ async fn slow_ended_and_forgotten_ssh_connections_settle_cleanly() {
     assert_eq!(push.await.unwrap(), Unconfirmed);
     drop(held);
     assert!(!f.holds_client(), "the last lease took its client with it");
-    assert_eq!(f.push_host().await, Unconfirmed);
+    assert_eq!(f.push_host().await, Offline);
     assert_eq!(f.supervisor.take(), Vec::new());
 
     // A failure's warning outlives the connection, but not `forget`.
@@ -5823,7 +5824,7 @@ async fn slow_ended_and_forgotten_ssh_connections_settle_cleanly() {
     f.delivery.forget(f.row.id);
     assert_eq!(f.delivery.warning(f.row.id), None);
     assert!(!f.holds_client());
-    assert_eq!(f.push_host().await, Unconfirmed);
+    assert_eq!(f.push_host().await, Offline);
 }
 
 /// Why it matters: the helm gives up on a request at the slot deadline, but
@@ -6171,7 +6172,7 @@ async fn a_newer_connection_ending_hands_delivery_back_to_the_older_one() {
 ///
 /// After a refused delivery, the lease carrying the supervisor client can
 /// end while another lease stays current. With no route left, a save skips
-/// delivery and reports it as unconfirmed. The save, a connect pass and a
+/// delivery and reports the host offline. The save, a connect pass and a
 /// credential replacement must all leave the earlier warning in place.
 #[farhelm_testtrace::test]
 async fn a_pass_with_no_route_leaves_an_earlier_warning_in_place() {
@@ -6193,7 +6194,7 @@ async fn a_pass_with_no_route_leaves_an_earlier_warning_in_place() {
         !f.holds_client(),
         "premise: the current lease carries no route"
     );
-    assert_eq!(f.push_host().await, Unconfirmed);
+    assert_eq!(f.push_host().await, Offline);
     assert_eq!(f.delivery.warning(f.row.id).as_deref(), Some(failure));
 
     f.delivery.connect(&f.row, &f.events).await;

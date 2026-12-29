@@ -47,8 +47,9 @@
 //!   never stand together. A done save reloads every draft and reports the delivery result for this save (R-KRECB). The
 //!   host may already have reconnected and tried again by the time the helm reads its state and warning. After an
 //!   identity change, the reply still describes that save (R-97RYH) but can't tell us what the installation now on
-//!   record received. The warning can say delivery was still in progress at the reply bound (R-WTKZZ, R-VGMBW), so the
-//!   line never rules out later delivery.
+//!   record received. Only promise delivery on the next connection while the identity is unchanged. The warning
+//!   can say delivery was still in progress at the reply bound (R-WTKZZ, R-VGMBW), so the line never rules out
+//!   later delivery.
 
 use farhelm_helm_client::{ApiPath, Method, PathError};
 use farhelm_proto::credentials::{CredentialKind, check_credential_selections};
@@ -89,6 +90,9 @@ const URL_PLACEHOLDER: &str = "http://127.0.0.1:8080";
 /// The words above the section's choices.
 const INTRO: &str = "Assign credentials from Settings → Credentials to this host. Farhelm stores them in its own \
                      files and won't touch your existing agent or Git configs.";
+/// Adoption clears the old choices. Once the form freezes, this advice can contradict the save result (R-KRECB).
+const OFFLINE_HELP: &str =
+    "If this host is offline, Farhelm sends the saved credentials the next time it connects.";
 /// The help under the GitHub token picker. It says that the token replaces the user's own credential helpers, because an
 /// SSH host may have one set up that then stops answering for github.com (R-AJ5AV). Unlike the recipe editor's help, it
 /// can promise that Git's configuration files stay as they are: Farhelm edits one on an environment host (R-2DMB9) and
@@ -206,6 +210,7 @@ struct AgentFields {
 /// The status line for a committed save. Wrap any warning in host text at decode time (R-7KPFS).
 enum Saved {
     Sent,
+    Offline,
     Unconfirmed,
     Warning(HostText),
 }
@@ -727,6 +732,7 @@ impl HostCredentialsSection {
                 self.reload(&stored, window, cx);
                 self.saved = Some(match delivery {
                     HostCredentialDelivery::Confirmed => Saved::Sent,
+                    HostCredentialDelivery::Offline => Saved::Offline,
                     HostCredentialDelivery::Unconfirmed => Saved::Unconfirmed,
                     HostCredentialDelivery::Failed(reason) => {
                         Saved::Warning(HostText::from_host(reason))
@@ -986,6 +992,11 @@ impl HostCredentialsSection {
                     (false, _) => "Credentials saved and sent to this host",
                 },
             )),
+            Some(Saved::Offline) => lines.push(status(if self.identity_changed {
+                "Credentials saved. The host was offline, so this save sent nothing."
+            } else {
+                "Credentials saved. Farhelm will send them when this host connects."
+            })),
             Some(Saved::Unconfirmed) => {
                 lines.push(status(
                     "Credentials saved, but delivery to the host couldn't be confirmed.",
@@ -1035,12 +1046,22 @@ impl Render for HostCredentialsSection {
             .picker_group(&GITHUB, None, self.github.value(), cx)
             .child(help(GITHUB_HELP, palette));
         // The intro and the catalog's loading or Retry lines lead the card; each choice is a row of its own.
+        let words: SharedString = if self.identity_changed {
+            INTRO.into()
+        } else {
+            format!("{INTRO} {OFFLINE_HELP}").into()
+        };
         let intro = div()
             .flex()
             .flex_col()
             .gap(px(GROUP_GAP))
             .min_w_0()
-            .child(help(INTRO, palette))
+            .child(
+                help(words.clone(), palette)
+                    .id("host-credentials-intro")
+                    .role(Role::Note)
+                    .aria_label(words),
+            )
             .children(catalog);
         let rows = [intro.into_any_element(), github.into_any_element()]
             .into_iter()

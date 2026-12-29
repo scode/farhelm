@@ -5169,9 +5169,9 @@ mod tests {
         );
     }
 
-    /// A disconnected host's choices are saved and listed with delivery
-    /// unconfirmed (R-KRECB). There's no failed attempt to warn about
-    /// here. The first connection will pick up the saved choices.
+    /// A disconnected host's choices are saved and listed. The reply says
+    /// the host was offline (R-KRECB) because its first connection will pick
+    /// up the choices and there's no failed attempt to warn about.
     #[farhelm_testtrace::test]
     async fn saving_a_disconnected_ssh_hosts_credentials_commits_them_with_no_delivery_failure() {
         let harness = lone_local_helm().await;
@@ -5202,7 +5202,7 @@ mod tests {
         )
         .await;
         assert_eq!(status, StatusCode::OK, "{text}");
-        assert_eq!(saved["delivery"], "unconfirmed", "{saved}");
+        assert_eq!(saved["delivery"], "offline", "{saved}");
         let phase = &saved["host"]["state"]["phase"];
         assert!(
             phase.is_string() && phase != "connected",
