@@ -57,3 +57,83 @@ chat, tested the surrounding menu and every affected control, and clarified who 
 The whole stack was reviewed against the spec, then verified via delta review. A question that leaves the sidebar and
 returns could repeat its announcement. It now announces progress only on the first accessible frame of each attempt. The
 final user-facing text review found no wording issues.
+
+### Landing
+
+All three PRs merged. The round also landed chat-backend-diagnostics and chat-transcript-ergonomics.
+
+Since the work began, main had gained session-list-nav-switcher, which changed the session list and quick switcher, and
+mac-second-display-restore, which decides where a Mac window reopens. The merge conflicts were only in the to-do list
+and in the index of the user experience effort. I kept every removal and corrected the index's counts.
+
+**What I changed.** Nothing in this plan. I did correct the other two, as their own reports say.
+
+**Reviews.** I read the whole change and found no bugs. A fresh reviewer checked it against the specification, and
+another compared it with the round's other two plans and with what main had gained. Neither found anything that had to
+be fixed here. The first reviewer took the half of the specification that covers shared controls and questions, plus
+every rule the plan names. For the other half I relied on the executor's full review.
+
+**Leftovers.** Reviewers found the first two by reading the code. Nobody has seen either happen, and neither is on the
+to-do list.
+
+- **Replacing a YOLO session.** If a host asks before YOLO launches, Replace shows a second question under the session
+  in the list. "Start, and don't ask again on this host" keeps it open while Farhelm saves that setting. The new
+  "Working…" line makes it about 26 pixels taller and the list doesn't scroll to make room, so at the bottom edge part
+  of its buttons can be cut off. If the save works, the question closes. If it's refused, the question stays open with
+  the reason, which could already push the buttons out of view before this plan, and you scroll the list to answer
+  again. I left it because it takes a rare combination and scrolling helps, and I don't recommend a follow-up.
+- **A narrow approval request.** The Copy ID button now keeps room for "✓ Copied". In a narrow window it could move to a
+  line of its own when a request's ID contains many escaped characters. It still works, so I left it and recommend
+  waiting to see whether it ever happens.
+- **The Copy table button.** The executor left this one, and I agree with its suggestion of a small separate follow-up.
+  Clicking Copy table in an agent's reply still gives no sign that anything was copied. The button has its own code
+  instead of the shared Copy button this plan changed, so it was outside the plan. It's in the effort's list of findings
+  but not on the to-do list.
+- **Other findings about copying replies.** The report leaves these for later. One of them landed in this round with
+  chat-transcript-ergonomics: a copied reply no longer includes its age. The others are still open.
+
+**Run at landing.** The slow checks ran on Linux cloud machines, because the test worker couldn't be reached. They
+covered all three plans together, on the finished version unless I say otherwise.
+
+- All 7,831 of the desktop app's unit tests passed (`6a1e4f5a-6945-45c0-a5f9-887f715e7dab`). Another 28 tests run only
+  on request. Most are speed measurements, and a few are parts of the screenshot comparison.
+- The screenshot comparison passed (`8a495644-cf4c-45dc-9383-7498bb3250a2`). No executor had compared the three plans
+  together.
+- All 3,225 of the supervisor's tests and the end-to-end tests for chat, checkouts and launches passed
+  (`8ca25aea-b732-4d24-9f5c-c7048fcb8f9f`). One of them skipped itself because the machine had no zsh. It passed in a
+  second run with zsh (`2047c98c-87a0-460d-bce3-3ee7ff35a239`). The first run was before my corrections, but in the code
+  these tests cover the corrections only added two blank lines.
+- I also ran the two tests of the scrolling fix in chat-transcript-ergonomics with one part of the fix taken out at a
+  time. Both failed without the main part. Without the part for output that has nothing after it, the test that covers
+  that case failed (`9ee9a0c7-681b-47c3-909b-d12d5b9f98a8`, `e2fc2404-fbe2-4e06-a1fe-bf6038739721`).
+- The lint passed for the desktop app, the supervisor and the `farhelm` command. I allowed three kinds of warning that
+  main already had, because fixing them means changing code these plans don't touch.
+- The tests of the script that agents use to drive the desktop app passed, all 98 of them. They also ran before my
+  corrections, which don't touch what the script uses. These tests don't keep a run id.
+- The specification, changelog, instruction, to-do list, test delay, formatting and whitespace checks passed.
+
+```sh
+cargo nextest run --locked -p farhelm-gui --lib
+cargo nextest run --locked -p farhelm-supervisor -p farhelm --lib \
+  --test spare_builder --test agent_host_entry --test e2e -E '<selection>'
+cargo nextest run --locked -p farhelm-gui --lib \
+  -E 'test(correcting_an_expanded_command_to_failed) | test(a_command_finishing_keeps_the_body)'
+scripts/boat/boat-tests.ts goldens --lease <lease> --out <directory>
+cargo clippy --locked -p farhelm-gui --all-targets -- -D warnings <3 older lints off>
+cargo clippy --locked -p farhelm-supervisor -p farhelm --all-targets -- \
+  -D warnings <3 older lints off>
+python3 -B scripts/test-gui-agent.py
+python3 -B scripts/spec-for check
+python3 releasing/check-changelog.py format
+python3 scripts/check-agents-md.py
+python3 -B scripts/todo-picker.py check
+python -B scripts/check-test-sleeps.py
+rustfmt --edition 2024 --check <changed Rust files>
+dprint check <changed Markdown files>
+git diff --check
+```
+
+**Reused.** Nothing. The executor's tests ran again as part of the desktop app's unit tests.
+
+**Skipped.** I ran nothing on a Mac. The unit tests cover both platforms' click behavior, and the change has no other
+Mac-specific code. I didn't run the desktop app's end-to-end tests because the unit tests press the same buttons.
