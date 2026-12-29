@@ -6,6 +6,6 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [in-flight 02fc0f] `ignore-stray-clicks.md` — Ignore clicks that land on a control that just changed, close two tabs with two clicks, and choose nothing in a marked-sessions menu that is closing.
 - [in-flight b4b990] `protect-dictated-speech.md` — Keep the last words of a recording, keep the shown recording under Discard, and warn when one can't be saved.
 - [in-flight ee6dab] `keep-replace-warnings-visible.md` — Keep what a Replace would lose in view while its question is answered, and name the session a Replace is about.
-- [pending] `credential-copy-cleanup.md` — Don't leave copies of sign-ins and tokens behind after an interrupted upload, a failed export or a removal.
+- [in-flight fb22cd] `credential-copy-cleanup.md` — Don't leave copies of sign-ins and tokens behind after an interrupted upload, a failed export or a removal.
 - [pending] `chat-sessions-after-failures.md` — Don't lose a chat with unread output in a bulk Replace, or start a second agent when a create is repeated after a restore.
 - [pending] `import-waits-for-recipe-delete.md` — Make a configuration import wait until a recipe Delete has been answered.
