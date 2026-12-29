@@ -1,4 +1,4 @@
-//! What an approval card shows and offers, decided from one pending request without a window.
+//! What an approval card shows and offers, given a pending request and the current custom agent registrations.
 //!
 //! CONTRACT/agent-cli-approvals.md says what every card kind names; this module turns the helm's [`PendingApproval`]
 //! into that content: the heading, the From line's parts, the labelled facts in the old app's order, the explanatory
@@ -10,18 +10,21 @@
 //! Almost every value on a card was written by the agent that asks: session titles, folders, command lines, template
 //! names. A card that read those into a sentence would let an agent write its own approval prompt, so every such value
 //! is host text ([`HostText`]) under its own label, and the only prose is this module's own labels, notes and buttons.
-//! Host names are host text too. Session and conversation IDs, a link's site and a template's host install use
-//! [`HostText::identity`] so spaces and literal escape notation look distinct. Copy takes the raw session reference.
+//! Host and custom agent names are host text too. Session, conversation and registration IDs, a link's site and a
+//! template's host install use [`HostText::identity`] so spaces and literal escape notation look distinct. Copy
+//! takes the raw session reference.
 //!
-//! A fact's label is kept as the old app's lowercase key (`"folder"`, `"session id"`), because the key also
+//! A fact's label is kept as a stable key (`"folder"`, `"session id"`), because the key also
 //! decides how the value is laid out ([`Fact::shape`]); [`Fact::label`] gives the words the card shows. Nothing here
 //! decides whether a request waits, may be answered, or what an answer does: the helm decides all of that, and refuses
 //! an answer a card should not have offered.
 
+use farhelm_helm_client::Collections;
 use farhelm_proto::approvals::{
     ApprovalAction, ApprovalAnswer, ApprovalLaunchKind, ApprovalSession, LaunchVerb,
     PendingApproval, QuickLaunchCard, StopFacts, StopStatus, TemplateKeyCard,
 };
+use farhelm_proto::custom_agents::CustomAgent;
 use farhelm_proto::launcher::{TemplateDestination, TemplateFields, TemplateNameKind};
 use farhelm_proto::{DeleteGuard, LaunchPermission, SessionLaunch};
 
@@ -55,7 +58,8 @@ pub fn count(waiting: usize) -> String {
 
 // ---- One card -------------------------------------------------------------------------------------------------------
 
-/// Everything one expanded card shows and offers, built from one pending request.
+/// Everything one expanded card shows and offers. A custom agent's name can change while the request waits
+/// (R-PQBQ7). Its registration ID and the commands being approved come from the request.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Card {
     /// The request's approval id: what every answer names, never either session's reference.
@@ -193,8 +197,8 @@ pub enum TunnelOffer {
 }
 
 impl Card {
-    /// The card for `approval`.
-    pub fn of(approval: &PendingApproval, tunnel: TunnelOffer) -> Self {
+    /// Read the same catalog as [`custom_agent_name`] so the answer pause follows the name on screen (R-4VRJV).
+    pub fn of(approval: &PendingApproval, tunnel: TunnelOffer, collections: &Collections) -> Self {
         let action = &approval.action;
         // The helm checked the requesting connection and URL. The URL alone cannot distinguish
         // a local session from a remote one. Only the extra tunnel button depends on the platform.
@@ -210,7 +214,7 @@ impl Card {
                 .filter(|port| *port != 0),
             _ => None,
         };
-        let (boxes, facts) = facts(action)
+        let (boxes, facts) = facts(action, collections)
             .into_iter()
             .partition(|fact| matches!(fact, Fact::Box(..)));
         let lead_note = match (remote_port, action) {
@@ -411,8 +415,7 @@ fn action_words(action: &ApprovalAction) -> &'static str {
 
 // ---- Facts ----------------------------------------------------------------------------------------------------------
 
-/// One labelled fact on a card. The first field is the old app's lowercase key, which names the fact and decides its
-/// layout; [`Fact::label`] is what the card shows.
+/// One labelled fact on a card. Its key names the fact and decides its layout. [`Fact::label`] is what the card shows.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Fact {
     /// A host value. Technical destinations stay on one line and scroll sideways; a URL and permission flags wrap in
@@ -426,7 +429,7 @@ pub enum Fact {
     /// The app's own words around typed data (a machine size or a Stop reading), never host text. Anything an agent can
     /// write goes in [`Fact::Value`] or [`Fact::Box`] instead, which escape it (R-07RYQ).
     Composed(&'static str, String),
-    /// An identity (a link's site, a template's host install), drawn in the strict identity spelling.
+    /// A link's site, a template's host install or a custom agent's registration ID, in strict identity spelling.
     Identity(&'static str, String),
     /// A full session reference: drawn in the strict identity spelling, in full, with a Copy button that copies the
     /// raw reference.
@@ -544,7 +547,7 @@ pub fn sentence_case(words: &str) -> String {
 /// A named launch always identifies the conversation separately, including when the same card needs approval
 /// for a wrapper or shows an initial prompt. A command card explains the goal check before it runs. Only
 /// the separate goal card can ask to resume with an active or unknown goal.
-pub fn facts(action: &ApprovalAction) -> Vec<Fact> {
+pub fn facts(action: &ApprovalAction, collections: &Collections) -> Vec<Fact> {
     let mut facts = Vec::new();
     // Long commands and first messages can push a closing note below the
     // fold. Put the warning first, in rows that screen readers get too.
@@ -667,7 +670,7 @@ pub fn facts(action: &ApprovalAction) -> Vec<Fact> {
             {
                 facts.push(boxed("agent-supplied wrapper", &words.join(" ")));
             }
-            launch_facts(launch, Runs::Start, &mut facts);
+            launch_facts(launch, Runs::Start, collections, &mut facts);
             facts.extend(first_message(action).map(|message| boxed("initial prompt", message)));
         }
         ApprovalAction::LaunchEnvironment {
@@ -715,7 +718,7 @@ pub fn facts(action: &ApprovalAction) -> Vec<Fact> {
                         value("title", title)
                     }),
             );
-            launch_facts(launch, Runs::Start, &mut facts);
+            launch_facts(launch, Runs::Start, collections, &mut facts);
             facts.extend(first_message(action).map(|message| boxed("initial prompt", message)));
         }
         ApprovalAction::Rename { target, title } => {
@@ -801,7 +804,7 @@ pub fn facts(action: &ApprovalAction) -> Vec<Fact> {
                 },
             ));
             match launch {
-                Some(launch) => launch_facts(launch, Runs::Restart, &mut facts),
+                Some(launch) => launch_facts(launch, Runs::Restart, collections, &mut facts),
                 None => facts.push(Fact::Words("resume command", "unknown")),
             }
         }
@@ -817,7 +820,7 @@ pub fn facts(action: &ApprovalAction) -> Vec<Fact> {
             host_name,
         } => {
             facts.push(value("template", name));
-            template_facts(fields, host_name.as_deref(), &mut facts);
+            template_facts(fields, host_name.as_deref(), collections, &mut facts);
         }
         ApprovalAction::TemplateWriteWithShortcuts {
             name,
@@ -827,7 +830,7 @@ pub fn facts(action: &ApprovalAction) -> Vec<Fact> {
             ..
         } => {
             facts.push(value("template", name));
-            template_facts(fields, host_name.as_deref(), &mut facts);
+            template_facts(fields, host_name.as_deref(), collections, &mut facts);
             match &shortcuts.quick_launch {
                 Some(QuickLaunchCard::Set { moved_from }) => {
                     facts.push(Fact::Words("⚡ quick launch", "set as quick launch"));
@@ -1078,11 +1081,55 @@ fn restart_can_start_fresh(launch: &SessionLaunch) -> bool {
     launch.display_resume().is_some() && launch.agent_kind().restart_can_start_fresh()
 }
 
+/// Only a name the expanded card shows can restart the answer pause (R-4VRJV). In particular, a Prompt carries
+/// a launch for its permission chip, but never names the agent. A new request kind has to decide this too.
+pub(super) fn custom_agent_name(
+    action: &ApprovalAction,
+    collections: &Collections,
+) -> Option<String> {
+    let id = match action {
+        ApprovalAction::Launch { launch, .. }
+        | ApprovalAction::LaunchWithPrompt { launch, .. }
+        | ApprovalAction::LaunchWithAgentWrapper { launch, .. }
+        | ApprovalAction::LaunchWithConversation { launch, .. }
+        | ApprovalAction::LaunchWithGoal { launch, .. }
+        | ApprovalAction::LaunchEnvironment { launch, .. } => launch.custom_agent(),
+        ApprovalAction::Restart { launch, .. } | ApprovalAction::RestartWithGoal { launch, .. } => {
+            launch.as_ref()?.custom_agent()
+        }
+        ApprovalAction::TemplateWrite { fields, .. }
+        | ApprovalAction::TemplateWriteWithShortcuts { fields, .. }
+        | ApprovalAction::TemplateDelete { fields, .. } => fields.custom_agent.as_ref()?.as_deref(),
+        ApprovalAction::OpenUrl { .. }
+        | ApprovalAction::Rename { .. }
+        | ApprovalAction::Stop { .. }
+        | ApprovalAction::Prompt { .. }
+        | ApprovalAction::Delete { .. }
+        | ApprovalAction::HostAdd { .. }
+        | ApprovalAction::HostEdit { .. }
+        | ApprovalAction::HostRemove { .. } => None,
+    }?;
+    Some(collections.get::<CustomAgent>(id)?.display_name.clone())
+}
+
+/// Two registrations can share a display name. Keep the ID visible even when the name is known (R-PQBQ7).
+fn custom_agent_facts(id: &str, collections: &Collections, facts: &mut Vec<Fact>) {
+    if let Some(agent) = collections.get::<CustomAgent>(id) {
+        facts.push(value("custom agent", &agent.display_name));
+    }
+    facts.push(Fact::Identity("custom agent ID", id.to_owned()));
+}
+
 /// The Permissions row, launch choices and commands come from the launch the helm resolved for this card.
 /// A later plain Restart skips the agent YOLO check, so the launch card also shows what Restart runs. For
 /// a direct agent that's the same command, with the conversation supplied over the protocol. The one-time
 /// conversation choice belongs to the request (see [`facts`]).
-fn launch_facts(launch: &SessionLaunch, runs: Runs, facts: &mut Vec<Fact>) {
+fn launch_facts(
+    launch: &SessionLaunch,
+    runs: Runs,
+    collections: &Collections,
+    facts: &mut Vec<Fact>,
+) {
     facts.extend(Chips::of(launch, false, Detail::Launch(runs)).map(Fact::Permission));
     match launch {
         SessionLaunch::Agent { selection, .. } if selection.harness.is_shell() => {
@@ -1092,9 +1139,12 @@ fn launch_facts(launch: &SessionLaunch, runs: Runs, facts: &mut Vec<Fact>) {
             }
         }
         SessionLaunch::Agent { selection, .. } => {
-            facts.push(value("agent", &word(&selection.harness)));
+            facts.push(Fact::Words(
+                "agent",
+                crate::harness::name(selection.harness),
+            ));
             if let Some(id) = selection.custom_agent.as_deref() {
-                facts.push(value("custom agent", id));
+                custom_agent_facts(id, collections, facts);
             }
             facts.push(optional("model", selection.model.clone()));
             facts.push(optional("effort", selection.effort.as_ref().map(word)));
@@ -1120,9 +1170,9 @@ fn launch_facts(launch: &SessionLaunch, runs: Runs, facts: &mut Vec<Fact>) {
             }
             facts.push(resume(launch));
             if let Some(agent) = command.agent {
-                facts.push(value("declared agent", &word(&agent)));
+                facts.push(Fact::Words("declared agent", crate::harness::name(agent)));
                 if let Some(id) = command.custom_agent.as_deref() {
-                    facts.push(value("custom agent", id));
+                    custom_agent_facts(id, collections, facts);
                 }
             }
         }
@@ -1153,25 +1203,27 @@ fn resume(launch: &SessionLaunch) -> Fact {
 /// Every choice a template write or delete covers, including what the agent templates listing withholds (command
 /// text). A field the template does not set is absent; an explicit removal shows as "none", so a card never presents
 /// a cleared field as untouched or the other way round.
-fn template_facts(fields: &TemplateFields, host_name: Option<&str>, facts: &mut Vec<Fact>) {
+fn template_facts(
+    fields: &TemplateFields,
+    host_name: Option<&str>,
+    collections: &Collections,
+    facts: &mut Vec<Fact>,
+) {
     if let Some(prompt) = &fields.prompt {
         facts.push(boxed("initial prompt", prompt));
     }
     if let Some(kind) = &fields.kind {
         facts.push(value("launch kind", &word(kind)));
     }
-    if let Some(agent) = &fields.agent {
-        facts.push(value("agent", &word(agent)));
+    if let Some(agent) = fields.agent {
+        facts.push(Fact::Words("agent", crate::harness::name(agent)));
     }
-    // The registration's stable ID distinguishes templates whose launch kind and agent both say Custom.
+    // Clearing the field is different from naming a registration that has since been deleted.
     if let Some(custom_agent) = &fields.custom_agent {
-        facts.push(
-            custom_agent
-                .as_ref()
-                .map_or(Fact::Words("custom agent", "none"), |id| {
-                    value("custom agent", id)
-                }),
-        );
+        match custom_agent {
+            Some(id) => custom_agent_facts(id, collections, facts),
+            None => facts.push(Fact::Words("custom agent", "none")),
+        }
     }
     if let Some(model) = &fields.model {
         facts.push(optional("model", model.clone()));
@@ -1266,7 +1318,7 @@ fn optional(key: &'static str, chosen: Option<String>) -> Fact {
     })
 }
 
-/// A wire enum's own spelling, which is also the word the launcher and the command line use for it.
+/// Keep the wire spelling for launch kind and effort. Agent types have product names (R-PQBQ7).
 fn word<T: serde::Serialize>(chosen: &T) -> String {
     serde_json::to_value(chosen)
         .ok()
@@ -1668,8 +1720,8 @@ impl Answer {
 }
 
 /// What Always allow leaves on and where to turn it off. Link permissions cover only their own category.
-/// We build the card from the request alone, which names the host but doesn't give its kind. The same-host
-/// offer can't tell us either (R-P5Y0N), so describe confinement conditionally.
+/// The request names the host but doesn't give its kind. The same-host offer can't tell us either (R-P5Y0N),
+/// so describe confinement conditionally.
 fn always_allow_help(action: &ApprovalAction) -> &'static str {
     match action {
         ApprovalAction::OpenUrl {

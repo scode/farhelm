@@ -9,9 +9,8 @@
 //! neither. Ported from the old app's `ApprovalCard`, `Requester`, `CardDetail` and `PermissionChips` and their rules in
 //! `app.css` (`.approval-card` and the rules after it, lines 8835-9147) at the reference commit.
 //!
-//! The card is drawn afresh from the store on every frame, the way every store-fed view is: the region builds a
-//! [`Card`] from the pushed request each time it draws and hands it here, so nothing the card shows can go stale. What
-//! the user did (an answer in flight, the answer bar's pause) arrives as [`CardState`]. Every value an agent wrote is
+//! The region builds a [`Card`] from the pushed request and current custom agent registrations each time it draws
+//! (R-PQBQ7). An answer in flight and the answer bar's pause arrive as [`CardState`]. Every value an agent wrote is
 //! drawn as host text, each in its own element beside the app's words, never formatted into them, and one that can wrap
 //! is a sentence of its own ([`wrapping`]).
 //!
@@ -535,6 +534,21 @@ fn value(card: &Card, fact: &Fact, palette: &Palette) -> AnyElement {
     };
     let identity = |raw: &str| line(HostText::identity(raw));
     match fact {
+        // A mutable display name sits next to a registration ID. Speak the
+        // field with the name, but let the name choose its own direction.
+        Fact::Value("custom agent", text) => {
+            let name = HostSentence::new(id.clone())
+                .text(format!("{}: ", fact.label()))
+                .host(text)
+                .accessible_name();
+            let drawn = prose(SharedString::from(format!("{id}-name")), text);
+            div()
+                .id(ElementId::Name(id))
+                .role(Role::Label)
+                .aria_label(name)
+                .child(drawn.named_by_parent())
+                .into_any_element()
+        }
         Fact::Value(_, text) => match fact.shape() {
             Shape::OneLine => line(text.clone()).into_any_element(),
             Shape::WrappedMono => div()

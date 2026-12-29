@@ -115,17 +115,19 @@ inside a sandbox or container in agent-cli-environments.
 **What a card shows**
 
 - R-FAE6X: A card names the requesting session and its host, the action, and its target.
-- R-PQBQ7: A launch card shows target host, folder or previewed checkout, agent and its choices with its full start
-  command and its full resume command or protocol-resume note (for a command launch, the full start and resume
-  commands), and YOLO; every approval for a launch naming a conversation (initial-prompt and wrapper approvals included)
-  shows the full, labelled, escaped conversation ID, and a window unable to show it cannot approve (detail). Before
-  checking a Codex (Farhelm) goal, authorize the command and any wrapper under the ordinary rules. The command card
-  explains that the check runs that exact command and that only an inactive goal permits resume without another
-  question. Even on plain Restart or with a command grant, an active or unknown goal needs a separate Allow/Deny card
-  showing the goal state and warning that work and spending may start before the first message (R-D5TWK). Both questions
-  share one deadline (R-DKHMF).
+- R-PQBQ7: Launch and Restart cards use the agent's product name, including when a command declares the agent. If the
+  request names a custom agent ID, show that ID and, while registered, the current display name as separate facts. A
+  launch card shows target host, folder or previewed checkout, agent and its choices with its full start command and its
+  full resume command or protocol-resume note (for a command launch, the full start and resume commands), and YOLO.
+  Every approval for a launch naming a conversation (initial-prompt and wrapper approvals included) shows the full,
+  labelled, escaped conversation ID, and a window unable to show it cannot approve (detail). Before checking a Codex
+  (Farhelm) goal, authorize the command and any wrapper under the ordinary rules. The command card explains that the
+  check runs that exact command and that only an inactive goal permits resume without another question. Even on plain
+  Restart or with a command grant, an active or unknown goal needs a separate Allow/Deny card showing the goal state and
+  warning that work and spending may start before the first message (R-D5TWK). Both questions share one deadline
+  (R-DKHMF).
 - R-Z7K9Q: A template write card shows the whole resulting template, command text included, and any ⚡ or number-key
-  moves; a template delete card shows the template.
+  moves. A template delete card shows the template. Both name the agent as a launch card does (R-PQBQ7).
 - R-V4DS0: Text an agent controls is shown as labelled data, never so it could pass for Farhelm's own wording; link
   cards show the entire URL as data.
 - R-XERM0: Asking, target and clone-source session IDs stay distinct from titles and host names.
@@ -633,6 +635,10 @@ protocol, it says instead that Restart runs the start command and resumes the co
 shows the full start command and the full resume command (or `none`). A shell launch's card shows the shell and its
 command (R-AWCHE).
 
+Launch and Restart cards name the agent by its product name, such as `Antigravity (Farhelm)`, including when a command
+declares the agent. When the request names a custom agent ID, show the current display name and the ID as separate facts
+because the name can change or be shared. When the registration is gone, the ID stands alone.
+
 Why: a later plain Restart normally runs what this card shows (the resume command, or the start command for an agent
 that resumes over its protocol) without another YOLO check, because the user approved it here.
 
@@ -645,6 +651,9 @@ which conversation will receive the first message, if any (R-2Q33Z).
 enforced_by:
 test:crates/gui/farhelm-gui/src/approvals/model_tests.rs::a_command_launch_card_shows_both_commands_and_its_claim,
 test:crates/gui/farhelm-gui/src/approvals/model_tests.rs::an_agent_launch_names_its_permission_in_one_line,
+test:crates/gui/farhelm-gui/src/approvals/model_tests.rs::launch_cards_name_agents_by_product,
+test:crates/gui/farhelm-gui/src/approvals/model_tests.rs::custom_launch_and_restart_cards_keep_the_registration_id,
+test:crates/gui/farhelm-gui/src/approvals/card_tests.rs::custom_agent_names_are_escaped_and_ids_use_identity_spelling,
 test:crates/gui/farhelm-gui/src/approvals/model_tests.rs::every_kind_shows_exactly_the_old_cards_content,
 test:crates/gui/farhelm-gui/src/approvals/model_tests.rs::launch_chips_follow_the_session_lists_shield_for_every_mode,
 test:crates/gui/farhelm-gui/src/approvals/model_tests.rs::direct_agent_cards_show_the_start_command_and_explain_protocol_resume,
@@ -660,9 +669,10 @@ review
 
 The write card includes the command and resume command text that the templates listing withholds from agents. When the
 write changes ⚡ or a number key, the card shows each assignment or removal and names the template a moved mark or key
-leaves.
+leaves. The card names the template's agent and custom agent as a launch card does (R-PQBQ7).
 
 enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::a_template_write_card_shows_the_whole_template,
+test:crates/gui/farhelm-gui/src/approvals/model_tests.rs::a_template_card_names_the_custom_agent_registration,
 test:crates/farhelm-helm/src/agent_requests.rs::a_shortcut_card_shows_moves_and_refuses_stale_bindings,
 test:crates/gui/farhelm-gui/src/approvals/model_tests.rs::a_template_card_shows_every_field_it_sets,
 test:crates/gui/farhelm-gui/src/approvals/model_tests.rs::a_shortcut_card_shows_every_move

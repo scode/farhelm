@@ -1,6 +1,7 @@
 //! Golden scenes for the agent approval card. The scene list itself, `SCENES` with each scene's name and size, stays in
 //! `mod.rs`.
 
+use farhelm_helm_client::Collections;
 use gpui::{AnyElement, App, IntoElement, ParentElement, Styled, Window, div, px};
 use std::rc::Rc;
 
@@ -162,7 +163,7 @@ pub(super) fn approval_more_below(_: &SceneState, window: &mut Window, cx: &mut 
             cx,
         )),
     };
-    let model = Card::of(&approval, TunnelOffer::NotOffered);
+    let model = Card::of(&approval, TunnelOffer::NotOffered, &Collections::default());
     div()
         .p(px(12.))
         .child(div().flex().flex_col().max_h(px(300.)).child(card(
@@ -235,7 +236,7 @@ fn approval_scene(
 ) -> AnyElement {
     use crate::approvals::card::{CardState, card};
     use crate::approvals::model::{Card, TunnelOffer};
-    let model = Card::of(&approval, TunnelOffer::NotOffered);
+    let model = Card::of(&approval, TunnelOffer::NotOffered, &Collections::default());
     let state = CardState {
         width: px(width),
         waiting: 1,

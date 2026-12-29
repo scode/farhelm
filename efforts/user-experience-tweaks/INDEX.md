@@ -17,7 +17,7 @@
 - [Launcher](#launcher) (33)
 - [Notifications and feedback](#notifications-and-feedback) (2)
 - [Prompts and forms](#prompts-and-forms) (20)
-- [Requests and approvals](#requests-and-approvals) (5)
+- [Requests and approvals](#requests-and-approvals) (4)
 - [Sessions and window controls](#sessions-and-window-controls) (43)
 - [Settings and configuration transfer](#settings-and-configuration-transfer) (4)
 - [Terminal and shell tabs](#terminal-and-shell-tabs) (20)
@@ -806,10 +806,6 @@
 - [`reply-to-permission-waits-unexplained.md`](reply-to-permission-waits-unexplained.md) — A user who answers an agent's
   permission request in words sees the message marked only `queued` while the agent goes on waiting, and nothing says
   that it won't be read until an answer is chosen.
-
-- [`approval-cards-use-internal-agent-names.md`](approval-cards-use-internal-agent-names.md) — Approval cards call
-  agents 'antigravity-acp', 'grok' or 'custom' plus a registration ID, where the app says 'Antigravity (Farhelm)', 'Grok
-  (old)' or the user's own name. The user can't be sure which agent they are allowing.
 
 - [`waiting-request-headers-look-identical.md`](waiting-request-headers-look-identical.md) — The list of other waiting
   requests shows only the kind of action and the host. Three requests from one machine read word for word the same, and
