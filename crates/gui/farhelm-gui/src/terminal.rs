@@ -48,9 +48,9 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use farhelm_grid_model::{
-    ApplyEffects, Cursor, CursorShape, Damage, GridError, GridModel, GridOutput, GridRow, LinkKind,
-    Position, Selection, SelectionMode, TerminalLink, TerminalState, ViewRow, Viewport, colors,
-    display_text, web_target,
+    ApplyEffects, Cursor, CursorShape, Damage, GridError, GridModel, GridOutput, GridRow,
+    HistoryOrigin, LinkKind, Position, ReadingPlace, Selection, SelectionMode, TerminalLink,
+    TerminalState, ViewRow, Viewport, colors, display_text, web_target,
 };
 use farhelm_input_mapping::Platform;
 use farhelm_input_mapping::cursor::move_to_cell;
@@ -355,16 +355,30 @@ const SELECTION_ALPHA: f32 = 0.3;
 /// with the notice line on top when earlier output was lost, as in the old app (grid-terminal.js's "Scrollback"
 /// at the reference commit). Following the bottom, the rows are the screen; scrolled back, the window is anchored to
 /// the number of its top line ([`Viewport`]), so it stays on the same text while output continues and while the
-/// oldest history is dropped. A resize, a history reset or switching screens lets go of the anchor. A live alternate
+/// oldest history is dropped. Across a history reset R-SA04J locates the row by logical line and cell. A live alternate
 /// screen hides history. After exit, history is reachable above the final frame. The owner moves the view
 /// ([`TerminalView::scroll_pixels`], [`TerminalView::scroll_lines`]) and brings it back to the bottom when the user
 /// sends the program input ([`TerminalView::follow`]).
 pub struct TerminalView {
     model: GridModel,
+    /// A reconnect stages a second view while the user can still scroll the
+    /// first. Each keeps its own run number from its attachment's Hello.
+    agent_generation: Option<i64>,
     /// The screen's rows, cached with their shaped glyphs.
     rows: Vec<Rc<CachedRow>>,
     /// Where the view is: following the bottom, or anchored to a line.
     viewport: Viewport,
+    /// The old numbers are gone. Keep the place until the replacement lines
+    /// arrive, even if the sender starts over again during a resize drag.
+    pending_place: Option<ReadingPlace>,
+    /// A first replay cut short can be shown before the previous visit's
+    /// place has been restored. Once the user scrolls that snapshot or
+    /// a replay completes, even following the bottom is a choice to keep.
+    owns_place: bool,
+    /// The earliest boundary seen during catch-up. Used only at the swap,
+    /// after the user finishes scrolling the old view. Subsequent captures
+    /// use the model's own current numbering.
+    attach_origin: Option<HistoryOrigin>,
     /// Logical pixels scrolled to the right on an ended alternate screen. The owner
     /// moves the element as a whole so rows keep their original columns, including
     /// wide characters and links that straddle the edge of the pane.
@@ -379,8 +393,8 @@ pub struct TerminalView {
     wheel_remainder: f32,
     wheel_cell: f32,
     /// The local selection, in line numbers like the viewport's anchor, so it spans history and screen and stays on
-    /// its text while output arrives. Cleared when line numbers stop naming the same lines (a resize, a history reset,
-    /// the alternate screen switching) and by the owner when the user sends the program input; trimmed as the oldest
+    /// its text while output arrives. A resize invalidates selection coordinates even before a history reset.
+    /// R-SA04J never restores a selection. The owner clears it on user input. Trimmed as the oldest
     /// history it covers is dropped.
     selection: Option<Selection>,
     /// The view cell the pointer rests on, for links, as (column, row) of what is shown: its owner sets it as the
@@ -427,8 +441,12 @@ impl TerminalView {
     pub fn new(metrics: CellMetrics) -> Self {
         Self {
             model: GridModel::new(theme::TERMINAL_GRID),
+            agent_generation: None,
             rows: Vec::new(),
             viewport: Viewport::default(),
+            pending_place: None,
+            owns_place: false,
+            attach_origin: None,
             pan: 0.,
             shown: Vec::new(),
             history_rows: HashMap::new(),
@@ -451,8 +469,8 @@ impl TerminalView {
 
     /// Apply one delivery of decoded grid output, then redraw if what the view shows changed.
     ///
-    /// The owner hands over a bounded batch per turn; damage is drained once per batch, so a flood redraws once per
-    /// delivery, not once per message. A message the protocol refuses ends the batch with its error and leaves the
+    /// The owner hands over a bounded batch per turn. Except at a screen switch, the view drains damage once per
+    /// delivery. A message the protocol refuses ends the batch with its error and leaves the
     /// model as it stood before that message; the owner must end the attachment (the wire protocol's rule). Messages
     /// before it in the batch stay applied and are shown. Completed OSC 52 writes are merged into the returned effects
     /// (the last completed clipboard text wins), for the owner to act on.
@@ -469,8 +487,56 @@ impl TerminalView {
         let mut merged = ApplyEffects::default();
         let mut result = Ok(());
         for message in messages {
+            // Capture while the old rows still exist. The reset and all
+            // their replacements can belong to this very same delivery.
+            let reset = match &message {
+                GridOutput::HistoryReset { origin } => Some((*origin, self.reading_place())),
+                _ => None,
+            };
+            // Idle can reveal just the Hello. The first state can describe
+            // an exited alternate screen with readable history (R-DQE5Y).
+            // A running alternate screen still hides that history.
+            let initial_exit = matches!(&message, GridOutput::State(state)
+                if self.model.state().is_none() && state.exit.is_some());
+            let switched = matches!(&message, GridOutput::State(state)
+                if state.alt_screen != self.model.state().is_some_and(|old| old.alt_screen));
+            let hello = match &message {
+                GridOutput::Hello {
+                    agent_generation,
+                    origin,
+                    ..
+                } => Some((*agent_generation, *origin)),
+                _ => None,
+            };
             match self.model.apply_output(message) {
                 Ok(effects) => {
+                    // Only an accepted Hello identifies this view. A duplicate
+                    // faults the stream and must leave the old snapshot intact.
+                    if let Some((generation, origin)) = hello {
+                        self.agent_generation = generation;
+                        self.attach_origin = origin;
+                    }
+                    if let Some((origin, place)) = reset {
+                        // Invalidate the physical anchor now. A second reset
+                        // in this batch must never recapture a rejected place
+                        // from rows that happened to reuse its row number.
+                        self.viewport.follow();
+                        self.pending_place = place.filter(|place| place.in_history(origin));
+                        if !self.model.is_visible() {
+                            self.narrow_attach_origin(origin);
+                        }
+                        self.missing_join = None;
+                        self.path_hover_ready = false;
+                    }
+                    // A batch can switch screens twice. The first switch
+                    // alone invalidates every primary-screen coordinate.
+                    if switched {
+                        if !initial_exit {
+                            self.pending_place = None;
+                            self.attach_origin = None;
+                        }
+                        self.sync(cx);
+                    }
                     merged.clipboard_written |= effects.clipboard_written;
                     if effects.clipboard_text.is_some() {
                         merged.clipboard_text = effects.clipboard_text;
@@ -491,13 +557,6 @@ impl TerminalView {
         let result = self.model.mark_replay_complete();
         self.sync(cx);
         result
-    }
-
-    /// Release the catch-up placeholder on what has arrived, whole screen or not: the stream's own end of a replay that
-    /// went quiet (`TerminalEvent::ReplayIdle`), which no marker's checks apply to.
-    pub fn reveal(&mut self, cx: &mut Context<Self>) {
-        self.model.reveal();
-        self.sync(cx);
     }
 
     /// Change focus or the blink phase; repaints the cursor without reshaping anything.
@@ -531,9 +590,41 @@ impl TerminalView {
         self.viewport.is_following()
     }
 
+    /// A reset during catch-up can extend history or shorten the retained
+    /// prefix of a wrapped line. A place has to pass every cutoff. Keep
+    /// just the most restrictive snapshot until we know the user's place.
+    fn narrow_attach_origin(&mut self, next: Option<HistoryOrigin>) {
+        self.attach_origin = self.attach_origin.zip(next).and_then(|(old, new)| {
+            if (old.generation, old.clears) != (new.generation, new.clears)
+                || (old.end_line, old.end_offset) <= (old.dropped, 0)
+                || (new.end_line, new.end_offset) <= (new.dropped, 0)
+            {
+                None
+            } else if (new.end_line, new.end_offset) < (old.end_line, old.end_offset) {
+                Some(new)
+            } else {
+                Some(old)
+            }
+        });
+    }
+
+    /// The user's last choice remains authoritative during a partial resend.
+    fn reading_place(&self) -> Option<ReadingPlace> {
+        self.pending_place
+            .or_else(|| ReadingPlace::capture(&self.model, &self.viewport))
+    }
+
+    /// Cancel both sources of a delayed restore (R-SA04J). The view holds
+    /// the pending resend, but a reconnect can also consult the pane.
+    fn cancel_restore(&mut self) {
+        self.pending_place = None;
+        self.owns_place = true;
+    }
+
     /// Bring the view back to the bottom: the user sent the program input, which the old app answered by showing
     /// where it lands.
     pub fn follow(&mut self, cx: &mut Context<Self>) {
+        self.cancel_restore();
         self.wheel_remainder = 0.;
         if self.viewport.follow() {
             self.update_shown();
@@ -544,6 +635,7 @@ impl TerminalView {
     /// Scroll by whole lines, positive toward the live screen and negative into history: the page keys' step
     /// (Shift+PageUp and Shift+PageDown, a page less a line). Reaching the screen follows the bottom again.
     pub fn scroll_lines(&mut self, lines: i64, cx: &mut Context<Self>) {
+        self.cancel_restore();
         self.wheel_remainder = 0.;
         if self.viewport.scroll_lines(&self.model, lines) {
             self.update_shown();
@@ -558,6 +650,7 @@ impl TerminalView {
         if cell_height.partial_cmp(&0.) != Some(std::cmp::Ordering::Greater) || pixels == 0. {
             return;
         }
+        self.cancel_restore();
         let first = self.viewport.first(&self.model);
         let bottom = self.viewport.bottom(&self.model).saturating_sub(first) as f64;
         let top = self.viewport.top(&self.model).saturating_sub(first) as f64;
@@ -611,6 +704,7 @@ impl TerminalView {
     /// app's `scrollToIndex`), which drops any part of a line the wheel had gathered, since the view now rests where
     /// the bar put it.
     pub fn scroll_to_index(&mut self, index: f32, cx: &mut Context<Self>) {
+        self.cancel_restore();
         self.wheel_remainder = 0.;
         // `as` saturates, and a NaN becomes 0: a bar's position past either end clamps there.
         let index = index.round().max(0.) as u64;
@@ -630,10 +724,19 @@ impl TerminalView {
     fn sync(&mut self, cx: &mut Context<Self>) {
         let damage = self.model.take_damage();
         let history_changed = damage.history;
-        // A reset (a resize or history reset, after which line numbers no longer name the lines they named) lets go
-        // of the anchor, so `update_shown` below follows the screen and drops the history cache.
-        let reset = self.viewport.synchronize(&self.model, &damage);
-        let scrolled_change = !self.viewport.is_following() && damage != Damage::default();
+        // Discard obsolete numbers before restoring, so a complete resend in
+        // one batch can redraw directly at its destination (R-SA04J).
+        let reset = self.viewport.synchronize(&self.model, &damage) || damage.size;
+        let before_restore = self.viewport.top(&self.model);
+        // The sender's cutoff decides whether the row is owed. Neither
+        // the screen nor the end of catch-up tells us when it will arrive.
+        if let Some(place) = self.pending_place
+            && place.restore(&self.model, &mut self.viewport)
+        {
+            self.pending_place = None;
+        }
+        let scrolled_change = self.viewport.top(&self.model) != before_restore
+            || (!self.viewport.is_following() && damage != Damage::default());
         let selection = self.selection;
         self.selection = if reset {
             None

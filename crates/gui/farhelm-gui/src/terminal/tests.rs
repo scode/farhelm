@@ -1033,7 +1033,10 @@ fn a_selection_made_after_the_scrollback_was_cleared_keeps_its_text(cx: &mut Tes
         });
     };
     let numbered = serde_json::json!({"t":"history","first":44,"cols":20,"rows":[]});
-    apply(cx, vec![GridOutput::HistoryReset, message(numbered)]);
+    apply(
+        cx,
+        vec![GridOutput::HistoryReset { origin: None }, message(numbered)],
+    );
     let line = terminal
         .read_with(cx, |view, _| view.line_at_row(1))
         .unwrap();

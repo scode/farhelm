@@ -20,6 +20,7 @@ use farhelm_helm_client::fake::terminal::{
 };
 use farhelm_helm_client::fake::transfers::FakeTransfers;
 use farhelm_input_mapping::Modifiers as KeyModifiers;
+use farhelm_proto::grid::HistoryOrigin;
 use farhelm_proto::{DETACH_REASON_STALLED, DetachCode};
 use gpui::{
     AppContext as _, Context, Entity, KeyUpEvent, Keystroke, Modifiers, MouseButton,
@@ -1002,27 +1003,624 @@ fn a_replay_is_shown_only_once_complete(cx: &mut TestAppContext) {
     assert_eq!(h.text().as_deref().map(first_line), Some("second"));
 }
 
-/// The first part of a replay as the supervisor sends it, ahead of its history: hello at `cols` by `rows` with a
-/// history cap of 1000, the state, `text` on the first row, and the frame.
+/// A single layout of hard-ended rows. The row labels in history_chunk
+/// are also the logical line numbers, even after a prefix is evicted.
+pub(in crate::terminal) fn history_origin(dropped: usize, end: usize) -> HistoryOrigin {
+    HistoryOrigin {
+        generation: [1; 16],
+        clears: 0,
+        dropped: dropped as u64,
+        end_line: end as u64,
+        end_offset: 0,
+    }
+}
+
+/// A resize or palette rewrite preserves the history generation.
+fn resend(dropped: usize, end: usize) -> GridOutput {
+    GridOutput::HistoryReset {
+        origin: Some(history_origin(dropped, end)),
+    }
+}
+
+/// Tests without reading-place assertions may replay arbitrary wrapped
+/// rows. Omit the optional history coordinates in those fixtures.
 fn first_screen(cols: u16, rows: u16, text: &str) -> Vec<GridOutput> {
+    first_screen_for(cols, rows, text, Some(1), None)
+}
+
+/// Replay through the first frame, leaving room for 1000 history rows.
+/// Shell tabs and older supervisors omit the run number.
+pub(in crate::terminal) fn first_screen_for(
+    cols: u16,
+    rows: u16,
+    text: &str,
+    agent_generation: Option<i64>,
+    origin: Option<HistoryOrigin>,
+) -> Vec<GridOutput> {
     let mut replay = screen(cols, rows, text, serde_json::Value::Null);
-    replay[0] = serde_json::from_value(
-        serde_json::json!({"t":"hello","cols":cols,"rows":rows,"history_cap":1000}),
-    )
-    .unwrap();
+    replay[0] = GridOutput::Hello {
+        cols,
+        rows,
+        history_cap: 1000,
+        agent_generation,
+        origin,
+    };
     replay
 }
 
 /// A history message carrying `lines` lines ("h0" oldest) at `cols`.
-fn history(lines: usize, cols: u16) -> GridOutput {
-    let rows: Vec<_> = (0..lines)
+pub(in crate::terminal) fn history(lines: usize, cols: u16) -> GridOutput {
+    history_chunk(0..lines, cols)
+}
+
+/// Split the same numbered history wherever a resend might yield to a frame.
+fn history_chunk(lines: std::ops::Range<usize>, cols: u16) -> GridOutput {
+    let first = lines.start;
+    let rows: Vec<_> = lines
         .map(|i| {
             let text = format!("h{i}");
             serde_json::json!({"w":false,"r":[[0,text.len(),text,[0,-1,-1]]]})
         })
         .collect();
-    serde_json::from_value(serde_json::json!({"t":"history","first":0,"rows":rows,"cols":cols}))
+    serde_json::from_value(serde_json::json!({"t":"history","first":first,"rows":rows,"cols":cols}))
         .unwrap()
+}
+
+/// A resize takes effect before its history arrives. Keep the old top
+/// through that gap, clear stale selection coordinates, and recover the
+/// same line even if a second reset interrupts the first resend.
+#[gpui::test]
+fn a_text_size_step_keeps_the_reading_place_across_history_chunks(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach_with_history(40);
+    h.scroll_view(-20);
+    assert_eq!(first_line(&h.text().unwrap()), "h20");
+    let view = h.read(|owner, _| owner.committed.clone().unwrap());
+    h.cx.update(|_, cx| {
+        view.update(cx, |view, cx| view.select_all(cx));
+        super::super::text_size::step(1, cx);
+    });
+    settle(h.cx);
+    assert!(h.selection().is_some());
+    let (cols, rows) = h.read(|owner, _| owner.fit.unwrap());
+    assert_ne!((cols, rows), FITTED);
+    h.fake()
+        .output(serde_json::from_value(frame(2, cols, rows)).unwrap());
+    settle(h.cx);
+    assert_eq!(first_line(&h.text().unwrap()), "h20");
+    assert_eq!(h.selection(), None);
+    for count in [5, 20] {
+        h.fake().output(resend(0, 40));
+        h.fake().output(history(count, cols));
+        settle(h.cx);
+        assert!(h.following(), "h20 is still owed");
+    }
+    h.fake()
+        .output(serde_json::from_value(frame(3, cols, rows)).unwrap());
+    settle(h.cx);
+    h.fake().output(history_chunk(20..40, cols));
+    settle(h.cx);
+    assert_eq!(first_line(&h.text().unwrap()), "h20");
+}
+
+/// A palette change can replace history in one delivery. Even with
+/// identical text and numbering, the old paint must stop authorizing clicks.
+#[gpui::test]
+fn one_batch_restores_history_and_withdraws_the_old_paint(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach_with_history(40);
+    h.scroll_view(-20);
+    let view = h.read(|owner, _| owner.committed.clone().unwrap());
+    h.cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            assert!(view.painted_grid.get().is_some());
+            assert_eq!(first_line(&view.terminal_text().unwrap()), "h20");
+            view.apply([resend(0, 40), history(40, FITTED.0)], cx)
+                .1
+                .unwrap();
+            assert_eq!(first_line(&view.terminal_text().unwrap()), "h20");
+            assert!(view.painted_grid.get().is_none());
+        })
+    });
+}
+
+/// After CSI 3 J the first new output has already entered history before
+/// the shift reaches the viewer. Clamping to that row would pull the
+/// terminal away from live output. Later appends mustn't revive the place.
+#[gpui::test]
+fn a_live_shift_after_erasure_forgets_the_missing_place(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach_with_history(40);
+    h.scroll_view(-20);
+    assert_eq!(first_line(&h.text().unwrap()), "h20");
+    let mut shift = frame(2, FITTED.0, FITTED.1);
+    shift["shift"] = serde_json::json!(1);
+    h.fake().output(GridOutput::HistoryReset {
+        origin: Some(HistoryOrigin {
+            clears: 1,
+            ..history_origin(0, 1)
+        }),
+    });
+    h.fake().output(history(1, FITTED.0));
+    h.fake().output(serde_json::from_value(shift).unwrap());
+    settle(h.cx);
+    assert_eq!(
+        h.read(|owner, cx| owner
+            .committed
+            .as_ref()
+            .unwrap()
+            .read(cx)
+            .model
+            .history()
+            .len()),
+        1
+    );
+    assert!(h.following());
+    h.fake().output(history_chunk(1..40, FITTED.0));
+    settle(h.cx);
+    assert!(h.following());
+}
+
+/// An older sender can omit the boundary. Even identical history
+/// arriving now and again on reconnect must leave the view following.
+#[gpui::test]
+fn a_live_resend_that_lost_the_passage_stays_live_on_reconnect(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach_with_history(40);
+    h.scroll_view(-20);
+    assert_eq!(first_line(&h.text().unwrap()), "h20");
+    h.fake().output(GridOutput::HistoryReset { origin: None });
+    h.fake().output(history(40, FITTED.0));
+    settle(h.cx);
+    assert!(h.following());
+    h.fake().drop_link();
+    settle(h.cx);
+    h.attach_with_history(40);
+    assert!(h.following());
+    assert_eq!(first_line(&h.text().unwrap()), "screen");
+}
+
+/// The user's choice during a resend wins, including typing while the
+/// incomplete view is temporarily following the bottom.
+#[gpui::test]
+fn scrolling_or_typing_cancels_a_pending_restore(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach_with_history(40);
+    let owner = h.owner.clone();
+    h.choose(&owner);
+    for typing in [false, true] {
+        h.scroll_view(-20);
+        assert_eq!(first_line(&h.text().unwrap()), "h20");
+        h.fake().output(resend(0, 40));
+        h.fake().output(history(5, FITTED.0));
+        settle(h.cx);
+        assert!(h.following());
+        if typing {
+            assert!(h.focused(&owner));
+            keys(h.cx, "a");
+            assert_eq!(h.sent(), [(key("a", 65), true)]);
+        } else {
+            h.scroll_view(-2);
+            assert_eq!(first_line(&h.text().unwrap()), "h3");
+        }
+        h.fake().output(history_chunk(5..40, FITTED.0));
+        settle(h.cx);
+        assert_eq!(
+            first_line(&h.text().unwrap()),
+            if typing { "screen" } else { "h3" }
+        );
+        h.scroll_view(100);
+    }
+}
+
+/// Only the swap knows where the user left the disconnected screen.
+/// New output can move the bottom, and a later replay can lose the
+/// line to eviction. Clamp to the oldest remaining line.
+#[gpui::test]
+fn reconnect_keeps_a_disconnected_wheel_turn_and_clamps_an_evicted_place(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach_with_history(40);
+    h.fake().drop_link();
+    settle(h.cx);
+    assert!(!h.read(|owner, _| owner.is_live()));
+    h.wheel(1.);
+    let top = first_line(&h.text().unwrap()).to_owned();
+    assert!(top.starts_with('h'));
+    h.attach_with_history(80);
+    assert_eq!(first_line(&h.text().unwrap()), top);
+    h.fake().drop_link();
+    settle(h.cx);
+    let asked = h.fake().attach();
+    for message in first_screen_for(
+        asked.cols,
+        asked.rows,
+        "screen",
+        Some(1),
+        Some(history_origin(77, 80)),
+    ) {
+        h.fake().output(message);
+    }
+    h.fake().output(history_chunk(77..80, asked.cols));
+    h.fake().replay_complete();
+    settle(h.cx);
+    assert_eq!(first_line(&h.text().unwrap()), "h77");
+}
+
+/// A reconnect takes its place from the screen still visible during the
+/// outage. Even identical history cannot identify the run when either
+/// attachment omits it, including when both omit it.
+#[gpui::test]
+fn a_missing_run_on_either_attachment_keeps_reconnect_live(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach_with_history(40);
+    for next in [None, None, Some(1)] {
+        h.scroll_view(-20);
+        assert_eq!(first_line(&h.text().unwrap()), "h20");
+        h.fake().drop_link();
+        settle(h.cx);
+        assert!(!h.read(|owner, _| owner.is_live()));
+        h.attach_run(40, next);
+        assert!(h.read(|owner, _| owner.is_live()));
+        assert_eq!(first_line(&h.text().unwrap()), "screen");
+        assert!(h.following());
+    }
+}
+
+/// A resize can end catch-up before the saved line. Keep waiting for
+/// the live reset unless the user chooses another line.
+#[gpui::test]
+fn a_reset_after_partial_catch_up_restores_the_original_place(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach_with_history(40);
+    for manual in [false, true] {
+        h.scroll_view(100);
+        h.scroll_view(-20);
+        assert_eq!(first_line(&h.text().unwrap()), "h20");
+        h.fake().drop_link();
+        settle(h.cx);
+        let asked = h.fake().attach();
+        for message in first_screen_for(
+            asked.cols,
+            asked.rows,
+            "screen",
+            Some(1),
+            Some(history_origin(0, 40)),
+        ) {
+            h.fake().output(message);
+        }
+        h.fake().output(history(5, asked.cols));
+        h.fake().replay_complete();
+        settle(h.cx);
+        assert!(h.following());
+        h.fake()
+            .output(serde_json::from_value(frame(2, FITTED.0, FITTED.1)).unwrap());
+        settle(h.cx);
+        if manual {
+            h.scroll_view(-2);
+        }
+        // Another reset can interrupt this one after only five lines.
+        h.fake().output(resend(0, 40));
+        h.fake().output(history(5, FITTED.0));
+        settle(h.cx);
+        assert_eq!(
+            first_line(&h.text().unwrap()),
+            if manual { "h3" } else { "screen" }
+        );
+        h.fake().output(resend(0, 40));
+        h.fake().output(history(40, FITTED.0));
+        settle(h.cx);
+        assert_eq!(
+            first_line(&h.text().unwrap()),
+            if manual { "h3" } else { "h20" }
+        );
+    }
+}
+
+/// A pause after Hello can reveal the grid before we know whether
+/// the program exited in full screen. Its retained frame still has
+/// primary history above it, including the line the reader left on.
+#[gpui::test]
+fn idle_before_state_keeps_history_above_an_exited_alternate_screen(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    // The exit banner clips the first painted row. Check the first
+    // readable row both mid-history and at the very top.
+    let visible = |h: &mut Harness<'_>| {
+        let lifted = h.read(|owner, cx| {
+            let view = owner.committed.as_ref().unwrap().read(cx);
+            usize::from(owner.placement(view, cx).unwrap().lifted_rows)
+        });
+        h.text().unwrap().lines().nth(lifted).unwrap().to_owned()
+    };
+    for expected in [None, Some("h21"), Some("h0")] {
+        if let Some(line) = expected {
+            h.scroll_view(if line == "h0" { -1000 } else { -20 });
+            assert_eq!(visible(&mut h), line);
+            h.fake().drop_link();
+            settle(h.cx);
+        }
+        let asked = h.fake().attach();
+        let mut replay = first_screen_for(
+            asked.cols,
+            asked.rows,
+            "end",
+            Some(1),
+            Some(history_origin(0, 40)),
+        )
+        .into_iter();
+        h.fake().output(replay.next().unwrap());
+        if expected.is_some() {
+            h.fake().replay_idle();
+            settle(h.cx);
+        }
+        for mut message in replay {
+            if let GridOutput::State(state) = &mut message {
+                state.alt_screen = true;
+                state.exit = Some(ExitState::Signal(15));
+            }
+            h.fake().output(message);
+        }
+        h.fake().output(history(40, asked.cols));
+        h.fake().replay_complete();
+        settle(h.cx);
+        if let Some(line) = expected {
+            assert_eq!(visible(&mut h), line);
+        }
+    }
+}
+
+/// An unchanged run is insufficient if the supervisor reconstructed
+/// history, the program cleared it, or an older peer omits coordinates.
+/// Identical numbered rows should still leave the reader on the screen.
+#[gpui::test]
+fn reconnect_requires_the_same_history_generation(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let origin = history_origin(0, 40);
+    for replacement in [
+        None,
+        Some(HistoryOrigin {
+            generation: [2; 16],
+            ..origin
+        }),
+        Some(HistoryOrigin {
+            clears: 1,
+            ..origin
+        }),
+    ] {
+        h.attach_with_history(40);
+        h.scroll_view(-20);
+        assert_eq!(first_line(&h.text().unwrap()), "h20");
+        h.fake().drop_link();
+        settle(h.cx);
+        let asked = h.fake().attach();
+        for message in first_screen_for(asked.cols, asked.rows, "screen", Some(1), replacement) {
+            h.fake().output(message);
+        }
+        h.fake().output(history(40, asked.cols));
+        h.fake().replay_complete();
+        settle(h.cx);
+        assert!(h.read(|owner, _| owner.is_live()));
+        assert!(h.following());
+        h.fake().drop_link();
+        settle(h.cx);
+    }
+}
+
+/// A larger pane can pull the last prompt onto the screen, but seeing
+/// the same prompt there during an idle replay doesn't prove it moved.
+/// The real history row must still win when the final chunk arrives.
+#[gpui::test]
+fn idle_on_a_taller_screen_waits_for_the_last_history_prompt(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach_with_history(40);
+    h.scroll_view(-1);
+    assert_eq!(first_line(&h.text().unwrap()), "h39");
+    h.fake().drop_link();
+    settle(h.cx);
+    let asked = h.fake().attach();
+    for message in first_screen_for(
+        asked.cols,
+        asked.rows + 1,
+        "h39",
+        Some(1),
+        Some(history_origin(0, 40)),
+    ) {
+        h.fake().output(message);
+    }
+    h.fake().output(history(39, asked.cols));
+    h.fake().replay_idle();
+    settle(h.cx);
+    assert!(h.following());
+    h.fake().output(history_chunk(39..40, asked.cols));
+    h.fake().replay_complete();
+    settle(h.cx);
+    assert!(!h.following());
+    assert_eq!(first_line(&h.text().unwrap()), "h39");
+}
+
+/// The last replay chunk can be batched with the first live shift.
+/// Batching must restore the same row as separate deliveries.
+#[gpui::test]
+fn an_idle_replay_finds_its_place_in_the_first_live_batch(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach_with_history(40);
+    h.scroll_view(-20);
+    assert_eq!(first_line(&h.text().unwrap()), "h20");
+    h.fake().drop_link();
+    settle(h.cx);
+    let asked = h.fake().attach();
+    for message in first_screen_for(
+        asked.cols,
+        asked.rows,
+        "screen",
+        Some(1),
+        Some(history_origin(0, 40)),
+    ) {
+        h.fake().output(message);
+    }
+    h.fake().output(history(5, asked.cols));
+    h.fake().replay_idle();
+    settle(h.cx);
+    assert!(h.following());
+    let mut shift = frame(3, asked.cols, asked.rows);
+    shift["shift"] = serde_json::json!(1);
+    let owner = h.owner.clone();
+    h.cx.update(|_, cx| {
+        owner.update(cx, |owner, cx| {
+            assert!(owner.deliver(
+                vec![
+                    TerminalEvent::Output(history_chunk(5..40, asked.cols)),
+                    TerminalEvent::Output(
+                        serde_json::from_value(frame(2, asked.cols, asked.rows)).unwrap()
+                    ),
+                    TerminalEvent::Output(history_chunk(40..41, asked.cols)),
+                    TerminalEvent::Output(serde_json::from_value(shift).unwrap()),
+                ],
+                cx
+            ));
+        });
+    });
+    settle(h.cx);
+    assert_eq!(first_line(&h.text().unwrap()), "h20");
+}
+
+/// An eviction while catching up can start a longer resend before the
+/// swap. A reader scrolling the old view now still gets the boundary at
+/// attach. Of h38 and h39 only h38 was in history then, even though
+/// both rows arrive.
+#[gpui::test]
+fn a_staged_reset_cannot_extend_the_attach_cutoff(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    for delta in [-1, -2] {
+        h.attach_with_history(40);
+        h.fake().drop_link();
+        settle(h.cx);
+        let asked = h.fake().attach();
+        for message in first_screen_for(
+            asked.cols,
+            asked.rows + 1,
+            "h39",
+            Some(1),
+            Some(history_origin(0, 39)),
+        ) {
+            h.fake().output(message);
+        }
+        h.fake().output(history(1, asked.cols));
+        h.fake().output(resend(2, 40));
+        h.fake().output(history_chunk(2..40, asked.cols));
+        settle(h.cx);
+        assert!(!h.read(|owner, _| owner.is_live()));
+        h.scroll_view(delta);
+        assert_eq!(
+            first_line(&h.text().unwrap()),
+            if delta == -1 { "h39" } else { "h38" }
+        );
+        h.fake().replay_complete();
+        settle(h.cx);
+        assert!(h.read(|owner, _| owner.is_live()));
+        assert_eq!(h.following(), delta == -1);
+        if delta == -2 {
+            assert_eq!(first_line(&h.text().unwrap()), "h38");
+        }
+        h.fake().drop_link();
+        settle(h.cx);
+    }
+}
+
+/// A partial trim can shorten a wrapped line's retained prefix and
+/// another reset can lengthen it again. A place past the intervening
+/// cutoff stays live. A fresh choice in the new history still works.
+#[gpui::test]
+fn staged_resets_keep_the_shortest_wrapped_prefix(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let cols = FITTED.0;
+    let prompt = "a".repeat(usize::from(cols));
+    let origin = |rows: u64| {
+        Some(HistoryOrigin {
+            end_offset: rows * u64::from(cols),
+            ..history_origin(0, 0)
+        })
+    };
+    let chunk = |first: u64, count: usize| {
+        serde_json::from_value(serde_json::json!({
+            "t":"history", "first":first, "oldest":first, "cols":cols,
+            "rows":vec![text_row(&prompt, true); count]
+        }))
+        .unwrap()
+    };
+    for (first, interrupted, following) in [(0, false, true), (4, true, true), (4, false, false)] {
+        let asked = h.fake().attach();
+        assert_eq!(asked.cols, cols);
+        for message in first_screen_for(cols, asked.rows, "live", Some(1), origin(3)) {
+            h.fake().output(message);
+        }
+        if interrupted {
+            h.fake().output(chunk(0, 1));
+            h.fake()
+                .output(GridOutput::HistoryReset { origin: origin(2) });
+            h.fake().output(chunk(2, 1));
+            h.fake()
+                .output(GridOutput::HistoryReset { origin: origin(3) });
+        }
+        h.fake().output(chunk(first, 3));
+        h.fake().replay_complete();
+        settle(h.cx);
+        assert!(h.read(|owner, _| owner.is_live()));
+        assert_eq!(h.following(), following);
+        if following {
+            h.scroll_view(-1);
+        }
+        assert_eq!(first_line(&h.text().unwrap()), prompt);
+        if following {
+            h.fake().drop_link();
+            settle(h.cx);
+        }
+    }
+}
+
+/// The last row moves onto the live screen at the first reset. Even
+/// in a single delivery neither an append nor a subsequent reset may
+/// pick it up again. Reused row numbers alone cannot decide this.
+#[gpui::test]
+fn an_intervening_reset_cannot_revive_a_live_prompt(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach_with_history(40);
+    let view = h.read(|owner, _| owner.committed.clone().unwrap());
+    for another_reset in [false, true] {
+        h.scroll_view(-1);
+        assert_eq!(first_line(&h.text().unwrap()), "h39");
+        h.cx.update(|_, cx| {
+            view.update(cx, |view, cx| {
+                let mut messages = vec![
+                    resend(0, 39),
+                    history(39, FITTED.0),
+                    history_chunk(39..40, FITTED.0),
+                ];
+                if another_reset {
+                    messages.extend([resend(0, 40), history(40, FITTED.0)]);
+                }
+                view.apply(messages, cx).1.unwrap();
+                assert_eq!(view.model.history().len(), 40);
+                assert!(view.is_following());
+            });
+        });
+    }
+}
+
+/// Eviction can move the passage earlier in a shorter resend. No later
+/// frame is guaranteed. As soon as its own row arrives, show it.
+#[gpui::test]
+fn a_shorter_live_resend_finds_a_shifted_place_without_a_frame(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach_with_history(40);
+    h.scroll_view(-5);
+    assert_eq!(first_line(&h.text().unwrap()), "h35");
+    h.fake().output(resend(20, 40));
+    h.fake().output(history_chunk(20..37, FITTED.0));
+    settle(h.cx);
+    assert_eq!(first_line(&h.text().unwrap()), "h35");
+    h.fake().output(history_chunk(37..40, FITTED.0));
+    settle(h.cx);
+    assert_eq!(first_line(&h.text().unwrap()), "h35");
 }
 
 /// A restart replaces the session's terminal with a new one that starts with the old one's scrollback above a blank
@@ -1060,7 +1658,13 @@ fn a_restarts_detach_reattaches_by_itself_and_shows_the_new_run_in_one_redraw(
     assert_eq!(h.text().as_deref().map(first_line), Some("screen"));
 
     let asked = h.fake().attach();
-    let mut replay = first_screen(asked.cols, asked.rows, "new run");
+    let mut replay = first_screen_for(
+        asked.cols,
+        asked.rows,
+        "new run",
+        Some(2),
+        Some(history_origin(0, 40)),
+    );
     replay.push(history(40, asked.cols));
     let mut replay = replay.into_iter();
     // The first message announces the attachment, which redraws the owner (the reconnect card stays up through the
@@ -3642,27 +4246,23 @@ impl Harness<'_> {
     /// The fake's attach opens and replays a complete screen ("screen" on its first row) with `lines` history lines
     /// above it ("h0" oldest), then goes live.
     fn attach_with_history(&mut self, lines: usize) {
+        self.attach_run(lines, Some(1));
+    }
+
+    /// Replay the same numbered lines independently of the run so a
+    /// change in the identified run is all that can prevent a match.
+    fn attach_run(&mut self, lines: usize, generation: Option<i64>) {
         let asked = self.fake().attach();
-        let mut replay = screen(asked.cols, asked.rows, "screen", serde_json::Value::Null);
-        replay[0] = serde_json::from_value(
-            serde_json::json!({"t":"hello","cols":asked.cols,"rows":asked.rows,"history_cap":1000}),
-        )
-        .unwrap();
-        let rows: Vec<_> = (0..lines)
-            .map(|i| {
-                let text = format!("h{i}");
-                serde_json::json!({"w":false,"r":[[0,text.len(),text,[0,-1,-1]]]})
-            })
-            .collect();
-        replay.push(
-            serde_json::from_value(
-                serde_json::json!({"t":"history","first":0,"rows":rows,"cols":asked.cols}),
-            )
-            .unwrap(),
-        );
-        for message in replay {
+        for message in first_screen_for(
+            asked.cols,
+            asked.rows,
+            "screen",
+            generation,
+            Some(history_origin(0, lines)),
+        ) {
             self.fake().output(message);
         }
+        self.fake().output(history(lines, asked.cols));
         self.fake().replay_complete();
         settle(self.cx);
     }
@@ -4632,6 +5232,53 @@ fn the_wheel_scrolls_a_disconnected_terminal_whose_program_took_it(cx: &mut Test
     h.wheel(-1.);
     assert!(h.following(), "a notch down returns to the bottom");
     assert_eq!(h.sent(), [], "nobody was sent any of it");
+}
+
+/// Hold a selection above the screen with the first scroll still pending.
+/// This leaves a timer that can move the view after its anchor is gone.
+fn pending_drag(cx: &mut TestAppContext) -> Harness<'_> {
+    let mut h = harness(cx);
+    h.attach_with_history(60);
+    let owner = h.owner.clone();
+    h.choose(&owner);
+    let from = h.at_cell(3, 0);
+    h.cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+    settle(h.cx);
+    let above = from - point(px(0.), px(100.));
+    h.cx.simulate_mouse_move(above, MouseButton::Left, Modifiers::none());
+    settle(h.cx);
+    assert!(h.read(|owner, _| owner.select.as_ref().unwrap().scroll_tick.is_some()));
+    assert!(h.following());
+    h
+}
+
+/// Typing ends the drag before the next tick, even if the program
+/// never echoes the key or sends output that could cancel the timer.
+#[gpui::test]
+fn typing_stops_drag_scrolling_before_the_next_step(cx: &mut TestAppContext) {
+    let mut h = pending_drag(cx);
+    let owner = h.owner.clone();
+    assert!(h.focused(&owner));
+    h.sent();
+    keys(h.cx, "a");
+    assert_eq!(h.sent(), [(key("a", 65), true)]);
+    advance(h.cx, DRAG_SCROLL_INTERVAL);
+    assert!(h.following());
+    assert!(h.read(|owner, _| owner.select.is_none()));
+}
+
+/// A reset invalidates the drag's anchor. Even the first scheduled step
+/// must leave the replacement history alone while the button stays down.
+#[gpui::test]
+fn a_history_reset_stops_drag_scrolling_before_the_next_step(cx: &mut TestAppContext) {
+    let mut h = pending_drag(cx);
+    h.fake().output(resend(0, 60));
+    h.fake().output(history(60, FITTED.0));
+    settle(h.cx);
+    assert!(h.following());
+    advance(h.cx, DRAG_SCROLL_INTERVAL);
+    assert!(h.following());
+    assert!(h.read(|owner, _| owner.select.is_none()));
 }
 
 /// A drag held above the screen scrolls back through the history while it stays there, extending the selection with

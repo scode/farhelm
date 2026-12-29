@@ -1139,8 +1139,74 @@ impl Either {
     }
 }
 
+/// A missing run must stay distinct from run zero. Otherwise a viewer
+/// could mistake a replay from an older host for the original agent.
+#[farhelm_testtrace::test]
+fn grid_hello_distinguishes_an_unknown_run_from_zero() {
+    let bytes = br#"{"t":"hello","cols":80,"rows":24,"history_cap":10}"#;
+    let legacy = GridOutput::decode(bytes).unwrap();
+    assert_eq!(legacy, out(hello(80, 24, 10)));
+    let encoded = legacy.encode().unwrap();
+    let json: serde_json::Value = serde_json::from_slice(&encoded).unwrap();
+    assert!(json.get("agent_generation").is_none());
+    let known = GridOutput::Hello {
+        cols: 80,
+        rows: 24,
+        history_cap: 10,
+        agent_generation: Some(0),
+        origin: None,
+    };
+    assert_eq!(GridOutput::decode(&known.encode().unwrap()).unwrap(), known);
+}
+
+/// A viewer and supervisor can upgrade separately. In particular the old unit
+/// reset must still deserialize when a newer supervisor includes a cutoff.
+#[farhelm_testtrace::test]
+fn history_origin_is_optional_in_both_directions() {
+    #[derive(serde::Deserialize)]
+    #[serde(tag = "t", rename_all = "snake_case")]
+    enum Legacy {
+        Hello { history_cap: u32 },
+        HistoryReset,
+    }
+
+    let origin = Some(HistoryOrigin {
+        generation: [13; 16],
+        clears: 2,
+        dropped: 50,
+        end_line: 61,
+        end_offset: 7,
+    });
+    let greeting = GridOutput::Hello {
+        cols: 80,
+        rows: 24,
+        history_cap: 100,
+        agent_generation: None,
+        origin,
+    };
+    let reset = GridOutput::HistoryReset { origin };
+    for message in [&greeting, &reset] {
+        let bytes = message.encode().unwrap();
+        assert_eq!(&GridOutput::decode(&bytes).unwrap(), message);
+    }
+    assert!(matches!(
+        serde_json::from_slice::<Legacy>(&greeting.encode().unwrap()).unwrap(),
+        Legacy::Hello { history_cap: 100 }
+    ));
+    assert!(matches!(
+        serde_json::from_slice::<Legacy>(&reset.encode().unwrap()).unwrap(),
+        Legacy::HistoryReset
+    ));
+    let old = br#"{"t":"history_reset"}"#;
+    let decoded = GridOutput::decode(old).unwrap();
+    assert_eq!(decoded, GridOutput::HistoryReset { origin: None });
+    assert_eq!(decoded.encode().unwrap(), old);
+}
+
 fn hello(cols: u16, rows: u16, history_cap: u32) -> Either {
     Either::Out(GridOutput::Hello {
+        agent_generation: None,
+        origin: None,
         cols,
         rows,
         history_cap,
@@ -1655,7 +1721,7 @@ fn unknown_types_are_refused_and_unknown_fields_ignored() {
     assert!(GridInput::decode(br#"["focus",true]"#).is_err());
     assert_eq!(
         GridOutput::decode(br#"{"t":"history_reset","extra":{"a":1}}"#).unwrap(),
-        GridOutput::HistoryReset
+        GridOutput::HistoryReset { origin: None }
     );
     assert_eq!(
         GridInput::decode(br#"{"t":"focus","in":false,"extra":1}"#).unwrap(),
@@ -1770,7 +1836,9 @@ fn history_retention_is_ordered_within_each_layout() {
         check.accept(&message).unwrap();
     }
     assert!(check.accept(&append(3, 2)).is_err());
-    check.accept(&GridOutput::HistoryReset).unwrap();
+    check
+        .accept(&GridOutput::HistoryReset { origin: None })
+        .unwrap();
     check.accept(&append(2, 2)).unwrap();
 }
 
@@ -1806,7 +1874,7 @@ fn the_documented_attach_sequence_and_live_updates_pass_the_stream_check() {
         // the screen: it is checked against the committing frame.
         screen_rows(&[(29, 100)]),
         out(frame(5, 100, 30, 0, 0, 0)),
-        GridOutput::HistoryReset,
+        GridOutput::HistoryReset { origin: None },
         out(history(0, 2)),
         out(history(2, 1)),
         // History keeps the width it was written at: a 1000-column line is
@@ -1916,7 +1984,10 @@ fn each_cross_message_rule_refuses_the_stream_that_breaks_it() {
         ("rows right after hello", screen_rows(&[(0, 1)])),
         ("frame right after hello", out(frame(1, 80, 24, 0, 0, 0))),
         ("history right after hello", out(history(0, 1))),
-        ("history reset right after hello", GridOutput::HistoryReset),
+        (
+            "history reset right after hello",
+            GridOutput::HistoryReset { origin: None },
+        ),
         (
             "clipboard right after hello",
             out(clipboard("x".into(), true)),
@@ -1929,7 +2000,7 @@ fn each_cross_message_rule_refuses_the_stream_that_breaks_it() {
         ("history inside a screen update", out(history(0, 1))),
         (
             "history reset inside a screen update",
-            GridOutput::HistoryReset,
+            GridOutput::HistoryReset { origin: None },
         ),
         (
             "clipboard inside a screen update",

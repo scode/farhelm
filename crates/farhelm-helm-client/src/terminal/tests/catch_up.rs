@@ -13,6 +13,8 @@ use ReconnectPhase::Retrying;
 /// The `n`th grid message of a scripted replay: numbered, so the feed shows their order and that none is missing.
 fn numbered(n: usize) -> GridOutput {
     GridOutput::Hello {
+        agent_generation: None,
+        origin: None,
         cols: 80,
         rows: 24,
         history_cap: u32::try_from(n).unwrap(),

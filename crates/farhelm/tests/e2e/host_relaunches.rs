@@ -2144,9 +2144,10 @@ async fn an_unconfirmed_replacement_keeps_the_launching_record() {
     );
 }
 
-/// Read grid messages from `stream` until `ReplayComplete`, and return the
-/// history rows' text and the screen rows' text, one line each.
-async fn grid_until_caught_up(stream: &mut TermStream) -> (String, String) {
+/// Read the run number and both kinds of text from the same attachment.
+/// The session list can already describe a different run by this point.
+async fn grid_until_caught_up(stream: &mut TermStream) -> (i64, String, String) {
+    let mut generation = None;
     let mut history = String::new();
     let mut screen = String::new();
     let waited = tokio::time::timeout(Duration::from_secs(WAIT_SECS), async {
@@ -2154,6 +2155,11 @@ async fn grid_until_caught_up(stream: &mut TermStream) -> (String, String) {
             match stream.recv().await {
                 Some(TermEvent::Data(bytes)) => {
                     match farhelm_proto::grid::GridOutput::decode(&bytes).expect("a grid message") {
+                        farhelm_proto::grid::GridOutput::Hello {
+                            agent_generation, ..
+                        } => {
+                            generation = agent_generation;
+                        }
                         farhelm_proto::grid::GridOutput::History { rows, .. } => {
                             for row in rows {
                                 history.extend(row.runs.iter().map(|run| run.text.as_str()));
@@ -2177,11 +2183,16 @@ async fn grid_until_caught_up(stream: &mut TermStream) -> (String, String) {
     })
     .await;
     assert!(waited.is_ok(), "the attach did not catch up: {history}");
-    (history, screen)
+    (
+        generation.expect("agent grid hello names its run"),
+        history,
+        screen,
+    )
 }
 
 /// A grid viewer of the old host is told the session restarted, and a new
-/// attach streams the new host with the kept history.
+/// attach names a different run even though it keeps the old history.
+/// A viewer relies on that distinction to show the new screen on Restart.
 ///
 /// Why: the restart replaces the terminal under the viewer; the brief's
 /// decision is that the viewer is detached and attaches again,
@@ -2208,7 +2219,7 @@ async fn a_viewer_is_detached_and_reattaches_to_the_new_host() {
     };
     let (_channel, mut stream) = attach().await.expect("a grid attach");
     let old_socket = agent_host(&h.sup, &session.id).await.socket().to_path_buf();
-    grid_until_caught_up(&mut stream).await;
+    let (old_run, _, _) = grid_until_caught_up(&mut stream).await;
 
     h.client
         .restart_session(&session.id, true)
@@ -2236,7 +2247,8 @@ async fn a_viewer_is_detached_and_reattaches_to_the_new_host() {
     );
     wait_for_screen(&new, RESUMED).await;
     let (_channel, mut stream) = attach().await.expect("a grid attach of the new host");
-    let (history, screen) = grid_until_caught_up(&mut stream).await;
+    let (new_run, history, screen) = grid_until_caught_up(&mut stream).await;
+    assert_ne!(old_run, new_run, "Restart must change the attached run");
     assert!(history.contains("history line 01"), "{history}");
     assert!(
         screen.contains(RESUMED) && !screen.contains(OLD_SCREEN_MARK),

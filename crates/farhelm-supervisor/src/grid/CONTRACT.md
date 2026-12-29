@@ -85,8 +85,9 @@ screen and history are paced to a viewer, and what happens to the input a viewer
   supervisor restart.
 - R-M37BD: An attach waits up to three seconds for journal replay, then up to a second for the viewer's size unless the
   terminal keeps an ended program's full-screen dimensions (R-7BF1B). It sends `hello`, `state`, the visible screen, the
-  history once oldest first in messages of about 32 KiB, and `ReplayComplete`. After a longer replay the viewer's input
-  can still be encoded for a past screen (accepted gap).
+  history once oldest first in messages of about 32 KiB, and `ReplayComplete`. The `hello` names the agent's launch
+  generation when known. Shell tabs omit it. After a longer replay the viewer's input can still be encoded for a past
+  screen (accepted gap).
 - R-TZ3PE: The attach's catch-up ends early when history changes shape under it, leaving the reset to the live settle
   rule, and is followed at once by a live cycle.
 
@@ -96,9 +97,8 @@ screen and history are paced to a viewer, and what happens to the input a viewer
   history, and the screen rows that differ from what this viewer was last sent.
 - R-X286W: While the writer queue is full or the viewer has paused, the sender sends nothing, and the next cycle starts
   from the emulator as it is then.
-- R-ARNEJ: History is never skipped: the viewer gets every line from the one it is owed, or a `history_reset` and the
-  held history when that line is gone or history changed shape; when no lines are held but some scrolled off before, an
-  empty `history` gives it the next line's number.
+- R-ARNEJ: Send every line owed. If one is gone or history changed shape, reset and resend retained history. Attach and
+  reset give the logical range at the first read and preserve numbering even for empty history.
 - R-7MX1P: A change of history shape is acted on after it holds 250 ms, or 2 s after a run of changes began; after such
   a forced reset the next run waits until it settles.
 - R-N3K87: A history resend transfers the whole retained history like an attach; a redefined palette entry costs a
@@ -156,23 +156,21 @@ test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_grid_
 
 ### R-M37BD: The attach sequence
 
-Beyond R-6F2BJ: while the runtime is still catching up with its host's journal (after a supervisor restart, or after a
-running supervisor adopted the host again, R-WQRM7), an attach first waits up to three seconds for it. It then waits up
-to a second for the viewer's size to take effect. An ended program's retained full-screen display (R-7BF1B) skips the
-size wait. The runtime uses the emulator's dimensions even for a resize record that follows the exit in the journal.
+After a supervisor restart or re-adoption (R-WQRM7), wait up to three seconds for journal replay before waiting up to a
+second for the new size (R-6F2BJ). A resize follows replay. For a retained full-screen display (R-7BF1B), skip the size
+wait and use emulator dimensions even for a resize recorded after exit.
 
-The sender then sends `hello`, `state`, the visible screen, the history once (oldest first, in messages of about 32 KiB,
-which bounds what one attachment can have queued on the connection), and `ReplayComplete`. The catch-up comes first
-because a new size takes effect only after the replayed output.
+Send `hello`, `state`, screen, then history once oldest first in roughly 32 KiB messages to bound the queue, then
+`ReplayComplete`. Copy `hello.agent_generation` from the attached host tag (R-30NDZ). Omit it for tabs or missing tags.
 
-Why: a viewer types once it has `ReplayComplete`, and before the catch-up the modes are a past screen's (R-21907), so a
-paste of several lines could run line by line. The waits together stay well under the 30 seconds after which a viewer
-that got no message gives the attempt up (R-FCWQN).
-
-Accepted gap: when the replay takes longer than the wait, the viewer goes live anyway, and until the replay ends its
-keys, pastes and mouse input can be encoded for a past screen's modes.
+The waits fit the 30-second deadline (R-FCWQN). After `ReplayComplete` a viewer can type. If replay outlasts the wait,
+keys, pastes and mouse input can still use stale modes (R-21907) until it ends. A multiline paste could run line by
+line.
 
 enforced_by:
+test:crates/farhelm-supervisor/src/service/grid_stream/tests.rs::hello_names_the_attached_agents_generation_and_omits_it_for_tabs,
+test:crates/farhelm-supervisor/src/service/grid_stream/tests.rs::hello_ends_history_at_the_first_read_even_mid_wrap,
+test:crates/farhelm/tests/e2e/host_relaunches.rs::a_viewer_is_detached_and_reattaches_to_the_new_host,
 test:crates/farhelm-supervisor/src/service/grid_stream/tests.rs::an_attach_during_output_sends_the_screen_then_the_history,
 test:crates/farhelm-supervisor/src/service/grid_stream/tests.rs::an_attach_during_a_replay_waits_for_its_end,
 test:crates/farhelm-supervisor/src/service/grid_stream/tests.rs::an_attach_during_a_replay_waits_for_its_size_after_it,
@@ -212,13 +210,10 @@ test:crates/farhelm-supervisor/src/service/grid_stream/tests.rs::a_full_writer_q
 
 ### R-ARNEJ: History is never skipped
 
-Beyond R-1Q9ZE: lines are numbered by the vendored emulator's count of lines scrolled into history, and the viewer is
-sent every line from the one it is owed, unless that line scrolled off the far end or history changed shape (a rebuild
-or a size-changing resize, which the runtime counts; an erasure, which the emulator counts; or a redefined palette
-entry, which recolors rows already sent). In those cases it is sent `history_reset` and the history held. When no
-history is held after a reset or at an attach, and lines have scrolled off before, an empty `history` message tells the
-viewer the next line's number. Without it the viewer would number the screen from zero and renumber it at the next line,
-which moves a selection.
+Beyond R-1Q9ZE, number rows by the emulator's scroll count. Send `history_reset` on loss of an owed row, rebuild, size
+change, erase or palette redefinition. With the first batch, even if empty, capture the budgeted history's origin
+(R-VMZVR) for `hello` or `history_reset`. Pair the emulator generation with the primary grid's clear count. If nothing
+remains after earlier scrolls, send an empty `history` with the next number so selections stay put.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/grid_stream/tests.rs::eviction_at_the_cap_resets_the_viewers_history,

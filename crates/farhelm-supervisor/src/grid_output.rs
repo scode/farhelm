@@ -38,7 +38,9 @@
 //!   scrolling off the far end) the cursor says to reset and starts again
 //!   from the oldest line held. [`HistoryCursor::layout_moved`] tells a
 //!   caller, before it reads, that a reset is coming, so that it can wait
-//!   for a resize drag to settle first.
+//!   for a resize drag to settle first. For reading places the viewer
+//!   also gets logical line numbers that survive reflow, sampled once
+//!   per attach or reset by `HistoryCursor::read_for_viewer`.
 //! - **Packing** ([`rows_messages`], [`batch_messages`]): rows go into
 //!   messages of about [`MESSAGE_TARGET`] bytes, each with the links its
 //!   rows use; a row whose links cannot all fit loses as many of them as it
@@ -59,7 +61,8 @@ use std::collections::HashMap;
 use farhelm_proto::grid::{
     ClipboardTarget, Color, Cursor, CursorShape, GRID_HISTORY_HEADER_BYTES,
     GRID_MAX_CLIPBOARD_BYTES, GRID_MAX_CLIPBOARD_PART_BYTES, GRID_MAX_LINKS, GRID_MAX_MESSAGE,
-    GridOutput, Link, MouseMode, Row, Run, ScreenRow, Style, TerminalState, style_flags,
+    GridOutput, HistoryOrigin, Link, MouseMode, Row, Run, ScreenRow, Style, TerminalState,
+    style_flags,
 };
 use farhelm_terminal_emulator::alacritty_terminal::grid::{Dimensions, Grid, Row as TermRow};
 use farhelm_terminal_emulator::alacritty_terminal::index::{Column, Line};
@@ -640,7 +643,8 @@ struct Numbering {
 pub enum HistoryReset {
     /// History was reflowed, renumbered, erased or recolored: a resize, a
     /// restored emulator, `CSI 3 J` and its kin, or a redefined palette
-    /// entry. Lines sent before mean nothing now.
+    /// entry. The client needs fresh rows even when it can still use
+    /// its logical reading place.
     Relayout,
     /// Lines the client was owed scrolled off the far end before they were
     /// sent; an append cannot skip them, so the client starts over from the
@@ -651,6 +655,10 @@ pub enum HistoryReset {
 /// One read of the history lines a client is owed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HistoryBatch {
+    /// The logical range at the start of an attach or resend, including
+    /// rows beyond this batch. Ordinary appends keep the same numbering.
+    /// Only a runtime with a content budget can supply it.
+    pub origin: Option<HistoryOrigin>,
     /// The client's history must be discarded (`history_reset`) before
     /// these lines are appended.
     pub reset: Option<HistoryReset>,
@@ -688,6 +696,34 @@ pub struct HistoryCursor {
 }
 
 impl HistoryCursor {
+    /// Capture the reading-place boundary with the rows that start the
+    /// viewer's history (R-SA04J). Even the next read in the same catch-up
+    /// can include output that was on screen when that catch-up began.
+    /// The physical row numbers in `first` and `end` still drive delivery.
+    pub(crate) fn read_for_viewer(
+        &mut self,
+        emulator: &crate::hosts::EmulatorRef<'_>,
+        relayouts: u64,
+        max_lines: usize,
+        max_bytes: usize,
+    ) -> HistoryBatch {
+        let first = self.numbering.is_none();
+        let mut batch = self.read_within(emulator, relayouts, max_lines, max_bytes);
+        if first || batch.reset.is_some() {
+            let grid = primary_grid(emulator);
+            batch.origin = grid
+                .history_position()
+                .map(|(dropped, end_line, end_offset)| HistoryOrigin {
+                    generation: emulator.history_generation(),
+                    clears: grid.history_clears(),
+                    dropped,
+                    end_line,
+                    end_offset,
+                });
+        }
+        batch
+    }
+
     /// A cursor for a client that has no history yet (right after `hello`).
     pub fn new() -> HistoryCursor {
         HistoryCursor::default()
@@ -781,6 +817,7 @@ impl HistoryCursor {
         }
         self.next = number;
         HistoryBatch {
+            origin: None,
             reset,
             first,
             oldest,
@@ -1044,7 +1081,9 @@ pub fn batch_messages(batch: &HistoryBatch, unnumbered: bool) -> Vec<GridOutput>
     let mut messages = Vec::new();
     let reset = batch.reset.is_some();
     if reset {
-        messages.push(GridOutput::HistoryReset);
+        messages.push(GridOutput::HistoryReset {
+            origin: batch.origin,
+        });
     }
     if batch.lines.is_empty() && batch.first > 0 && (unnumbered || reset) {
         messages.push(GridOutput::History {

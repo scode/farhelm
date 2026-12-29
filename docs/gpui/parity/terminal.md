@@ -224,9 +224,9 @@ rounds to).
   rewrite of another row) and `a_rewrite_under_the_pointer_withdraws_the_check_only_when_the_paths_text_changes`
   (answered checks).
 - "a late history link answer is refused after a same-number same-text reset" by files/tests.rs
-  `a_pending_history_check_is_not_used_after_a_same_number_same_text_reset`. It departs from the old case: the reset
-  returns the view to the live screen, which drops the pending check, where the old view stayed in history and the old
-  grid refused the late answer by comparing the stored line (the test's NOTE says why).
+  `a_pending_history_check_is_not_used_after_a_same_number_same_text_reset`. The view keeps its reading place (R-SA04J).
+  The reset ends the hover, so the path under the pointer gets a fresh check even when its text and line number stay the
+  same (R-7V1TS).
 - "a late link answer is not used for a line the view scrolled away from the pointer" by files/tests.rs
   `a_pending_check_is_not_used_for_a_line_scrolled_away`.
 - "a column selection whose first lines drop at the cap keeps its columns" by

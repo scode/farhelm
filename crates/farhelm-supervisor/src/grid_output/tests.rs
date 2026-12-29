@@ -66,6 +66,8 @@ fn started_client(cols: u16, rows: u16) -> TestClient {
                 cols,
                 rows,
                 history_cap: 1000,
+                agent_generation: None,
+                origin: None,
             },
             GridOutput::State(TerminalState {
                 mouse: MouseMode::Off,
@@ -1181,6 +1183,8 @@ fn history_packs_into_bounded_contiguous_messages() {
             cols: 100,
             rows: 5,
             history_cap: 5000,
+            agent_generation: None,
+            origin: None,
         })
         .unwrap();
     check

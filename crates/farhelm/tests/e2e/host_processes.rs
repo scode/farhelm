@@ -296,7 +296,7 @@ impl GridScreen {
                 }
             }
             GridOutput::History { .. }
-            | GridOutput::HistoryReset
+            | GridOutput::HistoryReset { .. }
             | GridOutput::State(_)
             | GridOutput::Clipboard { .. } => {}
         }

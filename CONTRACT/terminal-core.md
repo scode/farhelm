@@ -117,6 +117,16 @@ bar, the replay floor) the session-view part; Restart's terminal the sessions-re
 - R-1Q9ZE: Ordinary width, height or font size changes preserve history even in hidden tabs, up to the 1,000,000-cell
   surplus cap (R-KXZG3). Show when output or that cap displaces older content. When an append cannot show a change,
   resend all retained history once it settles, not at every step of a resize drag.
+- R-SA04J: A terminal scrolled back into its history keeps its reading place across resizes, text size steps, history
+  sent again, reconnects, and a switch to another session and back. Keep the logical line and the position within it if
+  still in history when the resend starts. If it aged out, show the oldest line left. Follow live output if it was on
+  the live screen, after a clear, supervisor restart or reconstruction, or without history coordinates. A terminal
+  following live output stays at the bottom. A place in the agent's terminal is kept only while the terminal shows the
+  same run of the agent. With a new run, or when the host doesn't say which run it is, a terminal attached again starts
+  at the live screen. Shell tabs keep their places (R-RS0C3). After a window reset every terminal starts at the live
+  screen (R-TQH4R). Scrolling, typing or otherwise moving the view cancels a pending restore. Drop selections on resize
+  or history reset. Keep bounded coordinates for a bounded number of terminals in this UI session's memory only and
+  never log it. See detail for ordinary appends, full-screen programs and saved place eviction.
 
 **Gaps in a terminal's output**
 
@@ -180,7 +190,7 @@ bar, the replay floor) the session-view part; Restart's terminal the sessions-re
   terminal whose network returns overnight is there again.
 - R-X2Z4P: The recovery phase shows in the terminal with a way to retry at once during scheduled waits (shown
   unavailable while an attempt is under way). A recovered terminal reattaches like any attach, landing where the session
-  is now.
+  is now or, if it was scrolled back, at the reading place R-SA04J keeps.
 - R-13JEK: A stream that keeps sending messages the terminal cannot read gets the bounded retries, then stops on an
   error line with a way to retry, without re-probing.
 
@@ -543,6 +553,68 @@ test:crates/farhelm-supervisor/src/service/grid_stream/tests.rs::eviction_at_the
 test:crates/farhelm-supervisor/src/service/grid_stream/tests.rs::an_erasure_and_a_restore_reset_the_viewers_history,
 test:crates/farhelm-supervisor/src/grid_output/tests.rs::a_palette_rewrite_resets_delivered_history
 
+### R-SA04J: A scrolled-back terminal keeps its place
+
+Keep the top line by number before wrapping, with the cell offset of the start of the visible row. After a rewrap show
+the row containing that cell. Identical prompts can have different numbers. An offset in a partly trimmed first line can
+be approximate. If the whole line aged out, keep the oldest retained line in view, including on an append.
+
+Use the history boundary the supervisor saw when it began the attach or reset, after any resize settling delay. If the
+place had moved onto the live screen then, follow output even if it scrolls into history before the next batch arrives.
+If it was in history, allow several batches to reach it. Follow live output when history was cleared, the supervisor
+restarted, the emulator was reconstructed or the sender omitted the coordinates.
+
+Scrolling, typing or anything else that moves the view or returns it to the bottom cancels a restore still waiting for
+history. A selection does not survive a resize or history reset. While a running program shows its full-screen display
+there is no place to keep (R-DQE5Y).
+
+Keep only bounded coordinates per terminal, in memory for the current UI session, and never log them (R-688BZ, R-PFA82,
+R-KD04V). Bound the number of terminals too, so a long UI session can lose a saved place. On reattach, both the saved
+place and the agent's terminal must name the same run. A refused Restart leaves the run unchanged. Restart leaves shell
+tabs alone (R-RS0C3).
+
+enforced_by:
+test:crates/gui/farhelm-grid-model/tests/model.rs::viewport_keeps_history_on_relayout_and_hides_it_on_alt_screen,
+test:crates/gui/farhelm-grid-model/tests/model.rs::eviction_leaves_the_oldest_text_visible_above_the_screen,
+test:crates/gui/farhelm-grid-model/tests/model.rs::a_reading_place_counts_cells_across_a_rewrap,
+test:crates/gui/farhelm-grid-model/tests/model.rs::a_reading_place_ignores_a_rewrapped_screen_during_capture,
+test:crates/gui/farhelm-grid-model/tests/model.rs::growing_the_pane_moves_reading_place_context_onto_the_screen,
+test:crates/gui/farhelm-grid-model/tests/model.rs::a_prompt_now_on_screen_wins_over_an_earlier_copy,
+test:crates/gui/farhelm-grid-model/tests/model.rs::a_screen_duplicate_cannot_supply_a_wrapped_offset_between_chunks,
+test:crates/gui/farhelm-grid-model/tests/model.rs::identical_prompts_use_the_cutoff_even_after_a_late_append,
+test:crates/gui/farhelm-grid-model/tests/model.rs::a_reading_place_follows_after_a_clear_or_reconstruction_or_missing_origin,
+test:crates/gui/farhelm-grid-model/tests/model.rs::a_reading_place_counts_skipped_and_evicted_rows,
+test:crates/gui/farhelm-grid-model/tests/model.rs::an_evicted_place_clamps_to_the_oldest_retained_row,
+test:crates/gui/farhelm-grid-model/tests/model.rs::repeated_rewraps_keep_the_cell_within_the_row,
+test:crates/gui/farhelm-grid-model/tests/model.rs::a_trimmed_first_line_starts_at_the_first_retained_cell,
+test:crates/gui/farhelm-grid-model/tests/model.rs::a_prompt_on_the_unchanged_screen_cannot_consume_a_partial_resend,
+test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_live_resend_that_lost_the_passage_stays_live_on_reconnect,
+test:crates/gui/farhelm-grid-model/tests/model.rs::the_reading_place_excludes_rows_clipped_by_the_pane,
+test:crates/gui/farhelm-grid-model/tests/model.rs::a_long_line_keeps_a_fixed_size_reading_place,
+test:crates/gui/farhelm-grid-model/tests/model.rs::a_reading_place_distinguishes_repeated_lines_after_eviction,
+test:crates/gui/farhelm-grid-model/tests/model.rs::the_notice_line_sits_above_history_that_starts_at_line_zero,
+test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_text_size_step_keeps_the_reading_place_across_history_chunks,
+test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_reset_after_partial_catch_up_restores_the_original_place,
+test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_staged_reset_cannot_extend_the_attach_cutoff,
+test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::idle_on_a_taller_screen_waits_for_the_last_history_prompt,
+test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_shorter_live_resend_finds_a_shifted_place_without_a_frame,
+test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::an_intervening_reset_cannot_revive_a_live_prompt,
+test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::staged_resets_keep_the_shortest_wrapped_prefix,
+test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::reconnect_requires_the_same_history_generation,
+test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::an_idle_replay_finds_its_place_in_the_first_live_batch,
+test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::idle_before_state_keeps_history_above_an_exited_alternate_screen,
+test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::one_batch_restores_history_and_withdraws_the_old_paint,
+test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_live_shift_after_erasure_forgets_the_missing_place,
+test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::scrolling_or_typing_cancels_a_pending_restore,
+test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::reconnect_keeps_a_disconnected_wheel_turn_and_clamps_an_evicted_place,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::session_switch_keeps_both_places_through_unfinished_replays,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_resumed_shell_can_follow_again_before_reconnecting,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_window_reset_drops_saved_reading_places,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_restart_elsewhere_returns_only_the_agent_to_live_output,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_slow_restart_after_returning_reveals_the_new_run,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_missing_run_on_either_visit_leaves_only_the_agent_following,
+test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_missing_run_on_either_attachment_keeps_reconnect_live
+
 ### R-Z3D04: The bound on unread output
 
 32 MiB is a few minutes of an agent redrawing as fast as it can, or hours of a shell.
@@ -767,6 +839,9 @@ A recovered terminal does not scroll its history past again.
 
 enforced_by: test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::the_phase_line_follows_the_ladder_into_probing,
 test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::reconnect_now_sends_one_request_per_press,
+test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_reset_after_partial_catch_up_restores_the_original_place,
+test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_staged_reset_cannot_extend_the_attach_cutoff,
+test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::reconnect_keeps_a_disconnected_wheel_turn_and_clamps_an_evicted_place,
 test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::reconnect_now_tracks_attempts_and_waits,
 test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::reconnect_now_counts_hidden_time_and_catch_up,
 test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::reconnect_now_skips_a_restarts_wait,

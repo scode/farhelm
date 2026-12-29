@@ -193,8 +193,8 @@ use crate::grid_output::{
     clipboard_target,
 };
 use crate::hosts::{
-    EmulatorRef, HostStatus, HostTerminal, InputFate, InputSequence, Liveness, NoticeSubscription,
-    Unavailability,
+    EmulatorRef, HostRole, HostStatus, HostTerminal, InputFate, InputSequence, Liveness,
+    NoticeSubscription, Unavailability,
 };
 
 // A viewer must fit every row the host can send, including the largest viewport
@@ -480,7 +480,12 @@ impl GridStream {
                 (
                     grid_output::screen(emulator),
                     state_of(emulator),
-                    history.read(emulator, relayouts(emulator), CATCH_UP_LINES),
+                    history.read_for_viewer(
+                        emulator,
+                        relayouts(emulator),
+                        CATCH_UP_LINES,
+                        usize::MAX,
+                    ),
                 )
             })
             .await;
@@ -488,16 +493,26 @@ impl GridStream {
         let ((screen, state, first), status) = read?;
         // The host budgets logical content. A resize can turn one of
         // those lines into many rows without another hello. Each append
-        // supplies the actual retention boundary for that layout.
+        // supplies the actual retention boundary for that layout. The
+        // logical range in hello stays fixed at the attach's first read
+        // even if output moves more of the screen into history meanwhile.
         let history_cap = if self.host.scrollback_lines() == 0 {
             0
         } else {
             GRID_MAX_HISTORY_CAP
         };
+        // A failed Restart can leave the old terminal in place. The host's
+        // tag identifies the run whose screen we're sending (R-M37BD).
+        let agent_generation = match self.host.tag().map(|tag| &tag.role) {
+            Some(HostRole::Agent { generation }) => Some(*generation),
+            Some(HostRole::Tab { .. }) | None => None,
+        };
         self.send(GridOutput::Hello {
             cols: screen.cols,
             rows: screen.rows,
             history_cap,
+            agent_generation,
+            origin: first.origin,
         })
         .await?;
         let state = with_exit(state, &status.liveness);
@@ -529,7 +544,9 @@ impl GridStream {
                 .read_home(|emulator| {
                     let relayouts = relayouts(emulator);
                     let (moved, _) = history.layout_moved(emulator, relayouts);
-                    (!moved).then(|| history.read(emulator, relayouts, CATCH_UP_LINES))
+                    (!moved).then(|| {
+                        history.read_for_viewer(emulator, relayouts, CATCH_UP_LINES, usize::MAX)
+                    })
                 })
                 .await;
             self.history = history;
@@ -782,7 +799,7 @@ impl GridStream {
                     screen: grid_output::screen(emulator),
                     state: state_of(emulator),
                     batch: (!settling).then(|| {
-                        history.read_within(
+                        history.read_for_viewer(
                             emulator,
                             relayouts,
                             LIVE_HISTORY_LINES,

@@ -195,6 +195,8 @@ fn generate(directory: &Path, workload: Workload) -> anyhow::Result<Input> {
         cols: COLS,
         rows: SCREEN_ROWS,
         history_cap: HISTORY as u32,
+        agent_generation: None,
+        origin: None,
     })?;
     stream.send(GridOutput::State(TerminalState {
         mouse: MouseMode::Off,

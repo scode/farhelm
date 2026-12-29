@@ -237,7 +237,8 @@ use std::task::Poll;
 use std::time::Duration;
 
 use farhelm_grid_model::{
-    ExitState, GridOutput, LinkKind, Position, Selection, SelectionMode, TerminalLink, web_target,
+    ExitState, GridOutput, LinkKind, Position, ReadingPlace, Selection, SelectionMode,
+    TerminalLink, web_target,
 };
 use farhelm_helm_client::terminal::{
     Attachment, AttachmentLease, ReconnectStatus, StreamState, TerminalAttach, TerminalEvent,
@@ -344,6 +345,36 @@ pub struct TerminalTarget {
     pub tab: Option<String>,
     /// The session view's lease, shared by its agent terminal and tabs (see [`AttachmentLease`]).
     pub lease: AttachmentLease,
+}
+
+/// Keep the run beside the coordinates because the passage alone cannot identify it (R-SA04J).
+#[derive(Clone, Copy)]
+pub(crate) struct SavedPlace {
+    place: ReadingPlace,
+    agent_generation: Option<i64>,
+}
+
+impl SavedPlace {
+    /// Keep the run with the place even while a history resend is in progress.
+    fn capture(view: &TerminalView) -> Option<Self> {
+        Some(Self {
+            place: view.reading_place()?,
+            agent_generation: view.agent_generation,
+        })
+    }
+
+    /// The main terminal needs two known, equal runs. A shell tab is
+    /// independent of Restart and has no run number (R-SA04J).
+    fn restore(self, target: &TerminalTarget, view: &TerminalView) -> Option<ReadingPlace> {
+        let same_run =
+            self.agent_generation.is_some() && self.agent_generation == view.agent_generation;
+        // While catching up, the sender can evict an owed prefix and
+        // start over with a longer history. Don't reclaim a row that
+        // was already on screen at attach. The model checks the latest
+        // boundary and clamps to the oldest remaining line.
+        ((target.tab.is_some() || same_run) && self.place.in_history(view.attach_origin))
+            .then_some(self.place)
+    }
 }
 
 /// Opens a stream once the owner knows its size. The app passes its UI session's [`UiSession::terminal_opener`],
@@ -1221,7 +1252,26 @@ impl AttachedTerminal {
             self.applies += 1;
         }
         let state = view.read(cx).state;
+        let reset = live
+            && run
+                .iter()
+                .any(|message| matches!(message, GridOutput::HistoryReset { .. }));
         let (effects, applied) = view.update(cx, |view, cx| view.apply(run, cx));
+        // A pending drag tick scrolls before extending the selection.
+        // Cancel it as soon as its anchor disappears from the shown grid.
+        if live && self.select.is_some() && view.read(cx).selection().is_none() {
+            self.select = None;
+        }
+        if reset && self.files.read(cx).tracking().is_some() {
+            // A restored path can be equal down to its line numbers.
+            // End its check before the next draw can reuse it (R-7V1TS).
+            self.files
+                .update(cx, |files, cx| files.follow(None, self.platform, cx));
+            self.held_back_file = None;
+            self.refusal_waits_for_hover = false;
+            self.refusal_target = None;
+            cx.notify();
+        }
         // The view redraws itself for what it draws, but this owner draws from the terminal's state too (the pane's
         // ground and the exit line), so a live state change must redraw it: a program that exits while watched sends
         // nothing but a new state.
@@ -1260,17 +1310,26 @@ impl AttachedTerminal {
     /// arrived is shown as it is, a whole screen or not, as the old app revealed it (the helm client's "The catch-up's
     /// idle bound"). A stall is not a broken format, so only the marker can fault.
     fn replay_complete(&mut self, marker: bool, cx: &mut Context<Self>) {
-        // One end per attachment; a second one has nothing staged and changes nothing.
         let Some(staging) = self.staging.take() else {
+            // Idle may already have revealed this attachment.
             return;
         };
+        // Use the old screen at the swap, since even a disconnected
+        // terminal takes local wheel input (R-VW7J4).
         let shown = staging.update(cx, |view, cx| {
             if marker {
-                view.mark_replay_complete(cx)
+                view.model.mark_replay_complete()?;
             } else {
-                view.reveal(cx);
-                Ok(())
+                view.model.reveal();
             }
+            let place = match self.committed.as_ref().map(|old| old.read(cx)) {
+                Some(old) if old.owns_place => SavedPlace::capture(old),
+                _ => crate::session_pane::saved_place(&self.target, cx),
+            };
+            view.owns_place = true;
+            view.pending_place = place.and_then(|place| place.restore(&self.target, view));
+            view.sync(cx);
+            Ok::<_, farhelm_grid_model::GridError>(())
         });
         match shown {
             Ok(()) => {
@@ -1578,7 +1637,9 @@ impl AttachedTerminal {
             return;
         }
         self.record_user_input(cx);
-        // Input clears the selection and brings the view to the bottom, where it lands, as in the old app.
+        // Cancel the drag too. Its scheduled scroll can otherwise pull
+        // the view back into history before the program even responds.
+        self.select = None;
         if let Some(view) = &self.committed {
             view.update(cx, |view, cx| {
                 view.follow(cx);
@@ -2335,7 +2396,20 @@ impl AttachedTerminal {
 
     /// Moving between sessions also hands off failures on tabs the user left hidden.
     pub(super) fn leave_session(&self, cx: &mut App) {
+        self.remember_place(cx);
         self.files.update(cx, FileLinks::leave_session);
+    }
+
+    /// Hand off the current reading place without repeating the session's departure
+    /// effects. A shell can finish a replay while the pane keeps it parked.
+    pub(super) fn remember_place(&self, cx: &mut App) {
+        if let Some(view) = &self.committed
+            && view.read(cx).owns_place
+        {
+            // Returning to the bottom while disconnected also clears the save.
+            let place = SavedPlace::capture(view.read(cx));
+            crate::session_pane::remember_place(&self.target, place, cx);
+        }
     }
 
     /// The UI session this owner was made for is gone: close the stream, cancel delivery and drop the screens.

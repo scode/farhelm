@@ -547,8 +547,8 @@ records" after the records).
   Neither decreases. Both fields are skipped by serde and left out of `PartialEq`.
 - Why Farhelm needs it: the grid stream sends scrollback to viewers as appended ranges.
 - Upstream code: `alacritty_terminal/src/grid/mod.rs`, `Grid::scroll_up` and `Grid::clear_history`.
-- Patch hunks (`alacritty_terminal`): `grid/mod.rs` `@@ -135,6 +200,30 @@`, `@@ -147,9 +236,106 @@`,
-  `@@ -270,6 +456,11 @@`, `@@ -381,6 +586,15 @@`. The tests in `term/mod.rs` `@@ -3299,4 +3835,1087 @@`.
+- Patch hunks (`alacritty_terminal`): `grid/mod.rs` `@@ -135,6 +207,30 @@`, `@@ -147,9 +243,127 @@`,
+  `@@ -270,6 +484,11 @@`, `@@ -381,6 +614,16 @@`. The tests in `term/mod.rs` `@@ -3299,4 +3835,1087 @@`.
 - Tests: `term::tests::history_counters`, `term::tests::history_counters_clear_and_reset` (vendored).
 - Upstream status: not yet reported. Upstreamable as is: additive. Checked against alacritty `aecf0f6` on 2026-11-03:
   still missing.
@@ -590,7 +590,7 @@ records" after the records).
   its spacer loses its spacer flag, so the reflow advances.
 - Why Farhelm needs it: a viewer can resize a terminal to one column while it shows wide text.
 - Upstream code: `alacritty_terminal/src/grid/resize.rs`, `Grid::shrink_columns`.
-- Patch hunks (`alacritty_terminal`): `grid/resize.rs` `@@ -280,12 +319,29 @@`; the test in `term/mod.rs`
+- Patch hunks (`alacritty_terminal`): `grid/resize.rs` `@@ -280,12 +322,29 @@`; the test in `term/mod.rs`
   `@@ -3299,4 +3835,1087 @@`, shared with the previous record.
 - Tests: `term::tests::a_one_column_grid_drops_wide_characters` (vendored, its resize half, on a timed thread);
   `resizing_to_one_column_with_wide_characters` and `narrow_terminals_survive_any_output` (`tests/narrow.rs`, each
@@ -1143,6 +1143,12 @@ at the largest supported size. Repeated redraws between resizes can move more th
 The grid then drops the oldest rows until the surplus fits. Rows release spare capacity after splitting or joining so
 the grid doesn't keep the allocations for earlier widths.
 
+On a budgeted grid, `Grid::history_position()` tells a viewer which logical line starts history and where history ends.
+Count a line as lost only when its final row falls off. A line can still continue onto the screen even if every wrapped
+row in history is gone. In the other direction, a taller window can pull the last few rows of history back onto the
+screen. The end then moves back too, to the first cell on screen. On a partly trimmed line, count cells from the start
+of the retained text. The line numbers start over on a clear or when installing the budget, including after a restore.
+
 Version 1 checkpoints pay the new limit on upgrade. Version 2 can also hold content moved from the screen during a
 resize. The reader allows up to one maximum viewport for that surplus until the next output scroll.
 
@@ -1159,9 +1165,9 @@ limit. Discarding all of them could force the very next scroll to allocate anoth
 The supervisor opts into this policy. See the emulator's `tests/history.rs`, `tests/snapshot.rs` and `tests/memory.rs`.
 The patch shares the counter fields, initialization and clear hunks above. Remaining hunks follow.
 
-- `grid/mod.rs` `@@ -19,6 +23,67 @@`, `@@ -293,6 +484,18 @@`, `@@ -302,6 +505,8 @@`.
-- `grid/resize.rs` `@@ -19,6 +22,12 @@`, `@@ -26,13 +35,28 @@`, `@@ -98,7 +122,8 @@`, `@@ -128,6 +153,10 @@`,
-  `@@ -206,6 +235,9 @@`, `@@ -232,6 +264,10 @@`, `@@ -242,7 +278,8 @@`, `@@ -256,6 +293,8 @@`, `@@ -280,12 +319,29 @@`
+- `grid/mod.rs` `@@ -19,6 +23,74 @@`, `@@ -293,6 +512,18 @@`, `@@ -302,6 +533,8 @@`.
+- `grid/resize.rs` `@@ -19,6 +22,12 @@`, `@@ -26,13 +35,31 @@`, `@@ -98,7 +125,8 @@`, `@@ -128,6 +156,10 @@`,
+  `@@ -206,6 +238,9 @@`, `@@ -232,6 +267,10 @@`, `@@ -242,7 +281,8 @@`, `@@ -256,6 +296,8 @@`, `@@ -280,12 +322,29 @@`
   (before the one-column fix).
 - `grid/row.rs` `@@ -17,7 +20,9 @@`, `@@ -55,6 +60,33 @@`, `@@ -62,6 +94,15 @@` (reserve after the row growth fix),
   `@@ -78,6 +119,9 @@`, `@@ -139,6 +183,8 @@`, `@@ -195,6 +241,10 @@`.
