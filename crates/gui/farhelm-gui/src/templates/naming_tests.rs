@@ -5,15 +5,18 @@
 //! launches a command unseen, and the test answers its create with the new session as the helm lists it, pushed before
 //! the reply as the UI channel does. A rename the editor sends is read off the fake helm's commands.
 
+use std::rc::Rc;
+
 use farhelm_helm_client::fake::{FakeCommand, FakeHelm};
 use farhelm_proto::ui_channel::{ListCounts, Preferences};
-use gpui::{TestAppContext, VisualTestContext};
+use gpui::{Role, TestAppContext, VisualTestContext};
 use serde_json::json;
 
 use super::dispatch_tests::{chord, creates, push, window};
+use crate::focus::{self, TabReach};
 use crate::local_state;
 use crate::session_list::rename::tests::field;
-use crate::session_list::tests::{listing, preferences_state, session};
+use crate::session_list::tests::{listing, preferences_state, session, texts_within};
 use crate::test_support::{self, any_open, keys, settle, terminal_focused};
 
 /// Quick launch `go` with the ⚡ chord and answer its create with `key`'s session, the helm then listing `listed`
@@ -278,17 +281,11 @@ fn a_byte_identical_save_keeps_the_name_and_a_one_character_change_renames(
     );
 }
 
-/// R-PRE6K: "When New was never shown and success selects the session, the naming dialog opens", whatever the list
-/// shows. With a filter or the listing cap leaving the new session out, the store has no row for it at the success (the
-/// list asks the helm for the open session only afterwards), so the editor starts from the create's reply, as the old
-/// app did. Specified: the chord's create answered while the helm's filtered listing leaves `n` out (it matches
-/// nothing); `n` is open with the naming editor over it, whose field holds the reply's name (End, `2` and Enter rename
-/// `n` to `n2`).
-#[gpui::test]
-fn naming_opens_for_a_session_the_listing_leaves_out(cx: &mut TestAppContext) {
-    let (mut helm, cx) = window(cx, Some("go"));
+/// Complete a quick launch while a filter leaves the new session out. The list
+/// only asks the helm for the open session after the create reply.
+fn launch_before_row(helm: &mut FakeHelm, cx: &mut VisualTestContext) {
     chord(cx);
-    let sent = creates(&mut helm, cx);
+    let sent = creates(helm, cx);
     let [create] = &sent[..] else {
         panic!("one press sent one create, not {}", sent.len());
     };
@@ -300,11 +297,82 @@ fn naming_opens_for_a_session_the_listing_leaves_out(cx: &mut TestAppContext) {
         matching: Some(0),
         truncated: false,
     });
-    push(&mut helm, cx, filtered);
+    push(helm, cx, filtered);
     helm.reply(create.id, 200, Some(session("n").entry().value));
     settle(cx);
     assert_eq!(selected(cx).as_deref(), Some("n"), "the success opened n");
     assert!(any_open(cx), "the naming editor opened over it");
+    assert!(!test_support::drawn(cx, "rename-session-context"));
+}
+
+/// The field takes the first keystroke even if the row hasn't arrived. Explain
+/// why immediately, keep the explanation alongside the eventual context, and
+/// let Tab go straight from the field to Cancel without a stop for the text.
+#[gpui::test]
+fn quick_launch_explains_naming_before_and_after_the_session_row_arrives(cx: &mut TestAppContext) {
+    let (mut helm, cx) = window(cx, Some("go"));
+    cx.update(|_, cx| focus::follow_tab_reach(Rc::new(|| TabReach::EveryControl), cx));
+    launch_before_row(&mut helm, cx);
+    assert_eq!(field(cx), "n");
+    for listed in [false, true] {
+        if listed {
+            push(&mut helm, cx, listing(&["n"], &[session("n")]));
+            assert!(test_support::drawn(cx, "rename-session-context"));
+        }
+        assert!(test_support::focus_in(cx, "rename-title"));
+        assert!(!test_support::drawn(cx, "rename-body"));
+        for (id, name) in [
+            ("rename", "Name new session"),
+            ("rename-footer-note", "Name new session"),
+            ("rename-close", "Close naming"),
+            ("rename-cancel", "Cancel"),
+            ("rename-save", "Save"),
+        ] {
+            assert_eq!(test_support::label(cx, id).as_deref(), Some(name), "{id}");
+        }
+        let nodes = test_support::frame(cx);
+        let id = "rename-naming-help";
+        let help = nodes
+            .iter()
+            .find(|node| node.element_id.as_deref() == Some(id))
+            .expect("naming explanation");
+        assert_eq!(help.role, Some(Role::Label));
+        let explanation = "Session started. Type a name or choose Cancel to keep the current one. \
+            To skip this prompt, turn off “Name sessions on quick launch” in Settings → Sessions.";
+        assert_eq!(test_support::spoken(help), Some(explanation));
+        let painted = texts_within(&nodes, id)
+            .into_iter()
+            .map(|line| line.text.to_string())
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert!(
+            painted
+                .split_whitespace()
+                .eq(explanation.split_whitespace()),
+            "{painted}"
+        );
+    }
+    for next in ["rename-cancel", "rename-save", "rename-close"] {
+        keys(cx, "tab");
+        assert_eq!(test_support::focused_id(cx).as_deref(), Some(next));
+    }
+    keys(cx, "tab");
+    assert!(test_support::focus_in(cx, "rename-title"));
+    for id in ["rename-cancel", "rename-close"] {
+        assert_eq!(
+            crate::session_list::host_rail::tests::hover_help(cx, id).as_deref(),
+            Some("Close without renaming or stopping the session"),
+            "{id}"
+        );
+    }
+}
+
+/// R-PRE6K: With no row to supply the initial title, the editor must use the
+/// create reply. Appending a character to that name must rename `n` to `n2`.
+#[gpui::test]
+fn naming_opens_for_a_session_the_listing_leaves_out(cx: &mut TestAppContext) {
+    let (mut helm, cx) = window(cx, Some("go"));
+    launch_before_row(&mut helm, cx);
     // An unchanged Enter would pass whatever the field was seeded with, so extend the name instead: the rename's body
     // is the seed plus the typed character, which only the reply's title makes `n2`.
     keys(cx, "end 2 enter");

@@ -49,9 +49,11 @@ the environments-sandbox-sessions and environments-containers parts.
 - R-SPGRC: Rename disables submission on the basis of a missing source only when a complete, authoritative listing omits
   it, and keeps the draft.
 - R-HT9A2: The rename editor's header has the title field with Close (×) on its right. When the row is available, a line
-  below the field shows the agent, host, directory and status with their marks. A body appears for an escaped view of
-  the current title when escaping changes it, for unavailability, for a refusal, or for the waiting message or late
-  result of a rename past the 20-second host reply bound. The footer shows "Rename session", Cancel and Save.
+  below the field shows the agent, host, directory and status with their marks. In quick-launch naming mode the header
+  always explains, even before the row arrives, that the session has started, that naming it is optional and where to
+  turn the prompt off (R-GSGD4). A body appears for an escaped view of the current title when escaping changes it, for
+  unavailability, for a refusal, or for the waiting message or late result of a rename past the 20-second host reply
+  bound. The footer shows "Rename session" ("Name new session" in naming mode), Cancel and Save.
 - R-SA17S: Rename editor Tab order is Close, title, the body when it shows, Cancel, Save; focus starts in the title
   field; Close behaves like Cancel.
 
@@ -308,14 +310,19 @@ test:crates/gui/farhelm-gui/src/session_list/rename/tests.rs::a_listing_that_pro
 ### R-HT9A2: Rename editor layout
 
 The title field is in the header with Close (×) on its right. When the session's row is available, a line below the
-field shows the session's agent, host, directory and status with their marks. A body appears when escaping the current
-session title changes it (showing the current title with invisible and direction-changing characters made visible, per
-R-07RYQ, so ordinary titles stay uncluttered), for unavailability, for a refusal, or for the waiting message or late
-result of a rename past the 20-second host reply bound. The footer shows "Rename session", Cancel and Save.
+field shows the session's agent, host, directory and status with their marks. In quick-launch naming mode the header
+also holds the explanation R-GSGD4 describes. It is plain text with no tab stop, it does not depend on the row, and it
+does not by itself make a body appear. A body appears when escaping the current session title changes it (showing the
+current title with invisible and direction-changing characters made visible, per R-07RYQ, so ordinary titles stay
+uncluttered), for unavailability, for a refusal, or for the waiting message or late result of a rename past the
+20-second host reply bound. The footer shows "Rename session", or "Name new session" in naming mode, then Cancel and
+Save.
 
 enforced_by: test:crates/gui/farhelm-gui/src/session_list/rename/tests.rs::a_same_title_save_waits_for_its_own_result,
 test:crates/gui/farhelm-gui/src/session_list/rename/tests.rs::a_title_with_hidden_characters_is_also_shown_escaped,
-test:crates/gui/farhelm-gui/src/session_list/rename/tests.rs::an_ordinary_title_gets_no_escaped_line_or_body, review
+test:crates/gui/farhelm-gui/src/session_list/rename/tests.rs::an_ordinary_title_gets_no_escaped_line_or_body,
+test:crates/gui/farhelm-gui/src/templates/naming_tests.rs::quick_launch_explains_naming_before_and_after_the_session_row_arrives,
+review
 
 ### R-SA17S: Rename editor keyboard
 

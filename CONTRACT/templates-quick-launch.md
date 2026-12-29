@@ -61,8 +61,10 @@ terminal-core part.
   quick launch is off (applies to all quick paths).
 - R-29D8Z: When the quick-launch naming dialog opens (R-PRE6K), it is the rename editor in naming mode, without holding
   up agent startup.
-- R-GSGD4: The naming dialog selects the created name, and a title pushed before the user edits it replaces it, still
-  selected if all of it was; unchanged Enter or Escape sends no rename; the terminal takes no input while it is open.
+- R-GSGD4: The naming dialog is titled "Name new session", explains that the session has started, naming is optional,
+  and Settings → Sessions ("Name sessions on quick launch") turns it off, and selects the created name; a title pushed
+  before the user edits it replaces it, still selected if all of it was; unchanged Enter or Escape sends no rename; the
+  terminal takes no input while it is open.
 - R-57DWE: Only naming mode preselects the whole initial name and treats an unchanged submission as keeping the default
   without a request.
 - R-Y88B9: In naming mode, Save, unchanged Enter, Escape and Cancel all return focus to the new session's terminal.
@@ -327,6 +329,10 @@ review
 
 ### R-GSGD4: The naming dialog
 
+The dialog is titled "Name new session". A line in its header says that the session has started, that naming it is
+optional and that **Name sessions on quick launch** in Settings → Sessions turns the prompt off (R-6NG9A). The line is
+there as soon as the dialog opens, even before the session's row arrives. Closing the dialog never stops the session.
+
 The actual created name is focused and fully selected. If something else renames the session before the user edits the
 field, the field shows the new title, fully selected if the old one still was. A changed name uses ordinary rename.
 Closing returns to the new terminal.
@@ -334,7 +340,9 @@ Closing returns to the new terminal.
 enforced_by:
 test:crates/gui/farhelm-gui/src/templates/naming_tests.rs::unchanged_enter_and_escape_keep_the_created_name,
 test:crates/gui/farhelm-gui/src/templates/naming_tests.rs::the_created_name_stays_selected_through_pushes_of_its_row,
-test:crates/gui/farhelm-gui/src/templates/naming_tests.rs::a_pushed_title_is_not_selected_once_the_caret_moved, review
+test:crates/gui/farhelm-gui/src/templates/naming_tests.rs::a_pushed_title_is_not_selected_once_the_caret_moved,
+test:crates/gui/farhelm-gui/src/templates/naming_tests.rs::quick_launch_explains_naming_before_and_after_the_session_row_arrives,
+review
 
 ### R-57DWE: What only naming mode does
 

@@ -1,9 +1,7 @@
 //! Tests of the Templates list's one-line summaries.
 //!
-//! The oracle is the old app's `template_summary_parts` and its tests in `list/templates.rs` at reference commit
-//! `24bc0580`. The words matter here beyond looks: the quick switcher and the Cmd+J list show the same summary, and
-//! the list is how a user tells similar templates apart, so a field that silently drops out of the summary, or a value
-//! drawn as plain words rather than host text, is a real regression.
+//! Every list uses this line to tell similar templates apart. Check both the words and which values the
+//! renderer will escape and isolate.
 
 use farhelm_proto::launcher::{LauncherKind, TemplateDestination, TemplateFields};
 use farhelm_proto::{LaunchEffort, LaunchHarness, LaunchPermission, LaunchTarget, Place};
@@ -16,8 +14,8 @@ fn a_template_that_sets_nothing_says_so() {
     assert_eq!(plain(&TemplateFields::default()), "Sets nothing yet");
 }
 
-/// Every field a template can set is named in the old app's fixed order, joined by " · ", whatever order the fields
-/// were added in. Commands and resume commands are named, never shown.
+/// The launch and its destination get the start of the line, where a narrow list has room to show them.
+/// Prompts and commands still get a mention without their potentially long contents.
 #[test]
 fn fields_are_named_in_the_fixed_order() {
     let fields = TemplateFields {
@@ -39,9 +37,80 @@ fn fields_are_named_in_the_fixed_order() {
     };
     assert_eq!(
         plain(&fields),
-        "Initial prompt · Agent launch · Codex · gpt-6-luna · Effort High · Approvals Custom · --sandbox 'read only' · \
-         Wrapper prefix env FOO='a b' · Command · Not YOLO · Resume command · Host · Destination · Name review"
+        "Agent launch · Codex · Unavailable host · /src/app · Initial prompt · gpt-6-luna · Effort High · \
+         Approvals Custom · --sandbox 'read only' · Wrapper prefix env FOO='a b' · Command · Not YOLO · \
+         Resume command · Name review"
     );
+}
+
+/// A saved identity follows alias changes. A session-owned host or a row reaching a different installation
+/// cannot take its place, even if the recorded identity still matches.
+#[test]
+fn a_host_summary_names_only_the_installation_the_template_can_use() {
+    use crate::hosts::tests::{aliased, connecting, host};
+    use farhelm_proto::ui_channel::HostStateView;
+
+    let fields = TemplateFields {
+        host: Some("install-one".into()),
+        destination: Some(TemplateDestination::Folder("/src/אב".into())),
+        prompt: Some("hello".into()),
+        ..TemplateFields::default()
+    };
+    // The recorded installation is enough to name a host even when it isn't connected.
+    let mut other = host(1, "local", connecting(1, None));
+    other.identity = Some("install-two".into());
+    let mut listed = host(2, "ssh", connecting(1, None));
+    listed.identity = fields.host.clone();
+    for alias in ["build", "אב\u{200B}"] {
+        listed = aliased(listed, alias, "build.invalid");
+        assert_eq!(
+            parts(&fields, &[&other, &listed]),
+            vec![
+                Part::Host(alias.into()),
+                Part::Words(" · ".into()),
+                Part::Mono("/src/אב".into()),
+                Part::Words(" · ".into()),
+                Part::Words("Initial prompt".into()),
+            ]
+        );
+    }
+    let unavailable = parts(&fields, &[]);
+    assert_eq!(unavailable[0], Part::Words("Unavailable host".into()));
+    assert_eq!(parts(&fields, &[&other]), unavailable);
+    listed.is_session_owned = true;
+    assert_eq!(parts(&fields, &[&listed]), unavailable);
+    listed.is_session_owned = false;
+    listed.state = HostStateView::IdentityMismatch {
+        recorded: "install-one".into(),
+        reported: "install-two".into(),
+    };
+    assert_eq!(parts(&fields, &[&listed]), unavailable);
+}
+
+/// A repository identifies the checkout. An empty destination still needs a label so the row doesn't
+/// imply that the template leaves the destination alone.
+#[test]
+fn a_destination_shows_its_value_or_names_the_empty_field() {
+    for (destination, expected) in [
+        (
+            TemplateDestination::Github("org/repo".into()),
+            Part::Host("org/repo".into()),
+        ),
+        (
+            TemplateDestination::Github(String::new()),
+            Part::Words("Destination".into()),
+        ),
+        (
+            TemplateDestination::Folder(String::new()),
+            Part::Words("Folder".into()),
+        ),
+    ] {
+        let fields = TemplateFields {
+            destination: Some(destination),
+            ..TemplateFields::default()
+        };
+        assert_eq!(parts(&fields, &[]), vec![expected]);
+    }
 }
 
 /// Values a template carries are host-supplied text and come back as host parts, shell words in the monospace face,
@@ -132,7 +201,8 @@ fn explicit_unavailable_modes_keep_their_names() {
 
 /// A container template should name the same machine as the launcher. A removed host and a template
 /// disabled by Adopt both need a new choice. Neither ID is a name. Keep each name isolated so a
-/// right-to-left value cannot move the app's words or the other name.
+/// right-to-left value cannot move the app's words or the other name. A legacy recipe-only template
+/// describes the same sandbox as an explicit target.
 #[test]
 fn a_placement_reads_as_the_environment_it_makes() {
     use crate::hosts::tests::reference_hosts;
@@ -164,6 +234,11 @@ fn a_placement_reads_as_the_environment_it_makes() {
     let mut sandbox = prefix;
     sandbox.push(Part::Words("sandbox".into()));
     assert_eq!(parts(&placed(Place::TensorlakeAccount), &hosts), sandbox);
+    let legacy = TemplateFields {
+        recipe: Some("web".into()),
+        ..TemplateFields::default()
+    };
+    assert_eq!(parts(&legacy, &hosts), sandbox);
 }
 
 /// The retired workspace-trust field is never mentioned, since applying a template ignores it, and a retired container

@@ -2342,7 +2342,7 @@ pub(super) fn creates(main: &mut Main<'_>) -> Vec<FakeCommand> {
 /// keyboard, so it must not wait on the session read it replaces. Specified, with the read still unanswered: `tl:`
 /// draws "Templates" over go, partial and Nightly Build in the helm's order with go selected, each row named by its
 /// template and helped "Open New with this template applied; nothing launches yet", partial's and Nightly Build's
-/// summaries "Destination" and "Sets nothing yet" drawn, no session, New or Quick launch row, and the hint "Picking a
+/// summaries "/srv/partial" and "Sets nothing yet" drawn, no session, New or Quick launch row, and the hint "Picking a
 /// template opens New with it applied; nothing launches yet."; `TL: build` lists Nightly Build alone; `tl:zzz` says "No
 /// templates match", selects nothing, and Enter opens nothing.
 #[gpui::test]
@@ -2361,7 +2361,11 @@ fn a_tl_query_lists_templates_in_the_helms_order_without_waiting_for_the_read(
     );
     let nodes = frame(main.cx);
     let shown = painted(&nodes);
-    for words in ["TEMPLATES", "Destination", "Sets nothing yet"] {
+    assert_eq!(
+        test_support::label(main.cx, "quick-switcher-summary-partial").as_deref(),
+        Some("/srv/partial")
+    );
+    for words in ["TEMPLATES", "Sets nothing yet"] {
         assert!(
             shown.iter().any(|line| line == words),
             "{words:?} in {shown:?}"
@@ -2454,10 +2458,11 @@ fn enter_on_a_template_opens_new_with_it_applied_and_closing_returns_focus(
             && !terminal_focused(main.cx),
         "focus is inside New"
     );
-    assert!(
-        painted(&frame(main.cx))
-            .iter()
-            .any(|line| line.contains("/srv/partial"))
+    assert_eq!(
+        crate::launcher::view_tests::shown_draft(main.cx)
+            .folder
+            .value(),
+        "/srv/partial"
     );
     assert_eq!(
         test_support::label(main.cx, "launcher-banner").as_deref(),

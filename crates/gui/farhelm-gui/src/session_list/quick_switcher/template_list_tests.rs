@@ -25,7 +25,7 @@ use crate::actions::{self, QUICK_LAUNCH_CHORD, SEQUENCE_PREFIX_CHORD, TEMPLATE_L
 use crate::launcher::launch_tests::{HostChange, start_host_change};
 use crate::launcher::view_tests::fixture_hosts;
 use crate::session_list::host_rail::tests::{hover_help, node, texts_within};
-use crate::session_list::tests::{launcher_drawn, listing, painted, preferences_state, session};
+use crate::session_list::tests::{launcher_drawn, listing, preferences_state, session};
 use crate::templates::{QUICK_LAUNCH_SHORTCUT_NAME, number_key_name};
 use crate::test_support::{
     self, any_open, click, frame, keys, label, open_main, settle, terminal_focused,
@@ -244,11 +244,14 @@ fn the_chord_opens_the_template_list_from_a_terminal(cx: &mut TestAppContext) {
         .into_iter()
         .map(|text| text.text.to_string())
         .collect();
+    assert_eq!(
+        label(main.cx, "quick-switcher-summary-partial").as_deref(),
+        Some("/srv/partial")
+    );
     for words in [
         "Start a template…",
         "TEMPLATES",
         "3",
-        "Destination",
         "quick launch",
         "number keys",
         "start",
@@ -467,10 +470,11 @@ fn a_partial_template_opens_new_with_its_choices_applied(cx: &mut TestAppContext
             .update(|window, cx| layers::focus_layer_open(window, cx)),
         "focus is inside New"
     );
-    assert!(
-        painted(&frame(main.cx))
-            .iter()
-            .any(|line| line.contains("/srv/partial"))
+    assert_eq!(
+        crate::launcher::view_tests::shown_draft(main.cx)
+            .folder
+            .value(),
+        "/srv/partial"
     );
     assert_eq!(
         label(main.cx, "launcher-banner").as_deref(),

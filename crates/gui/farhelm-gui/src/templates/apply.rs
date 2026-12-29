@@ -96,6 +96,15 @@ pub fn install_identity(host: &HostView) -> Option<&str> {
     host.identity.as_deref()
 }
 
+/// A template must name the same installation in the list and at launch. A session's private
+/// host can have a valid identity without being available to another session.
+pub(super) fn template_identity(host: &HostView) -> Option<&str> {
+    if host.is_session_owned {
+        return None;
+    }
+    install_identity(host)
+}
+
 /// The launcher as the shared template rules read it: the active tab's kind, both tabs' fields, the host by its install
 /// identity or, in its place, the new environment's target, the destination (the folder, or the chosen repository of a
 /// managed checkout, or none while the repository field holds only typed text), and the session name with the kind a
@@ -369,8 +378,7 @@ fn check(
     let known_hosts: Vec<String> = context
         .hosts
         .iter()
-        .filter(|host| !host.is_session_owned)
-        .filter_map(install_identity)
+        .filter_map(template_identity)
         .map(str::to_owned)
         .collect();
     // Every place that exists here, with the container hosts by the launcher's own test (`is_container_host`). Whether
@@ -743,7 +751,7 @@ fn replay(
         context
             .hosts
             .iter()
-            .find(|host| !host.is_session_owned && install_identity(host) == Some(identity))
+            .find(|host| template_identity(host) == Some(identity))
     });
     if let Some(host) = named_host {
         match context.defaults {
