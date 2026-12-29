@@ -809,16 +809,18 @@ impl Outcome {
     }
 }
 
-/// The words of a refusal: the helm's own (a plain string, trimmed, or the JSON it sent), or, when it sent none, which
+/// Trim only ASCII padding. A trailing Unicode line separator still needs escaping (R-07RYQ),
+/// but a reply made entirely of ordinary spaces would leave the user with a blank error.
+/// Use the helm's own words (a plain string or the JSON it sent), or, when it sent none, which
 /// command got which status, as the old app's `api::refusal_text` did. One wording for operations and for commands
 /// without a key ([`send`], [`read`]) alike.
 fn refusal_words(body: Option<Value>, status: u16, shown: &str) -> HostText {
     let words = match body {
-        Some(Value::String(text)) => text.trim().to_owned(),
+        Some(Value::String(text)) => text.trim_ascii().to_owned(),
         Some(other) => other.to_string(),
         None => String::new(),
     };
-    if words.is_empty() {
+    if farhelm_proto::text::blank_placeholder(&words).is_some() {
         HostText::from_host(format!("{shown}: {status}"))
     } else {
         HostText::from_host(words)

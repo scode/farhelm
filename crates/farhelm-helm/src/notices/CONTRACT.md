@@ -3,7 +3,7 @@ summary = "App-wide messages and alerts: persistent condition notices (stable ke
 depends = ["crates/farhelm-helm/src/environment","crates/farhelm-helm/src/manager","crates/farhelm-helm/src/provisioning","crates/farhelm-helm/src/session_list","crates/farhelm-helm/src/store","crates/farhelm-proto","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/ntfy"]
 wire_depends = ["crates/farhelm-supervisor/src/checkouts/trash"]
 implements = ["notifications-alerts","notifications-notices","feedback-announcements-help","checkouts-trash","sessions-delete","security","agent-integration","agent-cli-core"]
-implements_rules = ["R-5ET5A","R-PHXYW","R-FYHV7","R-6Y7V6","R-AJ1SR","R-19PR4","R-0Z07M","R-6ZWQB","R-RY0KN","R-S3ZQR","R-W9PAV","R-Z6GFB"]
+implements_rules = ["R-5ET5A","R-PHXYW","R-FYHV7","R-6Y7V6","R-AJ1SR","R-19PR4","R-0Z07M","R-6ZWQB","R-RY0KN","R-S3ZQR","R-W9PAV","R-Z6GFB","R-CC2S1"]
 
 [[owns]]
 path = "crates/farhelm-helm/src/announcements.rs"
@@ -130,8 +130,9 @@ and feedback-announcements-help parts; the waiting policy and the sender are in 
   empty token, and replaces it with a non-empty one, judged against the stored settings atomically.
 - R-8FS5D: ntfy URL, topic and token validation, malformed JSON included, uses fixed refusals, so no decoder diagnostic
   can echo secret input.
-- R-7YYNM: ntfy server URLs are http(s), at most 2048 bytes, without credentials, query or fragment; topics follow
-  ntfy's 64-character grammar; tokens are at most 4096 visible ASCII bytes.
+- R-7YYNM: Save trims surrounding whitespace from the ntfy server URL and topic. Server URLs are http(s), at most 2048
+  bytes, without credentials, query or fragment. Topics follow ntfy's 64-character grammar and may be empty only with
+  alerts disabled. Tokens are at most 4096 visible ASCII bytes.
 - R-DGH04: `grace_period_secs` is a `u32` in the ntfy singleton: 10 when absent, kept when a save omits it, refused
   above 600 with a fixed message.
 - R-CQFTW: Quiet hours are stored in the ntfy singleton; absent, they read as off, 22:00 to 07:00 at Low; a save that
@@ -386,7 +387,10 @@ Topics use ntfy's grammar of at most 64 ASCII letters, digits, underscores and d
 alerts are disabled. These limits are user-visible.
 
 enforced_by: test:crates/farhelm-helm/src/ntfy_tests.rs::validation_never_echoes_values_or_changes_saved_settings,
-review
+test:crates/farhelm-helm/src/ntfy_tests.rs::save_trims_the_server_url_and_topic_before_validation,
+test:crates/farhelm-helm/src/ntfy_tests.rs::server_url_must_fit_after_encoding,
+test:crates/farhelm-helm/src/ntfy_tests.rs::server_url_refusals_distinguish_a_missing_scheme_from_forbidden_parts,
+test:crates/farhelm-helm/src/ntfy_tests.rs::a_server_path_ending_in_the_topic_survives_configuration_import, review
 
 ### R-DGH04: The stored grace period
 
