@@ -22,12 +22,14 @@
 
 use farhelm_proto::custom_agents::CustomAgent;
 use farhelm_proto::launcher::{
-    LaunchTemplate, LauncherKind, LauncherState, TemplateContext, TemplateDestination,
-    TemplateFields, TemplateNameKind, TemplateRefusal, apply_template, apply_templates,
+    AGENT_FIELD_ON_COMMAND_REASON, COMMAND_FIELD_ON_AGENT_REASON, LaunchTemplate, LauncherKind,
+    LauncherState, TemplateContext, TemplateDestination, TemplateFields, TemplateNameKind,
+    TemplateRefusal, apply_template, apply_templates, command_agent_refusal,
     effective_command_yolo,
 };
 use farhelm_proto::{
-    CommandLaunch, ErrorKind, LaunchHarness, LaunchRequest, LaunchSelection, SessionLaunch,
+    CommandLaunch, ErrorKind, LaunchHarness, LaunchPermission, LaunchRequest, LaunchSelection,
+    SessionLaunch,
 };
 
 use crate::hosts::{HostStateView, HostView};
@@ -112,10 +114,129 @@ fn flag_for(field: &str) -> &'static str {
     }
 }
 
-/// A refusal of the flags, which are applied as one more template but are
-/// not one: name the flag rather than an unnamed template.
-fn flag_refusal(refusal: TemplateRefusal) -> anyhow::Error {
-    invalid(format!("{} {}", flag_for(refusal.field), refusal.reason))
+/// The shared check decides which declarations to refuse. Launches and template
+/// writes explain the same limitation, but have different options for fixing it.
+pub(crate) fn command_agent_problem(agent: LaunchHarness) -> Option<String> {
+    command_agent_refusal(agent)?;
+    let name = agent.display_name();
+    Some(if agent.is_shell() {
+        format!("{name} is a shell")
+    } else {
+        format!("{name} runs only as an agent launch")
+    })
+}
+
+/// A command template and --command can both select the command launch.
+/// Removing just one leaves the other in effect. Even after removing both,
+/// the command-only options would fail on the resulting agent launch.
+fn command_options(template: bool, edits: &TemplateFields) -> String {
+    let mut options = Vec::new();
+    if template {
+        options.push("the command template (--template)");
+    }
+    if edits.command.is_some() {
+        options.push("--command");
+    }
+    if let Some(yolo) = edits.yolo {
+        options.push(if yolo { "--yolo" } else { "--no-yolo" });
+    }
+    if let Some(resume) = &edits.resume_command {
+        options.push(if resume.is_some() {
+            "--resume-command"
+        } else {
+            "--no-resume-command"
+        });
+    }
+    match options.as_slice() {
+        [] => "the command options".into(),
+        [only] => (*only).into(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    }
+}
+
+/// The flags apply as one anonymous template. A flag can conflict with a
+/// launch or agent chosen earlier, so use the state before the rejected
+/// edit when the flags themselves leave that choice open.
+fn flag_refusal(
+    refusal: TemplateRefusal,
+    state: &LauncherState,
+    edits: &TemplateFields,
+) -> anyhow::Error {
+    let flag = flag_for(refusal.field);
+    // Applying a model can infer an agent inside the rejected edit.
+    // We only know the explicit or earlier choice here, so recommend a
+    // permission mode only when that choice supports it.
+    let agent = edits.agent.or(state.harness);
+    let command_template = state.kind == Some(LauncherKind::Command);
+    if refusal.field == "agent type"
+        && let Some(problem) = edits.agent.and_then(command_agent_problem)
+    {
+        return invalid(format!(
+            "{problem}. A command launch cannot declare it with --agent. To start it directly, leave out {}",
+            command_options(command_template, edits)
+        ));
+    }
+    let message = match refusal.reason.as_str() {
+        COMMAND_FIELD_ON_AGENT_REASON => match refusal.field {
+            "YOLO answer" if edits.yolo == Some(true) => {
+                if agent.is_some_and(|a| a.offers_permission(LaunchPermission::Yolo)) {
+                    "--yolo is for --command launches. For agent launches (--agent), use --permissions yolo"
+                } else {
+                    "--yolo is for --command launches only"
+                }
+            }
+            "YOLO answer" => {
+                if agent.is_none_or(|a| a.is_shell() || a.offers_only_yolo()) {
+                    "--no-yolo is for --command launches only"
+                } else {
+                    "--no-yolo is for --command launches. For agent launches (--agent), choose a mode with --permissions"
+                }
+            }
+            "resume command" if edits.resume_command == Some(None) =>
+                "--no-resume-command is for --command launches only. Omit it for agent launches (--agent)",
+            "resume command" =>
+                "--resume-command is for --command launches only. Omit it for agent launches (--agent)",
+            _ => return invalid(format!("{flag} is for --command launches only")),
+        }.to_string(),
+        AGENT_FIELD_ON_COMMAND_REASON if command_template => format!(
+            "{flag} is for --agent launches. A template selected a command launch. To use {flag}, leave out {}",
+            command_options(true, edits)
+        ),
+        AGENT_FIELD_ON_COMMAND_REASON =>
+            format!("{flag} is for --agent launches, not --command launches"),
+        _ => format!("{flag} {}", refusal.reason),
+    };
+    invalid(message)
+}
+
+/// Keep the name and field of the first template that failed. Flags apply
+/// later, so changing them cannot repair a mismatch in the stack.
+fn template_refusal(mut refusal: TemplateRefusal, named: &[&LaunchTemplate]) -> anyhow::Error {
+    match refusal.reason.as_str() {
+        AGENT_FIELD_ON_COMMAND_REASON => {
+            refusal.reason =
+                "requires an agent launch. Omit this --template flag or the earlier command template"
+                    .into()
+        }
+        COMMAND_FIELD_ON_AGENT_REASON => refusal.reason =
+            "requires a command launch. Omit this --template flag or put a command template before it. \
+                 Farhelm applies --command after all templates"
+                .into(),
+        _ if refusal.field == "agent type" => {
+            if let Some(problem) = named
+                .iter()
+                .find(|t| t.name == refusal.template)
+                .and_then(|t| t.fields.agent)
+                .and_then(command_agent_problem)
+            {
+                refusal.reason = format!(
+                    "cannot be declared on a command launch. {problem}. Omit this --template flag"
+                );
+            }
+        }
+        _ => {}
+    }
+    invalid(refusal.to_string())
 }
 
 /// Resolve `templates` (by exact name, in order) and then `edits` into a
@@ -275,7 +396,7 @@ fn resolve_with(
                     refusal.template
                 ))
             } else {
-                invalid(refusal.to_string())
+                template_refusal(refusal, &named)
             }
         })?;
     if override_host {
@@ -330,7 +451,7 @@ fn resolve_with(
         {
             refusal.reason = format!("{} The option for it is --agent {word}.", refusal.reason);
         }
-        flag_refusal(refusal)
+        flag_refusal(refusal, &state, edits)
     })?;
     // An explicit flag answers for both command lines, including one
     // supplied by a template (R-RWJSJ, R-4WMR6). Apply it only after
@@ -1266,6 +1387,287 @@ mod tests {
         );
     }
 
+    /// A suggested permission has to work for the selected agent. Shells
+    /// take none, Goose has no Guarded, and a template can select a type
+    /// with no alternative to YOLO before the flags are applied.
+    #[farhelm_testtrace::test]
+    fn command_flags_on_an_agent_launch_suggest_only_supported_permissions() {
+        let refusal = |agent, yolo, resume_command| {
+            let edits = TemplateFields {
+                agent: Some(agent),
+                yolo,
+                resume_command,
+                ..Default::default()
+            };
+            message(resolve(&[], &[], &edits, &[], &[], false, false).unwrap_err())
+        };
+        assert_eq!(
+            refusal(LaunchHarness::Claude, Some(true), None),
+            "--yolo is for --command launches. For agent launches (--agent), use --permissions yolo"
+        );
+        assert_eq!(
+            refusal(LaunchHarness::Bash, Some(true), None),
+            "--yolo is for --command launches only"
+        );
+        assert_eq!(
+            refusal(LaunchHarness::Goose, Some(false), None),
+            "--no-yolo is for --command launches. For agent launches (--agent), choose a mode with --permissions"
+        );
+        // A model alone can pick a YOLO-only agent before the incompatible
+        // flag is refused. No alternative permission mode would work.
+        let catalog = crate::launches::launcher_catalog();
+        let model = catalog
+            .iter()
+            .find(|model| {
+                !model.harness.is_retired()
+                    && model.harness.offers_only_yolo()
+                    && catalog.iter().filter(|other| other.id == model.id).count() == 1
+            })
+            .expect("a unique model that selects a YOLO-only agent");
+        let inferred = TemplateFields {
+            model: Some(Some(model.id.clone())),
+            yolo: Some(false),
+            ..Default::default()
+        };
+        assert_eq!(
+            message(resolve(&[], &[], &inferred, &[], &[], false, false).unwrap_err()),
+            "--no-yolo is for --command launches only"
+        );
+        for (resume, flag) in [
+            (Some("tool".into()), "--resume-command"),
+            (None, "--no-resume-command"),
+        ] {
+            assert_eq!(
+                refusal(LaunchHarness::Claude, None, Some(resume)),
+                format!(
+                    "{flag} is for --command launches only. Omit it for agent launches (--agent)"
+                )
+            );
+        }
+        for &agent in LaunchHarness::ALL {
+            for answer in [true, false] {
+                let text = refusal(agent, Some(answer), None);
+                if text.ends_with("choose a mode with --permissions") {
+                    assert!(
+                        LaunchPermission::ALL
+                            .into_iter()
+                            .any(|p| p != LaunchPermission::Yolo && agent.offers_permission(p)),
+                        "{agent:?}: {text}"
+                    );
+                }
+                if let Some((_, mode)) = text.split_once("--permissions ") {
+                    assert!(
+                        LaunchPermission::ALL
+                            .into_iter()
+                            .any(|p| p.wire_word() == mode && agent.offers_permission(p)),
+                        "{agent:?}: {text}"
+                    );
+                }
+            }
+        }
+        let pi = template(
+            "pi",
+            TemplateFields {
+                agent: Some(LaunchHarness::Pi),
+                ..Default::default()
+            },
+        );
+        let edits = TemplateFields {
+            yolo: Some(false),
+            ..Default::default()
+        };
+        assert_eq!(
+            message(resolve(&[pi], &["pi".into()], &edits, &[], &[], false, false).unwrap_err()),
+            "--no-yolo is for --command launches only"
+        );
+    }
+
+    /// The caller must remove every source of a command launch and any
+    /// command-only options. Naming --command when only a template chose
+    /// the command leaves the caller looking for a flag they never passed.
+    #[farhelm_testtrace::test]
+    fn command_launch_refusals_distinguish_templates_from_flags() {
+        let command = TemplateFields {
+            kind: Some(LauncherKind::Command),
+            command: Some("tool".into()),
+            ..Default::default()
+        };
+        let stored = [template("tool", command.clone())];
+        let refusal = |names: &[String], edits: TemplateFields| {
+            message(resolve(&stored, names, &edits, &[], &[], false, false).unwrap_err())
+        };
+        for (agent, problem) in [
+            (LaunchHarness::Bash, "Bash is a shell"),
+            (
+                LaunchHarness::AntigravityAcp,
+                "Antigravity (Farhelm) runs only as an agent launch",
+            ),
+        ] {
+            let text = refusal(
+                &[],
+                TemplateFields {
+                    agent: Some(agent),
+                    yolo: Some(true),
+                    ..command.clone()
+                },
+            );
+            assert_eq!(
+                text,
+                format!(
+                    "{problem}. A command launch cannot declare it with --agent. \
+                     To start it directly, leave out --command and --yolo"
+                )
+            );
+        }
+        let names = ["tool".into()];
+        for (flags, omissions) in [
+            (
+                TemplateFields::default(),
+                "the command template (--template)",
+            ),
+            (
+                TemplateFields {
+                    yolo: Some(true),
+                    ..Default::default()
+                },
+                "the command template (--template) and --yolo",
+            ),
+            (
+                command.clone(),
+                "the command template (--template) and --command",
+            ),
+            (
+                TemplateFields {
+                    yolo: Some(false),
+                    resume_command: Some(None),
+                    ..command.clone()
+                },
+                "the command template (--template), --command, --no-yolo and --no-resume-command",
+            ),
+        ] {
+            let text = refusal(
+                &names,
+                TemplateFields {
+                    agent: Some(LaunchHarness::Bash),
+                    ..flags
+                },
+            );
+            assert_eq!(
+                text,
+                format!(
+                    "Bash is a shell. A command launch cannot declare it with --agent. \
+                     To start it directly, leave out {omissions}"
+                )
+            );
+        }
+        let model = Some(Some("x".to_string()));
+        assert_eq!(
+            refusal(
+                &[],
+                TemplateFields {
+                    model: model.clone(),
+                    ..command
+                }
+            ),
+            "--model is for --agent launches, not --command launches"
+        );
+        assert_eq!(
+            refusal(
+                &names,
+                TemplateFields {
+                    model,
+                    yolo: Some(true),
+                    ..Default::default()
+                }
+            ),
+            "--model is for --agent launches. A template selected a command launch. \
+             To use --model, leave out the command template (--template) and --yolo"
+        );
+    }
+
+    /// A partial template can fit on its own but conflict with the preceding
+    /// template. Name its field so the caller can change the stack before
+    /// trying to override it with flags that would never get applied.
+    #[farhelm_testtrace::test]
+    fn incompatible_stacked_templates_name_the_template_and_field() {
+        let stored = [
+            template(
+                "command",
+                TemplateFields {
+                    kind: Some(LauncherKind::Command),
+                    ..Default::default()
+                },
+            ),
+            template(
+                "agent",
+                TemplateFields {
+                    kind: Some(LauncherKind::Agent),
+                    ..Default::default()
+                },
+            ),
+            template(
+                "model",
+                TemplateFields {
+                    model: Some(Some("x".into())),
+                    ..Default::default()
+                },
+            ),
+            template(
+                "answer",
+                TemplateFields {
+                    yolo: Some(true),
+                    ..Default::default()
+                },
+            ),
+            template(
+                "shell",
+                TemplateFields {
+                    agent: Some(LaunchHarness::Bash),
+                    ..Default::default()
+                },
+            ),
+        ];
+        for (first, next, expected) in [
+            (
+                "command",
+                "model",
+                "model requires an agent launch. Omit this --template flag or the earlier command template",
+            ),
+            (
+                "agent",
+                "answer",
+                "YOLO answer requires a command launch. Omit this --template flag or put a command template before it. Farhelm applies --command after all templates",
+            ),
+            (
+                "command",
+                "shell",
+                "agent type cannot be declared on a command launch. Bash is a shell. Omit this --template flag",
+            ),
+        ] {
+            let text = message(
+                resolve(
+                    &stored,
+                    &[first.into(), next.into()],
+                    // Even --command cannot rescue the answer template.
+                    &TemplateFields {
+                        kind: Some(LauncherKind::Command),
+                        command: Some("tool".into()),
+                        ..Default::default()
+                    },
+                    &[],
+                    &[],
+                    false,
+                    false,
+                )
+                .unwrap_err(),
+            );
+            assert_eq!(
+                text,
+                format!("Template {next:?} was not applied: its {expected}")
+            );
+        }
+    }
+
     /// Spec: an unknown template name is refused naming it; a template that
     /// does not apply is refused naming the template and the field; a flag
     /// that does not apply is refused naming the flag, in a sentence that
@@ -1328,9 +1730,10 @@ mod tests {
             false,
         );
         let flag = message(flag.unwrap_err());
-        assert!(
-            flag.starts_with("--model applies to an agent launch"),
-            "{flag}"
+        assert_eq!(
+            flag,
+            "--model is for --agent launches. A template selected a command launch. \
+             To use --model, leave out the command template (--template)"
         );
 
         let in_recipe = |recipe: &str, destination| {

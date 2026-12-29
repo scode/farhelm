@@ -1017,17 +1017,26 @@ pub fn effective_command_yolo(agent: Option<LaunchHarness>, answer: Option<bool>
 /// The save and apply refusals for an explicit No on a custom command.
 pub const CUSTOM_COMMAND_YOLO_REQUIRED: &str = "custom agents always run in YOLO mode";
 
+/// The CLI recognizes these two application failures by their shared reasons
+/// so it can name the conflicting options instead of the desktop tabs (R-WKNSN).
+pub const AGENT_FIELD_ON_COMMAND_REASON: &str =
+    "applies to an agent launch, and the launcher is on the command launch kind";
+
+/// The reverse mismatch, including a YOLO answer without a command launch.
+pub const COMMAND_FIELD_ON_AGENT_REASON: &str =
+    "applies to a command launch, and the launcher is on the agent launch kind";
+
 /// Why `agent` cannot be the agent type a command launch declares, or `None`
 /// when it can. Shells are session types of their own (R-8TXJ4), and a directly
 /// integrated agent such as Antigravity (Farhelm) runs only as an agent launch
-/// (R-YHNGN); both point the user at the Agent tab.
+/// (R-YHNGN). The desktop remedy points to the Agent tab in both cases.
 ///
-/// One wording for every place that judges a command template's agent: the
+/// One check for every place that judges a command template's agent: the
 /// store's shape check ([`check_template_shape`]), application
 /// ([`apply_template`]) and the desktop template editor's field refusal. They
 /// used to disagree, which let a template that application always refuses be
-/// saved. This judges the agent type alone; whether the template is a command
-/// template at all is the caller's question.
+/// saved. The CLI supplies its own remedy for the same refusal. The caller
+/// decides whether the template is a command template in the first place.
 pub fn command_agent_refusal(agent: LaunchHarness) -> Option<String> {
     if agent.is_shell() {
         Some("Bash and Zsh are shell session types. Choose one on the Agent tab.".into())
@@ -1275,11 +1284,7 @@ pub fn apply_template(
     ];
     if let Some((field, _)) = agent_fields.iter().find(|(_, set)| *set) {
         if kind == LauncherKind::Command {
-            return Err(refuse(
-                field,
-                "applies to an agent launch, and the launcher is on the command launch kind"
-                    .to_string(),
-            ));
+            return Err(refuse(field, AGENT_FIELD_ON_COMMAND_REASON.to_string()));
         }
         // With no agent type chosen, match the catalog spelling exactly, as
         // typing the model by hand does (R-98DHP: "a bare `gpt-6-luna` picks
@@ -1411,11 +1416,7 @@ pub fn apply_template(
     ];
     if let Some((field, _)) = command_fields.iter().find(|(_, set)| *set) {
         if kind == LauncherKind::Agent {
-            return Err(refuse(
-                field,
-                "applies to a command launch, and the launcher is on the agent launch kind"
-                    .to_string(),
-            ));
+            return Err(refuse(field, COMMAND_FIELD_ON_AGENT_REASON.to_string()));
         }
         if let Some(command) = &fields.command {
             next.command = command.clone();
