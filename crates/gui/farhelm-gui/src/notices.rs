@@ -31,7 +31,7 @@ pub enum Notice {
     /// The connection to the helm was lost and the window was rebuilt (R-SWM7Z).
     /// Stays until the user dismisses it.
     ConnectionLost,
-    /// Open launcher brings back the newest form of this kind. Its owner withdraws the notice once no form
+    /// Open launcher brings back the form shown at the press. Its owner withdraws the notice once no form
     /// waits behind it, including on a reset (R-1ZYR9, R-G2CDR).
     WaitingLaunch(Rc<WaitingLaunch>),
     /// A sequence applied without opening New. These are the launcher's
@@ -281,11 +281,12 @@ pub(crate) enum WaitingReason {
     Review,
 }
 
-/// The newest form and how many more wait behind it. Only the kind identifies the banner for posting and
-/// dismissal. Opening that form or renaming its session can change the content without changing the identity.
+/// The newest form and how many more wait behind it. Equality is by kind so a new failure can take
+/// over the banner. Its buttons also need the form id to tell those failures apart (R-G2CDR).
 #[derive(Debug)]
 pub struct WaitingLaunch {
     pub(crate) kind: LaunchNotice,
+    pub(crate) form: gpui::EntityId,
     pub(crate) action: LaunchAction,
     pub(crate) reason: WaitingReason,
     /// The full warning when the action needs more specific advice than the session-list check (R-Q8HQG).
@@ -986,7 +987,8 @@ pub(crate) fn update_if_posted(next: WaitingLaunch, cx: &mut App) {
             for (_, notice) in &mut notices.posted {
                 if let Notice::WaitingLaunch(shown) = notice
                     && shown.kind == next.kind
-                    && (shown.name != next.name
+                    && (shown.form != next.form
+                        || shown.name != next.name
                         || shown.more != next.more
                         || shown.action != next.action
                         || shown.detail != next.detail
@@ -998,6 +1000,16 @@ pub(crate) fn update_if_posted(next: WaitingLaunch, cx: &mut App) {
                 }
             }
         });
+    }
+}
+
+/// Another launch may already have taken over the post, even before the window redraws.
+/// Dismiss leaves that report up and never removes the waiting forms.
+pub(crate) fn dismiss_launch(kind: LaunchNotice, form: gpui::EntityId, cx: &mut App) {
+    if let Some(notice) = posted(cx).into_iter().find(|notice| {
+        matches!(notice, Notice::WaitingLaunch(launch) if launch.kind == kind && launch.form == form)
+    }) {
+        withdraw(notice, cx);
     }
 }
 

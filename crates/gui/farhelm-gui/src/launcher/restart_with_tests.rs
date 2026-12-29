@@ -282,6 +282,144 @@ fn waiting_forms_follow_the_source_title_until_it_disappears(cx: &mut TestAppCon
     }
 }
 
+/// An untitled source has no name to distinguish it from the session now open. Keep its
+/// escaped folder and host in both explanations even when its row disappears (R-9JKB8).
+#[gpui::test]
+fn an_untitled_source_keeps_its_folder_and_host(cx: &mut TestAppContext) {
+    for restart in [false, true] {
+        let mut app = cx.new_app();
+        let (mut helm, cx) = window_with(&mut app, Some("a"));
+        // The sentence exceeds the wrapping cutoff but the escaped folder and host fit.
+        let row = session("a")
+            .host(9)
+            .title("")
+            .cwd("/work/projects/shared/checkout/\u{202e}src");
+        let mut push = change(listing_meta(&["a", "b", "c", "d"], 5, false), &[row], &[]);
+        push.upsert[0].value["host_identity"] = json!("identity9");
+        helm.push(push);
+        settle(cx);
+        let source = "untitled session in /work/projects/shared/checkout/<U+202E>src on host9";
+        let (verb, words) = if restart {
+            assert!(restart_with(cx, "a"));
+            (
+                "Restart",
+                format!("Resume the {source} with different settings"),
+            )
+        } else {
+            assert!(cx.update(|window, cx| super::entry::open_replace_with("a", window, cx)));
+            settle(cx);
+            edit_draft(cx, |draft| draft.edit_name("replacement".into()));
+            (
+                "Replace",
+                format!("Start a new session, then delete the {source}"),
+            )
+        };
+        let check = |cx: &mut VisualTestContext| {
+            assert_eq!(
+                name_of(cx, "launcher"),
+                Some(format!("{verb} session · {source}"))
+            );
+            assert_eq!(name_of(cx, "launcher-mode-summary"), Some(words.clone()));
+            assert!(paints_isolated_in(
+                cx,
+                "launcher-mode-summary",
+                "/work/projects/shared/checkout/<U+202E>src"
+            ));
+            assert!(paints_isolated_in(cx, "launcher-mode-summary", "host9"));
+        };
+        check(cx);
+        helm.push(change(
+            listing_meta(&["b", "c", "d"], 4, false),
+            &[],
+            &["a"],
+        ));
+        settle(cx);
+        check(cx);
+    }
+}
+
+/// An unlisted host has no live display name. Keep the folder in both places without
+/// suggesting that the current machine or a different host owns the original.
+#[gpui::test]
+fn an_untitled_source_omits_an_unlisted_host(cx: &mut TestAppContext) {
+    use super::view_tests::{codex, fixture_hosts, launcher_with_hosts};
+    let mut source = super::draft_tests::session(codex(None, None, None));
+    source.title.clear();
+    source.cwd = "/work".into();
+    let draft = LaunchDraft::replace_with("missing", &source, Some(1));
+    let (_helm, cx) = launcher_with_hosts(cx, draft, fixture_hosts(&[8]));
+    settle(cx);
+    assert_eq!(
+        name_of(cx, "launcher").as_deref(),
+        Some("Replace session · untitled session in /work")
+    );
+    assert_eq!(
+        name_of(cx, "launcher-mode-summary").as_deref(),
+        Some("Start a new session, then delete the untitled session in /work")
+    );
+}
+
+/// When the session reports no folder, name the host without leaving a dangling "in"
+/// in the warning or the title a screen reader announces.
+#[gpui::test]
+fn an_untitled_source_without_a_folder_still_names_the_host(cx: &mut TestAppContext) {
+    use super::view_tests::{codex, launcher_on};
+    let mut source = super::draft_tests::session(codex(None, None, None));
+    source.title.clear();
+    source.cwd.clear();
+    let draft = LaunchDraft::replace_with("missing", &source, Some(1));
+    let (_helm, cx) = launcher_on(cx, draft);
+    settle(cx);
+    assert_eq!(
+        name_of(cx, "launcher").as_deref(),
+        Some("Replace session · untitled session on host1")
+    );
+    assert_eq!(
+        name_of(cx, "launcher-mode-summary").as_deref(),
+        Some("Start a new session, then delete the untitled session on host1")
+    );
+}
+
+/// A long folder can take the whole header. Cut only the source line and keep both
+/// accessible names whole so the user can still tell which session will be deleted.
+#[test]
+fn a_long_folder_leaves_the_replacement_explanation_visible() {
+    use super::view_tests::{
+        codex, launcher_on, painted_under, paints_words_whole, with_real_text_system,
+    };
+
+    with_real_text_system(|cx| {
+        let mut source = super::draft_tests::session(codex(None, None, None));
+        source.title.clear();
+        source.cwd = "/work".repeat(80);
+        let draft = LaunchDraft::replace_with("missing", &source, Some(1));
+        let (_helm, cx) = launcher_on(cx, draft);
+        cx.simulate_resize(crate::bootstrap::MIN_WINDOW_SIZE);
+        settle(cx);
+        let name = format!("untitled session in {} on host1", source.cwd);
+        let id = "launcher-mode-summary";
+        assert_eq!(
+            name_of(cx, "launcher"),
+            Some(format!("Replace session · {name}"))
+        );
+        assert_eq!(
+            name_of(cx, id),
+            Some(format!("Start a new session, then delete the {name}"))
+        );
+        let lines = painted_under(cx, id);
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.contains("/work") && line.contains('…')),
+            "{lines:?}"
+        );
+        assert!(
+            paints_words_whole(cx, id, "Start a new session, then delete the old one"),
+            "{lines:?}"
+        );
+    });
+}
+
 /// Make the helm list `a` idle, as a push while the launcher stays open.
 fn a_idles(helm: &mut FakeHelm, cx: &mut VisualTestContext) {
     a_becomes(helm, cx, "idle");

@@ -56,8 +56,8 @@ use std::collections::HashMap;
 use farhelm_helm_client::ChannelState;
 use farhelm_input_mapping::Platform;
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, Global, InteractiveElement as _,
-    IntoElement, ParentElement, Render, ScrollHandle, SharedString,
+    AnyElement, App, AppContext as _, Context, Entity, EntityId, Global, InteractiveElement as _,
+    IntoElement, ParentElement, Render, RenderOnce, ScrollHandle, SharedString,
     StatefulInteractiveElement as _, Styled, Subscription, WeakEntity, Window, WindowId,
     accesskit::Live, div, prelude::FluentBuilder as _, relative,
 };
@@ -79,6 +79,7 @@ use crate::host_text::HostSentence;
 use crate::hosts::HostQuestion;
 use crate::layers::Anchor;
 use crate::notices::{self, Notice};
+use crate::prompt::{ActionFrame, ShownAction};
 use crate::session_list::quick_switcher::Mode;
 use crate::session_list::{self, SessionList};
 use crate::session_pane::{SessionPane, header};
@@ -736,12 +737,69 @@ pub(crate) fn notice_banners(
     crate::focus::scroll_region(scroll_from_controls(banners, &scroll), &scroll)
 }
 
+/// One shared notice can change forms during a click. Keep one previous presentation so a held
+/// press can still reach its form across one change. After two changes neither snapshot qualifies.
+#[derive(Default)]
+struct LaunchFrames {
+    current: ActionFrame<EntityId>,
+    previous: Option<ShownAction<EntityId>>,
+}
+
+/// The button ids and the presentation history belong to the kind of notice, even across reports.
+/// Keep the history only while this window draws that banner.
+#[derive(IntoElement)]
+struct LaunchBanner(std::rc::Rc<notices::WaitingLaunch>, HostSentence);
+
+impl RenderOnce for LaunchBanner {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let Self(launch, words) = self;
+        let kind = launch.kind;
+        let key = SharedString::from(format!("notice-forms-{}", kind.id()));
+        let (current, previous) = window
+            .use_keyed_state(key, cx, |_, _| LaunchFrames::default())
+            .update(cx, |frames, _| {
+                // A key can cause several draws before presentation. Only a shown form can have
+                // been under the pointer, so don't let an intermediate draw displace it.
+                if let Some(last) = frames.current.current()
+                    && last.shown().is_some_and(|form| *form != launch.form)
+                {
+                    frames.previous = Some(last);
+                }
+                (
+                    frames.current.capture(launch.form, (), window),
+                    frames.previous.clone(),
+                )
+            });
+        let open = current.clone();
+        open_launcher_banner(&launch, words, move |window, cx| {
+            if let Some(&form) = open
+                .shown_before_press(cx)
+                .or_else(|| previous.as_ref()?.shown_before_press(cx))
+            {
+                launcher::launch::open_behind(kind, form, window, cx);
+            }
+        })
+        .action(
+            dismiss_button(format!("notice-dismiss-{}", kind.id())).on_click(move |_, _, cx| {
+                // Dismissing the previous presentation must leave the current one up.
+                if let Some(&form) = current.shown_before_press(cx) {
+                    notices::dismiss_launch(kind, form, cx);
+                }
+            }),
+        )
+    }
+}
+
 /// Keep the count available to assistive technology outside the live sentence. Opening an older form
 /// can change just that count, which shouldn't announce the newest form again (R-AMCX3).
 ///
 /// Notices of different kinds can be up together. Open launcher and Dismiss each need an id
 /// per kind because only the first button with a given id would take a press.
-fn open_launcher_banner(launch: &notices::WaitingLaunch, words: HostSentence) -> Banner {
+fn open_launcher_banner(
+    launch: &notices::WaitingLaunch,
+    words: HostSentence,
+    open: impl Fn(&mut Window, &mut App) + 'static,
+) -> Banner {
     let kind = launch.kind;
     let content = div()
         .flex()
@@ -763,9 +821,7 @@ fn open_launcher_banner(launch: &notices::WaitingLaunch, words: HostSentence) ->
             HoverHelp::tooltip(launch.help()),
             Role::Button,
         )
-        .on_click(move |_, window, cx| {
-            launcher::launch::open_behind(kind, window, cx);
-        }),
+        .on_click(move |_, window, cx| open(window, cx)),
     )
 }
 
@@ -811,6 +867,16 @@ fn open_hosts_banner(notice: &Notice, words: HostSentence, help: &'static str) -
             Role::Button,
         )
         .on_click(|_, window, cx| crate::session_list::open_hosts(window, cx)),
+    )
+}
+
+/// All dismissible banners use the same control, including the ones that check which report was shown.
+fn dismiss_button(id: String) -> Button {
+    Button::new(
+        SharedString::from(id),
+        "Dismiss",
+        HoverHelp::tooltip("Dismiss this notice"),
+        Role::Button,
     )
 }
 
@@ -874,7 +940,9 @@ pub(crate) fn banner((sequence, notice): (u64, Notice)) -> AnyElement {
                 HostQuestion::Remove => "Open \"Remove hosts without asking\" in Settings",
             },
         ),
-        Notice::WaitingLaunch(launch) => open_launcher_banner(launch, words),
+        Notice::WaitingLaunch(launch) => {
+            return LaunchBanner(launch.clone(), words).into_any_element();
+        }
         Notice::DownloadEnded(download) => Banner::new(words)
             .flush_wrapped_actions()
             .when(download.end().neutral_banner(), Banner::neutral),
@@ -889,7 +957,6 @@ pub(crate) fn banner((sequence, notice): (u64, Notice)) -> AnyElement {
         }
     };
     let dismiss = match &notice {
-        Notice::WaitingLaunch(launch) => format!("notice-dismiss-{}", launch.kind.id()),
         Notice::InterruptedUpload(upload) => {
             format!("notice-dismiss-interrupted-upload-{}", upload.key())
         }
@@ -907,22 +974,17 @@ pub(crate) fn banner((sequence, notice): (u64, Notice)) -> AnyElement {
     };
     banner
         .action(
-            Button::new(
-                SharedString::from(dismiss),
-                "Dismiss",
-                HoverHelp::tooltip("Dismiss this notice"),
-                Role::Button,
-            )
-            // Host command banners compare equal across different reports for the same host.
-            // Hosts needs the post number the button was drawn for, even to withdraw it.
-            .on_click(move |_, _, cx| match &notice {
-                Notice::HostCommand(_)
-                | Notice::HostSetupNotStarted
-                | Notice::UpdateAllNotStarted => {
-                    crate::hosts::dismiss_notice(sequence, &notice, cx);
-                }
-                _ => notices::withdraw(notice.clone(), cx),
-            }),
+            dismiss_button(dismiss)
+                // Host command banners compare equal across different reports for the same host.
+                // Hosts needs the post number the button was drawn for, even to withdraw it.
+                .on_click(move |_, _, cx| match &notice {
+                    Notice::HostCommand(_)
+                    | Notice::HostSetupNotStarted
+                    | Notice::UpdateAllNotStarted => {
+                        crate::hosts::dismiss_notice(sequence, &notice, cx);
+                    }
+                    _ => notices::withdraw(notice.clone(), cx),
+                }),
         )
         .into_any_element()
 }

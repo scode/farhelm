@@ -2311,6 +2311,88 @@ fn two_refused_forms_can_both_be_reached(cx: &mut TestAppContext) {
     assert_waiting_form(cx, "e");
 }
 
+const OPEN_NOTICE: &str = "notice-open-launcher-LaunchNotStarted";
+
+/// Press on a's notice while e's replacement is out. The press itself moves the user on,
+/// so e's refusal takes over that same banner. Leave the button down across presentation.
+fn hold_across_refusal<'a>(
+    cx: &'a mut TestAppContext,
+    button: &'static str,
+) -> (
+    FakeHelm,
+    &'a mut VisualTestContext,
+    std::rc::Rc<crate::notices::WaitingLaunch>,
+) {
+    let (mut helm, cx) = window_with(cx, Some("a"));
+    refused_replace_with(&mut helm, cx, "a");
+    assert!(replace_with(cx, "e"));
+    edit_draft(cx, |draft| draft.edit_name("e kept".into()));
+    let replace = pressed(&mut helm, cx);
+    assert_eq!(replace.path, "/api/sessions/e/replace");
+    test_support::show_next_frame(cx);
+    let first = cx.update(|_, cx| crate::notices::waiting_launch(cx).unwrap());
+    assert_eq!(first.name.as_ref().unwrap().raw(), "a");
+    let at = test_support::center(cx, button);
+    cx.simulate_mouse_move(at, None, gpui::Modifiers::none());
+    cx.simulate_mouse_down(at, gpui::MouseButton::Left, gpui::Modifiers::none());
+    helm.reply(replace.id, 409, Some(json!("e was refused")));
+    test_support::show_next_frame(cx);
+    assert!(!any_open(cx));
+    let second = cx.update(|_, cx| crate::notices::waiting_launch(cx).unwrap());
+    assert_ne!(first.form, second.form);
+    assert_eq!(second.name.as_ref().unwrap().raw(), "fix login");
+    assert_eq!(
+        name_of(cx, "notice-more-LaunchNotStarted").as_deref(),
+        Some("(+1 more waiting)")
+    );
+    (helm, cx, first)
+}
+
+/// The count can move a button. Finish over its new position so a miss can't explain a no-op.
+fn release_notice(cx: &mut VisualTestContext, button: &'static str) {
+    let at = test_support::center(cx, button);
+    cx.simulate_mouse_up(at, gpui::MouseButton::Left, gpui::Modifiers::none());
+    settle(cx);
+}
+
+/// A click on a's notice must reopen a even if e takes over before release. Only a fresh
+/// click may open e's replacement, which would delete a different session.
+#[gpui::test]
+fn open_launcher_keeps_the_form_shown_at_mouse_down(cx: &mut TestAppContext) {
+    let (_helm, cx, _) = hold_across_refusal(cx, OPEN_NOTICE);
+    release_notice(cx, OPEN_NOTICE);
+    assert_waiting_form(cx, "a");
+    test_support::click(cx, OPEN_NOTICE);
+    assert_waiting_form(cx, "e");
+}
+
+/// Dismissing a's report cannot hide e's new failure. Both drafts must remain reachable.
+#[gpui::test]
+fn dismiss_leaves_a_newer_launch_notice_up(cx: &mut TestAppContext) {
+    const DISMISS: &str = "notice-dismiss-LaunchNotStarted";
+    let (_helm, cx, _) = hold_across_refusal(cx, DISMISS);
+    release_notice(cx, DISMISS);
+    assert!(notice_posted(cx));
+    test_support::click(cx, OPEN_NOTICE);
+    assert_waiting_form(cx, "e");
+    assert!(replace_with(cx, "a"));
+    assert_waiting_form(cx, "a");
+}
+
+/// After two changes the press is too old even if the original form is on offer again.
+/// Repost it directly so both forms still wait and no intervening click ends the gesture.
+#[gpui::test]
+fn open_launcher_ignores_a_press_across_two_changes(cx: &mut TestAppContext) {
+    let (_helm, cx, first) = hold_across_refusal(cx, OPEN_NOTICE);
+    cx.update(|_, cx| crate::notices::post(crate::notices::Notice::WaitingLaunch(first), cx));
+    test_support::show_next_frame(cx);
+    assert_eq!(name_of(cx, "notice-more-LaunchNotStarted"), None);
+    release_notice(cx, OPEN_NOTICE);
+    assert!(!any_open(cx));
+    test_support::click(cx, OPEN_NOTICE);
+    assert_waiting_form(cx, "a");
+}
+
 /// Open launcher goes through the waiting forms newest first, since the newest is the one the user was last told about.
 /// Specified: with a's form refused first and e's after it, the first press opens e's, the second a's, and the notice
 /// goes with the last. Its words follow the next form in place, without announcing the count.

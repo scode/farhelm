@@ -881,22 +881,9 @@ impl Launcher {
             .into_any_element();
         let guidance = match &self.draft.mode {
             Mode::New | Mode::Clone { .. } => empty.then(|| self.command_hints(palette, cx)),
-            Mode::ReplaceWith { .. } => Some(command_summary(
-                self.source_title(cx),
-                "Replace",
-                " — start a new session, then delete the old one",
-                "Start a new session, then delete the old one",
-                "Start a new session, then delete the current one",
-                palette,
-            )),
-            Mode::RestartWith(_) => Some(command_summary(
-                self.source_title(cx),
-                "Restart",
-                " — resume this session with different settings",
-                "Resume this session with different settings",
-                "Resume this session with different settings",
-                palette,
-            )),
+            Mode::ReplaceWith { .. } | Mode::RestartWith(_) => {
+                Some(self.command_summary(palette, cx))
+            }
         };
         let notices = self.command_notices(palette, window);
         let detail = (guidance.is_some() || notices.is_some()).then(|| {
@@ -909,6 +896,73 @@ impl Launcher {
                 .into_any_element()
         });
         (field, detail, tracker.into_any_element())
+    }
+
+    /// Name the original separately from the consequence. For a long name the latter needs
+    /// its own line, even when it would normally be part of the sentence (R-9JKB8).
+    fn command_summary(&self, palette: &theme::Palette, cx: &App) -> AnyElement {
+        let replace = matches!(self.draft.mode, Mode::ReplaceWith { .. });
+        let (verb, explanation, separate_line) = if replace {
+            (
+                "Replace",
+                " — start a new session, then delete the old one",
+                "Start a new session, then delete the old one",
+            )
+        } else {
+            (
+                "Restart",
+                " — resume this session with different settings",
+                "Resume this session with different settings",
+            )
+        };
+        let (source, sentence, long) = if let Some(title) = self.source_title(cx) {
+            let lead = HostSentence::new("launcher-mode-summary")
+                .text(verb)
+                .text(" “")
+                .host(&title)
+                .text("”");
+            let sentence = lead.clone().text(explanation);
+            (lead, sentence, title.drawn_characters() > 64)
+        } else {
+            let (source, length) = self.untitled_source(cx);
+            let sentence = if replace {
+                source
+                    .clone()
+                    .prepend_text("Start a new session, then delete the ")
+            } else {
+                source
+                    .clone()
+                    .prepend_text("Resume the ")
+                    .text(" with different settings")
+            };
+            (
+                source.prepend_text(format!("{verb} the ")),
+                sentence,
+                length > 64,
+            )
+        };
+        let summary = div()
+            .text_size(metrics::TEXT_SM)
+            .text_color(theme::color(palette.fg_1));
+        // Bound wrapping by the escaped spelling. A single hidden character takes eight places.
+        if !long {
+            return summary.child(sentence).into_any_element();
+        }
+        summary
+            .id("launcher-mode-summary")
+            .role(Role::Label)
+            .aria_label(sentence.accessible_name())
+            .flex()
+            .flex_col()
+            .min_w_0()
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .child(source.with_id("launcher-summary-source").named_by_parent()),
+            )
+            .child(separate_line)
+            .into_any_element()
     }
 
     /// Show command notices by the field even when the form below has scrolled away from its start. A refusal
@@ -1034,49 +1088,6 @@ impl Launcher {
             )
             .into_any_element()
     }
-}
-
-/// Keep the consequence visible even for a title that would fill the header by itself. A long title
-/// gets a line of its own, so only the title can be cut. The explanation then stands on its own,
-/// while the accessible name keeps the whole sentence.
-fn command_summary(
-    source: Option<HostText>,
-    verb: &'static str,
-    explanation: &'static str,
-    separate_line: &'static str,
-    untitled: &'static str,
-    palette: &theme::Palette,
-) -> AnyElement {
-    let summary = div()
-        .text_size(metrics::TEXT_SM)
-        .text_color(theme::color(palette.fg_1));
-    let id = "launcher-mode-summary";
-    let words = HostSentence::new(id);
-    let Some(title) = source else {
-        return summary.child(words.text(untitled)).into_any_element();
-    };
-    let lead = words.text(verb).text(" “").host(&title).text("”");
-    // Let ordinary titles wrap with the explanation. The cutoff bounds the amount that can
-    // wrap in the fixed header. Count the escaped spelling, since one character can take eight places.
-    if title.drawn_characters() <= 64 {
-        return summary.child(lead.text(explanation)).into_any_element();
-    }
-    let name = lead.clone().text(explanation).accessible_name();
-    summary
-        .id(id)
-        .role(Role::Label)
-        .aria_label(name)
-        .flex()
-        .flex_col()
-        .min_w_0()
-        .child(
-            div()
-                .min_w_0()
-                .truncate()
-                .child(lead.with_id("launcher-summary-source").named_by_parent()),
-        )
-        .child(separate_line)
-        .into_any_element()
 }
 
 /// Keep a keyboard target through a rename or other display update. The ID says which live choice the user meant.

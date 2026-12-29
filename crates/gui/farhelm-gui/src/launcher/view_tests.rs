@@ -2302,7 +2302,7 @@ fn the_tabs_switch_fields_and_keep_each_draft(cx: &mut TestAppContext) {
 }
 
 /// Restart with starts on Cancel, hides the tabs (it holds the launch kind) and the initial prompt (it holds that too;
-/// a Codex start offers one elsewhere). An untitled source keeps the plain mode explanation. A refused press says
+/// a Codex start offers one elsewhere). An untitled source keeps its folder and host in the explanation. A refused press says
 /// "Restart error." first (R-VHSJ2 and R-Q8HQG).
 #[gpui::test]
 fn restart_with_starts_on_cancel_and_says_restart_error(cx: &mut TestAppContext) {
@@ -2311,10 +2311,13 @@ fn restart_with_starts_on_cancel_and_says_restart_error(cx: &mut TestAppContext)
     source.title.clear();
     let restart = LaunchDraft::restart_with("missing", &source, Some(1)).unwrap();
     let (_helm, cx) = launcher_on(cx, restart);
-    assert_eq!(name_of(cx, "launcher").as_deref(), Some("Restart session"));
+    assert_eq!(
+        name_of(cx, "launcher").as_deref(),
+        Some("Restart session · untitled session in /src/project on host1")
+    );
     assert_eq!(
         name_of(cx, "launcher-mode-summary").as_deref(),
-        Some("Resume this session with different settings")
+        Some("Resume the untitled session in /src/project on host1 with different settings")
     );
     assert!(!drawn(cx, "launcher-command-hints"));
     assert!(

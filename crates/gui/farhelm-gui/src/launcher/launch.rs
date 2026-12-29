@@ -140,7 +140,7 @@ struct Returned {
 }
 
 impl Returned {
-    /// Open launcher takes this form next. Read the source afresh, since it can be renamed while waiting.
+    /// Offer this form on the notice. Read the source afresh, since it can be renamed while waiting.
     /// Clone's copied title may have stopped applying after a change of repository (R-42FHY).
     fn notice(&self, more: usize, cx: &App) -> WaitingLaunch {
         let launcher = self.launcher.read(cx);
@@ -158,6 +158,7 @@ impl Returned {
         };
         WaitingLaunch {
             kind: self.kind,
+            form: self.launcher.entity_id(),
             action,
             reason: self.reason,
             detail: match (self.kind, action) {
@@ -1785,13 +1786,22 @@ fn withdraw_idle_notices(returned: &[Returned], cx: &mut App) {
     }
 }
 
-/// Bring back, in `window`, the newest form waiting behind `notice`: the notice's Open launcher, in whose handler this
-/// runs. Returns whether one came back.
+/// Open the form the notice showed when the user pressed Open launcher. If it has already
+/// been opened or lost in a reset, leave every other form alone.
 ///
 /// It works while another launch is busy too, since the user asked for this very form. Its Launch waits then
 /// ([`another_busy`]).
-pub(crate) fn open_behind(notice: LaunchNotice, window: &mut Window, cx: &mut App) -> bool {
-    bring_back(|form, _| form.kind == notice, window, cx)
+pub(crate) fn open_behind(
+    notice: LaunchNotice,
+    shown: EntityId,
+    window: &mut Window,
+    cx: &mut App,
+) -> bool {
+    bring_back(
+        |form, _| form.kind == notice && form.launcher.entity_id() == shown,
+        window,
+        cx,
+    )
 }
 
 /// Bring back, in `window`, the form waiting for the same action on the same session as `asked` accepts (R-G2CDR), in
