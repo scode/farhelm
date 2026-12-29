@@ -200,26 +200,6 @@
   followed by cancelling composition and pressing Enter.
 - Execution: planned in `plans/queue/ime-cancel-upload-returned-clear.md`
 
-## trailing-earlier-draft-consent-covers-completely.md
-
-- Outcome: `fix spec+code`
-- Assessment: Confirmed on main (`2f226eacb`) by reading
-  `crates/gui/farhelm-gui/src/session_list/replace.rs:206-208, 408-413, 446-450` and `replace_yolo.rs:268-283, 344-360`,
-  not run live. Because `Sent.had_draft` is a boolean, after confirming loss of an earlier draft or failed-message copy,
-  the editor stays editable while the inline **Confirm YOLO launch** question sits open and any newly written draft is
-  discarded without warning when answered. Bucket: `highest`.
-- Decision: One question settled 2 findings: "Typing a new message in a chat session while Replace is running or waiting
-  on its YOLO question: should Farhelm block editing or warn again?" The maintainer chose "Make the old prompt box
-  read-only through both Replace and its waiting YOLO question" on 2026-12-28. For this finding that means
-  `fix spec+code` (update `crates/gui/farhelm-gui/src/session_list/CONTRACT.md` R-WCVME and direct-agent/lifecycle
-  specs).
-- Completion criteria: Keep the old chat prompt box read-only while Replace's inline YOLO confirmation question is open
-  as well (blocking typing, pasting, dictation, attachments, and sending while keeping existing text copyable), show a
-  short note beside the box with a **Cancel** action that cancels the waiting YOLO question and unlocks editing
-  immediately, and keep checking for newly arrived failed-message recovery text before completing a YOLO answer. Update
-  the spec and add tests.
-- Execution: planned in `plans/queue/replace-readonly-prompt-box.md`
-
 ## trailing-completed-replacement-clear-receive-held.md
 
 - Outcome: `fix spec+code`

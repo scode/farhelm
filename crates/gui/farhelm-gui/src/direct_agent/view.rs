@@ -110,7 +110,8 @@
 //! During Replace the live editor stays mounted so the user can select and copy the draft (R-DEXZZ).
 //! Restore the draft and its selections if walking history, and keep the slash picks but close the menu.
 //! The editor takes no edits or submissions, including Ctrl+C over a nonempty draft. An empty editor
-//! still lets Ctrl+C stop the turn.
+//! still lets Ctrl+C stop the turn. While Replace waits for YOLO confirmation, the status line offers
+//! Cancel even if the original question is on a row scrolled out of sight (R-1QBY8).
 //!
 //! Escape, pressed again and again, gets the agent idle from any state, and never touches the draft
 //! ([`DirectAgentView::escape`], R-ATSYP). A user who can't clear a busy conversation needs one key that always leads
@@ -284,8 +285,9 @@
 //! Shift+PageUp and Shift+PageDown page the transcript from the editor, as they page a terminal's scrollback
 //! (R-W4PPP). The transcript is also a scroll stop of its own, the component layer's one (R-A06TZ, R-KNSJK), and
 //! while it holds focus the scroll keys scroll it. GPUI orders tab stops as they are drawn. Shift+Tab from the editor
-//! reaches the transcript, passing any attachment and permission buttons, the permission details' own stop, and the
-//! upload strip's buttons and stop while they show. The stop is named by every line in the strip.
+//! reaches the transcript, passing any attachment buttons, Replace's Cancel while its YOLO question waits,
+//! permission buttons, the permission details' own stop, and the upload strip's buttons and stop while they show.
+//! The stop is named by every line in the strip.
 //! A draft with hidden characters adds a stop after the editor for the full escaped copy.
 //! The view's own focus handle is no tab stop (see "Focus"). A press on the transcript still sends focus to the
 //! editor, since the innermost focus target under a press wins and the transcript's own is the view's handle.
@@ -492,6 +494,7 @@ use crate::session::{self, UiSession};
 use crate::session_list::{
     age,
     replace::{self, ReplaceLock},
+    replace_yolo,
 };
 use crate::terminal::attached::{BATCH, yield_now};
 use crate::terminal::attachments::{
@@ -1429,6 +1432,7 @@ pub(crate) const ASK_OPTION_ID: &str = "direct-agent-ask-option";
 pub(crate) const ASK_OPTIONS_ID: &str = "direct-agent-answers";
 pub(crate) const COMPOSER_ID: &str = "direct-agent-composer";
 pub(crate) const REPLACE_STATUS_ID: &str = "direct-agent-replace-status";
+pub(crate) const REPLACE_CANCEL_ID: &str = "direct-agent-replace-cancel";
 pub(crate) const SENDING_ID: &str = "direct-agent-sending";
 pub(crate) const HELD_ID: &str = "direct-agent-held";
 pub(crate) const TRANSCRIPT_STOP_ID: &str = "direct-agent-transcript-stop";
@@ -1727,15 +1731,32 @@ impl SessionOutbox {
         outbox.refused("pending");
     }
 
+    /// Match the launch copy with the same prompt in the queue or outbox,
+    /// as the unavailable session's recovery card does.
+    pub(crate) fn initial_id(&self) -> String {
+        self.outbox.borrow().initial_id()
+    }
+
     /// Count a return while its note names or counts it, even before the first
     /// draw can give it a place. A return put in the editor follows that draft
     /// instead. Retaining a copy for Up alone never protects it (R-WP6AH).
     pub(crate) fn has_recovery(&self, include_files: bool) -> bool {
+        self.any_recovery(include_files, |_| true)
+    }
+
+    /// Match the same copies Quit and Replace protect, without borrowing their text
+    /// beyond the check. Two failed submissions can have identical text.
+    pub(crate) fn any_recovery(
+        &self,
+        include_files: bool,
+        mut matches: impl FnMut(&str) -> bool,
+    ) -> bool {
         self.outbox.borrow().entries.iter().any(|entry| {
             entry.payload.place != Some(Place::Editor)
                 && entry.needs_local_copy()
                 && (!entry.payload.text.trim().is_empty()
                     || (include_files && !entry.payload.attachments.is_empty()))
+                && matches(&entry.id)
         })
     }
 
@@ -2820,6 +2841,8 @@ pub struct DirectAgentView {
     /// needn't wait for the first one's sending row to reach the screen.
     prompt_frame: ActionFrame<Option<u64>, u64>,
     queue_focus: FocusHandle,
+    /// The question can close elsewhere while its Cancel button here still holds focus.
+    replace_cancel_focus: FocusHandle,
     /// The prompt that a press last asked to stop and whose turn hasn't been seen to start, with when it was first
     /// asked. The next press goes on to what else is shown, since the supervisor may have refused the prompt without
     /// the view ever hearing of it (R-A70GF). Its turn takes the time over ([`Self::stopping`]).
@@ -3002,7 +3025,7 @@ pub struct DirectAgentView {
     drawn_at: SystemTime,
     /// Invalidates a deferred fit even if the same view is back on screen before the callback runs.
     showing: u64,
-    _session: [Subscription; 4],
+    _session: [Subscription; 5],
     _store: session::ObservingCurrent,
     _size_steps: Subscription,
     _tunnels: Subscription,
@@ -3042,11 +3065,8 @@ impl DirectAgentView {
             }),
             cx.observe_release(session, |view, _, cx| view.retire(cx)),
             // This view retires with its UI session. Its operation store outlives every visit to this chat.
-            cx.observe(&operations, |view, _, cx| {
-                view.sync_editor_lock(cx);
-                // The timeout changes the explanation without changing the write lock.
-                cx.notify();
-            }),
+            cx.observe(&operations, |view, _, cx| view.replace_changed(cx)),
+            replace_yolo::observe(cx, Self::replace_changed),
             cx.on_release(move |view, cx| {
                 view.links.owner_released(cx);
                 view.attachments
@@ -3118,6 +3138,7 @@ impl DirectAgentView {
             offline_warning: None,
             prompt_frame: ActionFrame::default(),
             queue_focus: cx.focus_handle().tab_stop(true),
+            replace_cancel_focus: cx.focus_handle().tab_stop(true),
             stopped_prompt: None,
             stopping: None,
             unanswered: None,
@@ -4856,6 +4877,13 @@ impl DirectAgentView {
     /// Both transitions must cut off clipboard reads, even if the other one ends first.
     fn editor_locked(&self, cx: &App) -> bool {
         self.closed().is_some() || self.replace_locked(cx)
+    }
+
+    /// A timeout changes the explanation and a permanent answer freezes Cancel. Both need a
+    /// redraw even though the editor stays read-only.
+    fn replace_changed(&mut self, cx: &mut Context<Self>) {
+        self.sync_editor_lock(cx);
+        cx.notify();
     }
 
     /// Change Kit's write access once per transition. A Restart can bring back the editor while Replace
@@ -12186,32 +12214,83 @@ impl DirectAgentView {
             .map(|mode| HostText::from_host(shown_name(&mode.name, current)))
     }
 
-    /// This line belongs to the chat even when a form occupies the editor's place.
-    /// A closed or unavailable chat has its own explanation instead.
-    fn replace_status(&self, cx: &App) -> Option<impl IntoElement + use<>> {
-        if self.inert || self.closed().is_some() {
-            return None;
+    /// Keep the status beside the editor, or after a form that occupies its place (R-7Q1B1).
+    /// Reserve room for wrapping at the pane's minimum width, including the space Cancel takes.
+    fn replace_status(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> (Option<gpui::Div>, f32) {
+        let lock = self
+            .replace_lock(cx)
+            .filter(|_| !self.inert && self.closed().is_none());
+        if !matches!(lock, Some(ReplaceLock::YoloQuestion))
+            && self.replace_cancel_focus.is_focused(window)
+        {
+            self.forward_focus(window, cx);
         }
-        let text = match self.replace_lock(cx)? {
-            ReplaceLock::InFlight => "Replacing this session. The prompt box is read-only.",
-            ReplaceLock::TimedOut => {
-                "Host reply timed out. Replace may still finish. The prompt box is read-only."
+        let (text, cancel) = match lock {
+            None => return (None, 0.),
+            Some(ReplaceLock::InFlight) => {
+                ("Replacing this session. The prompt box is read-only.", None)
             }
+            Some(ReplaceLock::TimedOut) => (
+                "Host reply timed out. Replace may still finish. The prompt box is read-only.",
+                None,
+            ),
+            Some(ReplaceLock::YoloQuestion) => (
+                "Replace is waiting for YOLO confirmation. The prompt box is read-only.",
+                self.replace_cancel(cx),
+            ),
         };
-        Some(
-            div()
-                .id(REPLACE_STATUS_ID)
-                .debug_selector(|| REPLACE_STATUS_ID.into())
-                .role(Role::Status)
-                .aria_label(text)
-                .flex_none()
-                .px(px(PANE_PADDING))
-                .py(px(3.))
-                .text_size(theme::metrics::TEXT_SM)
-                .line_height(px(17.))
-                .text_color(tone_color(Tone::Dim))
-                .child(text),
-        )
+        let lines = if cancel.is_some() { 3. } else { 2. };
+        let row = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(6.))
+            .px(px(PANE_PADDING))
+            .py(px(3.))
+            .text_size(theme::metrics::TEXT_SM)
+            .line_height(px(17.))
+            .text_color(tone_color(Tone::Dim))
+            .child(
+                div()
+                    .id(REPLACE_STATUS_ID)
+                    .debug_selector(|| REPLACE_STATUS_ID.into())
+                    .role(Role::Status)
+                    .aria_label(text)
+                    .min_w_0()
+                    .child(text),
+            )
+            .children(cancel);
+        (Some(row), lines * 17. + 6.)
+    }
+
+    /// Give the question's second Cancel its own stop. A click may never
+    /// focus the button, so focus rescue on removal alone wouldn't suffice.
+    fn replace_cancel(&self, cx: &Context<Self>) -> Option<gpui::Div> {
+        let question = replace_yolo::open_question(&self.target.session, cx)?;
+        let owner = cx.weak_entity();
+        let focus = owner.clone();
+        Some(question.cancel_button(
+            REPLACE_CANCEL_ID,
+            HoverHelp::tooltip("Cancel Replace and unlock the prompt box"),
+            &self.replace_cancel_focus,
+            move |cx| {
+                owner.upgrade().is_some_and(|view| {
+                    let view = view.read(cx);
+                    !view.inert && !view.hidden && !view.retired && view.closed().is_none()
+                })
+            },
+            move |window, cx| {
+                let _ = focus.update(cx, |view, cx| {
+                    view.replace_changed(cx);
+                    view.forward_focus(window, cx);
+                });
+            },
+            cx,
+        ))
     }
 
     /// Keep the two destinations visible even when the settings and queue
@@ -13814,9 +13893,7 @@ impl Render for DirectAgentView {
             (None, Some(_)) => crate::voice::overlay::kept_room(compact_kept),
             (None, None) => 0.,
         };
-        let replace_status = self.replace_status(cx);
-        // Allow for wrapping to two lines at the pane's minimum width, plus padding.
-        let replace_room = if replace_status.is_some() { 40. } else { 0. };
+        let (replace_status, replace_room) = self.replace_status(window, cx);
         let prompt_area = div()
             // The same id with and without an editor. A click on an open question form can be what takes the editor
             // away, and GPUI pairs a press with its release by the ids above the control: if one of them came or went

@@ -910,6 +910,26 @@ enum Which {
 }
 
 impl<T: Clone + 'static> Prompt<T> {
+    /// Both copies of Cancel belong to this question. Only their placement,
+    /// help and focus differ between the original row and a second surface.
+    fn cancel_button(&self, id: &'static str, help: HoverHelp) -> Button {
+        let cancel = &self.question.cancel;
+        Button::new(id, cancel.label.clone(), help, Role::Button)
+            .tier(cancel.tier)
+            .discards(cancel.discards)
+            .busy(self.in_flight)
+    }
+
+    /// Classify the question for both Cancel surfaces (R-HHRNV).
+    fn destructive(&self) -> bool {
+        self.question.confirm.tier.is_destructive()
+            || self
+                .question
+                .alternatives
+                .iter()
+                .any(|answer| answer.tier.is_destructive())
+    }
+
     /// Where `which`'s action is kept: `None` for Cancel, which has none, and for an index past the extra answers.
     fn action_of(&mut self, which: Which) -> Option<&mut Option<Action<T>>> {
         match which {
@@ -1262,17 +1282,10 @@ impl<T: Clone + 'static> Render for Prompt<T> {
                 let _ = prompt.update(cx, |prompt, cx| prompt.answer(which, clicked, window, cx));
             }
         };
-        let cancel = Button::new(
-            "prompt-cancel",
-            question.cancel.label.clone(),
-            question.cancel.help.clone(),
-            Role::Button,
-        )
-        .tier(question.cancel.tier)
-        .discards(question.cancel.discards)
-        .busy(busy)
-        .focus(&self.cancel_focus)
-        .on_click(answer(Which::Cancel, cx));
+        let cancel = self
+            .cancel_button("prompt-cancel", question.cancel.help.clone())
+            .focus(&self.cancel_focus)
+            .on_click(answer(Which::Cancel, cx));
         // A greyed answer says why in its name too ([`unavailable_name`] has the reason).
         let named =
             |button: Button, label: &SharedString, reason: Option<&'static str>| match reason {
@@ -1317,11 +1330,7 @@ impl<T: Clone + 'static> Render for Prompt<T> {
             });
         // Give Cancel and the alternatives the same Tab reach as the dangerous answer.
         // Otherwise Tab can leave Delete selected when the user meant to back out.
-        let destructive = question.confirm.tier.is_destructive()
-            || question
-                .alternatives
-                .iter()
-                .any(|answer| answer.tier.is_destructive());
+        let destructive = self.destructive();
         let answers: Vec<Button> = std::iter::once(cancel)
             .chain(alternatives)
             .chain(std::iter::once(confirm))
@@ -1701,8 +1710,8 @@ impl<T: Clone + 'static> Asked<T> {
     }
 }
 
-/// Press `which` on `prompt`, as its button does for a key, for tests that answer without drawing in between. It is no
-/// click, so an inline question returns focus afterwards only if focus is on one of its answers ([`Prompt::close`]).
+/// Press an answer as its button does for a key. An inline question then
+/// returns focus only if focus is on one of its answers ([`Prompt::close`]).
 #[cfg(test)]
 fn press<T: Clone + 'static>(
     prompt: &Entity<Prompt<T>>,
@@ -1771,6 +1780,16 @@ impl<T: Clone + 'static> Inline<T> {
         !self.prompt.read(cx).answered
     }
 
+    /// Keep controls outside the question in sync with a fallible answer.
+    /// Waiting for closure alone misses the busy state and a failed attempt.
+    pub(crate) fn observe<O: 'static>(
+        &self,
+        cx: &mut Context<O>,
+        changed: impl Fn(&mut O, &mut Context<O>) + 'static,
+    ) -> gpui::Subscription {
+        cx.observe(&self.prompt, move |owner, _, cx| changed(owner, cx))
+    }
+
     /// Run `then` once, when the question closes by an answer (Cancel included). It runs after the question has given
     /// focus back and before the next frame, so an owner whose control is gone by then can name where focus goes
     /// instead (R-RW94D). A question that is dropped unanswered never runs it.
@@ -1831,7 +1850,61 @@ impl<T: Clone + 'static> Inline<T> {
         press(&self.prompt, Which::Confirm, window, cx);
     }
 
-    /// Press Cancel, as its button does for a key ([`press`]).
+    /// A second surface can offer Cancel without drawing the question twice.
+    /// Bind the press to this prompt, even if its owner later asks another
+    /// question for the same session. The surface restores its own focus
+    /// only when this press closed the question (R-CYFE7).
+    pub(crate) fn cancel_button(
+        &self,
+        id: &'static str,
+        help: HoverHelp,
+        focus: &FocusHandle,
+        available: impl Fn(&App) -> bool + 'static,
+        cancelled: impl Fn(&mut Window, &mut App) + 'static,
+        cx: &App,
+    ) -> gpui::Div {
+        let target = self.prompt.downgrade();
+        let prompt = self.prompt.read(cx);
+        let cancel = Rc::new(move |window: &mut Window, cx: &mut App| {
+            if available(cx)
+                && target
+                    .update(cx, |prompt, cx| {
+                        if prompt.answered {
+                            return false;
+                        }
+                        prompt.answer(Which::Cancel, None, window, cx);
+                        prompt.answered
+                    })
+                    .unwrap_or(false)
+            {
+                cancelled(window, cx);
+            }
+        });
+        let click = cancel.clone();
+        let button = prompt
+            .cancel_button(id, help)
+            .destructive_question(prompt.destructive())
+            .first_click_only(true)
+            .on_dark(true)
+            .compact()
+            .focus(focus)
+            .on_click(move |_, window, cx| click(window, cx));
+        // The second stop is outside the inline question's Dismiss handler.
+        // Keep Escape local to this button, including during a host write (R-KB8RG).
+        div()
+            .flex_none()
+            .on_action(move |_: &Dismiss, window, cx| {
+                // A busy answer keeps focus. Put its help away here because
+                // this press never reaches the window's handler (R-MJM9P).
+                if layers::top_layer(window, cx).is_none() {
+                    layers::dismiss_top(window, cx);
+                }
+                cancel(window, cx);
+            })
+            .child(button)
+    }
+
+    /// Press Cancel without drawing, as a keyboard activation would.
     #[cfg(test)]
     pub(crate) fn cancel(&self, window: &mut Window, cx: &mut App) {
         press(&self.prompt, Which::Cancel, window, cx);

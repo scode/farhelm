@@ -227,8 +227,9 @@ session-creation and agent-cli-launch parts cover launching them. Their alerts a
 - R-0HQSX: After the agent exits, is stopped, or fails to open or keep its protocol session, its transcript stays
   viewable in the session and a calm status line replaces the prompt editor. Keep unsent draft text copyable in memory
   on that session, retain the draft on Restart and warn before Replace strands text covered by R-WP6AH. While Replace
-  runs or has timed out waiting for the host, keep the live editor mounted and read-only with the draft copyable and a
-  short note explaining why.
+  runs, has timed out waiting for the host or waits for inline YOLO confirmation, keep the live editor mounted and
+  read-only with the draft copyable and a short note explaining why. While YOLO confirmation waits, offer Cancel beside
+  the box (busy while an answer is in flight, R-GYPW2).
 
 ## Rules
 
@@ -1465,11 +1466,14 @@ Restart restores it to the editor without sending it.
 
 Replace locks the source chat's live editor as soon as the user confirms it, including Replace with and bulk Replace
 (R-DEXZZ). Leave the draft selectable and copyable in the dimmed editor with a muted caret. Show a calm status note
-directly above it, visible even when a form takes its place. Distinguish a pending Replace from one that timed out
-waiting for the host (R-FYHV7). Switching sessions and coming back preserves the lock and note. If Replace fails, is
-cancelled or otherwise settles without removing the source, restore editing at once with the draft intact.
+directly above it, visible even when a form takes its place. Say whether Replace is running, has timed out waiting for
+the host (R-FYHV7) or is waiting for YOLO confirmation (R-1QBY8). Only in that last case, put a compact Cancel button on
+the same line to cancel the question and unlock editing. Keep it busy while the host saves a permanent answer (R-GYPW2).
+Switching sessions and coming back preserves the lock and note. If Replace fails, is cancelled or otherwise settles
+without removing the source, restore editing at once with the draft intact.
 
-enforced_by:
+enforced_by: test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::replace_yolo_cancel_from_chat,
+test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::replace_yolo_busy_cancel,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::replace_keeps_the_draft_copyable_without_sending_or_stopping,
 test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::replace_locks_only_its_chat_across_switches_until_a_late_failure,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/draft_kind.rs::an_ended_draft_scrolls_and_copies_the_original_text,

@@ -9,11 +9,13 @@ where a later entry describes one of those decisions at more length, it repeats 
 
 ## Maintainer-confirmed decisions
 
-- 2026-12-28 (R-DEXZZ, R-0HQSX) A Replace warning could cover an earlier draft and miss a message typed while Replace
-  ran. In triage the maintainer chose to make the source chat's prompt box read-only from confirmation, keeping the
-  draft available to copy. On 2026-12-29 the maintainer confirmed that a host timeout leaves the box read-only with a
-  timeout note for as long as Replace's waiting line lasts. The host can still finish replacing the session. See plan
-  `replace-readonly-prompt-box`.
+- 2026-12-28 (R-DEXZZ, R-0HQSX, R-WCVME) A Replace warning could cover an earlier draft and miss a message typed while
+  Replace ran or waited for YOLO confirmation. In triage the maintainer chose to keep the source chat's prompt box
+  read-only from confirmation through that wait, with the draft available to copy and Cancel beside the box while the
+  question waits. A message already sent can still fail, so answering the question checks for new recovery text even if
+  the warning covered an earlier draft or recovery copy. On 2026-12-29 the maintainer confirmed that a host timeout
+  leaves the box read-only with a timeout note for as long as Replace's waiting line lasts. The host can still finish
+  replacing the session. See plan `replace-readonly-prompt-box`.
 
 - 2026-12-28 (R-KXZG3, R-1Q9ZE, R-GW0RR, R-B1E1E, R-H5R7V) The maintainer approved the same 1,000,000-cell surplus for
   live resizes as for checkpoint recovery. A program can redraw between width changes without ever scrolling, growing

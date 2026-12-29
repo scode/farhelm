@@ -66,7 +66,7 @@
 //! host can still refuse it or lose its checkpoint, and while the editor accounts for a return.
 //! Even saved messages can disappear on reboot. Keep the last observed queue for Copy alone.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use farhelm_helm_client::PathError;
 use farhelm_proto::SessionStatus;
@@ -1220,20 +1220,29 @@ impl PromptDrafts {
     /// walk. Copy still needs its exact whitespace. Only the loss check trims it.
     /// Replace exempts files alone, while app exit loses the whole draft (R-WP6AH).
     fn loss(&self, key: &str, include_files: bool, cx: &App) -> bool {
+        self.draft_loss(key, include_files) || self.recovery(key, include_files, cx, |_| true)
+    }
+
+    /// A history walk leaves the actual draft here. The entry on display is already in history.
+    fn draft_loss(&self, key: &str, include_files: bool) -> bool {
         self.drafts.get(key).is_some_and(|draft| {
             !draft.draft.text.trim().is_empty() || (include_files && !draft.attachments.is_empty())
-        }) || self.recovery(key, include_files, cx)
+        })
     }
 
     /// A reboot makes even a saved queue uncertain. A running session's ordinary
     /// queue and launch arguments aren't recovery messages. A filter or failed
     /// listing changes neither conclusion.
-    fn recovery(&self, key: &str, include_files: bool, cx: &App) -> bool {
-        if self
-            .outboxes
-            .get(key)
-            .is_some_and(|outbox| outbox.has_recovery(include_files))
-        {
+    fn recovery(
+        &self,
+        key: &str,
+        include_files: bool,
+        cx: &App,
+        mut matches: impl FnMut(Recovery<'_>) -> bool,
+    ) -> bool {
+        if self.outboxes.get(key).is_some_and(|outbox| {
+            outbox.any_recovery(include_files, |id| matches(Recovery::Prompt(id)))
+        }) {
             return true;
         }
         let Some(waiting) = self.waiting.get(key) else {
@@ -1247,13 +1256,82 @@ impl PromptDrafts {
         (row.map_or(queue.hidden.first, offers_first_message)
             && queue
                 .initial()
-                .is_some_and(|(text, _)| !text.trim().is_empty()))
+                .is_some_and(|(text, _)| !text.trim().is_empty())
+            && matches(Recovery::Initial))
             || (row.map_or(queue.hidden.queued, offers_queue)
-                && queue
-                    .messages
-                    .iter()
-                    .any(|message| !message.text.trim().is_empty()))
+                && queue.messages.iter().any(|message| {
+                    !message.text.trim().is_empty() && matches(Recovery::Prompt(&message.prompt_id))
+                }))
     }
+}
+
+/// The launch copy is unique to the session. Both other sources can gain
+/// a new message while an earlier one disappears, leaving the count unchanged.
+enum Recovery<'a> {
+    Initial,
+    Prompt(&'a str),
+}
+
+/// Text at risk when Replace was sent (R-WCVME). The editor stays locked,
+/// so presence suffices for its draft. Match recovery copies by prompt ID
+/// across the outbox and interrupted queue. A launch copy can predate the
+/// first attachment, before we know its ID.
+#[derive(Default)]
+pub(crate) struct ReplacementLoss {
+    draft: bool,
+    initial: bool,
+    prompts: HashSet<String>,
+}
+
+/// Only a dispatched request needs the full snapshot. Menu and focus checks
+/// can stop at the first loss without allocating any sets.
+pub(crate) fn replacement_baseline(key: &str, cx: &App) -> ReplacementLoss {
+    let mut loss = ReplacementLoss::default();
+    if let Some(drafts) = cx
+        .try_global::<PromptDrafts>()
+        .filter(|drafts| drafts.ui == session::current_ui_session(cx))
+        && !drafts.gone(key, cx)
+    {
+        loss.draft = drafts.draft_loss(key, false);
+        drafts.recovery(key, false, cx, |copy| {
+            match copy {
+                Recovery::Initial => {
+                    loss.initial = true;
+                    if let Some(outbox) = drafts.outboxes.get(key) {
+                        loss.prompts.insert(outbox.initial_id());
+                    }
+                }
+                Recovery::Prompt(id) => {
+                    loss.prompts.insert(id.to_owned());
+                }
+            }
+            false
+        });
+    }
+    loss
+}
+
+/// Consent survives the removal of a warned copy, but never covers a new one.
+pub(crate) fn has_unwarned_replacement_loss(
+    key: &str,
+    baseline: &ReplacementLoss,
+    cx: &App,
+) -> bool {
+    cx.try_global::<PromptDrafts>()
+        .filter(|drafts| drafts.ui == session::current_ui_session(cx))
+        .is_some_and(|drafts| {
+            !drafts.gone(key, cx)
+                && ((!baseline.draft && drafts.draft_loss(key, false))
+                    || drafts.recovery(key, false, cx, |copy| match copy {
+                        Recovery::Initial => {
+                            !baseline.initial
+                                && !drafts.outboxes.get(key).is_some_and(|outbox| {
+                                    baseline.prompts.contains(&outbox.initial_id())
+                                })
+                        }
+                        Recovery::Prompt(id) => !baseline.prompts.contains(id),
+                    }))
+        })
 }
 
 /// Quit loses the entire editor, including attached files, and answers even to

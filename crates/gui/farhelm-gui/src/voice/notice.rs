@@ -5,9 +5,9 @@
 //! agent, a new recording's pill has the bar's place, or the session is gone and nothing else could ever show the
 //! recording again.
 //!
-//! The recordings, the session list, pending operations and what the pane draws decide which notices to show and
-//! what they offer. [`Presenter`] works the whole set out again after any of them changes, so no event has to
-//! remember to post or withdraw one. The notice center still owns what is showing (R-48FS7).
+//! The recordings, the session list, pending operations, Replace's YOLO question and what the pane draws decide
+//! which notices to show and what they offer. [`Presenter`] works the whole set out again after any change, so no
+//! event has to remember to post or withdraw one. The notice center still owns what is showing (R-48FS7).
 
 use std::time::Duration;
 
@@ -27,7 +27,7 @@ use crate::host_text::{HostSentence, HostText, Line};
 use crate::local_state;
 use crate::notices;
 use crate::session::{self, ObservingCurrent};
-use crate::session_list::selection;
+use crate::session_list::{replace_yolo, selection};
 use crate::session_pane::SessionPane;
 use crate::terminal::set::forget_shown;
 
@@ -316,6 +316,8 @@ impl Presenter {
         let mut watching = vec![
             cx.observe(pane, |this, _, cx| this.schedule(cx)),
             cx.observe_global::<local_state::LocalState>(|this, cx| this.schedule(cx)),
+            // Cancelling the question from any surface restores Send without another operation.
+            replace_yolo::observe(cx, Self::schedule),
         ];
         watching.extend(recordings::observe(cx, Self::schedule));
         Self {
