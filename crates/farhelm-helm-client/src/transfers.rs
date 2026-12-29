@@ -179,7 +179,7 @@ pub enum TransferError {
     /// reached the helm. A configuration file to inspect or import ends the same way.
     #[error("the file could not be read: {0}")]
     File(String),
-    /// A configuration export arrived whole but could not be written to its destination, which keeps what it held.
+    /// A configuration export arrived whole but saving it failed or could not be confirmed (R-BX66A).
     /// Kept apart from [`TransferError::File`] so that a full disk or a read-only folder isn't blamed on reading.
     #[error("the file could not be saved: {0}")]
     NotSaved(String),
@@ -313,8 +313,8 @@ impl Transfers {
     ///
     /// The file appears whole or not at all: the bundle is read into memory (at most [`MAX_BUNDLE_BYTES`]), written
     /// to a new mode-0600 file beside `destination`, synced, and renamed over it. An answer that ends early, a refused
-    /// export, or a failed write leaves `destination` as it was and no temporary file behind. So does quitting the app
-    /// meanwhile, as long as its quit path calls [`cleanup_partial_exports`]. A path that is not valid UTF-8 is
+    /// export or a failed write leaves `destination` as it was. R-BX66A covers uncertain renames and what can
+    /// remain after cleanup, including [`cleanup_partial_exports`] on quit. A path that is not valid UTF-8 is
     /// refused before anything is sent (R-039HR).
     pub fn export_config(
         &self,
@@ -926,9 +926,9 @@ async fn export_config(
         ))
     })
     .await?;
-    // Blocking file I/O stays off the runtime's workers. A dropped transfer still lets the write finish, so while the
-    // app runs the temporary file is always either renamed or removed. A quit can end the process mid-write, which is
-    // what `EXPORT_STAGING` is for.
+    // Keep file I/O off the runtime workers. Dropping the transfer lets the blocking
+    // write finish its own cleanup (R-BX66A).
+    // Quitting can interrupt it, so EXPORT_STAGING also tracks the name for the quit path.
     tokio::task::spawn_blocking(move || {
         use std::io::Write as _;
         write_private_atomically(&destination, &EXPORT_STAGING, |file| {
@@ -978,7 +978,7 @@ impl ExportStaging {
         Ok(file)
     }
 
-    /// Stop tracking `temporary`, which was renamed or removed.
+    /// The writer has finished its cleanup (R-BX66A). Quit no longer owns this name.
     fn forget(&self, temporary: &Path) {
         if let Some(files) = self.files().as_mut() {
             files.retain(|file| file != temporary);
@@ -999,7 +999,7 @@ impl ExportStaging {
     }
 }
 
-/// Remove the temporary file of any configuration export still being written, which may hold credentials in the clear.
+/// Try to unlink each active export by name. R-BX66A covers files the quit path cannot reach.
 ///
 /// The desktop app's quit path calls this, because quitting runs no destructors (R-BX66A) and waits for no transfer
 /// (R-W5BYY). It runs on the main thread, so it only removes files and never panics. It refuses every later export in
@@ -1013,11 +1013,12 @@ pub fn cleanup_partial_exports() {
 /// The bytes go to a new temporary file in the destination's directory (so the rename cannot cross filesystems),
 /// created exclusively with mode 0600 and set to 0600 again by descriptor in case the creation mode was masked
 /// differently, then synced and renamed over `destination`. The bundle may hold credentials, so no moment exists when
-/// another user could read a partial or a complete copy (R-2CQ24). On any failure the temporary file is removed and
-/// `destination` keeps whatever it held. The directory is synced after the rename, best effort: the file's contents
+/// another user could read a partial or a complete copy (R-2CQ24). Keep the handle through rename so a moved folder
+/// cannot strand the bytes after an ordinary failure (R-BX66A). An error normally leaves the destination unchanged,
+/// but a rename can publish the file and still report failure. Directory sync is best effort: the file's contents
 /// are already durable, and a failure there would only leave the old name visible after a crash.
 ///
-/// `staging` knows the temporary file for as long as it exists, so that quitting removes it too. `fill` is a closure so
+/// `staging` tracks the original name while the write runs so quitting can try to remove it. `fill` is a closure so
 /// that a test can quit in the middle of the write.
 fn write_private_atomically(
     destination: &Path,
@@ -1036,10 +1037,18 @@ fn write_private_atomically(
     temporary_name.push(format!(".{}.partial", uuid::Uuid::new_v4().simple()));
     let temporary = directory.join(temporary_name);
 
-    let file = staging.create(&temporary)?;
-    let written = fill_and_rename(file, fill, &temporary, destination);
-    if written.is_err() {
-        let _ = std::fs::remove_file(&temporary);
+    let mut file = staging.create(&temporary)?;
+    let prepared = fill_and_sync(&mut file, fill);
+    let tried_rename = prepared.is_ok();
+    let written = prepared.and_then(|()| std::fs::rename(&temporary, destination));
+    // Prefer unlinking. Only a rename attempt could have put this file at the
+    // destination, where truncation would destroy a finished export.
+    if written.is_err()
+        && std::fs::remove_file(&temporary).is_err()
+        && (!tried_rename || safe_to_empty(&file, destination))
+        && let Err(error) = file.set_len(0).and_then(|()| file.sync_all())
+    {
+        tracing::warn!(%error, "could not empty and sync a partial configuration export");
     }
     staging.forget(&temporary);
     written?;
@@ -1049,20 +1058,37 @@ fn write_private_atomically(
     Ok(())
 }
 
-/// Have `fill` write `file`, the new file at `temporary`, sync it and rename it over `destination`. Fails without
-/// touching `destination` when the quit path has removed `temporary` meanwhile.
-fn fill_and_rename(
-    mut file: std::fs::File,
+/// A network drive can lose the reply after publishing the export. Only empty the open file if
+/// the destination is absent or names a different file. R-BX66A covers a subsequent folder move.
+fn safe_to_empty(file: &std::fs::File, destination: &Path) -> bool {
+    use std::io::ErrorKind;
+    use std::os::unix::fs::MetadataExt as _;
+    // Rename replaces the link itself, even when its target cannot be inspected.
+    let result = match std::fs::symlink_metadata(destination) {
+        Err(error) if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
+            return true;
+        }
+        Err(error) => Err(error),
+        Ok(dest) => file
+            .metadata()
+            .map(|source| (source.dev(), source.ino()) != (dest.dev(), dest.ino())),
+    };
+    result.unwrap_or_else(|error| {
+        tracing::warn!(%error, "could not tell whether the configuration export was published");
+        false
+    })
+}
+
+/// Set the private mode, write and sync before rename. Even a failed write can leave credentials
+/// on disk, so keep the caller's handle for cleanup.
+fn fill_and_sync(
+    file: &mut std::fs::File,
     fill: impl FnOnce(&mut std::fs::File) -> std::io::Result<()>,
-    temporary: &Path,
-    destination: &Path,
 ) -> std::io::Result<()> {
     use std::os::unix::fs::PermissionsExt as _;
     file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
-    fill(&mut file)?;
-    file.sync_all()?;
-    drop(file);
-    std::fs::rename(temporary, destination)
+    fill(file)?;
+    file.sync_all()
 }
 
 /// POST the configuration file `file` to the bundle route `path`, streamed from disk with its size declared, and decode

@@ -1222,6 +1222,108 @@ async fn an_export_that_cannot_be_put_in_place_leaves_nothing_behind() {
     .await;
 }
 
+/// Both a write failure and a failed rename used to leave cleartext in a moved folder.
+/// Empty the open file in both cases without changing the user's earlier export.
+#[test]
+fn moving_the_export_folder_leaves_only_an_empty_partial() {
+    use std::io::ErrorKind;
+    use std::io::Write as _;
+    for (replacement, expected) in [
+        ("missing", ErrorKind::NotFound),
+        ("other export", ErrorKind::NotFound),
+        ("link", ErrorKind::NotFound),
+        ("file", ErrorKind::NotADirectory),
+        ("failed write", ErrorKind::Other),
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("original");
+        let moved = root.path().join("moved");
+        std::fs::create_dir(&dir).unwrap();
+        let destination = dir.join("bundle");
+        std::fs::write(&destination, b"older").unwrap();
+        let error = write_private_atomically(&destination, &ExportStaging::new(), |file| {
+            file.write_all(b"first")?;
+            std::fs::rename(&dir, &moved).unwrap();
+            // An unrelated export at the old path must neither prevent cleanup
+            // of the moved file nor be mistaken for that file.
+            if replacement == "other export" {
+                std::fs::create_dir(&dir).unwrap();
+                std::fs::write(&destination, b"unrelated").unwrap();
+            } else if replacement == "link" {
+                std::fs::create_dir(&dir).unwrap();
+                std::os::unix::fs::symlink(&destination, &destination).unwrap();
+            } else if replacement == "file" {
+                std::fs::write(&dir, b"regular file").unwrap();
+            }
+            file.write_all(b"second")?;
+            assert_eq!(file.metadata()?.len(), 11);
+            if replacement == "failed write" {
+                return Err(std::io::Error::other("injected write failure"));
+            }
+            Ok(())
+        })
+        .unwrap_err();
+        assert_eq!(error.kind(), expected, "{replacement}");
+        let names = entries(&moved);
+        assert_eq!(names.len(), 2);
+        assert!(names[0].starts_with(".bundle.") && names[0].ends_with(".partial"));
+        assert_eq!(
+            std::fs::metadata(moved.join(&names[0])).unwrap().len(),
+            0,
+            "{replacement}"
+        );
+        assert_eq!(std::fs::read(moved.join("bundle")).unwrap(), b"older");
+        if replacement == "other export" {
+            assert_eq!(std::fs::read(&destination).unwrap(), b"unrelated");
+        }
+    }
+}
+
+/// Losing a rename reply must not turn cleanup into data loss. Model the server having
+/// published the file before the client's rename reports a missing source.
+#[test]
+fn a_reported_rename_failure_preserves_the_published_export() {
+    use std::io::Write as _;
+    let dir = tempfile::tempdir().unwrap();
+    let destination = dir.path().join("bundle");
+    let error = write_private_atomically(&destination, &ExportStaging::new(), |file| {
+        file.write_all(b"complete")?;
+        let names = entries(dir.path());
+        assert_eq!(names.len(), 1);
+        std::fs::rename(dir.path().join(&names[0]), &destination).unwrap();
+        Ok(())
+    })
+    .unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
+    assert_eq!(std::fs::read(destination).unwrap(), b"complete");
+}
+
+/// When the destination cannot be inspected after rename, keep the bytes in case they
+/// are the finished export. A symlink loop fails lookup even on privileged test workers.
+#[test]
+fn an_unknown_export_destination_prevents_truncation() {
+    use std::io::Write as _;
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("original");
+    let moved = root.path().join("moved");
+    std::fs::create_dir(&dir).unwrap();
+    let destination = dir.join("bundle");
+    write_private_atomically(&destination, &ExportStaging::new(), |file| {
+        file.write_all(b"complete")?;
+        std::fs::rename(&dir, &moved).unwrap();
+        std::os::unix::fs::symlink(&dir, &dir).unwrap();
+        assert_ne!(
+            std::fs::metadata(&destination).unwrap_err().kind(),
+            std::io::ErrorKind::NotFound
+        );
+        Ok(())
+    })
+    .unwrap_err();
+    let names = entries(&moved);
+    assert_eq!(names.len(), 1);
+    assert_eq!(std::fs::read(moved.join(&names[0])).unwrap(), b"complete");
+}
+
 /// Why: quitting runs no destructors, so without this a quit in the middle of an export could leave a hidden file with
 /// credentials in the clear in the folder the user chose (R-BX66A).
 /// Specifies: a quit cleanup that comes in the middle of an export's write removes the partial file and leaves a

@@ -56,8 +56,9 @@ side of the UI channel is the helm's.
 - R-VBSZ0: A file copy reads into memory at most 10,000,000 bytes, refusing the chunk that would pass the cap; a body
   that ends early after a success status is reported as cut short, never as a short file.
 - R-BX66A: Configuration export, inspection and import are plain-HTTP transfers that refuse a path that is not valid
-  UTF-8; an export is written privately and atomically (mode 0600; its temporary file is removed on error and when the
-  app quits) and a cut-short body is never published.
+  UTF-8; an export is written privately and atomically (mode 0600; its temporary file is removed on error, or emptied if
+  it can't be removed, and removed when the app quits; rare leftovers in detail) and a cut-short body is never
+  published.
 
 **Terminal stream reconnects**
 
@@ -188,10 +189,17 @@ read, written or sent (R-039HR).
 
 An export's bytes come through this process and are written to the path the user picked, because the bundle may hold
 credentials unencrypted (R-GTD84): the client writes them to a new mode-0600 file beside the destination, syncs it and
-renames it over the destination, and on any failure removes it and leaves the destination as it was. Quitting the
-desktop app runs no destructors, so its quit path removes the temporary file of an export still being written and lets
-no new one start (R-NVVVC). A crash or a force-quit can still leave one behind; no start-up sweep looks for it
-(R-7NVTN). A body that ends early, an answer over 64 MiB or a refusal writes nothing.
+renames it over the destination, and on any failure removes it and leaves the destination as it was, unless the rename
+took effect although it reported an error. If the file can't be removed by name, for example because its folder was
+renamed during the write, the client empties it through the handle it still holds. That leaves an empty hidden file
+(accepted). It never empties a file it finds in place at the destination. If the rename took effect but reported an
+error, and the folder was then renamed too, the client can't find the finished export and empties it; the export was
+reported as failed (accepted). If the rename reported an error and the client can't tell whether the file is in place,
+or if the file can't be emptied either, the full file can stay (accepted). Quitting the desktop app runs no destructors,
+so its quit path removes the temporary file of an export still being written and lets no new one start (R-NVVVC). A
+crash or a force-quit can still leave one behind. So can a quit after such a folder rename but before the failed export
+has emptied the file (accepted). No start-up sweep looks for it (R-7NVTN). A body that ends early, an answer over 64 MiB
+or a refusal writes nothing.
 
 Inspection and import stream the chosen file with its size declared, refusing a file over 64 MiB before sending, so an
 import abandoned before its body went out whole is never applied. The import sends back the digest its inspection
@@ -199,6 +207,9 @@ reported, with the user's version consent (R-D49ES).
 
 enforced_by: test:crates/farhelm-helm-client/src/transfers/tests.rs::an_export_is_written_whole_and_private,
 test:crates/farhelm-helm-client/src/transfers/tests.rs::a_failed_export_leaves_the_destination_alone,
+test:crates/farhelm-helm-client/src/transfers/tests.rs::moving_the_export_folder_leaves_only_an_empty_partial,
+test:crates/farhelm-helm-client/src/transfers/tests.rs::a_reported_rename_failure_preserves_the_published_export,
+test:crates/farhelm-helm-client/src/transfers/tests.rs::an_unknown_export_destination_prevents_truncation,
 test:crates/farhelm-helm-client/src/transfers/tests.rs::an_export_that_cannot_be_put_in_place_leaves_nothing_behind,
 test:crates/farhelm-helm-client/src/transfers/tests.rs::paths_that_are_not_utf8_are_refused_before_any_request,
 test:crates/farhelm-helm-client/src/transfers/tests.rs::a_bundle_over_the_cap_is_refused_before_sending,

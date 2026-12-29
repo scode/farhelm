@@ -32,24 +32,6 @@
   computer, so neither Quit nor a crash can leave one. Covered by a test.
 - Execution: planned in `plans/queue/credential-copy-cleanup.md`
 
-## trailing-moved-export-folder-keeps-copy.md
-
-- Outcome: `fix code`
-- Assessment: The user exports settings with credentials and renames the destination folder during the write. Farhelm
-  reports a failure, but the hidden temporary file stays in the renamed folder and can be complete. Confirmed, and it
-  needs no quit. Checked on main (`18aa078e2`) by reading the code (`crates/farhelm-helm-client/src/transfers.rs`,
-  `write_private_atomically`), not reproduced. R-BX66A requires removing the file on any failure. Bucket: `highest`,
-  provisionally: only the user's own account can read the file.
-- Decision: One question settled 3 findings: "Should Farhelm close three gaps that leave a credential in place longer
-  than you asked?" The maintainer chose "Close all three" on 2026-12-28 and agreed with the council's opinion. For this
-  finding that means `fix code`. The option said: "For item 15, a failed export empties the file it can no longer find
-  by name."
-- Completion criteria: When an export fails and its temporary file can't be removed by name, the file is emptied through
-  the handle Farhelm still has. Never touch an export that was put in place. Accepted remainders, as shown to the
-  maintainer: an empty hidden file, and the full one if the user quits in the same moment as the rename. A test renames
-  the folder during the write.
-- Execution: planned in `plans/queue/credential-copy-cleanup.md`
-
 ## trailing-bulk-replace-warning-below-fold.md
 
 - Outcome: `fix spec+code`

@@ -33,6 +33,11 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   maintainer approved the rule's new wording the same day. Source: triage outcome
   `quit-leaves-partial-credential-export.md`, plan `config-transfer-is-safe`.
 
+- 2026-12-28 (R-BX66A): the maintainer chose to empty a failed export's temporary file through its handle when it can't
+  be removed by name. Until then a folder renamed during the export kept a complete copy, possibly with credentials. The
+  leftovers named in the detail were accepted. Source: triage outcome `trailing-moved-export-folder-keeps-copy.md`, plan
+  `credential-copy-cleanup`.
+
 ## Corrections
 
 - 2026-12-11 (R-NVPBC): the summary now names `other` among the detach codes the desktop app reattaches after; it had
