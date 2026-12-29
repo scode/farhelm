@@ -28,7 +28,9 @@ const TOO_LARGE: &str = "Claude's launch settings are too large.";
 
 // Use the SDK's BUILTIN_TOOL_NAMES. Keep ordinary tools and the user's
 // servers. These built-ins could change permissions or folders, schedule
-// future work, or arrange remote execution or delivery.
+// future work, or arrange remote execution or delivery. Version 1 saves
+// this exact list in pending Open commands. Preserve it for adoption
+// when changing the policy in a new adapter version.
 const EXCLUDE: &[&str] = &[
     "EnterPlanMode",
     "ExitPlanMode",
@@ -125,6 +127,42 @@ fn select(plan: &LaunchPlan, active: &str, models: Vec<Json>) -> Result<String, 
     matched.then(|| active.to_owned()).ok_or(MODEL)
 }
 
+/// A replacement supervisor can inherit an unwritten Open. Check
+/// that command against the same launch choices as a fresh handshake.
+/// Keep version 1's mode strings and isolation policy readable even
+/// when a later adapter changes the defaults (R-AE47K).
+pub(super) fn open<'a>(
+    plan: &'a LaunchPlan,
+    cli: &'a str,
+    session: &'a str,
+) -> Result<Command<'a>, &'static str> {
+    if !valid_uuid(session) {
+        return Err(HISTORY);
+    }
+    let target = match plan.conversation.as_deref() {
+        None => Target::Session(session),
+        Some(id) if id == session => Target::Resume(id),
+        Some(_) => return Err(HISTORY),
+    };
+    Ok(Command::Open {
+        cli,
+        cwd: &plan.cwd,
+        target,
+        mode: if plan.guarded {
+            "auto"
+        } else {
+            "bypassPermissions"
+        },
+        model: plan.model.as_deref(),
+        effort: plan.effort.as_deref(),
+        append: plan.system_prompt_append.as_deref(),
+        exclude: EXCLUDE,
+        // Keep ordinary Agent calls. The SDK hook rejects
+        // children in another worktree or a remote environment.
+        exclude_isolation: true,
+    })
+}
+
 impl Setup {
     /// Resolve the SDK only at the global root supplied by the launch shim.
     pub(super) fn begin(
@@ -167,33 +205,9 @@ impl Setup {
         match (self, frame) {
             (Self::Loading { .. }, reply) => {
                 loaded(plan, &reply)?;
-                if !valid_uuid(session) {
-                    return Err(HISTORY);
-                }
-                let target = match plan.conversation.as_deref() {
-                    None => Target::Session(session),
-                    Some(id) if id == session => Target::Resume(id),
-                    Some(_) => return Err(HISTORY),
-                };
-                Command::Open {
-                    cli,
-                    cwd: &plan.cwd,
-                    target,
-                    mode: if plan.guarded {
-                        "auto"
-                    } else {
-                        "bypassPermissions"
-                    },
-                    model: plan.model.as_deref(),
-                    effort: plan.effort.as_deref(),
-                    append: plan.system_prompt_append.as_deref(),
-                    exclude: EXCLUDE,
-                    // Keep ordinary Agent calls. The SDK hook rejects
-                    // children in another worktree or a remote environment.
-                    exclude_isolation: true,
-                }
-                .send(out, OutboundKind::Protocol)
-                .map_err(|_| TOO_LARGE)?;
+                open(plan, cli, session)?
+                    .send(out, OutboundKind::Protocol)
+                    .map_err(|_| TOO_LARGE)?;
                 Ok(Self::Opening {
                     deadline_ms: now_ms.saturating_add(OPEN_MS),
                 })

@@ -13905,6 +13905,14 @@ async fn format_fourteen_acp_golden_checkpoints_are_adopted() {
     adopts_golden_mid_turn(14, "permission-history").await;
 }
 
+/// Sharing the prompt journal with Claude must leave an ACP host's
+/// queued prompts and permission history intact.
+#[tokio::test(flavor = "multi_thread")]
+async fn format_fifteen_acp_golden_checkpoints_are_adopted() {
+    adopts_acp_goldens(15).await;
+    adopts_golden_mid_turn(15, "permission-history").await;
+}
+
 /// Exercise every ACP fixture introduced through the split turn.
 async fn adopts_acp_goldens(format: u16) {
     adopts_golden_launches_and_clears(format).await;
@@ -14111,14 +14119,14 @@ async fn a_saved_switch_cannot_be_ahead_of_its_checkpoint() {
 async fn an_unreadable_checkpoint_leaves_the_host_alone() {
     let host = host(
         "exec cat >/dev/null",
-        b"FHDA\x00\x0ffrom the future".to_vec(),
+        b"FHDA\x00\x10from the future".to_vec(),
     )
     .await;
     let handle = DirectAgentHandle::start(host.config.clone());
     until(&handle, "the refusal", |status| {
         matches!(
             &status.link,
-            Link::Unavailable { stopped: Some(Stopped::NewerCheckpoint), reason, .. } if reason.contains("format 15")
+            Link::Unavailable { stopped: Some(Stopped::NewerCheckpoint), reason, .. } if reason.contains("format 16")
         )
     })
     .await;
@@ -14135,7 +14143,7 @@ async fn an_unreadable_checkpoint_leaves_the_host_alone() {
         .split_once("Delete removes the session and its Farhelm history.")
         .expect("warn before suggesting Delete");
     assert!(advice.contains("try deleting it"));
-    assert!(!refusal.message.contains("checkpoint") && !refusal.message.contains("14"));
+    assert!(!refusal.message.contains("checkpoint") && !refusal.message.contains("16"));
     let (_connection, info) =
         AgentConnection::connect_with(&host.config.socket, ClientDeadlines::default())
             .await
@@ -14340,7 +14348,7 @@ async fn a_host_that_becomes_unusable_ends_its_viewers() {
     let stored = takeover
         .checkpoint(
             info.end,
-            b"FHDA\x00\x0ffrom the future".to_vec(),
+            b"FHDA\x00\x10from the future".to_vec(),
             &mut |_| {},
         )
         .await

@@ -58,6 +58,7 @@ pub(crate) use runtime::{CoreInstall, DirectAgentHandle, DirectEventBatch, Direc
 /// driver's private state independently of the enclosing format number.
 pub(crate) const PROTOCOL_ACP: &str = "acp";
 pub(crate) const PROTOCOL_CODEX: &str = "codex";
+pub(crate) const PROTOCOL_CLAUDE: &str = "claude";
 
 /// Antigravity (Farhelm)'s adapter.
 static ANTIGRAVITY_ACP: antigravity::AntigravityAcp = antigravity::AntigravityAcp;
@@ -186,6 +187,8 @@ enum CheckpointProtocol {
     Acp,
     /// Codex app-server state first appeared in format 11.
     Codex,
+    /// A live Claude SDK Query first appears in format 15.
+    Claude,
 }
 
 impl CheckpointProtocol {
@@ -196,6 +199,7 @@ impl CheckpointProtocol {
         match name {
             PROTOCOL_ACP => Some(Self::Acp),
             PROTOCOL_CODEX => Some(Self::Codex),
+            PROTOCOL_CLAUDE => Some(Self::Claude),
             _ => None,
         }
     }
@@ -207,6 +211,7 @@ fn omit_driver_context(protocol: &str, saved: &mut serde_json::Value) -> bool {
     match CheckpointProtocol::named(protocol) {
         Some(CheckpointProtocol::Acp) => acp::omit_context(saved),
         Some(CheckpointProtocol::Codex) => codex::omit_context(saved),
+        Some(CheckpointProtocol::Claude) => false,
         None => false,
     }
 }
@@ -226,6 +231,12 @@ pub(crate) fn driver_state_fits_format(
     match protocol {
         CheckpointProtocol::Acp => acp::state_fits_format(format, saved),
         CheckpointProtocol::Codex => codex::state_fits_format(format, saved),
+        CheckpointProtocol::Claude => {
+            if format < checkpoint::FORMAT_V15 {
+                return Err("Claude requires format 15".into());
+            }
+            Ok(())
+        }
     }
 }
 

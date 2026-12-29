@@ -164,7 +164,11 @@ impl DirectAgentDriver for Query {
     /// Match the saved FIFO and outstanding SDK IDs against the
     /// runtime's independently stored prompt dispositions.
     fn restore_prompts(&mut self, r: &mut Restored) -> Result<(), String> {
-        self.validate(&r.plan, &r.record)
+        self.validate(&r.plan, &r.record)?;
+        for intent in &r.intents {
+            self.check_write(r, intent)?;
+        }
+        Ok(())
     }
 
     /// Allow a short denial and a prompt on the same step. A callback
@@ -235,6 +239,77 @@ impl DirectAgentDriver for Query {
 }
 
 impl Query {
+    /// Keep malformed checkpoint data out of diagnostics. Core::restore
+    /// binds the decoded driver to its independent record before replay.
+    pub(in crate::direct_agent) fn restore(saved: Value) -> Result<Self, String> {
+        if !saved.is_object() || saved["adapter_version"] != super::wire::VERSION {
+            return Err("Unsupported Claude adapter checkpoint".into());
+        }
+        serde_json::from_value(saved).map_err(|_| "Invalid Claude query checkpoint".into())
+    }
+
+    /// Check a pending write against the launch and its journal identity.
+    /// An acknowledgment can lag behind output, so the turn itself may
+    /// have ended and its record may already have aged out.
+    fn check_write(
+        &self,
+        r: &Restored,
+        intent: &crate::direct_agent::checkpoint::RestoredIntent,
+    ) -> Result<(), &'static str> {
+        use super::wire::{Command, Decision, saved_line};
+        let line = saved_line(&intent.bytes).ok_or(INVALID)?;
+        let id = || {
+            line["id"]
+                .as_str()
+                .filter(|id| super::setup::valid_uuid(id))
+                .ok_or(INVALID)
+        };
+        let expected = match (intent.kind, line["op"].as_str()) {
+            (OutboundKind::Prompt, Some("send")) => {
+                let sdk = id()?;
+                let prompt = intent.prompt_id.as_deref().ok_or(INVALID)?;
+                if intent.client_user_message_id.as_deref() != Some(sdk)
+                    || r.record.get(prompt).is_some_and(|p| match p.state {
+                        PromptState::Sent => !p.read && !self.turns.inputs.matches(prompt, sdk),
+                        // Failure settles unread prompts immediately. The
+                        // host may still own the write until its receipt.
+                        PromptState::Uncertain => self.failure.is_none() || intent.start.is_none(),
+                        PromptState::Waiting
+                        | PromptState::TakenBack
+                        | PromptState::Undelivered
+                        | PromptState::Refused => true,
+                    })
+                {
+                    return Err(INVALID);
+                }
+                Command::Send {
+                    session: &self.session,
+                    id: sdk,
+                    text: line["text"].as_str().ok_or(INVALID)?,
+                }
+            }
+            (OutboundKind::Cancel, Some("interrupt")) => Command::Interrupt,
+            (OutboundKind::Protocol, Some("load")) => Command::Load {
+                root: &self.npm_root,
+                cwd: &r.plan.cwd,
+                resume: r.plan.conversation.as_deref(),
+            },
+            (OutboundKind::Protocol, Some("open")) => {
+                super::setup::open(&r.plan, &self.cli, &self.session)?
+            }
+            (OutboundKind::Protocol, Some("auto")) if r.plan.guarded => Command::Auto,
+            (OutboundKind::Protocol, Some("reply")) => Command::Reply {
+                id: id()?,
+                decision: Decision::Deny,
+            },
+            _ => return Err(INVALID),
+        };
+        if expected.value().map_err(|_| INVALID)? != line {
+            return Err(INVALID);
+        }
+        Ok(())
+    }
+
     /// The launch plan and prompt record are independent of the driver
     /// blob. Reject disagreement before replay can release any input.
     pub(super) fn validate(

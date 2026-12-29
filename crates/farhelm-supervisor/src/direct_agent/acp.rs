@@ -549,7 +549,7 @@ impl LiveModes {
 }
 
 /// The ACP driver's checkpointed state. Part of checkpoint formats 1 to
-/// 14. Format 14 adds live mode evidence. Each format stays frozen,
+/// 15. Format 14 adds live mode evidence. Each format stays frozen,
 /// so a new variant of one of its enums or a new field needs a new format
 /// (`super::checkpoint`; format 2 added [`Phase::Clearing`] and
 /// [`Call::NewConversation`]; format 3 replaced `open_tools` with
@@ -8405,7 +8405,7 @@ enum CarriedChoice {
 /// conversation under a turn.
 ///
 /// Each check is a property every build that writes checkpoints keeps
-/// (formats 1 to 14, R-AE47K), so no session a running host holds is
+/// (formats 1 to 15, R-AE47K), so no session a running host holds is
 /// refused by it:
 ///
 /// - A turn opens only in a ready session: the launch prompt moves the

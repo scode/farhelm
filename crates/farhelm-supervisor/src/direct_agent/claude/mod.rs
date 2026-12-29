@@ -36,6 +36,8 @@ const MODEL: &str = "Claude started with a different model. Work may continue. U
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Query {
+    /// The adapter process stays put across supervisor upgrades.
+    adapter_version: u8,
     run_tag: u64,
     cli: String,
     npm_root: String,
@@ -62,6 +64,7 @@ impl Query {
     /// checkpoint to the runtime. Don't look them up again on adoption.
     pub(super) fn new(run_tag: u64, cli: String, npm_root: String) -> Self {
         Self {
+            adapter_version: wire::VERSION,
             run_tag,
             cli,
             npm_root,
@@ -316,7 +319,12 @@ impl Query {
 mod tests {
     use super::*;
     use crate::direct_agent::driver::DirectAgentDriver;
-    use crate::direct_agent::{checkpoint::tests::fixture_plan, driver::LaunchPlan};
+    use crate::direct_agent::{
+        PROTOCOL_CLAUDE,
+        checkpoint::{self, tests::fixture_plan},
+        driver::{DriverPhase, LaunchPlan},
+        runtime::Core,
+    };
     use farhelm_proto::direct_agent::{DirectAgentInput as Input, IfWaiting, StopTarget};
     use serde_json::json;
 
@@ -333,17 +341,16 @@ mod tests {
         }
     }
 
-    /// Exercise the runtime's admission and write journal. A gap may
-    /// hide a mode switch even when the next line looks like success.
-    #[farhelm_testtrace::test]
-    fn core_gap_withdraws_launch_and_preserves_waiter() {
-        use crate::direct_agent::{checkpoint::tests::stdout, driver::DriverPhase, runtime::Core};
+    /// Stop with the launch prompt assigned and another prompt waiting.
+    /// Keep the setup writes in the journal to exercise delayed receipts.
+    fn assigned_launch() -> (Core, u64, Vec<u8>) {
+        use checkpoint::tests::stdout;
         let plan = LaunchPlan {
             conversation: None,
             ..fixture_plan()
         };
         let driver = Query::new(1, "/bin/claude".into(), "/global".into());
-        let mut core = Core::fresh(plan, "claude", Box::new(driver), vec![]);
+        let mut core = Core::fresh(plan, PROTOCOL_CLAUDE, Box::new(driver), vec![]);
         assert!(core.begin(10));
         core.on_input(send("later"), 11).unwrap();
         let mut offset = 0;
@@ -378,6 +385,139 @@ mod tests {
             serde_json::from_slice::<Value>(&bytes).unwrap()["op"],
             "send"
         );
+        (core, offset, bytes)
+    }
+
+    /// The host's input positions decide whether the replacement sends
+    /// the original bytes or waits for output. Neither path mints a UUID.
+    #[farhelm_testtrace::test]
+    fn adoption_preserves_the_assigned_prompt() {
+        use agent_host::protocol::StdinState;
+        let (mut core, start, bytes) = assigned_launch();
+        let blob = checkpoint::encode(core.checkpoint_body());
+        let end = start + bytes.len() as u64;
+        for (accepted, written) in [(start, start), (end, start), (end, end)] {
+            let saved = checkpoint::decode(&blob).unwrap();
+            let driver = Query::restore(saved.driver.clone()).unwrap();
+            let mut next =
+                Core::restore(saved, core.offset(), Box::new(driver), PROTOCOL_CLAUDE).unwrap();
+            let mut info = checkpoint::tests::info(accepted, written, StdinState::Open);
+            info.end = core.offset();
+            info.checkpoint_offset = info.end;
+            next.reconcile(&info);
+            assert_eq!(next.assign(accepted), accepted == start);
+            assert_eq!(
+                next.next_unsent(),
+                (accepted == start).then(|| (start, bytes.clone()))
+            );
+            assert_eq!(next.status().phase, DriverPhase::Ready);
+        }
+    }
+
+    /// Failure settles a handed-off prompt before its write receipt.
+    /// A replacement must still see the warning and send only the final
+    /// interrupt, even if the host hasn't written the prompt yet.
+    #[farhelm_testtrace::test]
+    fn failure_with_an_outstanding_write_survives_adoption() {
+        use crate::direct_agent::prompts::PromptState;
+        use agent_host::protocol::StdinState;
+
+        for bypass in [false, true] {
+            let (mut core, start, bytes) = assigned_launch();
+            let end = start + bytes.len() as u64;
+            core.mark_sent(start);
+            if bypass {
+                let send: Value = serde_json::from_slice(&bytes).unwrap();
+                let status = json!({"v":1,"type":"event","event":{"type":"system","subtype":"status",
+                    "session_id":send["session"],"permissionMode":"bypassPermissions"}});
+                checkpoint::tests::stdout(&mut core, format!("{status}\n").as_bytes(), 30);
+            } else {
+                core.on_gap(core.offset(), core.offset() + 10, 30);
+            }
+            let phase = core.status().phase;
+            let DriverPhase::Failed(reason) = &phase else {
+                panic!("expected a failed query, got {phase:?}");
+            };
+            if bypass {
+                assert_eq!(reason, MODE);
+            } else {
+                assert!(reason.contains("lost output"), "{reason}");
+            }
+            let blob = checkpoint::encode(core.checkpoint_body());
+            for written in [start, end] {
+                let saved = checkpoint::decode(&blob).unwrap();
+                let pending = saved
+                    .intents
+                    .iter()
+                    .find(|i| i.kind == OutboundKind::Prompt)
+                    .unwrap();
+                assert_eq!(pending.start, Some(start));
+                let id = pending.prompt_id.clone().unwrap();
+                assert_eq!(saved.record.get(&id).unwrap().state, PromptState::Uncertain);
+                let driver = Query::restore(saved.driver.clone()).unwrap();
+                let mut next =
+                    Core::restore(saved, core.offset(), Box::new(driver), PROTOCOL_CLAUDE).unwrap();
+                let mut info = checkpoint::tests::info(end, written, StdinState::Open);
+                info.end = core.offset();
+                info.checkpoint_offset = info.end;
+                next.reconcile(&info);
+                assert_eq!(next.status().phase, phase);
+                assert_eq!(next.status().yolo_latched, bypass);
+                assert_eq!(next.record.get(&id).unwrap().state, PromptState::Uncertain);
+                assert!(next.assign(end));
+                let (position, command) = next.next_unsent().unwrap();
+                assert_eq!(position, end);
+                assert_eq!(
+                    serde_json::from_slice::<Value>(&command).unwrap()["op"],
+                    "interrupt"
+                );
+                next.mark_sent(position);
+                assert!(!next.waits_to_send());
+            }
+        }
+    }
+
+    /// A supervisor must refuse an older header, unknown adapter or
+    /// contradictory write before the host can see any replay.
+    #[farhelm_testtrace::test]
+    fn inconsistent_claude_checkpoint_is_refused() {
+        let (mut core, _, _) = assigned_launch();
+        let mut blob = checkpoint::encode(core.checkpoint_body());
+        let saved = checkpoint::decode(&blob).unwrap();
+        assert_eq!(saved.format, checkpoint::FORMAT_V15);
+        for old in 1..checkpoint::FORMAT_V15 {
+            blob[4..6].copy_from_slice(&old.to_be_bytes());
+            assert!(checkpoint::decode(&blob).is_err());
+            assert!(
+                crate::direct_agent::driver_state_fits_format(old, PROTOCOL_CLAUDE, &saved.driver)
+                    .is_err()
+            );
+        }
+        let mut unknown = saved.driver.clone();
+        unknown["adapter_version"] = 2.into();
+        assert!(Query::restore(unknown).is_err());
+        let mut mismatched = saved.clone();
+        let prompt = mismatched.intents.last_mut().unwrap();
+        assert_eq!(prompt.kind, OutboundKind::Prompt);
+        prompt.client_user_message_id = Some(uuid::Uuid::new_v4().to_string());
+        let mut driver = Query::restore(saved.driver.clone()).unwrap();
+        assert!(driver.restore_prompts(&mut mismatched).is_err());
+        let mut injected = saved.clone();
+        injected
+            .intents
+            .last_mut()
+            .unwrap()
+            .bytes
+            .extend_from_slice(b"{}\n");
+        let mut driver = Query::restore(saved.driver).unwrap();
+        assert!(driver.restore_prompts(&mut injected).is_err());
+    }
+
+    /// Exercise the runtime's admission and write journal. A gap may
+    /// hide a mode switch even when the next line looks like success.
+    #[farhelm_testtrace::test]
+    fn core_gap_withdraws_launch_and_preserves_waiter() {
+        let (mut core, offset, _) = assigned_launch();
         core.on_gap(core.offset(), core.offset() + 10, 30);
         assert!(matches!(core.status().phase, DriverPhase::Failed(_)));
         assert!(core.status().conversation.is_none());
