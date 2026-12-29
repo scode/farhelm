@@ -315,6 +315,9 @@ struct Layer {
     last_focused: Option<WeakFocusHandle>,
     /// Fallback when that control is gone or destructive. For the override on questions see R-BTVHC.
     safe_return: Option<WeakFocusHandle>,
+    /// The first frame hasn't established containment when a warning expires immediately.
+    /// Keep the original start separately because questions can replace `safe_return` with Cancel.
+    opening_start: Option<WeakFocusHandle>,
     /// Where focus goes instead should `opener` be gone when the layer closes ([`return_instead_to`]).
     instead: Option<WeakFocusHandle>,
     /// The layer it was opened from, decided as it opened ([`parent_for_new_layer`], or cleared by its opener through
@@ -1574,6 +1577,7 @@ fn open(
             question_or_menu: menu,
             last_focused: None,
             safe_return: start.as_ref().map(FocusHandle::downgrade),
+            opening_start: start.as_ref().map(FocusHandle::downgrade),
             instead: None,
             parent,
             outlives_parent: false,
@@ -1923,7 +1927,10 @@ fn close_taking(
     // dismissal: the toggle closing its own list (Enter or Space on the pill) must not swallow a quick second press
     // that reopens it.
     let focus_was_inside = closed.iter().any(|layer| {
+        let start = &layer.opening_start;
+        let start = start.as_ref().and_then(WeakFocusHandle::upgrade);
         layer.container.contains_focused(window, cx)
+            || (layer.takes_focus && start.is_some_and(|handle| handle.is_focused(window)))
             || (why == CloseCause::Dismissed
                 && layer
                     .place()
@@ -2907,7 +2914,7 @@ pub fn opened_from_approval_card(id: LayerId, window: &mut Window, cx: &mut App)
         if let Some(layer) = layer {
             layer.parent = None;
             layer.from_card = true;
-            // Either marker can arrive first. Only a raised card warning skips destructive openers (R-EN4P4).
+            // Either marker can arrive first. Together they select CardWarning (R-EN4P4).
             if layer.above_region {
                 layer.returns_to = focus::ReturnTo::CardWarning;
             }

@@ -4,6 +4,9 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## Decisions
 
+- 2026-12-29 (R-RW94D) Returning focus cancels pending moves even before first draw because the layer remembers where
+  focus started. See `trailing-early-tunnel-expiry-leave-enter.md`.
+
 - 2026-12-26 (R-AMSNJ) The maintainer chose to let the user start typing in an empty chat without risking a permission
   grant. Plain letter and digit shortcuts belong to the answers once focused. See R-N40W8 in the root history.
 

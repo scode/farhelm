@@ -65,11 +65,11 @@ stack's trap and restore, and the record of who opened what. Actions and keymap
 - R-FZ5CF: In the open dialog or menu, a move to a control not drawn yet waits as the window's one pending move until a
   frame draws it. An action that resizes the scroll region and requests a redraw can ask a drawn Tab stop to wait for
   fresh bounds the same way. On the page, `focus::focus_control` moves focus at once.
-- R-RW94D: Any other focus move drops the pending move, and area code never schedules a focus move on a frame itself
-  (exception in detail); an action, or an update that takes a control away (pushed, or an answer from the helm), may
-  name where recovery goes for one frame, via `focus::recover_in_layer_to`. For a control under another layer, the
-  update instead uses `layers::return_instead_to`, which holds until that layer closes. Only a safe replacement
-  qualifies on returns under R-EN4P4.
+- R-RW94D: Focus moves other than the coordinator's own recovery drop the pending move. Returning focus on close also
+  drops it. Area code never schedules a focus move on a frame itself. An action, push or helm reply that removes a
+  control may name a recovery target for one frame via `focus::recover_in_layer_to`. Under another layer the update uses
+  `layers::return_instead_to` instead, which holds until that layer closes. Only a safe replacement qualifies on returns
+  under R-EN4P4.
 - R-MGT79: Area code never defers a focus move with `window.defer`. From the action it calls `focus::focus_in_layer` in
   the open dialog or menu, which waits for the frame, or `focus::focus_control` on the page, which moves focus at once.
 - R-60DWB: A dialog or menu opened from a button does not focus that button first; closing follows R-DK175, including
@@ -231,9 +231,6 @@ test:crates/gui/farhelm-gui/src/focus_tests.rs::focus_in_layer_asked_as_its_dial
 
 Any other focus move but the coordinator's own recovery drops the pending move, and so does a layer that took focus
 closing with focus returned, so a newer move wins. Area code never schedules a focus move on a frame itself.
-
-Exception: a dialog closed before its first frame keeps the pending move, harmlessly, since its target is never drawn
-elsewhere.
 
 An action that may remove the control holding focus, in a dialog whose rule sends focus somewhere other than the closest
 remaining control (R-KR9GC; the launcher's template shortcuts send it to the search, R-ESBSE), says so from the action

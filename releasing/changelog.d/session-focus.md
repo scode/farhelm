@@ -9,3 +9,5 @@ answer, discards a recording or cancels an editor with unsaved changes.
 
 If a tunnel request expires while the Quit question is open, cancelling Quit keeps Enter away from Discard on a
 saved recording.
+
+If a tunnel request expires before its warning appears over a Delete question, Enter now cancels instead of deleting.
