@@ -3,5 +3,5 @@
 One line per plan that has not landed, in queue order, oldest first. `plans/AGENTS.md` describes the states; only `scripts/plans-queue.py` changes them, and planning PRs add new `[pending]` (or, when the maintainer asks, `[held]`) lines, at the end unless the maintainer places them elsewhere. A landed plan moves to `plans/REPORTS.md` until the maintainer has reviewed its report. This file is excluded from dprint so a line is never rewrapped.
 
 - [in-flight 44bc83] `claude-conversation.md` — Use Claude Code in the Farhelm agent pane.
-- [complete] `ime-cancel-upload-returned-clear.md` — Keep returned /clear messages literal when an upload finishes during IME composition.
+- [landing 8c9502] `ime-cancel-upload-returned-clear.md` — Keep returned /clear messages literal when an upload finishes during IME composition.
 - [complete] `host-takeover-mid-clear-hold.md` — Return /clear-held chat prompts as unsent drafts when another Farhelm installation takes over a host.
