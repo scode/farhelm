@@ -9,6 +9,10 @@ where a later entry describes one of those decisions at more length, it repeats 
 
 ## Maintainer-confirmed decisions
 
+- 2026-12-28 (R-JZ3D1) The maintainer kept the 2026-10-10 allowance for signalling process numbers recorded in the same
+  run and asked to explain it. Reuse is unlikely during short tests and rechecking throughout the tools would complicate
+  them. See triage outcome `hangup-helper-number-reuse.md`.
+
 - 2026-12-28 (R-EF0DR, R-FF6BP, R-SRER9, R-XRXV5) The maintainer accepted the Linux scope limitation for unsupported
   nested runs. On 2026-12-29 the maintainer confirmed that a clear refusal is warranted only where cheap and trivial.
   See triage outcome `nested-linux-supervisor-scope.md`.

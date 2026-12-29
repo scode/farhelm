@@ -22,9 +22,6 @@ consequences.
 - [`dedicated-hook-receipt-check.md`](dedicated-hook-receipt-check.md) — Uninstall can tell you to delete a file it
   wrongly identifies as an Antigravity plugin folder. Following the advice could delete your own file.
 
-- [`hangup-helper-number-reuse.md`](hangup-helper-number-reuse.md) — On a busy test machine, cleanup can stop an
-  unrelated process if it has inherited a finished helper's process number.
-
 - [`cross-project-pending-host-name.md`](cross-project-pending-host-name.md) — A rare name collision after forgetting a
   host can delete that old sandbox and its sessions while leaving the intended sandbox untracked.
 
