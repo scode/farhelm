@@ -23,18 +23,21 @@ connection for dictation.
 - R-AM5N4: Rebind in Settings to a side-specific modifier, modifier chord or F5–F12, excluding fixed shortcuts. Escape
   cancels rebinding without closing Settings. Keyboard shortcuts shows the current binding on macOS.
 - R-PPJJJ: Choose the system default or pin a microphone from the recording pill, session bar or Settings. Switching
-  works live. Report a missing input without falling back. When a microphone fails, disconnects or can't be replaced,
-  keep what was recorded (R-3J7J9). Choosing a microphone from the kept recording's bar then continues it hands-free.
-  Settings and the session bar only save the choice and switch an already-live recording. An attempt to open one ends
-  after ten minutes with an error and keeps earlier audio (R-2P4J5).
+  works live. Report a missing input without falling back, and offer the other microphones there for as long as the
+  message stays (R-EF4P7). When a microphone fails, disconnects or can't be replaced, keep what was recorded (R-3J7J9).
+  Choosing a microphone from the kept recording's bar then continues it hands-free. Settings and the session bar only
+  save the choice and switch an already-live recording. An attempt to open one ends after ten minutes with an error and
+  keeps earlier audio (R-2P4J5).
 - R-CTAZT: You can edit or reset the preamble. The configuration bundle carries the shortcut and preamble and leaves the
   microphone choice local. Apply the same validation on import, including the 2,000-character ASCII allowlist.
 - R-EF4P7: Only the first real audio buffer turns amber Opening microphone into green Listening. Show the live level and
-  elapsed time without resizing the terminal. Expose both states, and an error or note shown in their place, to
-  assistive technology and announce each as it appears, without the elapsed time or the level. Only while a lone
-  modifier is held to record, show, expose to assistive technology and announce once that another key cancels the
-  recording. Follow the placement, controls, motion and reduced-motion limits below. If saving audio to disk fails while
-  recording, warn and announce it once without disturbing readiness.
+  elapsed time without resizing the terminal. Keep a microphone failure before any audio arrives until the user
+  dismisses it, chooses a microphone, dictates again or leaves (detail). Earlier refusals and “no audio recorded” go by
+  themselves. Expose both states, and an error or note shown in their place, to assistive technology and announce each
+  as it appears, without the elapsed time or the level. Only while a lone modifier is held to record, show, expose to
+  assistive technology and announce once that another key cancels the recording. Follow the placement, controls, motion
+  and reduced-motion limits below. If saving audio to disk fails while recording, warn and announce it once without
+  disturbing readiness.
 - R-2P4J5: An open recording prevents idle auto-suspend. Only Cancel, plain Escape while recording (after keyboard
   capture, focus-taking layers and the half-second guard; also cancel any sidebar drag or Shift sweep), Discard and a
   held modifier's cancel gesture (R-6VHWT) throw speech away. While continuing a kept recording, Cancel and plain Escape
@@ -110,13 +113,14 @@ method already took.
 
 If that press was refused, or its microphone failed before any audio, clear the message as soon as the other key or
 press joins, since the user probably meant to type. Nothing was cancelled, so don't consume the key. A modifier pressed
-and released alone leaves the message up for its usual time.
+and released alone leaves the message up as R-EF4P7 says.
 
 A fresh modifier gesture cannot cancel a prompt already draining its last buffer for sending. Ordinary typing stays live
 in hands-free mode. A chord there cancels only the pending stop. A lone modifier stops hands-free recording on release,
 once it is clear that it wasn't a chord.
 
-enforced_by: test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_hold_waits_for_pcm_then_hands_off_one_wav,
+enforced_by: test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_error_survives_modifier_release,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_hold_waits_for_pcm_then_hands_off_one_wav,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_replace_refuses_new_and_kept_recordings,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_already_active_at_attachment,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_held_command_on_return_cannot_start,
@@ -153,13 +157,15 @@ The recording pill's device chip, the compact button in the session details bar 
 during capture switches microphones without restarting the app. Omit the resting button on Linux.
 
 If the pinned device is missing or disconnects, report it in the recording pill and offer System Default and the other
-connected microphones right there. Never substitute another input silently. If the microphone fails while recording, or
+connected microphones right there. A microphone list opened there never closes because its message timed out. R-EF4P7
+says how long the message stays. Never substitute another input silently. If the microphone fails while recording, or
 opening a replacement fails, keep everything recorded until then and show it as a kept recording (R-3J7J9). Only
 choosing a microphone from the kept recording's bar or pressing Continue resumes it, hands-free. Settings and the
 session details bar only save the choice and switch an already-live recording. Each attempt to open a microphone has a
 ten-minute limit. If it expires, keep the earlier audio and report the error (R-2P4J5).
 
-enforced_by: test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_switch_keeps_the_audio_and_the_limit,
+enforced_by: test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_error_outlasts_the_picker,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_switch_keeps_the_audio_and_the_limit,
 test:crates/gui/farhelm-gui/src/settings/voice_tests.rs::opening_the_list_refreshes_inputs_and_a_refusal_restores_the_pin,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_pill_switches_the_live_microphone_after_save,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_settings_switches_the_live_microphone_after_save,
@@ -203,6 +209,13 @@ it appears. While a lone modifier is held to record, show and expose to assistiv
 cancels the recording. Show this hint only during that hold. In both states, center “Keep holding and press any other
 key to cancel.” below the microphone row without taking focus. Wrap the hint when needed.
 
+If the microphone can't be opened or closed before any audio arrives, keep the error with a Dismiss button until the
+user dismisses it, chooses a microphone, dictates again, leaves the tab or session, loses the connection or the agent
+ends. This includes the message that dictation requires macOS. The ten-minute opening limit leaves a window notice
+instead (R-2P4J5). Later clicks in the same sequence on Dismiss reach nothing it uncovered (R-6V6DF). Another key
+joining a lone modifier still clears it at once (R-6VHWT). Refusals from before the microphone opens, and "no audio
+recorded", go by themselves.
+
 If the recording can't be saved to disk while it goes on, show an amber warning in the indicator that quitting loses it,
 without resizing the terminal. Expose it as a status of its own (`Role::Status`) and announce it once, without
 announcing readiness again.
@@ -214,7 +227,12 @@ level, plus Send and Cancel in hands-free mode. A kept recording takes the same 
 without taking focus. Use the shared one-second clock for elapsed time. Animate only in active windows, at most ten
 times a second, and stay static under reduced motion.
 
-enforced_by: check:scripts/test-install-sh.sh,
+enforced_by: test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_dismiss_spares_the_terminal,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_error_outlasts_the_picker,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_no_audio_expires_without_a_picker,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::voice_error_leaves_room_for_answers,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::voice_error_allows_a_blocking_question,
+check:scripts/test-install-sh.sh,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_a_failed_append_warns_now_and_after_recovery,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_recording_save_warning_leaves_room_for_answers,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_recording_save_warning_fits_before_and_during_a_request,

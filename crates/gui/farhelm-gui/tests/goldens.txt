@@ -884,8 +884,8 @@ linux/version-readout-tooltip--dark.png 23a0f40d3c3abf54cf9a1c52b8e89d03d0a57245
 linux/version-readout-tooltip--light.png 5f447b5a3c011f9f5c4122914733bd2001982dfc
 linux/version-readout-update-ready--dark.png 3a3b7add0b092ccaed69600f28e2115644db04ce
 linux/version-readout-update-ready--light.png ccbe9cd2bf58b0bef79a58289222aa3c65ad3821
-linux/voice-input--dark.png 7cfec4767e2dce27f719aa94a1322b36d0c382d6
-linux/voice-input--light.png a9800f396a34e9440b06a7c560093b74c2eb691e
+linux/voice-input--dark.png 91fb4eb7f7d79642fa17485f68751bcf18b9efbe
+linux/voice-input--light.png 021ceccf00d5043fb47592e98da443e17ca1f4ed
 linux/welcome-dialog--dark.png 932a6af19a0f53cecab2a16043ce1af0af25236a
 linux/welcome-dialog--light.png d83e5349c1ad12fb579956242ee9f711b3ab5a89
 linux/welcome-empty-pane--dark.png 593682b200fa65e18ccbf20ccaf53795506898d4

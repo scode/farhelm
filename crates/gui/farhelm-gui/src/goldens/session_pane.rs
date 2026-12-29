@@ -46,6 +46,7 @@ pub(super) fn voice_input(_: &SceneState, _: &mut Window, cx: &mut App) -> AnyEl
             )
             .child(overlay::draw(
                 phase,
+                matches!(phase, Phase::Error(_)).then(|| overlay::dismiss_button(true)),
                 match phase {
                     Phase::Opening => overlay::Controls::Hint,
                     Phase::Listening { .. } => overlay::Controls::Buttons,
@@ -100,6 +101,7 @@ pub(super) fn voice_input(_: &SceneState, _: &mut Window, cx: &mut App) -> AnyEl
                         "Microphone disconnected. Choose another microphone or System Default."
                             .into(),
                     ),
+                    Some(overlay::dismiss_button(false)),
                     overlay::Controls::Neither,
                     Some("Unavailable".into()),
                     overlay::Placement::AboveComposer {
@@ -122,6 +124,7 @@ pub(super) fn voice_input(_: &SceneState, _: &mut Window, cx: &mut App) -> AnyEl
                 .bg(theme::color(theme::DARK.bg_0))
                 .child(overlay::draw(
                     &Phase::Opening,
+                    None,
                     overlay::Controls::Buttons,
                     Some("System Default".into()),
                     overlay::Placement::AboveComposer {

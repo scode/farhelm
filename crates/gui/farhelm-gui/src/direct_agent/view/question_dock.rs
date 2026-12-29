@@ -601,7 +601,10 @@ impl DirectAgentView {
             || self.history.is_some()
             || self.attachments.read(cx).draft_uploads() > 0
             || self.paste.as_ref().is_some_and(|paste| !paste.is_ready())
-            || crate::voice::overlay::for_surface(cx.entity_id(), cx).is_some()
+            || crate::voice::overlay::for_surface(cx.entity_id(), cx).is_some_and(|status| {
+                use crate::voice::controller::Phase;
+                matches!(status.phase, Phase::Opening | Phase::Listening { .. })
+            })
             || actions::key_capture_armed(cx)
             || self.slash.is_open(window, cx)
             || state.is_some_and(|state| state.holds_marked_text(cx))

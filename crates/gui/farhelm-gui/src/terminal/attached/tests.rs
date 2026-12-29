@@ -12746,6 +12746,35 @@ fn repeated_clicks_on_upload_dismiss_leave_the_terminal_alone() {
     }
 }
 
+/// Closing the microphone error exposes a live terminal. A second click
+/// belongs to Dismiss, but a fresh press at that cell must still reach the host.
+#[test]
+fn voice_dismiss_absorbs_the_second_grid_click() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        h.attach_reporting("click");
+        let owner = h.owner.clone();
+        h.cx.update(|_, cx| crate::voice::controller::show_microphone_error(owner.entity_id(), cx));
+        settle(h.cx);
+        let at = test_support::center(h.cx, "voice-dismiss");
+        h.nth_click_at(at, 1, Modifiers::none());
+        assert!(!test_support::drawn(h.cx, "voice-dismiss"));
+        let cell = h
+            .read(|owner, cx| owner.link_cell(at, cx))
+            .expect("the button covered a cell");
+        h.nth_click_at(at, 2, Modifiers::none());
+        assert!(h.sent().is_empty());
+        h.nth_click_at(at, 1, Modifiers::none());
+        assert_eq!(
+            h.sent(),
+            [
+                report(MouseEventKind::Down, 0, cell),
+                report(MouseEventKind::Up, 0, cell)
+            ]
+        );
+    });
+}
+
 /// After a keyboard tab switch the first press of a new double-click can
 /// land elsewhere. A retained terminal must let its second press select.
 #[test]
