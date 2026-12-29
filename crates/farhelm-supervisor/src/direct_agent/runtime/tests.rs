@@ -13998,7 +13998,10 @@ receive reply
 complete
 event '"type":"result","result_index":0,"queued_turn_count":0,"is_error":false,"subtype":"success"'
 prompt
+event '"type":"assistant","blocks":[{"type":"tool_use","id":"shell","name":"Bash","input":{"command":"pwd"}}]'
+event '"type":"user","parent_tool_use_id":"child","blocks":[{"type":"tool_result","tool_use_id":"shell","content":"wrong"}]'
 receive interrupt
+event '"type":"user","blocks":[{"type":"tool_result","tool_use_id":"shell","interrupted":true,"content":"partial"}]'
 complete
 echo '{"v":1,"type":"interrupt","queued":[],"failed":false}'
 event '"type":"result","result_index":1,"queued_turn_count":0,"is_error":true,"subtype":"error_during_execution","terminal_reason":"aborted_streaming"'
@@ -14008,10 +14011,11 @@ while IFS= read -r line; do :; done
 /// A new runtime must recover the running turn from the checkpoint
 /// and journal. Starting over could run the launch prompt's tool twice
 /// and lose the viewer's ability to interrupt the second prompt.
-/// The peer withholds the correction until that interrupt so only
-/// the replacement runtime can update the partial reply.
+/// The peer withholds the correction and the root tool result until
+/// that interrupt. A child's result under the same ID mustn't close it.
 #[tokio::test(flavor = "multi_thread")]
 async fn claude_adopts_the_second_turn_without_repeating_input() {
+    use farhelm_proto::direct_agent::{ToolBody, ToolOutcome};
     let mut host = host(CLAUDE_PEER, golden_blob(15, "claude-initial")).await;
     host.config.kind = AgentKind::ClaudeDirect;
     let first = DirectAgentHandle::start(host.config.clone());
@@ -14033,6 +14037,10 @@ async fn claude_adopts_the_second_turn_without_repeating_input() {
         core.record.get("second").is_some_and(|p| p.read)
             && core.transcript.events().any(|e| {
                 matches!(e,
+                DirectAgentOutput::ToolCallStarted { title, .. } if title == "pwd")
+            })
+            && core.transcript.events().any(|e| {
+                matches!(e,
                 DirectAgentOutput::AssistantTextDelta { text, .. } if text == "working")
             })
     })
@@ -14050,6 +14058,14 @@ async fn claude_adopts_the_second_turn_without_repeating_input() {
     })
     .await;
     let (adopted, mut live, seen, _) = next.attach().unwrap();
+    let tool = transcript_of(&adopted)
+        .into_iter()
+        .find_map(|e| match e {
+            DirectAgentOutput::ToolCallStarted { id, title, .. } if title == "pwd" => Some(id),
+            _ => None,
+        })
+        .unwrap();
+    assert_ne!(tool, "shell");
     let replies: Vec<_> = transcript_of(&adopted)
         .into_iter()
         .filter_map(|e| match e {
@@ -14081,6 +14097,9 @@ async fn claude_adopts_the_second_turn_without_repeating_input() {
             ..
         }
     )));
+    assert!(events.iter().any(|e| matches!(e,
+        DirectAgentOutput::ToolCallFinished { id, outcome: ToolOutcome::Cancelled, body: Some(parts), exit_code: None, .. }
+        if id == &tool && matches!(parts.as_slice(), [ToolBody::Text { text }] if text == "partial"))));
     assert!(events.iter().any(|e| matches!(e,
         DirectAgentOutput::AssistantTextDelta { item_id, text, revision: new, replace: true, .. }
         if item_id == two && text == "corrected" && new > revision)));

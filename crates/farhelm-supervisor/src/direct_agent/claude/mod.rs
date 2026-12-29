@@ -5,6 +5,7 @@ mod queue;
 mod replies;
 mod runtime;
 mod setup;
+mod tools;
 mod turns;
 mod wire;
 
@@ -54,6 +55,8 @@ pub(super) struct Query {
     turns: Turns,
     #[serde(default, skip_serializing_if = "Replies::is_empty")]
     replies: Replies,
+    #[serde(default, skip_serializing_if = "tools::Tools::is_empty")]
+    tools: tools::Tools,
     queue: super::prompts::PromptQueue,
     /// The runtime reserves this ID before the handshake starts. Once
     /// released, the queue or the turn owns it across adoption.
@@ -82,6 +85,7 @@ impl Query {
             clear_available: false,
             turns: Turns::default(),
             replies: Replies::default(),
+            tools: tools::Tools::default(),
             confirmed: false,
             yolo_latched: false,
             failure: None,
@@ -149,6 +153,7 @@ impl Query {
             self.drop_waiting(out);
             out.withdraw_unsent = true;
             self.replies.finish(out);
+            self.tools.end(self.run_tag, out);
             self.turns.fail(mode_conflict, out);
             out.notice(NoticeKind::Error, reason.into());
         }
@@ -272,8 +277,14 @@ impl Query {
         {
             return Err(MISMATCH);
         }
+        // A user envelope may omit the session, but then we can't
+        // safely attribute any tool results it contains.
+        let answers_tool = kind == "user"
+            && event["blocks"]
+                .as_array()
+                .is_some_and(|blocks| blocks.iter().any(|b| b["type"] == "tool_result"));
         if !child
-            && (system || matches!(kind, "result" | "assistant" | "stream_event"))
+            && (system || answers_tool || matches!(kind, "result" | "assistant" | "stream_event"))
             && event["session_id"].is_null()
         {
             return Err(INVALID);
@@ -324,6 +335,7 @@ impl Query {
         self.confirmed |= self.turns.observe(&event, &self.session, out)?;
         if root {
             self.replies.observe(self.run_tag, &event, out)?;
+            self.tools.observe(self.run_tag, &event, out)?;
         }
         Ok(())
     }
@@ -1106,6 +1118,61 @@ pub(crate) mod tests {
                 Event::TurnFinished { .. }
             ]
         ));
+    }
+
+    /// Neither a child's result nor a missing session can settle a
+    /// root call. After adoption, losing the stream or the whole
+    /// Query retires the row exactly once, without guessing when it ended.
+    #[farhelm_testtrace::test]
+    fn root_tool_survives_until_gap_or_exit() {
+        use crate::direct_agent::driver::SessionEnd;
+        use farhelm_proto::direct_agent::{DirectAgentOutput as Event, ToolOutcome};
+        let (plan, mut q) = opening();
+        step(
+            &mut q,
+            &plan,
+            json!({"type":"mode","mode":"auto","refused":false}),
+        );
+        let session = q.session.clone();
+        let start = step(
+            &mut q,
+            &plan,
+            json!({"type":"event","event":{
+            "type":"assistant","session_id":session,"uuid":"a","blocks":[
+                {"type":"tool_use","id":"r","name":"Read","input":{"file_path":"/a"}}
+            ]}}),
+        );
+        let Some(Event::ToolCallStarted { id, .. }) = start.events.last() else {
+            panic!("expected an open root call");
+        };
+        let mut result = json!({"type":"user","blocks":[{"type":"tool_result","tool_use_id":"r"}]});
+        let mut out = Effects::observed(30);
+        assert_eq!(q.observe(result.clone(), &plan, &mut out), Err(INVALID));
+        result["session_id"] = json!(session);
+        result["agent_id"] = json!("child");
+        q.observe(result, &plan, &mut out).unwrap();
+        assert!(out.events.is_empty());
+        for gap in [false, true] {
+            let mut adopted = restore(&q);
+            let mut out = Effects::observed(40);
+            if gap {
+                adopted.on_gap(&[], &plan, 40, &mut out);
+                assert!(
+                    out.events
+                        .iter()
+                        .any(|e| matches!(e, Event::ToolCallFinished { .. }))
+                );
+            }
+            adopted.on_end(SessionEnd::AgentEnded, 40, &mut out);
+            let mut finishes = out
+                .events
+                .iter()
+                .filter(|e| matches!(e, Event::ToolCallFinished { .. }));
+            assert!(matches!(finishes.next(), Some(Event::ToolCallFinished {
+                id: retired, outcome: ToolOutcome::Cancelled, finished_at_ms: None, ..
+            }) if retired == id));
+            assert!(finishes.next().is_none());
+        }
     }
 
     /// An actual switch to bypass must survive the error and

@@ -669,8 +669,8 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
   headers even if null. Discard an unusable reading without losing the session. Preserve whether lost output or an early
   resumed goal could hide a turn-only reroute. Refuse this flag under earlier headers even if false or null (detail).
   Format 14 adds optional run-scoped permission history. Write format 15. Only format 15 can name Claude. Preserve the
-  adapter version, setup, session, mode evidence, queue, SDK input UUIDs and reply identities across adoption. Check
-  writes before replay (detail).
+  adapter version, setup, session, mode evidence, queue, SDK input UUIDs, reply and tool identities across adoption.
+  Check writes before replay (detail).
 - R-HADPJ: Refuse an unreadable checkpoint (one a newer supervisor wrote, or a malformed, truncated or hostile blob)
   without a panic and leave its host untouched (authoritative Unknown unless Error applies under R-BDDCN); an unreadable
   or unfittable event in a readable checkpoint becomes one notice, never a silent gap.
@@ -684,7 +684,7 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
   fits one event. Bound the Codex decision and worker records independently of the transcript. Keep up to 64 surfaced
   and 64 candidate MCP failures. Count ACP content parts Farhelm can't read or show in `omitted_parts`, except parts
   dropped because the stream can't carry their paths. Omit whole-call totals if any diff is unreadable.
-  Bound Claude's unread UUID links by the prompt record and its commands by the adapter frame limit. Bound reply tracking separately
+  Bound Claude's unread UUID links by the prompt record and its commands by the adapter frame limit. Bound reply and tool tracking
   (limits in detail).
 
 **What the user does reaches the agent once**
@@ -778,18 +778,19 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
 
 - R-ZE9PQ: Take the snapshot, prompt record and undelivered list under the attachments lock that replaces the old
   viewer. Replace or withdraw an entire reply or thought by ID. Match Claude text by message and block order and mark
-  incomplete replies (detail). Withhold restricted Codex answers, including their questions. Show up to three linked
-  workers and an overflow count outside history. Attach serves one snapshot, the record and list in `Prompts` messages,
-  `ReplayComplete`, then live events, only while connected to the host (refused before takeover otherwise, with the
-  link's reason, or as not found with the way out once the host is gone, and refused to retry while a cleared
-  conversation, a change of root confirmation, a queue removal or prompt return awaits publication). Detach viewers on
-  re-adoption, a host refused for good or gone, Restart, transcript replacement or a refusal that won't fit the backlog.
-  `PromptsSaved` is live only. Phase, queue, pending-change and turn uncertainty changes are live only. The snapshot
-  supplies all four, including lost continuity even without a retained gap. Keep the uncertain turn's start for identity
-  and omit elapsed time through its end. Pass over stdout and gaps after the exit, or once the protocol stream closed or
-  was given up on with an Error (ordering in detail). In snapshots and live metadata, drop context before it costs any
-  other data. Omit it from both and skip usage-only updates unless the full metadata fits a live update with the largest
-  pair (detail). Withhold viewer events and refuse attachment for retry during live permission publication.
+  incomplete replies. Join Claude tool results by scope and call ID (detail). Withhold restricted Codex answers,
+  including their questions. Show up to three linked workers and an overflow count outside history. Attach serves one
+  snapshot, the record and list in `Prompts` messages, `ReplayComplete`, then live events, only while connected to the
+  host (refused before takeover otherwise, with the link's reason, or as not found with the way out once the host is
+  gone, and refused to retry while a cleared conversation, a change of root confirmation, a queue removal or prompt
+  return awaits publication). Detach viewers on re-adoption, a host refused for good or gone, Restart, transcript
+  replacement or a refusal that won't fit the backlog. `PromptsSaved` is live only. Phase, queue, pending-change and
+  turn uncertainty changes are live only. The snapshot supplies all four, including lost continuity even without a
+  retained gap. Keep the uncertain turn's start for identity and omit elapsed time through its end. Pass over stdout and
+  gaps after the exit, or once the protocol stream closed or was given up on with an Error (ordering in detail). In
+  snapshots and live metadata, drop context before it costs any other data. Omit it from both and skip usage-only
+  updates unless the full metadata fits a live update with the largest pair (detail). Withhold viewer events and refuse
+  attachment for retry during live permission publication.
 - R-HCKBW: Hold the attachments lock from ownership check through delivery, and refuse input from an attachment made
   before the runtime last rebuilt its state from a checkpoint or a clear last opened a conversation (a stop aimed at a
   queued prompt from one does nothing, silently). Runtime refusals go to that viewer alone, naming the prompt, the
@@ -1017,6 +1018,8 @@ last revision after splitting a long append (R-PS4ZX). Use the same adjacency ru
 
 For Claude, keep the run's reply number and revision counters across retries and adoption. Save the current stream's
 text block indexes and their item numbers, including stopped blocks awaiting completion. Refuse aliased item numbers.
+Keep the tool counter and each open root call's number, SDK ID, assistant message UUID and tool name. Reject duplicate
+call IDs and numbers. Several calls can belong to one assistant message.
 
 Codex identifies an item within a turn. Keep the mapping from turn and item to the supervisor's number, its kind,
 revision, open or closed state, observed start and any summary indices and preview still needed (R-PS4ZX). Keep the next
@@ -1307,6 +1310,10 @@ Keep at most 256 recent Claude reply event IDs for duplicate detection and 256 c
 Ignore unknown or evicted retraction targets. Refuse more than 256 pending text blocks in one attempt. Bound each
 identifier to 256 bytes. Keep reply text only in the transcript.
 
+Keep up to 256 open Claude root calls and 256 recent result envelope IDs. Bound IDs, including assistant message UUIDs,
+and tool names to 256 bytes. On overflow retire the oldest open call without a finish time and warn that the work may
+continue.
+
 The host refuses a checkpoint over 16 MiB, and a refused checkpoint would stall write-ahead delivery (R-650Q4), so the
 budget (12 MiB) stays well below that. Trimming the transcript past its 2 MiB / 8192-event bound always drops the oldest
 events first and marks the drop, including startup checkout-preparation notices while the run is starting or failed
@@ -1422,7 +1429,8 @@ enforced_by: test:codex/requests/tests.rs::the_grant_has_its_own_byte_bound,
 test:acp/tests.rs::unshown_tool_parts_preserve_only_known_diff_totals,
 test:acp/tests.rs::an_edit_with_an_overlong_path_still_counts_toward_the_total,
 test:transcript.rs::an_uncounted_diff_stays_uncounted_through_the_event_bound,
-test:claude/replies.rs::bounded_reply_history, test:codex/requests/tests.rs::overflow_preserves_every_earlier_wait,
+test:claude/replies.rs::bounded_reply_history, test:claude/tools.rs::bounded_open_tools,
+test:codex/requests/tests.rs::overflow_preserves_every_earlier_wait,
 test:transcript.rs::a_replacement_rewrites_only_its_item,
 test:transcript.rs::an_oversized_replacement_stays_one_revision,
 test:codex/projection/tests.rs::withdrawals_survive_eviction_and_adoption,
@@ -2766,6 +2774,12 @@ its message, even across stream stop. Show unmatched answers separately. Never a
 interrupted or incomplete previews and keep the preview when the final text was omitted. Withdraw tracked answers by the
 SDK event IDs Claude supersedes or retracts. A fallback alone doesn't identify the affected reply.
 
+Show a root tool from its complete assistant block. Only a root result for that open ID can finish it. Ignore duplicate
+result envelopes in the retained window. A launch in the background, a detached request or a staged edit doesn't
+establish completion. Keep the call open when the result lacks the flags needed to tell. Refuse a root tool result
+without a session. Never infer command status from text. Mark omitted output. Retire open calls when Claude retracts
+their assistant message, on loss or on exit (R-MG4R6).
+
 For Codex, match root items by turn and item, even between turns or after another turn has started. The prompt record
 handles echoes of the user's own submissions (R-ACCKR). Only a matching open item takes a delta. An `agentMessage`
 snapshot replaces the preview, including any questions. An unchanged completion with a complete preview adds no text and
@@ -2889,7 +2903,9 @@ unverified display pair with it.
 
 enforced_by: test:transcript.rs::subagents_give_way_before_pending_decisions,
 test:claude/replies.rs::completions_follow_text_openings, test:claude/replies.rs::fallback_withdraws_only_named_replies,
-test:claude/mod.rs::unfinished_reply_precedes_turn_end,
+test:claude/mod.rs::unfinished_reply_precedes_turn_end, test:claude/tools.rs::reused_call_after_adoption,
+test:claude/tools.rs::background_flags_belong_to_the_tool, test:claude/tools.rs::withdraw_open_calls_by_message,
+test:claude/tools.rs::ambiguous_results_and_refused_agent, test:claude/mod.rs::root_tool_survives_until_gap_or_exit,
 test:transcript.rs::fitting_keeps_selection_ids_until_their_options_are_cut,
 test:codex/children.rs::early_activity_requires_ancestry_and_keeps_the_first_clock,
 test:codex/children.rs::only_linked_children_compete_for_pins,

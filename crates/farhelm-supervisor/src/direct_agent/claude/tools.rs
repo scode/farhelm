@@ -1,0 +1,507 @@
+//! Root tool calls. A user message can carry results for several
+//! calls. Only the tool ID joins them, never the order or the text.
+//! These rows are for display. A permission decision needs its own
+//! complete input even when the transcript still has the call.
+
+use super::{Effects, INVALID, NoticeKind};
+use crate::direct_agent::transcript::{clamp_label, fit_body, wire_path};
+use farhelm_proto::direct_agent::{
+    DirectAgentOutput as Event, ToolBody, ToolKind, ToolLocation, ToolOutcome,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::{HashSet, VecDeque};
+
+const LIMIT: usize = 256;
+
+/// Keep only what a later result needs. The command, paths and
+/// output live in the transcript and can age out independently.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Call {
+    sdk: String,
+    /// A fallback retracts whole assistant messages, possibly several calls at once.
+    owner: String,
+    number: u64,
+    name: String,
+}
+
+impl Call {
+    /// A saved row can outlive this process and several later
+    /// launches. Keep the run tag even when the SDK ID looks unique.
+    fn id(&self, run: u64) -> String {
+        format!("c{run:016x}-{}", self.number)
+    }
+
+    /// Losing track of a call doesn't tell us when the work ended.
+    fn retire(self, run: u64, out: &mut Effects) {
+        out.event(Event::ToolCallFinished {
+            id: self.id(run),
+            outcome: ToolOutcome::Cancelled,
+            finished_at_ms: None,
+            exit_code: None,
+            body: None,
+            diff_totals: None,
+            omitted_parts: 0,
+        });
+    }
+}
+
+/// Claude may reuse an ID after a call finishes. Keep the run
+/// counter even with nothing open, and remember recent result
+/// envelopes so a replay can't finish the new call.
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Tools {
+    last: u64,
+    open: VecDeque<Call>,
+    results: VecDeque<String>,
+}
+
+/// Bound each opaque string independently of the adapter frame.
+/// A checkpoint can contain identifiers from hundreds of frames.
+fn valid(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 256 && !id.chars().any(char::is_control)
+}
+
+impl Tools {
+    /// Preserve the original format 15 fixtures until the first call.
+    /// An empty list alone doesn't mean the counter is disposable.
+    pub(super) fn is_empty(&self) -> bool {
+        self.last == 0 && self.results.is_empty()
+    }
+
+    /// Both ends of the join must be unique on adoption. The oldest
+    /// call comes first so eviction has the same result after a restart.
+    pub(super) fn validate(&self) -> Result<(), &'static str> {
+        let mut ids = HashSet::new();
+        let mut previous = 0;
+        if self.open.len() > LIMIT
+            || self.results.len() > LIMIT
+            || self.results.iter().any(|id| !valid(id))
+        {
+            return Err(INVALID);
+        }
+        for c in &self.open {
+            if !valid(&c.sdk)
+                || !valid(&c.owner)
+                || !valid(&c.name)
+                || !ids.insert(&c.sdk)
+                || c.number <= previous
+                || c.number > self.last
+            {
+                return Err(INVALID);
+            }
+            previous = c.number;
+        }
+        Ok(())
+    }
+
+    /// The Query has already checked the session and excluded children.
+    /// Partial input JSON and progress never establish a call.
+    pub(super) fn observe(
+        &mut self,
+        run: u64,
+        e: &Value,
+        out: &mut Effects,
+    ) -> Result<(), &'static str> {
+        // A fallback has no blocks. Retire its calls before processing
+        // any replacement, which can reuse the same tool IDs.
+        let withdrawn = match e["type"].as_str() {
+            Some("assistant") => e["supersedes"].as_array(),
+            Some("system") if e["subtype"] == "model_refusal_fallback" => {
+                e["retracted_message_uuids"].as_array()
+            }
+            _ => None,
+        };
+        if let Some(ids) = withdrawn {
+            let ids: HashSet<_> = ids.iter().filter_map(Value::as_str).collect();
+            for i in (0..self.open.len()).rev() {
+                if ids.contains(self.open[i].owner.as_str()) {
+                    self.open.remove(i).expect("in range").retire(run, out);
+                }
+            }
+        }
+        let Some(blocks) = e["blocks"].as_array() else {
+            return Ok(());
+        };
+        if e["type"] == "assistant" && e["error"].is_null() {
+            for b in blocks.iter().filter(|b| b["type"] == "tool_use") {
+                self.start(run, e["uuid"].as_str().ok_or(INVALID)?, b, out)?;
+            }
+        } else if e["type"] == "user" && blocks.iter().any(|b| b["type"] == "tool_result") {
+            if let Some(uuid) = e["uuid"].as_str() {
+                if !valid(uuid) {
+                    return Err(INVALID);
+                }
+                if self.results.iter().any(|id| id == uuid) {
+                    return Ok(());
+                }
+                if self.results.len() == LIMIT {
+                    self.results.pop_front();
+                }
+                self.results.push_back(uuid.into());
+            }
+            // The SDK supplies one set of flags for the whole message.
+            let results = blocks.iter().filter(|b| b["type"] == "tool_result");
+            let multiple = results.clone().nth(1).is_some();
+            for b in results {
+                self.result(run, b, multiple, out)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// A repeated start can't reset the clock or change the tool
+    /// whose result fields we expect.
+    fn start(
+        &mut self,
+        run: u64,
+        owner: &str,
+        b: &Value,
+        out: &mut Effects,
+    ) -> Result<(), &'static str> {
+        if !valid(owner) {
+            return Err(INVALID);
+        }
+        let sdk = b["id"].as_str().filter(|s| valid(s)).ok_or(INVALID)?;
+        let name = b["name"].as_str().filter(|s| valid(s)).ok_or(INVALID)?;
+        if let Some(c) = self.open.iter().find(|c| c.sdk == sdk) {
+            return if c.name == name { Ok(()) } else { Err(INVALID) };
+        }
+        self.last = self.last.checked_add(1).ok_or(INVALID)?;
+        if self.open.len() == LIMIT {
+            self.open.pop_front().unwrap().retire(run, out);
+            out.notice(
+                NoticeKind::Warning,
+                "Farhelm lost track of an earlier Claude tool call. It may still be running."
+                    .into(),
+            );
+        }
+        let call = Call {
+            sdk: sdk.into(),
+            owner: owner.into(),
+            number: self.last,
+            name: name.into(),
+        };
+        let input = &b["input"];
+        let (kind, detail) = match name {
+            "Bash" => (ToolKind::Execute, "command"),
+            "Read" => (ToolKind::Read, "file_path"),
+            "Edit" | "Write" => (ToolKind::Edit, "file_path"),
+            "Glob" | "Grep" => (ToolKind::Search, "pattern"),
+            "WebSearch" => (ToolKind::Search, "query"),
+            "WebFetch" => (ToolKind::Fetch, "url"),
+            _ => (ToolKind::Other, ""),
+        };
+        let value = input[detail]
+            .as_str()
+            .filter(|s| !s.is_empty() && !detail.is_empty());
+        let title = if b["omitted"] == true {
+            format!("{name} (input omitted)")
+        } else {
+            clamp_label(value.unwrap_or(name))
+        };
+        let mut locations = vec![];
+        if detail == "file_path"
+            && let Some(path) = value.and_then(wire_path)
+        {
+            locations.push(ToolLocation { path, line: None });
+        }
+        out.event(Event::ToolCallStarted {
+            id: call.id(run),
+            started_at_ms: out.event_time,
+            kind,
+            title,
+            locations,
+            body: vec![],
+            diff_totals: None,
+            omitted_parts: 0,
+        });
+        self.open.push_back(call);
+        Ok(())
+    }
+
+    /// A task launch can return before the work finishes. Only
+    /// interpret the SDK's flags for tools that define them. An MCP
+    /// server can return an object with the same field names.
+    fn result(
+        &mut self,
+        run: u64,
+        b: &Value,
+        multiple: bool,
+        out: &mut Effects,
+    ) -> Result<(), &'static str> {
+        let sdk = b["tool_use_id"]
+            .as_str()
+            .filter(|s| valid(s))
+            .ok_or(INVALID)?;
+        let Some(index) = self.open.iter().position(|c| c.sdk == sdk) else {
+            return Ok(());
+        };
+        let c = &self.open[index];
+        let failed = match b.get("is_error") {
+            None => false,
+            Some(v) => v.as_bool().ok_or(INVALID)?,
+        };
+        let interrupted = c.name == "Bash" && b["interrupted"] == true;
+        let pending = match c.name.as_str() {
+            // BashOutput always has an interrupted flag. Without it
+            // we can't tell a foreground result from a launch receipt.
+            "Bash" => multiple || b["background"] == true || !b["interrupted"].is_boolean(),
+            "WebFetch" | "WebSearch" => multiple || b["detached"] == true,
+            "Edit" | "Write" => multiple || b["staged"] == true,
+            "Monitor" => true,
+            // A handback and a launch can both have result text.
+            "Agent" | "Task" => true,
+            _ => false,
+        };
+        let id = c.id(run);
+        let mut parts = vec![];
+        if failed || !matches!(c.name.as_str(), "Agent" | "Task") {
+            if let Some(text) = b["content"].as_str().filter(|s| !s.is_empty()) {
+                parts.push(ToolBody::Text { text: text.into() });
+            }
+            if b["truncated"] == true || b["omitted"] == true {
+                parts.push(ToolBody::Text {
+                    text: "[some tool output omitted]".into(),
+                });
+            }
+        }
+        let (body, diff_totals, omitted_parts) = fit_body(parts);
+        if pending && !failed {
+            if !body.is_empty() {
+                out.event(Event::ToolCallUpdated {
+                    id,
+                    title: None,
+                    locations: None,
+                    body: Some(body),
+                    diff_totals,
+                    omitted_parts,
+                });
+            }
+            return Ok(());
+        }
+        self.open.remove(index);
+        let outcome = if interrupted {
+            ToolOutcome::Cancelled
+        } else if failed {
+            ToolOutcome::Failed
+        } else {
+            ToolOutcome::Completed
+        };
+        out.event(Event::ToolCallFinished {
+            id,
+            finished_at_ms: out.event_time,
+            outcome,
+            // BashOutput has a prose interpretation, no numeric status.
+            exit_code: None,
+            body: Some(body),
+            diff_totals,
+            omitted_parts,
+        });
+        Ok(())
+    }
+
+    /// A turn can finish before a background call. Loss of the
+    /// Query itself ends all observations, even between turns.
+    pub(super) fn end(&mut self, run: u64, out: &mut Effects) {
+        for c in self.open.drain(..) {
+            c.retire(run, out);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    /// A replay under a recycled ID mustn't end a later call. Keep
+    /// the SDK's error flag even when the text looks like success.
+    #[farhelm_testtrace::test]
+    fn reused_call_after_adoption() {
+        let mut tools = Tools::default();
+        let mut out = Effects::observed(5);
+        let start = json!({"id":"x","name":"Read","input":{"file_path":"/a"}});
+        tools.start(1, "a", &start, &mut out).unwrap();
+        tools.start(1, "a", &start, &mut out).unwrap();
+        let result = json!({"type":"user","uuid":"one","blocks":[{
+            "type":"tool_result","tool_use_id":"x","content":"success","is_error":true
+        }]});
+        tools.observe(1, &result, &mut out).unwrap();
+        tools.start(1, "b", &start, &mut out).unwrap();
+        let mut tools: Tools =
+            serde_json::from_value(serde_json::to_value(tools).unwrap()).unwrap();
+        tools.validate().unwrap();
+        tools.observe(1, &result, &mut out).unwrap();
+        tools.end(1, &mut out);
+        assert!(matches!(out.events.as_slice(), [
+            Event::ToolCallStarted { id: first, started_at_ms: Some(5), locations, .. },
+            Event::ToolCallFinished { id: failed, outcome: ToolOutcome::Failed, finished_at_ms: Some(5), .. },
+            Event::ToolCallStarted { id: next, .. },
+            Event::ToolCallFinished { id: retired, outcome: ToolOutcome::Cancelled, finished_at_ms: None, .. },
+        ] if first == failed && next == retired && first != next && locations[0].path == "/a"));
+    }
+
+    /// An MCP server can return the same flags as Bash. Only Bash
+    /// stays open here. A string that looks like a status isn't one.
+    #[farhelm_testtrace::test]
+    fn background_flags_belong_to_the_tool() {
+        let mut tools = Tools::default();
+        let mut out = Effects::default();
+        for name in ["Bash", "mcp__server__run"] {
+            tools
+                .start(1, "a", &json!({"id":name,"name":name}), &mut out)
+                .unwrap();
+            tools
+                .result(
+                    1,
+                    &json!({"tool_use_id":name,"background":true,
+                "interrupted":true,"content":"exit 8","truncated":true}),
+                    false,
+                    &mut out,
+                )
+                .unwrap();
+        }
+        assert_eq!(tools.open.len(), 1);
+        assert_eq!(tools.open[0].name, "Bash");
+        assert!(matches!(out.events.as_slice(), [
+            Event::ToolCallStarted { .. }, Event::ToolCallUpdated { .. },
+            Event::ToolCallStarted { .. }, Event::ToolCallFinished {
+                outcome: ToolOutcome::Completed, exit_code: None, body: Some(parts), ..
+            }
+        ] if matches!(parts.as_slice(), [ToolBody::Text { text }, ToolBody::Text { text: note }]
+            if text == "exit 8" && note.contains("omitted"))));
+    }
+
+    /// An explicit launch and a result without attributable flags
+    /// both leave the outcome open. A refusal has a definite outcome
+    /// and its explanation belongs on the failed call.
+    #[farhelm_testtrace::test]
+    fn ambiguous_results_and_refused_agent() {
+        let mut tools = Tools::default();
+        let mut out = Effects::observed(5);
+        for name in ["Monitor", "Bash", "Write", "WebFetch", "Agent"] {
+            tools
+                .start(1, "a", &json!({"id":name,"name":name}), &mut out)
+                .unwrap();
+        }
+        for name in ["Monitor", "Bash"] {
+            tools
+                .observe(
+                    1,
+                    &json!({"type":"user","blocks":[
+                        {"type":"tool_result","tool_use_id":name,"content":"receipt"}
+                    ]}),
+                    &mut out,
+                )
+                .unwrap();
+        }
+        tools
+            .observe(
+                1,
+                &json!({"type":"user","blocks":[
+                    {"type":"tool_result","tool_use_id":"Write"},
+                    {"type":"tool_result","tool_use_id":"WebFetch"},
+                    {"type":"tool_result","tool_use_id":"Agent","is_error":true,"content":"refused"}
+                ]}),
+                &mut out,
+            )
+            .unwrap();
+        assert_eq!(tools.open.len(), 4);
+        assert!(matches!(out.events.last(), Some(Event::ToolCallFinished {
+            outcome: ToolOutcome::Failed, body: Some(parts), ..
+        }) if matches!(parts.as_slice(), [ToolBody::Text { text }] if text == "refused")));
+    }
+
+    /// The same withdrawal can arrive twice. Even with tool ID
+    /// reuse, neither carrier should retire the replacement.
+    #[farhelm_testtrace::test]
+    fn withdraw_open_calls_by_message() {
+        let mut tools = Tools::default();
+        let mut out = Effects::observed(5);
+        for (uuid, id) in [("a", "x"), ("b", "y")] {
+            tools
+                .start(1, uuid, &json!({"id":id,"name":"Read"}), &mut out)
+                .unwrap();
+        }
+        let mut tools: Tools =
+            serde_json::from_value(serde_json::to_value(tools).unwrap()).unwrap();
+        tools
+            .observe(
+                1,
+                &json!({"type":"assistant","uuid":"c","supersedes":["a"],
+            "blocks":[{"type":"tool_use","id":"x","name":"Read"}]}),
+                &mut out,
+            )
+            .unwrap();
+        assert_eq!(tools.open[0].owner, "b");
+        assert_eq!(tools.open[1].owner, "c");
+        tools
+            .observe(
+                1,
+                &json!({"type":"system","subtype":"model_refusal_fallback",
+            "retracted_message_uuids":["a","b"]}),
+                &mut out,
+            )
+            .unwrap();
+        assert_eq!(tools.open.len(), 1);
+        assert_eq!(tools.open[0].owner, "c");
+        assert!(matches!(out.events.as_slice(), [
+            Event::ToolCallStarted { id: a, .. }, Event::ToolCallStarted { id: b, .. },
+            Event::ToolCallFinished { id: x, finished_at_ms: None, .. },
+            Event::ToolCallStarted { id: c, .. },
+            Event::ToolCallFinished { id: y, finished_at_ms: None, .. },
+        ] if a == x && b == y && a != c));
+    }
+
+    /// Even with all calls running, retention stays bounded. A
+    /// damaged checkpoint mustn't let a result pick between two rows.
+    #[farhelm_testtrace::test]
+    fn bounded_open_tools() {
+        let mut tools = Tools::default();
+        let mut out = Effects::observed(42);
+        for i in 0..=LIMIT {
+            tools
+                .start(1, "a", &json!({"id":i.to_string(),"name":"Read"}), &mut out)
+                .unwrap();
+        }
+        assert_eq!(tools.open.len(), LIMIT);
+        assert_eq!(tools.open[0].number, 2);
+        assert!(matches!(
+            &out.events[LIMIT],
+            Event::ToolCallFinished {
+                outcome: ToolOutcome::Cancelled,
+                finished_at_ms: None,
+                ..
+            }
+        ));
+        assert!(matches!(
+            &out.events[LIMIT + 1],
+            Event::Notice {
+                kind: NoticeKind::Warning,
+                ..
+            }
+        ));
+        for i in 0..=LIMIT {
+            tools
+                .observe(
+                    1,
+                    &json!({"type":"user","uuid":i.to_string(),"blocks":[
+                        {"type":"tool_result","tool_use_id":"unknown"}
+                    ]}),
+                    &mut out,
+                )
+                .unwrap();
+        }
+        assert_eq!(tools.results.len(), LIMIT);
+        assert_eq!(tools.results[0], "1");
+        tools.validate().unwrap();
+        tools.open[0].owner = "a".repeat(257);
+        assert!(tools.validate().is_err());
+        tools.open[0].owner = "a".into();
+        tools.open[0].sdk = tools.open[1].sdk.clone();
+        assert!(tools.validate().is_err());
+    }
+}
