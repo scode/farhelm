@@ -200,7 +200,7 @@ here add the command-line surface on top of them. Agents are taught this surface
 **The manual**
 
 - R-0M53W: `farhelm agent instructions` (alias `farhelm agent help`) prints the agent manual locally, its verb list
-  generated from the `AgentCmd` clap definition the CLI parses with.
+  generated from the `AgentCmd` and `Cmd::Spawn` clap definitions the CLI parses with.
 - R-YSDNY: For conversational `$farhelm help` the manual tells the agent to summarize the verbs as user-level actions
   with natural-language examples, without CLI usage, restart caveats, or credential and relay details.
 - R-MZYZQ: There is no hand-maintained action catalog, installed skill, fleet lookup or help-specific network request
@@ -656,10 +656,11 @@ enforced_by: test:crates/farhelm/src/main.rs::agent_restart_refuses_the_removed_
 
 ### R-0M53W: The manual is generated
 
-Beyond R-TFNEP (what the manual prints): the verb list comes from walking the same clap definition.
+Beyond R-TFNEP (what the manual prints): the verb list comes from walking the same clap definitions.
 
 enforced_by: test:crates/farhelm/tests/agent_cli.rs::instructions_print_every_verb_without_a_session,
-test:crates/farhelm/src/agent_instructions.rs::every_agent_verb_appears_in_the_instructions
+test:crates/farhelm/src/agent_instructions.rs::every_agent_verb_appears_in_the_instructions,
+test:crates/farhelm/src/agent_instructions.rs::spawn_usage_lists_combinable_launch_flags
 
 ### R-YSDNY: Conversational help
 

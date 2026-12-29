@@ -161,7 +161,9 @@ inside a sandbox or container in agent-cli-environments.
 - R-23SV0: Declined, not answered and no GUI are distinct stderr messages with a nonzero exit, and nothing is carried
   out after any of them.
 - R-M5C5G: While it waits, the CLI says once on stderr, after a couple of seconds, that it is waiting for the user to
-  approve in Farhelm.
+  approve in Farhelm. For a request that creates, or may create, a new sandbox or container, the line adds that Farhelm
+  waits up to 30 more minutes for it after approval, that an approved build continues if the command stops, and to check
+  `farhelm agent sessions` once it is built (or before retrying).
 - R-S3KVR: Deleting a session first denies the approval requests it has waiting.
 - R-YB868: An approval holds only for the host connection the request arrived on; a request whose host was replaced or
   re-identified while it waited is refused.
@@ -786,7 +788,8 @@ test:crates/farhelm/tests/spawn_cli.rs::supervisor_error_replies_exit_nonzero_wi
 
 ### R-M5C5G: The CLI says it is waiting
 
-enforced_by: test:crates/farhelm/tests/spawn_cli.rs::a_slow_answer_prints_one_waiting_line_on_stderr
+enforced_by: test:crates/farhelm/tests/spawn_cli.rs::a_slow_answer_prints_one_waiting_line_on_stderr,
+test:crates/farhelm/src/agent_client.rs::approval_notice_depends_on_possible_environment_build
 
 ### R-S3KVR: Delete denies the session's requests
 

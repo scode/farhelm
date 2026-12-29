@@ -473,11 +473,55 @@ fn spawn_cwd(cwd: PathBuf) -> anyhow::Result<String> {
 /// waiting for the user's approval.
 const APPROVAL_NOTICE_DELAY: std::time::Duration = std::time::Duration::from_secs(2);
 
-/// What the CLI says on stderr once an acting verb has waited
+/// The default stderr notice once an acting verb has waited
 /// [`APPROVAL_NOTICE_DELAY`]. Worded as a possibility: a host whose setting
 /// says not to ask, or a slow target, produces the same quiet spell.
 pub(crate) const APPROVAL_NOTICE: &str = "farhelm: waiting for the helm; if Farhelm is asking \
      the user to approve this request, it waits up to 9 minutes for their answer";
+
+/// The CLI cannot see the recipe behind a template or clone source. Keep
+/// the extra wait conditional so a fleet launch gets no promise of a build.
+const ENVIRONMENT_NOTICE: &str = "farhelm: waiting for the helm. If Farhelm asks for approval, \
+    it waits up to 9 minutes for an answer. If this request creates a new sandbox or container, \
+    Farhelm waits up to 30 more minutes for it after approval. If this command stops after approval, \
+    the build continues. Check `farhelm agent sessions` once it finishes or before retrying.";
+
+/// Include build advice only when the helm could choose a recipe.
+/// Keep this separate from [`farhelm_proto::AgentVerb::may_launch_environment`]
+/// (R-VG710). Its broader test would give spawn the build notice.
+fn approval_notice(request: &farhelm_proto::AgentVerb) -> &'static str {
+    use farhelm_proto::AgentVerb;
+    match request {
+        AgentVerb::CreateEnvironment { .. } | AgentVerb::Clone { host: None, .. } => {
+            ENVIRONMENT_NOTICE
+        }
+        AgentVerb::Create {
+            host: None,
+            spawn: None,
+            templates,
+            ..
+        } if !templates.is_empty() => ENVIRONMENT_NOTICE,
+        AgentVerb::Create { .. }
+        | AgentVerb::Clone { .. }
+        | AgentVerb::Hosts { .. }
+        | AgentVerb::Sessions { .. }
+        | AgentVerb::Agents { .. }
+        | AgentVerb::Templates { .. }
+        | AgentVerb::OpenUrl { .. }
+        | AgentVerb::Notify { .. }
+        | AgentVerb::Rename { .. }
+        | AgentVerb::Stop { .. }
+        | AgentVerb::Prompt { .. }
+        | AgentVerb::Delete { .. }
+        | AgentVerb::Restart { .. }
+        | AgentVerb::TemplateCreate { .. }
+        | AgentVerb::TemplateEdit { .. }
+        | AgentVerb::TemplateDelete { .. }
+        | AgentVerb::HostAdd { .. }
+        | AgentVerb::HostEdit { .. }
+        | AgentVerb::HostRemove { .. } => APPROVAL_NOTICE,
+    }
+}
 
 /// Print one line on stderr about a request that was sent, and go on whether or not anybody can read it (R-MCNT4).
 ///
@@ -534,7 +578,9 @@ pub(crate) async fn relay_request(
     // other question this function can no longer answer afterwards: whether
     // the thing that went out CHANGES something. See [`lost_reply`].
     let mutating = request.is_mutating();
-    let may_wait = request.may_wait_for_user();
+    let notice = request
+        .may_wait_for_user()
+        .then(|| approval_notice(&request));
     let dial = env.dial(command)?;
     let session_id = dial.session_id.clone();
     let exchange = one_shot_request(
@@ -553,11 +599,11 @@ pub(crate) async fn relay_request(
     // a hang. Said once, locally, after a short quiet spell (R-M5C5G); nothing
     // travels the relay for it, and a host that is not asked about answers
     // before it fires.
-    let reply = if may_wait {
+    let reply = if let Some(notice) = notice {
         tokio::select! {
             reply = &mut exchange => reply,
             () = tokio::time::sleep(APPROVAL_NOTICE_DELAY) => {
-                print_notice(APPROVAL_NOTICE);
+                print_notice(notice);
                 exchange.await
             }
         }
@@ -793,6 +839,72 @@ impl ReplyKind {
 mod tests {
     use super::*;
     use std::os::unix::ffi::OsStringExt;
+
+    /// A template can hide a recipe until the helm resolves it. Explicit
+    /// fleet placement and spawn rule out a build even with a template.
+    #[farhelm_testtrace::test]
+    fn approval_notice_depends_on_possible_environment_build() {
+        use farhelm_proto::AgentVerb;
+        for advice in [
+            "up to 9 minutes",
+            "up to 30 more minutes",
+            "the build continues",
+            "farhelm agent sessions",
+        ] {
+            assert!(ENVIRONMENT_NOTICE.contains(advice), "missing {advice:?}");
+        }
+        let create = |host, templates, spawn| AgentVerb::Create {
+            host,
+            templates,
+            edits: Default::default(),
+            conversation: None,
+            intent_key: None,
+            confirm_yolo: false,
+            spawn,
+        };
+        let clone = |host| AgentVerb::Clone {
+            source_session_id: None,
+            host,
+            cwd: None,
+            title: None,
+            intent_key: None,
+            confirm_yolo: false,
+        };
+        let templates = || vec!["work".into()];
+        let host = || Some("fleet".into());
+        for verb in [
+            AgentVerb::CreateEnvironment {
+                recipe: "build".into(),
+                container_host: None,
+                templates: vec![],
+                edits: Default::default(),
+            },
+            clone(None),
+            create(None, templates(), None),
+        ] {
+            assert_eq!(approval_notice(&verb), ENVIRONMENT_NOTICE, "{verb:?}");
+        }
+        for verb in [
+            clone(host()),
+            create(None, vec![], None),
+            create(host(), templates(), None),
+            create(host(), vec![], None),
+            create(
+                None,
+                templates(),
+                Some(farhelm_proto::SpawnPlacement {
+                    inherit_agent: false,
+                    inherited_launch: None,
+                }),
+            ),
+            AgentVerb::Restart {
+                session_id: None,
+                stop_if_running: false,
+            },
+        ] {
+            assert_eq!(approval_notice(&verb), APPROVAL_NOTICE, "{verb:?}");
+        }
+    }
 
     /// A complete, well-formed session environment.
     fn full_env() -> SessionEnv {
