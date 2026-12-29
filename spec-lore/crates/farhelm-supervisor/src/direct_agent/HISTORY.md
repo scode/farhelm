@@ -834,3 +834,6 @@ cited rule; nothing here is a current rule.
   Farhelm can't read or show, including images, terminals and malformed diffs. Dropping them silently made a call look
   empty or complete. A malformed diff also leaves `diff_totals` unset because counting the other edits could understate
   the change. See plan `chat-transcript-layout-and-copy`.
+- 2026-12-29 (R-A6JEC) The maintainer chose native auto for Guarded Claude (Farhelm). The model must advertise support
+  and the SDK must accept the switch before any prompt. Neither proves that Claude reviews every action. See the settled
+  choices in plan `claude-conversation`.

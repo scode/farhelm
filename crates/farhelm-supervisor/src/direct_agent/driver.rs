@@ -16,6 +16,10 @@ use farhelm_proto::direct_agent::{
 };
 use serde::{Deserialize, Serialize};
 
+/// The first reply may wait on the login shell and checkout preparation
+/// before the agent even starts. Later requests reach a running process.
+pub(super) const INITIALIZE_MS: u64 = 30 * 60 * 1000;
+
 /// Everything a direct agent's run starts from, decided by its launch:
 /// what the driver opens, applies and sends before the user types anything.
 ///
