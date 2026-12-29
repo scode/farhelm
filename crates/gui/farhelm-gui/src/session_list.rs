@@ -134,7 +134,7 @@
 //! The Templates button opens the Templates dialog ([`crate::templates::open`]), which returns focus to what held it
 //! when it opened, as R-DK175 asks. New, after it, opens the launcher through its entry point
 //! ([`open_new`], which the quick switcher's "New session named X" row and the New shortcut share): the sidebar's one
-//! filled control, drawn disabled while New is unavailable (a launch pending, a host change in flight).
+//! filled control, kept reachable while busy so its name explains the wait (R-07QD0).
 //!
 //! The order menu also holds Compact, the helm-wide density preference: with it on, every row is one line
 //! ([`row`]'s "Compact rows"), read once per frame like the steps of the animations. The order, Compact and the
@@ -153,7 +153,7 @@
 //! else, and the marked bar's Stop leaves it out ([`retired`]).
 //!
 //! The session pane makes Welcome's Start a session the focus target when the helm confirms the fleet is empty
-//! (R-R9CNH; no home while it is disabled). A blank filtered or unread list alone does not establish that.
+//! (R-R9CNH, even while busy). A blank filtered or unread list alone does not establish that.
 
 pub(crate) mod age;
 mod attention;
@@ -1342,7 +1342,7 @@ impl Render for SessionList {
             delete_notice::band(window, cx)
         };
         // Read before the store is borrowed too: answering it needs the app mutably.
-        let new_available = launcher::entry::new_available(cx);
+        let new_wait = menu::launcher_wait(cx);
         // The rail's avatars' anchors and focus handles are element state, made with the window, so before the store is
         // borrowed as well.
         let menu = self.prepare_rail(window, cx);
@@ -1418,7 +1418,7 @@ impl Render for SessionList {
             return body_row
                 .child(
                     list.children(attention)
-                        .child(heading(bar, title, None, self, new_available, &weak, cx))
+                        .child(heading(bar, title, None, self, new_wait, &weak, cx))
                         .child(filter_row)
                         .children(notice)
                         .children(refused)
@@ -1435,7 +1435,7 @@ impl Render for SessionList {
                 CountLine::Cut(_) => None,
             },
             self,
-            new_available,
+            new_wait,
             &weak,
             cx,
         );
@@ -1614,8 +1614,8 @@ fn draw_row(
 /// The list's heading band (`.session-heading`): the order's title ([`order`]), the count beside it when the list has
 /// one to show (none before the first listing, and none for a cut listing, whose warning has a line of its own), and
 /// the heading's actions at its right edge (`.session-heading-actions`), in R-Y1W84's order: Trash (`owner.trash`, a
-/// view of its own), Templates, then New, drawn disabled unless `new_available` ([`launcher::entry::new_available`],
-/// read by the caller). The band wraps, so in a narrow column the actions take a line of their own under the title.
+/// view of its own), Templates, then New, which stays reachable while busy (R-VM3S6).
+/// The band wraps, so in a narrow column the actions take a line of their own under the title.
 /// Templates and New track the focus handles `owner` keeps for them. While marks are shown,
 /// `bar`, the marked bar the caller drew ([`marking`]), is the band instead, and the caller draws no `title`: the bar
 /// replaces the title, the count and the actions, and Trash's view stays alive undrawn. Either form supplies the
@@ -1625,7 +1625,7 @@ fn heading(
     title: Option<AnyElement>,
     count: Option<String>,
     owner: &SessionList,
-    new_available: bool,
+    new_wait: Option<&'static str>,
     list: &WeakEntity<SessionList>,
     cx: &App,
 ) -> AnyElement {
@@ -1666,21 +1666,20 @@ fn heading(
             let _ = templates::open(&opener, &mark, window, cx);
         }
     });
-    // The old `.btn-primary.new-session-button`: the Add glyph in the band's 24-pixel square, named "New session", and
-    // the one filled control in the sidebar (R-E2SJQ: "New is the sidebar's one filled control"). Disabled rather
-    // than busy, as the old button was, so it leaves the Tab order while New is unavailable; `open_new` refuses a press
-    // that lands before the redraw all the same.
+    // R-8CDKF. A busy trigger explains the wait instead of advertising a shortcut.
     let list = list.clone();
+    let name = new_wait.map(|why| crate::components::unavailable_name("New session", why));
     let new = IconButton::new(
         NEW_ID,
         Icon::Add,
-        "New session",
-        HoverHelp::tooltip(launcher::entry::NEW_SESSION_HELP).below(),
+        name.clone().unwrap_or_else(|| "New session".to_owned()),
+        HoverHelp::tooltip(name.unwrap_or_else(|| launcher::entry::NEW_SESSION_HELP.to_owned()))
+            .below(),
         Role::Button,
     )
     .tier(Tier::Primary)
     .square(px(HEADING_ICON_SIDE))
-    .disabled(!new_available)
+    .busy(new_wait.is_some())
     .focus(&owner.new_focus)
     .on_click(move |_, window, cx| open_new(&list, None, window, cx));
     let title_row = div()

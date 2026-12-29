@@ -679,6 +679,13 @@ fn an_unseen_quick_launch_into_a_container_is_handed_to_naming(cx: &mut TestAppC
             cx
         ));
     });
+    // While the template is unresolved the host held by the draft may be
+    // unrelated to the environment that will actually be created.
+    test_support::advance(cx, std::time::Duration::from_secs(3));
+    assert_eq!(
+        name_of(cx, "launch-progress").as_deref(),
+        Some("Preparing launch…")
+    );
     let sent = answer_except(&mut helm, cx, |command| {
         command.path == "/api/environment-sessions"
     });

@@ -100,9 +100,10 @@ keyboard-focus part; the session list's own rows and filters are in the session-
 **Session shortcuts**
 
 - R-VM3S6: Cmd+N in the Mac desktop app opens New with the same prefill, even from a focused terminal, unless a modal is
-  open or New is disabled. These key actions apply only to presses and repeats that dictation has not consumed under
-  R-6VHWT.
+  open or New is unavailable. Outside a modal, show the wait reason for about four seconds unless progress or wake is
+  showing. These key actions apply only to presses and repeats that dictation has not consumed under R-6VHWT.
 - R-8CDKF: New's hover text names the Cmd+N shortcut in the Mac desktop app only; the Linux app has no New shortcut.
+  While unavailable, New gives the wait reason instead.
 - R-X3S14: Cmd+W (Mac) or Ctrl+Shift+Backspace (Linux) invokes the open session's header Delete with its usual
   confirmation (and always asking right after a shown shell tab went, on Mac); on Mac with a shell tab shown it closes
   that tab; with no session open it does nothing. These key actions apply only to presses and repeats that dictation has
@@ -512,15 +513,19 @@ enforced_by: review
 
 These key actions apply only to presses and repeats that dictation has not consumed under R-6VHWT.
 
-The prefill is the same as the New button's.
+The prefill is the same as the New button's. With no modal open, a press while New is unavailable shows the wait reason
+for about four seconds unless launch progress or a host wake already occupies that slot (R-8WQ97).
 
 enforced_by: test:crates/gui/farhelm-gui/src/actions_tests.rs::cmd_n_opens_new_on_the_mac_only_and_once_per_press,
-review
+test:crates/gui/farhelm-gui/src/session_list/order/tests.rs::busy_new_explains_a_host_change, review
 
 ### R-8CDKF: New's shortcut is Mac-only
 
+While unavailable, New's hover help names the action and gives the wait reason in place of a shortcut (R-4J7VJ,
+R-07QD0).
+
 enforced_by: test:crates/gui/farhelm-gui/src/actions_tests.rs::cmd_n_opens_new_on_the_mac_only_and_once_per_press,
-review
+test:crates/gui/farhelm-gui/src/session_list/order/tests.rs::busy_new_explains_a_host_change, review
 
 ### R-X3S14: The Delete shortcut
 

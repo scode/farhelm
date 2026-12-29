@@ -1484,11 +1484,10 @@ fn a_listing_that_comes_back_empty_sends_focus_to_welcome(cx: &mut TestAppContex
     assert!(fleet.attached().is_empty());
 }
 
-/// Focus on an undrawn handle takes no keys at all. The root takes focus while Start a session is disabled so Tab,
-/// Escape and the shortcuts still work. A host probe exercises the availability rule it shares with New, including
-/// the return to Start a session once the probe finishes.
+/// R-R9CNH. Keep the wait explanation reachable and consume activation
+/// over an empty fleet until a host change settles.
 #[gpui::test]
-fn while_start_is_disabled_focus_rests_on_the_root_and_returns_to_welcome(cx: &mut TestAppContext) {
+fn busy_start_stays_home_over_an_empty_fleet(cx: &mut TestAppContext) {
     let mut fleet = open_main(cx, vec![listing(&[], &[]), preferences(&[], None)]);
     assert_eq!(
         test_support::focused_id(fleet.cx).as_deref(),
@@ -1500,15 +1499,13 @@ fn while_start_is_disabled_focus_rests_on_the_root_and_returns_to_welcome(cx: &m
     let start = node(&frame(fleet.cx), PANE_START_ID)
         .cloned()
         .expect("Start a session is drawn");
-    assert!(
-        !start.flags.focusable,
-        "the premise: Start a session is disabled"
-    );
+    assert!(start.flags.focusable && !start.flags.click);
     assert_eq!(
-        test_support::focused_id(fleet.cx),
-        None,
-        "focus rests on the root, which no control is"
+        test_support::focused_id(fleet.cx).as_deref(),
+        Some(PANE_START_ID)
     );
+    test_support::keys(fleet.cx, "enter space");
+    assert!(!test_support::any_open(fleet.cx));
     fleet.helm.reply(probe, 200, Some(serde_json::json!({})));
     settle(fleet.cx);
     assert_eq!(
@@ -1570,20 +1567,35 @@ impl Fleet<'_> {
     }
 }
 
-/// A first launch over an empty fleet ends with focus on the new terminal. The helm pushes the new session's listing
-/// before replying to the create, and the list holds its automatic pick until the reply. Returning to Start a session
-/// during either step could strand focus there when the terminal opens.
+/// A key press counts as moving on (R-PZA4M), so exercise activation
+/// separately from the uninterrupted launch that must select its terminal.
+#[gpui::test]
+fn busy_start_swallows_activation_during_the_first_launch(cx: &mut TestAppContext) {
+    let (mut fleet, _create) = launched_over_an_empty_fleet(cx);
+    assert_eq!(
+        test_support::focused_id(fleet.cx).as_deref(),
+        Some(PANE_START_ID)
+    );
+    test_support::keys(fleet.cx, "enter space");
+    assert!(!test_support::any_open(fleet.cx));
+    assert!(
+        !fleet
+            .helm
+            .commands()
+            .iter()
+            .any(|command| command.path == "/api/sessions")
+    );
+}
+
+/// A first launch over an empty fleet ends with focus on the new terminal. Exercise the ordering in R-6XCCZ.
+/// Busy Start must yield before selection so the first terminal can take focus (R-7MQW1).
 #[gpui::test]
 fn a_first_launch_over_an_empty_fleet_ends_on_the_new_sessions_terminal(cx: &mut TestAppContext) {
     let (mut fleet, create) = launched_over_an_empty_fleet(cx);
     let start_focused = |fleet: &mut Fleet<'_>| {
         test_support::focused_id(fleet.cx).as_deref() == Some(PANE_START_ID)
     };
-    assert!(
-        !start_focused(&mut fleet),
-        "after Launch, Start a session does not hold focus"
-    );
-
+    assert!(start_focused(&mut fleet));
     fleet.push_b();
     assert!(
         !start_focused(&mut fleet),

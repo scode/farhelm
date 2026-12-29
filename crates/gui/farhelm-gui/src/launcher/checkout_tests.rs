@@ -4093,6 +4093,50 @@ fn a_quick_launch_into_a_checkout_waits_for_its_preview_out_of_sight(cx: &mut Te
     assert!(!test_support::any_open(cx), "the launcher was never shown");
 }
 
+/// Hidden checkout preparation and the create are one wait. A refused
+/// shortcut cannot cover progress or take it down when its report expires.
+#[gpui::test]
+fn a_slow_checkout_counts_from_the_quick_launch_press(cx: &mut TestAppContext) {
+    let (mut helm, cx, commands) = quick_launch_into_a_checkout(cx);
+    let [preview] = &to(&commands, PREVIEW)[..] else {
+        panic!("missing preview")
+    };
+    test_support::advance(cx, std::time::Duration::from_millis(1900));
+    assert_eq!(name_of(cx, "launch-progress"), None);
+    cx.update(|window, cx| {
+        super::launch::report_wait("Wait for the pending launch to finish", window, cx)
+    });
+    settle(cx);
+    assert!(name_of(cx, "launch-started-report").is_some());
+    test_support::advance(cx, std::time::Duration::from_millis(200));
+    let status = "Preparing checkout on host1…";
+    assert_eq!(name_of(cx, "launch-progress").as_deref(), Some(status));
+    assert_eq!(
+        test_support::announced(cx, "launch-progress-label"),
+        Some((status.to_owned(), gpui::accesskit::Live::Polite))
+    );
+    cx.update(|window, cx| {
+        super::launch::report_wait("Wait for the pending launch to finish", window, cx)
+    });
+    settle(cx);
+    assert_eq!(name_of(cx, "launch-progress").as_deref(), Some(status));
+    test_support::advance(cx, std::time::Duration::from_secs(3));
+    helm.reply(
+        preview.id,
+        200,
+        Some(preview_reply("/work/bar-1", "bar-1", 3)),
+    );
+    settle(cx);
+    assert!(name_of(cx, "launch-progress").is_some_and(|text| text.starts_with("Launching")));
+    assert!(
+        crate::session_list::tests::painted(&test_support::frame(cx))
+            .iter()
+            .any(|line| line == "5 s")
+    );
+    test_support::advance(cx, std::time::Duration::from_secs(4));
+    assert!(name_of(cx, "launch-progress").is_some());
+}
+
 /// A quick launch that cannot start shows New with the same draft and what stopped it (R-12PKE: its refusal "reveals
 /// New with the same draft"). Specified: the preview refused for a host with no checkout folder sends no create and
 /// shows the launcher, its preview and its refusal alert saying the helm's words (R-QHP63).
@@ -4103,8 +4147,11 @@ fn a_quick_launch_whose_preview_fails_is_shown(cx: &mut TestAppContext) {
         panic!("the preview goes out at once");
     };
     let words = "no checkout folder is configured; set one in this host's settings or a default in Settings → Checkouts";
+    test_support::advance(cx, std::time::Duration::from_secs(3));
+    assert!(name_of(cx, "launch-progress").is_some());
     helm.reply(preview.id, 400, Some(json!(words)));
     settle(cx);
+    assert_eq!(name_of(cx, "launch-progress"), None);
     assert!(
         to(&sent(&mut helm, cx), "/api/sessions").is_empty(),
         "nothing started"

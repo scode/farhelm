@@ -14,7 +14,7 @@
 - [Installation and updates](#installation-and-updates) (20)
 - [Keyboard and accessibility](#keyboard-and-accessibility) (8)
 - [Launch templates](#launch-templates) (16)
-- [Launcher](#launcher) (39)
+- [Launcher](#launcher) (37)
 - [Notifications and feedback](#notifications-and-feedback) (7)
 - [Prompts and forms](#prompts-and-forms) (21)
 - [Requests and approvals](#requests-and-approvals) (6)
@@ -818,10 +818,6 @@
 - [`model-change-moves-restart-controls.md`](model-change-moves-restart-controls.md) — The Changed marker moves controls
   under a click in **Restart with…**.
 
-- [`new-button-grey-without-reason.md`](new-button-grey-without-reason.md) — While a launch or a host change runs, for
-  minutes with a new sandbox or container, New and Welcome's Start a session are grey with their ordinary hover text and
-  Cmd+N does nothing, although Clone and Replace with say what to wait for.
-
 - [`launch-pill-covers-agent-prompt.md`](launch-pill-covers-agent-prompt.md) — While a new container or sandbox is
   prepared, its progress box lies over the bottom middle of the window, where agents draw their input line, for the
   whole wait, and it cannot be closed, moved or shrunk.
@@ -849,10 +845,6 @@
 - [`wake-pill-shows-no-elapsed-time.md`](wake-pill-shows-no-elapsed-time.md) — A launch that first resumes a suspended
   sandbox or container shows one fixed line for a wait that can pass two minutes, with no elapsed time, no session name
   and no cancel, so a slow resume looks the same as a stuck one.
-
-- [`checkout-quick-launch-shows-nothing.md`](checkout-quick-launch-shows-nothing.md) — A quick-launch key for a template
-  with a new GitHub checkout shows no sign of life while a slow host answers about the folder, for up to 20 seconds, and
-  New is meanwhile refused because a launch is pending.
 
 - [`compact-row-cuts-launch-error.md`](compact-row-cuts-launch-error.md) — In compact rows a failed launch's reason
   shows only as hover help cut at eight short lines, and the part lost is the end, where Farhelm puts the terminal's

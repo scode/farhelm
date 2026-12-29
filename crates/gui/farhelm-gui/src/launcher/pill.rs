@@ -1,7 +1,7 @@
-//! The display-only reports a hidden launcher leaves at the bottom of the window. Preparation starts as the user
-//! presses Launch on a resumable host. The ordinary progress pill takes over once the create has waited two seconds.
-//! A launch that succeeded without opening its session leaves a brief "Started" report, including whether the
-//! sidebar's filters hid the new session at completion (R-KYPFG).
+//! A quick launch reports a slow preparation and carries its elapsed time into
+//! the create. A wake has its own immediate pill. Short reports share that slot
+//! for a completed launch or a refused shortcut (R-8WQ97). The report of a
+//! completed launch also says when the sidebar's filters hid the new session (R-KYPFG).
 //!
 //! R-E733N: after about two seconds, a small pill at the bottom of the window shows a spinner, Launching (Restarting or
 //! Replacing for those modes), the captured host's name, the session name when supplied, and elapsed seconds, announced
@@ -74,15 +74,16 @@ const MESSAGE_LINES: usize = 2;
 /// A taller one gets ordinary rounded corners, which keep clear of its text.
 const RADIUS: f32 = 20.;
 
-/// The progress pill of one pending launch: its captured words, when it was sent, and the spinner and clock that redraw
+/// The progress pill of one pending launch: its captured words, when its wait began, and the spinner and clock that redraw
 /// it.
 pub(super) struct ProgressPill {
     /// "Launching" or "Replacing" (Restart with adds "Restarting"): the old `LaunchAction::present`.
     verb: &'static str,
-    host: HostText,
+    // Until templates resolve, the draft host may be unrelated to the launch.
+    host: Option<HostText>,
     /// The session name the request carries; `None` for a request that leaves the name to the helm.
     title: Option<HostText>,
-    sent: SystemTime,
+    since: SystemTime,
     /// The run's step the pill names, and when it first saw that step running, which its seconds count from. Kept
     /// between steps, so the pill goes on naming the last one until the next starts, as the old pill did.
     stage: Option<(String, SystemTime)>,
@@ -103,13 +104,13 @@ struct RunningStep {
 }
 
 impl ProgressPill {
-    /// The pill for a launch doing `verb` on `host` named `title`, sent at `sent` (the ticker's wall clock when the
-    /// request went out, so the seconds count from then rather than from when the pill first shows).
+    /// Count from the quick launch press while hidden, otherwise from
+    /// dispatch. A wake finishes before this clock starts (R-E733N).
     pub(super) fn new(
         verb: &'static str,
-        host: HostText,
+        host: Option<HostText>,
         title: Option<String>,
-        sent: SystemTime,
+        since: SystemTime,
         cx: &mut Context<Self>,
     ) -> ProgressPill {
         ProgressPill {
@@ -118,7 +119,7 @@ impl ProgressPill {
             title: title
                 .filter(|title| !title.is_empty())
                 .map(HostText::from_host),
-            sent,
+            since,
             stage: None,
             spinner: None,
             _seconds: ticker::every_second(cx),
@@ -153,7 +154,10 @@ impl ProgressPill {
         if let Some(title) = &self.title {
             words = words.text(" “").host(title).text("”");
         }
-        words.text(" on ").host(&self.host).text("…")
+        if let Some(host) = &self.host {
+            words = words.text(" on ").host(host);
+        }
+        words.text("…")
     }
 }
 
@@ -180,14 +184,18 @@ impl Render for ProgressPill {
                     .as_ref()
                     .is_none_or(|(shown, _)| *shown != step.name)
                 {
-                    let seen = if self.stage.is_none() { self.sent } else { now };
+                    let seen = if self.stage.is_none() {
+                        self.since
+                    } else {
+                        now
+                    };
                     self.stage = Some((step.name, seen));
                 }
                 (step.explanation, step.message)
             }
             None => (None, None),
         };
-        let since = self.stage.as_ref().map_or(self.sent, |(_, seen)| *seen);
+        let since = self.stage.as_ref().map_or(self.since, |(_, seen)| *seen);
         let seconds = now
             .duration_since(since)
             .map_or(0, |waited| waited.as_secs());
@@ -284,38 +292,20 @@ impl Report {
     }
 }
 
-/// A report of the launch as it completed. Later filter changes don't rewrite it.
+/// A short status report for a completed launch or a refused New shortcut. Its words are fixed when it is made, so
+/// later filter changes don't rewrite it.
 pub(super) struct StartedReport {
-    title: HostText,
-    hidden: bool,
-}
-
-impl StartedReport {
-    pub(super) fn new(title: &str, hidden: bool) -> StartedReport {
-        StartedReport {
-            title: HostText::from_host(title),
-            hidden,
-        }
-    }
+    pub(super) words: HostSentence,
 }
 
 impl Render for StartedReport {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let palette = theme::palette(cx);
-        let words = HostSentence::new("launch-started-label")
-            .text("Started “")
-            .host(&self.title)
-            .text(if self.hidden {
-                "” (hidden by current filter)"
-            } else {
-                "”"
-            });
-        capsule("launch-started-report", palette)
+        capsule("launch-started-report", theme::palette(cx))
             .role(Role::Status)
-            .aria_label(words.accessible_name())
+            .aria_label(self.words.accessible_name())
             .min_w_0()
             .overflow_hidden()
-            .child(words)
+            .child(self.words.clone().announced(Live::Polite))
     }
 }
 

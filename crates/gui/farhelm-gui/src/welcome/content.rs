@@ -79,17 +79,21 @@ impl WelcomeContent {
                 layers::close(layer, window, cx);
             }
         };
-        let available = entry::new_available(cx);
+        // Busy Start stays home in the empty pane (R-R9CNH).
+        let wait = session_list::menu::launcher_wait(cx);
+        let label = wait
+            .map(|why| crate::components::unavailable_name("Start a session", why))
+            .unwrap_or_else(|| "Start a session".to_owned());
         let palette = theme::palette(cx);
         let start = Button::new(
             format!("{}-start", self.prefix),
-            "Start a session",
-            HoverHelp::tooltip("Start a session"),
+            label,
+            HoverHelp::tooltip(wait.unwrap_or("Start a session")),
             Role::Button,
         )
         .tier(Tier::Primary)
         .focus(&self.start)
-        .disabled(!available)
+        .busy(wait.is_some())
         .content(
             div()
                 .h(px(22.))
@@ -99,8 +103,11 @@ impl WelcomeContent {
                 .gap(px(6.))
                 .child("Start a session")
                 .children(
-                    start_shortcut(dialog.is_some(), NEW_SESSION_SHORTCUT_NAME)
-                        .map(|name| key_chip(name, palette.on_fill, palette)),
+                    start_shortcut(
+                        dialog.is_some() || wait.is_some(),
+                        NEW_SESSION_SHORTCUT_NAME,
+                    )
+                    .map(|name| key_chip(name, palette.on_fill, palette)),
                 ),
         )
         .on_click(move |_, window, cx| {

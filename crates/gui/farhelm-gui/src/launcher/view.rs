@@ -445,9 +445,9 @@ pub fn prepare_unseen(
         }));
         launcher
     });
-    launch::preparing(launcher.clone(), cx);
+    launch::preparing(launcher.clone(), handle, cx);
     if !read_catalog(launcher.downgrade(), handle, cx) {
-        launch::abandon_prepared(&launcher, cx);
+        launch::abandon_prepared(&launcher, handle, cx);
     }
     placement::check_container_hosts(cx);
     placement::read_account(launcher.downgrade(), cx);

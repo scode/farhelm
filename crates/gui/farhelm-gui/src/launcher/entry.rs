@@ -12,9 +12,8 @@
 //! (`resolve_clone_host`).
 //!
 //! New is refused while a launch is pending, and while a quick launch is being prepared out of sight before it starts
-//! (`view::prepare_unseen`), which is a launch the user has asked for: the old New button was disabled while the
-//! page's one operation token was held, and the spec keeps a pending launch among what disables it (R-S5F31; R-VM3S6:
-//! "Cmd+N ... unless a modal is open or New is disabled"). It is refused too while one of this window's host-registry
+//! (`view::prepare_unseen`), which holds the same slot as a create (R-S5F31, R-VM3S6).
+//! New is refused too while one of this window's host-registry
 //! changes is in flight (R-0762X: "Launches and host-registry changes exclude each other";
 //! `crate::hosts::host_change_in_flight` says which work counts), as the old token's host changes disabled it. A form
 //! waiting for the user after its launch was refused is different, and refuses nothing. The same action on the same
@@ -72,11 +71,9 @@ pub const NEW_SESSION_HELP: &str = if cfg!(target_os = "macos") {
     "New session: start an agent or a command on any host"
 };
 
-/// Whether New can open now: not while a launch is pending or a quick launch is being prepared, nor while one of this
-/// window's host-registry changes is in flight, when the old New button was disabled too (its page-wide operation token
-/// covered launches and host changes, though not a new host's probe, which the migration's orchestrator decided counts
-/// here). A surface drawing a New trigger draws it disabled while this is `false`, reading it while it draws: the
-/// launch slot and the operation store both notify when what it answers from changes.
+/// R-VM3S6. Pending launches, including hidden preparation, and host changes
+/// exclude New. Its triggers stay focusable and explain the wait (R-07QD0).
+/// The launch slot and operation store notify when the answer can change.
 pub fn new_available(cx: &mut App) -> bool {
     !launch::busy(cx) && !crate::hosts::host_change_in_flight(cx)
 }

@@ -189,14 +189,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   unavailable-session card, and rewrite program-oriented Restart and half-finished Replace refusals into plain next
   steps. Effort: `efforts/user-experience-tweaks.md`. Plan: `plans/queue/session-errors-and-retry.md`.
 
-- **Launcher recent setups, command box, and wait feedback.** Keep other recent setups visible after clicking one (and
-  across Permission Undo), disable and side-column-demote recent setups whose recipe or container host is gone without
-  reordering search, match the Restart with and Replace with command box placeholder, help, and Return hint to editable
-  fields and the real action, explain what recipes are and link to Settings → Recipes when no compatible recipes exist
-  yet, show the wait reason on busy New, Start a session, and Cmd+N triggers, and show the two-second progress pill
-  during slow hidden quick-launch checkout preparation. Effort: `efforts/user-experience-tweaks.md`. Plan:
-  `plans/queue/launcher-recents-and-waits.md`.
-
 - **Actionable launcher model, command, and folder validation.** Trim spaces around pasted model IDs (including hand-off
   to a custom agent) and catch invalid model syntax or unsupported OpenCode provider prefixes under Model (explaining to
   leave Model blank via Agent default to use the user's OpenCode setup), show the exact command or resume-command

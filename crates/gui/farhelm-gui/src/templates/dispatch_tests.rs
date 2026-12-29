@@ -457,6 +457,7 @@ fn a_revealed_quick_launch_is_no_longer_unseen(cx: &mut TestAppContext) {
         unseen(cx),
         "the premise: the first create is an unseen quick launch"
     );
+    test_support::advance(cx, Duration::from_secs(3));
     helm.reply(sent[0].id, 409, Some(json!("the folder does not exist")));
     settle(cx);
     assert_eq!(
@@ -473,6 +474,11 @@ fn a_revealed_quick_launch_is_no_longer_unseen(cx: &mut TestAppContext) {
         !unseen(cx),
         "a launch from the shown launcher is not unseen"
     );
+    // A launch from the revealed form starts a fresh two-second wait.
+    test_support::advance(cx, Duration::from_millis(1900));
+    assert!(label(cx, "launch-progress").is_none());
+    test_support::advance(cx, Duration::from_millis(200));
+    assert!(label(cx, "launch-progress").is_some());
 }
 
 /// R-4FH5Z: "An edited marked template that does not supply what its active launch kind needs opens New with it applied
@@ -862,6 +868,11 @@ fn a_suspended_quick_launch_leaves_the_switcher_in_control(cx: &mut TestAppConte
     let [create] = &sent[..] else {
         panic!("one create expected, got {sent:?}");
     };
+    // The wake has its own clock. The create gets the whole delay.
+    test_support::advance(cx, Duration::from_millis(1900));
+    assert!(label(cx, "launch-progress").is_none());
+    test_support::advance(cx, Duration::from_millis(200));
+    assert!(label(cx, "launch-progress").is_some());
     let made = session("n").host(12);
     push(&mut helm, cx, listing(&["n"], std::slice::from_ref(&made)));
     helm.reply(create.id, 200, Some(made.entry().value));
@@ -880,6 +891,10 @@ fn a_suspended_quick_launch_leaves_the_switcher_in_control(cx: &mut TestAppConte
 fn a_suspended_quick_launch_returns_after_its_one_create_is_refused(cx: &mut TestAppContext) {
     let (mut helm, cx, mut host, resume) = begin_folder_wake(cx);
     test_support::advance(cx, Duration::from_secs(3));
+    cx.update(|window, cx| {
+        crate::launcher::launch::report_wait("Wait for the pending launch to finish", window, cx)
+    });
+    settle(cx);
     assert!(is_status(cx, "launch-wake"));
     assert!(label(cx, "launch-progress").is_none());
     assert!(helm.commands().is_empty());

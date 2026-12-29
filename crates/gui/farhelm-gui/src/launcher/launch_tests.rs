@@ -1451,6 +1451,24 @@ fn a_launch_that_does_not_open_reports_started(cx: &mut gpui::TestAppContext) {
     assert_eq!(name_of(cx, "launch-started-report"), None);
 }
 
+/// The shortcut may displace a success report. Its predecessor's
+/// four-second deadline must leave the newer explanation intact.
+#[gpui::test]
+fn shortcut_wait_replaces_a_started_report(cx: &mut gpui::TestAppContext) {
+    let (mut helm, cx, create) = launched(cx);
+    keys(cx, "x");
+    created(&mut helm, cx, create.id, "made");
+    test_support::advance(cx, std::time::Duration::from_secs(3));
+    assert_eq!(
+        name_of(cx, "launch-started-report").as_deref(),
+        Some("Started “made”")
+    );
+    let wait = "Wait for the host change to finish";
+    cx.update(|window, cx| super::launch::report_wait(wait, window, cx));
+    test_support::advance(cx, std::time::Duration::from_secs(2));
+    assert_eq!(name_of(cx, "launch-started-report").as_deref(), Some(wait));
+}
+
 /// The other half of [`a_launch_that_does_not_open_reports_started`]: a launch the user waited for opens its session,
 /// and the open session is its own report. Specified: with no press meanwhile, the success opens "made" and shows no
 /// "Started" report.

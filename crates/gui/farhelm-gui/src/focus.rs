@@ -26,7 +26,7 @@
 //!   carries focus inside the control whose arrow key is being handled (a radio group, for one).
 //! - **Home.** When nothing holds focus and no layer that holds focus is open, focus goes home, which R-S0XCJ and the
 //!   rules after it define: the selected session's terminal (a directly integrated agent's surface in its session),
-//!   Welcome's Start a session in the main pane when there are no sessions (R-R9CNH; no home while it is disabled), a
+//!   Welcome's Start a session in the main pane when there are no sessions (R-R9CNH, including while busy), a
 //!   stopped session's card when the selected session has stopped, and the other places R-C6Q1P names. The views that
 //!   own those set it: [`set_home`] in general, and [`choose_terminal`] when the user chooses a session (its terminal
 //!   becomes home and takes focus). Only when none of them is on screen does focus rest on the window's root view,
@@ -1297,7 +1297,7 @@ fn home(window: &Window, cx: &App) -> Option<FocusHandle> {
 /// but key dispatch for a focus id missing from the frame starts above the root's key context, so Tab, Escape and every
 /// Farhelm binding do nothing until that handle is drawn again. GPUI's focus-lost report misses it whenever the frame
 /// before drew nothing focused either. A home goes undrawn in ordinary use: one set before its first frame (the
-/// session pane's interrupted card), or Welcome's Start a session while a launch or a host change draws it untracked.
+/// session pane's interrupted card).
 /// Desktop-integration found the dead keys with New as home (2026-11-15). [`settle_home`] moves a window resting on
 /// its root to home once a frame draws it.
 ///
@@ -1322,9 +1322,9 @@ fn resting_place(window: &Window, cx: &App) -> Option<FocusHandle> {
 
 /// After every frame: a window whose focus rests on its root (or on nothing) while no layer that holds focus is open,
 /// and whose home that frame drew, sends focus home. This is how focus reaches a home that was not drawn when focus
-/// last needed a resting place ([`drawn_home`]). The interrupted card can take focus on its first frame, and Start a
-/// session can take it once enabled again. A focused control keeps focus unless the first frame after a card
-/// dialog closes reveals a newly discarding action or a safer destination than the container (R-EN4P4).
+/// last needed a resting place ([`drawn_home`]). The interrupted card can take focus on its first frame. A focused
+/// control keeps focus unless the first frame after a card dialog closes reveals a newly discarding action or a safer
+/// destination than the container (R-EN4P4).
 ///
 /// GPUI can miss a loss when a control takes focus and disappears between frames with empty focus paths.
 /// Recover if the handle we drew for is still current and the finished frame does not contain it.

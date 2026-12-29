@@ -62,7 +62,8 @@ filters in the session-list part, and the terminal's own behavior in the termina
 - R-H0KM3: When the session listing proves the fleet is empty, the main pane shows **Welcome to Farhelm**.
 - R-TSY1J: The welcome pane's agent marks follow the launcher's order, with a name for each supported agent; an
   experimental agent is left out.
-- R-07QD0: **Start a session** opens the same launcher as New and is disabled whenever New is unavailable.
+- R-07QD0: **Start a session** opens the same launcher as New and is unavailable whenever New is. Both stay in the Tab
+  order and explain the wait.
 - R-RGF7Y: **Add a remote host** and **Send feedback** open their dialogs and return focus per R-DK175 when the dialog
   closes (to the link only if it held focus); **Get started guide** opens the first-session guide.
 - R-D7RP7: Before the session listing is read, the main pane shows **Loading sessions…**.
@@ -359,11 +360,13 @@ test:crates/gui/farhelm-gui/src/session_pane/tests.rs::welcome_marks_name_the_bu
 
 ### R-07QD0: Start a session
 
-**Start a session** opens the same launcher as New in the session list.
+**Start a session** opens the same launcher as New in the session list. During a pending launch or host change, both
+controls stay focusable and give the wait reason in their accessible name and hover help.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::with_no_sessions_enter_opens_the_launcher_from_welcome,
-test:crates/gui/farhelm-gui/src/session_pane/tests.rs::while_start_is_disabled_focus_rests_on_the_root_and_returns_to_welcome
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::busy_start_stays_home_over_an_empty_fleet,
+test:crates/gui/farhelm-gui/src/session_list/order/tests.rs::busy_new_explains_a_host_change
 
 ### R-RGF7Y: The welcome pane's links
 

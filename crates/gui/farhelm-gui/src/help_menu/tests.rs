@@ -600,7 +600,7 @@ fn welcome_dialog_focuses_add_host_while_start_is_unavailable(cx: &mut TestAppCo
     test_support::click(cx, "help-menu-welcome");
     let shown = frame(cx);
     let start = node(&shown, "welcome-dialog-start").expect("Start a session is drawn");
-    assert!(!start.flags.focusable);
+    assert!(start.flags.focusable && !start.flags.click);
     assert_eq!(focused_id(cx).as_deref(), Some("welcome-dialog-add-host"));
     assert!(node(&shown, "welcome").is_some());
 }

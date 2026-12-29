@@ -56,6 +56,11 @@ pub(super) struct Wake {
 }
 
 impl Wake {
+    /// Whether this wake still owns the pill slot (R-8WQ97).
+    pub(super) fn showing(&self) -> bool {
+        self.pill.is_some()
+    }
+
     /// The create owns the preparation pill until the ordinary slow-create pill replaces it or the reply arrives.
     pub(super) fn take_pill(&mut self) -> Option<PillId> {
         self.pill.take()
