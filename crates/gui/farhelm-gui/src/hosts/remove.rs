@@ -15,9 +15,12 @@
 //!   permanent answer is left out, with the footer note that names it, since it would be a second way to remove; the
 //!   old dialog disabled both. Cancel returns focus to what held it when the question opened: the
 //!   row's menu toggle, which the menu gave focus back to as it closed.
+//! - **Delete** opens immediately. A fresh read holds only Delete until the same question can show the names
+//!   once or drop the checking line. Cancel works throughout. The warning covers every session even if the list
+//!   is incomplete, and the names stay frozen on a refused attempt.
 //! - **The request** ([`submit`]) is `DELETE /api/hosts/{id}?request={uuid}` for SSH. Each retry gets a fresh tag
 //!   under the same host key, so a push about the first attempt can't answer the second. Remove
-//!   and the permanent answer keep the question up while it runs ([`prompt::ask_fallible`]), every answer drawn busy,
+//!   and the permanent answer keep the question up while it runs ([`prompt::ask_fallible_rewordable`]), every answer drawn busy,
 //!   as the old dialog stayed up through its request. A success needs nothing here: the pushed host list drops the row
 //!   before the helm's reply arrives, the question closes with its subject, and focus recovers as from any control that
 //!   goes (R-S0XCJ). A refusal stays inside the question: "Farhelm refused this action:" and the helm's words pinned
@@ -266,85 +269,119 @@ fn ask_shown(view: &HostView, mark: &Mark, window: &mut Window, cx: &mut App) ->
         (enabled, phase_summary("host-remove-summary", live))
     };
     let removal = Removal::of(view);
-    let name = removal.name.clone();
-    let (title, help) = match removal.deletes {
-        Some(provider) => {
-            let words = ProviderUi(provider);
-            (words.host_delete_label(), words.host_delete_help())
-        }
-        None => ("Remove host", REMOVE_HELP),
-    };
-    let title = HostSentence::new("host-remove-title")
-        .text(format!("{title} · "))
-        .host(&name);
-    let (icon, color) = (view.icon, view.color);
-    let remove = Answer::new(removal.label(), HoverHelp::tooltip(help), Tier::Danger);
-    let deletes = removal.deletes.is_some();
     let layer = removal.layer.clone();
-    let mut question = Question::new(title, remove, removal)
-        .summary(summary)
-        .body(|removal: &Removal, _, cx| {
-            let explanation = match removal.deletes {
-                // The machine's name, then what deleting it takes with it.
-                Some(provider) => HostSentence::new("host-remove-explanation")
-                    .host(&removal.destination)
-                    .text(format!(" {}", ProviderUi(provider).delete_consequence())),
-                None => HostSentence::new("host-remove-explanation").text(EXPLANATION),
-            };
-            let body = RemoveBody {
-                destination: removal.destination.clone(),
-                explanation,
-            };
-            cx.new(|_| body)
-        })
-        .confirm_enabled(enabled)
-        .cancel_answer(Answer::new(
-            "Cancel",
-            HoverHelp::tooltip("Keep this host"),
-            Tier::Neutral,
-        ));
-    // Focus follows whether the machine itself goes away (R-4PAGG, R-YNKQ8). Starting on Remove
-    // for an SSH host doesn't mean adding it back undoes the loss of local settings.
-    if deletes {
-        question = question.starts_on_cancel();
-    }
-    // Only beside an available Remove: with Remove unavailable it would be the one way left to remove the host. The
-    // footer note names this answer, so it goes with it. Never for a machine's deletion, which always asks.
-    if enabled && !deletes {
-        question = question.note(UNDO_NOTE).fallible_alternative(
-            Answer::new(
-                "Remove, don't ask again",
-                HoverHelp::tooltip("Remove it, and remove hosts without asking from now on"),
-                Tier::DangerOutline,
-            ),
-            |removal, attempt, window, cx| {
-                // The preference follows the removal it answers once that is sent: a removal refused before it was
-                // sent changes nothing, and one the helm then refuses leaves the preference on (the module docs). A
-                // retry after that refusal saves nothing once the helm lists the preference on, since a second save
-                // would only repeat the first. Before then it still sends one, which the store may refuse as busy
-                // while the first is out.
-                let origin = Origin::new(Mark::take(cx), window);
-                if submit(&removal, Some(attempt), origin, cx) && asks_first(cx) {
-                    stop_asking(cx);
-                }
-            },
-        );
-    }
-    let question = question
-        .tile(move |_, cx| host_mark(icon, color, px(TILE_MARK), theme::palette(cx)))
-        // R-A06TZ: the body (the destination or machine, and what removing or deleting
-        // does) is text only for every kind of host, so it always gets a stop of its own, which
-        // keyboard users can scroll before they answer. The name is the old dialog's for that region.
-        .scroll_stop("Host removal details")
-        // R-K8WN2: the dialogs that share the host and Settings installer keep focus on the
-        // control in use when their empty space is clicked.
-        .keeps_focus_on_empty_click();
+    let host = removal.host;
+    let deletes = removal.deletes.is_some();
+    let (icon, color) = (view.icon, view.color);
+    // Both wordings authorize the same operation. In particular, a listing
+    // cannot make a busy host deletable or replace the layer Forget closes.
+    let question = move |checking: bool, sessions: Option<HostSentence>| {
+        let removal = removal.clone();
+        let name = removal.name.clone();
+        let (title, help) = match removal.deletes {
+            Some(provider) => {
+                let words = ProviderUi(provider);
+                (words.host_delete_label(), words.host_delete_help())
+            }
+            None => ("Remove host", REMOVE_HELP),
+        };
+        let title = HostSentence::new("host-remove-title")
+            .text(format!("{title} · "))
+            .host(&name);
+        let mut remove = Answer::new(removal.label(), HoverHelp::tooltip(help), Tier::Danger);
+        if checking {
+            remove = remove.disabled_while(|_| Some("Checking for known sessions."));
+        }
+        let mut question = Question::new(title, remove, removal)
+            .summary(summary.clone())
+            .body(move |removal: &Removal, _, cx| {
+                let explanation = match removal.deletes {
+                    // The machine's name, then what deleting it takes with it.
+                    Some(provider) => HostSentence::new("host-remove-explanation")
+                        .host(&removal.destination)
+                        .text(format!(" {}", ProviderUi(provider).delete_consequence())),
+                    None => HostSentence::new("host-remove-explanation").text(EXPLANATION),
+                };
+                let body = RemoveBody {
+                    destination: removal.destination.clone(),
+                    explanation,
+                    sessions: sessions.clone(),
+                };
+                cx.new(|_| body)
+            })
+            .confirm_enabled(enabled)
+            .cancel_answer(Answer::new(
+                "Cancel",
+                HoverHelp::tooltip("Keep this host"),
+                Tier::Neutral,
+            ));
+        // Focus follows whether the machine itself goes away (R-4PAGG, R-YNKQ8). Starting on Remove
+        // for an SSH host doesn't mean adding it back undoes the loss of local settings.
+        if deletes {
+            question = question.starts_on_cancel();
+        }
+        // Only beside an available Remove: with Remove unavailable it would be the one way left to remove the host. The
+        // footer note names this answer, so it goes with it. Never for a machine's deletion, which always asks.
+        if enabled && !deletes {
+            question = question.note(UNDO_NOTE).fallible_alternative(
+                Answer::new(
+                    "Remove, don't ask again",
+                    HoverHelp::tooltip("Remove it, and remove hosts without asking from now on"),
+                    Tier::DangerOutline,
+                ),
+                |removal, attempt, window, cx| {
+                    // The preference follows the removal it answers once that is sent: a removal refused before it was
+                    // sent changes nothing, and one the helm then refuses leaves the preference on (the module docs). A
+                    // retry after that refusal saves nothing once the helm lists the preference on, since a second save
+                    // would only repeat the first. Before then it still sends one, which the store may refuse as busy
+                    // while the first is out.
+                    let origin = Origin::new(Mark::take(cx), window);
+                    if submit(&removal, Some(attempt), origin, cx) && asks_first(cx) {
+                        stop_asking(cx);
+                    }
+                },
+            );
+        }
+        question
+            .tile(move |_, cx| host_mark(icon, color, px(TILE_MARK), theme::palette(cx)))
+            // R-A06TZ: the body (the destination or machine, and what removing or deleting
+            // does) is text only for every kind of host, so it always gets a stop of its own, which
+            // keyboard users can scroll before they answer. The name is the old dialog's for that region.
+            .scroll_stop("Host removal details")
+            // R-K8WN2: the dialogs that share the host and Settings installer keep focus on the
+            // control in use when their empty space is clicked.
+            .keeps_focus_on_empty_click()
+    };
     // The subject going is also how a successful removal closes the question: the helm's reply follows the pushed host
     // list that no longer names the host.
     let subject = Subject::when(store, move |store, _| super::settings::gone(store, &key));
-    let opened = ask_removal(question, subject, mark, window, cx);
-    layer.set(opened);
-    opened
+    let checking = deletes
+        .then(|| HostSentence::new("host-checking-sessions").text("Checking for known sessions…"));
+    let opened = Rc::new(ask_removal(
+        question(deletes, checking),
+        subject,
+        mark,
+        window,
+        cx,
+    )?);
+    layer.set(Some(opened.layer()));
+    if deletes {
+        let handle = window.window_handle();
+        let pending = opened.clone();
+        let build = Rc::new(question);
+        let settled = build.clone();
+        // Losing the listing doesn't make deletion safe. Keep the unconditional
+        // warning even if the request fails or the server knows of no sessions.
+        if !crate::session_list::environment::read_host_activity(host, cx, move |activity, cx| {
+            let names = super::identity::known_sessions(&activity.sessions, activity.truncated);
+            let _ = handle.update(cx, |_, window, cx| {
+                pending.reword(settled(false, names), window, cx)
+            });
+        }) {
+            opened.reword(build(false, None), window, cx);
+        }
+    }
+    Some(opened.layer())
 }
 
 /// Open either removal question: its answer sends the removal frozen in it and keeps the question up until the helm
@@ -355,8 +392,8 @@ fn ask_removal(
     mark: &Mark,
     window: &mut Window,
     cx: &mut App,
-) -> Option<LayerId> {
-    prompt::ask_fallible(
+) -> Option<prompt::Open<Removal>> {
+    prompt::ask_fallible_rewordable(
         question,
         Some(subject),
         mark,
@@ -412,6 +449,7 @@ pub(crate) fn ask_forget(
         let body = RemoveBody {
             destination: removal.destination.clone(),
             explanation: explanation.clone(),
+            sessions: None,
         };
         cx.new(|_| body)
     })
@@ -427,7 +465,7 @@ pub(crate) fn ask_forget(
     .keeps_focus_on_empty_click();
     let key = HostView::key(host);
     let subject = Subject::when(store, move |store, _| super::settings::gone(store, &key));
-    ask_removal(question, subject, mark, window, cx)
+    ask_removal(question, subject, mark, window, cx).map(|open| open.layer())
 }
 
 /// The summary line under a host confirmation's title, the old `HostDialogHeader`'s for a host: `view`'s phase words,
@@ -665,6 +703,8 @@ struct RemoveBody {
     destination: HostText,
     /// What removing does: forgetting the host, or for a machine Farhelm deletes, its name and what goes with it.
     explanation: HostSentence,
+    /// Checking, then the names from a single read. Absent for SSH, Forget and unreadable or empty lists.
+    sessions: Option<HostSentence>,
 }
 
 impl Render for RemoveBody {
@@ -690,6 +730,12 @@ impl Render for RemoveBody {
                     .text_color(theme::color(palette.fg_1))
                     .child(self.explanation.clone()),
             )
+            .children(self.sessions.clone().map(|line| {
+                div()
+                    .line_height(px(EXPLANATION_LINE))
+                    .text_color(theme::color(palette.fg_1))
+                    .child(line)
+            }))
     }
 }
 

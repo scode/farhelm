@@ -29,6 +29,11 @@ where a later entry describes one of those decisions at more length, it repeats 
 
 ## Maintainer-confirmed decisions
 
+- 2026-12-29 R-8ZHNE, R-D008V, R-0RC7R, R-NBDPZ — The maintainer chose to name known sessions only in the Hosts
+  questions before Delete and Suspend. The list comes from a fresh read on the press. It can be incomplete, so Delete
+  still warns about every session. The Details rows stay unchanged. See the `filtered-host-session-rename-refresh`
+  answer in `hosts-panel-provisioning`.
+
 - 2026-12-29 (R-4WMYZ, R-4M6RN, R-F23P4) The maintainer chose to end the pointer order hold when this window's own menu
   group move, New group or Ungroup succeeds. This shows the result immediately without moving rows within a held layout.
   See planning question `menu-group-changes-hold-behavior` in `session-list-nav-switcher`.

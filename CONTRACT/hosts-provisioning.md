@@ -119,7 +119,7 @@ the attention list show this work is in part `hosts-ui`; Tensorlake sandboxes ad
 - R-YWC78: Uninstall has no tmux step: an earlier release's private tmux server that outlived a supervisor stopped
   before uninstall keeps running (accepted).
 - R-ZCG2R: Setup and uninstall planning show in the folded row; confirming expands the run once, the user may fold it,
-  success folds the row and failure opens it.
+  success folds the row (exceptions in R-7RRYK) and failure opens it.
 - R-ADE27: A manual or automatic Setup or Update that completes its steps saves any warnings across restarts (best
   effort, fallback in detail). A clean run or Adopt clears them. Adopt also removes the old installation's warning
   advice from the steps of a completed or failed Setup or Update. It keeps the failure explanation and leaves any newer

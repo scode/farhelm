@@ -592,8 +592,8 @@ pub(crate) fn begin_shown(
 /// rule, whose contract a caller must not loosen. The listing is a fresh `GET /api/sessions?host=<id>`, never the
 /// pushed list. It counts only when read whole, with conclusive statuses and a host still connected with a successful
 /// refresh when the read answers. Returns whether the read was sent. When it was not (no
-/// UI session, an id that cannot be a query), `then` is never called, and the caller asks nothing. The Hosts panel's
-/// Suspend reads through this too (`crate::hosts::lifecycle`), so the session's and the host's Suspend ask alike.
+/// UI session, an id that cannot be a query), `then` is never called, and the caller asks nothing. The Hosts panel
+/// ([`crate::hosts::lifecycle`]) uses the same read and decision so both Suspends ask alike. It also needs the names.
 /// Only Stop and suspend may supply `exclude_running_for`, the session whose program Stop ends before suspension.
 /// Ordinary Suspend, including recovery after Stop, must check every session. This helm-local read can answer
 /// while an ordered command waits on another host.
@@ -614,8 +614,10 @@ pub(crate) fn read_activity(
 /// an open question, the reworded question lists it among the sessions that freeze and its work
 /// counts again. If one drops out before that, its host is left alone (R-KS7NC).
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct HostActivity {
-    pub(super) sessions: Rc<[SessionRow]>,
+pub(crate) struct HostActivity {
+    pub(crate) sessions: Rc<[SessionRow]>,
+    /// A page can omit names even when every returned row is fresh.
+    pub(crate) truncated: bool,
     /// Only a complete answer from a refreshed host can establish inactivity. A refresh
     /// after the answer can't retroactively vouch for the listing the helm sent earlier.
     verified_host: Option<i64>,
@@ -623,9 +625,10 @@ pub(super) struct HostActivity {
 
 impl HostActivity {
     /// A read that failed or couldn't start requires consent even though there are no rows to show.
-    pub(super) fn unavailable() -> Self {
+    pub(crate) fn unavailable() -> Self {
         Self {
             sessions: Rc::default(),
+            truncated: false,
             verified_host: None,
         }
     }
@@ -641,7 +644,7 @@ impl HostActivity {
 
     /// Only Stop and suspend can exempt known work. In a group, pass just the
     /// remaining Stop targets whose guards permit stopping a running agent.
-    pub(super) fn asks(&self, exclude_running_for: &HashSet<String>, cx: &App) -> bool {
+    pub(crate) fn asks(&self, exclude_running_for: &HashSet<String>, cx: &App) -> bool {
         !self.verified_host.is_some_and(|host| refreshed(host, cx))
             || self.sessions.iter().any(|row| {
                 let exempt = Some(row.host) == self.verified_host
@@ -654,7 +657,7 @@ impl HostActivity {
 /// Fetch one unfiltered host listing independently of ordered commands. A false return
 /// means the read never started and the caller won't get a callback. A UI reset drops
 /// pending callbacks along with that UI session's [`Reading`] state.
-pub(super) fn read_host_activity(
+pub(crate) fn read_host_activity(
     host: i64,
     cx: &mut App,
     then: impl FnOnce(HostActivity, &mut App) + 'static,
@@ -668,6 +671,7 @@ pub(super) fn read_host_activity(
         let activity = match listing {
             Ok(listing) => HostActivity {
                 sessions: listing.sessions.into(),
+                truncated: listing.truncated,
                 verified_host: (!listing.truncated && refreshed(host, cx)).then_some(host),
             },
             Err(_) => HostActivity::unavailable(),

@@ -325,6 +325,7 @@ fn a_clicked_approval_card_leaves_a_machines_deletion_on_cancel(cx: &mut TestApp
     cx.simulate_mouse_up(avatar, MouseButton::Right, Modifiers::none());
     settle(cx);
     click(cx, "host-menu-delete");
+    finish_listing(&mut helm, cx, 4);
     assert_eq!(answers(cx), ["Cancel", "Delete sandbox"]);
     assert_eq!(
         focused_id(cx).as_deref(),
@@ -389,11 +390,146 @@ fn a_missing_machine_points_to_confirmed_deletion_with_details_closed(cx: &mut T
             Some(format!("Delete {noun}"))
         );
         click(cx, "host-menu-delete");
+        finish_listing(&mut helm, cx, 2);
         assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
         keys(cx, "enter");
         assert!(!any_open(cx));
         assert!(helm.commands().is_empty());
     }
+}
+
+/// An empty listing releases Delete without weakening its permanent warning.
+/// The fake helm serializes replies, so settle this before the next command.
+fn finish_listing(helm: &mut FakeHelm, cx: &mut VisualTestContext, host: i64) {
+    let (read, _) = one_command(helm, Method::Get, &format!("/api/sessions?host={host}"));
+    helm.reply(read, 200, Some(listing(&[], false)));
+    settle(cx);
+}
+
+/// A click meant for the checking screen must not delete the environment
+/// before the frame with its session names reaches the user.
+#[gpui::test]
+fn delete_waits_for_the_frame_with_session_names(cx: &mut TestAppContext) {
+    let (mut helm, cx) = panel(cx, connected(), Vec::new());
+    click(cx, "host-menu-toggle-4");
+    click(cx, "host-menu-delete");
+    let (read, _) = one_command(&mut helm, Method::Get, "/api/sessions?host=4");
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+    test_support::show_next_frame(cx);
+    helm.reply(
+        read,
+        200,
+        Some(listing(&on_gpubox([idle("a").title("First")]), false)),
+    );
+    settle(cx);
+    // Raw input preserves the interval between drawing and presenting.
+    let at = center(cx, "prompt-confirm");
+    cx.simulate_click(at, Modifiers::none());
+    test_support::check(cx);
+    assert!(helm.commands().is_empty());
+    test_support::show_next_frame(cx);
+    assert_eq!(
+        label(cx, "host-known-sessions").as_deref(),
+        Some("Known sessions: First")
+    );
+    click(cx, "prompt-confirm");
+    one_command(&mut helm, Method::Delete, "/api/hosts/4");
+}
+
+/// A failed read cannot establish that the sandbox is empty. Keep the
+/// warning and let the user decide whether to proceed without names.
+#[gpui::test]
+fn delete_after_listing_failure_keeps_the_warning(cx: &mut TestAppContext) {
+    let (mut helm, cx) = panel(cx, connected(), Vec::new());
+    click(cx, "host-menu-toggle-4");
+    click(cx, "host-menu-delete");
+    let (read, _) = one_command(&mut helm, Method::Get, "/api/sessions?host=4");
+    let before = label(cx, "host-remove-explanation").unwrap();
+    helm.reply(read, 503, Some(json!("unavailable")));
+    settle(cx);
+    assert_eq!(label(cx, "host-remove-explanation"), Some(before));
+    assert!(label(cx, "host-checking-sessions").is_none());
+    assert!(label(cx, "host-known-sessions").is_none());
+    click(cx, "prompt-confirm");
+    one_command(&mut helm, Method::Delete, "/api/hosts/4");
+}
+
+/// The sidebar can contain only another host's sessions. Both questions
+/// must use the fresh listing, including its evidence of omitted rows.
+#[gpui::test]
+fn host_confirmations_name_sessions_outside_the_sidebar(cx: &mut TestAppContext) {
+    let sidebar = crate::session_list::tests::listing(&["other"], &[session("other").host(2)]);
+    let (mut helm, cx) = panel(cx, connected(), vec![sidebar]);
+    let rows = on_gpubox([
+        idle("a").title("Fix login"),
+        idle("b").title(""),
+        idle("c").title("C"),
+        idle("d").title("D"),
+        idle("e").title("E"),
+        idle("f").title("F"),
+    ]);
+    click(cx, "host-menu-toggle-4");
+    click(cx, "host-menu-delete");
+    let (read, _) = one_command(&mut helm, Method::Get, "/api/sessions?host=4");
+    helm.reply(read, 200, Some(listing(&rows, false)));
+    settle(cx);
+    assert_eq!(
+        label(cx, "host-known-sessions").as_deref(),
+        Some("Known sessions: Fix login, b, C, D, E, and 1 more")
+    );
+    keys(cx, "escape");
+    click(cx, "host-menu-toggle-5");
+    click(cx, "host-menu-delete");
+    let (read, _) = one_command(&mut helm, Method::Get, "/api/sessions?host=5");
+    helm.reply(
+        read,
+        200,
+        Some(listing(
+            &[idle("container").host(5).title("Container work")],
+            false,
+        )),
+    );
+    settle(cx);
+    assert_eq!(
+        label(cx, "host-known-sessions").as_deref(),
+        Some("Known sessions: Container work")
+    );
+    keys(cx, "escape");
+    suspend_read(cx, &mut helm, 200, listing(&rows, true));
+    assert_eq!(
+        label(cx, "host-known-sessions").as_deref(),
+        Some("Known sessions: Fix login, b, C, D, E, and more")
+    );
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+}
+
+/// Long names can push the warning out of view. Tab must still reach
+/// the scrollable question before the user answers it.
+#[test]
+fn suspend_names_are_keyboard_scrollable() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let (mut helm, cx) = panel(cx, connected(), Vec::new());
+        let rows = on_gpubox(
+            ["a", "b", "c", "d", "e"].map(|id| idle(id).title(&"long title ".repeat(20))),
+        );
+        suspend_read(cx, &mut helm, 200, listing(&rows, true));
+        cx.simulate_resize(size(px(720.), px(400.)));
+        settle(cx);
+        assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+        let nodes = frame(cx);
+        let names = nodes
+            .iter()
+            .find(|node| node.element_id.as_deref() == Some("host-known-sessions"))
+            .expect("the listing was drawn");
+        assert!(names.bounds.bottom() > crate::test_support::bounds(cx, "prompt-body").bottom());
+        for _ in 0..4 {
+            keys(cx, "tab");
+            if focused_id(cx).as_deref() == Some("prompt-body-stop") {
+                break;
+            }
+        }
+        assert_eq!(focused_id(cx).as_deref(), Some("prompt-body-stop"));
+    });
 }
 
 /// Hosts must warn about both irreversible deletion and a possible leftover. The GUI can't tell from the
@@ -441,15 +577,25 @@ fn delete_sandbox_always_asks_naming_the_sandbox_and_what_goes_with_it(cx: &mut 
             "{shown:?} reaches a screen reader: {explanation}"
         );
     }
-    assert_eq!(answers(cx), ["Cancel", "Delete sandbox"]);
+    assert_eq!(
+        answers(cx),
+        ["Cancel", "Delete sandbox: checking for known sessions."]
+    );
     assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
-    assert!(helm.commands().is_empty(), "nothing before an answer");
+    let (read, _) = one_command(&mut helm, Method::Get, "/api/sessions?host=4");
+    assert!(label(cx, "host-checking-sessions").is_some());
+    click(cx, "prompt-confirm");
+    assert!(helm.commands().is_empty(), "Delete waits for the listing");
     click(cx, "prompt-cancel");
     assert!(!any_open(cx), "Cancel closed the question");
+    helm.reply(read, 200, Some(listing(&on_gpubox([idle("late")]), false)));
+    settle(cx);
+    assert!(!any_open(cx), "a late listing cannot reopen the question");
     assert!(helm.commands().is_empty(), "Cancel kept the host");
 
     click(cx, "host-menu-toggle-4");
     click(cx, "host-menu-delete");
+    finish_listing(&mut helm, cx, 4);
     click(cx, "prompt-confirm");
     let (_, body) = one_command(&mut helm, Method::Delete, "/api/hosts/4");
     assert_eq!(body, Value::Null);
@@ -468,6 +614,7 @@ fn a_deletion_the_helm_answers_at_its_bound_closes_the_question(cx: &mut TestApp
     let (mut helm, cx) = panel(cx, connected(), Vec::new());
     click(cx, "host-menu-toggle-4");
     click(cx, "host-menu-delete");
+    finish_listing(&mut helm, cx, 4);
     click(cx, "prompt-confirm");
     let (refused, _) = one_command(&mut helm, Method::Delete, "/api/hosts/4");
     let busy = "host 4 is busy with a setup";
@@ -529,6 +676,7 @@ fn a_sandbox_no_key_can_confirm_is_forgotten_only_after_a_second_question(cx: &m
     for forget in [false, true] {
         click(cx, "host-menu-toggle-4");
         click(cx, "host-menu-delete");
+        finish_listing(&mut helm, cx, 4);
         click(cx, "prompt-confirm");
         assert_eq!(offer_to_forget(&mut helm, cx), "/api/hosts/4");
         assert_eq!(
@@ -586,6 +734,7 @@ fn the_offer_to_forget_waits_for_a_user_who_moved_on(cx: &mut TestAppContext) {
     let (mut helm, cx) = panel(cx, connected(), Vec::new());
     click(cx, "host-menu-toggle-4");
     click(cx, "host-menu-delete");
+    finish_listing(&mut helm, cx, 4);
     click(cx, "prompt-confirm");
     keys(cx, "shift-tab");
     let put = focused_id(cx);
@@ -635,7 +784,10 @@ fn a_containers_menu_offers_delete_container_in_its_own_words(cx: &mut TestAppCo
         "Delete the whole container? Every session, running process, file, checkout and unpushed change in it will \
          be permanently removed. This cannot be undone."
     ));
-    assert_eq!(answers(cx), ["Cancel", "Delete container"]);
+    assert_eq!(
+        answers(cx),
+        ["Cancel", "Delete container: checking for known sessions."]
+    );
 }
 
 /// Why this matters: R-4PAGG starts a confirmation that irreversibly deletes a disposable sandbox or container host on
@@ -653,6 +805,7 @@ fn a_machines_deletion_starts_on_cancel_and_enter_keeps_it(cx: &mut TestAppConte
     for (id, toggle) in [("4", "host-menu-toggle-4"), ("5", "host-menu-toggle-5")] {
         click(cx, toggle);
         click(cx, "host-menu-delete");
+        finish_listing(&mut helm, cx, id.parse().unwrap());
         assert!(any_open(cx), "host {id}: the question opened");
         // Confirm is enabled here, since the menu's Delete and the question's confirm read the same offer, so the start
         // on Cancel is the deletion's rule and not the one for a disabled confirm, which would also start there.
@@ -677,6 +830,7 @@ fn delete_sandbox_refuses_during_a_launch(cx: &mut TestAppContext) {
     let (mut helm, cx) = panel(cx, connected(), Vec::new());
     click(cx, "host-menu-toggle-4");
     click(cx, "host-menu-delete");
+    finish_listing(&mut helm, cx, 4);
     start_work(&mut helm, cx, Work::Launch, OpKey::new_launch());
     click(cx, "prompt-confirm");
     assert!(helm.commands().is_empty(), "no deletion was sent");

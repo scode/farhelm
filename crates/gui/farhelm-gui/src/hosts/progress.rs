@@ -25,7 +25,7 @@
 //! - **Disclosure** ([`opens_row`]): a running setup or uninstall opens its row by itself until the user folds that run
 //!   with Collapse; success closes it again (a finished uninstall takes the row with it), and a failure keeps it open
 //!   whatever the fold said (the Hosts panel's `disclosed` adds the failure rule for every kind of run). A running
-//!   Update never opens its row (R-0JGEP: "While an update is running, its host row stays folded"), so it offers no
+//!   Update never opens its row (R-0JGEP: "A running update never opens its host row by itself"), so it offers no
 //!   Collapse.
 //! - **What the UI keeps** ([`Seen`]): per host, the run it last saw running, when it first saw it, and the fold. The
 //!   helm's progress carries no timestamps, so the elapsed time counts from when this UI session first saw the run
@@ -211,7 +211,7 @@ impl Run {
     }
 
     /// Whether a running run of this kind opens its row by itself until the user folds it: setup and uninstall, whose
-    /// running row "expands once to show the helm's steps" (R-ZCG2R), never an Update, whose row "stays folded"
+    /// running row "expands once to show the helm's steps" (R-ZCG2R), never an Update, which cannot open its own row
     /// (R-0JGEP).
     fn opens_its_row(self) -> bool {
         match self {

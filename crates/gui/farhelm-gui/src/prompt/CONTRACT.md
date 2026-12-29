@@ -54,7 +54,8 @@ never on what is current when the answer arrives.
   while its close button is enabled (R-M0DN7).
 - R-2TZ5M: Live state may refuse a missing or unavailable target, the tab close chord's included while its close button
   is enabled. Question and request use the snapshot that admitted the press, except that the host removal question reads
-  the host's connection phase and build as it opens.
+  the host's connection phase and build as it opens, and the Hosts questions before deleting or suspending a sandbox or
+  container name sessions read after the press.
 
 **Answers**
 
@@ -94,7 +95,9 @@ never on what is current when the answer arrives.
 **Rewording in place**
 
 - R-BW9DK: The centered bulk Stop, Delete, Restart/Replace, Suspend and Stop and suspend questions can be reworded in
-  place. So can a single session's Delete when its environment reconnects (R-P529B).
+  place. So can a single session's Delete when its environment reconnects (R-P529B). A host-level Delete sandbox or
+  Delete container question holds Delete but keeps Cancel usable until the session read settles, then rewords once in
+  place.
 - R-DAVT7: A reword replaces the words, live checks and frozen value together. Layer, answers and focus stay.
 - R-MND9D: A reword does nothing once the question closed or while an attempt is in flight.
 - R-0Q647: Dismissing a bulk question returns focus where it was before it opened (R-DK175), whether asked from the
@@ -256,7 +259,14 @@ The host removal question gets one line from the live host as it opens. The menu
 phase and build, so the snapshot can be out of date. The question freezes that summary with the rest (R-CYFE7). Neither
 field determines the target, the consequences or what the user agrees to.
 
+The Hosts questions before deleting or suspending a sandbox or container also name the sessions a read after the press
+found (R-8ZHNE, R-0RC7R, R-D008V; Delete fills them in once the read settles per R-BW9DK). The question freezes those
+names with the rest (R-CYFE7). They claim no completeness and never narrow the target or the warning about every
+session.
+
 enforced_by:
+test:crates/gui/farhelm-gui/src/hosts/environment_tests.rs::host_confirmations_name_sessions_outside_the_sidebar,
+test:crates/gui/farhelm-gui/src/hosts/environment_tests.rs::delete_after_listing_failure_keeps_the_warning,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::cmd_w_aimed_at_a_tab_that_has_gone_does_not_delete_the_session,
 test:crates/gui/farhelm-gui/src/hosts/remove/tests.rs::remove_freezes_the_current_phase_with_the_shown_target, review
 
@@ -446,12 +456,16 @@ test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_close_question_survives
 The session list rewords an open bulk question in place when a target or its consequences change (R-G7ACS). This
 includes a change affecting a whole environment, such as a host becoming unavailable for Suspend. An anchored or
 centered session Delete also rewords in place when a reconnect withdraws the offer to delete the whole environment
-(R-P529B).
+(R-P529B). A host-level Delete sandbox or Delete container question also rewords once in place when its post-press
+session read settles (R-8ZHNE, R-0RC7R), replacing its checking line with the frozen session names (or dropping it) and
+releasing the hold on its Delete answer while keeping Cancel usable throughout.
 
 Why: closing it and asking the replacement moved focus back to the starting answer on every listing change and could
 take focus out of an approval card beside the dialog.
 
 enforced_by:
+test:crates/gui/farhelm-gui/src/hosts/environment_tests.rs::host_confirmations_name_sessions_outside_the_sidebar,
+test:crates/gui/farhelm-gui/src/hosts/environment_tests.rs::delete_after_listing_failure_keeps_the_warning,
 test:crates/gui/farhelm-gui/src/prompt_tests.rs::a_reword_changes_the_words_in_place_and_keeps_focus_where_it_is
 
 ### R-DAVT7: What a reword replaces

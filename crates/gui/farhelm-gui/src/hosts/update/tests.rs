@@ -142,9 +142,9 @@ fn hold(key: OpKey, command: Command, cx: &mut VisualTestContext) {
 
 // ---- The menu's Update ----------------------------------------------------------------------------------------------
 
-/// R-WXT75: "an Update click ... authorizes the update without a confirmation prompt", and (R-0JGEP) the row "stays
-/// folded and shows `Updating…` until a progress snapshot is available. Then it shows the current step, the
-/// completed-step count and client-measured elapsed time inline"; failure "expands the row" (R-7RRYK). This is the
+/// R-WXT75: "an Update click ... authorizes the update without a confirmation prompt", and (R-0JGEP) the row stays
+/// folded here and shows `Updating…` until a progress snapshot is available. Then it shows the current step, the
+/// completed-step count and client-measured elapsed time inline. Failure "expands the row" (R-7RRYK). This is the
 /// Update's whole path through the one-use plan the helm keeps. Specified: `build-box`'s menu starts on Retry and
 /// offers Update even on a current host. A screen reader hears both the reinstall and the possible
 /// service restart. Choosing it closes the menu and sends `POST
@@ -251,6 +251,14 @@ fn a_refused_plan_opens_the_refusal_dialog_naming_the_host(cx: &mut TestAppConte
     let address = label(cx, "host-refusal-destination");
     assert_eq!(address.as_deref(), Some("dev@build-box"));
     assert_eq!(focused_id(cx).as_deref(), Some("host-refusal-done"));
+    click(cx, "host-refusal-copy");
+    assert_eq!(
+        cx.read_from_clipboard()
+            .and_then(|item| item.text())
+            .as_deref(),
+        Some(NEWER)
+    );
+    assert!(any_open(cx), "copying keeps the explanation open");
     assert_eq!(label(cx, "host-error-2"), None, "not under the row too");
     assert_eq!(label(cx, "host-run-title-2"), None, "the row stays folded");
     assert_eq!(helm.commands(), [], "no confirming request");

@@ -1,13 +1,13 @@
 //! The host refusal dialog: the helm's reason for refusing an action on a host, in a dialog keyed to that host, with
-//! Close, and Remove when the helm says removing the host is the remedy.
+//! Close, Copy, and Remove when the helm says removing the host is the remedy.
 //!
 //! Ported from the old app's `HostRefusalDialog` (`hosts.rs`, reference commit `24bc0580`): "<action> · <name>" with
 //! the host's mark, "Couldn't complete this action" in red under it, then the host's full destination in the monospace
 //! face and the reason, both at the old dialog's 16 pixels, and Close, where focus starts and which Enter on the
 //! dialog presses. When the helm marked the refusal "remove instead" ([`HelmMarker::RemoveHostInstead`]), Remove
-//! follows Close: it closes the dialog and starts Remove host's flow ([`super::remove`]), its confirmation or, with
+//! follows Copy: it closes the dialog and starts Remove host's flow ([`super::remove`]), its confirmation or, with
 //! "Remove hosts without asking" on, the removal itself. The helm sets that marker only on an uninstall plan's
-//! refusals, so an Update's refusal shows Close alone.
+//! refusals, so an Update's refusal offers Close and Copy.
 //!
 //! An Update's refused plan ([`super::update`]), an uninstall's refused plan or confirmation ([`super::uninstall`],
 //! "Uninstall Farhelm"), a refused Retry ([`super::remedies`]), a refused Suspend or Resume
@@ -244,6 +244,16 @@ impl Render for RefusalDialog {
                     .text_color(theme::color(palette.danger))
                     .child("Couldn't complete this action"),
             );
+        let reason = super::diagnostic_lines(
+            HostSentence::new("host-refusal-reason"),
+            refusal.reason.raw(),
+        );
+        let copy = crate::components::copy_button(
+            "host-refusal-copy",
+            "Copy",
+            HoverHelp::tooltip("Copy the error message"),
+            reason.accessible_name(),
+        );
         let body = div()
             .flex()
             .flex_col()
@@ -256,14 +266,7 @@ impl Render for RefusalDialog {
                     .my(px(DESTINATION_MARGIN))
                     .font_family(assets::TERMINAL_FONT),
             )
-            .child(
-                div()
-                    .line_height(px(REASON_LINE))
-                    .child(super::diagnostic_lines(
-                        HostSentence::new("host-refusal-reason"),
-                        refusal.reason.raw(),
-                    )),
-            );
+            .child(div().line_height(px(REASON_LINE)).child(reason));
         let close = Button::new(
             "host-refusal-done",
             "Close",
@@ -273,7 +276,7 @@ impl Render for RefusalDialog {
         .tier(Tier::Neutral)
         .focus(&self.close)
         .on_click(dismiss(weak.clone()));
-        // `.host-refusal-remove`: after Close, as the old footer drew it. The mark is this click's, taken before the
+        // `.host-refusal-remove`: after Copy. The mark is this click's, taken before the
         // dialog closes, so Remove host's question opens through it.
         let remove = refusal.remove_instead.then(|| {
             // Whether Remove can act is part of the frame: a press aimed at the greyed Remove must not remove the host
@@ -310,7 +313,7 @@ impl Render for RefusalDialog {
             "host-refusal",
             title,
             body,
-            std::iter::once(close).chain(remove).collect(),
+            [close, copy].into_iter().chain(remove).collect(),
         )
         .heading(heading)
         .tile(host_mark(

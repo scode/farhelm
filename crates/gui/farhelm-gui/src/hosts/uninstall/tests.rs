@@ -922,6 +922,8 @@ fn an_enter_meant_for_the_greyed_remove_does_not_remove_the_host(cx: &mut TestAp
     settle(cx);
     let restart = start_work(&mut helm, cx, Work::Restart, OpKey::session("s1"));
     keys(cx, "tab");
+    assert_eq!(focused_id(cx).as_deref(), Some("host-refusal-copy"));
+    keys(cx, "tab");
     assert_eq!(
         focused_id(cx).as_deref(),
         Some("host-refusal-remove"),

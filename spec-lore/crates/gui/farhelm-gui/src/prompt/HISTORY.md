@@ -4,6 +4,10 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## Decisions
 
+- 2026-12-29 R-2TZ5M, R-BW9DK — The Hosts questions before Suspend and Delete name the sessions found after the press.
+  Delete opens immediately so Cancel works throughout the read, then rewords once in place. See the
+  `filtered-host-session-rename-refresh` answer in `hosts-panel-provisioning`.
+
 - 2026-12-28 (R-6DWQA; R-169ME follows): the maintainer chose to keep the launcher's warning about the original session
   in view while an inline question is answered. In a window too small for that, a changed warning is brought into view.
   Source: triage outcome `trailing-launcher-replace-hidden-tab-warning.md`.

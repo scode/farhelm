@@ -14,8 +14,8 @@
 //!   its own under it, as the old row's grid laid out `.host-resume` and its lifecycle progress; the press hands focus
 //!   to the row's menu toggle, as the inline Update does, since an unavailable button holds none.
 //! - **Resume never asks.** It continues processes the user froze, as the old Resume did.
-//! - **Suspend asks unless the activity is known.** It reads the host's sessions first through the sessions' own
-//!   activity read (`crate::session_list::environment::read_activity`, whose contract this keeps), and goes at once
+//! - **Suspend names known sessions from the same read that decides whether to ask.** It reads the host's sessions first through the sessions' own
+//!   activity read (`crate::session_list::environment::read_host_activity`, whose contract this keeps), and goes at once
 //!   only when every session there is known to be idle or waiting. Otherwise it asks "Suspend <name>?" on the prompt,
 //!   saying an agent there is working or could not be checked, with Cancel, where focus starts, and Suspend, as the old
 //!   question did. Nothing is sent before Suspend is pressed; Cancel and Escape send nothing. The read's reply can open
@@ -135,13 +135,13 @@ pub(super) fn suspend(host: i64, mark: Mark, window: &mut Window, cx: &mut App) 
     }
     status::command_chosen(host, cx);
     let handle = window.window_handle();
-    environment::read_activity(host, None, cx, move |activity_asks, cx| {
-        if !activity_asks {
+    environment::read_host_activity(host, cx, move |activity, cx| {
+        if !activity.asks(&Default::default(), cx) {
             send(host, Lifecycle::Suspend, mark, handle, cx);
             return;
         }
         let asked = handle
-            .update(cx, |_, window, cx| ask(host, &mark, window, cx))
+            .update(cx, |_, window, cx| ask(host, &activity, &mark, window, cx))
             .unwrap_or(Asked::Not);
         if asked == Asked::MovedOn {
             moved_on(host, cx);
@@ -171,7 +171,13 @@ enum Asked {
 
 /// Ask whether to suspend `host` (the module docs), over everything else in `window`, unless the user has moved on
 /// since `mark` or the host no longer offers Suspend. The question closes if the registry drops the host.
-fn ask(host: i64, mark: &Mark, window: &mut Window, cx: &mut App) -> Asked {
+fn ask(
+    host: i64,
+    activity: &environment::HostActivity,
+    mark: &Mark,
+    window: &mut Window,
+    cx: &mut App,
+) -> Asked {
     let (Some(view), Some(store)) = (offering_suspend(host, cx), session::current_store(cx)) else {
         return Asked::Not;
     };
@@ -201,13 +207,19 @@ fn ask(host: i64, mark: &Mark, window: &mut Window, cx: &mut App) -> Asked {
         host,
     )
     .line(line)
-    .cancel_answer(Answer::new(
-        "Cancel",
-        HoverHelp::tooltip(ui.suspend_cancel(None)),
-        Tier::Neutral,
-    ))
-    .starts_on_cancel()
-    .keeps_focus_on_empty_click();
+    .scroll_stop("Suspend details");
+    let question = match super::identity::known_sessions(&activity.sessions, activity.truncated) {
+        Some(names) => question.line(names),
+        None => question,
+    };
+    let question = question
+        .cancel_answer(Answer::new(
+            "Cancel",
+            HoverHelp::tooltip(ui.suspend_cancel(None)),
+            Tier::Neutral,
+        ))
+        .starts_on_cancel()
+        .keeps_focus_on_empty_click();
     let key = HostView::key(host);
     let subject = Subject::when(store, move |store, _| super::settings::gone(store, &key));
     let opened = prompt::ask(
@@ -231,7 +243,16 @@ fn ask(host: i64, mark: &Mark, window: &mut Window, cx: &mut App) -> Asked {
 /// Put up the real question after the activity check has found a reason to ask.
 #[cfg(test)]
 pub(crate) fn show_suspend_question_for_golden(host: i64, window: &mut Window, cx: &mut App) {
-    assert_eq!(ask(host, &Mark::take(cx), window, cx), Asked::Open);
+    assert_eq!(
+        ask(
+            host,
+            &environment::HostActivity::unavailable(),
+            &Mark::take(cx),
+            window,
+            cx
+        ),
+        Asked::Open
+    );
 }
 
 /// Say under `host`'s row that its Suspend's read answered after the user moved on, in the words a session's row uses,

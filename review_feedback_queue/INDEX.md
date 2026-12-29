@@ -2004,9 +2004,8 @@ consequences.
   Host settings stays under the host's row as a red line that names no action and cannot be dismissed; routine notes are
   drawn in the same red.
 
-- [`suspend-question-hides-what-it-found.md`](suspend-question-hides-what-it-found.md) — Before suspending, Farhelm says
-  that a session "is still active, or Farhelm couldn't check its status", although it knows which of the two applies and
-  which session it is.
+- [`suspend-question-hides-what-it-found.md`](suspend-question-hides-what-it-found.md) — Suspend lists known sessions
+  without saying which are working or whether the check failed.
 
 - [`retry-on-connected-host-drops-connection.md`](retry-on-connected-host-drops-connection.md) — The first item in a
   healthy host's menu is Retry, "Try the connection again"; choosing it disconnects the host and interrupts its open

@@ -59,7 +59,7 @@
 //! [`status::always_update`] and [`status::retry_auto_update`]. Opening Hosts acknowledges failures, so the sidebar calls
 //! [`HostsPanel::shown`] wherever it shows the panel, as it calls [`HostsPanel::hidden`] wherever it hides it. The
 //! attention list's Details shows the panel and then asks it to bring that host's row into view with its menu toggle
-//! focused ([`HostsPanel::reveal`]). A completed run's warning stays on the host across visits to Hosts.
+//! focused and its details open ([`HostsPanel::reveal_row`]). A completed run's warning stays on the host across visits to Hosts.
 //!
 //! [`progress_card`] makes the progress card of a host's running setup, Update or uninstall ([`progress::card`]): the
 //! hover card R-CM77P and R-S21X7 give the Hosts row's inline status and the attention list's working rows alike. Both
@@ -85,7 +85,7 @@
 //! it that the user has not folded, its last provisioning run failed, the last work on it was refused, or it is the
 //! helm's own machine with no supervisor running. The switch is the user's alone: nothing else turns it on, and it is
 //! not saved anywhere (R-VQBJT: "an unpersisted details switch"). The old app turned the switch on for a failed local
-//! setup; the port opens that row instead. The attention list can also show just one host's last connection failure.
+//! setup; the port opens that row instead. An attention press opens one row's details without unfolding a run.
 //! That disclosure is independent of the run's fold and the Details switch.
 //!
 //! A host with a setup, an Update or an uninstall running, or its requests out, shows the run's inline status on a line
@@ -364,7 +364,7 @@ impl HostsPanel {
                     && !matches!(host.state, HostStateView::Connected { .. })
             });
             target.warning &= status::persisted_warning(host).is_some();
-            (target.failure.is_some() || target.warning).then_some(target)
+            (target.details || target.failure.is_some() || target.warning).then_some(target)
         });
         progress::follow_current(cx);
     }
@@ -399,9 +399,8 @@ impl HostsPanel {
         status::opened(cx);
     }
 
-    /// Bring `host`'s row into view with its menu toggle focused, for the press that took `mark`: the attention list's
-    /// Details and its rows (R-QSNZS: they show "Hosts with that host's row in view and its menu toggle focused"),
-    /// which call it right after showing the panel. Show its failure and warning without opening other details.
+    /// Bring `host`'s row into view with its menu toggle focused, for the press that took `mark`.
+    /// The warning indicator has its own narrower target. Attention uses [`Self::reveal_row`] for full details.
     ///
     /// The panel draws only once shown, and a toggle's focus handle is element state, so the move waits for the frames
     /// that draw the row: the first frame that draws its toggle after this call records where it is, and the frame after
@@ -410,7 +409,30 @@ impl HostsPanel {
     /// frame that draws no row for `host` (it left the registry) drops the reveal for good, so a later host under the
     /// same id is never revealed for it. `_window` is unused: the move happens while the panel draws.
     pub fn reveal(&mut self, host: i64, mark: &Mark, _window: &mut Window, cx: &mut Context<Self>) {
-        self.runs.current(cx).failure_target = failure_target(host, cx);
+        self.reveal_row(host, mark, false, cx);
+    }
+
+    /// The attention list promises the whole row, even when there's no failure.
+    pub(crate) fn reveal_row(
+        &mut self,
+        host: i64,
+        mark: &Mark,
+        details: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.reveal_target(host, mark, failure_target(host, details, cx), cx);
+    }
+
+    /// Focus and scrolling are the same for every route. Only the
+    /// initiating control knows which diagnostics it promised to open.
+    fn reveal_target(
+        &mut self,
+        host: i64,
+        mark: &Mark,
+        target: Option<Disclosure>,
+        cx: &mut Context<Self>,
+    ) {
+        self.runs.current(cx).failure_target = target;
         self.reveal = Some((host, *mark));
         cx.notify();
     }
@@ -444,17 +466,15 @@ impl HostsPanel {
         cx.notify();
     }
 
-    /// A global choice supersedes the connection failure disclosure. A
+    /// A global choice supersedes the local details and failure. A
     /// warning opened on its own stays open for the rest of this visit
     /// unless the helm clears or dismisses it.
     fn set_details(&mut self, on: bool, cx: &mut Context<Self>) {
-        let target = &mut self.runs.current(cx).failure_target;
-        *target = target
-            .filter(|choice| choice.warning)
-            .map(|choice| Disclosure {
-                failure: None,
-                ..choice
-            });
+        // Include warnings that arrived while the user was reading the row.
+        let choice = self.runs.current(cx).failure_target;
+        self.runs.current(cx).failure_target = choice
+            .filter(|choice| choice.details || choice.warning)
+            .and_then(|choice| warning_target(choice.id, cx));
         self.details = on;
         cx.notify();
     }
@@ -519,6 +539,7 @@ impl HostsPanel {
 /// the local host without a supervisor so it shows what to do rather than reading as a phantom unreachable host
 /// (R-8E43S). Each closes it again once it no longer holds: success ends the first, a new run or new work
 /// on the host replaces the next two, and a supervisor starting ends the last.
+/// The attention list additionally opens the details without changing this decision for steps.
 pub(crate) fn disclosed(
     details: bool,
     host: &HostView,
@@ -541,6 +562,7 @@ struct RowInput<'a> {
     /// The attention list chose this host's failure independently of the global Details switch.
     chosen: bool,
     warning_chosen: bool,
+    details_chosen: bool,
     dismissing: bool,
     dismissal_error: Option<&'a Failure>,
     removal: Option<&'a Failure>,
@@ -637,7 +659,8 @@ impl Render for HostsPanel {
                         let chosen =
                             target.is_some_and(|target| target.failure == Some(host.incarnation));
                         let warning_chosen = target.is_some_and(|target| target.warning);
-                        if (chosen || warning_chosen) && reveal.is_some() {
+                        let details_chosen = target.is_some_and(|target| target.details);
+                        if (chosen || warning_chosen || details_chosen) && reveal.is_some() {
                             reveal_failure = Some(index);
                         }
                         let key = HostView::key(host.id);
@@ -661,6 +684,7 @@ impl Render for HostsPanel {
                             host,
                             chosen,
                             warning_chosen,
+                            details_chosen,
                             dismissing: operations.is_some_and(|operations| {
                                 operations.in_flight(&dismissal).is_some()
                             }),
@@ -954,13 +978,14 @@ impl HostsPanel {
         let host = input.host;
         let id = host.id;
         let name = identity::row_name(host);
-        let open = disclosed(
+        let show_steps = disclosed(
             self.details,
             host,
             input.progress,
             input.seen,
             input.refusal.is_some() || input.removal.is_some(),
         );
+        let open = show_steps || input.details_chosen;
         let sign_in = input
             .sign_in
             .map(|state| crate::sign_in::action(host, state, format!("host-sign-in-{id}"), false));
@@ -1139,7 +1164,7 @@ impl HostsPanel {
             );
         }
         // The expanded step already carries this explanation.
-        if !open && let Some(wait) = progress::folded_wait(id, input.progress) {
+        if !show_steps && let Some(wait) = progress::folded_wait(id, input.progress) {
             lines.push(detail_line(Kind::Evidence, wait, palette));
         }
         // The warning can open independently of the retained run's steps.
@@ -1150,22 +1175,24 @@ impl HostsPanel {
             .and_then(|warning| warning_block(input, warning, open, panel, palette));
         // The run's steps under an open row, with Collapse while the row is open for the run alone and the user may
         // fold it (with Details on, the switch holds every row open, so there is nothing to fold).
-        let run = progress::shown(input.progress).filter(|_| open).map(|run| {
-            let collapse = (!self.details && progress::opens_row(Some(run), input.seen))
-                .then(|| run.run_id.clone())
-                .flatten()
-                .map(|run_id| {
-                    let panel = panel.clone();
-                    progress::collapse(id, move |_, cx| {
-                        let _ = panel.update(cx, |panel, cx| panel.fold(id, &run_id, cx));
-                    })
-                });
-            let warnings = host
-                .provisioning_warning
-                .as_ref()
-                .map_or(&[][..], |warning| warning.warnings.as_slice());
-            progress::run_section(id, run, warnings, collapse, pulse, palette)
-        });
+        let run = progress::shown(input.progress)
+            .filter(|_| show_steps)
+            .map(|run| {
+                let collapse = (!self.details && progress::opens_row(Some(run), input.seen))
+                    .then(|| run.run_id.clone())
+                    .flatten()
+                    .map(|run_id| {
+                        let panel = panel.clone();
+                        progress::collapse(id, move |_, cx| {
+                            let _ = panel.update(cx, |panel, cx| panel.fold(id, &run_id, cx));
+                        })
+                    });
+                let warnings = host
+                    .provisioning_warning
+                    .as_ref()
+                    .map_or(&[][..], |warning| warning.warnings.as_slice());
+                progress::run_section(id, run, warnings, collapse, pulse, palette)
+            });
         let refusals = [
             ("host-error", input.refusal),
             ("host-removal", input.removal),
@@ -1327,18 +1354,19 @@ fn add_button(focus: &FocusHandle) -> AnyElement {
     .into_any_element()
 }
 
-/// A single row can have both. The failure belongs to one connection,
+/// The attention list opens details for one visit, until the next reveal or switch change. The failure belongs to one connection,
 /// whereas the warning belongs to the installation and survives reconnects.
 #[derive(Clone, Copy)]
 struct Disclosure {
     id: i64,
+    details: bool,
     failure: Option<u64>,
     warning: bool,
 }
 
 /// A press about a host without a failure must not expose a later error,
-/// even on the same row. Likewise for a warning that arrives afterwards.
-fn failure_target(id: i64, cx: &App) -> Option<Disclosure> {
+/// even on the same row. A details visit can still show a later warning.
+fn failure_target(id: i64, details: bool, cx: &App) -> Option<Disclosure> {
     let store = session::current_store(cx)?;
     let host = store
         .read(cx)
@@ -1347,11 +1375,19 @@ fn failure_target(id: i64, cx: &App) -> Option<Disclosure> {
     let failure = (host.connection_failure.is_some() || host.state == HostStateView::SignInNeeded)
         .then_some(host.incarnation);
     let warning = status::persisted_warning(host).is_some();
-    (failure.is_some() || warning).then_some(Disclosure {
+    (details || failure.is_some() || warning).then_some(Disclosure {
+        details,
         id,
         failure,
         warning,
     })
+}
+
+/// Opening a saved warning alone must not expose an unrelated SSH exchange.
+fn warning_target(id: i64, cx: &App) -> Option<Disclosure> {
+    let mut target = failure_target(id, false, cx)?;
+    target.failure = None;
+    target.warning.then_some(target)
 }
 
 /// Keep the administrator's command in one place regardless of whether
@@ -1394,9 +1430,11 @@ fn warning_block(
                 .text_color(theme::color(palette.warn_bright))
                 .child(words),
         )
-        .on_click(move |_, window, cx| {
+        .on_click(move |_, _, cx| {
             let mark = Mark::take(cx);
-            let _ = panel.update(cx, |panel, cx| panel.reveal(id, &mark, window, cx));
+            let _ = panel.update(cx, |panel, cx| {
+                panel.reveal_target(id, &mark, warning_target(id, cx), cx)
+            });
         });
         return Some(block.child(indicator).into_any_element());
     }

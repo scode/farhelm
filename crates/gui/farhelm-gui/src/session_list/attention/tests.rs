@@ -1733,6 +1733,16 @@ fn details_opens_hosts_at_the_host_with_its_toggle_focused(cx: &mut TestAppConte
     test_support::settle(cx);
     assert_eq!(focused_id(cx).as_deref(), Some("host-menu-toggle-41"));
     assert!(in_view(cx, "host-menu-toggle-41"));
+    assert!(!crate::hosts::tests::details(&frame(cx), 41).is_empty());
+    // A window notice can focus the very same row without asking for its details.
+    test_support::click(cx, "hosts-panel-toggle");
+    cx.update(|window, cx| {
+        let mark = crate::focus::Mark::take(cx);
+        crate::session_list::open_host(41, mark, window, cx);
+    });
+    test_support::settle(cx);
+    assert_eq!(focused_id(cx).as_deref(), Some("host-menu-toggle-41"));
+    assert!(crate::hosts::tests::details(&frame(cx), 41).is_empty());
 }
 
 /// Both menus sit below the attention list. A new problem or a disappearing one closes them and guards the program

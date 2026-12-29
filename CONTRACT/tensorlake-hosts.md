@@ -30,7 +30,8 @@ the environments-sandbox-sessions part.
   to check Tensorlake for leftovers if a crash or an older version lost the records.
 - R-2GEDF: An outstanding Tensorlake create whose sandbox ID is unknown recovers its sandbox by exact recorded name
   without asking; cleanup then targets the recorded ID.
-- R-8ZHNE: Hosts calls it **Delete sandbox**, offers no Uninstall, and always asks with a plain dialog;
+- R-8ZHNE: Hosts calls it **Delete sandbox**, offers no Uninstall, and always asks with a plain dialog that names up to
+  five known sessions, counts the rest (or says more when truncated) and warns that every session goes.
   `Remove hosts without asking` never skips it.
 - R-7S8S4: An agent's `farhelm agent host remove` of a Tensorlake sandbox host is refused: only the user deletes such a
   host's sandbox.
@@ -64,8 +65,9 @@ the environments-sandbox-sessions part.
   menu and the suspended row.
 - R-0QQ0X: Suspend asks first unless the host is connected and a complete, fresh listing rules out work, including
   background work (Stop and suspend exception and accepted Codex child-permission gap in detail).
-- R-D008V: The Suspend confirmation is titled **Suspend <host>?** with Cancel and Suspend in the footer; close, Escape
-  and Cancel dismiss without suspending.
+- R-D008V: The Suspend confirmation is titled **Suspend <host>?**, names up to five known sessions, counts the rest (or
+  says more when truncated) and has Cancel and Suspend in the footer; close, Escape and Cancel dismiss without
+  suspending.
 - R-HBM0E: Suspension preserves running processes and sessions; the card over a session on a suspended standalone host
   offers **Resume host**, and says that the session continues on resume if its last known status was Running, Waiting or
   Idle.
@@ -251,9 +253,13 @@ test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::a_recovered_id_is_saved_
 ### R-8ZHNE: Delete sandbox
 
 The hosts panel calls this removal **Delete sandbox** instead of Remove. The dialog names the sandbox and says its files
-and sessions will be gone.
+and sessions will be gone. Whatever the sidebar's filter, it names at most five known sessions and counts the rest (or
+says more when the listing is truncated). The names may be incomplete (R-QPZ8A), so the warning about every session
+stays. With none known, or if they can't be read, the dialog shows only the warning.
 
 enforced_by:
+test:crates/gui/farhelm-gui/src/hosts/environment_tests.rs::host_confirmations_name_sessions_outside_the_sidebar,
+test:crates/gui/farhelm-gui/src/hosts/environment_tests.rs::delete_after_listing_failure_keeps_the_warning,
 test:crates/gui/farhelm-gui/src/hosts/environment_tests.rs::delete_sandbox_always_asks_naming_the_sandbox_and_what_goes_with_it,
 test:crates/gui/farhelm-gui/src/hosts/menu/tests.rs::a_sandbox_hosts_menu_offers_delete_sandbox_and_no_remove
 
@@ -359,9 +365,13 @@ test:crates/gui/farhelm-gui/src/session_list/bulk_environment_tests.rs::only_unc
 
 ### R-D008V: The Suspend confirmation
 
-Its explanation sits below the heading.
+Its explanation sits below the heading, keeping the warning about active or unchecked sessions. Whatever the sidebar's
+filter, the known session names follow R-8ZHNE's limits: at most five and a count of the rest (or more when truncated),
+possibly incomplete, and left out when none are known or they can't be read.
 
-enforced_by: review
+enforced_by:
+test:crates/gui/farhelm-gui/src/hosts/environment_tests.rs::host_confirmations_name_sessions_outside_the_sidebar,
+test:crates/gui/farhelm-gui/src/hosts/environment_tests.rs::suspend_names_are_keyboard_scrollable, review
 
 ### R-HBM0E: Suspension keeps sessions
 

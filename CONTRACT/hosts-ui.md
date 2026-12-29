@@ -89,9 +89,9 @@ itself in the session-list part.
 - R-VQBJT: Hosts has one header row with the host count, an unpersisted details switch, the secondary add action and
   Update all.
 - R-NBDPZ: Every expanded host row shows phase words (Connected included); actions open from the row or avatar menu;
-  details show per-row facts (list in detail). Hosts offers Copy for the connection failure as displayed, including when
-  opened from the attention list. A closed row with an undismissed setup or Update warning shows an indicator that opens
-  that warning.
+  details show per-row facts (list in detail). Hosts offers Copy for the connection failure and errors in host refusal
+  dialogs as displayed. A closed row with an undismissed setup or Update warning shows an indicator that opens that
+  warning.
 - R-3YMM2: Hosts and sidebar attention show a session-owned environment's alias when set. Otherwise they show the
   recipe, kind of environment, container host if applicable and a short resource suffix. The editor uses the stored
   alias. Suspend keeps the full registry name. Surfaces identifying the resource keep its exact name (detail).
@@ -118,8 +118,8 @@ itself in the session-list part.
 
 **An Update's progress on its row**
 
-- R-0JGEP: During an update the host row stays folded, shows `Updating…` until a progress snapshot exists, then the
-  current step, step count and client-measured elapsed time.
+- R-0JGEP: A running update never opens its host row by itself. The row shows `Updating…` until a progress snapshot
+  exists, then the current step, step count and client-measured elapsed time.
 - R-CM77P: Hovering a running update's status opens the same card as a working host in the attention list, with every
   step and its status (contents in detail).
 - R-1JGF5: In a short window the card's step list shrinks keeping the current step visible; oversized detail becomes a
@@ -129,9 +129,9 @@ itself in the session-list part.
 - R-1M6XG: Reduced-motion settings replace the animated progress indicator with a static one.
 - R-R0M7T: Row and hover use the plan's readable step names and fixed step colors: done green, running pulsing amber,
   pending/unchanged grey, degraded amber warning, failed red.
-- R-7RRYK: Success returns the status spot to its normal label and leaves the row folded (unless global details are on),
-  keeping a warning indicator on the closed row when the run finished with an undismissed warning. Failure or an
-  uncertain outcome expands it.
+- R-7RRYK: Success returns the status spot to its normal label and leaves the row folded (unless global details are on
+  or this visit opened the row's details from the attention list), keeping a warning indicator on the closed row when
+  the run finished with an undismissed warning. Failure or an uncertain outcome expands it.
 
 **The attention list: place and rows**
 
@@ -167,9 +167,10 @@ itself in the session-list part.
 - R-9Z36J: Connecting, connected current, usable newer-build and ordinarily suspended environment hosts need no row
   absent other warnings; a host leaves when it clears.
 - R-QSNZS: Details, or a press on a row outside its button, shows Hosts with that host's row in view and its menu toggle
-  focused; the session filter is unchanged. The target's last connection failure and any undismissed setup or Update
-  warning come into view even with the details switch off. The failure stays exposed through retries. The switch keeps
-  its setting.
+  focused; the session filter is unchanged. That row's details, its last connection failure and any undismissed setup or
+  Update warning show for that visit (what ends it sooner is in detail) even with the details switch off, without
+  unfolding a folded run (a running Update's included). The failure stays exposed through retries. The switch keeps its
+  setting.
 
 **The attention list: the amber cue**
 
@@ -526,7 +527,8 @@ Every expanded host row shows its phase words, including Connected. Host actions
 same menu on its rail avatar, with the older-host update button (R-B6TC1) also available inline. The details switch
 reveals, under every row, the version, identity, session count, remedies, diagnostics and provisioning progress. On an
 ordinary SSH host, a changed identity's remedy is followed by a button that opens Host settings. Hosts offers Copy for
-the connection failure as displayed, including when opened from the attention list.
+the connection failure as displayed, including when opened from the attention list. Copy is also offered in host refusal
+dialogs.
 
 Pressing the warning indicator, or opening the host from the attention list (R-QSNZS), shows that row's warning with any
 administrator's command and **Dismiss**, even when the details switch is off. Once dismissed, the indicator goes and the
@@ -653,8 +655,9 @@ test:crates/gui/farhelm-gui/src/hosts/status/tests.rs::the_badge_needs_an_availa
 
 ### R-0JGEP: An updating row
 
-While an update is running, its host row stays folded and shows `Updating…` until a progress snapshot is available. Then
-it shows the current step, the completed-step count and client-measured elapsed time inline in the status spot.
+While an update is running, its host row stays folded unless its details are open (the switch, or R-QSNZS, which leaves
+the steps folded), and shows `Updating…` until a progress snapshot is available. Then it shows the current step, the
+completed-step count and client-measured elapsed time inline in the status spot.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/hosts/progress/tests.rs::the_inline_status_counts_steps_names_the_current_one_and_times_the_run,
@@ -710,10 +713,10 @@ review
 
 ### R-7RRYK: After the update
 
-On success the status spot returns to its normal label and the row stays folded unless global details are on. If the run
-finished with an undismissed warning, the folded row keeps a warning indicator until a clean setup or Update, Adopt or
-Dismiss (R-NBDPZ). Failure or an uncertain outcome expands the row so its step list and diagnostic stay visible in
-Hosts.
+On success the status spot returns to its normal label and the row stays folded unless global details are on or this
+visit opened the row's details from the attention list (R-QSNZS). If the run finished with an undismissed warning, the
+folded row keeps a warning indicator until a clean setup or Update, Adopt or Dismiss (R-NBDPZ). Failure or an uncertain
+outcome expands the row so its step list and diagnostic stay visible in Hosts.
 
 enforced_by: test:crates/gui/farhelm-gui/src/hosts/tests.rs::a_failed_run_opens_only_its_own_row, review
 
@@ -872,11 +875,15 @@ test:crates/gui/farhelm-gui/src/session_list/attention/tests.rs::environment_row
 **Details**, or a press on an attention row outside its action button, opens Hosts with that host's row brought into
 view and its menu toggle focused, without changing the session filter. Opening Hosts this way acknowledges failures and
 uncertain outcomes as any opening of Hosts does (R-6V03Q), and leaves a persisted warning until a clean setup or Update,
-Adopt or Dismiss. Hosts never opens by itself (R-TK8NV). The target's last connection failure and any undismissed setup
-or Update warning come into view even with the details switch off. The failure stays exposed through retries. The
-warning stays exposed across host reconnects. The switch keeps its setting.
+Adopt or Dismiss. Hosts never opens by itself (R-TK8NV). For that visit the row also shows its own details, including
+evidence, remedies, failed tunnels, undelivered credentials and any settings button, with its last connection failure
+and any undismissed setup or Update warning, even with the details switch off. A running setup, Update or uninstall that
+is folded stays folded. Leaving Hosts, a reset, or a later press that brings a host's row into view (the metered count
+or a closed row's warning indicator) ends this. So does using the details switch, except that an undismissed warning
+stays open for the visit. The failure stays exposed through retries. The warning stays exposed across host reconnects.
+The switch keeps its setting.
 
-enforced_by:
+enforced_by: test:crates/gui/farhelm-gui/src/hosts/tests.rs::attention_details_leave_update_folded,
 test:crates/gui/farhelm-gui/src/session_list/attention/tests.rs::details_opens_hosts_at_the_host_with_its_toggle_focused,
 test:crates/gui/farhelm-gui/src/hosts/tests.rs::attention_reveals_and_copies_only_the_chosen_hosts_connection_failure,
 test:crates/gui/farhelm-gui/src/hosts/tests.rs::reveal_focuses_a_far_rows_toggle_and_scrolls_it_into_view

@@ -10,7 +10,7 @@
 - [Credentials and sign-in](#credentials-and-sign-in) (6)
 - [Dictation](#dictation) (3)
 - [Files and attachments](#files-and-attachments) (3)
-- [Host setup and connections](#host-setup-and-connections) (33)
+- [Host setup and connections](#host-setup-and-connections) (31)
 - [Installation and updates](#installation-and-updates) (8)
 - [Keyboard and accessibility](#keyboard-and-accessibility) (6)
 - [Launch templates](#launch-templates) (14)
@@ -336,14 +336,6 @@
 - [`add-known-machine-refused-by-number.md`](add-known-machine-refused-by-number.md) — Adding a machine that is already
   in the list under another address answers 'host 3 already holds discovered identity "..."', which neither says that it
   is the same machine nor names the host the user knows.
-
-- [`attention-details-opens-folded-row.md`](attention-details-opens-folded-row.md) — Pressing Details for a changed
-  identity, a duplicate, undelivered credentials or failed tunnels opens Hosts on a folded row with neither the reason
-  nor the remedy.
-
-- [`hosts-rows-never-name-their-sessions.md`](hosts-rows-never-name-their-sessions.md) — With several sandboxes from one
-  recipe, the rows in Hosts differ only by four random characters, and neither the row nor the Delete question names the
-  sessions inside.
 
 - [`environment-sessions-show-internal-resource-name.md`](environment-sessions-show-internal-resource-name.md) — The
   unavailable-host card (`session_pane/unavailable.rs`, `Notice::of`), a waiting approval (`approvals/region.rs`) and
