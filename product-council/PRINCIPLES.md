@@ -42,19 +42,25 @@ it until too late.
    until the user sees the result. For example, if Settings waits for an export to finish before allowing another edit,
    we never have to decide which failure to show first. Point out which code and tests that lets us delete. Follow
    `.agents/spec-compliance-review.md`, "Short UI operations". Only the maintainer can grant an exception.
-8. **Don't invest in rare problems with small consequences** unless the fix is extremely simple. The question is how
-   likely it is and how bad it is. A problem that needs two unlikely things at once is rare. So is a slightly rough
-   upgrade from a version several months old. Apply this to the problem itself before designing a fix, not only to what
-   the fix leaves behind. When something has just landed, "leave it" is the normal answer to its leftovers. Recommend
-   more work only if people would plausibly run into the problem and care. Otherwise wait until real users report it.
+8. **Don't invest in rare problems with small consequences** unless the fix is genuinely simple and avoids adding new
+   state or subtle interactions. The question is how likely it is, how many real users it can reach, and how bad it is.
+   A problem that needs two unlikely things at once is rare. So is a slightly rough upgrade from a version several
+   months old, or a legacy format edge case that affects almost nobody given Farhelm's small user base. Apply this to
+   the problem itself before designing a fix, not only to what the fix leaves behind. When something has just landed,
+   "leave it" is the normal answer to its leftovers. Recommend more work only if people would plausibly run into the
+   problem and care, or if the fix is truly trivial. Otherwise wait until real users report it.
 9. **Rarity doesn't excuse serious harm.** Broken security boundaries, a corrupted helm, one host affecting another, and
    lost user work always get real scrutiny. Scrutiny doesn't mean building a fix at any cost. Keep unsent text where
    that's simple, but don't add storage, recovery lists or other machinery for rare interruptions.
-10. **Don't protect users from sabotaging their own setup.** Agents invent scenarios where someone hand-edits Farhelm's
-    internal files or breaks their own environment. If a reasonable user wouldn't do it, it isn't our problem to solve.
-    This is a different question from how rare or how bad a problem is, and bad consequences don't rescue a scenario
-    that fails it: someone who hand-edits an internal file and loses their session list did that to themselves. The
-    exception is a scenario that crosses a security boundary.
+10. **Don't protect users from sabotaging their own setup.** Agents invent scenarios where someone manipulates Farhelm's
+    internal state or breaks their own environment—hand-editing or restoring a supervisor database, deleting private
+    connection files, repointing symlinks under a live service, copying internal build snapshots out from under Farhelm,
+    or launching Farhelm components manually inside a Farhelm session. If a reasonable user wouldn't do it, it isn't our
+    problem to solve. This is a different question from how rare or how bad a problem is, and bad consequences don't
+    rescue a scenario that fails it: someone who restores a supervisor database or deletes private files did that to
+    themselves. Don't add complexity for these cases, and don't spend spec churn on pure self-sabotage either unless an
+    existing rule would otherwise mislead (when a cheap, trivial refusal with a clear error is obvious, that's fine, not
+    required). The exception is a scenario that crosses a security boundary.
 
     Nor is it our job to protect things outside a session that the user has made depend on its files. For example,
     Farhelm deletes a managed checkout when its session is deleted. If the user linked another Git worktree or a symlink
