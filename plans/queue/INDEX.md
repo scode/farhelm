@@ -3,7 +3,7 @@
 One line per plan that has not landed, in queue order, oldest first. `plans/AGENTS.md` describes the states; only `scripts/plans-queue.py` changes them, and planning PRs add new `[pending]` (or, when the maintainer asks, `[held]`) lines, at the end unless the maintainer places them elsewhere. A landed plan moves to `plans/REPORTS.md` until the maintainer has reviewed its report. This file is excluded from dprint so a line is never rewrapped.
 
 - [in-flight 44bc83] `claude-conversation.md` — Use Claude Code in the Farhelm agent pane.
-- [complete] `quit-tunnel-warning-timer.md` — Keep safe focus return when a card tunnel warning expires behind Quit, expires before its first paint, or uncovers a newly destructive control.
+- [landing d9d3c9] `quit-tunnel-warning-timer.md` — Keep safe focus return when a card tunnel warning expires behind Quit, expires before its first paint, or uncovers a newly destructive control.
 - [complete] `idle-chat-stop-reject-message.md` — Reject incoming chat messages once Stop passes its idle check.
 - [complete] `rename-preserves-status-loss.md` — Preserve the permanent status-loss mark across late rename replies.
 - [complete] `trash-delete-all-snapshot.md` — Bind Trash Delete all controls to their presented checkout batches.
