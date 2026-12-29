@@ -193,14 +193,21 @@ pub fn window_options(cx: &App) -> WindowOptions {
 /// Without one it opens at the first-launch size centered on the display. An agent run's window size wins over a
 /// restored frame: a screenshot batch labels each capture with the size it asked for, and the machine's saved frame
 /// must not change that.
-pub fn window_options_at(restored: Option<WindowBounds>, cx: &App) -> WindowOptions {
+pub fn window_options_at(
+    restored: Option<(WindowBounds, Option<gpui::DisplayId>)>,
+    cx: &App,
+) -> WindowOptions {
     let agent_size = crate::agent_startup::current(cx).window_size;
-    let window_bounds = match restored {
+    let (window_bounds, display_id) = match restored {
         Some(restored) if agent_size.is_none() => restored,
-        _ => WindowBounds::centered(None, first_launch_fitted_size(cx), cx),
+        _ => (
+            WindowBounds::centered(None, first_launch_fitted_size(cx), cx),
+            None,
+        ),
     };
     let mut options = WindowOptions {
         window_bounds: Some(window_bounds),
+        display_id,
         window_min_size: Some(MIN_WINDOW_SIZE),
         app_id: Some(APP_ID.into()),
         titlebar: Some(gpui::TitlebarOptions {
@@ -243,7 +250,7 @@ fn first_launch_fitted_size(cx: &App) -> Size<gpui::Pixels> {
 /// event loop after it opened, though, so for that turn the window is open with none of it done, its close not yet
 /// quitting the app. A window already gone by then is an error here, like one that never opened.
 fn open_main_window(
-    restored: Option<WindowBounds>,
+    restored: Option<(WindowBounds, Option<gpui::DisplayId>)>,
     opened: impl FnOnce(AnyWindowHandle, &mut App) + 'static,
     cx: &mut App,
 ) -> Task<anyhow::Result<AnyWindowHandle>> {
@@ -601,7 +608,7 @@ mod tests {
 
     /// The window opens where the host restored it, and in the state it restored: a relaunch that came back centered at
     /// the default size, or unmaximized, would lose the user's arrangement every launch. Specifies that a restored
-    /// frame, windowed or maximized, is the main window's opening bounds unchanged.
+    /// frame, windowed or maximized, keeps its bounds and its target display.
     #[gpui::test]
     fn a_restored_frame_is_where_the_main_window_opens(cx: &mut TestAppContext) {
         test_support::install(cx);
@@ -612,7 +619,9 @@ mod tests {
                 WindowBounds::Windowed(saved()),
                 WindowBounds::Maximized(saved()),
             ] {
-                let options = window_options_at(Some(restored), cx);
+                let display = Some(gpui::DisplayId::new(2));
+                let options = window_options_at(Some((restored, display)), cx);
+                assert_eq!(options.display_id, display);
                 assert_eq!(options.window_bounds, Some(restored));
             }
         });
@@ -620,7 +629,7 @@ mod tests {
 
     /// A screenshot batch labels each capture with the window size it asked for, so a frame the machine saved from
     /// an earlier run must not replace it. Specifies that an agent run's window size wins over a restored frame, and
-    /// opens centered at that size as it does without one.
+    /// opens centered at that size without inheriting the saved display.
     #[gpui::test]
     fn an_agent_window_size_wins_over_a_restored_frame(cx: &mut TestAppContext) {
         test_support::install(cx);
@@ -630,7 +639,14 @@ mod tests {
                 window_size: Some(narrow),
                 ..Overrides::default()
             });
-            let options = window_options_at(Some(WindowBounds::Maximized(saved())), cx);
+            let options = window_options_at(
+                Some((
+                    WindowBounds::Maximized(saved()),
+                    Some(gpui::DisplayId::new(2)),
+                )),
+                cx,
+            );
+            assert_eq!(options.display_id, None);
             assert_eq!(
                 options.window_bounds,
                 Some(WindowBounds::Windowed(Bounds::centered(None, narrow, cx)))

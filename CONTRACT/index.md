@@ -68,6 +68,12 @@ tag = "permanent"
 reason = "stays in ."
 
 [[trigger]]
+name = "window-frame-facts"
+question = "Does this change which display, position trust, or window state the window side reports, or where it opens the window, which the desktop crate's frame keeper decides from?"
+paths = ["crates/gui/farhelm-gui/src/desktop.rs"]
+open = ["crates/farhelm-desktop/INTERNALS.md"]
+
+[[trigger]]
 name = "template-checkout-preview"
 question = "Do template edits still invalidate pending checkout previews just like hand edits?"
 content = ["preview_generation", "reset_checkout_numbering"]

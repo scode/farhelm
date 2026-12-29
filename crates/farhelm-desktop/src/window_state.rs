@@ -5,12 +5,12 @@
 //! This is the framework-free half of the window's frame tracking. Most of it moved unchanged from the old Dioxus
 //! window when that UI was deleted; the half that read and set a live window (Tao's monitor list, outer and inner
 //! sizes, the X11 versus Wayland handle check) went with it. The GPUI window supplies those facts as plain values
-//! instead: the displays the window is placed among as [`WindowRect`]s (the one a fallback is sized for first), the
+//! instead. It supplies [`Monitor`]s for placement, then reports display bounds, the
 //! window's ordinary frame, whether it is maximized or fullscreen, and whether its position can be trusted (never on
 //! Wayland).
 //!
 //! Every rectangle here is in the logical pixels GPUI reports for windows and displays alike, in the coordinates the
-//! window side reports (on macOS relative to the primary display, which is the only one it reports). The old app saved
+//! window side reports (on macOS relative to the window's display). The old app saved
 //! physical pixels (version 2), which Tao reported for both; GPUI reports no scale factor for a display, only for a
 //! window once it is open, so a physical frame could not be converted back before the window exists, and not at all
 //! across displays with different scales. Version 3 is therefore logical, and a version 2 record from the old app reads
@@ -38,8 +38,7 @@ pub const WINDOW_STATE_FILE: &str = "desktop-window.json";
 pub const WINDOW_STATE_VERSION: u32 = 3;
 const WINDOW_STATE_MAX_BYTES: u64 = 4096;
 /// A window's frame (its origin and content size) or a display's bounds, in GPUI's logical pixels and in the
-/// coordinates the window side reports them in (`farhelm_gui::desktop::facts`: on macOS relative to the primary
-/// display).
+/// coordinates the window side reports them in (relative to the window's own display on macOS, R-19MF7).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 pub struct WindowRect {
     pub x: i32,
@@ -49,15 +48,18 @@ pub struct WindowRect {
 }
 
 /// The maximized frame must never replace the last ordinary rectangle.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub struct WindowState {
     pub version: u32,
+    /// A missing UUID is also how older version 3 records select the primary display.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display: Option<String>,
     pub normal: WindowRect,
     pub maximized: bool,
 }
 
 /// Missing is an ordinary first launch; invalid state needs a safe placement.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub enum LoadedWindowState {
     /// No file: an ordinary first launch, which keeps the window's default placement.
     Missing,
@@ -70,29 +72,26 @@ pub enum LoadedWindowState {
 /// Where a launch should place the window before its first frame, or `None` to keep the window's own default.
 ///
 /// `initial_size` is the default size the window opened with; it sizes the fallback when the record or saved size is
-/// unusable. With `wayland` set the saved position is ignored (see [`restore_rectangle`]).
+/// unusable. A missing monitor and Wayland both require centering (see [`restore_rectangle`]).
 pub fn restore_frame(
-    saved: LoadedWindowState,
+    saved: &LoadedWindowState,
     monitors: &[WindowRect],
-    wayland: bool,
+    ignore_position: bool,
     initial_size: (u32, u32),
 ) -> Option<WindowRect> {
     match saved {
         LoadedWindowState::Missing => None,
         LoadedWindowState::Invalid => safe_fallback(monitors, initial_size),
-        LoadedWindowState::Valid(state) => restore_rectangle(state.normal, monitors, wayland)
-            .or_else(|| safe_fallback(monitors, initial_size)),
+        LoadedWindowState::Valid(state) => {
+            restore_rectangle(state.normal, monitors, ignore_position)
+                .or_else(|| safe_fallback(monitors, initial_size))
+        }
     }
 }
 
 /// Save a frame record, owner-only and atomically (see [`atomic_write_json`]).
-pub fn save_window_state(path: &Path, normal: WindowRect, maximized: bool) -> anyhow::Result<()> {
-    let state = WindowState {
-        version: WINDOW_STATE_VERSION,
-        normal,
-        maximized,
-    };
-    atomic_write_json(path, &state)
+pub fn save_window_state(path: &Path, state: &WindowState) -> anyhow::Result<()> {
+    atomic_write_json(path, state)
 }
 
 /// Read at most one small record so corrupt state cannot allocate without bound.
@@ -173,9 +172,9 @@ pub(crate) fn usable_rect(rect: WindowRect, monitors: &[WindowRect]) -> Option<W
 pub(crate) fn restore_rectangle(
     saved: WindowRect,
     monitors: &[WindowRect],
-    wayland: bool,
+    ignore_position: bool,
 ) -> Option<WindowRect> {
-    if !wayland && let Some(frame) = usable_rect(saved, monitors) {
+    if !ignore_position && let Some(frame) = usable_rect(saved, monitors) {
         return Some(frame);
     }
     monitors
@@ -184,7 +183,7 @@ pub(crate) fn restore_rectangle(
         .map(|monitor| center_on_monitor((saved.width, saved.height), *monitor))
 }
 
-/// Keep a complete frame on the primary display when the record or saved size is unusable.
+/// Keep a complete frame on the target display when the record or saved size is unusable.
 pub(crate) fn safe_fallback(
     monitors: &[WindowRect],
     default_size: (u32, u32),
@@ -208,8 +207,8 @@ pub(crate) fn center_on_monitor(size: (u32, u32), monitor: WindowRect) -> Window
     }
 }
 
-/// The ordinary frame to remember from the window's current `size` and, when the backend reports one, its global
-/// `position`. Without a position (Wayland) the prior frame's origin is kept, or a safe fallback's.
+/// Remember the current size with its display-relative origin on macOS. Wayland and
+/// unidentified Mac displays supply no trusted origin, so keep the prior one or center.
 pub fn current_normal(
     size: (u32, u32),
     position: Option<(i32, i32)>,
@@ -278,13 +277,30 @@ impl MaximizeState {
 // ---- Following the live window -------------------------------------------------------------------------------------
 
 /// What the window reports about itself, whenever its bounds, maximized or fullscreen state change.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Observed {
+    /// Without a stable ID the window cannot supply a trustworthy origin.
+    pub display: Option<String>,
     /// The window's frame while it is neither maximized nor fullscreen; not used while it is either. Its position means
     /// nothing where positions are not trusted.
     pub frame: WindowRect,
     pub maximized: bool,
     pub fullscreen: bool,
+}
+
+/// macOS displays share an origin. Only their stable IDs distinguish overlapping bounds.
+#[derive(Clone, Debug)]
+pub struct Monitor {
+    pub id: Option<String>,
+    pub bounds: WindowRect,
+}
+
+/// The ordinary rectangle and the display it will open on. Zoom may change just the latter.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Placement {
+    pub normal: WindowRect,
+    /// The target UUID, absent when the platform chooses or cannot identify the display.
+    pub display: Option<String>,
 }
 
 /// Follows the main window for one launch: places it from the saved record before it opens, then remembers its last
@@ -298,12 +314,11 @@ pub struct FrameKeeper {
     /// On first launch only, the size to fall back to if the window opens maximized. The opening report consumes it.
     opening_size: Option<(u32, u32)>,
     /// The last ordinary frame, which a maximized or fullscreen observation never replaces.
-    normal: Option<WindowRect>,
+    normal: Option<Placement>,
     maximized: MaximizeState,
-    /// While the restored window has not yet reported the maximized state it was opened with, its observations are
-    /// transient and ignored, so a first unmaximized report cannot overwrite the saved state. As in the old app, a
-    /// window that never confirms that state saves nothing new this launch, which keeps the saved record rather than
-    /// corrupting it.
+    /// A restored zoom must be confirmed before transient ordinary bounds can overwrite it.
+    /// Wayland also waits for an ordinary restore. macOS can report an ordinary frame as
+    /// zoomed for its entire lifetime (R-DQP79), so that launch has no confirmation guard.
     restoring: Option<bool>,
     /// What the record holds now, so an unchanged frame is never rewritten.
     written: Option<WindowState>,
@@ -318,8 +333,8 @@ impl FrameKeeper {
     /// A keeper for the record at `path`, read now (a missing or unusable record is not an error).
     pub fn load(path: PathBuf) -> Self {
         let saved = load_window_state(&path);
-        let written = match saved {
-            LoadedWindowState::Valid(state) => Some(state),
+        let written = match &saved {
+            LoadedWindowState::Valid(state) => Some(state.clone()),
             LoadedWindowState::Missing | LoadedWindowState::Invalid => None,
         };
         Self {
@@ -335,29 +350,53 @@ impl FrameKeeper {
         }
     }
 
-    /// Where to open the window, before it opens: its frame and whether it opens maximized, or `None` to keep the
-    /// window's own default (a first launch). `monitors` are the displays the window is placed among, the one a
-    /// fallback is sized for first; `positions` is false where the backend reports no global positions (Wayland), so
-    /// only the saved size is kept and the frame is centered; `initial_size` is the default frame's size, which sizes
-    /// the fallback.
+    /// Choose the ordinary frame, its display and whether to start maximized. A first launch keeps the app default.
+    /// On macOS even the fallback belongs to the saved display if connected, otherwise the first (R-19MF7).
+    /// Wayland chooses the display itself. The initial size limits the fallback when the saved size is unusable.
     pub fn placement(
         &mut self,
-        monitors: &[WindowRect],
+        monitors: &[Monitor],
         positions: bool,
         initial_size: (u32, u32),
-    ) -> Option<(WindowRect, bool)> {
-        if matches!(self.saved, LoadedWindowState::Missing) {
-            self.opening_size = Some(initial_size);
-        }
-        let frame = restore_frame(self.saved, monitors, !positions, initial_size)?;
-        let maximized = match self.saved {
-            LoadedWindowState::Valid(state) => state.maximized,
-            LoadedWindowState::Missing | LoadedWindowState::Invalid => false,
+    ) -> Option<(Placement, bool)> {
+        let (saved_id, maximized) = match &self.saved {
+            LoadedWindowState::Missing => {
+                self.opening_size = Some(initial_size);
+                return None;
+            }
+            LoadedWindowState::Valid(state) => (state.display.as_deref(), state.maximized),
+            LoadedWindowState::Invalid => (None, false),
         };
-        self.normal = Some(frame);
+        // R-19MF7: a rectangle fitting some other display says nothing about its
+        // fit on this one. A disconnected display also invalidates the origin.
+        let placement = if positions {
+            let connected =
+                saved_id.and_then(|id| monitors.iter().find(|m| m.id.as_deref() == Some(id)));
+            let target = connected.or_else(|| monitors.first())?;
+            Placement {
+                normal: restore_frame(
+                    &self.saved,
+                    &[target.bounds],
+                    saved_id.is_some() && connected.is_none(),
+                    initial_size,
+                )?,
+                display: target.id.clone(),
+            }
+        } else {
+            let bounds: Vec<_> = monitors.iter().map(|m| m.bounds).collect();
+            Placement {
+                normal: restore_frame(&self.saved, &bounds, true, initial_size)?,
+                display: None,
+            }
+        };
+        self.normal = Some(placement.clone());
         self.maximized = MaximizeState::new(maximized);
-        self.restoring = Some(maximized);
-        Some((frame, maximized))
+        // A centered ordinary frame can fill the new Mac display closely enough
+        // to count as zoomed (R-DQP79). Waiting for an unzoomed report would
+        // then suppress every move until the user resized the window. Keep the
+        // existing Wayland guard and always wait for a requested zoom (R-6M63Z).
+        self.restoring = (maximized || !positions).then_some(maximized);
+        Some((placement, maximized))
     }
 
     /// Keep the latest report for [`Self::flush`]. On first launch also remember the opening ordinary frame in
@@ -380,26 +419,44 @@ impl FrameKeeper {
         // before the first flush. If the window is already maximized, we have only the default size to go on.
         if let Some(size) = self.opening_size.take() {
             if observed.maximized && !observed.fullscreen {
-                self.normal = safe_fallback(monitors, size);
+                self.normal = safe_fallback(monitors, size).map(|normal| Placement {
+                    normal,
+                    display: None,
+                });
             } else {
-                self.remember_normal(observed, monitors, positions);
+                self.remember_normal(&observed, monitors, positions);
             }
         }
         self.latest = Some((observed, monitors.to_vec(), positions));
     }
 
     /// Opening and settled frames use the same position rules. Neither can supply ordinary bounds while zoomed.
-    fn remember_normal(&mut self, observed: Observed, monitors: &[WindowRect], positions: bool) {
-        if !observed.maximized && !observed.fullscreen {
-            let frame = observed.frame;
-            let position = positions.then_some((frame.x, frame.y));
-            self.normal = Some(current_normal(
-                (frame.width, frame.height),
-                position,
-                self.normal,
-                monitors,
-            ));
+    fn remember_normal(&mut self, observed: &Observed, monitors: &[WindowRect], positions: bool) {
+        if observed.fullscreen {
+            return;
         }
+        if observed.maximized {
+            // Dragging a zoomed window can change screens without changing size.
+            if positions && let Some(prior) = &mut self.normal {
+                prior.display.clone_from(&observed.display);
+            }
+            return;
+        }
+        let frame = observed.frame;
+        let prior = self.normal.as_ref();
+        self.normal = Some(Placement {
+            normal: current_normal(
+                (frame.width, frame.height),
+                positions.then_some((frame.x, frame.y)),
+                prior.map(|p| p.normal),
+                monitors,
+            ),
+            display: if positions {
+                observed.display.clone()
+            } else {
+                prior.and_then(|p| p.display.clone())
+            },
+        });
     }
 
     /// Apply the saved-frame rules to one settled report: what the record should hold now becomes pending, or nothing
@@ -407,18 +464,19 @@ impl FrameKeeper {
     fn apply(&mut self, observed: Observed, monitors: &[WindowRect], positions: bool) {
         self.maximized
             .observe(observed.maximized, observed.fullscreen);
-        self.remember_normal(observed, monitors, positions);
-        let Some(normal) = self.normal else {
+        self.remember_normal(&observed, monitors, positions);
+        let Some(placement) = &self.normal else {
             return;
         };
         let state = WindowState {
             version: WINDOW_STATE_VERSION,
-            normal,
+            normal: placement.normal,
+            display: placement.display.clone(),
             maximized: self
                 .maximized
                 .for_snapshot(observed.maximized, observed.fullscreen),
         };
-        self.pending = (self.written != Some(state)).then_some(state);
+        self.pending = (self.written.as_ref() != Some(&state)).then_some(state);
     }
 
     /// Apply the latest report and write what is then pending, at once: when the window has settled, and from the quit
@@ -428,13 +486,12 @@ impl FrameKeeper {
         if let Some((observed, monitors, positions)) = self.latest.take() {
             self.apply(observed, &monitors, positions);
         }
-        let Some(state) = self.pending else {
+        let Some(state) = &self.pending else {
             return;
         };
-        match save_window_state(&self.path, state.normal, state.maximized) {
+        match save_window_state(&self.path, state) {
             Ok(()) => {
-                self.pending = None;
-                self.written = Some(state);
+                self.written = self.pending.take();
             }
             Err(error) => tracing::warn!(?error, "could not save the window's frame"),
         }
@@ -458,10 +515,8 @@ mod tests {
         height: 1440,
     };
 
-    /// `restore_frame` is the one call a launch makes to place its window, so each kind of saved record must reach the
-    /// right branch: a first launch keeps the window's own default (no file is not evidence of a bad frame), a
-    /// corrupt record and a saved size that no longer fits both get the bounded fallback on the primary display, and a
-    /// usable saved frame comes back as saved (or, on Wayland, re-centered at its saved size).
+    /// On a single screen, missing state leaves placement to the app. A bad record
+    /// or unusable size needs the capped fallback. A fitting size survives a bad origin.
     #[test]
     fn restore_frame_picks_default_saved_or_fallback_by_record() {
         let saved = WindowRect {
@@ -472,6 +527,7 @@ mod tests {
         };
         let valid = |normal| {
             LoadedWindowState::Valid(WindowState {
+                display: None,
                 version: WINDOW_STATE_VERSION,
                 normal,
                 maximized: false,
@@ -485,26 +541,26 @@ mod tests {
         );
 
         assert_eq!(
-            restore_frame(LoadedWindowState::Missing, &[PRIMARY], false, (1600, 1000)),
+            restore_frame(&LoadedWindowState::Missing, &[PRIMARY], false, (1600, 1000)),
             None
         );
         assert_eq!(
-            restore_frame(LoadedWindowState::Invalid, &[PRIMARY], false, (1600, 1000)),
+            restore_frame(&LoadedWindowState::Invalid, &[PRIMARY], false, (1600, 1000)),
             fallback
         );
         assert_eq!(
-            restore_frame(valid(saved), &[PRIMARY], false, (1600, 1000)),
+            restore_frame(&valid(saved), &[PRIMARY], false, (1600, 1000)),
             Some(saved)
         );
         let off_screen = WindowRect { x: -2400, ..saved };
         assert_eq!(
-            restore_frame(valid(off_screen), &[PRIMARY], false, (1600, 1000)),
+            restore_frame(&valid(off_screen), &[PRIMARY], false, (1600, 1000)),
             Some(center_on_monitor((1200, 800), PRIMARY))
         );
         // A single pixel over the edge must not cost the user their chosen size.
         assert_eq!(
             restore_frame(
-                valid(WindowRect { x: 721, ..saved }),
+                &valid(WindowRect { x: 721, ..saved }),
                 &[PRIMARY],
                 false,
                 (1600, 1000)
@@ -513,7 +569,7 @@ mod tests {
         );
         assert_eq!(
             restore_frame(
-                valid(WindowRect {
+                &valid(WindowRect {
                     width: 1921,
                     ..saved
                 }),
@@ -524,12 +580,12 @@ mod tests {
             fallback
         );
         assert_eq!(
-            restore_frame(valid(off_screen), &[PRIMARY], true, (1600, 1000)),
+            restore_frame(&valid(off_screen), &[PRIMARY], true, (1600, 1000)),
             Some(center_on_monitor((1200, 800), PRIMARY)),
             "Wayland ignores the saved position and keeps the size"
         );
         assert_eq!(
-            restore_frame(LoadedWindowState::Invalid, &[], false, (1600, 1000)),
+            restore_frame(&LoadedWindowState::Invalid, &[], false, (1600, 1000)),
             None
         );
     }
@@ -695,18 +751,20 @@ mod tests {
     #[test]
     fn record_parser_rejects_corrupt_and_unsupported_state() {
         let valid = WindowState {
+            display: None,
             version: WINDOW_STATE_VERSION,
             normal: PRIMARY,
             maximized: true,
         };
         let bytes = serde_json::to_vec(&valid).unwrap();
-        assert_eq!(parse_window_state(&bytes), Some(valid));
+        assert_eq!(parse_window_state(&bytes), Some(valid.clone()));
         assert_eq!(parse_window_state(b"{not-json"), None);
         assert_eq!(
             parse_window_state(&vec![b' '; WINDOW_STATE_MAX_BYTES as usize + 1]),
             None
         );
         let future = WindowState {
+            display: None,
             version: WINDOW_STATE_VERSION + 1,
             ..valid
         };
@@ -724,17 +782,18 @@ mod tests {
         assert!(!parent.exists(), "fixture must lack the state directory");
         let path = parent.join(WINDOW_STATE_FILE);
         let state = WindowState {
+            display: None,
             version: WINDOW_STATE_VERSION,
             normal: PRIMARY,
             maximized: false,
         };
-        assert!(save_window_state(&path, state.normal, state.maximized).is_err());
+        assert!(save_window_state(&path, &state).is_err());
         assert!(!path.exists());
         std::fs::create_dir(&parent).unwrap();
-        save_window_state(&path, state.normal, state.maximized).unwrap();
+        save_window_state(&path, &state).unwrap();
         assert_eq!(
             parse_window_state(&std::fs::read(&path).unwrap()),
-            Some(state)
+            Some(state.clone())
         );
         #[cfg(unix)]
         {
@@ -753,7 +812,7 @@ mod tests {
             maximized: true,
             ..state
         };
-        save_window_state(&path, updated.normal, updated.maximized).unwrap();
+        save_window_state(&path, &updated).unwrap();
         assert_eq!(
             parse_window_state(&std::fs::read(&path).unwrap()),
             Some(updated)
@@ -781,9 +840,30 @@ mod tests {
     /// An ordinary report of `frame`.
     fn windowed(frame: WindowRect) -> Observed {
         Observed {
+            display: None,
             frame,
             maximized: false,
             fullscreen: false,
+        }
+    }
+
+    impl FrameKeeper {
+        /// Single-screen tests exercise the saved rectangle and zoom independently of monitor identity.
+        fn on_primary(
+            &mut self,
+            positions: bool,
+            initial: (u32, u32),
+        ) -> Option<(WindowRect, bool)> {
+            let (placement, zoom) = self.placement(
+                &[Monitor {
+                    id: None,
+                    bounds: PRIMARY,
+                }],
+                positions,
+                initial,
+            )?;
+            assert!(placement.display.is_none());
+            Some((placement.normal, zoom))
         }
     }
 
@@ -800,7 +880,7 @@ mod tests {
     #[test]
     fn reports_only_make_the_frame_pending_and_a_flush_writes_the_last_one() {
         let (_root, path, mut keeper) = keeper();
-        assert_eq!(keeper.placement(&[PRIMARY], true, (1100, 760)), None);
+        assert_eq!(keeper.on_primary(true, (1100, 760)), None);
         let moved = WindowRect {
             x: 300,
             width: 950,
@@ -869,12 +949,14 @@ mod tests {
         assert_eq!(step(&mut keeper, windowed(FRAME)), Some((FRAME, false)));
         // Maximized and fullscreen reports carry the screen-filling frame, which must never become the saved one.
         let maximized = Observed {
+            display: None,
             frame: PRIMARY,
             maximized: true,
             fullscreen: false,
         };
-        assert_eq!(step(&mut keeper, maximized), Some((FRAME, true)));
+        assert_eq!(step(&mut keeper, maximized.clone()), Some((FRAME, true)));
         let fullscreen = Observed {
+            display: None,
             frame: PRIMARY,
             maximized: false,
             fullscreen: true,
@@ -900,7 +982,7 @@ mod tests {
     fn without_positions_only_the_size_is_kept_and_the_placement_centers_it() {
         let (_root, path, mut keeper) = keeper();
         assert_eq!(
-            keeper.placement(&[PRIMARY], false, (1100, 760)),
+            keeper.on_primary(false, (1100, 760)),
             None,
             "a first launch keeps the window's own default"
         );
@@ -924,27 +1006,27 @@ mod tests {
         );
         let mut next = FrameKeeper::load(path.clone());
         assert_eq!(
-            next.placement(&[PRIMARY], false, (1100, 760)),
+            next.on_primary(false, (1100, 760)),
             Some((center_on_monitor((1000, 700), PRIMARY), false))
         );
     }
 
-    /// The next launch opens where the last left off (R-PQG7D): a saved frame that fits a display comes back with its
+    /// On this single display a fitting saved frame comes back with its
     /// maximized state. Only an unusable size gives way to the bounded fallback (the safe size centered on the
     /// primary display) and still opens maximized if the window closed that way. A record of the old app's
     /// physical-pixel version is not used at all, so it takes the fallback and opens unmaximized.
     #[test]
     fn the_placement_restores_a_fitting_frame_and_falls_back_otherwise() {
         let (_root, path, _) = keeper();
-        save_window_state(&path, FRAME, true).unwrap();
+        save_window_state(&path, &record(FRAME, None, true)).unwrap();
         assert_eq!(
-            FrameKeeper::load(path.clone()).placement(&[PRIMARY], true, (1100, 760)),
+            FrameKeeper::load(path.clone()).on_primary(true, (1100, 760)),
             Some((FRAME, true))
         );
         let fallback = safe_fallback(&[PRIMARY], (1100, 760)).expect("a display to fall back to");
-        save_window_state(&path, WindowRect { x: -5000, ..FRAME }, true).unwrap();
+        save_window_state(&path, &record(WindowRect { x: -5000, ..FRAME }, None, true)).unwrap();
         assert_eq!(
-            FrameKeeper::load(path.clone()).placement(&[PRIMARY], true, (1100, 760)),
+            FrameKeeper::load(path.clone()).on_primary(true, (1100, 760)),
             Some((
                 center_on_monitor((FRAME.width, FRAME.height), PRIMARY),
                 true
@@ -953,26 +1035,30 @@ mod tests {
         );
         save_window_state(
             &path,
-            WindowRect {
-                width: 1921,
-                ..FRAME
-            },
-            true,
+            &record(
+                WindowRect {
+                    width: 1921,
+                    ..FRAME
+                },
+                None,
+                true,
+            ),
         )
         .unwrap();
         assert_eq!(
-            FrameKeeper::load(path.clone()).placement(&[PRIMARY], true, (1100, 760)),
+            FrameKeeper::load(path.clone()).on_primary(true, (1100, 760)),
             Some((fallback, true)),
             "an oversized frame still reopens maximized"
         );
         let old_app = WindowState {
+            display: None,
             version: 2,
             normal: FRAME,
             maximized: true,
         };
         std::fs::write(&path, serde_json::to_vec(&old_app).unwrap()).unwrap();
         assert_eq!(
-            FrameKeeper::load(path.clone()).placement(&[PRIMARY], true, (1100, 760)),
+            FrameKeeper::load(path.clone()).on_primary(true, (1100, 760)),
             Some((fallback, false)),
             "a version 2 record is in physical pixels and is not trusted"
         );
@@ -984,12 +1070,9 @@ mod tests {
     #[test]
     fn a_window_restored_maximized_is_followed_only_once_it_is_maximized() {
         let (_root, path, _) = keeper();
-        save_window_state(&path, FRAME, true).unwrap();
+        save_window_state(&path, &record(FRAME, None, true)).unwrap();
         let mut keeper = FrameKeeper::load(path.clone());
-        assert_eq!(
-            keeper.placement(&[PRIMARY], true, (1100, 760)),
-            Some((FRAME, true))
-        );
+        assert_eq!(keeper.on_primary(true, (1100, 760)), Some((FRAME, true)));
         keeper.observe(windowed(WindowRect { x: 7, ..FRAME }), &[PRIMARY], true);
         keeper.flush();
         assert_eq!(
@@ -998,6 +1081,7 @@ mod tests {
             "the transient report changed nothing"
         );
         let maximized = Observed {
+            display: None,
             frame: PRIMARY,
             maximized: true,
             fullscreen: false,
@@ -1020,8 +1104,9 @@ mod tests {
     #[test]
     fn opening_fullscreen_supplies_no_ordinary_frame() {
         let (_root, path, mut keeper) = keeper();
-        assert_eq!(keeper.placement(&[PRIMARY], true, (1100, 760)), None);
+        assert_eq!(keeper.on_primary(true, (1100, 760)), None);
         let fullscreen = Observed {
+            display: None,
             frame: PRIMARY,
             maximized: true,
             fullscreen: true,
@@ -1047,10 +1132,10 @@ mod tests {
                 false,
                 center_on_monitor((900, 650), PRIMARY),
             ),
-            (zoomed, true, center_on_monitor((980, 760), PRIMARY)),
+            (zoomed.clone(), true, center_on_monitor((980, 760), PRIMARY)),
         ] {
             let (_root, path, mut keeper) = keeper();
-            assert_eq!(keeper.placement(&[PRIMARY], positions, initial), None);
+            assert_eq!(keeper.on_primary(positions, initial), None);
             keeper.observe(opening, &[PRIMARY], positions);
             for width in [1200, 1500] {
                 keeper.observe(
@@ -1059,12 +1144,12 @@ mod tests {
                     positions,
                 );
             }
-            keeper.observe(zoomed, &[PRIMARY], positions);
+            keeper.observe(zoomed.clone(), &[PRIMARY], positions);
             assert!(!path.exists());
             keeper.flush();
             assert_eq!(on_disk(&path), Some((expected, true)));
             assert_eq!(
-                FrameKeeper::load(path).placement(&[PRIMARY], positions, initial),
+                FrameKeeper::load(path).on_primary(positions, initial),
                 Some((expected, true))
             );
         }
@@ -1088,6 +1173,7 @@ mod tests {
             keeper.observe(windowed(growing), &[PRIMARY], true);
         }
         let zoomed = Observed {
+            display: None,
             frame: PRIMARY,
             maximized: true,
             fullscreen: false,
@@ -1104,10 +1190,11 @@ mod tests {
     #[test]
     fn a_restored_maximized_window_is_confirmed_by_any_report() {
         let (_root, path, _) = keeper();
-        save_window_state(&path, FRAME, true).unwrap();
+        save_window_state(&path, &record(FRAME, None, true)).unwrap();
         let mut keeper = FrameKeeper::load(path.clone());
-        keeper.placement(&[PRIMARY], true, (1100, 760));
+        keeper.on_primary(true, (1100, 760)).unwrap();
         let zoomed = Observed {
+            display: None,
             frame: PRIMARY,
             maximized: true,
             fullscreen: false,
@@ -1118,5 +1205,226 @@ mod tests {
         keeper.observe(windowed(unzoomed), &[PRIMARY], true);
         keeper.flush();
         assert_eq!(on_disk(&path), Some((unzoomed, false)));
+    }
+
+    /// A stable ID, unlike the monitor's place in a list, survives a change of primary.
+    fn monitor(id: &str, bounds: WindowRect) -> Monitor {
+        Monitor {
+            id: Some(id.into()),
+            bounds,
+        }
+    }
+
+    /// Give each restore an independent record so launch-time choices cannot mask a bad write.
+    fn record(normal: WindowRect, display: Option<&str>, maximized: bool) -> WindowState {
+        WindowState {
+            version: WINDOW_STATE_VERSION,
+            normal,
+            display: display.map(str::to_owned),
+            maximized,
+        }
+    }
+
+    /// Older version 3 records omit the key. Upgrading must keep both their position and zoom.
+    #[test]
+    fn a_legacy_record_uses_the_primary_display() {
+        let (_root, path, _) = keeper();
+        let old = record(FRAME, None, true);
+        save_window_state(&path, &old).unwrap();
+        let bytes = std::fs::read(&path).unwrap();
+        assert!(
+            !serde_json::from_slice::<serde_json::Value>(&bytes)
+                .unwrap()
+                .as_object()
+                .unwrap()
+                .contains_key("display")
+        );
+        assert_eq!(parse_window_state(&bytes), Some(old));
+        let (placed, zoom) = FrameKeeper::load(path)
+            .placement(
+                &[monitor("one", PRIMARY), monitor("two", PRIMARY)],
+                true,
+                (1100, 760),
+            )
+            .unwrap();
+        assert!(zoom);
+        assert_eq!(
+            placed,
+            Placement {
+                normal: FRAME,
+                display: Some("one".into())
+            }
+        );
+    }
+
+    /// Identical origins can make the wrong display look like a perfect fit. Check identity
+    /// even when the saved screen becomes primary, shrinks, or disappears altogether.
+    #[test]
+    fn restore_checks_only_the_named_display_or_its_replacement() {
+        let (_root, path, _) = keeper();
+        let one = monitor("one", PRIMARY);
+        let two = monitor("two", PRIMARY);
+        let smaller = WindowRect {
+            width: 1200,
+            height: 850,
+            ..PRIMARY
+        };
+        let edge = WindowRect {
+            x: 700,
+            y: 250,
+            width: 1180,
+            height: 800,
+        };
+        for zoom in [false, true] {
+            let state = record(edge, Some("two"), zoom);
+            save_window_state(&path, &state).unwrap();
+            assert_eq!(
+                parse_window_state(&std::fs::read(&path).unwrap()),
+                Some(state)
+            );
+            let check = |screens: &[Monitor], positions, normal, id| {
+                let got =
+                    FrameKeeper::load(path.clone()).placement(screens, positions, (1400, 900));
+                assert_eq!(
+                    got,
+                    Some((
+                        Placement {
+                            normal,
+                            display: id
+                        },
+                        zoom
+                    ))
+                );
+            };
+            check(&[one.clone(), two.clone()], true, edge, two.id.clone());
+            check(&[two.clone(), one.clone()], true, edge, two.id.clone());
+            check(
+                &[one.clone(), monitor("two", smaller)],
+                true,
+                center_on_monitor((1180, 800), smaller),
+                two.id.clone(),
+            );
+            check(
+                std::slice::from_ref(&one),
+                true,
+                center_on_monitor((1180, 800), PRIMARY),
+                one.id.clone(),
+            );
+            let small = WindowRect {
+                width: 1150,
+                ..PRIMARY
+            };
+            let capped = center_on_monitor((1100, 760), small);
+            check(&[monitor("one", small)], true, capped, one.id.clone());
+            check(
+                &[one.clone(), monitor("two", small)],
+                true,
+                capped,
+                two.id.clone(),
+            );
+            check(
+                &[monitor("two", small), one.clone()],
+                false,
+                center_on_monitor((1180, 800), PRIMARY),
+                None,
+            );
+        }
+    }
+
+    /// A fitting ordinary size can look maximized on a replacement screen. The
+    /// first settle must remember that screen even if no ordinary report arrives.
+    #[test]
+    fn a_window_that_fills_its_replacement_display_still_follows_moves() {
+        let (_root, path, _) = keeper();
+        let ordinary = WindowRect {
+            x: 200,
+            y: 100,
+            width: 1440,
+            height: 875,
+        };
+        save_window_state(&path, &record(ordinary, Some("gone"), false)).unwrap();
+        let mut keeper = FrameKeeper::load(path.clone());
+        let screen = WindowRect {
+            width: 1440,
+            height: 900,
+            ..PRIMARY
+        };
+        let (placement, zoom) = keeper
+            .placement(&[monitor("new", screen)], true, (1100, 760))
+            .unwrap();
+        assert!(!zoom);
+        assert_eq!(placement.normal, center_on_monitor((1440, 875), screen));
+        for id in ["new", "another"] {
+            keeper.observe(
+                Observed {
+                    display: Some(id.into()),
+                    frame: screen,
+                    maximized: true,
+                    fullscreen: false,
+                },
+                &[screen],
+                true,
+            );
+            keeper.flush();
+            assert_eq!(
+                parse_window_state(&std::fs::read(&path).unwrap()),
+                Some(record(placement.normal, Some(id), true))
+            );
+        }
+    }
+
+    /// A zoom can overtake the last move before it settles. Even with identical screen
+    /// sizes the display must follow the zoom, without saving animation or fullscreen bounds.
+    #[test]
+    fn the_display_follows_zoom_but_ignores_fullscreen_and_unknown_positions() {
+        let (_root, path, mut keeper) = keeper();
+        let report = |id: &str, maximized, fullscreen| Observed {
+            display: Some(id.into()),
+            frame: PRIMARY,
+            maximized,
+            fullscreen,
+        };
+        let saved = || parse_window_state(&std::fs::read(&path).unwrap()).unwrap();
+        keeper.observe(
+            Observed {
+                frame: FRAME,
+                ..report("one", false, false)
+            },
+            &[PRIMARY],
+            true,
+        );
+        keeper.flush();
+        assert_eq!(saved(), record(FRAME, Some("one"), false));
+        keeper.observe(report("two", false, false), &[PRIMARY], true);
+        keeper.observe(report("two", true, false), &[PRIMARY], true);
+        keeper.flush();
+        assert_eq!(saved(), record(FRAME, Some("two"), true));
+        keeper.observe(report("one", true, false), &[PRIMARY], true);
+        keeper.flush();
+        assert_eq!(saved(), record(FRAME, Some("one"), true));
+        keeper.observe(
+            Observed {
+                display: None,
+                ..report("two", true, false)
+            },
+            &[PRIMARY],
+            false,
+        );
+        keeper.flush();
+        assert_eq!(saved(), record(FRAME, Some("one"), true));
+        keeper.observe(report("two", false, true), &[PRIMARY], true);
+        keeper.flush();
+        assert_eq!(saved(), record(FRAME, Some("one"), true));
+        keeper.observe(windowed(PRIMARY), &[PRIMARY], false);
+        keeper.flush();
+        assert_eq!(saved().display.as_deref(), Some("one"));
+        assert_eq!(
+            saved().normal,
+            WindowRect {
+                x: FRAME.x,
+                y: FRAME.y,
+                ..PRIMARY
+            }
+        );
     }
 }

@@ -187,11 +187,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   resets, reconnects, and session switches. Effort: `efforts/user-experience-tweaks.md`. Plan:
   `plans/queue/terminal-input-and-scroll.md`.
 
-- **Restore macOS window on its secondary display.** Remember which display the macOS window was on and reopen it there
-  when that display is still connected, and keep a fitting saved window size centered when the display is disconnected
-  or the saved position no longer fits instead of shrinking to the default size. Effort:
-  `efforts/user-experience-tweaks.md`. Plan: `plans/queue/mac-second-display-restore.md`.
-
 - **Session list scroll, filter visibility, and quick switcher.** Reset list scroll to the top when changing host,
   status filter, or sort order; clear filters hiding a newly opened launched session and note when a non-navigating
   launch is hidden by a filter; let the quick switcher combine multiple words and host:path without matching hidden home

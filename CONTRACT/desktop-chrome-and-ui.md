@@ -23,9 +23,10 @@ keyboard-focus part; the session list's own rows and filters are in the session-
 
 **Window geometry**
 
-- R-PQG7D: The desktop app restores its last ordinary window rectangle when it fits. When only the position is unusable
-  it centers the saved size if that fits, and otherwise uses a safe centered size (Wayland: R-4DY53). A window closed
-  maximized reopens maximized either way, unless the saved record is unusable.
+- R-PQG7D: The desktop app restores its last ordinary window rectangle when it fits, on macOS on the display the window
+  was last on while that is connected. When only the display or position is unusable it centers the saved size if that
+  fits, and otherwise uses a safe centered size (Wayland: R-4DY53). A window closed maximized reopens maximized either
+  way, unless the saved record is unusable.
 - R-81K6B: On macOS a maximized window first appears zoomed, and Zoom returns it to the ordinary frame behind it: the
   remembered rectangle, the centered saved size when only the display or position was unusable, or the safe size when
   the size no longer fits (R-PQG7D).
@@ -265,9 +266,12 @@ enforced_by: test:crates/farhelm-desktop/src/lib.rs::a_linux_launch_without_wayl
 
 ### R-PQG7D: Restoring the window
 
-The app remembers its last ordinary window rectangle and whether it was maximized when it closed. On the next launch it
-restores that rectangle when it fits a connected display. If only the position is unusable, it centers the saved size.
-Otherwise it uses a safe size centered on a current display.
+The app remembers its last ordinary window rectangle and whether it was maximized when it closed, and on macOS the
+display it was on. On the next launch on macOS it opens on that display if it is connected, and otherwise on the primary
+display (a display macOS cannot identify is R-19MF7's gap). It restores the exact rectangle when the remembered display
+is connected, or the record names none, and the rectangle fits there. If the display is gone or the position no longer
+fits, it keeps the saved size, centered, when that size fits the display it opens on. Otherwise it uses a safe size
+centered on that display.
 
 A window that was maximized when it closed reopens maximized in every one of these cases, with that rectangle, the
 centered saved size or the safe size behind it for when the user restores the window. If the app can't use the saved

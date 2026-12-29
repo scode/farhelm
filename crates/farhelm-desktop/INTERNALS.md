@@ -69,18 +69,21 @@ identity-checked stop in `crates/farhelm-supervisor/src/managed_supervisor.rs`.
 
 **The saved window frame**
 
-- R-TFCB6: The window rectangle and maximized flag are stored in desktop-window.json, version 3, in GPUI's logical
-  pixels, separately from client credentials.
+- R-TFCB6: The window rectangle, maximized flag and optional stable display UUID are stored in desktop-window.json,
+  version 3, in GPUI's logical pixels, separately from client credentials.
 - R-YG515: A version 2 (physical-pixel) window record reads as unusable and takes the safe fallback once.
 - R-K703W: Window persistence reuses bootstrap's resolved state directory, so it can never silently move to the current
   working directory.
 - R-R7VWC: A missing window file keeps first-run defaults; a corrupt or unsupported record gets the centered safe size,
   fitted to the display. A valid record whose display or frame is unusable follows R-CXWY8.
-- R-CXWY8: Where positions are reported, the full saved frame must fit one display's full bounds, checked without
-  arithmetic overflow. If only the position fails, center the saved size.
+- R-CXWY8: Where window positions are reported, a saved frame is restored at its saved position only if it fits entirely
+  on its target connected monitor's full bounds (not its work area), checked without arithmetic overflow. When only the
+  position or saved display is unusable, a usable saved size is centered on the target monitor instead of shrinking to
+  the capped fallback.
 - R-BPZK4: The saved frame is the window's origin with its content size.
-- R-19MF7: On macOS only the primary display is considered, so a window last moved to another display reopens on the
-  primary one (gap in detail).
+- R-19MF7: On macOS each display is identified by its CoreGraphics UUID, so a window reopens on the display it was last
+  ordinary or maximized on while that is connected, and otherwise on the primary one (gap for a display without a UUID
+  in detail).
 - R-3P5K0: On Wayland a reported position never replaces the remembered one; restore keeps a usable saved size and the
   maximized state and lets the compositor place the window.
 - R-6M63Z: Fullscreen observations never replace the last ordinary frame or maximize state; a window restored maximized
@@ -107,8 +110,9 @@ enforced_by: review
 ### R-YS429: The frame rules live in `FrameKeeper`
 
 The window side is `crates/gui/farhelm-gui/src/desktop.rs`; the rules are `FrameKeeper` in `window_state.rs`. The window
-side reports the frame, whether the window is maximized (on macOS within the zoom slack of R-DQP79) and fullscreen, and
-says when the window has settled; which report becomes the saved frame is decided only in the keeper.
+side reports the frame, the display it is on where the platform identifies one, whether the window is maximized (on
+macOS within the zoom slack of R-DQP79) and fullscreen, and says when the window has settled. Which report becomes the
+saved frame and display is decided only in the keeper.
 
 enforced_by: review
 
@@ -308,9 +312,13 @@ test:src/lib.rs::native_supervisor_refusals_escape_only_peer_fragments, review
 ### R-TFCB6: The window file
 
 The record is versioned and lives in the app's state directory. It uses the logical pixels GPUI reports for windows and
-displays alike.
+displays alike. The optional `display` field holds the UUID of the display the window was last on. It is absent on
+Wayland, and on macOS until a display with a UUID has been remembered. Moving to a display without one leaves the field
+as it was (R-19MF7). A record without the field is valid, and on macOS it means the primary display. On macOS the
+rectangle's origin is applied relative to the display the record names, or to the primary display when it names none.
 
-enforced_by: test:src/window_state.rs::record_parser_rejects_corrupt_and_unsupported_state,
+enforced_by: test:src/window_state.rs::a_legacy_record_uses_the_primary_display,
+test:src/window_state.rs::record_parser_rejects_corrupt_and_unsupported_state,
 test:src/state.rs::a_write_replaces_the_record_privately, review
 
 ### R-YG515: Physical-pixel records are not converted
@@ -338,9 +346,10 @@ test:src/window_state.rs::record_parser_rejects_corrupt_and_unsupported_state
 ### R-CXWY8: The fit check
 
 Beyond R-PQG7D: where window positions are reported (not on Wayland, R-3P5K0), the complete saved frame must fit the
-display it is restored on. The check uses that display's full bounds, not its work area (GPUI's visible bounds). A saved
-size is usable if it is at least 320 by 240 and fits those bounds. If the position does not fit, a usable size is
-centered there. The capped fallback applies only when the size is not usable.
+display it is restored on: the saved one if connected, otherwise the primary. The check uses that display's full bounds,
+not its work area (GPUI's visible bounds). A saved size is usable if it is at least 320 by 240 and fits those bounds. If
+the saved display is gone or the position does not fit, a usable size is centered there. The capped fallback applies
+only when the size is not usable.
 
 enforced_by: test:src/window_state.rs::sliver_and_oversize_are_rejected,
 test:src/window_state.rs::removed_monitor_uses_bounded_primary_fallback,
@@ -352,15 +361,22 @@ Why: GPUI opens a macOS window by its content rectangle.
 
 enforced_by: review
 
-### R-19MF7: macOS considers only the primary display
+### R-19MF7: macOS remembers the window's display
 
 On macOS GPUI reports every display at the origin and a window's position relative to the display it is on, and opens a
-window on the primary display unless told otherwise, so only the primary display is considered and a position counts
-only while the window is on it.
+window on the primary display unless told otherwise. A position therefore means something only together with its
+display. The app saves the display's UUID with the frame and names that display when it opens the window. A settled
+maximized report updates the remembered display while keeping the ordinary rectangle. A fullscreen report, or a
+maximized one from a display without a UUID, changes neither.
 
-Gap: a window last moved to a secondary display reopens on the primary display.
+Gap: a display whose UUID macOS does not give cannot be remembered. A window last on one keeps the display and origin
+remembered before it (updating only its size), or uses the primary display when no display was remembered.
 
-enforced_by: review
+enforced_by: test:crates/gui/farhelm-gui/src/desktop/tests.rs::restore_names_the_secondary_display_by_uuid,
+test:crates/gui/farhelm-gui/src/desktop/tests.rs::mac_positions_require_an_identified_display_only_after_opening,
+test:crates/gui/farhelm-gui/src/desktop/tests.rs::following_the_window_reports_its_frame_at_once_and_on_every_change,
+test:src/window_state.rs::restore_checks_only_the_named_display_or_its_replacement,
+test:src/window_state.rs::the_display_follows_zoom_but_ignores_fullscreen_and_unknown_positions, review
 
 ### R-3P5K0: Wayland placement
 

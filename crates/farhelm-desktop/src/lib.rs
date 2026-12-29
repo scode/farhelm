@@ -409,18 +409,29 @@ fn frame_host(keeper: Rc<RefCell<window_state::FrameKeeper>>) -> farhelm_gui::de
         height: rect.height,
     };
     let displays = move |facts: &FrameFacts| -> Vec<WindowRect> {
-        facts.displays.iter().copied().map(to_window).collect()
+        facts
+            .displays
+            .iter()
+            .map(|display| to_window(display.bounds))
+            .collect()
     };
     let (restored, observed) = (Rc::clone(&keeper), Rc::clone(&keeper));
     farhelm_gui::desktop::FrameHost {
         restore: Box::new(move |facts| {
             let mut keeper = restored.try_borrow_mut().ok()?;
-            let (frame, maximized) = keeper.placement(
-                &displays(&facts),
-                facts.positions_trusted,
-                facts.default_size,
-            )?;
+            let monitors: Vec<_> = facts
+                .displays
+                .iter()
+                .map(|display| window_state::Monitor {
+                    id: display.id.clone(),
+                    bounds: to_window(display.bounds),
+                })
+                .collect();
+            let (placement, maximized) =
+                keeper.placement(&monitors, facts.positions_trusted, facts.default_size)?;
+            let frame = placement.normal;
             Some(Placement {
+                display: placement.display,
                 frame: FrameRect {
                     x: frame.x,
                     y: frame.y,
@@ -434,6 +445,7 @@ fn frame_host(keeper: Rc<RefCell<window_state::FrameKeeper>>) -> farhelm_gui::de
             if let Ok(mut keeper) = observed.try_borrow_mut() {
                 let seen = window_state::Observed {
                     frame: to_window(seen.frame),
+                    display: seen.display,
                     maximized: seen.maximized,
                     fullscreen: seen.fullscreen,
                 };
@@ -4225,6 +4237,66 @@ mod tests {
         end(supervisor.child);
     }
 
+    /// A lost UUID in either direction silently sends the window back to the primary display.
+    /// Use equal-sized displays so only the callback wiring can distinguish them.
+    #[test]
+    fn frame_host_round_trips_the_display_across_a_move() {
+        use farhelm_gui::desktop::{DisplayFrame, FrameFacts, FrameRect, Observed};
+        use window_state::{FrameKeeper, LoadedWindowState, WindowRect, WindowState};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(window_state::WINDOW_STATE_FILE);
+        let saved = WindowState {
+            version: window_state::WINDOW_STATE_VERSION,
+            normal: WindowRect {
+                x: 10,
+                y: 20,
+                width: 900,
+                height: 650,
+            },
+            display: Some("two".into()),
+            maximized: false,
+        };
+        window_state::save_window_state(&path, &saved).unwrap();
+        let mut host = frame_host(Rc::new(RefCell::new(FrameKeeper::load(path.clone()))));
+        let facts = FrameFacts {
+            displays: ["one", "two"]
+                .map(|id| DisplayFrame {
+                    id: Some(id.into()),
+                    bounds: FrameRect {
+                        x: 0,
+                        y: 0,
+                        width: 1920,
+                        height: 1080,
+                    },
+                })
+                .into(),
+            positions_trusted: true,
+            default_size: (1100, 760),
+        };
+        let placement = (host.restore)(facts.clone()).unwrap();
+        assert_eq!(placement.display.as_deref(), Some("two"));
+        let mut report = Observed {
+            display: placement.display,
+            frame: placement.frame,
+            maximized: false,
+            fullscreen: false,
+        };
+        (host.observe)(facts.clone(), report.clone());
+        report.display = Some("one".into());
+        (host.observe)(facts, report);
+        (host.settled)();
+        let LoadedWindowState::Valid(after) = window_state::load_window_state(&path) else {
+            panic!("missing moved frame")
+        };
+        assert_eq!(
+            after,
+            WindowState {
+                display: Some("one".into()),
+                ..saved
+            }
+        );
+    }
+
     /// Quit must close the helm's private bundle directories even when the process skips destructors.
     /// Prove the actual callback reaches that registry by repeating two successful transfers against a
     /// still-serving helm. Closing admission lasts for the process, so run this in its own child even
@@ -4316,6 +4388,7 @@ mod tests {
         keeper.observe(
             Observed {
                 frame,
+                display: Some("external".into()),
                 maximized: false,
                 fullscreen: false,
             },
@@ -4331,7 +4404,7 @@ mod tests {
         quit();
         assert_eq!(receiver.try_recv(), Ok(()));
         assert!(
-            matches!(load_window_state(&path), LoadedWindowState::Valid(state) if state.normal == frame)
+            matches!(load_window_state(&path), LoadedWindowState::Valid(state) if state.normal == frame && state.display.as_deref() == Some("external"))
         );
         assert_eq!(
             request(reqwest::Method::GET, "hosts")
