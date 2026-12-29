@@ -23,7 +23,8 @@
 //!   would leave the deletes hardly usable while a large folder goes. So everything a re-read changes is either in the
 //!   fingerprint or drawn where it cannot move a row: a checkout's size has a slot of fixed width that is there also
 //!   while the size is unknown, and a host's totals have a line of their own across its card.
-//! - **Each host's "Delete all on" and the footer's Delete all ask once, in place.** Both are inline questions of the
+//! - **Each host's "Delete all on" and the footer's Delete all ask once, in place.** Equal totals can hide different
+//!   checkouts. Only live batches matching those presented before the press can open the inline question in the
 //!   prompt ([`prompt::ask_inline_returning_to`]), frozen as they open: each host's IDs and connection
 //!   ([`listing::Batch`]), and the counts, size and host names they name. The question is drawn in the prompt's plain
 //!   look inside the old band, a red-tinted strip under a red rule, for as long as it is open ([`Inline::is_open`],
@@ -34,7 +35,7 @@
 //!   bounded keyboard-scrollable region above the footer"). Focus starts on Delete permanently (R-YNKQ8: bulk
 //!   trash deletion starts on its confirming answer), scrolled into view by the focus coordinator; Cancel or Escape on
 //!   the question returns focus to where it was before the question opened (R-DK175, R-SD38R), read from before the
-//!   press for a click that focused nothing ([`TrashDialog::ask`]). Whichever Trash button that was, asking or not, is
+//!   press for a click that focused nothing ([`TrashDialog::prior_focus`]). If that is a Trash button, asking or not, it is
 //!   drawn busy rather than disabled while it is unavailable, so it takes focus back at once
 //!   ([`TrashDialog::return_focus`]). Delete all waits until every reachable host's listing is settled and skips
 //!   unreachable hosts ([`Snapshot::global_batches`]). Confirming closes the dialog at once and sends one request per
@@ -197,24 +198,28 @@ impl TrashDialog {
 
     /// Ask to delete everything on `host` (its "Delete all on"), or on every reachable host (`None`, Delete all), as the
     /// state is now: nothing opens while the registry is unread, a trash delete of this window's runs, or the guards
-    /// leave nothing to delete. Returns whether a question opened. Nothing moves focus to the asking button first:
-    /// closing the question returns focus to where it was before the question opened (R-DK175, R-SD38R), which this
-    /// reads at the press and hands to the question ([`prompt::ask_inline_returning_to`]) and keeps for
-    /// [`TrashDialog::dismissed`]. Visible to the crate for the screenshot goldens.
+    /// leave nothing to delete. Only screenshot goldens can ask without a presented button.
+    #[cfg(test)]
     pub(crate) fn ask(
         &mut self,
         host: Option<i64>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some(button) = self.button.upgrade() else {
+        let Some(batches) = self.live_batches(host, cx) else {
             return false;
         };
-        let snapshot = button.read(cx).snapshot(cx);
+        self.ask_selection(host, confirmation(&batches), window, cx);
+        true
+    }
+
+    /// Recheck eligibility at the press, including reads that began since the last draw.
+    fn live_batches(&self, host: Option<i64>, cx: &App) -> Option<Vec<Batch>> {
+        let snapshot = self.button.upgrade()?.read(cx).snapshot(cx);
         if !snapshot.hosts_known || snapshot.delete_in_flight {
-            return false;
+            return None;
         }
-        let batches = match host {
+        match host {
             Some(id) => snapshot
                 .hosts
                 .iter()
@@ -222,12 +227,7 @@ impl TrashDialog {
                 .and_then(HostSnapshot::batch)
                 .map(|batch| vec![batch]),
             None => snapshot.global_batches(),
-        };
-        let Some(batches) = batches else {
-            return false;
-        };
-        self.ask_selection(host, confirmation(&batches), window, cx);
-        true
+        }
     }
 
     /// Only a press on a settled, presented row can open its question. A reconnect between
@@ -517,11 +517,6 @@ impl Allowed {
     fn entry(self, host: &HostSnapshot, id: &str) -> bool {
         self.entries && host.entry_target(id).is_some()
     }
-
-    /// Whether `host`'s "Delete all on" may ask.
-    fn bulk(self, host: &HostSnapshot) -> bool {
-        self.asks && host.batch().is_some()
-    }
 }
 
 /// What the dialog's controls need to act, cloned into each handler.
@@ -542,14 +537,28 @@ impl Handles {
         }
     }
 
-    /// Ask the confirmation for `host`'s "Delete all on", or Delete all's for `None` ([`TrashDialog::ask`]).
+    /// Ask for one host or, for the footer, all hosts. Freeze the batches presented before the press
+    /// only if they still match, since a refresh can arrive before the next draw.
     fn ask(
         &self,
         host: Option<i64>,
+        id: ElementId,
+        batches: Option<Vec<Batch>>,
+        window: &mut Window,
+        cx: &mut App,
     ) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static {
+        let batches = window
+            .use_keyed_state((id, "trash-bulk"), cx, |_, _| ActionFrame::default())
+            .update(cx, |frame, _| frame.capture(batches, (), window));
         let dialog = self.dialog.clone();
         move |_, window, cx| {
-            let _ = dialog.update(cx, |dialog, cx| dialog.ask(host, window, cx));
+            let _ = dialog.update(cx, |dialog, cx| {
+                if let Some(Some(shown)) = batches.shown_before_press(cx)
+                    && dialog.live_batches(host, cx).as_ref() == Some(shown)
+                {
+                    dialog.ask_selection(host, confirmation(shown), window, cx);
+                }
+            });
         }
     }
 
@@ -759,6 +768,7 @@ impl Render for TrashDialog {
         .tier(Tier::Neutral)
         .focus(&self.close)
         .on_click(handles.dismiss());
+        let batches = asks.then(|| snapshot.global_batches()).flatten();
         let delete_all = Button::new(
             "trash-delete-all",
             "Delete all",
@@ -773,8 +783,8 @@ impl Render for TrashDialog {
         // Busy rather than disabled: a closed question returns focus to where it was before it opened, which may be
         // this button (keyboard activation, or a click that focused it), and it must still be able to take focus when a
         // re-read made it unavailable meanwhile. It sits in the footer, so the list's own stop is unaffected.
-        .busy(!asks || snapshot.global_batches().is_none())
-        .on_click(handles.ask(None));
+        .busy(batches.is_none())
+        .on_click(handles.ask(None, "trash-delete-all".into(), batches, window, cx));
         let mut frame = DialogFrame::new(
             "checkout-trash-dialog",
             "Trash",
@@ -882,8 +892,12 @@ fn host_section(
     let delete_label = HostSentence::new(format!("trash-host-delete-label-{id}"))
         .text("Delete all on ")
         .host(&host.name);
+    let batch = drawing.allowed.asks.then(|| host.batch()).flatten();
+    let batches = batch.map(|b| vec![b]);
+    let available = batches.is_some();
+    let key = format!("trash-host-delete-{id}");
     let delete = Button::new(
-        format!("trash-host-delete-{id}"),
+        key.clone(),
         "Delete all on",
         HoverHelp::tooltip(
             "Permanently delete every trashed checkout on this host (asks to confirm). Skips checkouts already being \
@@ -895,8 +909,8 @@ fn host_section(
     .tier(Tier::DangerOutline)
     .accessible_name(delete_label.accessible_name())
     .content(delete_label.named_by_parent())
-    .on_click(drawing.handles.ask(Some(id)));
-    let delete = drawing.offered(delete, &controls.delete, drawing.allowed.bulk(host), window);
+    .on_click(drawing.handles.ask(Some(id), key.into(), batches, window, cx));
+    let delete = drawing.offered(delete, &controls.delete, available, window);
     // `.checkout-trash-host-header`: the name and the host's own Delete all, spread apart and wrapping; the totals.
     let header = div()
         .flex()
