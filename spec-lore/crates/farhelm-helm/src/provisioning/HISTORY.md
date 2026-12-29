@@ -31,6 +31,12 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   (`FARHELM_RELEASE_BUILD`) and a developer build's default of no payloads. The release mirror setting
   (`--release-base-url` / `FARHELM_RELEASE_BASE_URL`) was removed; source: I0797.1, I0704.5, I0797.5.
 
+- 2026-12-28 (R-JSRGA): the maintainer decided that sending a credential to a sandbox or container never puts it in a
+  named file on the user's computer. Until then the uploader read it from a private temporary file, which a crash, or
+  Quit on macOS, left behind. An unlinked temporary file was ruled out because macOS creates it with a name first, and a
+  start-up sweep needs its own approval (R-7NVTN). Source: triage outcome `trailing-interrupted-recipe-upload-copy.md`,
+  plan `credential-copy-cleanup`.
+
 ## Protocol skew
 
 - 2026-09-01 (R-36WYV, R-DMXPN, R-Z1TY7): the wrong-protocol hello outcome was originally misclassified as a transport
