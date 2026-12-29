@@ -614,8 +614,8 @@ linux/session-flag-agent-trust-hints--dark.png 4036d5b255c9cb8957abe6b7151d408b1
 linux/session-flag-agent-trust-hints--light.png 1aa637276fe89e03c5b5a65fc9594c68a71e30df
 linux/session-hook-setup-hint--dark.png 85de307b437664b21ac02a6d6d1ae4900e20683f
 linux/session-hook-setup-hint--light.png b25f5c4254a237b446b1bf966952858f847a3338
-linux/session-interrupted-card--dark.png 713e46766bc872484a5ad27b6af30839633316ce
-linux/session-interrupted-card--light.png 3e30869c8e0e02700067a1cad9ba10f1b957b83a
+linux/session-interrupted-card--dark.png 790a3c2a636ecbd2f05ee392cda36473c7e5e07d
+linux/session-interrupted-card--light.png 49cb6dee5c0179fe04733f3375cb5cc06566e3c1
 linux/session-list--dark.png e68ab6ac90f6c31a94366e1c525b4cb619be93df
 linux/session-list--light.png 3d5d22c23c786cbe438573843559c36d7001b676
 linux/session-list-compact--dark.png cf67c204da36827ec68931e78d07f677043ff51c
@@ -634,8 +634,8 @@ linux/session-list-pinned--dark.png 602ffcbfadbf4a6fc4b84e8ace4dfe1bedc091d3
 linux/session-list-pinned--light.png 5124fa9216817ced05a4e25fc316dee2777c285f
 linux/session-list-selected-stale--dark.png a8d42dae028bff07d67d12493dbb16556bc5b39d
 linux/session-list-selected-stale--light.png 6259b7b6616ec0640ea2a0c57e49fac4944401dc
-linux/session-missing-terminal-card--dark.png 2ea49dae21dd2c083ec6b6d1098b685bf43bed5e
-linux/session-missing-terminal-card--light.png 5c901017f965d8fc5868dac31f2d4369d2cf55ae
+linux/session-missing-terminal-card--dark.png 099583496ac87342b2c7be44b5624a9ec093112f
+linux/session-missing-terminal-card--light.png dd211f08aee9ce2224c9f33dd2b92e4366d89c89
 linux/session-order-menu--dark.png da47dbc525cfa8a2059e073836323eeaad5572d1
 linux/session-order-menu--light.png 53fd9f37fc4535d0550f2fbd81ba20c8b62fd385
 linux/session-row-hover-beside--dark.png c98c881187e159ad3f4b9e6367053e7eda2bee73

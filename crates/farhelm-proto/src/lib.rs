@@ -1979,6 +1979,9 @@ impl RestartOffer {
     /// it through the `farhelm` command, where the app's help menu means
     /// nothing.
     ///
+    /// For a terminal agent, `NotCaptured` means the launch has a resume command. Use
+    /// [`AgentKind::uncaptured_restart_remedy`] for the shared refusal ending (R-C34JG).
+    ///
     /// A directly integrated agent's [`RestartOffer::NotCaptured`] reason
     /// names no timing and no capture either way: it says Farhelm has no
     /// conversation it can resume for the session, and points to Restart with
@@ -2006,35 +2009,35 @@ impl RestartOffer {
         let reason = match self {
             RestartOffer::Resume => return None,
             RestartOffer::NotCaptured => {
-                if let Some(reason) = hook_setup.restart_blocker(kind, ReadinessWording::Neutral) {
-                    return Some(format!("{reason}. Replace starts the session over"));
-                }
                 match kind.stream_kind() {
                     StreamKind::DirectAgent => {
                         return Some(direct_not_captured_reason(kind.display_name()));
                     }
                     StreamKind::Grid => {}
                 }
+                let remedy = kind.uncaptured_restart_remedy(launch_kind);
+                if let Some(reason) = hook_setup.restart_blocker(kind, ReadinessWording::Neutral) {
+                    return Some(format!("{reason}. {remedy}"));
+                }
                 match (kind.display_name(), kind.restart_readiness(), ended) {
                     (Some(name), Some(readiness), false) => format!(
                         "Restart needs this session's own conversation, and none that Farhelm \
-                         can resume has been captured; for {name} sessions, Restart normally \
-                         becomes available {}. Until then, Replace starts the session over",
+                         can resume has been captured. For {name} sessions, Restart normally \
+                         becomes available {}. {remedy}",
                         readiness.clause(ReadinessWording::Neutral)
                     ),
                     (Some(name), Some(RestartReadiness::GrokBuild), true) => format!(
                         "Restart needs this session's own conversation, and Farhelm couldn't \
-                         find a saved conversation to resume for this {name} session; Replace \
-                         starts the session over"
+                         find a saved conversation to resume for this {name} session. {remedy}"
                     ),
                     (Some(name), Some(_), true) => format!(
                         "Restart needs this session's own conversation, and Farhelm never \
-                         captured this {name} session's conversation; Replace starts the \
-                         session over"
+                         captured this {name} session's conversation. {remedy}"
                     ),
-                    _ => "Restart needs this session's own conversation, and none that Farhelm \
-                          can resume has been captured; Replace starts the session over"
-                        .to_string(),
+                    _ => format!(
+                        "Restart needs this session's own conversation, and none that Farhelm \
+                         can resume has been captured. {remedy}"
+                    ),
                 }
             }
             RestartOffer::NoConversationReporting => {
@@ -2271,6 +2274,28 @@ pub struct PersistentHookPlace {
 }
 
 impl AgentKind {
+    /// The supervisor's advice for a terminal launch refused for missing capture, including a known tracking
+    /// skip (R-C34JG). Check the stored launch for old Grok first.
+    #[warn(clippy::wildcard_enum_match_arm)]
+    pub fn uncaptured_restart_remedy(self, launch_kind: LaunchKind) -> &'static str {
+        let built_in_terminal = match self {
+            Self::Claude
+            | Self::Codex
+            | Self::Goose
+            | Self::Pi
+            | Self::Omp
+            | Self::Grok
+            | Self::Antigravity
+            | Self::Muse => true,
+            Self::Custom | Self::Generic | Self::AntigravityAcp | Self::CodexDirect => false,
+        };
+        if launch_kind == LaunchKind::Agent && built_in_terminal {
+            "Restart with… in the app lets the user specify the conversation. Replace starts the session over"
+        } else {
+            "Replace starts the session over"
+        }
+    }
+
     /// Whether Farhelm checks for autonomous work before resuming.
     /// Check this for a captured or named conversation, never for a fresh start.
     #[warn(clippy::wildcard_enum_match_arm)]
@@ -7857,9 +7882,26 @@ mod tests {
         );
     }
 
+    /// A command or legacy launch can report the same agent as a composed launch, but neither accepts a named
+    /// restart. A custom launch's stored command alone says nothing about its current registration.
+    #[farhelm_testtrace::test]
+    fn restart_refusals_omit_unavailable_or_unconfirmed_named_restarts() {
+        for (kind, launch) in [
+            (AgentKind::Claude, LaunchKind::Command),
+            (AgentKind::Claude, LaunchKind::Legacy),
+            (AgentKind::Custom, LaunchKind::Agent),
+        ] {
+            let reason = RestartOffer::NotCaptured
+                .unavailable_reason(kind, launch, false, &PersistentHookSetup::Installed)
+                .unwrap();
+            assert!(reason.contains("Replace"), "{reason}");
+            assert!(!reason.contains("Restart with"), "{reason}");
+        }
+    }
+
     /// A not-yet-captured launch distinguishes missing consent, a failed installation, and ordinary per-agent
     /// readiness. Both persistent hook agents use the same Settings route in the supervisor's refusal, and the
-    /// terminal keeps the escaped host error as part of the same plain-text explanation.
+    /// terminal keeps the escaped host error. Even a failed setup leaves named restart available.
     #[farhelm_testtrace::test]
     fn persistent_hooks_explain_restart_readiness_from_the_launch_result() {
         for (kind, timing) in [
@@ -7875,6 +7917,7 @@ mod tests {
             let agent = kind.display_name().unwrap();
             assert!(missing.contains(&format!("Settings → Agents → {agent}")));
             assert!(missing.contains("start a new session"));
+            assert!(missing.contains("Restart with… in the app"), "{missing}");
             let installed = reason(&PersistentHookSetup::Installed);
             assert!(installed.contains(timing), "{installed}");
             let failed = reason(&PersistentHookSetup::Failed {
@@ -7883,7 +7926,8 @@ mod tests {
             assert_eq!(
                 failed,
                 format!(
-                    "Farhelm could not set up its {agent} conversation hooks (تعذّر<U+202E>). Replace starts the session over"
+                    "Farhelm could not set up its {agent} conversation hooks (تعذّر<U+202E>). \
+                     Restart with… in the app lets the user specify the conversation. Replace starts the session over"
                 )
             );
         }
@@ -8007,14 +8051,15 @@ mod tests {
             assert_eq!(
                 ended,
                 format!(
-                    "Restart needs this session's own conversation, and Farhelm {ended_reason}; Replace starts the \
-                     session over"
+                    "Restart needs this session's own conversation, and Farhelm {ended_reason}. \
+                     Restart with… in the app lets the user specify the conversation. Replace starts the session over"
                 ),
                 "an ended session will not report again"
             );
+            assert!(reason.contains("Restart with… in the app"), "{reason}");
             assert!(
                 reason.contains(&format!(
-                    "for {name} sessions, Restart normally becomes available {neutral}"
+                    "For {name} sessions, Restart normally becomes available {neutral}"
                 )),
                 "{reason}"
             );

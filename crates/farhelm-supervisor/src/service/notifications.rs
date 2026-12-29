@@ -62,7 +62,7 @@
 use super::core::{SessionEntry, Supervisor};
 use super::sweep::Reaped;
 use crate::store::{NotificationAdmission, StoredSessionNotification};
-use farhelm_proto::{AgentKind, ReadinessWording, SessionLaunch};
+use farhelm_proto::{AgentKind, LaunchKind, ReadinessWording, SessionLaunch};
 use tracing::warn;
 
 /// What kind of problem a notification reports.
@@ -245,23 +245,33 @@ fn conversation_dropped_text(launch: &SessionLaunch, conversation: &str) -> Stri
     )
 }
 
-/// Explain the missed report using the launch's report timing. Old Grok
+/// Explain the missed report and how to reopen the conversation by ID where possible (R-TPNTJ). Old Grok
 /// shares the current kind but still has its original first-prompt timing.
 ///
 /// It calls the report overdue only where Farhelm knows that it is. An agent
 /// that reports with a prompt, but whose work Farhelm cannot see, may only
 /// have been given a command (R-TPNTJ).
 ///
-/// Called only for a kind whose report is due by the first prompt, which
-/// guarantees both facts exist. For reporters passed as launch arguments, custom-command advice names the supported
+/// The caller has checked that this launch has a resume command and its hook should report by the first
+/// prompt, so both name and timing exist. For reporters passed as launch arguments, custom-command advice names the supported
 /// hook placeholder even for legacy sessions whose command predates it. Persistent configuration uses feedback
 /// guidance because changing the launch arguments cannot repair those hooks.
-pub(crate) fn hook_silent_text(kind: AgentKind, reports_before_records: bool) -> String {
+pub(crate) fn hook_silent_text(
+    kind: AgentKind,
+    launch_kind: LaunchKind,
+    reports_before_records: bool,
+) -> String {
     let agent = kind.display_name().expect("a silent-hook agent has a name");
     let readiness = kind
         .restart_readiness()
         .expect("a silent-hook agent has report timing");
     let timing = readiness.clause(ReadinessWording::ToTheUser);
+    let reopen = match launch_kind {
+        LaunchKind::Agent => {
+            " If you have its ID, choose Restart with… in the Restart menu to reopen the conversation."
+        }
+        LaunchKind::Command | LaunchKind::Legacy => "",
+    };
     if readiness == farhelm_proto::RestartReadiness::GrokBuild {
         if !reports_before_records {
             return "Grok (old) normally reports its conversation to Farhelm after your first prompt. \
@@ -273,7 +283,7 @@ pub(crate) fn hook_silent_text(kind: AgentKind, reports_before_records: bool) ->
         // startup ID is overdue, even for a conversation with no records yet.
         return format!(
             "Restart normally becomes available {timing}. Farhelm hasn’t received that ID. \
-             Until it does, Restart cannot resume this conversation. Please send feedback from the help (?) menu."
+             Until it does, Restart cannot resume this conversation.{reopen} Please send feedback from the help (?) menu."
         );
     }
     let (missed, please) = if readiness.comes_with_first_prompt()
@@ -285,7 +295,7 @@ pub(crate) fn hook_silent_text(kind: AgentKind, reports_before_records: bool) ->
         (
             format!(
                 "{agent} normally reports its conversation to Farhelm {timing}. Until it does, Restart cannot \
-                 resume this conversation. If you have already sent a prompt, the report is missing."
+                 resume this conversation.{reopen} If you have already sent a prompt, the report is missing."
             ),
             "In that case, please",
         )
@@ -293,7 +303,7 @@ pub(crate) fn hook_silent_text(kind: AgentKind, reports_before_records: bool) ->
         (
             format!(
                 "{agent} normally reports its conversation to Farhelm {timing}, so it should have by now. \
-                 Until it does, Restart cannot resume this conversation."
+                 Until it does, Restart cannot resume this conversation.{reopen}"
             ),
             "Please",
         )
@@ -801,7 +811,8 @@ mod tests {
     /// Restart's timing, and actionable advice. Deriving the set from the
     /// eligibility rule keeps a future integration from silently inheriting
     /// an anonymous warning or sending the user to a log. The report is called
-    /// late only where Farhelm knows that it is.
+    /// late only where Farhelm knows that it is. A command or legacy launch can have the same timing
+    /// but can't use Restart with… to recover by ID.
     #[test]
     fn silent_hook_advice_follows_each_eligible_agents_restart_timing() {
         for &kind in AgentKind::ALL {
@@ -818,7 +829,12 @@ mod tests {
             // This checks the current launch for each kind. The capture
             // tests also exercise launches with the old report timing.
             let reports_before_records = readiness == farhelm_proto::RestartReadiness::GrokBuild;
-            let text = hook_silent_text(kind, reports_before_records);
+            let text = hook_silent_text(kind, LaunchKind::Agent, reports_before_records);
+            assert!(text.contains("its ID, choose Restart with…"), "{text}");
+            for launch in [LaunchKind::Command, LaunchKind::Legacy] {
+                let text = hook_silent_text(kind, launch, reports_before_records);
+                assert!(!text.contains("Restart with"), "{text}");
+            }
             assert!(text.contains(kind.display_name().expect("eligible agent name")));
             assert!(text.contains(readiness.clause(ReadinessWording::ToTheUser).as_ref()));
             assert!(text.contains("Restart cannot resume this conversation"));
@@ -839,17 +855,24 @@ mod tests {
             );
         }
         assert_eq!(
-            hook_silent_text(AgentKind::Antigravity, false),
+            hook_silent_text(AgentKind::Antigravity, LaunchKind::Command, false),
             "Antigravity normally reports its conversation to Farhelm after your first prompt. Until it does, \
              Restart cannot resume this conversation. If you have already sent a prompt, the report is missing. In \
              that case, please send feedback from the help (?) menu.",
             "an Enter there may have sent a command and no prompt (R-TPNTJ)"
         );
         assert!(
-            hook_silent_text(AgentKind::Claude, false)
+            hook_silent_text(AgentKind::Claude, LaunchKind::Command, false)
                 .contains("passes on {farhelm_args} and doesn’t include its own --settings")
         );
-        assert!(!hook_silent_text(AgentKind::Codex, false).contains("--settings"));
+        assert!(
+            !hook_silent_text(AgentKind::Codex, LaunchKind::Command, false).contains("--settings")
+        );
+        let old = hook_silent_text(AgentKind::Grok, LaunchKind::Agent, false);
+        assert!(
+            old.contains("Grok (old)") && !old.contains("Restart with"),
+            "{old}"
+        );
     }
 
     /// An overlapping reload may read before a resolve and publish after it.

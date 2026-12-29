@@ -289,7 +289,7 @@ fn hover_help(
     action: Action,
     row: &SessionRow,
     skipped: bool,
-    availability: Availability,
+    availability: &SessionAvailability,
 ) -> HoverHelp {
     let words = match action {
         Action::Stop => {
@@ -300,8 +300,12 @@ fn hover_help(
         }
         Action::Restart => {
             return restart_help(
-                restart::hover_help(row, "header-restart-help"),
-                !availability.is_available(),
+                restart::hover_help(
+                    row,
+                    availability.get(SessionAction::RestartWith),
+                    "header-restart-help",
+                ),
+                !availability.get(SessionAction::Restart).is_available(),
             );
         }
         Action::Replace => replace::menu_help(row).to_owned(),
@@ -1169,7 +1173,7 @@ fn action_button(
             "{}, after you confirm ({DELETE_SESSION_SHORTCUT_NAME})",
             environment.delete_help
         )),
-        _ => hover_help(action, row, shown.skipped, availability),
+        _ => hover_help(action, row, shown.skipped, &shown.availability),
     };
     let stopping = action == Action::Stop && shown.stopping;
     let combined = matches!(stop, StopDisposition::StopAndSuspend(_));
@@ -1585,7 +1589,7 @@ impl Render for CaretMenu {
         let setting = self.split.setting(&self.key, edited, cx);
         let plain_description = match (plain.blocker(), self.split) {
             (None | Some(Blocker::RestartUnavailable), Split::Restart) => {
-                Line::from(restart::menu_description(&row))
+                Line::from(restart::menu_description(&row, edited))
             }
             (Some(blocker), _) => blocker.reason().into(),
             (None, Split::Replace) if shell => "Start a fresh shell with the same settings".into(),

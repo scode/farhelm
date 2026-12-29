@@ -3147,7 +3147,9 @@ impl SessionSnapshot {
                 LaunchKind::Legacy => {
                     "Replace with… opens this session's command in the session launcher"
                 }
-                LaunchKind::Agent | LaunchKind::Command => "Replace starts the session over",
+                LaunchKind::Agent | LaunchKind::Command => {
+                    self.kind.uncaptured_restart_remedy(self.launch_kind)
+                }
             };
             return Some(format!("{reason}. {remedy}"));
         }
@@ -14630,7 +14632,16 @@ impl Supervisor {
             && snapshot.restart_offer == RestartOffer::NotCaptured
             && snapshot.captured_conversation.is_some()
         {
-            return Err(RequestError::new(ErrorKind::Conflict, refusal).into());
+            let reason = match snapshot.launch_kind {
+                LaunchKind::Agent => format!(
+                    "{refusal}. {}",
+                    snapshot
+                        .kind
+                        .uncaptured_restart_remedy(snapshot.launch_kind)
+                ),
+                LaunchKind::Command | LaunchKind::Legacy => refusal.to_owned(),
+            };
+            return Err(RequestError::new(ErrorKind::Conflict, reason).into());
         }
         // Both unnamed forms need this before the offer's generic reason.
         // A direct agent can have named a conversation without ever getting
@@ -20701,7 +20712,7 @@ pub(crate) mod tests {
     /// A valid ordinary agent launch for admission tests that never spawn.
     /// Its program is deliberately synthetic: these tests inspect durable
     /// request/argv boundaries without executing an installed vendor agent.
-    fn named_test_launch() -> SessionLaunch {
+    pub(crate) fn named_test_launch() -> SessionLaunch {
         SessionLaunch::Agent {
             custom_reporting: None,
             selection: farhelm_proto::LaunchSelection {
@@ -21154,11 +21165,7 @@ pub(crate) mod tests {
         }
     }
 
-    /// A snapshot shaped exactly as `session_snapshot` would build one for
-    /// a session with `offer` — used by the relaunch tests below, which are
-    /// about what a restart runs or refuses rather than about how an offer
-    /// is derived (`IntegrationSnapshot::restart_offer` owns that, and its
-    /// own tests cover it).
+    /// Isolate restart behavior from how IntegrationSnapshot derives the offer.
     fn snapshot_offering(offer: RestartOffer) -> SessionSnapshot {
         let (kind, resume_template, captured_conversation, resume_argv) = match offer {
             RestartOffer::Resume => (
@@ -21208,16 +21215,19 @@ pub(crate) mod tests {
         }
     }
 
-    /// Legacy sessions can resume but cannot use plain Replace (R-EY4Z6).
-    /// A tracking refusal must point to the launcher that can start the command over.
+    /// A skip changes timing advice. Only Agent accepts a named start.
     #[farhelm_testtrace::test]
     fn a_legacy_tracking_refusal_points_to_replace_with() {
         let mut snapshot = snapshot_offering(RestartOffer::NotCaptured);
-        snapshot.launch_kind = LaunchKind::Legacy;
         snapshot.tracking_skip = Some(farhelm_proto::TrackingSkip::HostPolicy);
-        let reason = snapshot.unavailable_reason(true).unwrap();
-        assert!(reason.contains("FARHELM_AGENT_HOOKS"), "{reason}");
-        assert!(reason.contains("Replace with"), "{reason}");
+        for kind in [LaunchKind::Legacy, LaunchKind::Agent, LaunchKind::Command] {
+            snapshot.launch_kind = kind;
+            let reason = snapshot.unavailable_reason(true).unwrap();
+            assert!(reason.contains("FARHELM_AGENT_HOOKS"), "{reason}");
+            let (before, after) = reason.split_once("Replace").unwrap();
+            assert_eq!(before.contains("Restart with…"), kind == LaunchKind::Agent);
+            assert_eq!(after.starts_with(" with"), kind == LaunchKind::Legacy);
+        }
     }
 
     /// Every offer but Resume refuses the restart as a `Conflict` that
@@ -22103,19 +22113,9 @@ pub(crate) mod tests {
         )));
     }
 
-    /// Spec: Restart on a Codex session that has captured nothing yet (never
-    /// prompted) is refused with the offer's reason: while it runs, that for
-    /// Codex sessions Restart normally becomes available once the user
-    /// submits the first prompt; once it has exited, that Farhelm never
-    /// captured its conversation. A Codex session holding a captured
-    /// identity it cannot verify (a bare legacy id) is still refused with the
-    /// unverified-target refusal.
-    ///
-    /// Why: Codex reports its conversation only at the first prompt, so a
-    /// fresh Codex session is the commonest `not_captured` one, and its
-    /// refusal used to talk about an "unattributed legacy identity" it never
-    /// had. The unverified-target refusal exists for the second case, where
-    /// resuming could pick another transcript.
+    /// Codex reports on the first prompt. Explain the timing until then.
+    /// A captured but unverified ID risks selecting another transcript, so
+    /// explain the refusal and offer a named start only for Agent launches.
     #[farhelm_testtrace::test]
     async fn a_never_prompted_codex_restart_says_when_restart_becomes_available() {
         let state = StateDir::new();
@@ -22167,14 +22167,19 @@ pub(crate) mod tests {
                         last_work_started_at: 0,
                         creation_seq: 0,
                         cwd: canonical.clone(),
-                        launch: farhelm_proto::SessionLaunch::Legacy {
-                            invocation: "codex".to_string(),
-                            agent_kind: farhelm_proto::AgentKind::Codex,
-                            resume_template: Some(vec![
-                                "codex".to_string(),
-                                "resume".to_string(),
-                                crate::agent_kind::CONVERSATION_PLACEHOLDER.to_string(),
-                            ]),
+                        launch: if captured.is_some() {
+                            let mut launch = named_test_launch();
+                            let SessionLaunch::Agent { selection, .. } = &mut launch else {
+                                unreachable!()
+                            };
+                            selection.harness = LaunchHarness::Codex;
+                            launch
+                        } else {
+                            SessionLaunch::Legacy {
+                                invocation: "codex".into(),
+                                agent_kind: AgentKind::Codex,
+                                resume_template: program_snapshot("codex").resume_template,
+                            }
                         },
                         terminal_address: String::new(),
                         terminal_kind: crate::store::TerminalKind::Host,
@@ -22214,7 +22219,7 @@ pub(crate) mod tests {
             assert_eq!(error_kind(&error), ErrorKind::Conflict, "{error:#}");
             let message = format!("{error:#}");
             let ended = "Farhelm never captured this Codex session's conversation";
-            let timing = "for Codex sessions, Restart normally becomes available once the user \
+            let timing = "For Codex sessions, Restart normally becomes available once the user \
                           submits the first prompt";
             if captured.is_none() {
                 let expected = if outcome == LastOutcome::Running {
@@ -22232,6 +22237,7 @@ pub(crate) mod tests {
                     message.contains("no verified foreground resume target"),
                     "{message}"
                 );
+                assert!(message.contains("Restart with… in the app"), "{message}");
             }
         }
     }

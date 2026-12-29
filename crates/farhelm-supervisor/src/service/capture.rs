@@ -265,6 +265,7 @@ impl Supervisor {
             super::notifications::NotificationKind::HookSilent,
             &super::notifications::hook_silent_text(
                 entry.snapshot.kind,
+                entry.info.launch.launch_kind(),
                 entry.info.launch.reports_before_records(),
             ),
         )
@@ -992,7 +993,7 @@ mod tests {
     /// Spec (R-C7QWK, R-QCJFR): a hooked launch that has not reported a
     /// minute after the first submitted line gets exactly one notification
     /// when it can resume. A launch with a stored identity or without a
-    /// resume command gets none.
+    /// resume command gets none. The silent launch here is legacy, so its warning must omit Restart with….
     ///
     /// Repeating the notice would fill the session's list with copies. The
     /// capture pass refreshes the reported session's stale mirror before
@@ -1020,10 +1021,17 @@ mod tests {
             "the launch would be eligible for a warning if it had a resume command"
         );
         seed_silent_hook_session(&sup, "resume-off", None, no_resume, false).await;
+        // The same agent in an Agent launch can take a conversation ID.
+        let agent = super::super::core::tests::named_test_launch();
+        assert!(IntegrationSnapshot::of(&agent).resume_template.is_some());
+        seed_silent_hook_session(&sup, "named", None, agent, false).await;
 
         sup.capture_pass(true).await;
         sup.capture_pass(true).await;
 
+        let named = sup.store.session_notifications("named").await.unwrap();
+        assert_eq!(named.len(), 1);
+        assert!(named[0].text.contains("choose Restart with…"), "{named:?}");
         let silent = sup
             .store
             .session_notifications("silent")
@@ -1032,7 +1040,11 @@ mod tests {
         assert_eq!(silent.len(), 1, "one notification per launch: {silent:?}");
         assert_eq!(
             silent[0].text,
-            super::super::notifications::hook_silent_text(AgentKind::Claude, false)
+            super::super::notifications::hook_silent_text(
+                AgentKind::Claude,
+                farhelm_proto::LaunchKind::Legacy,
+                false
+            )
         );
         let entry = sup
             .sessions

@@ -810,6 +810,7 @@ pub(crate) fn in_flight(key: &str, cx: &App) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::session_list::availability::Availability;
     use crate::session_list::tests::session;
     use serde_json::json;
 
@@ -941,7 +942,7 @@ mod tests {
         );
 
         assert!(
-            super::super::restart::menu_description(&direct)
+            super::super::restart::menu_description(&direct, Availability::Available)
                 .accessible_name()
                 .contains("agent failed"),
             "Restart's reason must not say the agent never started"
@@ -954,7 +955,7 @@ mod tests {
         assert!(super::super::stop::guard(&terminal, false).refuse_if_agent_running);
         assert_eq!(super::super::stop::guard(&terminal, false).failed_run, None);
         assert!(
-            super::super::restart::menu_description(&terminal)
+            super::super::restart::menu_description(&terminal, Availability::Available)
                 .accessible_name()
                 .contains("agent's launch failed")
         );
@@ -985,10 +986,10 @@ mod tests {
             for said in [
                 consequence(row),
                 super::super::replace::consequence(row),
-                super::super::restart::menu_description(row)
+                super::super::restart::menu_description(row, Availability::Available)
                     .accessible_name()
                     .to_string(),
-                super::super::restart::hover_help(row, "help")
+                super::super::restart::hover_help(row, Availability::Available, "help")
                     .accessible_name()
                     .to_string(),
             ] {
@@ -1026,7 +1027,7 @@ mod tests {
              a fresh session with the same folder and settings takes its place:"
         );
         assert!(
-            super::super::restart::menu_description(&ended)
+            super::super::restart::menu_description(&ended, Availability::Available)
                 .accessible_name()
                 .contains("agent failed"),
             "Restart's reason must not say the agent never started"

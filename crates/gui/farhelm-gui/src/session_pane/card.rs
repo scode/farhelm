@@ -87,7 +87,9 @@ use crate::launcher::entry::YoloAsk;
 use crate::operations::Work;
 use crate::prompt::{self, Inline, ShownAction};
 use crate::session::{self, ObservingCurrent, PerSession};
-use crate::session_list::availability::{SessionAction, SessionAvailability, offers_replace_with};
+use crate::session_list::availability::{
+    Availability, SessionAction, SessionAvailability, offers_replace_with,
+};
 use crate::session_list::replace_yolo::Surface;
 use crate::session_list::{self, menu, outcome, replace, restart};
 use crate::terminal::attachments;
@@ -299,7 +301,7 @@ pub(crate) fn asks(key: &str, cx: &App) -> bool {
 /// explanation about a reboot or update. The missing-terminal report does not identify a cause.
 /// A saved Grok command gets the header's compatibility refusal before the general advice for retired agents.
 /// A hook setup error stays separate from the card's recovery instructions when it is drawn.
-fn text(row: &SessionRow) -> HostSentence {
+fn text(row: &SessionRow, edited: Availability) -> HostSentence {
     let lead = match row.info.status {
         SessionStatus::Interrupted if row.info.launch.is_shell() => {
             "A host reboot or a Farhelm update ended this session's shell"
@@ -335,9 +337,14 @@ fn text(row: &SessionRow) -> HostSentence {
     } else {
         ""
     };
-    let sentence = HostSentence::new("session-recovery-reason")
-        .text(format!("{lead}. Choose {restart}{replace} to continue — "));
-    restart::offer_clause(sentence, row, true, false)
+    // Don't tell the user to choose Replace before explaining how to reopen a conversation from the header.
+    let pointer = restart::terminal_pointer(&row.info, edited);
+    let sentence = HostSentence::new("session-recovery-reason").text(if pointer.is_some() {
+        format!("{lead}. ")
+    } else {
+        format!("{lead}. Choose {restart}{replace} to continue — ")
+    });
+    restart::offer_clause(sentence, row, true, pointer.is_some(), pointer.as_deref())
         .text(".")
         .text(restart::verification_note(&row.info, true))
         .text(restart::feedback_note(&row.info, true))
@@ -589,7 +596,8 @@ pub(crate) fn draw(
         }
         None => SessionAvailability::of(key, row, &Default::default(), launcher_wait, cx),
     };
-    let text = text(row);
+    let edited = availability.get(SessionAction::RestartWith);
+    let text = text(row, edited);
     let name = text.accessible_name();
     let ink = theme::color(palette.fg_0);
     let mut lines: Vec<AnyElement> = Vec::new();
@@ -623,7 +631,13 @@ pub(crate) fn draw(
                 "session-card-restart",
                 "Restart",
                 restart.reason().map_or_else(
-                    || restart::with_job_warning(restart::hover_help(row, "recovery-restart-help")),
+                    || {
+                        restart::with_job_warning(restart::hover_help(
+                            row,
+                            edited,
+                            "recovery-restart-help",
+                        ))
+                    },
                     HoverHelp::tooltip,
                 ),
                 Role::Button,
@@ -864,8 +878,8 @@ mod tests {
     use super::*;
 
     /// Compare the card's accessible words. The runtime tests separately exercise direction isolation when drawn.
-    fn text(row: &SessionRow) -> String {
-        super::text(row).accessible_name().to_string()
+    fn text(row: &SessionRow, edited: Availability) -> String {
+        super::text(row, edited).accessible_name().to_string()
     }
 
     /// A row interrupted with `offer` for an agent of `kind`, launched as `launch` when one is given.
@@ -889,31 +903,37 @@ mod tests {
     }
 
     /// The card's words are the only place an interrupted session says why it has no terminal and what each choice
-    /// does, so they are the old card's, pinned per offer. Specified: a resumable session names Restart or Replace and
-    /// the resume; an uncaptured Claude session names only Replace, never-captured, and the feedback invitation; an
-    /// agent without conversation reporting and an older Muse launch without a stored resume command name only Replace
-    /// and why; a legacy
-    /// launch names Replace with instead in each of its three forms and never promises that Replace starts it over.
+    /// does. When a named conversation could recover the session, explain that before mentioning Replace.
+    /// A legacy launch names Replace with instead and never promises that Replace starts it over.
     #[test]
     fn the_cards_words_say_what_ended_and_what_each_choice_does() {
+        use crate::session_list::availability::Blocker;
+        let unavailable = Availability::Unavailable(Blocker::RestartWithUnavailable);
         let ended = "A host reboot or a Farhelm update ended this session's agent";
         assert_eq!(
-            text(&row("resume", "claude", None)),
+            text(&row("resume", "claude", None), Availability::Available),
             format!(
                 "{ended}. Restart it when you're ready. Choose Restart or Replace to continue — restarting resumes \
                  this conversation."
             )
         );
         assert_eq!(
-            text(&row("not_captured", "claude", None)),
+            text(
+                &row("not_captured", "claude", None),
+                Availability::Available
+            ),
             format!(
-                "{ended}. Choose Replace to continue — Farhelm never captured this Claude session's conversation, so \
-                 Restart can't resume it; Replace starts the session over. (If you expected Restart here, please send \
+                "{ended}. Farhelm never captured this Claude session's conversation, so Restart can't resume it. \
+                 To reopen the conversation, choose Restart with… in the Restart menu and enter the conversation ID. \
+                 Replace starts the session over. (If you expected Restart here, please send \
                  feedback from the Help (?) menu.)"
             )
         );
         assert_eq!(
-            text(&row("no_conversation_reporting", "generic", None)),
+            text(
+                &row("no_conversation_reporting", "generic", None),
+                unavailable
+            ),
             format!(
                 "{ended}. Choose Replace to continue — Farhelm can't resume conversations for this agent, so Replace \
                  starts over."
@@ -922,27 +942,36 @@ mod tests {
         let older_muse = json!({"kind": "agent", "selection": {"harness": "muse"},
             "start": ["muse", "{farhelm_args}"], "resume": null});
         assert_eq!(
-            text(&row("no_resume_command", "muse", Some(older_muse))),
+            text(
+                &row("no_resume_command", "muse", Some(older_muse)),
+                unavailable
+            ),
             format!(
                 "{ended}. Choose Replace to continue — this session can't be resumed, so Replace starts over."
             )
         );
         assert_eq!(
-            text(&row("resume", "claude", Some(legacy(true)))),
+            text(&row("resume", "claude", Some(legacy(true))), unavailable),
             format!(
                 "{ended}. Restart it when you're ready. Choose Restart or Replace with to continue — restarting \
                  resumes this conversation."
             )
         );
         assert_eq!(
-            text(&row("not_captured", "claude", Some(legacy(true)))),
+            text(
+                &row("not_captured", "claude", Some(legacy(true))),
+                unavailable
+            ),
             format!(
                 "{ended}. Choose Replace with to continue — Farhelm never captured this Claude session's conversation, \
                  so Restart can't resume it; Replace with… opens this session's command in the session launcher. (If \
                  you expected Restart here, please send feedback from the Help (?) menu.)"
             )
         );
-        let other = text(&row("no_resume_command", "claude", Some(legacy(false))));
+        let other = text(
+            &row("no_resume_command", "claude", Some(legacy(false))),
+            unavailable,
+        );
         assert_eq!(
             other,
             format!(

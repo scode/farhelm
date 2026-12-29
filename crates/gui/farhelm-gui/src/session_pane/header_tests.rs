@@ -610,14 +610,20 @@ fn the_header_asks_before_replacing_a_session_whose_status_is_lost(cx: &mut Test
 /// must send nothing: a Restart that silently loses the conversation is a bug. Specified, one session open at a time:
 /// for an uncaptured running Codex session, an agent without conversation reporting, a command launch without Resume
 /// and an uncaptured exited Claude session, Restart is named "Restart" and reports itself unavailable, its hover help
-/// is the reason worded as the old tooltip, and a click opens nothing and sends nothing.
+/// explains the refusal, and a click opens nothing and sends nothing. Only the launches with a resume command
+/// point to a named restart.
 #[gpui::test]
 fn restart_says_why_it_is_unavailable_and_sends_nothing(cx: &mut TestAppContext) {
     let mut command = offering(&session("c"), 0, "no_resume_command", "muse");
     command.value["launch"] = json!({"kind": "command", "command": "muse {farhelm_args}", "yolo": false, "agent": "muse", "resume": null});
+    let mut opencode = offering(&session("b"), 0, "no_conversation_reporting", "generic");
+    opencode.value["launch"] = json!({
+        "kind": "agent", "selection": {"harness": "open_code"},
+        "start": ["opencode", "{farhelm_args}"], "resume": null,
+    });
     let rows = vec![
         offering(&session("a"), 0, "not_captured", "codex"),
-        offering(&session("b"), 0, "no_conversation_reporting", "generic"),
+        opencode,
         command,
         offering(&ended("d"), 0, "not_captured", "claude"),
     ];
@@ -627,8 +633,9 @@ fn restart_says_why_it_is_unavailable_and_sends_nothing(cx: &mut TestAppContext)
         (
             "a",
             "session-row-a",
-            "Restart unavailable — for Codex sessions, Restart becomes available once you submit your first prompt; \
-             until then, Replace starts the session over. (If Restart doesn't become available, please send feedback \
+            "Restart unavailable — for Codex sessions, Restart becomes available once you submit your first prompt. \
+             To reopen the conversation, choose Restart with… in the Restart menu and enter the conversation ID. \
+             Replace starts the session over. (If Restart doesn't become available, please send feedback \
              from the Help (?) menu.)",
         ),
         (
@@ -645,7 +652,8 @@ fn restart_says_why_it_is_unavailable_and_sends_nothing(cx: &mut TestAppContext)
             "d",
             "session-row-d",
             "Restart unavailable — Farhelm never captured this Claude session's conversation, so Restart can't \
-             resume it; Replace starts the session over. (If you expected Restart here, please send feedback from the \
+             resume it. To reopen the conversation, choose Restart with… in the Restart menu and enter the \
+             conversation ID. Replace starts the session over. (If you expected Restart here, please send feedback from the \
              Help (?) menu.)",
         ),
     ] {
@@ -2547,6 +2555,60 @@ fn acme_listed(resumes: Option<bool>) -> CollectionState {
         collection: Collection::CustomAgents,
         meta: meta(&order),
         entries,
+    }
+}
+
+/// A stored resume command suffices while the catalog is unread. Once the helm knows a registration is gone
+/// or cannot resume, neither the card nor the header should send the user to a disabled choice. Reporting is
+/// independent of resumption, so an agent that never reports can still reopen a named conversation.
+#[gpui::test]
+fn custom_restart_advice_follows_the_menu_even_without_reporting(cx: &mut TestAppContext) {
+    for (case, catalog, offered) in [
+        ("unread", None, true),
+        ("deleted", Some(acme_listed(None)), false),
+        ("resumption off", Some(acme_listed(Some(false))), false),
+        ("registered", Some(acme_listed(Some(true))), true),
+    ] {
+        for offer in ["not_captured", "no_conversation_reporting"] {
+            let mut app = cx.new_app();
+            let mut row = acme_session();
+            row.value["status"] = json!({"state": "interrupted"});
+            row.value["restart_offer"] = json!(offer);
+            let mut snapshot = snapshot_of(vec![row], false);
+            if let Some(mut catalog) = catalog.clone() {
+                if let Some(agent) = catalog.entries.first_mut() {
+                    agent.value["supports_reporting"] = json!(offer == "not_captured");
+                }
+                snapshot.push(catalog);
+            }
+            let (_fake, cx) = open_main(&mut app, snapshot);
+            let card = label_of(cx, "session-interrupted-card").unwrap();
+            let header = hover(cx, "session-header-restart").unwrap();
+            test_support::click(cx, RESTART_CARET);
+            let choice = hover(cx, "session-header-restart-options-with").unwrap();
+            assert_eq!(
+                choice.starts_with("Resume this conversation with different settings"),
+                offered,
+                "{case} {offer}: {choice}"
+            );
+            let plain = hover(cx, "session-header-restart-options-plain").unwrap();
+            for words in [card, header, plain] {
+                assert_eq!(
+                    words.contains("Restart with…"),
+                    offered,
+                    "{case} {offer}: {words}"
+                );
+                if offered {
+                    let before_replace = words.split_once("Replace").unwrap().0;
+                    assert!(
+                        before_replace.contains(
+                            "choose Restart with… in the Restart menu and enter the conversation ID"
+                        ),
+                        "{case} {offer}: {words}"
+                    );
+                }
+            }
+        }
     }
 }
 
