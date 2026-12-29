@@ -1604,7 +1604,7 @@ fn a_press_held_across_a_page_change_saves_nothing(cx: &mut TestAppContext) {
     reach(cx, section_button(Section::Notifications));
     keys(cx, "space");
     assert_eq!(heading(cx).as_deref(), Some("Notifications"));
-    // Presented, as a real held press spans frames, so only the page-named id stands between the press and this Save.
+    // Let the next page present so an unshown Save cannot explain the ignored release.
     test_support::show_next_frame(cx);
     assert_eq!(
         test_support::center(cx, NOTIFICATIONS_SAVE),
@@ -1703,8 +1703,7 @@ fn a_press_held_across_custom_agent_pages_saves_and_discards_nothing(cx: &mut Te
         reach(cx, BETA_NAV);
         keys(cx, "space");
         assert_eq!(heading(cx).as_deref(), Some("Beta Code"));
-        // Presented, as a real held press spans frames, so only the page-named id stands between the press and
-        // Beta's button.
+        // Let Beta's footer present so an unshown action cannot explain the ignored release.
         test_support::show_next_frame(cx);
         assert_eq!(
             test_support::center(cx, beta),
@@ -1722,6 +1721,66 @@ fn a_press_held_across_custom_agent_pages_saves_and_discards_nothing(cx: &mut Te
     click(cx, "custom-agent-save-custom-beta-code");
     let (_, body) = one_command(&mut helm, Method::Put, "/api/custom-agents/beta-code");
     assert_eq!(body["command"], "~/bin/beta-v2");
+}
+
+/// Save again offers to recreate a deleted registration. If its ID is taken again while the button is held,
+/// only a fresh click on Save may overwrite the new registration with the retained draft (R-2JC9M).
+#[gpui::test]
+fn a_held_save_again_cannot_overwrite_a_new_registration(cx: &mut TestAppContext) {
+    hold_across_registration(cx, "custom-agent-save-custom-example-code");
+}
+
+/// Discard keeps its label when the registration returns. A held click must not
+/// replace the user's edits with the new registration's command.
+#[gpui::test]
+fn a_held_discard_cannot_load_a_new_registration(cx: &mut TestAppContext) {
+    hold_across_registration(cx, "custom-agent-discard-custom-example-code");
+}
+
+/// Both held actions must leave the same draft available for an explicit overwrite.
+fn hold_across_registration(cx: &mut TestAppContext, pressed: &'static str) {
+    const NAV: &str = "settings-section-custom-example-code";
+    const SAVE: &str = "custom-agent-save-custom-example-code";
+    let (mut helm, cx, _gear) = open_rail_with_example_code(cx);
+    open_settings(cx);
+    click_nav(cx, NAV);
+    fill(cx, "custom-agent-command", EDITED_COMMAND);
+    helm.push(deleted_agent_removal());
+    settle(cx);
+    assert_eq!(heading(cx).as_deref(), Some("Add custom agent"));
+    click_nav(cx, NAV);
+    test_support::show_next_frame(cx);
+    assert_eq!(label(cx, SAVE).as_deref(), Some("Save again"));
+
+    // Save is narrower than Save again, shifting Discard right. Aim near the right edge of either.
+    let button = bounds(cx, pressed);
+    let at = gpui::point(button.right() - px(12.), button.center().y);
+    cx.simulate_mouse_down(at, gpui::MouseButton::Left, gpui::Modifiers::none());
+    settle(cx);
+    assert_eq!(focused_id(cx).as_deref(), Some(pressed));
+    let mut catalog = example_code_catalog();
+    catalog.entries[0].value["command"] = json!("~/bin/replacement");
+    helm.push(CollectionChanges {
+        collection: catalog.collection,
+        meta: catalog.meta,
+        upsert: catalog.entries,
+        remove: vec![],
+    });
+    test_support::show_next_frame(cx);
+    assert_eq!(label(cx, SAVE).as_deref(), Some("Save"));
+    let at = nudge_held_pointer(cx, at);
+    assert!(bounds(cx, pressed).contains(&at), "release over {pressed}");
+    cx.simulate_mouse_up(at, gpui::MouseButton::Left, gpui::Modifiers::none());
+    settle(cx);
+    assert_eq!(sent(&mut helm), [], "the held press saved nothing");
+    assert!(
+        painted(cx).contains(EDITED_COMMAND),
+        "the edit is still visible"
+    );
+
+    click(cx, SAVE);
+    let (_, body) = one_command(&mut helm, Method::Put, "/api/custom-agents/example-code");
+    assert_eq!(body["command"], EDITED_COMMAND);
 }
 
 /// R-2JC9M, for the custom agent editor's own footer: a press acts only on a footer the window has presented. The
