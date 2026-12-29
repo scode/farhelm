@@ -173,7 +173,8 @@
 //!   may start a direct agent with that endpoint,
 //!   [`direct_driver`] for the protocol driver and adapter a directly
 //!   integrated agent runs with (`crate::direct_agent`, whose
-//!   `antigravity.rs` holds the ACP adapter and `codex.rs` the Codex app-server driver),
+//!   `antigravity.rs` holds the ACP adapter, `codex.rs` the Codex app-server
+//!   driver and `claude/` the driver for the Claude SDK adapter),
 //!   [`AgentIntegration`] impl per kind (record parsing, hook argv,
 //!   [`AgentIntegration::farhelm_args`] for what an integrated launch's
 //!   `{farhelm_args}` expands to on start and on resume, including any
@@ -323,8 +324,9 @@ pub(crate) enum PromptDelivery {
 pub(crate) enum DirectDriver {
     /// The Agent Client Protocol with Antigravity's adapter.
     AntigravityAcp,
-    /// Reserved for Codex's app server. No run can start or adopt a
-    /// checkpoint under this identity until it has its own driver.
+    /// Claude Code through the host's Agent SDK adapter.
+    ClaudeDirect,
+    /// Codex's app server.
     CodexDirect,
 }
 
@@ -336,6 +338,7 @@ pub(crate) fn direct_driver(kind: AgentKind) -> Option<DirectDriver> {
     match kind {
         AgentKind::AntigravityAcp => Some(DirectDriver::AntigravityAcp),
         AgentKind::CodexDirect => Some(DirectDriver::CodexDirect),
+        AgentKind::ClaudeDirect => Some(DirectDriver::ClaudeDirect),
         AgentKind::Claude
         | AgentKind::Codex
         | AgentKind::Goose
@@ -386,7 +389,9 @@ pub(crate) fn prompt_delivery(kind: AgentKind) -> Option<PromptDelivery> {
     match kind {
         AgentKind::Claude => Some(PromptDelivery::Typed { submit: b"\r" }),
         AgentKind::Codex => Some(PromptDelivery::Typed { submit: b"\t" }),
-        AgentKind::CodexDirect | AgentKind::AntigravityAcp => Some(PromptDelivery::Direct),
+        AgentKind::ClaudeDirect | AgentKind::CodexDirect | AgentKind::AntigravityAcp => {
+            Some(PromptDelivery::Direct)
+        }
         AgentKind::Goose
         | AgentKind::Pi
         | AgentKind::Omp
@@ -428,7 +433,9 @@ mod prompt_delivery_tests {
             let expected = match kind {
                 AgentKind::Claude => Some(PromptDelivery::Typed { submit: b"\r" }),
                 AgentKind::Codex => Some(PromptDelivery::Typed { submit: b"\t" }),
-                AgentKind::CodexDirect | AgentKind::AntigravityAcp => Some(PromptDelivery::Direct),
+                AgentKind::ClaudeDirect | AgentKind::CodexDirect | AgentKind::AntigravityAcp => {
+                    Some(PromptDelivery::Direct)
+                }
                 _ => None,
             };
             assert_eq!(prompt_delivery(kind), expected, "{kind:?}");
@@ -871,6 +878,7 @@ pub(crate) fn settings_flag_conflict(kind: AgentKind, argv: &[String]) -> Option
     match kind {
         AgentKind::Claude => claude::hook_refusal(argv),
         AgentKind::Antigravity
+        | AgentKind::ClaudeDirect
         | AgentKind::CodexDirect
         | AgentKind::AntigravityAcp
         | AgentKind::Codex
@@ -893,6 +901,7 @@ pub(crate) fn custom_command_hook_advice(kind: AgentKind) -> &'static str {
             "check that it passes on {farhelm_args} and doesn’t include its own --settings"
         }
         AgentKind::Antigravity
+        | AgentKind::ClaudeDirect
         | AgentKind::CodexDirect
         | AgentKind::AntigravityAcp
         | AgentKind::Codex
@@ -1338,7 +1347,9 @@ pub fn integration_for(kind: AgentKind) -> Option<&'static dyn AgentIntegration>
         AgentKind::Omp => Some(&OmpIntegration),
         AgentKind::Grok => Some(&GrokIntegration),
         AgentKind::Antigravity => Some(&AntigravityIntegration),
-        AgentKind::CodexDirect | AgentKind::AntigravityAcp => Some(&DirectAgentIntegration),
+        AgentKind::ClaudeDirect | AgentKind::CodexDirect | AgentKind::AntigravityAcp => {
+            Some(&DirectAgentIntegration)
+        }
         AgentKind::Muse => Some(&MuseIntegration),
         AgentKind::Custom => Some(&CustomIntegration),
         AgentKind::Generic => None,
@@ -2542,6 +2553,7 @@ impl IntegrationSnapshot {
                 .as_ref()
                 .map(LaunchEndpoint::Codex),
             AgentKind::Antigravity
+            | AgentKind::ClaudeDirect
             | AgentKind::CodexDirect
             | AgentKind::AntigravityAcp
             | AgentKind::Goose
@@ -2679,6 +2691,7 @@ impl IntegrationSnapshot {
             AgentKind::Goose
             | AgentKind::Muse
             | AgentKind::Antigravity
+            | AgentKind::ClaudeDirect
             | AgentKind::CodexDirect
             | AgentKind::AntigravityAcp
             | AgentKind::Custom
@@ -2768,6 +2781,7 @@ impl IntegrationSnapshot {
             AgentKind::Goose
             | AgentKind::Muse
             | AgentKind::Antigravity
+            | AgentKind::ClaudeDirect
             | AgentKind::CodexDirect
             | AgentKind::AntigravityAcp
             | AgentKind::Custom
@@ -2835,6 +2849,7 @@ pub fn ownership_proof_implemented(kind: AgentKind) -> bool {
         AgentKind::Claude | AgentKind::Goose | AgentKind::Pi => false,
         AgentKind::Muse
         | AgentKind::Antigravity
+        | AgentKind::ClaudeDirect
         | AgentKind::CodexDirect
         | AgentKind::AntigravityAcp
         | AgentKind::Custom
@@ -2859,6 +2874,7 @@ fn accepts_unversioned_ownership(kind: AgentKind) -> bool {
         | AgentKind::Omp
         | AgentKind::Grok
         | AgentKind::Antigravity
+        | AgentKind::ClaudeDirect
         | AgentKind::CodexDirect
         | AgentKind::AntigravityAcp
         | AgentKind::Muse
@@ -2887,6 +2903,7 @@ pub fn locator_vendor(kind: AgentKind) -> Option<LocatorVendor> {
         | AgentKind::Goose
         | AgentKind::Grok
         | AgentKind::Antigravity
+        | AgentKind::ClaudeDirect
         | AgentKind::CodexDirect
         | AgentKind::AntigravityAcp
         | AgentKind::Muse
@@ -2926,6 +2943,7 @@ pub fn unsaved_conversation_check(
         | AgentKind::Omp
         | AgentKind::Grok
         | AgentKind::Antigravity
+        | AgentKind::ClaudeDirect
         | AgentKind::CodexDirect
         | AgentKind::AntigravityAcp
         | AgentKind::Muse
@@ -2956,6 +2974,7 @@ pub fn restates_conversation(kind: AgentKind, was: Option<&str>, now: Option<&st
         | AgentKind::Omp
         | AgentKind::Grok
         | AgentKind::Antigravity
+        | AgentKind::ClaudeDirect
         | AgentKind::CodexDirect
         | AgentKind::AntigravityAcp
         | AgentKind::Muse
@@ -2994,6 +3013,7 @@ pub fn verifies_resume_target(kind: AgentKind) -> bool {
         | AgentKind::Goose
         | AgentKind::Muse
         | AgentKind::Antigravity
+        | AgentKind::ClaudeDirect
         | AgentKind::CodexDirect
         | AgentKind::AntigravityAcp
         | AgentKind::Custom
@@ -3020,6 +3040,7 @@ pub fn unverified_resume_refusal(kind: AgentKind) -> Option<&'static str> {
         | AgentKind::Omp
         | AgentKind::Grok
         | AgentKind::Antigravity
+        | AgentKind::ClaudeDirect
         | AgentKind::CodexDirect
         | AgentKind::AntigravityAcp
         | AgentKind::Muse
@@ -3141,6 +3162,7 @@ pub fn accepts_stored_conversation(kind: AgentKind, value: &str) -> bool {
         | AgentKind::Goose
         | AgentKind::Muse
         | AgentKind::Antigravity
+        | AgentKind::ClaudeDirect
         | AgentKind::CodexDirect
         | AgentKind::AntigravityAcp
         | AgentKind::Custom
@@ -3161,6 +3183,7 @@ pub fn accepts_reported_conversation(kind: AgentKind, value: &str) -> bool {
         | AgentKind::Goose
         | AgentKind::Muse
         | AgentKind::Antigravity
+        | AgentKind::ClaudeDirect
         | AgentKind::CodexDirect
         | AgentKind::AntigravityAcp
         | AgentKind::Custom => {
@@ -3513,6 +3536,7 @@ impl AgentHooks {
             | AgentKind::Muse => !self.allows(kind),
             AgentKind::Grok
             | AgentKind::Antigravity
+            | AgentKind::ClaudeDirect
             | AgentKind::CodexDirect
             | AgentKind::AntigravityAcp
             | AgentKind::Custom
@@ -3679,7 +3703,7 @@ pub fn parse_agent_instructions(value: &str) -> AgentInstructions {
 #[warn(clippy::wildcard_enum_match_arm)]
 pub fn executable_basename(kind: AgentKind) -> Option<&'static str> {
     match kind {
-        AgentKind::Claude => Some("claude"),
+        AgentKind::Claude | AgentKind::ClaudeDirect => Some("claude"),
         AgentKind::Codex | AgentKind::CodexDirect => Some("codex"),
         AgentKind::Goose => Some("goose"),
         AgentKind::Pi => Some("pi"),
@@ -3817,6 +3841,7 @@ mod tests {
                 AgentKind::Claude
                 | AgentKind::Goose
                 | AgentKind::Antigravity
+                | AgentKind::ClaudeDirect
                 | AgentKind::CodexDirect
                 | AgentKind::AntigravityAcp
                 | AgentKind::Muse

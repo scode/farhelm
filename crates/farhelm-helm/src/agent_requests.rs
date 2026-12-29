@@ -5917,6 +5917,7 @@ fn agent_label(info: &farhelm_proto::SessionInfo) -> String {
         | AgentKind::Omp
         | AgentKind::Antigravity
         | AgentKind::AntigravityAcp
+        | AgentKind::ClaudeDirect
         | AgentKind::CodexDirect
         | AgentKind::Muse
         | AgentKind::Custom => info.agent_kind.word(),
@@ -6931,9 +6932,10 @@ mod tests {
 
         let raw = session_row(session_info("s1", SessionStatus::Running), "this machine");
         assert_eq!(projected(&raw, 1, "s1").agent, "claude");
-        // Both Codex integrations run the same executable. Only the
-        // recorded kind tells a caller which --agent word to reuse.
+        // A vendor name alone can't distinguish a terminal session
+        // from a conversation in the agent pane.
         for (kind, word) in [
+            (AgentKind::ClaudeDirect, "claude-direct"),
             (AgentKind::Codex, "codex"),
             (AgentKind::CodexDirect, "codex-direct"),
         ] {

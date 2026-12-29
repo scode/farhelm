@@ -26,6 +26,9 @@ version 11) and is not maintained as the protocol grows; source: I0306.4
   approval card waits. The helm needs to recognize that refusal across builds to suggest `--stop-if-running` without
   depending on the wording of a `Conflict`. Source is the `agent-cli-ergonomics` plan.
 
+- 2026-12-29 (R-BHMV9) Protocol 130 distinguishes `claude-direct` from terminal `claude`. An older helm can't decode
+  that kind in a session list. Reusing `claude` would tell it to attach a terminal to an agent stream.
+
 - 2026-12-27 (R-399SH, R-BHMV9) Protocol 128 adds `StopSession.refuse_if_working`. An older supervisor could silently
   ignore it and stop an agent that started working after the user saw it idle. Source is the `confirm-stop-work` plan.
 

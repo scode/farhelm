@@ -136,6 +136,7 @@ fn moved_place(kind: AgentKind, grok_home: Option<&Path>) -> Option<PathBuf> {
         | AgentKind::Pi
         | AgentKind::Omp
         | AgentKind::Muse
+        | AgentKind::ClaudeDirect
         | AgentKind::CodexDirect
         | AgentKind::AntigravityAcp
         | AgentKind::Custom
@@ -170,6 +171,7 @@ async fn planned_files(
         | AgentKind::Pi
         | AgentKind::Omp
         | AgentKind::Muse
+        | AgentKind::ClaudeDirect
         | AgentKind::CodexDirect
         | AgentKind::AntigravityAcp
         | AgentKind::Custom

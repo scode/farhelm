@@ -1,5 +1,8 @@
 //! The supervisor end of the host's Claude SDK adapter.
 mod input;
+// Only the supervisor's launch tests run readiness until the new
+// launch choice supplies a trusted folder and an authorized command.
+#[cfg_attr(not(test), expect(dead_code))]
 pub(crate) mod probe;
 mod queue;
 mod runtime;
@@ -63,6 +66,7 @@ pub(super) struct Query {
 impl Query {
     /// The host has resolved these paths before handing the initial
     /// checkpoint to the runtime. Don't look them up again on adoption.
+    #[cfg(test)]
     pub(super) fn new(run_tag: u64, installation: probe::Installation) -> Self {
         Self {
             adapter_version: wire::VERSION,

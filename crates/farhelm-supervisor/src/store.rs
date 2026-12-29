@@ -1180,16 +1180,13 @@ fn error_kind_from_column(text: &str) -> anyhow::Result<farhelm_proto::ErrorKind
 /// Rust variant names, for the same reason [`LastOutcome::columns`] is: a
 /// variant rename must not invalidate every database in the field.
 ///
-/// It is also the vocabulary `service::create_fingerprint` persists into
-/// reservation rows, and it is shared rather than duplicated because as of
-/// PLAN_M3.md item 7 the same kind is written to two durable places at
-/// once: two independent spellings that drifted would make an unchanged
-/// retry of a create look like a key reuse for every session created
-/// before the drift, with nothing at runtime able to notice.
+/// Schema 26 dropped the column. We still need the spelling for
+/// diagnostics and to reconstruct older databases in migration tests.
 pub(crate) fn agent_kind_column(kind: farhelm_proto::AgentKind) -> &'static str {
     use farhelm_proto::AgentKind as K;
     match kind {
         K::Claude => "claude",
+        K::ClaudeDirect => "claude-direct",
         K::Codex => "codex",
         K::CodexDirect => "codex-direct",
         K::Goose => "goose",
@@ -1204,7 +1201,9 @@ pub(crate) fn agent_kind_column(kind: farhelm_proto::AgentKind) -> &'static str 
     }
 }
 
-/// The inverse of [`agent_kind_column`].
+/// Decode the column on upgrade to schema 26. Don't extend this list
+/// for new integrations. Direct Claude didn't exist when these rows
+/// were written. An unknown kind must fail the upgrade (R-0FPGP).
 ///
 /// An unrecognized value is refused rather than defaulted to `Generic`,
 /// matching every other decoder in this module: the schema version already
@@ -15399,7 +15398,7 @@ mod tests {
         }
     }
 
-    /// New closed agent kinds round-trip through the supervisor's strict
+    /// Recognized legacy kinds round-trip through the supervisor's strict
     /// column vocabulary, while a hand-edited unknown spelling fails decode.
     ///
     /// The store is the first trust boundary an older binary's rows reach.
@@ -15407,6 +15406,16 @@ mod tests {
     /// resume offers even though the durable row still claims another vendor.
     #[farhelm_testtrace::test]
     async fn new_agent_kinds_round_trip_and_unknown_spellings_fail_decode() {
+        // The protocol knows both kinds. Only terminal Claude could
+        // have written a row in the old column format.
+        assert_eq!(
+            agent_kind_from_column("claude").unwrap(),
+            farhelm_proto::AgentKind::Claude
+        );
+        assert!(
+            agent_kind_from_column(agent_kind_column(farhelm_proto::AgentKind::ClaudeDirect))
+                .is_err()
+        );
         assert_eq!(agent_kind_column(farhelm_proto::AgentKind::Muse), "muse");
         assert_eq!(
             agent_kind_from_column("muse").unwrap(),

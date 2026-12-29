@@ -101,20 +101,6 @@ async fn peer_from(format: u16, scenario: &str) -> Host {
     host
 }
 
-/// Close only the supervisor side. Reading Info takes over the socket,
-/// so wait for the runtime to relinquish it before inspecting the host.
-async fn close_runtime(host: &Host, handle: &DirectAgentHandle) -> Info {
-    assert!(handle.delivered(WAIT).await);
-    handle.close();
-    until(handle, "runtime close", |s| {
-        matches!(s.link, Link::Closed { .. })
-    })
-    .await;
-    let info = agent_host_info(&host.config.socket).await;
-    assert_eq!(info.child_exit, None, "the scripted peer exited");
-    info
-}
-
 /// Verify the actual writes, including the opt-in and the effective
 /// project instructions. A successful reply by itself proves neither.
 fn check_exchange(host: &Host, info: &Info, gateway_refused: bool) {

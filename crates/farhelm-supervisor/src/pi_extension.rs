@@ -94,6 +94,7 @@ pub(crate) fn reporter_asset(kind: farhelm_proto::AgentKind) -> Option<VendorAss
         | AgentKind::Goose
         | AgentKind::Grok
         | AgentKind::Antigravity
+        | AgentKind::ClaudeDirect
         | AgentKind::CodexDirect
         | AgentKind::AntigravityAcp
         | AgentKind::Muse

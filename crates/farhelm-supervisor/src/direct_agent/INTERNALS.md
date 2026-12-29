@@ -9,8 +9,8 @@ reclaim do with agent hosts.
 
 **Layers**
 
-- R-CR9TC: Only `agent_kind::direct_driver` selects the protocol driver and any adapter. The runtime owns I/O and wakes
-  the driver for outstanding requests after journal replay.
+- R-CR9TC: Only `agent_kind::direct_driver` selects the protocol driver and any adapter. A checkpoint must match the
+  launch's driver. The runtime owns I/O and wakes the driver for outstanding requests after journal replay.
 
 **Adoption and checkpoints**
 
@@ -83,7 +83,9 @@ reclaim do with agent hosts.
 The runtime knows the host, the checkpoint, the transcript and the viewers, and no protocol. A `DirectAgentDriver` turns
 protocol messages into stream events and the user's actions into protocol messages without doing I/O. For ACP,
 Antigravity's adapter holds what the vendor needs beyond the protocol. Codex has its own app-server protocol and keeps
-those decisions in its driver. Shared code never compares harnesses (the agent_kind module docs' map, R-48XTJ).
+those decisions in its driver. Claude (Farhelm) speaks to the SDK adapter. Its checkpoint cannot identify a terminal
+Claude session or select a driver on its own. Shared code never compares harnesses (the agent_kind module docs' map,
+R-48XTJ).
 
 The driver gives the runtime its earliest outstanding deadline in Unix milliseconds. Wake even on a silent stream. Check
 again under the runtime lock before handing over input, including on a busy stream. Wait for journal replay and room for
@@ -94,7 +96,8 @@ expired mandatory setup request fails the exchange and asks for an immediate che
 candidate. All history reads after a gap share one deadline (R-2G0T3). Adoption never renews a deadline.
 
 enforced_by: test:crates/farhelm-supervisor/src/agent_kind/mod.rs::exactly_the_direct_agent_kinds_have_a_driver,
-test:claude/mod.rs::timeout_is_terminal, test:claude/mod.rs::adopt_during_setup_and_during_prompt,
+test:checkpoint/tests.rs::claude_adoption_requires_the_matching_launch_kind, test:claude/mod.rs::timeout_is_terminal,
+test:claude/mod.rs::adopt_during_setup_and_during_prompt,
 test:runtime/tests.rs::an_unanswered_handshake_expires_after_replay_at_its_original_deadline, review
 
 ### R-0PMVC: Explaining a failed recovery

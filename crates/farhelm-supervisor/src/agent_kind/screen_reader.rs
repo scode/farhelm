@@ -493,7 +493,8 @@ pub(crate) fn reader_for(kind: AgentKind) -> &'static dyn ScreenReader {
         AgentKind::Antigravity => &AntigravityReader,
         // No screen reader: a directly integrated agent's status comes from
         // its protocol, and the generic reader never sees a screen for it.
-        AgentKind::CodexDirect
+        AgentKind::ClaudeDirect
+        | AgentKind::CodexDirect
         | AgentKind::AntigravityAcp
         | AgentKind::Goose
         | AgentKind::Pi

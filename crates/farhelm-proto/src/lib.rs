@@ -300,7 +300,7 @@ pub const MAX_SESSION_ID_BYTES: usize = 1024;
 /// defaults never travel here: the helm resolves them into a concrete launch
 /// bundle before it sends a create.
 ///
-/// `protocol_version_is_pinned_at_129` (renamed at every bump) and
+/// `protocol_version_is_pinned_at_130` (renamed at every bump) and
 /// `unknown_control_message_tag_fails_decode` below, plus the loop-level
 /// teardown test in the farhelm crate's e2e suite, pin the number and the
 /// fact that an unknown message tag is fatal rather than ignored.
@@ -311,7 +311,7 @@ pub const MAX_SESSION_ID_BYTES: usize = 1024;
 /// future bump records its reason in the commit that makes it, and in
 /// the module spec tree when it establishes a wire contract later readers
 /// need; this comment states only the rules in force.
-pub const PROTOCOL_VERSION: u32 = 129;
+pub const PROTOCOL_VERSION: u32 = 130;
 
 /// The supervisor database's current schema version: the one this build's
 /// supervisor creates, migrates older databases up to, and refuses to open
@@ -1292,6 +1292,7 @@ impl PersistentHookOptIns {
             AgentKind::Grok => self.grok,
             AgentKind::Antigravity => self.antigravity,
             AgentKind::AntigravityAcp
+            | AgentKind::ClaudeDirect
             | AgentKind::CodexDirect
             | AgentKind::Claude
             | AgentKind::Codex
@@ -2231,6 +2232,10 @@ crate::enum_with_all! {
     #[serde(rename_all = "snake_case")]
     pub enum AgentKind {
         Claude,
+        /// The Agent SDK reports its own session ID. Terminal Claude's
+        /// hooks and transcript locators don't apply to this stream.
+        #[serde(rename = "claude-direct")]
+        ClaudeDirect,
         Codex,
         /// Codex driven over its app server. It shares neither terminal hooks nor their resume locators.
         #[serde(rename = "codex-direct")]
@@ -2308,7 +2313,11 @@ impl AgentKind {
             | Self::Grok
             | Self::Antigravity
             | Self::Muse => true,
-            Self::Custom | Self::Generic | Self::AntigravityAcp | Self::CodexDirect => false,
+            Self::Custom
+            | Self::Generic
+            | Self::AntigravityAcp
+            | Self::ClaudeDirect
+            | Self::CodexDirect => false,
         };
         if launch_kind == LaunchKind::Agent && built_in_terminal {
             "In the app, use Restart with… to specify the conversation, or Replace to start over"
@@ -2330,6 +2339,7 @@ impl AgentKind {
             | Self::Omp
             | Self::Grok
             | Self::Antigravity
+            | Self::ClaudeDirect
             | Self::AntigravityAcp
             | Self::Muse
             | Self::Custom
@@ -2350,6 +2360,7 @@ impl AgentKind {
             | Self::Omp
             | Self::Grok
             | Self::Antigravity
+            | Self::ClaudeDirect
             | Self::AntigravityAcp
             | Self::Muse
             | Self::Custom
@@ -2382,6 +2393,7 @@ impl AgentKind {
             | Self::Pi
             | Self::Omp
             | Self::Antigravity
+            | Self::ClaudeDirect
             | Self::AntigravityAcp
             | Self::Muse
             | Self::Custom
@@ -2422,6 +2434,7 @@ impl AgentKind {
             | Self::Omp
             | Self::Muse
             | Self::CodexDirect
+            | Self::ClaudeDirect
             | Self::AntigravityAcp
             | Self::Custom
             | Self::Generic => None,
@@ -2459,6 +2472,7 @@ impl AgentKind {
             | Self::Omp
             | Self::Muse
             | Self::CodexDirect
+            | Self::ClaudeDirect
             | Self::AntigravityAcp => true,
             Self::Grok | Self::Antigravity | Self::Custom | Self::Generic => false,
         }
@@ -2482,6 +2496,7 @@ impl AgentKind {
             | Self::Grok
             | Self::Antigravity
             | Self::CodexDirect
+            | Self::ClaudeDirect
             | Self::AntigravityAcp
             | Self::Custom
             | Self::Generic => false,
@@ -2495,9 +2510,12 @@ impl AgentKind {
     pub const fn waiting_alert_support(self) -> WaitingAlertSupport {
         match self {
             // Direct agents report waiting requests over their protocol.
-            Self::Claude | Self::Codex | Self::Muse | Self::CodexDirect | Self::AntigravityAcp => {
-                WaitingAlertSupport::QuestionsAndApprovals
-            }
+            Self::Claude
+            | Self::Codex
+            | Self::Muse
+            | Self::CodexDirect
+            | Self::ClaudeDirect
+            | Self::AntigravityAcp => WaitingAlertSupport::QuestionsAndApprovals,
             Self::Antigravity => WaitingAlertSupport::WorkspaceTrustOnly,
             Self::Goose | Self::Pi | Self::Omp | Self::Grok | Self::Custom | Self::Generic => {
                 WaitingAlertSupport::None
@@ -2524,6 +2542,7 @@ impl AgentKind {
     pub fn display_name(self) -> Option<&'static str> {
         match self {
             AgentKind::Claude => Some("Claude"),
+            AgentKind::ClaudeDirect => Some("Claude (Farhelm)"),
             AgentKind::Codex => Some("Codex"),
             AgentKind::CodexDirect => Some(LaunchHarness::CodexDirect.display_name()),
             AgentKind::Goose => Some("Goose"),
@@ -2559,6 +2578,9 @@ impl AgentKind {
         match self {
             // Its injected SessionStart hook fires when the process starts.
             AgentKind::Claude => Some(RestartReadiness::ShortlyAfterStart),
+            // The ID supplied to the SDK at startup doesn't establish
+            // that Claude has a conversation the user can resume.
+            AgentKind::ClaudeDirect => Some(RestartReadiness::FirstPrompt),
             // Its MCP reporter extension reports as Goose loads it.
             AgentKind::Goose => Some(RestartReadiness::AtStart),
             // Terminal Codex and Muse fire SessionStart at first prompt submission. The app server
@@ -2587,6 +2609,7 @@ impl AgentKind {
             AgentKind::Claude => "claude",
             AgentKind::Codex => "codex",
             AgentKind::CodexDirect => "codex-direct",
+            AgentKind::ClaudeDirect => "claude-direct",
             AgentKind::Goose => "goose",
             AgentKind::Pi => "pi",
             AgentKind::Omp => "omp",
@@ -2609,7 +2632,9 @@ impl AgentKind {
     #[warn(clippy::wildcard_enum_match_arm)]
     pub const fn stream_kind(self) -> StreamKind {
         match self {
-            AgentKind::CodexDirect | AgentKind::AntigravityAcp => StreamKind::DirectAgent,
+            AgentKind::ClaudeDirect | AgentKind::CodexDirect | AgentKind::AntigravityAcp => {
+                StreamKind::DirectAgent
+            }
             AgentKind::Claude
             | AgentKind::Codex
             | AgentKind::Goose
@@ -8092,6 +8117,7 @@ mod tests {
                     | AgentKind::Grok
                     | AgentKind::Antigravity
                     | AgentKind::AntigravityAcp
+                    | AgentKind::ClaudeDirect
                     | AgentKind::CodexDirect
                     | AgentKind::Muse => {
                         panic!("reporting kind {kind:?} must declare its readiness")
@@ -8371,6 +8397,8 @@ mod tests {
     /// input. An older supervisor accepts mode writes without checking
     /// which viewer saw the offer. Version 129 also adds the
     /// `RestartNeedsStopConsent` error kind, which older peers cannot decode.
+    /// Version 130 adds the claude-direct agent kind. An older helm
+    /// can't decode a session list containing it.
     /// Pinning the value here makes an accidental re-bump (or a forgotten
     /// one, if a later change needed it) a loud test failure rather than
     /// a silent drift discovered only by two builds refusing to talk to each other.
@@ -8381,8 +8409,8 @@ mod tests {
     /// an edit per bump; this test and the literal-30 skew check below are
     /// the places the number itself is asserted.
     #[farhelm_testtrace::test]
-    fn protocol_version_is_pinned_at_129() {
-        assert_eq!(PROTOCOL_VERSION, 129);
+    fn protocol_version_is_pinned_at_130() {
+        assert_eq!(PROTOCOL_VERSION, 130);
     }
 
     /// An edit omits empty clears and carries only the requested removals.
@@ -11120,6 +11148,7 @@ mod tests {
                 AgentKind::Antigravity => "antigravity",
                 AgentKind::AntigravityAcp => "antigravity-acp",
                 AgentKind::CodexDirect => "codex-direct",
+                AgentKind::ClaudeDirect => "claude-direct",
                 AgentKind::Muse => "muse",
                 AgentKind::Custom => "custom",
                 AgentKind::Generic => "generic",
@@ -13566,7 +13595,11 @@ mod tests {
     /// another property (such as being experimental), so that adding one is a deliberate edit of this list.
     #[test]
     fn only_directly_integrated_kinds_stream_as_direct_agents() {
-        const DIRECT: &[AgentKind] = &[AgentKind::AntigravityAcp, AgentKind::CodexDirect];
+        const DIRECT: &[AgentKind] = &[
+            AgentKind::AntigravityAcp,
+            AgentKind::ClaudeDirect,
+            AgentKind::CodexDirect,
+        ];
         for &kind in AgentKind::ALL {
             let expected = if DIRECT.contains(&kind) {
                 StreamKind::DirectAgent
