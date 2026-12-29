@@ -5,6 +5,10 @@ cited rule; nothing here is a current rule.
 
 ## Chat diagnostics
 
+- 2026-12-29 (R-8SQ2T) The maintainer chose to clean stderr before counting or cutting lines. This keeps terminal
+  formatting out of the space set aside for a failure message. A repeated permission request may need to restore the
+  original text in the drawer even when the stored action is identical (R-2G0T3, R-TVR0D).
+
 - 2026-12-29 (R-8SQ2T, R-PS4ZX, R-A6JEC, R-ZE9PQ) The maintainer chose oldest-first trimming for startup and replay in
   the same transcript. This narrows the 2026-12-12 decision in `trailing-replay-startup-notices.md`. A snapshot can
   reserve space only for notices the transcript still holds. New checkpoints write zero in the old counter field for

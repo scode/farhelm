@@ -2673,8 +2673,7 @@ fn shim_grok_version_ok(spec: &LaunchSpec) -> bool {
 }
 
 /// Build the final agent command, including Farhelm's private launch
-/// contract and the truecolor capability agents need to match the client's
-/// terminal.
+/// contract and, for terminal sessions, the client's truecolor capability.
 /// The inherited environment remains untouched outside this child process.
 fn agent_command(spec: &LaunchSpec) -> std::process::Command {
     let inherited = std::env::var_os("BROWSER");
@@ -2813,7 +2812,7 @@ pub fn validate_session_program_path(program: &Path) -> anyhow::Result<()> {
 /// marker and the AGENT-kind marker (both [`SESSION_ID_ENV_VAR`] and
 /// [`AGENT_ID_ENV_VAR`] carry the session id, so Stop/Delete's process
 /// sweeps find a git clone or a hung hook exactly as they find the agent
-/// itself), the truecolor capability, and the removal of the opposite
+/// itself), truecolor for terminal sessions, and the removal of the opposite
 /// kind's markers (the same scrub [`AGENT_ID_ENV_VAR`]'s docs describe
 /// for the exec below the shim — a git clone inside an agent's tab must
 /// not inherit that tab's `FARHELM_TAB_ID` either), and the removal of
@@ -2831,7 +2830,15 @@ fn launch_child_command(
     program: impl AsRef<std::ffi::OsStr>,
     spec: &LaunchSpec,
 ) -> std::process::Command {
-    preparation_child_command(program, &spec.farhelm_bin_dir, Some(&spec.session_id))
+    let mut command =
+        preparation_child_command(program, &spec.farhelm_bin_dir, Some(&spec.session_id));
+    if spec.protocol_stdio {
+        // Login scripts can reintroduce these after the host clears them.
+        command.env_remove("TERM").env_remove("COLORTERM");
+    } else {
+        command.env("COLORTERM", "truecolor");
+    }
+    command
 }
 
 /// Share preparation PATH and credential hygiene without inventing a session for
@@ -2853,8 +2860,7 @@ fn preparation_child_command(
     if let Some(session) = session {
         command
             .env(SESSION_ID_ENV_VAR, session)
-            .env(AGENT_ID_ENV_VAR, session)
-            .env("COLORTERM", "truecolor");
+            .env(AGENT_ID_ENV_VAR, session);
     }
     // Removed after login initialization, matching the visible launch contract.
     for name in OUTER_TMUX_ENV_VARS {
@@ -5337,6 +5343,22 @@ mod tests {
                 ),
             "the running binary's directory must win PATH resolution"
         );
+
+        // The login shell can set terminal variables again. Test
+        // that both preparation and the final agent clear them.
+        let mut direct = spec;
+        direct.protocol_stdio = true;
+        for command in [launch_child_command("git", &direct), agent_command(&direct)] {
+            for key in ["TERM", "COLORTERM"] {
+                assert_eq!(
+                    command
+                        .get_envs()
+                        .find(|(name, _)| *name == key)
+                        .map(|(_, v)| v),
+                    Some(None)
+                );
+            }
+        }
     }
 
     /// The cgroup wrapper (PLAN_M3.md item 10) must land BETWEEN the

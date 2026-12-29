@@ -115,8 +115,8 @@ const MAC_DEFAULT_LANG: &str = "en_US.UTF-8";
 ///   session starts. A later app launch inside that session gets its own base.
 ///
 /// The terminal's own variables (`TERM`, `COLORTERM`, `TERM_PROGRAM`,
-/// `TERM_PROGRAM_VERSION`) are not here because [`host_child_env`] always
-/// sets them, which replaces whatever the supervisor's terminal left.
+/// `TERM_PROGRAM_VERSION`) are handled separately. Every host replaces
+/// or clears whatever the supervisor's terminal left.
 const NOT_INHERITED: [&str; 6] = [
     "TMUX",
     "TMUX_PANE",
@@ -126,7 +126,7 @@ const NOT_INHERITED: [&str; 6] = [
     SESSION_START_PATH_ENV,
 ];
 
-/// The complete environment of a host's child.
+/// The complete environment of a terminal or tab host's child.
 ///
 /// The child gets the supervisor's environment, with the app's inherited
 /// PATH restored when the managed supervisor received one. A session's
@@ -156,6 +156,27 @@ pub(crate) fn host_child_env(
 ) -> Vec<(OsString, OsString)> {
     child_env_on(
         cfg!(target_os = "macos"),
+        true,
+        base,
+        session_start_path,
+        launch_env,
+        shell,
+        cwd,
+    )
+}
+
+/// Agent hosts use pipes. Identify Farhelm to integrations without
+/// advertising a terminal to the login shell or the command it starts.
+pub(crate) fn agent_host_child_env(
+    base: impl IntoIterator<Item = (OsString, OsString)>,
+    session_start_path: Option<&OsStr>,
+    launch_env: &[(String, String)],
+    shell: &str,
+    cwd: &str,
+) -> Vec<(OsString, OsString)> {
+    child_env_on(
+        cfg!(target_os = "macos"),
+        false,
         base,
         session_start_path,
         launch_env,
@@ -168,6 +189,7 @@ pub(crate) fn host_child_env(
 /// tests cover what a Mac adds wherever they run.
 fn child_env_on(
     mac: bool,
+    terminal: bool,
     base: impl IntoIterator<Item = (OsString, OsString)>,
     session_start_path: Option<&OsStr>,
     launch_env: &[(String, String)],
@@ -187,8 +209,13 @@ fn child_env_on(
     if mac {
         add_mac_language(&mut env);
     }
-    env.insert("TERM".into(), HOST_TERM.into());
-    env.insert("COLORTERM".into(), HOST_COLORTERM.into());
+    if terminal {
+        env.insert("TERM".into(), HOST_TERM.into());
+        env.insert("COLORTERM".into(), HOST_COLORTERM.into());
+    } else {
+        env.remove(OsStr::new("TERM"));
+        env.remove(OsStr::new("COLORTERM"));
+    }
     env.insert("TERM_PROGRAM".into(), HOST_TERM_PROGRAM.into());
     env.insert(
         "TERM_PROGRAM_VERSION".into(),
@@ -1466,6 +1493,33 @@ mod tests {
         assert_eq!(get(&child, "TMUX"), None);
     }
 
+    /// Neither source may tell a pipe it is a terminal. A direct agent
+    /// still needs the same session identity, search path and locale.
+    #[test]
+    fn pipes_keep_program_identity_without_terminal_capabilities() {
+        let vars = [("TERM", "xterm"), ("COLORTERM", "color"), ("TMUX", "outer")];
+        let launch = vars.map(|(k, v)| (k.to_owned(), v.to_owned()));
+        for child in [
+            agent_host_child_env(env(&vars), None, &[], "/bin/sh", "/here"),
+            agent_host_child_env(env(&[]), None, &launch, "/bin/sh", "/here"),
+            child_env_on(true, false, env(&vars), None, &launch, "/bin/sh", "/here"),
+        ] {
+            for key in ["TERM", "COLORTERM", "TMUX"] {
+                assert_eq!(get(&child, key), None);
+            }
+            assert_eq!(get(&child, "TERM_PROGRAM"), Some(HOST_TERM_PROGRAM));
+            assert_eq!(
+                get(&child, "TERM_PROGRAM_VERSION"),
+                Some(HOST_TERM_PROGRAM_VERSION)
+            );
+            assert_eq!(get(&child, "PATH"), Some(DEFAULT_SESSION_PATH));
+            assert_eq!(get(&child, "SHELL"), Some("/bin/sh"));
+            assert_eq!(get(&child, "PWD"), Some("/here"));
+        }
+        let mac = child_env_on(true, false, env(&[]), None, &[], "/bin/sh", "/");
+        assert_eq!(get(&mac, "LANG"), Some(MAC_DEFAULT_LANG));
+    }
+
     /// A supervisor without `PATH` gives the child a minimal default one,
     /// unless the launch environment gives one.
     ///
@@ -1502,7 +1556,7 @@ mod tests {
     fn a_mac_child_without_a_language_gets_a_utf8_one() {
         const NAMES: [&str; 3] = ["LC_ALL", "LC_CTYPE", "LANG"];
         let languages = |base: &[(&str, &str)], launch: &[(String, String)]| {
-            let child = child_env_on(true, env(base), None, launch, "/bin/zsh", "/");
+            let child = child_env_on(true, true, env(base), None, launch, "/bin/zsh", "/");
             NAMES.map(|name| get(&child, name).map(str::to_owned))
         };
         let default = Some("en_US.UTF-8".to_owned());
@@ -1526,7 +1580,7 @@ mod tests {
     /// Spec: with none of the three variables set, the child has none either.
     #[test]
     fn a_linux_child_gets_no_language_from_farhelm() {
-        let child = child_env_on(false, env(&[]), None, &[], "/bin/bash", "/");
+        let child = child_env_on(false, true, env(&[]), None, &[], "/bin/bash", "/");
         for name in ["LC_ALL", "LC_CTYPE", "LANG"] {
             assert_eq!(get(&child, name), None);
         }

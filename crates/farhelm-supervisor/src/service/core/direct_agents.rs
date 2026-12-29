@@ -77,7 +77,7 @@ use farhelm_proto::{AgentKind, FailedRun, SessionStatus, StreamKind};
 use tracing::{info, warn};
 
 use super::host_handover::{LaterLaunch, LaterLaunches, stand_for_later_launch};
-use super::host_launch::{EndedStart, HostLeft, HostSpawnFailure, host_child_env};
+use super::host_launch::{EndedStart, HostLeft, HostSpawnFailure, agent_host_child_env};
 use super::{
     FarhelmArgsMode, LaunchesClosed, PreparedLaunch, SessionEntry, ShellSource, Supervisor,
 };
@@ -2068,7 +2068,7 @@ impl Supervisor {
             }
         };
         let shell_variable = self.host_shell_variable(&shell).await;
-        let mut env = host_child_env(
+        let mut env = agent_host_child_env(
             std::env::vars_os(),
             self.seams.session_start_path.as_deref(),
             &self.seams.launch_env,

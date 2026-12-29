@@ -1455,7 +1455,7 @@ impl Core {
     /// A line that begins blank is skipped like a blank one: there is nothing
     /// of it to show, and the mark alone would push a real reason out.
     fn on_cut_stderr_line(&mut self, head: &[u8]) {
-        let head = String::from_utf8_lossy(head);
+        let head = super::ansi::output(&String::from_utf8_lossy(head));
         if head.trim().is_empty() {
             return;
         }
@@ -1464,15 +1464,21 @@ impl Core {
             end -= 1;
         }
         let cut = format!("{}{STDERR_CUT}", &head[..end]);
-        self.on_stderr_line(cut.as_bytes());
+        self.keep_stderr_line(&cut);
     }
 
     /// One whole stderr line, or the marked beginning of one that was too
     /// long ([`Self::on_cut_stderr_line`]): a notice while the agent starts,
     /// and always one of the last lines an error quotes.
     fn on_stderr_line(&mut self, line: &[u8]) {
-        let text = String::from_utf8_lossy(line);
-        let text = text.trim_end();
+        self.keep_stderr_line(&super::ansi::output(&String::from_utf8_lossy(line)));
+    }
+
+    /// A marked cut has already been cleaned before adding the marker.
+    /// Treating it as terminal output again could erase the retained head.
+    fn keep_stderr_line(&mut self, text: &str) {
+        // Keep trailing controls on nonblank lines for the viewer to escape.
+        let text = text.trim_end_matches(' ');
         if text.trim().is_empty() {
             return;
         }

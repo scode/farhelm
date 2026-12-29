@@ -6,7 +6,7 @@
 - [Agent setup and restart](#agent-setup-and-restart) (12)
 - [Checkouts and trash](#checkouts-and-trash) (10)
 - [Containers and sandboxes](#containers-and-sandboxes) (26)
-- [Conversations and agent activity](#conversations-and-agent-activity) (29)
+- [Conversations and agent activity](#conversations-and-agent-activity) (28)
 - [Credentials and sign-in](#credentials-and-sign-in) (11)
 - [Dictation](#dictation) (6)
 - [Files and attachments](#files-and-attachments) (7)
@@ -390,10 +390,6 @@
 - [`transcript-has-no-right-click-menu.md`](transcript-has-no-right-click-menu.md) — Right-clicking a link, a path,
   highlighted text or the prompt box of a directly integrated agent does nothing, so a mouse user finds no Copy or Paste
   and can't copy just a link's address.
-
-- [`colour-codes-litter-output.md`](colour-codes-litter-output.md) — Colored startup messages, start errors and command
-  output appear in a directly integrated agent's session with their control codes spelled out, such as
-  `<U+001B>[31merror`, and progress bars as one long line.
 
 ## Credentials and sign-in
 

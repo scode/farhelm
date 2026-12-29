@@ -9,6 +9,10 @@ where a later entry describes one of those decisions at more length, it repeats 
 
 ## Chat diagnostics
 
+- 2026-12-29 (R-07RYQ, R-TVR0D) The maintainer narrowed the 2026-12-08 and 2026-12-10 decisions for chat output. The
+  host removes formatting and progress text that was overwritten in stderr and command output. Approval text stays
+  intact. The app still escapes everything it receives.
+
 - 2026-12-29 (R-0HQSX, R-20EX4, R-P0G71) A ready agent's unexplained crash now shows its last error output without
   changing Exited. Direct launches keep Git quiet to make room for hook failures. The maintainer chose the ordinary
   transcript limits over a separate forty-line limit. This replaces the 2026-12-13 approval of the bounded notices and

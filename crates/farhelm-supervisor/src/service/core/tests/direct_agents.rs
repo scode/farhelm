@@ -4882,6 +4882,49 @@ async fn a_plain_restart_uses_a_switch_whose_host_died_before_it_was_saved() {
         .expect("end the new host");
 }
 
+/// Observe the first child of a real agent host before the login shell
+/// or shim can change the environment. Advertising colors here would
+/// put terminal codes in startup output even if the shim cleared them.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn direct_restart_starts_without_terminal_capabilities() {
+    let state = StateDir::new();
+    let path = state.path().join("child-env");
+    let script = format!(
+        r#"printf '%s' "$TERM_PROGRAM:${{TERM+set}}:${{COLORTERM+set}}" > '{}'
+{SH_AGENT}"#,
+        path.display()
+    );
+    let stored = stored_direct_session_shaped(
+        &state,
+        SH_AGENT,
+        launch(None),
+        Some("s1"),
+        FaultHooks::default(),
+        true,
+        Some(RestartPrograms::running(&state, &script)),
+        || {},
+    )
+    .await;
+    let runtime = published_runtime(&stored.sup, &stored.id).await;
+    until_caught_up(&runtime, "the session to open").await;
+    stored
+        .sup
+        .restart_session(&stored.id, true, None, None)
+        .await
+        .expect("restart");
+    let restarted = published_runtime(&stored.sup, &stored.id).await;
+    until_caught_up(&restarted, "the restarted session to open").await;
+    let observed = std::fs::read_to_string(path);
+    restarted.close();
+    stored
+        .sup
+        .end_agent_host(restarted.socket(), &stored.id)
+        .await
+        .expect("end the new host");
+    assert_eq!(observed.unwrap(), "farhelm::");
+}
+
 /// Why: a Restart whose new agent is running but whose row could not be
 /// confirmed has not fully succeeded. The session lists as unknown until
 /// the next observation, and a reply that said it succeeded would close the

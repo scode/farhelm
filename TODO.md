@@ -156,12 +156,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
     Farhelm under `R-0E2HJ`). Separately decide whether plain printed (non-OSC 8) URLs wrapped across box-drawn table
     cells also warrant multi-row reconstruction. Printed URLs already stop at box-drawing and block characters.
 
-- **Direct-agent error details and startup output.** Log ACP JSON-RPC error codes and include readable error details,
-  display a crashed ready chat agent's last error output beside its exit, quiet direct-agent bare cache and spare
-  fetches and indicate when startup output continues past 40 lines, and remove ANSI color/cursor codes and progress-bar
-  carriage returns from non-approval direct-agent stderr and command output. Effort:
-  `efforts/user-experience-tweaks.md`. Plan: `plans/queue/chat-backend-diagnostics.md`.
-
 - **Direct-agent transcript reading and copying.** Omit reply ages from copied text, preview the last 12 retained lines
   of failed, cancelled, and running commands, keep the reader's scroll position when expanding output or opening work
   drawers at the bottom, limit reply table Tab stops to tables currently in view, and keep open folds and scrolled-up

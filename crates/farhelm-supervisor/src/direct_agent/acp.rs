@@ -760,6 +760,14 @@ impl ToolStateLoss {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct CallRef {
+    /// Only a live report can identify command output. On adoption the
+    /// drawer stays literal until the agent supplies this evidence again.
+    #[serde(skip)]
+    is_execute: bool,
+    /// A repeated start can redraw a kept body. Its source matters even
+    /// when the new message itself describes a running command (R-TVR0D).
+    #[serde(skip)]
+    cleaned_content: bool,
     /// The agent's tool call ID, as [`tool_wire_id`] fits it: what the
     /// agent's later messages about the call are matched by. Two of the
     /// agent's IDs never share a key, but one key names a new call each
@@ -1489,6 +1497,36 @@ struct ToolCallFields {
     malformed: bool,
 }
 
+impl CallRef {
+    /// Only the displayed copy can change. Permission requests, including
+    /// requests for an already drawn action, use the original bytes from
+    /// Supplied and CallAction (R-07RYQ, R-2G0T3).
+    fn command_output(&mut self, fields: &ToolCallFields, permission: bool) -> bool {
+        if let Some(kind) = &fields.kind {
+            self.is_execute = kind == "execute";
+        }
+        let eligible = !permission
+            && self.is_execute
+            && matches!(
+                fields.status.as_deref(),
+                Some("in_progress" | "completed" | "failed")
+            );
+        if fields.content.is_some() {
+            self.cleaned_content = eligible;
+        }
+        eligible && self.cleaned_content
+    }
+}
+
+/// Diffs in an execute drawer are evidence, just as they are in an edit.
+fn clean_command_text(parts: &mut [ToolBody]) {
+    for part in parts {
+        if let ToolBody::Text { text } = part {
+            *text = super::ansi::output(text);
+        }
+    }
+}
+
 impl ToolCallFields {
     /// Read `message` field by field. A field that is null reads as left
     /// out, as everywhere in ACP.
@@ -1829,6 +1867,8 @@ impl AcpDriver {
         // so nothing exceeds the bound checked above.
         let legacy = std::mem::take(&mut state.open_tools);
         state.calls.extend(legacy.into_iter().map(|id| CallRef {
+            is_execute: false,
+            cleaned_content: false,
             key: id.clone(),
             id,
             running: true,
@@ -4820,7 +4860,7 @@ impl AcpDriver {
                 // from a repeated start (R-5B6V2).
                 let index =
                     if params.tool_call.content.is_some() || params.tool_call.locations.is_some() {
-                        self.start_tool(key, &params.tool_call, out)
+                        self.start_tool(key, &params.tool_call, true, out)
                     } else {
                         self.remember_call(key, true)
                     };
@@ -4835,7 +4875,9 @@ impl AcpDriver {
                 // so a request repeating an earlier request's summary sends
                 // the drawer that summary again, which changes nothing it
                 // shows.
-                if let Some(update) = drawer_update(id, &params.tool_call, Some(&base), &supplied) {
+                if let Some(update) =
+                    drawer_update(id, &params.tool_call, Some(&base), &supplied, false)
+                {
                     out.event(update);
                 }
                 Some(index)
@@ -4847,6 +4889,7 @@ impl AcpDriver {
         // this replaces that with the merged action under the rule above.
         // Moved ahead of the start, it would be overwritten in turn.
         if let Some(call) = call {
+            self.state.calls[call].command_output(&params.tool_call, true);
             let kept = CallAction::of(
                 base.title
                     .clone()
@@ -5148,7 +5191,7 @@ impl AcpDriver {
                     return;
                 };
                 if kind == "tool_call" {
-                    self.start_tool(key, &fields, out);
+                    self.start_tool(key, &fields, false, out);
                 } else {
                     self.update_tool(&key, fields, out);
                 }
@@ -5328,6 +5371,8 @@ impl AcpDriver {
             }
         }
         self.state.calls.push_back(CallRef {
+            is_execute: false,
+            cleaned_content: false,
             key,
             id,
             running,
@@ -5362,7 +5407,7 @@ impl AcpDriver {
     /// the command it hides (R-2G0T3). For a call whose action was not kept,
     /// a sparse repeat makes it no better known ([`CallAction::merged`]);
     /// this event then carries only what the repeat gives. The kind is the
-    /// exception: calls don't keep it, so a repeat without one shows as
+    /// exception: the display kind is per message, so a repeat without one shows as
     /// [`ToolKind::Other`].
     ///
     /// Only a first report of a running call establishes its start time.
@@ -5371,7 +5416,13 @@ impl AcpDriver {
     /// call gives neither endpoint of a measurable span (R-MG4R6).
     ///
     /// Returns the call's index.
-    fn start_tool(&mut self, key: String, fields: &ToolCallFields, out: &mut Effects) -> usize {
+    fn start_tool(
+        &mut self,
+        key: String,
+        fields: &ToolCallFields,
+        permission: bool,
+        out: &mut Effects,
+    ) -> usize {
         let outcome = tool_outcome(fields.status.as_deref());
         let running = self.running_call(&key);
         let repeated = running.is_some();
@@ -5388,9 +5439,10 @@ impl AcpDriver {
         // cleared the action there, and this event still needs it.
         let known = base.unwrap_or_default();
         let id = self.state.calls[index].id.clone();
+        let clean = self.state.calls[index].command_output(fields, permission);
         let (body, diff_totals, omitted_parts) = match &fields.content {
-            Some(content) => tool_body(content),
-            None => fit_body(known.details.body()),
+            Some(content) => tool_body(content, clean),
+            None => fit_drawer(known.details.body(), clean),
         };
         out.event(DirectAgentOutput::ToolCallStarted {
             diff_totals,
@@ -5447,6 +5499,7 @@ impl AcpDriver {
         };
         let call = &mut self.state.calls[index];
         let was_running = call.running;
+        let clean = call.command_output(&fields, false);
         if outcome.is_some() {
             call.running = false;
             // Also for a call that had ended here: the agent is done with it.
@@ -5455,7 +5508,8 @@ impl AcpDriver {
         let id = call.id.clone();
         match outcome {
             Some(outcome) => {
-                let (body, diff_totals, omitted_parts) = updated_body(fields.content.as_deref());
+                let (body, diff_totals, omitted_parts) =
+                    updated_body(fields.content.as_deref(), clean);
                 self.keep_action(index, None, false);
                 // A late report can still carry content for the drawer,
                 // but cannot date the call's end a second time.
@@ -5478,7 +5532,7 @@ impl AcpDriver {
                     let base = self.state.calls[index].action.clone();
                     self.note_report(index, base.as_ref(), &fields);
                 }
-                if let Some(update) = drawer_update(id, &fields, None, &Supplied::NOTHING) {
+                if let Some(update) = drawer_update(id, &fields, None, &Supplied::NOTHING, clean) {
                     out.event(update);
                 }
             }
@@ -7596,16 +7650,31 @@ fn tool_locations(locations: &[AcpLocation]) -> Vec<ToolLocation> {
 /// A call's content as its drawer shows it: the parts the stream can show,
 /// fitted to the transcript's event bound ([`fit_body`]). What a permission
 /// request shows is [`Supplied::of`]'s instead, whole or not at all.
-fn tool_body(content: &[Value]) -> (Vec<ToolBody>, Option<ToolDiffTotals>, u32) {
-    fit_body(content.iter().filter_map(body_part).collect())
+fn tool_body(content: &[Value], clean: bool) -> (Vec<ToolBody>, Option<ToolDiffTotals>, u32) {
+    fit_drawer(content.iter().filter_map(body_part).collect(), clean)
+}
+
+/// Fit the visible text. Otherwise a long series of overwritten progress
+/// updates can crowd the final result out of the event entirely.
+fn fit_drawer(
+    mut parts: Vec<ToolBody>,
+    clean: bool,
+) -> (Vec<ToolBody>, Option<ToolDiffTotals>, u32) {
+    if clean {
+        clean_command_text(&mut parts);
+    }
+    fit_body(parts)
 }
 
 /// Only a supplied body replaces the drawer and its counts together (R-77XBE).
-fn updated_body(content: Option<&[Value]>) -> (Option<Vec<ToolBody>>, Option<ToolDiffTotals>, u32) {
+fn updated_body(
+    content: Option<&[Value]>,
+    clean: bool,
+) -> (Option<Vec<ToolBody>>, Option<ToolDiffTotals>, u32) {
     let Some(content) = content else {
         return (None, None, 0);
     };
-    let (body, totals, omitted) = tool_body(content);
+    let (body, totals, omitted) = tool_body(content, clean);
     (Some(body), totals, omitted)
 }
 
@@ -7822,11 +7891,16 @@ impl Details {
 /// lines around its change ([`diff_as_drawn`], R-BGGMT), and the drawer's
 /// copy is reduced the same way ([`fit_body`]). So a diff whose whole texts
 /// changed only in lines nobody is shown counts as equal too.
+///
+/// A request repeating terminal output can still change the display.
+/// Even after adoption we have the raw action but may have lost the
+/// fact that the drawer showed a cleaned copy.
 fn drawer_update(
     id: String,
     fields: &ToolCallFields,
     base: Option<&CallAction>,
     supplied: &Supplied,
+    clean: bool,
 ) -> Option<DirectAgentOutput> {
     let unchanged = |same: bool| base.is_some() && same;
     let title = fields
@@ -7843,11 +7917,13 @@ fn drawer_update(
             !unchanged(base.map(|base| &base.details.locations) == supplied.locations.as_ref())
         })
         .map(|locations| tool_locations(locations));
-    let content = fields
-        .content
-        .as_deref()
-        .filter(|_| !unchanged(base.map(|base| &base.details.body) == supplied.body.as_ref()));
-    let (body, diff_totals, omitted_parts) = updated_body(content);
+    let content = fields.content.as_deref().filter(|_| {
+        !unchanged(base.map(|base| &base.details.body) == supplied.body.as_ref())
+            || supplied.body.iter().flatten().any(
+                |part| matches!(part, KeptPart::Text{text} if super::ansi::output(text) != *text),
+            )
+    });
+    let (body, diff_totals, omitted_parts) = updated_body(content, clean);
     (title.is_some() || locations.is_some() || body.is_some()).then_some(
         DirectAgentOutput::ToolCallUpdated {
             diff_totals,
