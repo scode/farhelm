@@ -1,7 +1,6 @@
 //! The desktop window's saved frame: its on-disk format, the arithmetic that decides whether and where a saved frame is
-//! restored, and [`FrameKeeper`], which follows the live window and writes the frame as it changes. A saved frame is
-//! reused only when it still fits a connected display, and the maximized state never overwrites the last ordinary
-//! frame (R-PQG7D).
+//! restored, and [`FrameKeeper`], which follows the live window and writes the frame as it changes. A fitting size survives
+//! a bad position (R-PQG7D, R-CXWY8). Maximizing never overwrites the ordinary rectangle.
 //!
 //! This is the framework-free half of the window's frame tracking. Most of it moved unchanged from the old Dioxus
 //! window when that UI was deleted; the half that read and set a live window (Tao's monitor list, outer and inner
@@ -70,7 +69,7 @@ pub enum LoadedWindowState {
 
 /// Where a launch should place the window before its first frame, or `None` to keep the window's own default.
 ///
-/// `initial_size` is the default size the window opened with; it sizes the fallback when the saved frame is
+/// `initial_size` is the default size the window opened with; it sizes the fallback when the record or saved size is
 /// unusable. With `wayland` set the saved position is ignored (see [`restore_rectangle`]).
 pub fn restore_frame(
     saved: LoadedWindowState,
@@ -169,14 +168,15 @@ pub(crate) fn usable_rect(rect: WindowRect, monitors: &[WindowRect]) -> Option<W
     })
 }
 
-/// Wayland has no trustworthy global position, even for a valid saved size.
+/// Keep a fitting size even if the position fails the fit check (R-CXWY8).
+/// Wayland skips that check because it has no trustworthy global position.
 pub(crate) fn restore_rectangle(
     saved: WindowRect,
     monitors: &[WindowRect],
     wayland: bool,
 ) -> Option<WindowRect> {
-    if !wayland {
-        return usable_rect(saved, monitors);
+    if !wayland && let Some(frame) = usable_rect(saved, monitors) {
+        return Some(frame);
     }
     monitors
         .iter()
@@ -184,7 +184,7 @@ pub(crate) fn restore_rectangle(
         .map(|monitor| center_on_monitor((saved.width, saved.height), *monitor))
 }
 
-/// Keep a complete frame on the primary display when the saved one is unsafe.
+/// Keep a complete frame on the primary display when the record or saved size is unusable.
 pub(crate) fn safe_fallback(
     monitors: &[WindowRect],
     default_size: (u32, u32),
@@ -460,7 +460,7 @@ mod tests {
 
     /// `restore_frame` is the one call a launch makes to place its window, so each kind of saved record must reach the
     /// right branch: a first launch keeps the window's own default (no file is not evidence of a bad frame), a
-    /// corrupt record and a saved frame that no longer fits both get the bounded fallback on the primary display, and a
+    /// corrupt record and a saved size that no longer fits both get the bounded fallback on the primary display, and a
     /// usable saved frame comes back as saved (or, on Wayland, re-centered at its saved size).
     #[test]
     fn restore_frame_picks_default_saved_or_fallback_by_record() {
@@ -499,6 +499,28 @@ mod tests {
         let off_screen = WindowRect { x: -2400, ..saved };
         assert_eq!(
             restore_frame(valid(off_screen), &[PRIMARY], false, (1600, 1000)),
+            Some(center_on_monitor((1200, 800), PRIMARY))
+        );
+        // A single pixel over the edge must not cost the user their chosen size.
+        assert_eq!(
+            restore_frame(
+                valid(WindowRect { x: 721, ..saved }),
+                &[PRIMARY],
+                false,
+                (1600, 1000)
+            ),
+            Some(center_on_monitor((1200, 800), PRIMARY))
+        );
+        assert_eq!(
+            restore_frame(
+                valid(WindowRect {
+                    width: 1921,
+                    ..saved
+                }),
+                &[PRIMARY],
+                false,
+                (1600, 1000)
+            ),
             fallback
         );
         assert_eq!(
@@ -523,6 +545,10 @@ mod tests {
         };
         assert_eq!(usable_rect(saved, &[PRIMARY, LEFT]), Some(saved));
         assert_eq!(usable_rect(saved, &[PRIMARY]), None);
+        assert_eq!(
+            restore_rectangle(saved, &[PRIMARY], false),
+            Some(center_on_monitor((1200, 800), PRIMARY))
+        );
         let fallback = safe_fallback(&[PRIMARY], (800, 600)).unwrap();
         assert_eq!(
             fallback,
@@ -632,7 +658,17 @@ mod tests {
                 height: 700,
             })
         );
-        assert_eq!(restore_rectangle(saved, &[PRIMARY], false), None);
+        // Only a usable position distinguishes the two paths. Both center a stranded window.
+        let visible = WindowRect {
+            x: 10,
+            y: 20,
+            ..saved
+        };
+        assert_eq!(restore_rectangle(visible, &[PRIMARY], false), Some(visible));
+        assert_eq!(
+            restore_rectangle(visible, &[PRIMARY], true),
+            Some(center_on_monitor((900, 700), PRIMARY))
+        );
     }
 
     /// Fullscreen exit events cannot erase the maximize state before close.
@@ -894,7 +930,7 @@ mod tests {
     }
 
     /// The next launch opens where the last left off (R-PQG7D): a saved frame that fits a display comes back with its
-    /// maximized state. One that fits no display gives way to the bounded fallback (the safe size centered on the
+    /// maximized state. Only an unusable size gives way to the bounded fallback (the safe size centered on the
     /// primary display) and still opens maximized if the window closed that way. A record of the old app's
     /// physical-pixel version is not used at all, so it takes the fallback and opens unmaximized.
     #[test]
@@ -909,8 +945,25 @@ mod tests {
         save_window_state(&path, WindowRect { x: -5000, ..FRAME }, true).unwrap();
         assert_eq!(
             FrameKeeper::load(path.clone()).placement(&[PRIMARY], true, (1100, 760)),
+            Some((
+                center_on_monitor((FRAME.width, FRAME.height), PRIMARY),
+                true
+            )),
+            "unzoom should recover the ordinary size even after a move"
+        );
+        save_window_state(
+            &path,
+            WindowRect {
+                width: 1921,
+                ..FRAME
+            },
+            true,
+        )
+        .unwrap();
+        assert_eq!(
+            FrameKeeper::load(path.clone()).placement(&[PRIMARY], true, (1100, 760)),
             Some((fallback, true)),
-            "the maximized state survives a frame that no longer fits"
+            "an oversized frame still reopens maximized"
         );
         let old_app = WindowState {
             version: 2,
