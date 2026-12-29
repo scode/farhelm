@@ -120,6 +120,7 @@
         "last_error": "timed out",
         "phase": "unreachable-reprobing"
       },
+      "retry_probe": "running",
       "is_session_owned": false
     },
     {

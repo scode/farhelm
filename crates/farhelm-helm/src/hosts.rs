@@ -379,6 +379,7 @@ pub(crate) async fn host_views(state: &AppState) -> anyhow::Result<Vec<HostView>
                 color: registry.map(|row| row.color).unwrap_or_default(),
                 state: HostStateView::from(&snapshot.state),
                 connection_failure: snapshot.connection_failure,
+                retry_probe: snapshot.retry_probe,
                 incarnation: snapshot.incarnation,
                 trash_epoch: state.trash_requests.epoch(snapshot.id),
                 wake_outcome: state.manager.wake_outcome(snapshot.id),
@@ -2507,7 +2508,7 @@ pub(crate) async fn take_over_host(
 /// `POST /api/hosts/{id}/retry` — reconnect this host now.
 ///
 /// The "try again" control R-8E8QE's always-visible connection state
-/// implies, mapped onto the manager's `retry_now`: drop whatever connection
+/// implies, mapped onto the manager's `user_retry`: drop whatever connection
 /// the host has, reload its registry row, and attempt it again from
 /// scratch. Deliberately ONE attempt rather than a fresh retry ladder — a
 /// user clicking retry is not evidence the host is back, and unfolding a
@@ -2525,14 +2526,17 @@ pub(crate) async fn take_over_host(
 /// that panicked left its host dark until something else synced the
 /// registry, behind a button that visibly did nothing.
 ///
+/// The hosts listing reports progress while the host stays unreachable.
+/// A repeat press during that dial leaves it running.
+///
 /// 404 for an unknown id, decided by the manager rather than by a
-/// pre-check here: `retry_now` reports whether it found a host, so the two
+/// pre-check here: `user_retry` reports whether it found a host, so the two
 /// cannot disagree about what "unknown" means.
 pub(crate) async fn retry_host(
     State(state): State<Arc<AppState>>,
     AxPath(host): AxPath<HostId>,
 ) -> impl IntoResponse {
-    match state.manager.retry_now(host).await {
+    match state.manager.user_retry(host).await {
         Ok(true) => {
             tracing::info!(host, "host reconnect requested");
             axum::Json(serde_json::json!({})).into_response()
@@ -6218,8 +6222,8 @@ mod tests {
             .await;
     }
 
-    /// Retry against a host that is merely UNREACHABLE must produce an
-    /// attempt now, not at the next re-probe.
+    /// Only the user's POST should report a failed Retry in the hosts
+    /// listing. A second press must dial again and clear it on success.
     ///
     /// The harness's re-probe interval is an hour, so an attempt observed
     /// here can only have come from the retry — which is the whole point of
@@ -6239,6 +6243,23 @@ mod tests {
         harness
             .await_state(host, |state| state.phase() == "unreachable-reprobing")
             .await;
+        assert!(
+            listed_host(&harness, host)
+                .await
+                .get("retry_probe")
+                .is_none()
+        );
+        let mut bumps = harness.manager.events().subscribe();
+        let (status, _, text) =
+            call(&harness, "POST", &format!("/api/hosts/{host}/retry"), None).await;
+        assert_eq!(status, StatusCode::OK, "{text}");
+        tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            while listed_host(&harness, host).await["retry_probe"] != "failed" {
+                bumps.changed().await.expect("the helm holds its feed");
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("no failed Retry: {:?}", harness.manager.snapshots()));
         let before = harness.fleet.dials(host);
 
         // The host comes back, but nothing would notice for an hour.
@@ -6251,6 +6272,12 @@ mod tests {
         assert_eq!(status, StatusCode::OK, "{text}");
 
         harness.await_refreshed_as(host, "identity-back", 0).await;
+        assert!(
+            listed_host(&harness, host)
+                .await
+                .get("retry_probe")
+                .is_none()
+        );
         assert!(
             harness.fleet.dials(host) > before,
             "retry must dial, not merely shorten a wait"

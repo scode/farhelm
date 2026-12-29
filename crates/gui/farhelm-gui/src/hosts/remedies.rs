@@ -201,9 +201,10 @@ impl Remedy {
     }
 }
 
-/// The host menu's Retry for `host`, pressed with `mark` taken in its handler: a connection retry, or on a host whose
-/// machine's deletion failed, that deletion again. `drawn_deleting` says which of the two the pressed control was drawn
-/// as ([`deletes_again`] of the host it showed). When that is no longer what Retry would do, because a deletion failed,
+/// The host menu's Retry and the session card's Try now, with `mark` taken in the handler.
+/// Both retry the connection. On a machine whose deletion failed, the menu retries the deletion instead.
+/// `drawn_deleting` says which action the user saw ([`deletes_again`] of the host it showed).
+/// When that is no longer what Retry would do, because a deletion failed,
 /// started or started again meanwhile, nothing is sent and nothing is said: the user chose something this press can no
 /// longer do, and the host's row already shows its new phase (R-G9KB0). While a session launch is in flight it sends
 /// nothing either, and the Hosts panel's line says why.
@@ -214,6 +215,8 @@ pub(crate) fn retry(
     window: &mut Window,
     cx: &mut App,
 ) -> bool {
+    // The menu and card check provisioning themselves. Sign in uses this
+    // path too and may be needed for a provisioning run to finish.
     let still_offered = listed(host, cx).is_none_or(|view| match view.state {
         // A deletion under way offers no Retry of either kind.
         HostStateView::Deleting { failure: None } => false,

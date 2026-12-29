@@ -709,6 +709,9 @@ pub(crate) fn fixed_in_settings(host: &HostView) -> bool {
         && HostKind::of(host).edits_destination()
 }
 
+/// The session row's hover help can give the same advice as Hosts without quoting the dial failure.
+pub(crate) const LOCAL_REMEDY: &str = "Quit and reopen Farhelm to start the local supervisor.";
+
 /// Use the cause to pick the local or remote remedy (R-8E43S, R-NH767).
 /// Keep the helm's diagnosis separate on the evidence line.
 ///
@@ -734,7 +737,7 @@ pub(crate) fn remedy<'a>(
             ..
         } => Some(line.text("Answer the SSH sign-in prompt to continue.")),
         HostStateView::Unreachable { cause, .. } if cause == LOCAL_SUPERVISOR_NOT_RUNNING => {
-            Some(line.text("Quit and reopen Farhelm to start the local supervisor."))
+            Some(line.text(LOCAL_REMEDY))
         }
         HostStateView::Unreachable { .. }
             if remote_supervisor_stopped(&host.state) && missing_environment(host).is_none() =>

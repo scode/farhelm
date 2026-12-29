@@ -42,7 +42,7 @@ fn compact_preferences(compact: Option<bool>, open: &str) -> Preferences {
 }
 
 /// The registry: the local host, and host 3 (`ops@host3.example.invalid`, whose short name is `host3`), which the
-/// helm cannot reach, so a stale row on it reads `Waiting for supervisor`.
+/// helm cannot reach, so a stale row on it reads `Host unreachable, retrying`.
 fn registry() -> CollectionState {
     let mut registry = hosts(&[local(), remote(3, "ops@host3.example.invalid")]);
     registry.entries[1].value["state"] = json!({
@@ -161,7 +161,7 @@ fn compact_hides_the_last_line_and_the_ended_line_and_shortens_the_row(cx: &mut 
             "b",
             "1m",
             "Exited (code 17)",
-            "Waiting for supervisor",
+            "Host unreachable, retrying",
             "host3",
             ":",
             "~/src/b"
@@ -328,8 +328,8 @@ fn a_click_on_an_ended_mark_opens_the_session_and_marks_nothing(cx: &mut TestApp
 
 /// R-MYHGM: sessions on an unreachable host carry a neutral cause, and "Compact rows carry the same
 /// cause in accessible text and hover help". Specified, in compact mode, over a running row on an unreachable host:
-/// a status mark after the title named `Waiting for supervisor` draws the stale clock, its hover help `Waiting for
-/// supervisor: this is the session's last-known state`; its grey dot is still drawn; and a row on a connected host draws
+/// a status mark after the title named `Host unreachable, retrying` draws the stale clock, its hover help explains
+/// the last-known state and where to check for details, its grey dot stays, and a row on a connected host draws
 /// no clock.
 #[gpui::test]
 fn a_compact_stale_row_draws_a_clock_named_and_helped_by_its_cause(cx: &mut TestAppContext) {
@@ -337,7 +337,7 @@ fn a_compact_stale_row_draws_a_clock_named_and_helped_by_its_cause(cx: &mut Test
     let (_fake, cx) = open_rows(cx, &rows, Some(true));
     let nodes = frame(cx);
     let clock = node(&nodes, "session-row-s-cause").expect("the stale row draws its clock");
-    assert_eq!(clock.label.as_deref(), Some("Waiting for supervisor"));
+    assert_eq!(clock.label.as_deref(), Some("Host unreachable, retrying"));
     assert_eq!(clock.role, Some(Role::Status));
     assert!(
         cx.debug_bounds("session-row-s-cause:icons/stale.svg")
@@ -347,7 +347,9 @@ fn a_compact_stale_row_draws_a_clock_named_and_helped_by_its_cause(cx: &mut Test
     assert!(node(&nodes, "session-row-a-cause").is_none());
     assert_eq!(
         help_after_crossing(cx, "session-row-s", "session-row-s-cause").as_deref(),
-        Some("Waiting for supervisor: this is the session's last-known state")
+        Some(
+            "Host unreachable, retrying: this is the session's last-known state. Farhelm keeps trying to connect. See Hosts for details."
+        )
     );
 }
 
@@ -470,7 +472,7 @@ fn a_compact_row_says_its_containers_delete_failed(cx: &mut TestAppContext) {
 /// row's accessible description, and the text the layer manager reports for the showing card. The pointer's half is the
 /// card's folder and the ended and stale marks' own help (`summary_tests.rs`,
 /// `a_compact_row_shows_the_same_card_with_its_hidden_folder`). Specified, in compact mode: a stale row that exited with
-/// code 17 is described `Exited (code 17) · Waiting for supervisor · /home/user/src/b — open this session`; a running
+/// code 17 is described `Exited (code 17) · Host unreachable, retrying · /home/user/src/b — open this session`; a running
 /// row on a connected host `Running · /home/user/src/a — open this session`; a running row with no directory `Running —
 /// open this session`; and with compact off, the running row keeps its plain `Running — open this session`.
 #[gpui::test]
@@ -483,7 +485,9 @@ fn a_compact_rows_help_says_what_its_hidden_lines_would(cx: &mut TestAppContext)
     let (mut fake, cx) = open_rows(cx, &rows, Some(true));
     assert_eq!(
         row_help(cx, "b").as_deref(),
-        Some("Exited (code 17) · Waiting for supervisor · /home/user/src/b — open this session")
+        Some(
+            "Exited (code 17) · Host unreachable, retrying · /home/user/src/b — open this session"
+        )
     );
     assert_eq!(
         row_help(cx, "a").as_deref(),

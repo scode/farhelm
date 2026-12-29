@@ -36,14 +36,16 @@ filters in the session-list part, and the terminal's own behavior in the termina
 - R-S63QS: When a session's host is unreachable, the top bar and row menu disable single-session **Stop** and **Stop and
   suspend** wherever offered. They explain that the host is offline unless a more specific environment state or an
   unresolved host lookup explains why. Other lifecycle actions and plain bulk Stop keep R-5Z5D9's rules.
-- R-08DR0: A session on an unreachable host shows one calm card with cause, remedy and diagnostics. Its title, directory
-  and last-known status stay available. Show the delivery status of each recoverable interrupted or unconfirmed message.
-  Offer read-only Copy for the text held locally in those messages and in unsent drafts. When the provider confirms a
-  sandbox or container is gone during ordinary connection attempts or probes, the card and even the folded Hosts row
-  lead with deleting that host, without a spinner or reconnect promise. When a remote host reads Unreachable because
-  Farhelm is stopped or missing on it, and its entry is one Update accepts (R-NH767), the card says so and points to
-  **Update** in the host's menu in Hosts, also without a spinner or reconnect promise. Keep confirmation and the
-  existing priority of other remedies (detail).
+- R-08DR0: A session on an unreachable host shows one calm card with cause, remedy and diagnostics. For an ordinary
+  unreachable host it offers a neutral **Try now** that shares Retry's availability, makes one immediate connection
+  attempt and shows its progress and any failure (exceptions, focus and Hosts row in detail). The session's title,
+  directory and last-known status stay available. Show the delivery status of each recoverable interrupted or
+  unconfirmed message. Offer read-only Copy for the text held locally in those messages and in unsent drafts. When the
+  provider confirms a sandbox or container is gone during ordinary connection attempts or probes, the card and even the
+  folded Hosts row lead with deleting that host, without a spinner or reconnect promise. When a remote host reads
+  Unreachable because Farhelm is stopped or missing on it, and its entry is one Update accepts (R-NH767), the card says
+  so and points to **Update** in the host's menu in Hosts, also without a spinner or reconnect promise. Keep
+  confirmation and the existing priority of other remedies (detail).
 - R-WHJ9X: An already-open terminal keeps its last screen and tabs dimmed and inert under the unreachable card; a
   session opened while unreachable has no terminal.
 - R-58N4A: When the host returns, the open session's retained terminals retry promptly and automatically, and a session
@@ -264,6 +266,13 @@ and age in exactly one band. Use the text still held for that session on this de
 known non-delivery from uncertain delivery. Copy only the text. Never resend, fetch files or infer delivery from the
 outage. Leave out history alone and partial answers.
 
+**Try now** is the host menu's Retry (R-AGKEP). Both give the same reason when unavailable and handle refusals the same
+way (R-KJ5VF, R-X9EF2, R-1AZV3). While the attempt runs, the host stays unreachable. Its row in **Hosts** shows the
+attempt, and the button explains the wait, keeps focus and ignores presses. If the attempt fails, the card says so until
+the user tries again, the host leaves Unreachable or the report clears (R-AGKEP). Leave the button out when no
+supervisor runs on the helm's own machine (R-PJQMQ), when the provider has confirmed the sandbox or container gone, and
+while SSH sign-in is needed.
+
 As soon as the provider confirms the sandbox or container is gone on the ordinary connection ladder, name what's missing
 and lead with how to delete that host in **Hosts**. Show this on the session card and on the Hosts row even when folded.
 This applies during Connecting too. Show no spinner, make no promise of reconnection and never say the session still
@@ -282,6 +291,8 @@ the active attempts end and the host reads Unreachable. While Connecting, keep t
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_pane/unavailable_tests.rs::a_stopped_remote_supervisor_keeps_update_advice_during_update,
+test:crates/gui/farhelm-gui/src/session_pane/unavailable_tests.rs::try_now_shares_retry_availability,
+test:crates/gui/farhelm-gui/src/session_pane/unavailable_tests.rs::try_now_uses_the_host_refusal_dialog,
 test:crates/gui/farhelm-gui/src/session_pane/unavailable_tests.rs::offline_copy_follows_the_session_without_an_editor,
 test:crates/gui/farhelm-gui/src/session_pane/unavailable_tests.rs::offline_first_message_tracks_delivery_evidence,
 test:crates/gui/farhelm-gui/src/session_pane/unavailable_tests.rs::the_card_follows_missing_evidence_within_a_connection_phase,

@@ -18,7 +18,7 @@ use farhelm_proto::grid::GridOutput;
 use farhelm_proto::http::LOCAL_SUPERVISOR_NOT_RUNNING;
 use farhelm_proto::ui_channel::{
     Collection, CollectionChanges, CollectionState, ConnectionStage, HostStateView, HostView,
-    KeyedEntry, RefreshView, SessionRow,
+    KeyedEntry, RefreshView, RetryProbe, SessionRow,
 };
 use farhelm_proto::{DETACH_REASON_STALLED, DetachCode, LifecycleDirection, SessionStatus};
 use std::time::Duration;
@@ -30,7 +30,7 @@ use super::SessionPane;
 use super::details::{AGE_ID, BAR_ID, DIRECTORY_ID, STATUS_ID, Status};
 use super::unavailable::{
     BAND_AGE_ID, BAND_ID, BAND_STATUS_ID, Band, CARD_ID, DETAIL_ID, EXPLANATION_ID, HEADING_ID,
-    HOST_SETTINGS_ID, Notice, notice as notice_in,
+    HOST_SETTINGS_ID, Notice, TRY_NOW_ID, notice as notice_in,
 };
 use crate::actions::{DELETE_SESSION_CHORD, FocusNextControl, FocusPreviousControl};
 use crate::host_text::HostText;
@@ -53,7 +53,8 @@ use crate::test_support::{self, MainWindow, focused_id, frame, started, terminal
 // ---- Helpers -------------------------------------------------------------------------------------------------------
 
 /// What the heading says for the fixture's unreachable host.
-const WAITING: &str = "Session unavailable — waiting for supervisor";
+const WAITING: &str = "Session unavailable — host unreachable, retrying";
+const CONNECTING: &str = "Session unavailable — connecting to host";
 
 /// The transport's words for the fixture's unreachable host.
 const REFUSED: &str = "ssh: connect to host build-box.invalid port 22: Connection refused";
@@ -745,7 +746,7 @@ fn a_stopped_remote_supervisor_keeps_update_advice_during_update(cx: &mut TestAp
     let mut initial = fleet(&[a(true), session("b")], connecting(2, Some(error)));
     initial.push(progress(&[]));
     let (mut main, pane) = open(cx, initial);
-    assert_eq!(label_of(main.cx, HEADING_ID).as_deref(), Some(WAITING));
+    assert_eq!(label_of(main.cx, HEADING_ID).as_deref(), Some(CONNECTING));
     assert!(
         !label_of(main.cx, EXPLANATION_ID)
             .unwrap()
@@ -768,6 +769,8 @@ fn a_stopped_remote_supervisor_keeps_update_advice_during_update(cx: &mut TestAp
             )
         );
         assert!(label_of(main.cx, DETAIL_ID).unwrap().contains(error));
+        // Someone may have started Farhelm on the remote host by hand.
+        assert!(drawn(main.cx, TRY_NOW_ID));
         assert!(!main.cx.update(|_, cx| pane.read(cx).spinner.is_some()));
     };
     check(&mut main);
@@ -786,6 +789,8 @@ fn a_stopped_remote_supervisor_keeps_update_advice_during_update(cx: &mut TestAp
 /// A provider answer can change without any change in connection progress or the
 /// session listing. The card must stop its animation immediately, keep the diagnostic
 /// and last-known status, and resume ordinary advice when the answer is withdrawn.
+/// A manual retry that discovers the loss still needs a visible result even
+/// though the only remaining remedy is to delete the host.
 #[gpui::test]
 fn the_card_follows_missing_evidence_within_a_connection_phase(cx: &mut TestAppContext) {
     use crate::session_list::environment_tests::{push_host, registry};
@@ -801,7 +806,7 @@ fn the_card_follows_missing_evidence_within_a_connection_phase(cx: &mut TestAppC
         let mut initial = snapshot(&[(a(true), 0)], false);
         initial.push(registry(&host));
         let (mut main, pane) = open(&mut app, initial);
-        assert_eq!(label_of(main.cx, HEADING_ID).as_deref(), Some(WAITING));
+        assert_eq!(label_of(main.cx, HEADING_ID).as_deref(), Some(CONNECTING));
         assert!(main.cx.update(|_, cx| pane.read(cx).spinner.is_some()));
 
         let environment = host.environment.as_mut().unwrap();
@@ -822,8 +827,19 @@ fn the_card_follows_missing_evidence_within_a_connection_phase(cx: &mut TestAppC
             );
             assert!(label_of(main.cx, DETAIL_ID).unwrap().contains(REFUSED));
             assert!(drawn(main.cx, BAND_STATUS_ID));
+            assert!(!drawn(main.cx, TRY_NOW_ID));
             assert!(!main.cx.update(|_, cx| pane.read(cx).spinner.is_some()));
         }
+
+        host.retry_probe = Some(RetryProbe::Failed);
+        push_host(&mut main.helm, &host, main.cx);
+        assert!(!drawn(main.cx, TRY_NOW_ID));
+        assert_eq!(
+            label_of(main.cx, EXPLANATION_ID),
+            Some(format!(
+                "In Hosts, open this host’s menu and choose Delete {noun}. The last manual attempt couldn't connect."
+            ))
+        );
 
         let environment = host.environment.as_mut().unwrap();
         environment.running_state = farhelm_proto::EnvironmentRunningState::Uncertain;
@@ -1028,7 +1044,7 @@ fn a_reset_while_stale_mounts_no_terminal(cx: &mut TestAppContext) {
 /// pointer" (`terminal-multihost.spec.ts`, "stale-session-metadata-view": Shift+Tab from the first copy field reaches
 /// the notice, and End and Home scroll it). Specified: in a window of the app's minimum height, with diagnostics long
 /// enough that the card overflows its area (the premise, asserted), and focus on the details bar's directory field (its
-/// premise asserted too), Shift+Tab reaches the card; End scrolls its region to the end and Home back to the top.
+/// premise asserted too), Shift+Tab goes through Try now to the card. End scrolls to the end and Home back to the top.
 #[gpui::test]
 fn the_card_is_a_scroll_stop_that_tab_reaches(cx: &mut TestAppContext) {
     let (mut main, pane) = open(cx, fleet(&[a(true), session("b")], unreachable_at_length()));
@@ -1040,17 +1056,286 @@ fn the_card_is_a_scroll_stop_that_tab_reaches(cx: &mut TestAppContext) {
     );
     assert_eq!(settled_focus(&mut main).as_deref(), Some(CARD_ID));
     main.cx.dispatch_action(FocusNextControl);
+    assert_eq!(focused_id(main.cx).as_deref(), Some(TRY_NOW_ID));
+    main.cx.dispatch_action(FocusNextControl);
     assert_eq!(
         focused_id(main.cx).as_deref(),
         Some(DIRECTORY_ID),
         "the premise: focus is on the directory field"
     );
     main.cx.dispatch_action(FocusPreviousControl);
+    assert_eq!(focused_id(main.cx).as_deref(), Some(TRY_NOW_ID));
+    main.cx.dispatch_action(FocusPreviousControl);
     assert_eq!(focused_id(main.cx).as_deref(), Some(CARD_ID));
     test_support::keys(main.cx, "end");
     assert_eq!(scroll.offset().y, -scroll.max_offset().y);
     test_support::keys(main.cx, "home");
     assert_eq!(scroll.offset().y, px(0.));
+}
+
+// ---- Try now -------------------------------------------------------------------------------------------------------
+
+/// Reading the end of the diagnostic leaves focus on Try now. The first
+/// Enter should show the hidden action without sending a connection request.
+#[gpui::test]
+fn enter_reveals_a_hidden_try_now_before_retrying(cx: &mut TestAppContext) {
+    let (mut main, pane) = open(cx, fleet(&[a(true)], unreachable_at_length()));
+    short_window(&mut main);
+    let scroll = card_scroll(&mut main, &pane);
+    assert_eq!(settled_focus(&mut main).as_deref(), Some(CARD_ID));
+    main.cx.dispatch_action(FocusNextControl);
+    main.helm.commands();
+    test_support::keys(main.cx, "end");
+    assert_eq!(focused_id(main.cx).as_deref(), Some(TRY_NOW_ID));
+    assert!(!test_support::bounds(main.cx, TRY_NOW_ID).intersects(&scroll.bounds()));
+    test_support::keys(main.cx, "enter");
+    assert!(main.helm.commands().is_empty());
+    assert!(test_support::bounds(main.cx, TRY_NOW_ID).intersects(&scroll.bounds()));
+    test_support::keys(main.cx, "enter");
+    test_support::one_command(
+        &mut main.helm,
+        farhelm_helm_client::Method::Post,
+        "/api/hosts/2/retry",
+    );
+}
+
+/// The menu and the card act on the same host. Both must give the same reason
+/// for waiting after the request settles and while other work blocks Retry.
+#[gpui::test]
+fn try_now_shares_retry_availability(cx: &mut TestAppContext) {
+    use crate::hosts::tests::{progress, run};
+    use crate::session_list::environment_tests::registry;
+    use farhelm_proto::provisioning::{ProvisioningOperation, RunStatus};
+
+    for (probe, updating, work, reason) in [
+        (
+            Some(RetryProbe::Running),
+            false,
+            None,
+            "Already trying to connect to this host",
+        ),
+        (None, true, None, crate::hosts::HOST_WORK_PENDING),
+        (
+            None,
+            false,
+            Some((Work::Save, OpKey::host("2"))),
+            crate::hosts::HOST_WORK_PENDING,
+        ),
+        (
+            None,
+            false,
+            Some((Work::Launch, OpKey::new_launch())),
+            crate::session_list::menu::LAUNCH_PENDING,
+        ),
+    ] {
+        let mut app = cx.new_app();
+        let mut host = known(unreachable());
+        host.retry_probe = probe;
+        let mut initial = snapshot(&[(a(true), 0)], false);
+        initial.push(registry(&host));
+        if updating {
+            initial.push(progress(&[run(
+                2,
+                ProvisioningOperation::Update,
+                RunStatus::Running,
+            )]));
+        }
+        let (mut main, _) = open(&mut app, initial);
+        main.cx.simulate_resize(size(px(1600.), px(1000.)));
+        test_support::settle(main.cx);
+        main.helm.commands();
+        if let Some((work, key)) = work {
+            start_work(&mut main.helm, main.cx, work, key);
+        }
+        let label = if probe.is_some() {
+            "Trying now…"
+        } else {
+            "Try now"
+        };
+        for (id, name) in [(TRY_NOW_ID, label), ("host-menu-retry", "Retry")] {
+            if id == "host-menu-retry" {
+                test_support::click(main.cx, "hosts-panel-toggle");
+                if probe.is_some() {
+                    assert_eq!(
+                        label_of(main.cx, "host-status-2").as_deref(),
+                        Some("Unreachable, trying now…")
+                    );
+                }
+                test_support::click(main.cx, "host-menu-toggle-2");
+            }
+            let node = frame(main.cx)
+                .into_iter()
+                .find(|node| node.element_id.as_deref() == Some(id))
+                .expect(id);
+            assert!(node.disabled, "{id} should wait: {reason}");
+            assert_eq!(
+                label_of(main.cx, id),
+                Some(crate::components::unavailable_name(name, reason))
+            );
+            assert_eq!(hover_help(main.cx, id).as_deref(), Some(reason));
+            test_support::click(main.cx, id);
+            assert!(main.helm.commands().is_empty());
+        }
+    }
+}
+
+/// A retry belongs to the connection the user saw. A host can be replaced
+/// under a held click without the button or its label moving at all.
+#[gpui::test]
+fn a_held_try_now_cannot_retry_a_replaced_connection(cx: &mut TestAppContext) {
+    use crate::session_list::environment_tests::{push_host, registry};
+    let mut host = known(unreachable());
+    let mut initial = snapshot(&[(a(true), 0)], false);
+    initial.push(registry(&host));
+    let (mut main, _) = open(cx, initial);
+    test_support::show_next_frame(main.cx);
+    assert_eq!(label_of(main.cx, TRY_NOW_ID).as_deref(), Some("Try now"));
+    let at = test_support::center(main.cx, TRY_NOW_ID);
+    main.helm.commands();
+    main.cx
+        .simulate_mouse_down(at, gpui::MouseButton::Left, gpui::Modifiers::none());
+    host.incarnation += 1;
+    push_host(&mut main.helm, &host, main.cx);
+    test_support::show_next_frame(main.cx);
+    assert!(test_support::bounds(main.cx, TRY_NOW_ID).contains(&at));
+    main.cx
+        .simulate_mouse_up(at, gpui::MouseButton::Left, gpui::Modifiers::none());
+    test_support::settle(main.cx);
+    assert!(main.helm.commands().is_empty());
+    test_support::click(main.cx, TRY_NOW_ID);
+    test_support::one_command(
+        &mut main.helm,
+        farhelm_helm_client::Method::Post,
+        "/api/hosts/2/retry",
+    );
+}
+
+/// A successful POST only starts the dial. Keep keyboard focus on Try now
+/// and ignore Enter until a host push settles the attempt. An unchanged dial
+/// error must still leave evidence of the new failure and allow another press.
+#[gpui::test]
+fn try_now_keeps_focus_until_the_probe_settles(cx: &mut TestAppContext) {
+    use crate::session_list::environment_tests::{push_host, registry};
+    let mut host = known(unreachable());
+    let mut initial = snapshot(&[(a(true), 0)], false);
+    initial.push(registry(&host));
+    let (mut main, _) = open(cx, initial);
+    assert_eq!(settled_focus(&mut main).as_deref(), Some(CARD_ID));
+    main.cx.dispatch_action(FocusNextControl);
+    assert_eq!(focused_id(main.cx).as_deref(), Some(TRY_NOW_ID));
+    main.helm.commands();
+    test_support::keys(main.cx, "enter");
+    let (id, _) = test_support::one_command(
+        &mut main.helm,
+        farhelm_helm_client::Method::Post,
+        "/api/hosts/2/retry",
+    );
+    host.retry_probe = Some(RetryProbe::Running);
+    push_host(&mut main.helm, &host, main.cx);
+    main.helm.reply(id, 200, Some(json!({})));
+    test_support::settle(main.cx);
+    assert_eq!(settled_focus(&mut main).as_deref(), Some(TRY_NOW_ID));
+    assert!(
+        label_of(main.cx, TRY_NOW_ID)
+            .unwrap()
+            .starts_with("Trying now…")
+    );
+    test_support::keys(main.cx, "enter");
+    assert!(main.helm.commands().is_empty());
+
+    host.retry_probe = Some(RetryProbe::Failed);
+    push_host(&mut main.helm, &host, main.cx);
+    assert_eq!(focused_id(main.cx).as_deref(), Some(TRY_NOW_ID));
+    assert_eq!(label_of(main.cx, TRY_NOW_ID).as_deref(), Some("Try now"));
+    assert!(
+        label_of(main.cx, EXPLANATION_ID)
+            .unwrap()
+            .contains("last manual attempt")
+    );
+    assert!(label_of(main.cx, DETAIL_ID).unwrap().contains(REFUSED));
+    test_support::keys(main.cx, "enter");
+    test_support::one_command(
+        &mut main.helm,
+        farhelm_helm_client::Method::Post,
+        "/api/hosts/2/retry",
+    );
+}
+
+/// The host can refuse a request before it has even tried to connect. Show
+/// that refusal in its own dialog even though the Hosts panel is closed.
+#[gpui::test]
+fn try_now_uses_the_host_refusal_dialog(cx: &mut TestAppContext) {
+    let (mut main, _) = open(cx, fleet(&[a(true), session("b")], unreachable()));
+    assert_eq!(label_of(main.cx, TRY_NOW_ID).as_deref(), Some("Try now"));
+    main.helm.commands();
+    test_support::click(main.cx, TRY_NOW_ID);
+    let (id, body) = test_support::one_command(
+        &mut main.helm,
+        farhelm_helm_client::Method::Post,
+        "/api/hosts/2/retry",
+    );
+    assert_eq!(body, json!(null));
+    let reason = "This host is busy with another operation. Try again after it finishes.";
+    main.helm.reply(id, 409, Some(json!(reason)));
+    test_support::settle(main.cx);
+    assert_eq!(
+        label_of(main.cx, "host-refusal-reason").as_deref(),
+        Some(reason)
+    );
+    assert_eq!(focused_id(main.cx).as_deref(), Some("host-refusal-done"));
+}
+
+/// A late refusal belongs to the host. Switching sessions before it arrives
+/// should leave the new session usable and point to the error in Hosts.
+#[gpui::test]
+fn a_late_try_now_refusal_points_to_hosts(cx: &mut TestAppContext) {
+    let (mut main, _) = open(cx, fleet(&[a(true), session("b")], unreachable()));
+    main.helm.commands();
+    test_support::click(main.cx, TRY_NOW_ID);
+    let (id, _) = test_support::one_command(
+        &mut main.helm,
+        farhelm_helm_client::Method::Post,
+        "/api/hosts/2/retry",
+    );
+    test_support::click(main.cx, "session-row-b");
+    assert_eq!(
+        main.cx
+            .update(|_, cx| crate::local_state::selected(cx))
+            .as_deref(),
+        Some("b")
+    );
+    main.helm.reply(id, 409, Some(json!("Host busy")));
+    test_support::settle(main.cx);
+    assert!(!drawn(main.cx, "host-refusal-done"));
+    let words = test_support::notice_words(main.cx).expect("notice after leaving the session");
+    assert!(words.ends_with("Open Hosts for details."), "{words}");
+}
+
+/// A nudge won't start the local supervisor and could interrupt an SSH
+/// question that arrived before the host phase changed.
+#[gpui::test]
+fn try_now_leaves_local_and_sign_in_remedies_alone(cx: &mut TestAppContext) {
+    let (main, _) = open(
+        cx,
+        fleet(
+            &[a(true)],
+            crate::hosts::tests::local_down(LOCAL_DIAL_FAILURE),
+        ),
+    );
+    assert_eq!(
+        label_of(main.cx, HEADING_ID).as_deref(),
+        Some("Session unavailable — local supervisor not running")
+    );
+    assert!(!drawn(main.cx, TRY_NOW_ID));
+
+    let mut app = cx.new_app();
+    let mut initial = fleet(&[a(true)], unreachable());
+    initial.push(crate::sign_in::tests::questions(&[
+        crate::sign_in::tests::question("q1", 2, "Password:", false),
+    ]));
+    let (main, _) = open(&mut app, initial);
+    assert!(drawn(main.cx, "session-unavailable-sign-in"));
+    assert!(!drawn(main.cx, TRY_NOW_ID));
 }
 
 // ---- The way to Host settings --------------------------------------------------------------------------------------
@@ -1378,7 +1663,7 @@ fn the_cards_words_name_the_cause_the_remedy_and_the_evidence() {
     assert_eq!(
         words_for(local),
         (
-            WAITING.to_owned(),
+            "Session unavailable — local supervisor not running".to_owned(),
             "Quit and reopen Farhelm to start the local supervisor.".to_owned(),
             Some(format!("buildbox: {LOCAL_DIAL_FAILURE}")),
         )
@@ -1391,7 +1676,7 @@ fn the_cards_words_name_the_cause_the_remedy_and_the_evidence() {
     assert_eq!(
         words_for(connecting),
         (
-            WAITING.to_owned(),
+            CONNECTING.to_owned(),
             "buildbox isn't responding. This session was running when last seen. Farhelm keeps trying to reconnect.".to_owned(),
             Some("buildbox: Attempt 3: connecting to the host…".to_owned()),
         )
@@ -1569,7 +1854,7 @@ fn the_card_words_the_remaining_host_states() {
         ),
         (
             stopped,
-            "Session unavailable — host connection stopped",
+            "Session unavailable — host disconnected",
             "Choose Retry from this host's menu to reconnect.",
             "buildbox: the connection task stopped unexpectedly",
         ),

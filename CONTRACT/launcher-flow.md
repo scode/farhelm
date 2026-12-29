@@ -598,14 +598,16 @@ test:crates/gui/farhelm-gui/src/hosts/environment_tests.rs::a_launch_elsewhere_d
 The launcher itself sends one launch at a time, whatever the host (R-S5F31).
 
 While a launch this window sent is pending (R-XTSRJ), these host controls are disabled and say to wait for that launch:
-the host menu's Retry, Adopt, Take over, Re-run, Uninstall, Remove or Delete, and a remote host's Update; Update and
-Update all in Hosts and in the attention list, and its Always update; **Sign in** where it would retry the connection
-(R-9ZQ3Y); Remove in a refusal dialog; and the confirming answer of an open uninstall question. Other host controls
-whose work waits for launches, such as Add in Add host, the answers of an open setup or removal question and the
-reconnecting settings saves, stay available and give the reason when pressed. The desktop app's check for its own update
-stays available (R-TSR6T). A control that is unavailable for another reason keeps that reason.
+the host menu's Retry and the same action on the unavailable-session card (**Try now**), the host menu's Adopt, Take
+over, Re-run, Uninstall, Remove or Delete, and a remote host's Update; Update and Update all in Hosts and in the
+attention list, and its Always update; **Sign in** where it would retry the connection (R-9ZQ3Y); Remove in a refusal
+dialog; and the confirming answer of an open uninstall question. Other host controls whose work waits for launches, such
+as Add in Add host, the answers of an open setup or removal question and the reconnecting settings saves, stay available
+and give the reason when pressed. The desktop app's check for its own update stays available (R-TSR6T). A control that
+is unavailable for another reason keeps that reason.
 
 enforced_by: test:crates/gui/farhelm-gui/src/hosts/environment_tests.rs::a_launch_elsewhere_does_not_hold_suspend,
+test:crates/gui/farhelm-gui/src/session_pane/unavailable_tests.rs::try_now_shares_retry_availability,
 test:crates/gui/farhelm-gui/src/hosts/menu/tests.rs::commands_that_wait_for_a_launch_are_greyed_and_say_so,
 test:crates/gui/farhelm-gui/src/hosts/menu/tests.rs::an_open_menu_follows_a_launch_that_starts_and_ends,
 test:crates/gui/farhelm-gui/src/hosts/menu/tests.rs::commands_greyed_for_another_reason_do_not_blame_the_launch,

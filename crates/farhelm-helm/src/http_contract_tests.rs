@@ -162,6 +162,8 @@ fn host_list_body() -> serde_json::Value {
         local_links_without_asking: false,
         icon: Default::default(),
         color: Default::default(),
+        retry_probe: matches!(state, HostStateView::Unreachable { .. })
+            .then_some(farhelm_proto::ui_channel::RetryProbe::Running),
         state,
         connection_failure: None,
         incarnation: 4,
@@ -438,8 +440,8 @@ fn session_list_body_serializes_to_the_shared_fixture() {
     );
 }
 
-/// Why this matters: the host panel keys every chip and remedy off the
-/// `phase` tag and its payload, and the UI's decoder is hand-kept.
+/// Startup and the Hosts panel read the same listing. A Retry has to
+/// reach both without changing the unreachable host's phase.
 ///
 /// Specification: a host list with one host per connection phase serializes
 /// to exactly the shared fixture's JSON value.

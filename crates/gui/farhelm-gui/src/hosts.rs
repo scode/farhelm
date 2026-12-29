@@ -158,7 +158,7 @@ use std::collections::HashMap;
 
 use farhelm_helm_client::{ApiPath, Method};
 use farhelm_proto::provisioning::{DismissHostWarning, ProvisioningView};
-use farhelm_proto::ui_channel::{Availability, Collection, HostStateView, HostView};
+use farhelm_proto::ui_channel::{Availability, Collection, HostStateView, HostView, RetryProbe};
 use gpui::{
     AnyElement, App, Context, Div, EntityId, FocusHandle, FontWeight, Global, InteractiveElement,
     IntoElement, ParentElement, Render, RenderOnce, Role, ScrollHandle, SharedString,
@@ -1816,13 +1816,24 @@ fn phase_status(
     pulse: f32,
     palette: &Palette,
 ) -> AnyElement {
-    let words = phase::host_words(host);
+    // Only the Hosts row reports the user's dial. Keep the phase words used by
+    // the rail, attention list and launcher stable through the attempt.
+    let trying = host.retry_probe == Some(RetryProbe::Running);
+    let words = if trying {
+        "Unreachable, trying now…"
+    } else {
+        phase::host_words(host)
+    };
     // The host's tone, which turns amber for failed forwards beside a working connection ([`phase::host_tone`]).
     let tone = phase::host_tone(host);
     let ink = tone_ink(tone, palette);
     let help = HostSentence::new(SharedString::from(format!("host-status-help-{}", host.id)));
     let hover = match phase::missing_environment(host) {
-        Some(ui) => help.text(format!("{words}. {}", ui.missing_cause())),
+        Some(ui) => help.text(format!(
+            "{}. {}",
+            phase::host_words(host),
+            ui.missing_cause()
+        )),
         None => phase::hover(help, &host.state),
     };
     // `min_w_0` lets the status shrink below its words, so they are cut short rather than pushed out of the row.

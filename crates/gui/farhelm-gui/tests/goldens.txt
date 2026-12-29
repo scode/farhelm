@@ -608,8 +608,8 @@ linux/session-details-bar--dark.png f73a0b88d418c34b286cbf5a854ac9488228bec0
 linux/session-details-bar--light.png a85863c16fcaefd15746f425f7abdaa91189db79
 linux/session-details-copy-warning--dark.png 71a612da7fae449f44368d06b2f1e83c991287b1
 linux/session-details-copy-warning--light.png 1f772268b00d6c1c2d4b2a21ca9ddd9260b0a035
-linux/session-environment-unavailable--dark.png 796c3376a2b4e1f1c6ff8af58d1af3269210d35c
-linux/session-environment-unavailable--light.png 7497294edae8c7b8572e65a9d2780adb7dd3aaf9
+linux/session-environment-unavailable--dark.png 9534e8c0b9ed6e04c38969e13e4a616d4a923021
+linux/session-environment-unavailable--light.png c170acef8c444bfc7ec95f1f4bdc548f80968a85
 linux/session-flag-agent-trust-hints--dark.png 4036d5b255c9cb8957abe6b7151d408b11b4c63b
 linux/session-flag-agent-trust-hints--light.png 1aa637276fe89e03c5b5a65fc9594c68a71e30df
 linux/session-hook-setup-hint--dark.png 85de307b437664b21ac02a6d6d1ae4900e20683f
@@ -632,8 +632,8 @@ linux/session-list-marked--dark.png 1b6026ba95a4f49b5e3925af0959d4d8aeaf5021
 linux/session-list-marked--light.png 7d414a116c11e0cc941f15d7d96b109bf56451b2
 linux/session-list-pinned--dark.png 602ffcbfadbf4a6fc4b84e8ace4dfe1bedc091d3
 linux/session-list-pinned--light.png 5124fa9216817ced05a4e25fc316dee2777c285f
-linux/session-list-selected-stale--dark.png a8d42dae028bff07d67d12493dbb16556bc5b39d
-linux/session-list-selected-stale--light.png 6259b7b6616ec0640ea2a0c57e49fac4944401dc
+linux/session-list-selected-stale--dark.png fcc0f36704d9646fcadb72d04bd9e2137d0928f7
+linux/session-list-selected-stale--light.png 04f1b842510f29848ec8caaa1bd4ec1297f03ef7
 linux/session-missing-terminal-card--dark.png 099583496ac87342b2c7be44b5624a9ec093112f
 linux/session-missing-terminal-card--light.png dd211f08aee9ce2224c9f33dd2b92e4366d89c89
 linux/session-order-menu--dark.png da47dbc525cfa8a2059e073836323eeaad5572d1
@@ -648,8 +648,8 @@ linux/session-summary-card--dark.png 3cd1e745602dd3efe355ed936daac1096f4b9c1c
 linux/session-summary-card--light.png 5d601f0aaf55129d6d9f8d4eba50af9249be91ee
 linux/session-toolbar--dark.png 4aad15897d12fda1e5cda0d5b7374de0655ecc22
 linux/session-toolbar--light.png 597a1fd672bfa72ca6cf3980da2a5daed4563eea
-linux/session-unavailable--dark.png fda400085ba8c5fc55d3786ac4940aab44eb69ff
-linux/session-unavailable--light.png 976d9c86c2c2c2cc584a539fa1da1900bb4220bd
+linux/session-unavailable--dark.png 24c6355e2acc0afe39fe973f66cc13675ceb57dd
+linux/session-unavailable--light.png 784a1f762a0addfc480ad0290ad744d2da32d304
 linux/settings-antigravity--dark.png 607591cb206ceff222c7d009a5dc47406ca2c609
 linux/settings-antigravity--light.png 5957308ee9a3297d27e56450e16cedc4f61b32a7
 linux/settings-app--dark.png 43cb19a969ebd708c46fa0ad09f2c9b872e68b2d

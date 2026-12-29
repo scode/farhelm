@@ -244,7 +244,7 @@ pub fn open_menu(
     let delete_focus = cx.focus_handle().tab_stop(true);
     let hold = LaunchHold::now(cx);
     // Focus starts on the first command that can act. Retry is offered in every phase but an environment's deletion and
-    // can act whenever the host is idle and no session launch is in flight, so that is almost always Retry, where the
+    // can act when the host is idle, no explicit probe runs and no launch is in flight, so that is usually Retry, where the
     // old menu always opened; Adopt, which comes next, can act only when Retry can, so it is never where focus starts.
     // While an environment is being deleted (no Retry), it is the first of Re-run, the live Update and Settings that
     // can act. A greyed command (the local host's Update, or its Re-run of a failed Update) is never where it starts
@@ -259,7 +259,9 @@ pub fn open_menu(
     let mut walk: Vec<(&FocusHandle, bool, bool)> = [
         (
             &retry_focus,
-            offered.retry.map(|enabled| hold.allows(enabled)),
+            offered
+                .retry
+                .map(|_| offered.retry_blocked(&view, cx).is_none()),
             false,
         ),
         (
@@ -460,6 +462,7 @@ fn same_rerun_target(
         // Connection activity and diagnostics can change availability (checked by the offer).
         state: _,
         connection_failure: _,
+        retry_probe: _,
         incarnation: _,
         trash_epoch: _,
         container_check: _,
@@ -517,6 +520,7 @@ fn same_remove_target(
         // Availability has its own check. The question reads the phase and build when it opens.
         state: _,
         connection_failure: _,
+        retry_probe: _,
         incarnation: _,
         trash_epoch: _,
         container_check: _,
@@ -591,7 +595,7 @@ impl Render for HostMenu {
         };
         let hold = LaunchHold::now(cx);
         // Retry, first in the old order, in every phase but an environment's deletion.
-        let retry = offered.retry.map(|enabled| {
+        let retry = offered.retry.map(|_| {
             let (menu, host) = (cx.weak_entity(), self.host);
             // On a failed deletion Retry deletes again, and says so in the words the row's details use for it. The press
             // carries which of the two was drawn, so that it never does the other (R-G9KB0).
@@ -601,24 +605,31 @@ impl Render for HostMenu {
             } else {
                 ("Reconnect to this host now", "Try the connection again")
             };
-            hold.draw(
-                MenuItem::new(
-                    "host-menu-retry",
-                    Icon::Restart,
-                    "Retry",
-                    HoverHelp::tooltip(help),
-                    Role::MenuItem,
-                ),
-                enabled,
+            let blocked = offered.retry_blocked(&view, cx);
+            MenuItem::new(
+                "host-menu-retry",
+                Icon::Restart,
+                "Retry",
+                HoverHelp::tooltip(blocked.unwrap_or(help)),
+                Role::MenuItem,
             )
+            .disabled(blocked.is_some())
+            .when_some(blocked, |item, reason| {
+                item.accessible_name(crate::components::unavailable_name("Retry", reason))
+            })
             .description(description)
             .help_covers_line()
             .focus(&self.retry_focus)
             .on_click(move |_, window, cx| {
-                // The mark of this click, taken before the menu closes; a refusal opens only through it.
+                // A press on the old menu still closes it, even if a host
+                // push has withdrawn Retry since the last frame. Take the
+                // mark first so a late refusal can tell if the user moved on.
                 let mark = Mark::take(cx);
                 close(&menu, window, cx);
-                super::remedies::retry(host, deletes_again, mark, window, cx);
+                // Leave racing launches to the remedy so it can explain the refusal.
+                if current(host, cx).is_some_and(|(_, offers)| offers.retry == Some(true)) {
+                    super::remedies::retry(host, deletes_again, mark, window, cx);
+                }
             })
         });
         // Suspend or Resume, on a sandbox or container: after Retry, in the old order. `help` is `Some` wherever the

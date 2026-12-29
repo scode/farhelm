@@ -403,7 +403,7 @@ fn a_pushed_exit_ends_a_live_row_and_a_pushed_removal_drops_it(cx: &mut TestAppC
 /// The cause is the one thing a stale row says about why its status is only last-known, and the old table worded each
 /// host state so the user knows whether to wait, update, or fix the host. Retry counts and error text must not reach
 /// it, or the headline would flicker with every attempt. Specified, for each host state (the helm's pinned host list
-/// where it has one): ordinary retries read `Waiting for supervisor`, a stopped remote Farhelm names
+/// where it has one): connecting differs from retrying an unreachable host, a stopped remote Farhelm names
 /// the problem instead of telling the user to wait, connected reads `Refreshing session`; an older
 /// host refused at the handshake `Host needs update` and a newer one `Host is too new`; identity mismatch and unverified,
 /// waiting for a sign-in, needing one, managed by another Farhelm, duplicate, retired, suspended, stopped, suspending,
@@ -414,8 +414,8 @@ fn a_pushed_exit_ends_a_live_row_and_a_pushed_removal_drops_it(cx: &mut TestAppC
 #[test]
 fn each_host_state_names_its_cause() {
     let known = |state: Value| status::cause(HostLookup::Known(&host_in(state)));
-    assert_eq!(known(pinned_state(1)), "Waiting for supervisor");
-    assert_eq!(known(pinned_state(2)), "Waiting for supervisor");
+    assert_eq!(known(pinned_state(1)), "Connecting to host");
+    assert_eq!(known(pinned_state(2)), "Host unreachable, retrying");
     assert_eq!(known(pinned_state(0)), "Refreshing session");
     assert_eq!(known(pinned_state(3)), "Host needs update");
     let mut newer = pinned_state(3);
@@ -441,7 +441,7 @@ fn each_host_state_names_its_cause() {
         "Host managed by another Farhelm"
     );
     assert_eq!(known(pinned_state(6)), "Duplicate host");
-    assert_eq!(known(pinned_state(7)), "Host connection stopped");
+    assert_eq!(known(pinned_state(7)), "Host disconnected");
     assert_eq!(known(pinned_state(11)), "Host suspended");
     assert_eq!(
         known(json!({"phase": "stopped", "start_failed": null})),
@@ -480,7 +480,7 @@ fn each_host_state_names_its_cause() {
     let read = collections(vec![hosts_in(&[(2, pinned_state(1))])]);
     assert_eq!(
         status::cause(HostLookup::of(&read, 2)),
-        "Waiting for supervisor"
+        "Connecting to host"
     );
     assert_eq!(status::cause(HostLookup::of(&read, 9)), "Host removed");
     for (open, words) in [
@@ -496,19 +496,58 @@ fn each_host_state_names_its_cause() {
             questions(&open),
         ]);
         let row = rows.get::<SessionRow>("s").expect("the row is listed");
-        assert_eq!(status::stale_cause(row, &rows), Some(words));
+        assert_eq!(status::stale_cause(row, &rows).unwrap().name, words);
     }
-    assert_eq!(
-        status::cause_help("Host removed"),
-        "Host removed: this is the session's last-known state"
-    );
+}
+
+/// Waiting helps through a transport failure. A stopped local supervisor
+/// needs the app to start it, and a removed host has no automatic retry.
+#[test]
+fn stale_causes_describe_host_recovery() {
+    let mut hosts = hosts_in(&[
+        (2, pinned_state(1)),
+        (3, pinned_state(2)),
+        (5, json!(crate::hosts::tests::remote_down())),
+    ]);
+    hosts.entries[0].value["state"] = json!(crate::hosts::tests::local_down("dial refused"));
+    for (host, cause, advice) in [
+        (
+            1,
+            "Local supervisor not running",
+            ". Quit and reopen Farhelm to start the local supervisor.",
+        ),
+        (
+            2,
+            "Connecting to host",
+            ". Farhelm keeps trying to connect. See Hosts for details.",
+        ),
+        (
+            3,
+            "Host unreachable, retrying",
+            ". Farhelm keeps trying to connect. See Hosts for details.",
+        ),
+        (4, "Host removed", ""),
+        (5, "Host isn't running Farhelm", ""),
+    ] {
+        let rows = collections(vec![
+            listing(&["s"], &[session("s").host(host).stale()]),
+            hosts.clone(),
+        ]);
+        let row = rows.get::<SessionRow>("s").expect("the row is listed");
+        let words = status::stale_cause(row, &rows).unwrap();
+        assert_eq!(words.name, cause);
+        assert_eq!(
+            words.help.to_string(),
+            format!("{cause}: this is the session's last-known state{advice}")
+        );
+    }
 }
 
 /// R-MYHGM: sessions on an unreachable host stay listed "with a neutral cause mark, rather than vanishing", such as
-/// `Waiting for supervisor` or `Host needs update`. The cause belongs to the stale row alone: a row on the same host
+/// `Host unreachable, retrying` or `Host needs update`. The cause belongs to the stale row alone: a row on the same host
 /// that the helm does not mark stale names none. Specified: a stale running row on an unreachable host draws a status
-/// mark `Waiting for supervisor` on its line under the title, with hover help `Waiting for supervisor: this is the
-/// session's last-known state`; a stale exited row on a host the registry lacks paints its ended words and `Host
+/// mark `Host unreachable, retrying` on its line under the title, with help about the cached status and where
+/// to look for details. A stale exited row on a host the registry lacks paints its ended words and `Host
 /// removed` on that same line; a row on the unreachable host that is not stale draws no cause and no line between its
 /// title and its last line.
 #[gpui::test]
@@ -532,10 +571,17 @@ fn a_stale_row_names_its_cause_with_hover_help(cx: &mut TestAppContext) {
     let nodes = frame(cx);
     let cause = node(&nodes, &cause_id("a")).expect("the stale row draws its cause");
     assert_eq!(cause.role, Some(Role::Status));
-    assert_eq!(cause.label.as_deref(), Some("Waiting for supervisor"));
+    assert_eq!(cause.label.as_deref(), Some("Host unreachable, retrying"));
     assert_eq!(
         row_texts(&nodes, "a"),
-        ["a", "1m", "Waiting for supervisor", "host3", ":", "~/src/a"]
+        [
+            "a",
+            "1m",
+            "Host unreachable, retrying",
+            "host3",
+            ":",
+            "~/src/a"
+        ]
     );
     assert_eq!(
         row_texts(&nodes, "b"),
@@ -556,7 +602,9 @@ fn a_stale_row_names_its_cause_with_hover_help(cx: &mut TestAppContext) {
     assert_eq!(row_texts(&nodes, "c"), ["c", "1m", "host3", ":", "~/src/c"]);
     assert_eq!(
         help_after_crossing(cx, "session-row-a", &cause_id("a")).as_deref(),
-        Some("Waiting for supervisor: this is the session's last-known state")
+        Some(
+            "Host unreachable, retrying: this is the session's last-known state. Farhelm keeps trying to connect. See Hosts for details."
+        )
     );
 }
 

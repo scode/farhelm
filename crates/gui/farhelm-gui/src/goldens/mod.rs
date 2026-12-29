@@ -354,7 +354,7 @@ fn empty(_: &SceneState, _: &mut Window, _: &mut App) -> AnyElement {
 
 /// Connect a fake helm with the sessions `rows` in that order (and a visit history that opens the first one) and make
 /// the session list over it, with a registry of the local host, the remote one the rows run on and a remote the helm
-/// cannot reach (which the fleet's stale row runs on, so its cause reads `Waiting for supervisor`), so the host rail
+/// cannot reach (which the fleet's stale row runs on, so its cause reads `Host unreachable, retrying`), so the host rail
 /// beside the list draws All and three avatars. The fake, the connection and the list are kept for the scene's life; the
 /// list's own commands (remembering the selection, marking it seen) go to the fake unanswered, so the pictures show the
 /// snapshot as the helm sent it.

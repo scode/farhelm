@@ -48,6 +48,8 @@
 //!   instead, between the top row's lines and the terminal area, the status as the list's mark grey and still, since a
 //!   cached status is no evidence of anything live.
 //!
+//! - **Try now** retries an unreachable host from the session that needs it. The host owns both the request
+//!   and the progress report. The session never keeps a private copy of the result.
 //! - **A suspended or stopped host offers Resume** ([`Offer`]): "Resume", the filled primary button, on a session's own
 //!   environment (`session_list::environment`), and "Resume host" on an ordinary host, the old card's, while the host
 //!   is suspended or stopped. It sends the same Resume as the row's and the header's, with no question, on the
@@ -66,7 +68,9 @@
 //! the area the terminal takes, which at the window's minimum height is still several hundred pixels tall.
 
 use farhelm_helm_client::Collections;
-use farhelm_proto::ui_channel::{Availability, Collection, HostStateView, HostView, SessionRow};
+use farhelm_proto::ui_channel::{
+    Availability, Collection, HostStateView, HostView, RetryProbe, SessionRow,
+};
 use farhelm_proto::{LifecycleDirection, SessionStatus};
 use gpui::{
     AnyElement, App, Div, FocusHandle, FontWeight, InteractiveElement as _, IntoElement,
@@ -153,7 +157,7 @@ pub(crate) fn shows(key: &str, cx: &App) -> bool {
 /// diagnostics line, if any, and the Resume it offers. The old `SessionUnavailableNotice`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Notice {
-    /// The session list's cause, as its row names it (`status::cause`): "Waiting for supervisor", say; or the card's
+    /// The session list's cause, as its row names it (`status::cause`), e.g. "Connecting to host", or the card's
     /// own for a failed deletion ("Delete failed") and for a session's environment ("Suspended", "Starting environment",
     /// the old card's).
     pub(crate) cause: &'static str,
@@ -515,6 +519,20 @@ pub(crate) fn draw(drawn: Drawn, window: &mut Window, cx: &mut App) -> AnyElemen
             false,
         ))
     });
+    // A probe can establish that the environment is gone. That changes the
+    // remedy and hides Try now, but the user still needs the result of the press.
+    let last_attempt = session::current_store(cx).and_then(|store| {
+        let collections = store.read(cx).collections();
+        let row = collections.get::<SessionRow>(key)?;
+        let host = collections.get::<HostView>(&HostView::key(row.host))?;
+        host.retry_probe
+    });
+    if last_attempt == Some(RetryProbe::Failed) {
+        notice.explanation = notice
+            .explanation
+            .text(" The last manual attempt couldn't connect.");
+    }
+    let retry = TryNow::of(key, cx).map(|offer| offer.button(window, cx));
     let palette = theme::palette(cx);
     let accent = theme::color(palette.accent);
     let heading = notice.heading();
@@ -609,6 +627,13 @@ pub(crate) fn draw(drawn: Drawn, window: &mut Window, cx: &mut App) -> AnyElemen
                 .child(notice.explanation),
         )
         .children(resume.map(|button| div().mt(px(EXPLANATION_GAP)).flex().child(button)))
+        .children(retry.map(|button| {
+            div()
+                .mt(px(EXPLANATION_GAP))
+                .flex()
+                .capture_key_down(outcome::reveal_card_action)
+                .child(button)
+        }))
         .children(host_settings.map(|button| div().mt(px(EXPLANATION_GAP)).flex().child(button)))
         .children(sign_in.map(|button| div().mt(px(EXPLANATION_GAP)).flex().child(button)))
         .children(refused)
@@ -684,6 +709,90 @@ pub(crate) fn draw(drawn: Drawn, window: &mut Window, cx: &mut App) -> AnyElemen
         })
         .child(stop)
         .into_any_element()
+}
+
+/// Stable across progress updates so keyboard focus stays on the action.
+pub(super) const TRY_NOW_ID: &str = "session-unavailable-try-now";
+
+/// Pin the session, host and connection the card showed so a stale click
+/// can't force a reconnect (R-AGKEP).
+#[derive(PartialEq)]
+struct TryNow {
+    store: gpui::EntityId,
+    key: String,
+    host: i64,
+    incarnation: u64,
+    probe: Option<RetryProbe>,
+    blocked: Option<&'static str>,
+}
+
+impl TryNow {
+    /// Keep the more specific remedies first. A pending SSH question can arrive
+    /// while the previous connection phase still reads Unreachable.
+    fn of(key: &str, cx: &App) -> Option<Self> {
+        let store = session::current_store(cx)?;
+        let collections = store.read(cx).collections();
+        let row = collections.get::<SessionRow>(key)?;
+        let HostLookup::Known(host) = HostLookup::of(collections, row.host) else {
+            return None;
+        };
+        if !shows_row(row)
+            || !matches!(&host.state, HostStateView::Unreachable { cause, .. }
+                if cause != farhelm_proto::http::LOCAL_SUPERVISOR_NOT_RUNNING)
+            || phase::missing_environment(host).is_some()
+            || crate::sign_in::status(host, cx).is_some()
+        {
+            return None;
+        }
+        let progress = collections.get(&HostView::key(host.id));
+        let offers = hosts::offers::current_menu_offers(host, progress, cx);
+        Some(Self {
+            store: store.entity_id(),
+            key: key.to_owned(),
+            host: host.id,
+            incarnation: host.incarnation,
+            probe: host.retry_probe,
+            blocked: offers.retry_blocked(host, cx),
+        })
+    }
+
+    /// A slow dial outlives the command that started it. Busy keeps focus and
+    /// swallows activation until the helm reports that the attempt ended.
+    fn button(self, window: &mut Window, cx: &mut App) -> Button {
+        let frame = window.use_keyed_state("session-unavailable-retry-frame", cx, |_, _| {
+            ActionFrame::<Self>::default()
+        });
+        let label = if self.probe == Some(RetryProbe::Running) {
+            "Trying now…"
+        } else {
+            "Try now"
+        };
+        let blocked = self.blocked;
+        let captured = frame.update(cx, |frame, _| frame.capture(self, (), window));
+        Button::new(
+            TRY_NOW_ID,
+            label,
+            HoverHelp::tooltip(blocked.unwrap_or("Try connecting to this host now")),
+            Role::Button,
+        )
+        .tier(Tier::Neutral)
+        .help_below()
+        .busy(blocked.is_some())
+        .when_some(blocked, |button, reason| {
+            button.accessible_name(components::unavailable_name(label, reason))
+        })
+        .on_click(move |_, window, cx| {
+            let Some(target) = captured.shown_before_press(cx) else {
+                return;
+            };
+            if target.blocked.is_none()
+                && local_state::selected(cx).as_deref() == Some(target.key.as_str())
+                && Self::of(&target.key, cx).as_ref() == Some(target)
+            {
+                hosts::remedies::retry(target.host, false, focus::Mark::take(cx), window, cx);
+            }
+        })
+    }
 }
 
 /// Keep a long message readable without pushing every later Copy out of reach. The number is

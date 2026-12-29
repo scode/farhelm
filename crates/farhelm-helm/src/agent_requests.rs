@@ -6460,6 +6460,7 @@ mod tests {
             color: Default::default(),
             state,
             connection_failure: None,
+            retry_probe: None,
             incarnation: 1,
             trash_epoch: 0,
             wake_outcome: None,
