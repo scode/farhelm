@@ -2001,3 +2001,55 @@ async fn stopping_the_listener_cancels_its_automatic_setup_question() {
     assert!(fixture.questions.list().is_empty());
     assert_eq!(fixture.launches(), 1);
 }
+
+/// Planning may need a sign-in. A confirmed cleanup that loses its
+/// connection must keep the SSH error and the way out, without starting
+/// any removal step or offering a new sign-in in place of the error.
+#[farhelm_testtrace::test]
+async fn disconnected_uninstall_retains_ssh_failure_and_remove_advice() {
+    let fixture = Fixture::new(true, false).await;
+    let host = fixture.host;
+    fixture.sessions.ready.store(false, Ordering::Relaxed);
+    assert!(fixture.harness.manager.retry_now(host).await.unwrap());
+    fixture
+        .harness
+        .await_state(host, |state| matches!(state, HostState::SignInNeeded))
+        .await;
+    let pending = fixture.service.plan_uninstall(host).await.unwrap_err();
+    assert!(pending.is::<Pending>(), "{pending}");
+    drop(pending);
+
+    // Only cleanup of a stopped service with its unit file already
+    // removed can reach confirmation without a sessions connection.
+    *fixture.backend.repeat_probe.lock().unwrap() = None;
+    *fixture.backend.present.lock().unwrap() = Some(Vec::new());
+    *fixture.backend.unit_state.lock().unwrap() = "inactive".into();
+    let master = fixture.root.path().join("setup-master");
+    std::fs::write(&master, "").unwrap();
+    let plan = fixture.service.plan_uninstall(host).await.unwrap();
+    std::fs::remove_file(master).unwrap();
+    std::fs::write(fixture.root.path().join("offline"), "").unwrap();
+    fixture
+        .service
+        .start_uninstall(
+            host,
+            ProvisionRequest {
+                probe_id: plan.probe_id,
+            },
+        )
+        .await
+        .unwrap();
+    let view = wait_finished(&fixture.service, host).await;
+    assert_eq!(view.status, RunStatus::Failed);
+    assert!(
+        view.steps
+            .iter()
+            .all(|step| step.status == StepStatus::Pending)
+    );
+    let message = view.message.unwrap();
+    assert!(message.contains("fixture-network"), "{message}");
+    assert!(
+        message.ends_with(crate::provisioning::uninstall_refusal::REMOVE_INSTEAD),
+        "{message}"
+    );
+}

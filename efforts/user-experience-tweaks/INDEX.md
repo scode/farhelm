@@ -10,8 +10,8 @@
 - [Credentials and sign-in](#credentials-and-sign-in) (6)
 - [Dictation](#dictation) (3)
 - [Files and attachments](#files-and-attachments) (3)
-- [Host setup and connections](#host-setup-and-connections) (29)
-- [Installation and updates](#installation-and-updates) (8)
+- [Host setup and connections](#host-setup-and-connections) (28)
+- [Installation and updates](#installation-and-updates) (7)
 - [Keyboard and accessibility](#keyboard-and-accessibility) (6)
 - [Launch templates](#launch-templates) (14)
 - [Launcher](#launcher) (33)
@@ -397,10 +397,6 @@
   tells the user to stop 'its Farhelm supervisor service' and delete files by hand, but gives neither the service's name
   nor a command, in one dense paragraph.
 
-- [`mac-app-refusal-omits-opening-it.md`](mac-app-refusal-omits-opening-it.md) — Adding a Mac that has the Farhelm app
-  installed but not running says setup is not supported and to update Farhelm there, when opening the app on that Mac is
-  what would help.
-
 - [`restart-supervisor-advice-has-no-way.md`](restart-supervisor-advice-has-no-way.md) — The website, and one error in
   the app, say to restart the supervisor on a host, but no control, command or page says how, and quitting the app does
   not do it.
@@ -434,10 +430,6 @@
 - [`reinstall-command-only-in-hover.md`](reinstall-command-only-in-hover.md) — When the app can no longer update itself,
   the steps and the terminal command are shown only while hovering the version. They can't be selected or copied, and
   one variant says to quit Farhelm first, which removes them.
-
-- [`uninstall-refusals-hide-the-way-out.md`](uninstall-refusals-hide-the-way-out.md) — Uninstall on a host that is
-  reachable but not connected says only to try again once it is connected, not that Update starts its stopped service,
-  or that Remove drops the host.
 
 - [`update-reminder-cannot-be-snoozed.md`](update-reminder-cannot-be-snoozed.md) — Once an update waits, the version
   pill flashes and an arrow bounces every 15 minutes of active use until the user restarts. Opening the menu doesn't

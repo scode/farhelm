@@ -941,3 +941,26 @@ fn an_enter_meant_for_the_greyed_remove_does_not_remove_the_host(cx: &mut TestAp
     keys(cx, "enter");
     let _ = crate::hosts::remove::tests::one_removal(&mut helm, Method::Delete, "/api/hosts/2");
 }
+
+/// A sign-in failure belongs under the host. Host controls cannot
+/// change the direction of the Remove advice or open a second dialog.
+#[gpui::test]
+fn an_uninstall_sign_in_failure_keeps_remove_advice_separate(cx: &mut TestAppContext) {
+    let (_helm, cx) = panel(cx);
+    cx.update(|_, cx| {
+        super::note(
+            2,
+            crate::host_text::HostText::from_host("SSH failed\u{202e}"),
+            Some(super::REMOVE_INSTEAD),
+            cx,
+        )
+    });
+    settle(cx);
+    let line = label(cx, "host-error-2").unwrap();
+    assert!(
+        line.contains("SSH failed") && !line.contains('\u{202e}'),
+        "{line}"
+    );
+    assert!(line.ends_with(super::REMOVE_INSTEAD), "{line}");
+    assert!(!any_open(cx));
+}

@@ -95,6 +95,11 @@ pub(super) const UNINSTALL_HELP: &str = "Remove Farhelm but keep its data on the
 pub(crate) const MOVED_ON: &str =
     "Uninstall plan is ready. Choose Uninstall again to review what will be removed.";
 
+/// An interrupted sign-in has no refusal from the helm. The app supplies
+/// the same way out locally, without a dependency on the helm crate.
+pub(super) const REMOVE_INSTEAD: &str =
+    "To stop using this host without uninstalling, choose Remove in this host's menu instead.";
+
 // ---- The requests ----------------------------------------------------------------------------------------------------
 
 /// The uninstall route of host `host`.
@@ -203,7 +208,7 @@ pub(super) fn start(host: i64, mark: Mark, window: &mut Window, cx: &mut App) {
             let settled = match result {
                 Ok(settled) => settled,
                 Err(reason) => {
-                    note(host, reason, cx);
+                    note(host, reason, Some(REMOVE_INSTEAD), cx);
                     return;
                 }
             };
@@ -243,7 +248,7 @@ fn offer(
     let host = view.id;
     let reply = match operations::decode::<Reply>(Ok(body), SHOWN) {
         Ok(reply) => reply,
-        Err(problem) => return note(host, problem, cx),
+        Err(problem) => return note(host, problem, None, cx),
     };
     let plan = Plan {
         view,
@@ -257,17 +262,22 @@ fn offer(
         .ok()
         .flatten();
     if opened.is_none() && listed(host, cx).is_some() {
-        note(host, HostText::from_host(MOVED_ON), cx);
+        note(host, HostText::from_host(MOVED_ON), None, cx);
     }
 }
 
 /// Record `message` under `host`'s key, where the row shows it, and announce it while Hosts is closed: from the plan
 /// request's completion, so no later work on the key is running yet.
-fn note(host: i64, message: HostText, cx: &mut App) {
+/// Only a sign-in failure adds advice. Keep it apart from SSH's own words.
+fn note(host: i64, message: HostText, advice: Option<&'static str>, cx: &mut App) {
     if let Some(operations) = session::current_operations(cx) {
         let key = OpKey::host(&HostView::key(host));
         operations.update(cx, |operations, cx| {
-            operations.note(&key, Work::UninstallHost, message, cx)
+            if let Some(advice) = advice {
+                operations.note_uninstall_sign_in(&key, message, advice, cx)
+            } else {
+                operations.note(&key, Work::UninstallHost, message, cx)
+            }
         });
         status::announce(About::Host(host), cx);
     }

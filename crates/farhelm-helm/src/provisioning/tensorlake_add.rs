@@ -1990,6 +1990,9 @@ impl ProvisioningService {
         };
         let reach = match self.backend.inspect(&probe).await? {
             ReachOutcome::Supported(reach) => reach,
+            ReachOutcome::MacDesktopApp => {
+                return Err(refused(mac_app_refusal(ProvisioningOperation::Add)));
+            }
             ReachOutcome::Manual(reason) => return Err(refused(reason)),
         };
         let nonce = uuid::Uuid::new_v4().to_string();
