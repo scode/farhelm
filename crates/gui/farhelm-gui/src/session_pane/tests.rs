@@ -8016,6 +8016,46 @@ mod voice {
         assert_eq!(kept(&mut fleet), None);
     }
 
+    /// The bar replaces both recordings' notices. A saved first recording must leave the second one's quit
+    /// warning visible and readable. Once the first is discarded, the warning belongs to the one shown.
+    #[gpui::test]
+    fn voice_a_saved_recording_warns_about_an_unsaved_one(cx: &mut TestAppContext) {
+        let (mut fleet, mic, _transfers) = live(cx);
+        let folder = save_recordings(fleet.cx);
+        lose_the_microphone(&mut fleet, &mic, 0);
+        assert_eq!(saved_files(&folder), 2);
+        let first = kept(&mut fleet).unwrap();
+        assert!(first.saved);
+
+        // Block writes to the second recording, then restore the folder so Discard can delete the first.
+        let path = folder.path().join("voice-recordings");
+        let parked = folder.path().join("saved");
+        std::fs::rename(&path, &parked).unwrap();
+        std::fs::write(&path, "").unwrap();
+        test_support::advance(fleet.cx, Duration::from_secs(1));
+        lose_the_microphone(&mut fleet, &mic, 1);
+        assert_eq!(kept(&mut fleet).unwrap().id, first.id);
+        let words = test_support::label(fleet.cx, "voice-kept-status").unwrap();
+        assert!(words.contains("1 of 2 recordings"), "{words}");
+        assert!(test_support::drawn(fleet.cx, "voice-kept-others"));
+        assert!(words.contains("Saved on this computer"), "{words}");
+        assert!(
+            words.contains("Another recording isn't saved. It will be lost if Farhelm quits."),
+            "{words}"
+        );
+        std::fs::remove_file(&path).unwrap();
+        std::fs::rename(&parked, &path).unwrap();
+        click(fleet.cx, "voice-discard");
+        settle(fleet.cx);
+        let words = test_support::label(fleet.cx, "voice-kept-status").unwrap();
+        assert!(
+            words.contains("Not saved: it will be lost if Farhelm quits"),
+            "{words}"
+        );
+        assert!(!words.contains("Another recording"), "{words}");
+        assert!(!test_support::drawn(fleet.cx, "voice-kept-others"));
+    }
+
     /// A failed append leaves the entire recording available in memory. Even when saving works again by the
     /// time we switch sessions, only the earlier part will survive a restart. Warn once about each risk, on
     /// the side of the restart where it applies, without announcing readiness again.

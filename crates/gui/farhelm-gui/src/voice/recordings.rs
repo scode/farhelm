@@ -155,6 +155,8 @@ pub(crate) struct Kept {
     pub count: usize,
     /// How many more of this session's recordings are uploading behind the one shown.
     pub uploading: usize,
+    /// Other recordings in this session that quitting would lose. Include uploads since Quit interrupts them.
+    pub unsaved_others: usize,
     pub saved: bool,
     /// At ten minutes there is nothing left to add, so Continue would only fail.
     pub full: bool,
@@ -710,6 +712,9 @@ pub(crate) fn kept(session: &str, cx: &App) -> Option<Kept> {
         count: waiting().count(),
         uploading: here()
             .filter(|recording| recording.upload.is_some() && recording.id != first.id)
+            .count(),
+        unsaved_others: here()
+            .filter(|recording| !recording.saved && recording.id != first.id)
             .count(),
         saved: first.saved,
         full: first.samples.len() >= MAX_SAMPLES,

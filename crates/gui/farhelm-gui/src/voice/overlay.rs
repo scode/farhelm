@@ -565,15 +565,25 @@ pub(crate) fn kept_bar(
         1 => detail.push_str(" · 1 other recording uploading"),
         n => detail.push_str(&format!(" · {n} other recordings uploading")),
     }
+    // The bar takes the place of every window notice for this session. "Saved on this computer" can be
+    // true of the recording shown while quitting would lose another one.
+    let warning = match kept.unsaved_others {
+        0 => None,
+        1 => Some("Another recording isn't saved. It will be lost if Farhelm quits.".to_owned()),
+        n => Some(format!(
+            "{n} other recordings aren't saved. They will be lost if Farhelm quits."
+        )),
+    };
     // The hover help repeats the whole text, so a host's words need the same isolation there (R-95RYK).
-    let help = reason
-        .clone()
-        .with_id("voice-kept-help")
-        .text(format!(" {detail}"));
+    let mut help = reason.clone().with_id("voice-kept-help");
+    if let Some(warning) = &warning {
+        help = help.text(format!(" {warning}"));
+    }
+    let help = help.text(format!(" {detail}"));
     let words = help.accessible_name();
     // An error or note that ends a recording shows here instead of in the pill once audio had arrived, so it is
-    // announced here as [`readiness`] announces it there (R-EF4P7). An upload's words and an old reason are only
-    // readable, in the status's name.
+    // announced here as [`readiness`] announces it there (R-EF4P7). An upload's words, an old reason and the
+    // warning about other recordings are only readable, in the status's name.
     let reason = if kept.announce {
         reason.announced(Live::Polite)
     } else {
@@ -587,6 +597,15 @@ pub(crate) fn kept_bar(
         .line_height(px(HINT_LINE))
         .when(terminal, |text| text.text_center())
         .child(div().font_weight(FontWeight::SEMIBOLD).child(reason))
+        .when_some(warning, |text, warning| {
+            text.child(
+                div()
+                    .debug_selector(|| "voice-kept-others".into())
+                    .text_size(metrics::TEXT_SM)
+                    .text_color(theme::color(palette.warn))
+                    .child(warning),
+            )
+        })
         .child(
             div()
                 .text_size(metrics::TEXT_SM)

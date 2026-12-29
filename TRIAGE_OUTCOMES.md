@@ -16,21 +16,6 @@
   failed launch the notice showed when the press began. Tests cover both.
 - Execution: planned in `plans/queue/keep-replace-warnings-visible.md`
 
-## trailing-saved-take-hides-quit-warning.md
-
-- Outcome: `fix code`
-- Assessment: One undelivered recording is waiting, the disk fills, and a second is kept only in memory. The bar says "1
-  of 2 recordings" and "Saved on this computer", which is true only of the first, so quitting loses the second.
-  Confirmed. A warning added in #6829 shows only while recording. Checked on main (`18aa078e2`) by reading the code
-  (`voice/recordings.rs`, `voice/notice.rs`), not reproduced. Bucket: `highest`.
-- Decision: One question settled 4 findings: "Should Farhelm fix misleading messages about whether dictated speech is
-  safe?" The maintainer chose "Fix items 10, 11, 13, drop 12" on 2026-12-28. For this finding that means `fix code`.
-  R-3J7J9 already requires saying that quitting loses a recording the disk can't take.
-- Completion criteria: While any recording waiting in a session isn't saved, the user is told that quitting loses it,
-  also when the bar shows a saved one, and it is clear that the warning is about another recording than the one shown. A
-  test covers two waiting recordings with different outcomes. Shares its fix with `trailing-dismissed-save-failure.md`.
-- Execution: planned in `plans/queue/protect-dictated-speech.md`
-
 ## trailing-dismissed-save-failure.md
 
 - Outcome: `fix spec+code`
