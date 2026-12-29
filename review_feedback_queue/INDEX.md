@@ -68,18 +68,6 @@ consequences.
   choosing the first agent can leave its higher permissions below the visible area. Pressing Enter again can launch
   without the user seeing the new mode.
 
-- [`trailing-following-agent-advice-deletes-legacy.md`](trailing-following-agent-advice-deletes-legacy.md) — An agent
-  following the edit refusal can delete a template whose original name cannot be re-entered through the CLI or editor,
-  breaking references to it.
-
-- [`trailing-restart-discard-recoverable-scrollback-restored.md`](trailing-restart-discard-recoverable-scrollback-restored.md)
-  — After restoring a backup, restarting an agent before restarting the supervisor can permanently lose terminal output
-  that a supervisor restart would recover.
-
-- [`trailing-wayland-attach-different-file-first.md`](trailing-wayland-attach-different-file-first.md) — Copying a file
-  from a root-level folder named with a letter followed by a vertical bar can attach the corresponding file under a
-  colon spelling instead, or fail to find the file.
-
 - [`trailing-manual-uninstall-says-delete-preview.md`](trailing-manual-uninstall-says-delete-preview.md) — If another
   folder now occupies the selected app's old location, the new instructions tell the user to delete that folder after
   restarting.
@@ -87,10 +75,6 @@ consequences.
 - [`trailing-later-rebuild-delete-snapshot-already.md`](trailing-later-rebuild-delete-snapshot-already.md) — A user can
   save a snapshot as a recipe’s base while another recipe’s build is finishing. Rebuilding that other recipe later can
   permanently delete the saved base.
-
-- [`trailing-held-cancel-discards-resumed-speech.md`](trailing-held-cancel-discards-resumed-speech.md) — Holding Cancel
-  while a microphone change reopens a recording could discard speech added after the switch. This requires the button to
-  stay visible throughout the hold.
 
 - [`trailing-stop-end-older-live-shell.md`](trailing-stop-end-older-live-shell.md) — Stop can warn about one open tab
   and kill two, including work in a previously used tab that temporarily vanished from the list.
@@ -106,10 +90,6 @@ consequences.
 - [`trailing-repeated-primary-screen-redraws-across.md`](trailing-repeated-primary-screen-redraws-across.md) — Older
   output kept during resizing can disappear on supervisor restart even when the entire checkpoint fits and no output
   scrolled.
-
-- [`trailing-quit-lose-saved-queued-prompt.md`](trailing-quit-lose-saved-queued-prompt.md) — A user can lose an entire
-  queued message without a quit warning. Codex has refused it, the host saved only its ID and the app still treats it as
-  safely queued.
 
 - [`trailing-child-permission-waits-hide-active.md`](trailing-child-permission-waits-hide-active.md) — When the only
   child waits for approval, the main agent can still take a new task and work on it. Restart can kill that work without
@@ -127,10 +107,6 @@ consequences.
 
 - [`trailing-held-stop-acquire-consent-close.md`](trailing-held-stop-acquire-consent-close.md) — With confirmations
   skipped, pressing Stop when no shell tab is listed and releasing after a late tab appears can stop that shell too.
-
-- [`trailing-queued-focus-request-whose-target.md`](trailing-queued-focus-request-whose-target.md) — If the control a
-  screen reader asked for disappears before the app handles the request, a racing Enter can still confirm the question
-  that kept focus.
 
 - [`trailing-held-save-again-overwrite-newly.md`](trailing-held-save-again-overwrite-newly.md) — Someone pressing Save
   again to restore a deleted custom agent can overwrite a different registration that arrived while the button was down,
@@ -158,9 +134,6 @@ consequences.
 - [`trailing-earlier-draft-consent-covers-completely.md`](trailing-earlier-draft-consent-covers-completely.md) — After
   confirming loss of a draft, the user can clear it and compose another before answering the permission question. That
   answer can discard the new writing without a fresh loss warning.
-
-- [`trailing-quit-warns-waiting-clone-message.md`](trailing-quit-warns-waiting-clone-message.md) — A user who cancels
-  Quit to save an edited first message can be unable to find the launcher it refers to.
 
 - [`trailing-replace-accept-held-click-began.md`](trailing-replace-accept-held-click-began.md) — If Restart becomes
   available while the mouse is down, releasing Replace can delete the session and its new resume link without a fresh
