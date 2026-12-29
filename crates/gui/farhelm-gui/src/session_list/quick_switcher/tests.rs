@@ -33,9 +33,9 @@ use gpui::{DriverNode, Entity, TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
 
 use super::{
-    CAP_NOTICE, NEW_ROW_HELP, NEW_ROW_ID, QUICK_ROW_HELP, QUICK_ROW_ID, QuickSwitcher, Read,
-    Selected, TEMPLATE_ROW_HELP, TEMPLATE_ROW_ID, Tier, abbreviated_path_marks, best_match,
-    mark_positions, matching_positions, ranked,
+    CAP_NOTICE, Destination, NEW_ROW_HELP, NEW_ROW_ID, QUICK_ROW_HELP, QUICK_ROW_ID, QuickSwitcher,
+    Read, Selected, TEMPLATE_ROW_HELP, TEMPLATE_ROW_ID, Tier, best_match, mark_positions,
+    matching_positions, ranked, title_marks,
 };
 use crate::actions::{QUICK_SWITCHER_CHORD, TEMPLATE_LIST_CHORD};
 use crate::agent_startup::StagedValues;
@@ -234,9 +234,14 @@ fn matching_reads_raw_values_not_their_escaped_spelling() {
     assert_eq!(ranked(&sessions, None, "<U+200B>"), Vec::<usize>::new());
 }
 
-/// The marks show the user which characters matched, so they are found on what the user sees, the escaped spelling,
-/// and only in a value that matched: marking raw positions would land beside or inside an escape, and marking any value
-/// whose shown spelling happens to contain the query would mark a value that took no part in the match. Specified: a
+/// The frame records the text but not its accent color. Check the character offsets handed to the
+/// host-text renderer, including any shifts caused by escaping.
+fn title_positions(raw: &str, shown: &str, query: &str) -> Vec<usize> {
+    mark_positions(raw, shown, title_marks(raw, query))
+}
+
+/// Translate each match in the raw value to its position in the escaped spelling. Using raw offsets would land
+/// beside or inside an escape, and searching the escaped spelling could invent a match. Specified: a
 /// title found only through an invisible character, shown as its escape, marks nothing; a title that did not match
 /// marks nothing even when its escape spells the query (`xd` in `x` followed by U+200D, shown `x<U+200D>`); a matched
 /// value marks the query's positions in its shown spelling; an empty query marks nothing.
@@ -254,7 +259,7 @@ fn marks_are_found_on_the_shown_spelling_of_a_matched_value() {
         "the premise: the raw title matches"
     );
     assert_eq!(
-        mark_positions(hidden, &shown, "\u{200B}"),
+        title_positions(hidden, &shown, "\u{200B}"),
         Vec::<usize>::new()
     );
 
@@ -272,12 +277,12 @@ fn marks_are_found_on_the_shown_spelling_of_a_matched_value() {
         matching_positions(&shown, "xd").is_some(),
         "the premise: its shown spelling would"
     );
-    assert_eq!(mark_positions(joined, &shown, "xd"), Vec::<usize>::new());
+    assert_eq!(title_positions(joined, &shown, "xd"), Vec::<usize>::new());
 
     let shown = farhelm_proto::text::escaped("left\u{200B}right");
-    assert_eq!(mark_positions("left\u{200B}right", &shown, "lr"), [0, 12]);
+    assert_eq!(title_positions("left\u{200B}right", &shown, "lr"), [0, 12]);
     assert_eq!(
-        mark_positions("anything", "anything", ""),
+        title_positions("anything", "anything", ""),
         Vec::<usize>::new()
     );
 }
@@ -290,10 +295,10 @@ fn marks_are_found_on_the_shown_spelling_of_a_matched_value() {
 /// the `2` at index 1 for the query `2` although the shown spelling's best match is the word start inside the escape.
 #[test]
 fn marks_show_the_occurrence_that_earned_the_tier() {
-    assert_eq!(mark_positions("xapi api", "xapi api", "api"), [5, 6, 7]);
-    assert_eq!(mark_positions("rapid", "rapid", "api"), [1, 2, 3]);
+    assert_eq!(title_positions("xapi api", "xapi api", "api"), [5, 6, 7]);
+    assert_eq!(title_positions("rapid", "rapid", "api"), [1, 2, 3]);
     let scattered = "a project implementation";
-    assert_eq!(mark_positions(scattered, scattered, "api"), [0, 2, 10]);
+    assert_eq!(title_positions(scattered, scattered, "api"), [0, 2, 10]);
 
     let raw = "v2\u{200B}";
     let shown = farhelm_proto::text::escaped(raw);
@@ -311,25 +316,34 @@ fn marks_show_the_occurrence_that_earned_the_tier() {
         Some((Tier::WordStart, vec![5])),
         "the premise: the shown spelling's best match is inside the escape"
     );
-    assert_eq!(mark_positions(raw, &shown, "2"), [1]);
+    assert_eq!(title_positions(raw, &shown, "2"), [1]);
 }
 
-/// A hidden match in the home prefix must not impersonate a later visible match. For a scattered match the remaining
-/// visible letters still explain why the directory was found.
+/// Check the marks in both halves of the destination as the row draws them. The separator is a
+/// separate, unmarked element, so folder offsets start at zero.
+fn destination_positions(dest: &Destination<'_>, query: &str) -> (Vec<usize>, Vec<usize>) {
+    let marks = dest.marks(query);
+    let shown =
+        |text: &str, marks| mark_positions(text, &farhelm_proto::text::escaped(text), marks);
+    (
+        shown(dest.host.raw(), marks.host),
+        shown(&dest.folder, marks.folder),
+    )
+}
+
+/// Ordinary words can only mark a visible occurrence. A slash opts into full paths too, but on
+/// a tie the visible occurrence wins. A better full-path match still marks its visible suffix.
 #[test]
 fn abbreviating_home_keeps_the_selected_path_occurrence() {
-    assert_eq!(
-        abbreviated_path_marks("/home/acct/src/acct", "~/src/acct", "acct"),
-        Vec::<usize>::new(),
-    );
-    assert_eq!(
-        abbreviated_path_marks("/home/acct/src/work", "~/src/work", "tw"),
-        [6],
-    );
-    assert_eq!(
-        abbreviated_path_marks("~/work", "~/work", "work"),
-        [2, 3, 4, 5]
-    );
+    let marks = |path: &str, query: &str| {
+        let session = row(session("a").cwd(path), "build");
+        destination_positions(&Destination::of(&session, None), query).1
+    };
+    assert_eq!(marks("/home/acct/src/acct", "acct"), [6, 7, 8, 9]);
+    assert!(marks("/home/acct/src/work", "tw").is_empty());
+    assert_eq!(marks("/home/acct/home", "/home"), [1, 2, 3, 4, 5]);
+    assert_eq!(marks("/home/acct/src/work", "/tw"), [6]);
+    assert_eq!(marks("~/work", "work"), [2, 3, 4, 5]);
 }
 
 /// R-6HPXC and R-5Z8ZW, for the spelling of a folder that the rows show (R-KBCWJ). Every row under a home folder reads
@@ -339,8 +353,7 @@ fn abbreviating_home_keeps_the_selected_path_occurrence() {
 /// activity order: `~/src` lists the folder shown as `~/src/farhelm` before the one it matches only scattered
 /// (`~/work/src`), and marks its first five characters; `~` lists the two abbreviated folders and not the bare home,
 /// which is shown in full; `/src`, which starts no word in the full paths but does right after the `~`, lists the
-/// folder below the home first and marks it there. When both spellings match equally well the full path's marks stand
-/// ([`abbreviating_home_keeps_the_selected_path_occurrence`]).
+/// folder below the home first and marks it there. Only the bare home matches the ordinary word `acct`.
 #[test]
 fn a_folder_is_found_and_marked_as_it_is_shown() {
     let folders = [
@@ -376,10 +389,75 @@ fn a_folder_is_found_and_marked_as_it_is_shown() {
         ["/home/acct/src/farhelm", "/srv/src", "/home/acct/work/src"]
     );
 
-    let marks = |query| abbreviated_path_marks("/home/acct/src/farhelm", "~/src/farhelm", query);
+    assert_eq!(found("acct"), ["/home/acct"]);
+    assert_eq!(found("/home/acct/src"), [folders[1], folders[3]]);
+    let dest = Destination::of(&sessions[1], None);
+    let marks = |query| destination_positions(&dest, query).1;
     assert_eq!(marks("~/src"), [0, 1, 2, 3, 4]);
     assert_eq!(marks("/src"), [1, 2, 3, 4]);
     assert_eq!(marks("~x"), Vec::<usize>::new());
+}
+
+/// An exact phrase breaks a tie between equally good title matches. A better folder match
+/// can't rescue a scattered title word, and a partial title match beats a destination-only hit.
+#[test]
+fn every_word_counts_and_the_weakest_word_sets_the_tier() {
+    let sessions = [
+        row(session("elsewhere").title("x").cwd("/api"), "fix"),
+        row(session("scattered").title("fix a-p-i").cwd("/api"), "build"),
+        row(session("reversed").title("api fix").cwd("/w"), "build"),
+        row(session("some").title("fix").cwd("/api"), "build"),
+        row(session("phrase").title("Fix API").cwd("/w"), "build"),
+        row(session("missing").title("fix").cwd("/w"), "build"),
+        row(session("mid").title("fix rapid").cwd("/w"), "build"),
+        row(session("also").title("fix old api").cwd("/w"), "build"),
+    ];
+    assert_eq!(ranked(&sessions, None, " fix api "), [4, 2, 7, 6, 1, 3, 0]);
+    assert_eq!(ranked(&sessions, None, "api fix"), [2, 4, 7, 6, 1, 3, 0]);
+    assert_eq!(
+        ranked(&sessions, None, "fix\t  api build"),
+        [2, 3, 4, 7, 6, 1]
+    );
+    assert_eq!(
+        title_positions("Fix API", "Fix API", "api fi fix"),
+        [0, 1, 2, 4, 5, 6]
+    );
+}
+
+/// A pasted destination can narrow a title search. Only an explicit slash reaches the hidden
+/// home. Overlapping words mark a character once, at its position after escaping and abbreviation.
+#[test]
+fn joined_words_mark_the_host_and_folder_separately() {
+    let sessions = [row(
+        session("a").title("login").cwd("/Users/acct/src/app"),
+        "dévbox",
+    )];
+    let dest = Destination::of(&sessions[0], None);
+    for query in [
+        "login dévbox:~/src/app",
+        "DÉVBOX:/Users/acct/src/app",
+        "login box app",
+        "db:app",
+    ] {
+        assert_eq!(ranked(&sessions, None, query), [0], "{query}");
+    }
+    for query in ["dévbox:acct", "login acct", "dévboxapp", "dévbox:home"] {
+        assert!(ranked(&sessions, None, query).is_empty(), "{query}");
+    }
+    assert_eq!(
+        destination_positions(&dest, "db:app box src app"),
+        (vec![0, 3, 4, 5], vec![2, 3, 4, 6, 7, 8])
+    );
+    assert_eq!(
+        destination_positions(&dest, "dévbox:/Users/acct/src"),
+        ((0..6).collect(), (1..5).collect())
+    );
+    let escaped = row(session("b").cwd("/home/acct/x\u{200B}app"), "dé\u{200B}v");
+    let dest = Destination::of(&escaped, None);
+    assert_eq!(
+        destination_positions(&dest, "dv:app"),
+        (vec![0, 10], vec![11, 12, 13])
+    );
 }
 
 // ---- The window ----------------------------------------------------------------------------------------------------
@@ -1868,6 +1946,65 @@ fn the_new_row_follows_the_matches_and_is_selected_when_nothing_matches(cx: &mut
     );
 }
 
+/// A home prefix used to put unrelated sessions ahead of New. Both supported home spellings
+/// must leave New selected for a hidden word. An explicit path still picks the right session.
+#[gpui::test]
+fn hidden_home_words_leave_new_selected(cx: &mut TestAppContext) {
+    let mut main = open_main(cx, fleet());
+    let read = main.open_switcher();
+    main.answer(
+        read,
+        &[
+            session("a")
+                .title("fix login")
+                .host_name("devbox")
+                .cwd("/home/acct/src"),
+            session("b")
+                .title("fix login")
+                .host_name("build")
+                .cwd("/Users/acct/src"),
+        ],
+        false,
+    );
+    assert_eq!(drawn_rows(&frame(main.cx)), ["a", "b"]);
+    for word in ["home", "users", "acct"] {
+        set_query(main.cx, word);
+        assert_eq!(
+            listed(main.cx),
+            (Vec::new(), Some(NEW_ROW_ID.into())),
+            "{word}"
+        );
+    }
+    for query in ["login devbox", "devbox:~/src", "/home/acct/src"] {
+        set_query(main.cx, query);
+        assert_eq!(
+            listed(main.cx),
+            (vec!["a".into()], Some("a".into())),
+            "{query}"
+        );
+    }
+}
+
+/// A host called tl must never take over the template prefix, even when the rest of the
+/// query is a folder on that very host.
+#[gpui::test]
+fn a_leading_tl_still_searches_templates_on_a_host_named_tl(cx: &mut TestAppContext) {
+    let mut main = open_main(cx, template_fleet(None));
+    let read = main.open_switcher();
+    main.answer(
+        read,
+        &[session("a").host_name("tl").cwd("/home/acct/src")],
+        false,
+    );
+    set_query(main.cx, "l:~/src");
+    assert_eq!(drawn_rows(&frame(main.cx)), ["a"]);
+    set_query(main.cx, "tl:~/src");
+    let nodes = frame(main.cx);
+    assert!(drawn_rows(&nodes).is_empty());
+    assert!(node(&nodes, NEW_ROW_ID).is_none());
+    assert!(node(&nodes, "quick-switcher-templates-empty").is_some());
+}
+
 /// R-3MAZA: "A leading `tl:` (case-insensitive) replaces sessions and the New row with matching templates".
 /// Offered there, the New row would name a session after a template search. Specified, with no template collection:
 /// with `tl:claude`, `TL:claude` and `  Tl:` (spaces around) as the query there is no New row, and Enter opens
@@ -2898,7 +3035,8 @@ fn an_environment_sessions_host_mark_names_its_provider(cx: &mut TestAppContext)
 /// Specified, over a sandbox, a sandbox with the alias `scratchpad`, a container and sessions on ordinary hosts: each
 /// environment's row draws its label, and an ordinary row the helm's host name. `dev sandbox` finds both sandboxes.
 /// The generated name finds its own session and the alias the aliased one, and the drawn label then has no marks, while
-/// `dev sandbox` marks all of it. A match by the replaced name ranks as any host match: after a title match, and level
+/// `dev sandbox` marks both words. A joined word can use either name, but only the visible parts get marks.
+/// A match by the replaced name ranks as any host match: after a title match, and level
 /// with equally good directory matches, so activity alone orders it among them, a more recent one before it and an
 /// older one after.
 #[gpui::test]
@@ -2965,6 +3103,14 @@ fn an_environment_session_is_found_by_its_label_and_by_the_name_it_replaces(
         found("s c r a t c h p a d"),
         ["titled", "recent", "aliased", "folder"]
     );
+    for (query, expected) in [
+        ("sandbox:/work", vec!["own", "aliased"]),
+        ("scratchpad:/work", vec!["aliased"]),
+        ("fh-9d41:/work", vec!["box"]),
+    ] {
+        set_query(main.cx, query);
+        assert_eq!(drawn_rows(&frame(main.cx)), expected, "{query}");
+    }
     let switcher = switcher(main.cx);
     main.cx.update(|_, cx| {
         let Read::Loaded(list) = &switcher.read(cx).read else {
@@ -2972,7 +3118,7 @@ fn an_environment_session_is_found_by_its_label_and_by_the_name_it_replaces(
         };
         let store = crate::session::current_store(cx).expect("the premise: a store");
         let collections = store.read(cx).collections();
-        let whole: Vec<usize> = (0.."dev sandbox".len()).collect();
+        let whole: Vec<usize> = (0..3).chain(4..11).collect();
         for (key, query, expected) in [
             ("own", "dev sandbox", whole.clone()),
             ("own", "7c2e", vec![]),
@@ -2980,10 +3126,16 @@ fn an_environment_session_is_found_by_its_label_and_by_the_name_it_replaces(
             ("aliased", "scratchpad", vec![]),
         ] {
             let row = list.sessions.iter().find(|row| row.info.id == key);
-            let name = host_name(row.expect("listed"), Some(collections)).expect("a name");
+            let row = row.expect("listed");
+            let name = host_name(row, Some(collections)).expect("a name");
             assert_eq!(name.raw(), "dev sandbox", "{key}");
-            let marks = mark_positions(name.raw(), name.raw(), query);
+            let dest = Destination::of(row, Some(collections));
+            let marks = destination_positions(&dest, query).0;
             assert_eq!(marks, expected, "{key} for {query}");
+            assert_eq!(
+                destination_positions(&dest, &format!("{}:/work", row.host_name)),
+                (vec![], (0..5).collect())
+            );
         }
     });
 }
@@ -3230,7 +3382,12 @@ fn the_local_hosts_name_is_marked_where_it_matched() {
     let row = row(session("a").host(1), LOCAL_NAME);
     let store = crate::session_list::tests::collections(vec![hosts(&[local()])]);
     let name = row_host_name(&row, Some(&store)).expect("the row names its host");
-    let marked = |query| mark_positions(name.raw(), name.raw(), query);
+    let dest = Destination::of(&row, Some(&store));
+    assert_eq!(dest.host.raw(), name.raw());
+    let marked = |query| destination_positions(&dest, query).0;
     assert_eq!(marked("local"), (0..5).collect::<Vec<_>>());
-    assert_eq!(marked("this machine"), (7..19).collect::<Vec<_>>());
+    assert_eq!(
+        marked("this machine"),
+        (7..11).chain(12..19).collect::<Vec<_>>()
+    );
 }

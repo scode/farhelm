@@ -5160,9 +5160,6 @@ consequences.
   is replaced by a directory and the user launches there, New can still offer the old folder's setups while hiding the
   new one.
 
-- [`trailing-switcher-ties-leave-visible-matching.md`](trailing-switcher-ties-leave-visible-matching.md) — Searching for
-  a folder with the same name as the account can show the matching folder without highlighting any letters.
-
 - [`trailing-agent-change-reversal-within-sequence.md`](trailing-agent-change-reversal-within-sequence.md) — A stale
   taken-name reply can skip a free checkout name.
 
