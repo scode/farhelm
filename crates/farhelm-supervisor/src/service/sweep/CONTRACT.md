@@ -134,9 +134,10 @@ behind these promises are in this module's INTERNALS.
 
 - R-JGQCF: Before recording intent or signalling, Stop checks every requested guard (verified no-tabs, authoritative
   exit for ended-agent including direct Error with `agent_ended`, same failed run for non-ended direct Error, and the
-  independent check for a working agent when requested). Uncertainty about even a hidden tab refuses (detail). A matched
-  failed run still requires Delete's guarded host checks under the request's tab coverage (R-FECXS, R-JTD92). Only the
-  app's single-session override can bypass a failed run the supervisor cannot identify (R-9BG71).
+  independent check for a working agent when requested). With `refuse_if_tabs_open`, uncertainty about even a hidden tab
+  refuses (R-EQ4P1 limit in detail). A matched failed run still requires Delete's guarded host checks under the
+  request's tab coverage (R-FECXS, R-JTD92). Only the app's single-session override can bypass a failed run the
+  supervisor cannot identify (R-9BG71).
 - R-2ABHP: Agent-approved Stop is otherwise unrestricted, but every Stop refuses an unconfirmed launch with no main
   terminal (`terminal_less_launch_may_be_live`).
 - R-EY962: Stop guards require compatible peers. Protocol 70 gates the tab and ended-agent flags, protocol 104 gates
@@ -598,12 +599,19 @@ enforced_by: test:/crates/farhelm-supervisor/src/service/sweep.rs::a_sweep_passe
 
 Stop checks each requested guard under the lifecycle claim before recording intent or signalling anything (R-9BG71).
 `StopSession.refuse_if_tabs_open` requires a successful listing with no open tabs. A tab hidden because its socket
-disappeared still counts as open until its host is confirmed gone or its shell has exited. `refuse_if_agent_running`
-requires authoritative evidence that the agent has ended, including for an entry without a terminal. `refuse_if_working`
-independently refuses to stop a live agent reporting work under Restart's rule (R-ZHVGQ). Use the supervisor's current
-reading, including work in the background while a directly integrated agent waits for an answer. Read that agent's
-foreground and background activity together from its core while there is one. A refusal leaves the agent and all its
-tabs alone. All three flags default to false on the wire and are omitted when false.
+disappeared still counts as open until its host is confirmed gone or its shell has exited. This covers both placeholders
+and adopted tabs.
+
+Removing a live tab's private socket file externally is unsupported (R-EQ4P1). On Stop, only `refuse_if_tabs_open`
+checks for hidden tabs. A Stop that counts another visible tab and leaves that flag false skips this check and can end
+the hidden live shell too. Automatic cleanup's live placeholder check also excludes adopted tabs whose sockets were
+removed (R-7FHN1).
+
+`refuse_if_agent_running` requires authoritative evidence that the agent has ended, including for an entry without a
+terminal. `refuse_if_working` independently refuses to stop a live agent reporting work under Restart's rule (R-ZHVGQ).
+Use the supervisor's current reading, including work in the background while a directly integrated agent waits for an
+answer. Read that agent's foreground and background activity together from its core while there is one. A refusal leaves
+the agent and all its tabs alone. All three flags default to false on the wire and are omitted when false.
 
 A direct agent can keep running after its protocol fails. The app sends `failed_run` for a direct-agent Error whose
 listing does not show `agent_ended`; one listed with it takes the ended-agent guard like any ended agent. `failed_run`,

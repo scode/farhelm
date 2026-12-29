@@ -69,9 +69,6 @@ consequences.
   folder now occupies the selected app's old location, the new instructions tell the user to delete that folder after
   restarting.
 
-- [`trailing-stop-end-older-live-shell.md`](trailing-stop-end-older-live-shell.md) — Stop can warn about one open tab
-  and kill two, including work in a previously used tab that temporarily vanished from the list.
-
 - [`trailing-automatic-cleanup-end-live-adopted.md`](trailing-automatic-cleanup-end-live-adopted.md) — A temporary
   disconnect followed by a missing socket can cause Farhelm to terminate a shell and its work on its own while the
   original host is still alive.

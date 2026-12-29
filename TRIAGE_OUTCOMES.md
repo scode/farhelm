@@ -378,24 +378,6 @@
   form).
 - Execution: planned in `plans/queue/launcher-yolo-visible-before-enter.md`
 
-## trailing-stop-end-older-live-shell.md
-
-- Outcome: `fix spec`
-- Assessment: Confirmed code path on main (`2f226eacb`) in
-  `crates/farhelm-supervisor/src/service/core/host_tabs.rs:216-226, 1375-1421, 1515-1585, 1763-1825`,
-  `service/handlers.rs:878, 1333-1336`, and `service/core.rs:16404-16503`, not run live. Trigger requires external
-  deletion of a live tab's private socket file (`R-EQ4P1`), which no shipped Farhelm action performs. Bucket: `highest`
-  if reachable (`other` under `R-EQ4P1`).
-- Decision: One question settled 2 findings: "Live shell tab whose private connection file disappears: should Farhelm
-  keep guarding against killing it, or treat a missing file as unsupported?" The maintainer chose "Treat missing private
-  connection files as unsupported in the specification" on 2026-12-28. For this finding that means `fix spec` (clarify
-  `R-JGQCF` / `R-7FHN1` under `CONTRACT/terminal-core.md` R-EQ4P1).
-- Completion criteria: Clarify `crates/farhelm-supervisor/src/service/sweep/CONTRACT.md` R-JGQCF and
-  `crates/farhelm-supervisor/src/service/core/host_launch/INTERNALS.md` R-7FHN1 that external removal of a live tab's
-  private socket file is unsupported under `R-EQ4P1` (arbitrary corruption of Farhelm-owned state), and that the
-  existing partial checks do not extend to Stop with another visible tab or already-adopted tabs.
-- Execution: planned in `plans/queue/highest-triage-spec-clarifications.md`
-
 ## trailing-automatic-cleanup-end-live-adopted.md
 
 - Outcome: `fix spec`
