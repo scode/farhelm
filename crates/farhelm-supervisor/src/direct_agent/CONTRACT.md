@@ -696,23 +696,23 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
   actions and engages the lost-tool-state guard alongside its warning; evicting a running call past 256 there also
   engages it, keeping the remaining tracked calls' actions intact); a gap steps the count request IDs come from; a gap
   in a ready session retires unanswered mode and setting changes with a warning, as does a stop that names them
-  (R-HCKBW), a switch to a mode that does not ask counting as made (older checkpoints, title mismatch, post-gap read,
-  and ignored `rawInput` and `_meta` in detail). Omit optional times before refusing an otherwise admissible request for
-  size.
+  (R-HCKBW), keeping any possible bypass warning without confirming the mode (older checkpoints, title mismatch,
+  post-gap read, and ignored `rawInput` and `_meta` in detail). Omit optional times before refusing an otherwise
+  admissible request for size.
 
 **The protocol**
 
 - R-A6JEC: Codex checks the gateway, provider, instructions and effective permissions before accepting a root. Resume
   only the verified target, holding the launch prompt behind any automatic goal turn. Model and effort picks apply to
-  the next user turn. Save them only on confirmation (detail). On ACP apply mode, model and effort before the first turn
-  and after `/clear` (a model or effort the agent does not offer is a warning: R-ZE9PQ). Save the active pair on an
-  accepted `/model` or `/effort`. When plain Restart carries it, its exact IDs replace both launch selectors (an absent
-  ID leaves that setting to the agent), and a fallback at Restart or `/clear` updates it only when setup finishes
-  normally. Warn when any setting answer, the user's own included, reports another value or omits the requested choice,
-  or, for the user's own mode change, does not say which mode is active. A named start continues by resume or load or
-  fails (uncontinuable runs capture nothing new and withdraw Restart of that launch; unusable or >128 B opening IDs, a
-  resume or load answered with another conversation, and a protocol version other than 1 fail; load replay, superseded
-  changes and answer order in detail).
+  the next user turn. Save them only on confirmation (detail). On ACP restore launch permissions on clear and apply
+  mode, model and effort before the first turn and after `/clear` (a model or effort the agent does not offer is a
+  warning: R-ZE9PQ). Save the active pair on an accepted `/model` or `/effort`. When plain Restart carries it, its exact
+  IDs replace both launch selectors (an absent ID leaves that setting to the agent), and a fallback at Restart or
+  `/clear` updates it only when setup finishes normally. Warn when any setting answer, the user's own included, reports
+  another value or omits the requested choice, or, for the user's own mode change, does not say which mode is active. A
+  named start continues by resume or load or fails (uncontinuable runs capture nothing new and withdraw Restart of that
+  launch; unusable or >128 B opening IDs, a resume or load answered with another conversation, and a protocol version
+  other than 1 fail; load replay, superseded changes and answer order in detail).
 - R-GB1W8: Codex keeps client and server IDs separate and fails on ambiguous messages or unanswered setup requests. Keep
   routine MCP startup quiet. Show failures once per attempt and root warnings safely. For unknown root updates give one
   compatibility notice and log only a safe method identifier (detail). Codex accepts only a consistent latest-call
@@ -735,15 +735,17 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
   agreed permissions during a session, withholding prompts and grants and interrupting the active root turn. A refused
   candidate leaves the existing root in place. Preserve run-long warnings across adoption even after a later
   restriction.
-- R-BWGME: `/clear` opens a fresh conversation (resetting the transcript and detaching viewers to attach again) only on
-  a ready run with an idle root and no held prompt, never resending the initial prompt. A refusal gives the reason and
-  changes nothing. Background work can continue across the switch, with a warning. Until the agent names the new
-  conversation, refuse a viewer's prompt by ID. The app holds messages typed then and gives them back if no new
-  conversation opens (R-A70GF). The switch is published only once a reconnect can recover it even if the host's journal
-  lost the agent's answer. After that, prompts and Restart never revert to the prior conversation, except an ACP Restart
-  that chose its conversation before the switch (R-BPTZ2). Keep the prompt record and clear the old conversation's
-  undelivered list (R-ACCKR). The fresh snapshot also reports each input lost during recovery (R-650Q4) (in-flight
-  prompts and permission requests in detail).
+- R-BWGME: Refuse a clear during an unresolved permission switch. When clearing changes permissions, require the
+  disclosed launch setting. Keep the old conversation on refusal. Verify required launch setup before releasing fresh
+  work, failing visibly on uncertainty. `/clear` opens a fresh conversation (resetting the transcript and detaching
+  viewers to attach again) only on a ready run with an idle root and no held prompt, never resending the initial prompt.
+  A refusal gives the reason and changes nothing. Background work can continue across the switch, with a warning. Until
+  the agent names the new conversation, refuse a viewer's prompt by ID. The app holds messages typed then and gives them
+  back if no new conversation opens (R-A70GF). The switch is published only once a reconnect can recover it even if the
+  host's journal lost the agent's answer. After that, prompts and Restart never revert to the prior conversation, except
+  an ACP Restart that chose its conversation before the switch (R-BPTZ2). Keep the prompt record and clear the old
+  conversation's undelivered list (R-ACCKR). The fresh snapshot also reports each input lost during recovery (R-650Q4)
+  (in-flight prompts and permission requests in detail).
 
 **Viewers and other agents**
 
@@ -774,23 +776,25 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
   Codex, check each file against this session's completed uploads at acceptance and again at handoff, even after
   adoption. Check the model's media support at dispatch. Only a typed command from the current viewer can change live
   permissions.
-- R-D4659: (Dormant: R-JWP00) Delivered prompts go immediately to sessions that split turns unless held (R-S4ME6,
-  R-BWGME), else wait in the runtime's prompt queue (R-ACCKR) unless retracted, and refuse past its bounds or while
-  waiting, ended, backpressured, or unreadable (detail).
+- R-D4659: (Dormant: R-JWP00) Refuse another agent's prompt before queueing during a live ACP permission change.
+  Otherwise delivered prompts go immediately to sessions that split turns unless held (R-S4ME6, R-BWGME), else wait in
+  the runtime's prompt queue (R-ACCKR) unless retracted, and refuse past its bounds or while waiting, ended,
+  backpressured, or unreadable (detail).
 - R-S4ME6: A steer joins the turn the viewer saw, keeping its clock, or comes back without starting a turn. Explicit
   Queue waits for a new turn. Child requests and nonblocking forms hold neither back. For agents that split, a prompt
   during a turn ends the open turn as superseded (with no `finished_at_ms`) in the same step and starts the new one
   (carrying over running tool calls), except while a permission request or a form is pending or after a cancel (detail).
-- R-ACCKR: Prompts the agent cannot take yet wait in one queue in arrival order (steers go first during their turn, up
-  to 16 prompts and 128 KiB, refusing past either). Each keeps one ID across queue updates, release and adoption. Every
-  change reaches live viewers as one whole-queue update. Record every open prompt and the 64 most recently accepted
-  settled ones by prompt ID in acceptance order, tracking which an accepted checkpoint holds. Refuse repeated IDs still
-  in the record or undelivered list and new prompts while 64 or more sent prompts lack evidence of a read (evidence and
-  settlement in detail). Return protocol refusals and expired steers by ID to the sending attachment if still present.
-  Keep other prompts the agent did not get or may not have got, with their text and file paths, in a separate list
-  across Restart. Warn for each prompt, distinguishing possible from certain loss and quoting its escaped start when
-  available. Count its files and advise adding only those missing on recall. Give totals for several prompts together
-  (bounds and accepted gaps in detail).
+- R-ACCKR: During a live ACP permission change refuse new prompts from every sender before queueing, by ID where
+  applicable. Otherwise prompts the agent cannot take yet wait in one queue in arrival order (steers go first during
+  their turn, up to 16 prompts and 128 KiB, refusing past either). Each keeps one ID across queue updates, release and
+  adoption. Every change reaches live viewers as one whole-queue update. Record every open prompt and the 64 most
+  recently accepted settled ones by prompt ID in acceptance order, tracking which an accepted checkpoint holds. Refuse
+  repeated IDs still in the record or undelivered list and new prompts while 64 or more sent prompts lack evidence of a
+  read (evidence and settlement in detail). Return protocol refusals and expired steers by ID to the sending attachment
+  if still present. Keep other prompts the agent did not get or may not have got, with their text and file paths, in a
+  separate list across Restart. Warn for each prompt, distinguishing possible from certain loss and quoting its escaped
+  start when available. Count its files and advise adding only those missing on recall. Give totals for several prompts
+  together (bounds and accepted gaps in detail).
 
 ## Rules
 
@@ -2309,11 +2313,13 @@ the start. The failed session accepts no further work.
 
 **ACP.**
 
-For Antigravity (Farhelm), read permission modes only from the `configOptions` entry with ID `mode`, regardless of its
-optional category. Use `session/set_config_option` for both mode and configuration inputs that change it. Ignore
-deprecated `modes` and `current_mode_update` silently. Finish any `SetMode` step or request an earlier supervisor saved
-in a checkpoint (R-AE47K). For that legacy request only, a successful `session/set_mode` reply confirms the requested
-mode even with an empty result.
+For Antigravity (Farhelm), offer advertised modes in order only while ready and idle with no waiting prompt, permission
+request, form or setting change. A native choice cannot disable Skip permissions. Stopping the wait cannot undo the
+request. Read permission modes only from the `configOptions` entry with ID `mode`, regardless of its optional category.
+Use `session/set_config_option` for both mode and configuration inputs that change it. Ignore deprecated `modes` and
+`current_mode_update` silently. Finish any `SetMode` step or request an earlier supervisor saved in a checkpoint
+(R-AE47K). For that legacy request only, a successful `session/set_mode` reply confirms the requested mode even with an
+empty result.
 
 The opening reply (`session/new`, `session/resume` or `session/load`) establishes the starting mode. A
 `config_option_update` during opening can be replayed history, so it neither establishes Guarded nor latches YOLO.
@@ -2326,9 +2332,9 @@ As a maintainer-confirmed exception to R-K9N6P, count a listed mode as unrestric
 `bypass`, `skip` or `dangerous`, ignoring ASCII case. This rules it out for Guarded even if its ID otherwise qualifies.
 The observed YOLO mark is best effort and for display only (R-SGT28, R-9K96Q). If the user requests a switch to such a
 mode and the agent answers successfully with just `{}` or with `configOptions` listing `mode` without a current value,
-count the switch as made and record its ID as current unless a later pending change supersedes it (R-A6JEC). A
-replacement `configOptions` list that drops `mode` gives no such evidence. The prompt strip shows the current mode only
-while the agent lists it (R-QHC43).
+keep a possible bypass warning without recording the requested ID as current. Only a matching current value confirms a
+live choice. Keep the earlier inference for legacy requests (R-A6JEC). A replacement `configOptions` list that drops
+`mode` gives no such evidence. The prompt strip shows the current mode only while the agent lists it (R-QHC43).
 
 The latch fires whether the agent or the user changed the mode (R-X3YRS), or lost output left a switch the user asked
 for unanswered (R-2G0T3), or the user stopped waiting for its answer (R-HCKBW), and holds for the rest of the run, a

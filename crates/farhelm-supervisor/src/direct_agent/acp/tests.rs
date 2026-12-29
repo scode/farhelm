@@ -2389,7 +2389,16 @@ fn guarded_mode_changes_leave_saved_choices_alone() {
         assert_eq!(agent.methods()[1], "session/resume");
         for session in ["c-42", "s2"] {
             if session == "s2" {
-                agent.input(DirectAgentInput::NewConversation).unwrap();
+                // The first setup left Default in effect. Clearing tries
+                // Auto again, so the viewer must see that change first.
+                let offer = agent.driver.permission_offer(&agent.plan).unwrap();
+                assert_eq!(offer.restore_on_clear.unwrap().id, "auto");
+                assert!(agent.input(DirectAgentInput::NewConversation).is_err());
+                live_change(
+                    &mut agent,
+                    farhelm_proto::direct_agent::permissions::PermissionTarget::RestoreOnClear,
+                )
+                .unwrap();
                 agent.answer(
                     "session/new",
                     json!({"sessionId":session,"configOptions":options}),
@@ -5310,6 +5319,336 @@ fn restoring_reads_stream_parts_tolerantly_and_frozen_parts_strictly() {
     assert!(restored.view().meta.modes.is_empty());
     saved["surprise"] = json!(1);
     assert!(AcpDriver::restore(&ADAPTER, saved).is_err());
+}
+
+/// Exercise the same typed change the runtime admits after comparing
+/// the viewer and revision. The driver owns native eligibility and timing.
+fn live_change(
+    agent: &mut Agent,
+    target: farhelm_proto::direct_agent::permissions::PermissionTarget,
+) -> Result<(), String> {
+    use farhelm_proto::direct_agent::permissions::*;
+    let mut out = agent.live_step();
+    let result = agent.driver.change_permission(
+        &PermissionChange {
+            request: [7; 16],
+            binding: PermissionBinding {
+                viewer: [1; 16],
+                run: [2; 16],
+                conversation: 0,
+                revision: 1,
+            },
+            target,
+        },
+        &agent.plan,
+        &mut out,
+    );
+    agent.take(out);
+    result
+}
+
+/// The skip flag is a launch fact. A missing or safer native report
+/// cannot turn it off, and the menu cannot invent a missing Auto.
+#[test]
+fn live_permissions_show_startup_bypass_even_without_a_mode() {
+    use farhelm_proto::direct_agent::permissions::*;
+    let mut agent = Agent::new(plan());
+    agent.open(json!({}), json!({}));
+    let offer = agent.driver.permission_offer(&agent.plan).unwrap();
+    assert!(offer.summary.launch_bypass);
+    assert!(offer.current.is_none());
+    assert!(!offer.summary.guarded(false));
+    let mut mode = mode_option("default");
+    mode["options"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|o| o["value"] != "auto" && o["value"] != "yolo");
+    agent.update(json!({"sessionUpdate":"config_option_update","configOptions":[mode]}));
+    let offer = agent.driver.permission_offer(&agent.plan).unwrap();
+    assert_eq!(
+        offer
+            .choices
+            .iter()
+            .map(|c| c.id.as_str())
+            .collect::<Vec<_>>(),
+        ["default", "plan", "accept-edits"]
+    );
+    assert_eq!(offer.choices[1].risk, PermissionRisk::Unknown);
+    assert_eq!(offer.choices[2].risk, PermissionRisk::Unknown);
+    live_change(&mut agent, PermissionTarget::Choose("plan".into())).unwrap();
+    agent.answer(
+        "session/set_config_option",
+        json!({"configOptions":[mode_option("plan")]}),
+    );
+    let offer = agent.driver.permission_offer(&agent.plan).unwrap();
+    assert_eq!(offer.current.as_deref(), Some("plan"));
+    assert!(offer.summary.launch_bypass);
+    assert!(!offer.summary.guarded(false));
+}
+
+/// A lost response can leave the process unrestricted. No sender can
+/// queue a prompt while waiting and a retired reply cannot confirm a pick.
+#[test]
+fn live_permissions_never_infer_a_bypass_from_silence() {
+    use farhelm_proto::direct_agent::permissions::*;
+    for outcome in ["stop", "gap", "bare", "exit"] {
+        let mut agent = idle(LaunchPlan {
+            guarded: true,
+            ..plan()
+        });
+        live_change(&mut agent, PermissionTarget::Choose("yolo".into())).unwrap();
+        let id = agent.expect_request("session/set_config_option");
+        let offer = agent.driver.permission_offer(&agent.plan).unwrap();
+        assert!(offer.summary.pending_elevation);
+        assert_eq!(offer.pending.unwrap().request, [7; 16]);
+        assert!(agent.input(prompt("wait")).is_err());
+        assert!(agent.driver.state.queued.is_empty());
+        assert!(agent.input(DirectAgentInput::NewConversation).is_err());
+        assert!(live_change(&mut agent, PermissionTarget::Choose("plan".into())).is_err());
+        agent.events.clear();
+        match outcome {
+            "stop" => agent
+                .input(DirectAgentInput::Stop {
+                    target: StopTarget::Pending {
+                        id: id.as_u64().unwrap(),
+                    },
+                })
+                .unwrap(),
+            "gap" => agent.gap(),
+            "exit" => agent.end(),
+            _ => agent.answer("session/set_config_option", json!({})),
+        }
+        assert!(!warnings(&agent).is_empty());
+        agent.line(
+            json!({"jsonrpc":"2.0","id":id,"result":{"configOptions":[mode_option("yolo")]}}),
+        );
+        let offer = agent.driver.permission_offer(&agent.plan).unwrap();
+        assert!(offer.pending.is_none());
+        assert!(offer.current.is_none());
+        assert!(offer.summary.possible_bypass);
+        assert!(!offer.summary.observed_unrestricted);
+        assert!(!offer.summary.guarded(false));
+        let restored = AcpDriver::restore(&ADAPTER, agent.driver.save()).unwrap();
+        assert!(
+            restored
+                .permission_offer(&agent.plan)
+                .unwrap()
+                .summary
+                .possible_bypass
+        );
+    }
+}
+
+/// A refusal leaves the old setting intact. A different current value
+/// is evidence of that value alone, even when the RPC succeeded.
+#[test]
+fn live_permissions_distinguish_refusal_conflict_and_wrong_session() {
+    use farhelm_proto::direct_agent::permissions::PermissionTarget;
+    for outcome in ["refused", "conflict", "other session"] {
+        let mut agent = idle(LaunchPlan {
+            guarded: true,
+            ..plan()
+        });
+        let previous = agent.driver.permission_offer(&agent.plan).unwrap().current;
+        live_change(&mut agent, PermissionTarget::Choose("plan".into())).unwrap();
+        agent.events.clear();
+        let expected = match outcome {
+            "refused" => {
+                agent.fail("session/set_config_option", "policy refused");
+                previous
+            }
+            "conflict" => {
+                agent.answer(
+                    "session/set_config_option",
+                    json!({"configOptions":[mode_option("accept-edits")]}),
+                );
+                Some("accept-edits".to_string())
+            }
+            _ => {
+                agent.answer(
+                    "session/set_config_option",
+                    json!({"sessionId":"other","configOptions":[mode_option("plan")]}),
+                );
+                None
+            }
+        };
+        let offer = agent.driver.permission_offer(&agent.plan).unwrap();
+        assert_eq!(offer.current, expected);
+        assert!(offer.pending.is_none());
+        assert!(!warnings(&agent).is_empty());
+    }
+}
+
+/// Losing a report before the first selection is different from
+/// adopting an old build that never validated the menu.
+#[test]
+fn live_permissions_keep_uncertainty_before_the_first_pick() {
+    for gap in [false, true] {
+        let mut agent = idle(LaunchPlan {
+            guarded: true,
+            ..plan()
+        });
+        if gap {
+            agent.gap();
+        } else {
+            let mut bad = mode_option("auto");
+            bad["options"][1]["value"] = json!("default");
+            agent.update(json!({"sessionUpdate":"config_option_update","configOptions":[bad]}));
+        }
+        let driver = AcpDriver::restore(&ADAPTER, agent.driver.save()).unwrap();
+        let offer = driver
+            .permission_offer(&agent.plan)
+            .expect("show uncertainty");
+        assert!(offer.current.is_none() && offer.unavailable.is_some());
+        assert!(!offer.summary.guarded(false));
+        agent.driver = driver;
+        agent
+            .input(DirectAgentInput::NewConversation)
+            .expect("loss alone does not require restoration");
+    }
+}
+
+/// A report can name a new mode while withdrawing its usable choices.
+/// That mode cannot authorize a pick, but it still affects what clear
+/// would restore. A second malformed report must not erase the warning.
+#[test]
+fn live_permissions_change_and_lose_the_menu_together() {
+    for guarded in [true, false] {
+        for mode in ["plan", "yolo"] {
+            let mut agent = idle(LaunchPlan { guarded, ..plan() });
+            let mut bad = mode_option(mode);
+            bad["options"][1]["value"] = json!("default");
+            for _ in 0..2 {
+                agent.update(
+                    json!({"sessionUpdate":"config_option_update","configOptions":[bad.clone()]}),
+                );
+                let offer = agent.driver.permission_offer(&agent.plan).unwrap();
+                assert!(offer.current.is_none() && offer.unavailable.is_some());
+                assert!(offer.restore_on_clear.is_some());
+                assert!(agent.input(DirectAgentInput::NewConversation).is_err());
+            }
+        }
+    }
+}
+
+/// Keep the in-flight request readable across adoption. The saved
+/// opening mode governs clear even after the agent switches to Plan.
+#[test]
+fn live_permissions_pin_pending_checkpoint() {
+    use farhelm_proto::direct_agent::permissions::PermissionTarget::Choose;
+    let mut agent = idle(LaunchPlan {
+        guarded: false,
+        ..plan()
+    });
+    live_change(&mut agent, Choose("plan".into())).unwrap();
+    let mut saved = agent.driver.save();
+    let frozen = json!({"valid":true, "observed":false, "possible":false,
+        "opening":"default", "request":[7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7], "changed":false});
+    assert_eq!(saved["live_modes"], frozen);
+    saved["live_modes"] = frozen;
+    agent.driver = AcpDriver::restore(&ADAPTER, saved).unwrap();
+    agent.answer(
+        "session/set_config_option",
+        json!({"configOptions":[mode_option("plan")]}),
+    );
+    let offer = agent.driver.permission_offer(&agent.plan).unwrap();
+    assert_eq!(offer.restore_on_clear.unwrap().id, "default");
+    assert!(offer.pending.is_none() && offer.summary.launch_bypass);
+}
+
+/// A change reported independently of a click still needs disclosure.
+/// Returning to the opening policy removes the need for special consent.
+#[test]
+fn live_permissions_compare_clear_with_the_launch_policy() {
+    use farhelm_proto::direct_agent::permissions::PermissionTarget::*;
+    for guarded in [true, false] {
+        let mut agent = idle(LaunchPlan { guarded, ..plan() });
+        let launch = if guarded { "auto" } else { "default" };
+        agent.update(mode_update("plan"));
+        let offer = agent.driver.permission_offer(&agent.plan).unwrap();
+        assert_eq!(offer.restore_on_clear.unwrap().id, launch);
+        assert!(agent.input(DirectAgentInput::NewConversation).is_err());
+        live_change(&mut agent, Choose(launch.into())).unwrap();
+        agent.answer(
+            "session/set_config_option",
+            json!({"configOptions":[mode_option(launch)]}),
+        );
+        assert!(
+            agent
+                .driver
+                .permission_offer(&agent.plan)
+                .unwrap()
+                .restore_on_clear
+                .is_none()
+        );
+        agent.input(DirectAgentInput::NewConversation).unwrap();
+    }
+}
+
+/// The disclosure authorizes restoration for one conversation only.
+/// An invalid menu or busy session cannot turn clear into a side door.
+#[test]
+fn live_permissions_restore_only_with_a_valid_idle_offer() {
+    use farhelm_proto::direct_agent::permissions::PermissionTarget::*;
+    for outcome in ["invalid", "busy", "refused", "success", "missing"] {
+        let mut agent = idle(LaunchPlan {
+            guarded: true,
+            ..plan()
+        });
+        live_change(&mut agent, Choose("plan".into())).unwrap();
+        agent.answer(
+            "session/set_config_option",
+            json!({"configOptions":[mode_option("plan")]}),
+        );
+        let offer = agent.driver.permission_offer(&agent.plan).unwrap();
+        assert_eq!(offer.restore_on_clear.unwrap().id, "auto");
+        assert!(agent.input(DirectAgentInput::NewConversation).is_err());
+        match outcome {
+            "invalid" => {
+                let mut bad = mode_option("plan");
+                bad["options"][1]["value"] = json!("default");
+                agent.update(json!({"sessionUpdate":"config_option_update","configOptions":[bad]}));
+            }
+            "busy" => agent.input(prompt("working")).unwrap(),
+            _ => {}
+        }
+        if matches!(outcome, "invalid" | "busy") {
+            let before = agent.sent.len();
+            assert!(live_change(&mut agent, RestoreOnClear).is_err());
+            assert!(agent.input(DirectAgentInput::NewConversation).is_err());
+            assert_eq!(agent.sent.len(), before);
+            continue;
+        }
+        live_change(&mut agent, RestoreOnClear).unwrap();
+        if outcome == "refused" {
+            agent.fail("session/new", "unavailable");
+            assert_eq!(
+                agent
+                    .driver
+                    .permission_offer(&agent.plan)
+                    .unwrap()
+                    .current
+                    .as_deref(),
+                Some("plan")
+            );
+            continue;
+        }
+        agent.answer(
+            "session/new",
+            json!({"sessionId":"s2","configOptions":[mode_option("plan")]}),
+        );
+        assert_eq!(agent.sent.last().unwrap()["params"]["value"], "auto");
+        if outcome == "missing" {
+            agent.answer("session/set_config_option", json!({}));
+            assert!(agent.input(prompt("must not escape")).is_err());
+            assert!(!warnings(&agent).is_empty());
+        } else {
+            confirm_auto(&mut agent);
+            let offer = agent.driver.permission_offer(&agent.plan).unwrap();
+            assert_eq!(offer.current.as_deref(), Some("auto"));
+            assert!(offer.restore_on_clear.is_none());
+        }
+    }
 }
 
 // ---- A fresh conversation (`/clear`) ---------------------------------------------------
@@ -11747,6 +12086,8 @@ fn pair(model: Option<&str>, effort: Option<&str>) -> Option<DirectConfigOverrid
 /// the mark that forms were offered, which no older header may hold.
 fn saved_before_forms(agent: &Agent) -> Value {
     let mut saved = agent.driver.save();
+    // A pre-8 writer could not include the mode evidence added in format 14.
+    saved.as_object_mut().unwrap().remove("live_modes");
     saved
         .as_object_mut()
         .expect("a driver object")

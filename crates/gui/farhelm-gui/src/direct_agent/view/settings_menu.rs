@@ -657,7 +657,7 @@ impl Panel {
             v.close_settings(false, window, cx);
             let sent = match run {
                 Run::Permission { binding, id } => {
-                    v.change_permission(binding, id, false, window, cx)
+                    v.change_permission(binding, Some(id), false, window, cx)
                 }
                 Run::Refuse(reason @ slash::Refusal::PermissionUnavailable(_)) => {
                     v.refusal = Some(ViewRefusal::Slash(reason));

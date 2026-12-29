@@ -136,8 +136,12 @@ pub(super) enum Frame {
     PermissionUnavailable,
     PermissionNoMatch,
     PermissionBypass,
+    PermissionAgyAfter,
     PermissionSlash,
     PermissionAgySlash,
+    /// After a native change the launch bypass still applies. Clear
+    /// must disclose the restoration before accepting a fresh Enter.
+    PermissionAgyClear,
     /// Focus on a different row must leave the reported check in place.
     ModelKeyboard,
     /// An agent can report a model without advertising any choices.
@@ -186,11 +190,15 @@ impl Frame {
     fn draft(self) -> Option<&'static str> {
         match self {
             Self::PromptOpening => Some(""),
-            Self::PermissionNoMatch | Self::PermissionSlash | Self::PermissionAgySlash => Some(""),
+            Self::PermissionNoMatch
+            | Self::PermissionSlash
+            | Self::PermissionAgySlash
+            | Self::PermissionAgyClear => Some(""),
             Self::PermissionPreview
             | Self::PermissionStaged
             | Self::PermissionUnavailable
             | Self::PermissionBypass
+            | Self::PermissionAgyAfter
             | Self::ModelPreview
             | Self::ModelKeyboard
             | Self::ModelUnavailable
@@ -253,7 +261,9 @@ pub(super) fn setup(state: &SceneState, frame: Frame, cx: &mut App) {
         | Frame::ModelDuringWork
         | Frame::CodexEffort => direct_sessions_for(farhelm_proto::LaunchHarness::CodexDirect),
         Frame::PermissionBypass
+        | Frame::PermissionAgyAfter
         | Frame::PermissionAgySlash
+        | Frame::PermissionAgyClear
         | Frame::EffortPreview
         | Frame::AntigravityModel
         | Frame::ScrolledModels => {
@@ -369,7 +379,10 @@ pub(super) fn advance(state: &SceneState, window: &mut Window, cx: &mut App) -> 
     if fixture.staged.replace(true) {
         if matches!(
             frame,
-            Frame::PermissionNoMatch | Frame::PermissionSlash | Frame::PermissionAgySlash
+            Frame::PermissionNoMatch
+                | Frame::PermissionSlash
+                | Frame::PermissionAgySlash
+                | Frame::PermissionAgyClear
         ) {
             window.simulate_next_frame(cx);
             // Restoring a draft deliberately leaves the menu closed.
@@ -378,6 +391,8 @@ pub(super) fn advance(state: &SceneState, window: &mut Window, cx: &mut App) -> 
                 assert!(window.driver_insert_text(
                     if frame == Frame::PermissionNoMatch {
                         "/permission nowhere"
+                    } else if frame == Frame::PermissionAgyClear {
+                        "/clear"
                     } else {
                         "/permission "
                     },
@@ -403,6 +418,7 @@ pub(super) fn advance(state: &SceneState, window: &mut Window, cx: &mut App) -> 
                 | Frame::PermissionStaged
                 | Frame::PermissionUnavailable
                 | Frame::PermissionBypass
+                | Frame::PermissionAgyAfter
                 | Frame::ModelPreview
                 | Frame::ModelKeyboard
                 | Frame::ModelUnavailable
@@ -422,6 +438,7 @@ pub(super) fn advance(state: &SceneState, window: &mut Window, cx: &mut App) -> 
                         | Frame::PermissionStaged
                         | Frame::PermissionUnavailable
                         | Frame::PermissionBypass
+                        | Frame::PermissionAgyAfter
                 ) {
                     "direct-agent-setting-Permissions"
                 } else if matches!(
@@ -711,9 +728,11 @@ fn conversation(frame: Frame, cx: &App) -> Event {
         | Frame::PermissionStaged
         | Frame::PermissionUnavailable
         | Frame::PermissionBypass
+        | Frame::PermissionAgyAfter
         | Frame::PermissionNoMatch
         | Frame::PermissionSlash
         | Frame::PermissionAgySlash
+        | Frame::PermissionAgyClear
         | Frame::ModelPreview
         | Frame::ModelKeyboard
         | Frame::ModelUnavailable
@@ -778,16 +797,38 @@ fn conversation(frame: Frame, cx: &App) -> Event {
                     | Frame::PermissionStaged
                     | Frame::PermissionUnavailable
                     | Frame::PermissionBypass
+                    | Frame::PermissionAgyAfter
                     | Frame::PermissionNoMatch
                     | Frame::PermissionSlash
                     | Frame::PermissionAgySlash
+                    | Frame::PermissionAgyClear
             ) {
                 use farhelm_proto::direct_agent::permissions::PendingPermissionChange;
-                let mut offer = permission_fixture(codex, frame == Frame::PermissionBypass);
+                let mut offer = permission_fixture(
+                    codex,
+                    matches!(
+                        frame,
+                        Frame::PermissionBypass
+                            | Frame::PermissionAgyAfter
+                            | Frame::PermissionAgyClear
+                    ),
+                );
                 // Keep a wire-only ID out of the evidence line.
                 offer.choices[usize::from(codex)].id = "native-current".into();
                 offer.current = Some("native-current".into());
-                if frame == Frame::PermissionStaged {
+                if matches!(frame, Frame::PermissionAgyClear | Frame::PermissionAgyAfter) {
+                    use farhelm_proto::direct_agent::permissions::{
+                        PermissionChoice, PermissionRisk,
+                    };
+                    offer.current = Some("Plan".into());
+                    offer.summary.risk = PermissionRisk::Unknown;
+                    offer.restore_on_clear = Some(PermissionChoice {
+                        id: "native-current".into(),
+                        name: "Default".into(),
+                        risk: PermissionRisk::Restricted,
+                        explanation: None,
+                    });
+                } else if frame == Frame::PermissionStaged {
                     offer.pending = Some(PendingPermissionChange {
                         request: [3; 16],
                         choice: "Full access".into(),

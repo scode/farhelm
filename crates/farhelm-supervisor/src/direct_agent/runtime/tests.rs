@@ -4648,6 +4648,9 @@ mod permission_tests {
     /// change both the risk evidence and the availability of the command.
     pub(super) fn offering() -> (DirectAgentHandle, Arc<Mutex<PermissionOffer>>) {
         let mut core = idle_with_history();
+        // The test double owns the entire permission history. The ACP
+        // used to populate the transcript launched with a bypass.
+        core.permission_history = None;
         core.run_id = Some(FailedRun::Id([2; 16]));
         let offer = Arc::new(Mutex::new(PermissionOffer {
             binding: None,
@@ -12468,6 +12471,118 @@ async fn an_orderly_stop_saves_through_output_within_its_deadline() {
     }
 }
 
+/// Record what the host actually sees. The permission receipt must still
+/// be outstanding when the save arrives. The first input must match the
+/// bytes at the assigned position in that save, even after adoption.
+async fn saved_permission_write(
+    handle: &DirectAgentHandle,
+    mut receipt: tokio::sync::oneshot::Receiver<()>,
+    request: [u8; 16],
+) -> serde_json::Value {
+    use agent_host::protocol::ClientMessage;
+    let dir = farhelm_teststate::tempdir().unwrap();
+    let socket = crate::hosts::dir::ensure_agents_dir(dir.path())
+        .unwrap()
+        .join(crate::hosts::HostName::random().unwrap().to_string());
+    let listener = tokio::net::UnixListener::bind(&socket).unwrap();
+    let host = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        let mut saved = None;
+        let mut written = None;
+        observe_silent_host(stream, vec![], |message| match message {
+            ClientMessage::Checkpoint { blob, .. } => {
+                let checkpoint = checkpoint::decode(blob).unwrap();
+                assert_eq!(
+                    checkpoint.permission_history.unwrap().last_request,
+                    Some(request)
+                );
+                assert!(matches!(
+                    receipt.try_recv(),
+                    Err(tokio::sync::oneshot::error::TryRecvError::Empty)
+                ));
+                let [intent] = checkpoint.intents.as_slice() else {
+                    panic!("expected just the native write")
+                };
+                assert_eq!(intent.start, Some(0));
+                saved = Some(intent.bytes.clone());
+            }
+            ClientMessage::Input(bytes) => {
+                assert_eq!(saved.as_ref(), Some(bytes));
+                receipt.try_recv().expect("save acknowledged");
+                assert!(
+                    written
+                        .replace(serde_json::from_slice(bytes).unwrap())
+                        .is_none()
+                );
+            }
+            _ => {}
+        })
+        .await;
+        written.expect("the host received input")
+    });
+    let (mut connection, info) = AgentConnection::connect_with(&socket, ClientDeadlines::default())
+        .await
+        .unwrap();
+    let mut seq = info.checkpoint_seq;
+    assert!(matches!(
+        flush(&handle.shared, &mut connection, &mut seq).await,
+        Ok(Flushed::Done)
+    ));
+    drop(connection);
+    tokio::time::timeout(WAIT, host).await.unwrap().unwrap()
+}
+
+/// A real ACP offer belongs to the attachment that read it. Only the
+/// replacement's choice can reach the host, as a saved native request.
+#[farhelm_testtrace::test]
+async fn acp_permission_write_requires_the_current_viewer_and_save() {
+    use farhelm_proto::direct_agent::permissions::PermissionTarget;
+    use serde_json::json;
+    let mut core = core();
+    core.begin(1);
+    stdout(
+        &mut core,
+        &agent_line(
+            json!({"jsonrpc":"2.0","id":0,"result":{"protocolVersion":1,"agentCapabilities":{}}}),
+        ),
+        2,
+    );
+    stdout(
+        &mut core,
+        &agent_line(
+            json!({"jsonrpc":"2.0","id":1,"result":{"sessionId":"s1","configOptions":[{
+                "id":"mode","name":"Mode","type":"select","currentValue":"default",
+                "options":[{"value":"default","name":"Default"},{"value":"plan","name":"Plan"}]
+            }]}}),
+        ),
+        3,
+    );
+    all_written(&mut core);
+    core.run_id = Some(FailedRun::Id([2; 16]));
+    let handle = serving(core);
+    let (_, _, old, _) = handle.attach().unwrap();
+    let mut change = PermissionChange {
+        request: [3; 16],
+        binding: with_core(&handle, |core| core.live_offer().unwrap().binding.unwrap()),
+        target: PermissionTarget::Choose("plan".into()),
+    };
+    let (_, _, seen, _) = handle.attach().unwrap();
+    assert!(handle.change_permission(old, change.clone()).is_err());
+    assert!(handle.change_permission(seen, change.clone()).is_err());
+    change.binding = with_core(&handle, |core| core.live_offer().unwrap().binding.unwrap());
+    let receipt = handle.change_permission(seen, change).unwrap();
+    let write = saved_permission_write(&handle, receipt, [3; 16]).await;
+    // Even after the receipt, the native reply is outstanding. A
+    // remote prompt must not bypass the editor's wait or enter the queue.
+    assert!(handle.input(identified("remote")).is_err());
+    assert!(handle.viewer_input(seen, identified("local")).is_err());
+    assert_eq!(write["method"], "session/set_config_option");
+    assert_eq!(
+        write["params"],
+        json!({"sessionId":"s1","configId":"mode","value":"plan"})
+    );
+}
+
 /// Serve one connection as an agent host whose agent runs and says nothing:
 /// the welcome, `launch(None)`'s checkpoint, and an acceptance for whatever
 /// the runtime sends. It returns when the client hangs up, and a test ends
@@ -12475,7 +12590,17 @@ async fn an_orderly_stop_saves_through_output_within_its_deadline() {
 ///
 /// A stand-in and not a real host, because the test that uses it runs on
 /// paused time, which would jump over every wait for another process.
-async fn serve_as_silent_host(mut stream: tokio::net::UnixStream, tag: Vec<u8>) {
+async fn serve_as_silent_host(stream: tokio::net::UnixStream, tag: Vec<u8>) {
+    observe_silent_host(stream, tag, |_| {}).await;
+}
+
+/// Observe the actual frames before acknowledging them so tests can
+/// distinguish a queued save from one accepted by the host.
+async fn observe_silent_host(
+    mut stream: tokio::net::UnixStream,
+    tag: Vec<u8>,
+    mut observe: impl FnMut(&agent_host::protocol::ClientMessage),
+) {
     use agent_host::protocol::{
         ClientMessage, HostMessage, InputOutcome, MAX_FRAME, StdinState, decode_client,
         encode_host, split_frame,
@@ -12494,6 +12619,7 @@ async fn serve_as_silent_host(mut stream: tokio::net::UnixStream, tag: Vec<u8>) 
         let consumed = frame.consumed;
         let message = decode_client(frame, 1).expect("a well-formed message");
         buf.drain(..consumed);
+        observe(&message);
         let reply = match message {
             ClientMessage::Hello { .. } => HostMessage::Welcome { version: 1 },
             ClientMessage::Info => HostMessage::InfoReply(Info {
@@ -14660,7 +14786,10 @@ async fn an_unusable_saved_request_is_cancelled_before_the_first_snapshot() {
             let blob = if format < 10 {
                 checkpoint::tests::before_prompt_record(body, format)
             } else {
-                // No format 11 fields occur on this ACP launch.
+                // No format 11 fields occur on this ACP launch. Neither
+                // writer stored the launch bypass separately from the plan.
+                let mut body = body;
+                body.runtime.permission_history = None;
                 let mut blob = checkpoint::encode(body);
                 blob[4..6].copy_from_slice(&format.to_be_bytes());
                 blob
