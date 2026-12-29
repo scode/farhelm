@@ -777,7 +777,7 @@ fn resume_button(key: &str, offer: Offer, window: &mut Window, cx: &mut App) -> 
         .compact()
         .disabled(!resume.is_available())
         .on_click(move |_, _, cx| {
-            let Some(target) = captured.shown() else {
+            let Some(target) = captured.shown_before_press(cx) else {
                 return;
             };
             if local_state::selected(cx).as_deref() != Some(target.key.as_str())

@@ -1226,6 +1226,40 @@ fn skipped_confirmations_replace_from_the_card_at_once(cx: &mut TestAppContext) 
     assert!(!drawn(main.cx, "prompt-confirm"));
 }
 
+/// A press that would have opened a question must not replace the interrupted session outright
+/// when Skip turns on. A fresh click under the new preference sends the guarded Replace.
+#[gpui::test]
+fn a_held_card_replace_cannot_skip_its_question(cx: &mut TestAppContext) {
+    const BUTTON: &str = "session-card-replace";
+    let mut main = open_main(cx, snapshot(&[(interrupted("a"), 0)], false));
+    let skips = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_, cx| {
+            let store = crate::session::current_store(cx).unwrap();
+            menu::skips_questions(store.read(cx).collections())
+        })
+    };
+    test_support::show_next_frame(main.cx);
+    assert!(!skips(main.cx));
+    let at = test_support::center(main.cx, BUTTON);
+    main.cx
+        .simulate_mouse_down(at, gpui::MouseButton::Left, gpui::Modifiers::none());
+    super::header_tests::push_skip(&mut main.helm, &["a"], true, main.cx);
+    test_support::show_next_frame(main.cx);
+    assert!(skips(main.cx));
+    assert!(test_support::bounds(main.cx, BUTTON).contains(&at));
+    main.cx
+        .simulate_mouse_up(at, gpui::MouseButton::Left, gpui::Modifiers::none());
+    test_support::settle(main.cx);
+    assert!(sent(&mut main.helm).is_empty());
+    assert!(!drawn(main.cx, "prompt-confirm"));
+
+    test_support::click(main.cx, BUTTON);
+    assert_eq!(
+        sent(&mut main.helm),
+        [replace("a", DeleteGuard::NothingAlive)]
+    );
+}
+
 /// Replace can strand an attachment without asking even though text would
 /// force a question. After a card warning a fresh Enter must leave the file
 /// alone, but deliberately choosing Replace should still send at once.

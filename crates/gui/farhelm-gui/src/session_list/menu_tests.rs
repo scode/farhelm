@@ -2140,6 +2140,63 @@ fn changed_session_consent_needs_a_new_frame(cx: &mut TestAppContext) {
     }
 }
 
+/// The row menu can keep Stop under the pointer even as its guards change. Only a fresh
+/// click after the first tab appears can authorize closing it without a question.
+#[gpui::test]
+fn a_held_menu_stop_cannot_close_the_first_tab(cx: &mut TestAppContext) {
+    let (mut fake, cx) = open_main(cx, plain_snapshot(&[(session("a"), 0)], true));
+    test_support::click(cx, "session-menu-a");
+    hold_stop_across_first_tab(&mut fake, cx, "session-menu-stop");
+}
+
+/// Exercise the same race in the menu and header. Present the new frame before releasing,
+/// since a release before presentation would already fail the ordinary shown-frame check.
+pub(crate) fn hold_stop_across_first_tab(
+    fake: &mut FakeHelm,
+    cx: &mut VisualTestContext,
+    button: &'static str,
+) {
+    let tabs = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            let store = session::current_store(cx).unwrap();
+            let collections = store.read(cx).collections();
+            assert!(super::menu::skips_questions(collections));
+            collections.get::<SessionRow>("a").unwrap().info.tabs.len()
+        })
+    };
+    let stops = |fake: &mut FakeHelm| {
+        sent(fake)
+            .into_iter()
+            .filter(|(path, _)| path.ends_with("/stop"))
+            .collect::<Vec<_>>()
+    };
+    test_support::show_next_frame(cx);
+    assert_eq!(tabs(cx), 0);
+    let at = test_support::center(cx, button);
+    cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+    push(fake, &["a"], &[(session("a"), 1)], cx);
+    test_support::show_next_frame(cx);
+    assert_eq!(tabs(cx), 1);
+    assert!(test_support::bounds(cx, button).contains(&at));
+    cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+    test_support::settle(cx);
+    assert!(stops(fake).is_empty());
+    assert!(!drawn(cx, "prompt"));
+
+    test_support::click(cx, button);
+    assert_eq!(
+        stops(fake),
+        [(
+            "/api/sessions/a/stop".into(),
+            json!({
+                "refuse_if_tabs_open": false,
+                "refuse_if_agent_running": false,
+                "refuse_if_working": false,
+            })
+        )]
+    );
+}
+
 /// An unseen restart cannot widen a skipped Delete's consent. The request uses the guard of the ended,
 /// tabless row that was on screen when the menu's Delete was pressed.
 #[gpui::test]

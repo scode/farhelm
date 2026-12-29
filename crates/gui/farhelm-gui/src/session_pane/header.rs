@@ -45,7 +45,7 @@
 //!   three as New handoffs on 2026-11-16; the interrupted card's Replace with…, which took the same path in the old
 //!   app, is one too, applied by the sidebar-and-session-view area on 2026-11-17, `super::card`). A refused one leaves
 //!   the panel as it was.
-//! - **The row's code does the work.** The toolbar and each open caret menu capture their own [`OfferSnapshot`] from
+//! - **The row's code does the work.** The toolbar and each open caret menu capture their own
 //!   [`SessionAvailability`]. A press has to pass both the shown-frame check and the live check for that command. Each
 //!   action reads the open session's row as the session list reads it and calls the same `begin` and `confirm` the
 //!   row's menu calls (`session_list::stop`, `replace`, `delete`), which hold each action's ask-or-send rule: the same
@@ -141,7 +141,7 @@ use crate::operations::Work;
 use crate::prompt::{self, ActionFrame, Question, ShownAction};
 use crate::session;
 use crate::session_list::availability::{
-    Availability, Blocker, OfferSnapshot, SessionAction, SessionAvailability,
+    Availability, Blocker, SessionAction, SessionAvailability,
 };
 use crate::session_list::environment::StopDisposition;
 use crate::session_list::replace_yolo::{self, Surface};
@@ -433,7 +433,7 @@ impl Split {
 #[derive(Default)]
 pub(super) struct Header {
     /// The header and card share the pane's snapshot. The Delete shortcut has no button handler to carry it.
-    action: ActionFrame<menu::Actionable, OfferSnapshot>,
+    action: ActionFrame<menu::Actionable, SessionAvailability>,
     anchors: HashMap<Control, Anchor>,
     asked: Option<(Control, LayerId)>,
     /// Each caret as last drawn: the anchor its menu opens below, and its focus handle, which the menu names as where
@@ -620,14 +620,8 @@ impl SessionPane {
             cx,
         );
         let open = self.header.open_question(window, cx);
-        // An anchored question changes the button's meaning even when the row stays the same.
-        // Only Suspend can ask under the environment button. Resume goes ahead immediately.
-        let offer = availability
-            .snapshot()
-            .with_question(open.map(|control| match control {
-                Control::Action(action) => action.session_action(target.stop),
-                Control::Environment => SessionAction::Suspend,
-            }));
+        // Closing another button's question on mouse-down leaves this button's offer intact.
+        // Including the question here would lose that click if the dismissal drew before release.
         let shown = Shown {
             key,
             availability,
@@ -638,7 +632,7 @@ impl SessionPane {
             row: &row_now,
             action: self.header.action.capture_with(
                 target,
-                offer,
+                availability,
                 menu::Actionable::same_presented,
                 window,
             ),
@@ -1133,6 +1127,14 @@ impl Drawn<'_> {
     }
 }
 
+/// Without a click listener the button would pass Enter and Space to its ancestors.
+/// Keep swallowing activation while its question is open, just as the live veto did.
+fn keep_activation_on_anchor(event: &gpui::KeyDownEvent, _: &mut Window, cx: &mut App) {
+    if crate::components::activates_a_button(event) {
+        cx.stop_propagation();
+    }
+}
+
 /// `action`'s button as `shown` says, pressed while its question is open (`asking`), activating through `pane`, in the
 /// actions' ordinary look or `condensed`.
 fn action_button(
@@ -1198,15 +1200,21 @@ fn action_button(
         .tier(action.tier())
         .toolbar()
         .condensed(condensed.then_some(Condensed::Words))
-        .expanded(asking)
-        .on_click(move |_, window, cx| {
-            if let Some(target) = captured.shown() {
+        .expanded(asking);
+    // Omit the listener on the anchor itself (R-GQ2XD, R-665XY). Otherwise a press begun
+    // while inert could reopen the question if Escape dismissed it before release.
+    if asking {
+        button = button.on_key_down(keep_activation_on_anchor);
+    } else {
+        button = button.on_click(move |_, window, cx| {
+            if let Some(target) = captured.shown_before_press(cx) {
                 let mark = Mark::take(cx);
                 let _ = pane.update(cx, |pane, cx| {
                     pane.act_from_header(action, target, &mark, window, cx)
                 });
             }
         });
+    }
     // At 650 pixels the combined label and the tunnel pill compete for the last few pixels even
     // with the strip collapsed. Give the strip room for a focused tab by dropping the two split
     // buttons' leading icons. Keep both labels, both carets and the Suspend or Resume glyph.
@@ -1277,7 +1285,7 @@ fn environment_button(
     };
     let pane = pane.clone();
     let captured = shown.action.clone();
-    let button = Button::new(
+    let mut button = Button::new(
         ENVIRONMENT_ID,
         label,
         HoverHelp::tooltip(help).below(),
@@ -1287,15 +1295,20 @@ fn environment_button(
     .toolbar()
     .condensed(condensed.then_some(Condensed::Padding))
     .expanded(asking)
-    .disabled(!availability.is_available())
-    .on_click(move |_, window, cx| {
-        if let Some(target) = captured.shown() {
-            let mark = Mark::take(cx);
-            let _ = pane.update(cx, |pane, cx| {
-                pane.environment_action(target, Control::Environment, &mark, window, cx)
-            });
-        }
-    });
+    .disabled(!availability.is_available());
+    // Suspend owns its question just like the main actions above.
+    if asking {
+        button = button.on_key_down(keep_activation_on_anchor);
+    } else {
+        button = button.on_click(move |_, window, cx| {
+            if let Some(target) = captured.shown_before_press(cx) {
+                let mark = Mark::take(cx);
+                let _ = pane.update(cx, |pane, cx| {
+                    pane.environment_action(target, Control::Environment, &mark, window, cx)
+                });
+            }
+        });
+    }
     match pending {
         Some(pending) => button.accessible_name(pending.label()).spinner(shown.step),
         None => button.icon(icon),
@@ -1349,7 +1362,7 @@ impl Drawn<'_> {
             }
         }))
         .on_click(move |_, window, cx| {
-            if let Some(target) = click_target.shown() {
+            if let Some(target) = click_target.shown_before_press(cx) {
                 let _ = clicked.update(cx, |pane, cx| {
                     pane.toggle_caret_menu(target, split, window, cx)
                 });
@@ -1512,7 +1525,7 @@ pub(crate) struct CaretMenu {
     /// The entries' focus handles, in menu order ([`PLAIN`], [`WITH`], [`SETTING`]). The last is unused while no such
     /// entry is drawn. The menu starts on the first or the last drawn one, and Home and End move there.
     items: [FocusHandle; 3],
-    action: ActionFrame<menu::Actionable, OfferSnapshot>,
+    action: ActionFrame<menu::Actionable, SessionAvailability>,
 }
 
 impl CaretMenu {
@@ -1608,7 +1621,7 @@ impl Render for CaretMenu {
             );
         let captured = self.action.capture_with(
             target,
-            availability.snapshot(),
+            availability,
             menu::Actionable::same_presented,
             window,
         );
@@ -1663,7 +1676,7 @@ impl Render for CaretMenu {
                 .discards(!with && discards)
                 .focus(&self.items[if with { WITH } else { PLAIN }])
                 .on_click(move |_, window, cx| {
-                    if let Some(target) = captured.shown() {
+                    if let Some(target) = captured.shown_before_press(cx) {
                         let mark = Mark::take(cx);
                         let _ = pane.update(cx, |pane, cx| {
                             pane.caret_choice(split, target, with, &mark, window, cx)
@@ -1688,7 +1701,7 @@ impl Render for CaretMenu {
             .description(WORDS)
             .focus(&self.items[SETTING])
             .on_click(move |_, window, cx| {
-                if let Some(target) = captured.shown() {
+                if let Some(target) = captured.shown_before_press(cx) {
                     let mark = Mark::take(cx);
                     let _ = pane.update(cx, |pane, cx| {
                         pane.open_menu_setting(split, target, &link, &mark, window, cx)

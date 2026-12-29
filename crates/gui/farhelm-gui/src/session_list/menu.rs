@@ -164,7 +164,7 @@ use gpui::{
     px,
 };
 
-use super::availability::{OfferSnapshot, SessionAction, SessionAvailability};
+use super::availability::{SessionAction, SessionAvailability};
 use super::environment::{self, Environment, StopDisposition};
 use super::row_marks::HelpPlace;
 use super::{SessionList, delete, outcome, replace, seen, selection, status, stop};
@@ -767,6 +767,10 @@ impl LifecycleCommand {
 
 /// The target and consent a session action was drawn from. Keep these together so a click can use the same row and
 /// preferences whether it sends a request immediately or opens a question.
+///
+/// GPUI gives the release to the latest handler for the same element ID. Check `shown_before_press` across
+/// the menu, header and cards (R-G9KB0, R-KJ5VF, R-08Z5Q). Even a Stop that still says Stop can have lost
+/// its no-tabs guard while the button was down (R-9BG71).
 pub(crate) struct Actionable {
     store: gpui::EntityId,
     pub(crate) key: String,
@@ -1148,7 +1152,7 @@ impl From<MenuItem> for MenuEntry {
 /// ([`RowMenu::header_drawn`]).
 pub(super) struct RowMenu {
     /// One shown row supplies the launcher's source, the environment verb and the destructive commands' guards.
-    action_frame: crate::prompt::ActionFrame<Actionable, OfferSnapshot>,
+    action_frame: crate::prompt::ActionFrame<Actionable, SessionAvailability>,
     /// The items as first drawn, in their separated groups, or `None` before that: what the user opened the menu on.
     drawn: Option<Vec<Vec<MenuFace>>>,
     /// How tall the header above the items first drew, or `None` before that ([`RowMenu::header_drawn`]).
@@ -1306,7 +1310,7 @@ impl RowMenu {
         let stop_offer = availability.stop;
         let captured = self.action_frame.capture_with(
             target,
-            availability.snapshot(),
+            availability,
             Actionable::same_presented,
             window,
         );
@@ -1375,7 +1379,7 @@ impl RowMenu {
                 .disabled(!offer.is_available())
                 .on_click(move |_, window, cx| {
                     let mark = Mark::take(cx);
-                    if let Some(target) = captured.shown() {
+                    if let Some(target) = captured.shown_before_press(cx) {
                         let _ = list.update(cx, |list, cx| {
                             list.lifecycle_from_menu(target, &mark, command, window, cx)
                         });
@@ -1407,7 +1411,7 @@ impl RowMenu {
             .description(reason.unwrap_or(description))
             .disabled(!offer.is_available())
             .on_click(move |_, window, cx| {
-                let Some(target) = captured.shown() else {
+                let Some(target) = captured.shown_before_press(cx) else {
                     return;
                 };
                 if !target.allows_action(action, cx) {
@@ -1748,7 +1752,7 @@ impl RowMenu {
         let item = |stop: bool| {
             let (list, captured) = (self.list.clone(), captured.clone());
             move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
-                let Some(target) = captured.shown() else {
+                let Some(target) = captured.shown_before_press(cx) else {
                     return;
                 };
                 let mark = Mark::take(cx);
