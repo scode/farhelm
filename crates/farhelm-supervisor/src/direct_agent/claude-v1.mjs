@@ -315,6 +315,21 @@ function resultText(content, budget) {
   return { content: parts.join("").toWellFormed(), omitted };
 }
 
+/** A plugin can rewrite the result and leave only the completion
+ * status and ID. The ordinary block can include a model-facing
+ * trailer, so it can't supply missing report text. */
+function agentReport(output) {
+  const id = output.agentId;
+  if (output.status !== "completed" || typeof id !== "string" || !id ||
+      !id.isWellFormed() || Buffer.byteLength(id) > 256) return undefined;
+  const blocks = output.content;
+  if (!Array.isArray(blocks) || !blocks.every((b) => b?.type === "text" && typeof b.text === "string")) {
+    return { agent_id: id, omitted: true };
+  }
+  // One per envelope. Even a long trailer can't crowd out the report.
+  return { agent_id: id, ...resultText(blocks, { left: 48 * 1024 }) };
+}
+
 /** The SDK puts one structured output on the envelope. There's no
  * join key for it when the message answers several calls. Even on
  * a single result the supervisor needs the matching tool name to
@@ -322,6 +337,7 @@ function resultText(content, budget) {
 function resultFlags(output) {
   if (!output || typeof output !== "object") return {};
   return {
+    agent_report: agentReport(output),
     interrupted: typeof output.interrupted === "boolean" ? output.interrupted : undefined,
     background: typeof output.backgroundTaskId === "string" && output.backgroundTaskId.length > 0 ? true : undefined,
     detached: output.detachedToolCall === true ? true : undefined,
@@ -488,8 +504,8 @@ function project(e) {
                 type: b.type,
                 tool_use_id: b.tool_use_id,
                 is_error: b.is_error,
-                ...resultFlags(singleResult ? e.tool_use_result : undefined),
                 ...resultText(b.content, budget),
+                ...resultFlags(singleResult ? e.tool_use_result : undefined),
               }];
             default:
               return [];
