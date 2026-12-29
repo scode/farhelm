@@ -12,7 +12,7 @@ use gpui::{
     Window, div, px,
 };
 
-use super::{Handler, MenuItem, home_end_keys};
+use super::{Handler, MenuItem};
 use crate::focus::{self, Mark};
 use crate::layers::{self, Anchor, LayerId, Popover};
 
@@ -59,18 +59,14 @@ pub fn submenu(
             }
             return;
         }
-        let items: Vec<_> = entries(cx)
-            .into_iter()
-            .map(|item| {
-                let focus = cx.focus_handle().tab_stop(true);
-                (item.focus(&focus), focus)
-            })
-            .collect();
-        let (Some((_, first)), Some((_, last))) = (items.first(), items.last()) else {
+        let mut entries = entries(cx).into_iter();
+        let Some(first) = entries.next() else {
             return;
         };
-        let start = first.clone();
-        let end = last.clone();
+        let start = cx.focus_handle().tab_stop(true);
+        let items = std::iter::once(first.focus(&start))
+            .chain(entries.map(|item| item.focus(&cx.focus_handle().tab_stop(true))))
+            .collect();
         // A click can leave focus elsewhere on macOS. The layer manager needs focus in the trigger's menu
         // before the child opens, because it uses that focus to record which layer owns the child.
         focus::highlight(&returns_to, window, cx);
@@ -78,7 +74,6 @@ pub fn submenu(
         let panel = cx.new(|_| Submenu {
             items,
             start: start.clone(),
-            end,
             open: open.clone(),
             scroll: ScrollHandle::new(),
         });
@@ -120,11 +115,11 @@ pub fn submenu(
         .into_any_element()
 }
 
-/// Focus handles belong to this opening. When the child holds focus, the layer owns Up and Down.
+/// Focus handles belong to this opening. Entering a preview needs the first handle even before
+/// the panel can handle navigation (R-D7J94).
 struct Submenu {
-    items: Vec<(MenuItem, FocusHandle)>,
+    items: Vec<MenuItem>,
     start: FocusHandle,
-    end: FocusHandle,
     open: Rc<RefCell<Option<(LayerId, FocusHandle)>>>,
     /// Keeps the focused choice visible when a data-driven list is taller
     /// than the window.
@@ -160,7 +155,6 @@ impl Render for Submenu {
             })
             // Assistive activation can send a press without a preceding pointer move.
             .capture_any_mouse_down(move |_, window, cx| enter_by_press(window, cx))
-            .on_key_down(home_end_keys(self.start.clone(), self.end.clone()))
             .on_key_down(move |event, window, cx| {
                 if event.keystroke.key == "left" && !event.keystroke.modifiers.modified() {
                     cx.stop_propagation();
@@ -169,7 +163,7 @@ impl Render for Submenu {
                     }
                 }
             })
-            .children(self.items.iter().map(|(item, _)| item.clone()));
+            .children(self.items.iter().cloned());
         focus::scroll_region(panel, &self.scroll)
     }
 }

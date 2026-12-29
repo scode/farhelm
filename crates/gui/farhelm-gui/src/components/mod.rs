@@ -20,9 +20,8 @@
 //! rail button shows inside it) have no input, focus or name, so the label, hover help and role rule does not reach
 //! them. `transition`'s [`entrance`] fades an element in as it appears: it is the one place in the GUI crates'
 //! own code where GPUI's animation may be used, for one-shot transitions only (its module docs say why the ticker cannot
-//! draw them and what it keeps). `menu_keys` draws nothing either: its two key handlers go on a control or panel an
-//! owner draws (a menu's toggle, the open menu), whose label, hover help and role that control carries, so the rule has
-//! nothing of its own to reach.
+//! draw them and what it keeps). `menu_keys` supplies the opening keys for controls that already carry their own
+//! label, hover help and role. The open menu gets its navigation from [`crate::layers::panel`] (R-D7J94).
 //!
 //! Two of the layer's rules make a box its caller draws into a keyboard stop rather than drawing a control.
 //! [`focus_stop`] is a tab stop on a focus handle its caller owns, with a role, a name and the keyboard's ring, for a
@@ -102,7 +101,7 @@ pub use mark_toggle::MarkToggle;
 pub use menu_header::MenuHeader;
 pub(crate) use menu_item::MenuFace;
 pub use menu_item::MenuItem;
-pub use menu_keys::{MenuStart, home_end_keys, is_context_menu_key, toggle_arrow_keys};
+pub use menu_keys::{MenuStart, is_context_menu_key, toggle_arrow_keys};
 pub use menu_separator::menu_separator;
 pub(crate) use more_mark::{More, MoreBelow, more_mark, rows_below, units};
 pub use option_row::OptionRow;

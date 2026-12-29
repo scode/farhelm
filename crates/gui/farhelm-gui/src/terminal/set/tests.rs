@@ -4259,6 +4259,109 @@ fn the_all_tabs_list_lists_every_tab_and_shows_the_one_chosen(cx: &mut TestAppCo
     );
 }
 
+/// The last stop in the list can close a shell. End then Enter must switch to that shell instead. Open on
+/// a late tab so the test also catches a wrapper that breaks the initial scroll to the shown row.
+#[gpui::test]
+fn home_and_end_in_all_tabs_switch_to_rows_and_skip_close_buttons(cx: &mut TestAppContext) {
+    use super::{ALL_TABS_AGENT_ID, ALL_TABS_ID, ALL_TABS_MENU_ID, all_tabs_row_id};
+    let ids = tab_ids(30);
+    let refs: Vec<&str> = ids.iter().map(String::as_str).collect();
+    let mut window = open(cx, snapshot(&refs));
+    window
+        .cx
+        .simulate_resize(gpui::size(gpui::px(1000.), gpui::px(700.)));
+    settle(window.cx);
+    window.choose("t29");
+    assert_eq!(window.chosen().as_deref(), Some("t29"));
+    click(window.cx, ALL_TABS_ID);
+    assert_eq!(
+        test_support::focused_id(window.cx),
+        Some(all_tabs_row_id("t29"))
+    );
+    assert!(!window.drawn_whole(ALL_TABS_AGENT_ID), "the list overflows");
+    assert!(window.drawn_whole(&all_tabs_row_id("t29")));
+
+    keys(window.cx, "home");
+    assert_eq!(
+        test_support::focused_id(window.cx).as_deref(),
+        Some(ALL_TABS_AGENT_ID)
+    );
+    assert!(window.drawn_whole(ALL_TABS_AGENT_ID));
+    keys(window.cx, "shift-end");
+    assert_eq!(
+        test_support::focused_id(window.cx).as_deref(),
+        Some(ALL_TABS_AGENT_ID)
+    );
+    keys(window.cx, "end");
+    assert_eq!(
+        test_support::focused_id(window.cx),
+        Some(all_tabs_row_id("t30"))
+    );
+    assert!(window.drawn_whole(&all_tabs_row_id("t30")));
+    assert_eq!(window.chosen().as_deref(), Some("t29"), "only focus moved");
+    keys(window.cx, "enter");
+    assert!(!drawn(window.cx, ALL_TABS_MENU_ID));
+    assert_eq!(window.chosen().as_deref(), Some("t30"));
+    assert!(test_support::terminal_focused(window.cx));
+}
+
+/// End highlights a tab, but Enter must leave it alone once the wheel has scrolled it away.
+/// A second End asks for the same row again. The very next Enter must work even before the
+/// screen catches up, though focus never left that row.
+#[gpui::test]
+fn end_in_all_tabs_can_reveal_a_scrolled_away_row_again(cx: &mut TestAppContext) {
+    use super::{ALL_TABS_ID, ALL_TABS_MENU_ID, all_tabs_row_id};
+    let ids = tab_ids(30);
+    let refs: Vec<&str> = ids.iter().map(String::as_str).collect();
+    let mut window = open(cx, snapshot(&refs));
+    window
+        .cx
+        .simulate_resize(gpui::size(gpui::px(1000.), gpui::px(700.)));
+    settle(window.cx);
+    assert_eq!(window.chosen(), None);
+    click(window.cx, ALL_TABS_ID);
+    let position = test_support::bounds(window.cx, ALL_TABS_MENU_ID).center();
+    window.point_at(position);
+    keys(window.cx, "end");
+    let last = all_tabs_row_id("t30");
+    assert_eq!(
+        test_support::focused_id(window.cx).as_deref(),
+        Some(last.as_str())
+    );
+    assert!(window.drawn_whole(&last));
+    test_support::show_next_frame(window.cx);
+    assert_eq!(window.cx.update(|w, _| w.mouse_position()), position);
+    window.cx.simulate_event(gpui::ScrollEvent {
+        position,
+        delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(2000.))),
+        ..Default::default()
+    });
+    test_support::show_next_frame(window.cx);
+    let nodes = test_support::frame(window.cx);
+    let row = nodes
+        .iter()
+        .find(|node| node.element_id.as_deref() == Some(last.as_str()))
+        .unwrap();
+    assert!(row.flags.focused && row.visible_bounds.is_empty());
+    keys(window.cx, "enter");
+    assert!(drawn(window.cx, ALL_TABS_MENU_ID));
+    assert_eq!(window.chosen(), None);
+    assert_eq!(
+        test_support::focused_id(window.cx).as_deref(),
+        Some(last.as_str())
+    );
+
+    // No presentation between the new reveal request and the press that depends on it.
+    window.cx.update(|w, cx| {
+        for key in ["end", "enter"] {
+            assert!(w.dispatch_keystroke(gpui::Keystroke::parse(key).unwrap(), cx));
+        }
+    });
+    settle(window.cx);
+    assert!(!drawn(window.cx, ALL_TABS_MENU_ID));
+    assert_eq!(window.chosen().as_deref(), Some("t30"));
+}
+
 /// The list is a menu its button opens, so Escape must close it and give focus back where it was before the list
 /// opened, as R-DK175 has every menu do (R-CVYYR), or a keyboard user would land somewhere else in the window. Under
 /// the macOS click rule the click that opens the list never focuses the button, so focus goes back to whatever held it

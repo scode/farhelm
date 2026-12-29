@@ -129,7 +129,7 @@ use crate::actions::{FocusNext, FocusPrevious};
 use crate::assets::Icon;
 use crate::components::{
     BUTTON_JOIN_GAP, Button, Condensed, HoverHelp, IconButton, MenuHeader, MenuItem, MenuStart,
-    SplitPart, TOOLBAR_ACTION_GAP, Tier, home_end_keys, spinner_icon, toggle_arrow_keys,
+    SplitPart, TOOLBAR_ACTION_GAP, Tier, spinner_icon, toggle_arrow_keys,
 };
 use crate::desktop::title_band::{self, Row};
 use crate::environment_ui::ProviderUi;
@@ -1516,18 +1516,14 @@ const SETTING: usize = 2;
 /// availability, reasons and that entry follow the session.
 ///
 /// An unavailable choice stays focusable, so its reason is reachable by keyboard, and does nothing when activated
-/// ([`MenuItem::disabled`]). Up and Down walk the entries (the layer manager's menu context), Home and End go to
-/// the first and the last ([`home_end_keys`]), and Escape closes the menu with focus back where it was before the menu
-/// opened (the caret, if it held focus then; R-DK175). Tab closes it the same way, which R-TB8SP asks of these menus
-/// alone ("Escape or Tab closes the menu and returns focus to where it was before the menu opened"): the menu takes
-/// Tab's action itself, before the focus coordinator's trap would keep it inside, so it needs nothing from the layer
-/// manager.
+/// ([`MenuItem::disabled`]). The shared panel handles navigation (R-D7J94). To close on Tab (R-TB8SP),
+/// this menu takes Tab's action before the focus coordinator's trap would keep it inside.
 pub(crate) struct CaretMenu {
     pane: WeakEntity<SessionPane>,
     key: String,
     split: Split,
     /// The entries' focus handles, in menu order ([`PLAIN`], [`WITH`], [`SETTING`]). The last is unused while no such
-    /// entry is drawn. The menu starts on the first or the last drawn one, and Home and End move there.
+    /// entry is drawn. The menu starts on the first or the last drawn one.
     items: [FocusHandle; 3],
     action: ActionFrame<menu::Actionable, SessionAvailability>,
 }
@@ -1688,10 +1684,6 @@ impl Render for CaretMenu {
                     }
                 })
         };
-        let (first, last) = (
-            self.items[PLAIN].clone(),
-            self.last(setting.as_ref()).clone(),
-        );
         let setting = setting.map(|link| {
             const WORDS: &str = "Turn on session resumption for this agent";
             let (pane, captured, split) = (self.pane.clone(), captured.clone(), self.split);
@@ -1715,10 +1707,7 @@ impl Render for CaretMenu {
         });
         let (tabbed, shift_tabbed) = (self.pane.clone(), self.pane.clone());
         panel
-            // Home and End, the old menu's: the layer manager's menu context binds only Up and Down.
-            .on_key_down(home_end_keys(first, last))
-            // Tab and Shift+Tab close the menu with focus back where it was before it opened (see the type's docs).
-            // Handled before the root's handler, which would walk the menu's choices.
+            // Both directions use the same focus return as Escape (R-DK175).
             .on_action(move |_: &FocusNext, window, cx| tab_out(&tabbed, window, cx))
             .on_action(move |_: &FocusPrevious, window, cx| tab_out(&shift_tabbed, window, cx))
             .child(MenuHeader::app(self.split.label(), summary))

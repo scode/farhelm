@@ -187,6 +187,11 @@ the test in R-8E0C9.
   on it; lists whose field or picker button keeps focus (the launcher's, its folder dropdown and Host picker included,
   and the quick switcher) and the direct-agent slash-command menu keep Enter on the keyboard highlight while pointer
   hover only shades a row for clicking.
+- R-D7J94: In a menu or dropdown list that holds keyboard focus, Up and Down move between choices, and unmodified Home
+  and End jump to the first and last choice, skipping dropdown options that can't be chosen. Scroll the destination into
+  view. Modified Home or End leaves focus alone. In the all-tabs list Up and Down also reach Close, but Home and End go
+  to the first and last tab rows (R-HGHZ2). In a prompt setting menu Home and End scroll instead (R-4QMTF). Lists whose
+  field or button keeps focus follow their own rules (R-9GM3R, R-D5KC3).
 - R-N1BTB: While a submenu is open its parent item stays highlighted too; the keyboard focus ring is on the focused item
   only.
 - R-G9FHQ: Keys typed before a menu finishes appearing apply in order, as if typed slowly. For a live permission
@@ -1008,6 +1013,21 @@ enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/menu_tests.rs::the_pointer_and_the_arrows_move_one_highlight_and_enter_runs_it,
 test:crates/gui/farhelm-gui/src/layers_tests.rs::arrows_walk_every_menu_item_and_wrap_and_the_pointer_moves_the_same_highlight,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::pointer_hover_never_moves_the_slash_menus_highlight
+
+### R-D7J94: Jump to the first or last menu choice
+
+Modified Home or End leaves focus alone, and the destination of an unmodified key scrolls into view. In the all-tabs
+list Up and Down also stop at the close buttons, but Home and End go to the first and last tab's row (R-HGHZ2).
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/components/tests/menu_keys.rs::home_and_end_in_an_open_menu_move_to_its_first_and_last_item,
+test:crates/gui/farhelm-gui/src/focus_tests.rs::menu_home_and_end_skip_non_stops_and_reveal_the_destination,
+test:crates/gui/farhelm-gui/src/focus_tests.rs::menu_home_and_end_follow_submenu_focus,
+test:crates/gui/farhelm-gui/src/hosts/menu/tests.rs::home_and_end_jump_between_retry_and_remove,
+test:crates/gui/farhelm-gui/src/templates/dialog_tests.rs::the_shortcut_menu_reveals_both_ends_in_a_short_window,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::home_and_end_in_all_tabs_switch_to_rows_and_skip_close_buttons,
+test:crates/gui/farhelm-gui/src/components/tests/select.rs::home_and_end_skip_unavailable_options,
+test:crates/gui/farhelm-gui/src/components/tests/select.rs::a_long_select_list_is_capped_at_the_window_and_keeps_its_focus_in_view
 
 ### R-N1BTB: An open submenu's parent stays highlighted
 

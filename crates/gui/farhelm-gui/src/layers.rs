@@ -3982,11 +3982,33 @@ fn region_wrapper(region: &Region) -> gpui::Div {
 }
 
 /// The popover panel the old menus drew: the floating surface with its 4-pixel padding at top and bottom, and the menu
-/// key context ([`actions::MENU_CONTEXT`]), in which Up and Down walk its items. Menu views wrap their content in it.
+/// key context ([`actions::MENU_CONTEXT`]). Up, Down, Home and End navigate its items (R-D7J94). Keeping Home and
+/// End here lets the prompt setting menu use the same context on [`surface`] and keep its scroll keys (R-4QMTF).
 /// The menu role goes on the menu component that the session row's menu brings, which has the element id a role needs.
 pub fn panel(cx: &App) -> gpui::Div {
     surface(cx)
         .key_context(actions::MENU_CONTEXT)
+        // Capture before a command, choice or submenu trigger turns the key into a click.
+        // A real pointer click can still pick the visible row under the pointer.
+        .capture_key_down(|event, window, cx| {
+            if crate::components::activates_a_button(event)
+                && focus::menu_choice_clipped(event.keystroke.key == "enter", window, cx)
+            {
+                cx.stop_propagation();
+            }
+        })
+        .on_key_down(|event, window, cx| {
+            if event.keystroke.modifiers.modified() {
+                return;
+            }
+            let first = match event.keystroke.key.as_str() {
+                "home" => true,
+                "end" => false,
+                _ => return,
+            };
+            cx.stop_propagation();
+            focus::step_edge(first, window, cx);
+        })
         .flex()
         .flex_col()
         .py(px(4.))

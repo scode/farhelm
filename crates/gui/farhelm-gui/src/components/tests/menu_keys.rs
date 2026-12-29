@@ -1,15 +1,14 @@
-//! Tests of a toggled menu's key handlers: Down and Up on the closed toggle ask for the menu on its first or last item,
-//! and nothing else does; Home and End in the open menu move focus to its first or last item, and nothing else does.
+//! Keyboard navigation on a menu's closed toggle and in its open panel.
 
 use std::cell::RefCell;
 use std::rc::Rc;
 
 use gpui::{
-    AppContext as _, Context, FocusHandle, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, TestAppContext, Window, div,
+    AppContext as _, Context, FocusHandle, IntoElement, ParentElement as _, Render, TestAppContext,
+    Window, div,
 };
 
-use crate::components::{Button, HoverHelp, MenuStart, Role, home_end_keys, toggle_arrow_keys};
+use crate::components::{Button, HoverHelp, MenuStart, Role, toggle_arrow_keys};
 use crate::focus::Mark;
 use crate::layers::{self, Anchor, Popover};
 use crate::test_support::{anchor_element, button, focused_id, keys, open};
@@ -56,7 +55,7 @@ fn down_and_up_on_a_toggle_ask_for_its_first_and_last_item(cx: &mut TestAppConte
     assert_eq!(*asked.borrow(), [MenuStart::First, MenuStart::Last]);
 }
 
-/// An open menu with two items, `first` and `last`, whose panel takes Home and End through [`home_end_keys`].
+/// Give the panel no menu-specific key handlers so the test exercises the default navigation.
 struct TwoItems {
     first: FocusHandle,
     last: FocusHandle,
@@ -65,17 +64,13 @@ struct TwoItems {
 impl Render for TwoItems {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         layers::panel(cx)
-            .on_key_down(home_end_keys(self.first.clone(), self.last.clone()))
             .child(button("first", &self.first))
             .child(button("last", &self.last))
     }
 }
 
-/// The layer manager's menu context binds only Up and Down, so Home and End in a menu opened from a toggle are this
-/// handler's alone: without it they would do nothing, and a long menu would have no keyboard way to its ends, as the
-/// old menus had. A modified Home must not move: Shift+Home is not the menu's to take. Specified: in an open menu of
-/// two items with focus on the last, Home moves focus to the first, End back to the last, and Shift+Home leaves it on
-/// the last.
+/// A new menu should get Home and End just by using the shared panel (R-D7J94).
+/// Home moves to the first item and End to the last. Adding Shift leaves focus where it was.
 #[gpui::test]
 fn home_and_end_in_an_open_menu_move_to_its_first_and_last_item(cx: &mut TestAppContext) {
     let anchor: Rc<RefCell<Option<Anchor>>> = Rc::default();
@@ -108,6 +103,8 @@ fn home_and_end_in_an_open_menu_move_to_its_first_and_last_item(cx: &mut TestApp
     );
     keys(cx, "home");
     assert_eq!(focused_id(cx).as_deref(), Some("first"), "Home");
+    keys(cx, "shift-end");
+    assert_eq!(focused_id(cx).as_deref(), Some("first"), "Shift+End");
     keys(cx, "end");
     assert_eq!(focused_id(cx).as_deref(), Some("last"), "End");
     keys(cx, "shift-home");

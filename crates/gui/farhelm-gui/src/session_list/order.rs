@@ -31,8 +31,8 @@
 //! **The menu.** The title is a ghost button named "Sort: <order>" that reports whether its menu is open. Its menu is a
 //! popover of the layer manager below the title: the shared [`MenuHeader`] ("Session list"), then the three orders as
 //! radio items with their descriptions, the one in force checked, then after a separator Compact, a checkbox item. A
-//! click opens it on its first item, and Down or Up on the closed title on its first or last (Compact); inside it the
-//! layer manager's Up and Down walk the items, and Home and End (the menu's own keys) go to the first and last. Escape
+//! click opens it on its first item, and Down or Up on the closed title on its first or last (Compact).
+//! The open menu gets its navigation from [`layers::panel`] (R-D7J94). Escape
 //! closes it and focus goes back to where it was before the menu opened (R-DK175): the title, which the menu names
 //! ([`focus::ReturnTo::Control`]), when the title held focus then, and on macOS, where the click that opened it left
 //! the title unfocused, whatever held focus before the click. Choosing closes it the same way, so a title that held
@@ -71,8 +71,7 @@ use super::queued_preference::QueuedPreference;
 use super::{SessionList, selection};
 use crate::assets::Icon;
 use crate::components::{
-    Button, HoverHelp, MenuHeader, MenuItem, MenuStart, Role, home_end_keys, menu_separator,
-    toggle_arrow_keys,
+    Button, HoverHelp, MenuHeader, MenuItem, MenuStart, Role, menu_separator, toggle_arrow_keys,
 };
 use crate::focus::{self, Mark};
 use crate::layers::{self, Anchor, LayerId, Popover};
@@ -441,8 +440,7 @@ impl SessionList {
 pub(crate) struct OrderMenu {
     list: WeakEntity<SessionList>,
     state: Entity<OrderState>,
-    /// The items' focus handles, in their order (the orders, then Compact): the menu starts on the first or the last,
-    /// and Home and End move there.
+    /// Keep the orders before Compact so Up on the closed toggle opens on Compact.
     items: [FocusHandle; ITEMS],
 }
 
@@ -487,13 +485,10 @@ impl Render for OrderMenu {
         .on_click(move |_, window, cx| {
             let _ = list.update(cx, |list, cx| list.choose_compact(window, cx));
         });
-        let (first, last) = (self.items[0].clone(), self.items[ITEMS - 1].clone());
         layers::panel(cx)
             .id("session-order-menu")
             .debug_selector(|| "session-order-menu".into())
             .w(px(MENU_WIDTH))
-            // Home and End, the old menu's: the layer manager's menu context binds only Up and Down.
-            .on_key_down(home_end_keys(first, last))
             .child(MenuHeader::app(MENU_TITLE, MENU_SUMMARY))
             .child(
                 div()

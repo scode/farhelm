@@ -58,12 +58,9 @@
 //! can still suspend the environment.
 //!
 //! **Keys and the one highlight.** A click, Enter or Space on the closed button opens the menu on its first command,
-//! Rename; Down opens it there too and Up on its last, Delete, as the old toggle did ([`toggle_arrow_keys`]). Inside it
-//! Up and Down walk the commands and wrap (the layer manager's menu context), and Home and End go to Rename and Delete
-//! ([`home_end_keys`]). The pointer entering a command moves focus there ([`MenuItem`]'s one highlight, which is
-//! focus), so the arrows go on from the command the pointer last entered, and the pointer resting on one command while
-//! the arrows move on leaves no second fill behind (R-9GM3R, "A dropdown or context menu has one highlight"; the old
-//! `menu-highlight.spec.ts`).
+//! Rename. Down opens it there too and Up on its last, Delete ([`toggle_arrow_keys`]). The open menu uses
+//! [`layers::panel`] for navigation (R-D7J94). Each [`MenuItem`] handles pointer movement, so the arrows carry on
+//! from the command the pointer last entered (R-9GM3R).
 //!
 //! A menu its button opened names the button ([`focus::ReturnTo::Control`]), and Escape and every command chosen from
 //! it return focus to where it was before the menu opened (R-DK175, R-60DWB): to the button when the button held focus
@@ -171,8 +168,8 @@ use super::{SessionList, delete, outcome, replace, seen, selection, status, stop
 use crate::actions::{DELETE_SESSION_SHORTCUT_NAME, RENAME_SESSION_SHORTCUT_NAME};
 use crate::assets::Icon;
 use crate::components::{
-    HoverHelp, IconButton, MenuFace, MenuHeader, MenuItem, MenuStart, Role, Tier, home_end_keys,
-    menu_separator, submenu, toggle_arrow_keys, unavailable_name,
+    HoverHelp, IconButton, MenuFace, MenuHeader, MenuItem, MenuStart, Role, Tier, menu_separator,
+    submenu, toggle_arrow_keys, unavailable_name,
 };
 use crate::focus::{self, Mark};
 use crate::host_text::{HostSentence, HostText};
@@ -1162,14 +1159,13 @@ pub(super) struct RowMenu {
     header_height: Option<Pixels>,
     key: String,
     list: WeakEntity<SessionList>,
-    /// The Rename command's focus handle: the menu's first command, where a click or Down opens it and Home goes.
+    /// A click or Down opens on Rename unless this is a Delete-only menu.
     rename_focus: FocusHandle,
     /// Muting is a submenu while it is offered, and needs its own stable focus handle.
     mute_focus: FocusHandle,
     /// Move to group is a submenu and needs its own stable focus handle.
     group_focus: FocusHandle,
-    /// The Delete command's focus handle: the menu's last command, where Up on the closed button opens it and End
-    /// goes. Delete is last whichever commands the row offers, as in the old menu's order.
+    /// Up on the closed button opens on the last command (Delete for a session, Ungroup for a group).
     delete_focus: FocusHandle,
     /// The panel's scroll position, kept across frames so a menu capped at the content area
     /// ([`crate::notices_bell::window_cap`]) stays where the wheel or a keyboard move scrolled it.
@@ -1289,15 +1285,7 @@ impl RowMenu {
         let title = HostText::from_host(row.info.title.as_str());
         let availability = SessionAvailability::of(&self.key, row, collections, launcher_wait, cx);
         let busy = availability.busy;
-        // Home and End, the old menu's: the layer manager's menu context binds only Up and Down. A retired session's
-        // menu holds Delete alone, so both go there.
         let retired = super::retired::is(row);
-        let first = if retired {
-            &self.delete_focus
-        } else {
-            &self.rename_focus
-        };
-        let panel = panel.on_key_down(home_end_keys(first.clone(), self.delete_focus.clone()));
         let open = local_state::selected(cx).as_deref() == Some(self.key.as_str());
         // The menu also needs the provider's wording for commands that are available.
         let environment = Environment::of(row, collections);
@@ -1659,10 +1647,6 @@ impl RowMenu {
             return panel;
         }
         panel
-            .on_key_down(home_end_keys(
-                self.rename_focus.clone(),
-                self.delete_focus.clone(),
-            ))
             .child(Self::header(
                 MenuHeader::new(
                     &title,

@@ -98,11 +98,11 @@
 //! - **Whether focus shows as the keyboard's** ([`last_input_was_keyboard`]): the old `:focus-visible`, which the
 //!   focus ring and the hover help focus shows follow. A key press sets it and a mouse press clears it; pointer
 //!   movement, which clears GPUI's own flag, leaves it alone.
-//! - **Scrolling the focused control into view.** When the keyboard (Tab, Shift+Tab, a menu's arrows) or the app (a
-//!   layer returning focus, [`focus_control`], [`focus_in_layer`], the recovery when a focused control vanishes) moves
-//!   focus onto a control inside a scrolling container, the container scrolls the least distance that shows the whole
-//!   control, as a browser's scroll-into-view does: R-W4PPP means little if Tab
-//!   reaches a control the user cannot see. A container opts in by drawing through [`scroll_region`]; every one around
+//! - **Scrolling the focused control into view.** When the keyboard (Tab, Shift+Tab, a menu's arrows, Home and End
+//!   under R-D7J94) or the app (a layer returning focus, [`focus_control`], [`focus_in_layer`], the recovery when a
+//!   focused control vanishes) moves focus onto a control inside a scrolling container, the container scrolls the
+//!   least distance that shows the whole control, as a browser's scroll-into-view does. R-W4PPP means little if Tab
+//!   reaches a control the user cannot see. A container opts in by drawing through [`scroll_region`]. Every one around
 //!   the control scrolls as far as needed, innermost first, and only vertically. A pointer press that focuses a control
 //!   does not scroll (browsers do not either, and it would move what the user is clicking), and neither does pointer
 //!   hover in a menu; but when the pressed control then goes away, the recovery that moves focus to the closest
@@ -233,6 +233,9 @@ struct MovedOn {
     /// before anything can return early, so no key-down leaves another's flag behind. Separate from [`Closing`], which
     /// guards a focus handoff, while this answers handlers that act on a key in place.
     held: bool,
+    /// Up and Down share actions with Option-Tab. Only the arrows make an explicit menu choice
+    /// for Enter (R-P2EH0), including held repeats that never replace `last_press`.
+    menu_arrow: bool,
     /// What held focus as the latest press began, a fresh key's, a click's or a key's that an input method took, for
     /// [`focus_as_the_press_began`] and [`key_held_from_elsewhere`]. `None` when nothing held focus then. Weak, so a
     /// record nobody asks about keeps no control alive.
@@ -489,6 +492,8 @@ pub(crate) fn note_press(
     // Recorded before the closing guard and before anything else can return early, so a swallowed repeat counts as
     // held too and no key-down leaves another's flag behind.
     moved.held = down.is_held;
+    moved.menu_arrow = !down.keystroke.modifiers.modified()
+        && matches!(down.keystroke.key.as_str(), "up" | "down");
     moved.releasing = false;
     if moved
         .closing
@@ -577,6 +582,7 @@ fn note_click(event: &MouseDownEvent, focused: Option<FocusHandle>, cx: &mut App
     moved.last_press = None;
     moved.closing = None;
     moved.held = false;
+    moved.menu_arrow = false;
 }
 
 /// An input method took a key, so it never reaches [`note_press`]. Unless it is a held repeat (`held`), it advances the
@@ -739,6 +745,8 @@ pub struct WindowFocus {
     activity_waiter: Option<ActivityWaiter>,
     /// The menu item the pointer last moved focus onto, until any other move through [`apply`].
     pointer_landing: Option<PointerLanding>,
+    /// Only the current selection may authorize a key while its row is out of view.
+    menu_choice: Option<MenuChoice>,
     /// The move [`focus_in_layer`] is waiting to make once a frame draws its target ([`Pending`]). One per window: a
     /// newer move replaces it, [`apply`] drops it with every focus move but recovery, and [`return_to`] when a layer
     /// that took focus closes and focus is returned, even from its undrawn starting control.
@@ -876,6 +884,7 @@ pub fn attach<V: 'static>(window: &mut Window, cx: &mut Context<V>) -> Attachmen
         last_activity: None,
         activity_waiter: None,
         pointer_landing: None,
+        menu_choice: None,
         pending: None,
         preferred: None,
     });
@@ -2320,12 +2329,127 @@ fn apply_and_reveal(target: Move, window: &mut Window, cx: &mut App) {
 ///
 /// Wherever focus ends up is then scrolled into view; the stops passed over on the way are not.
 fn step(forward: bool, every: bool, window: &mut Window, cx: &mut App) {
+    let menu = window
+        .context_stack()
+        .iter()
+        .any(|context| context.contains(actions::MENU_CONTEXT));
+    step_from(None, forward, every, window, cx);
+    if menu {
+        let arrow = installed::<MovedOn>(cx).is_some_and(|input| input.menu_arrow);
+        record_menu_choice(arrow, window, cx);
+    }
+}
+
+/// Walk from the menu's container for Home or End (R-D7J94). GPUI orders it just before its children, so a
+/// backward walk wraps to the last stop inside it. A submenu preview leaves the parent as the trap.
+pub(crate) fn step_edge(first: bool, window: &mut Window, cx: &mut App) {
+    let Some(trap) = layers::trap(window, cx) else {
+        return;
+    };
+    if trap.contains_focused(window, cx) {
+        step_from(Some(&trap), first, true, window, cx);
+        record_menu_choice(false, window, cx);
+    }
+}
+
+/// Jump directly to a known menu row, as for a typed match or the last tab before its Close button.
+/// Repeating a jump reveals the row again without clearing a fresh pointer highlight's guard (R-RC5MA).
+pub(crate) fn jump_to_menu_item(target: &FocusHandle, window: &mut Window, cx: &mut App) {
+    if target.is_focused(window) {
+        reveal_control(target, window, cx);
+    } else {
+        focus_in_layer(target, &Mark::take(cx), window, cx);
+    }
+    if target.is_focused(window) {
+        record_menu_choice(false, window, cx);
+    }
+}
+
+/// Mark the opening choice during first render so an immediate key can use it (R-G9FHQ).
+/// Only scrolling needs to wait for layout. An early arrow away and back has its own Enter
+/// rule, even when it returns to the starting row.
+pub(crate) fn reveal_menu_start(
+    start: FocusHandle,
+    generation: u64,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    if start.is_focused(window) && generation == window.focus_generation() {
+        record_menu_choice(false, window, cx);
+    }
+    window.defer(cx, move |window, cx| {
+        if start.is_focused(window) {
+            reveal_control(&start, window, cx);
+        }
+    });
+}
+
+/// An arrow selection lets Enter confirm the row after scrolling (R-P2EH0). Until the
+/// reveal reaches the screen, even Space can arrive before the bounds reflect the move.
+struct MenuChoice {
+    generation: u64,
+    arrow: bool,
+    shown: Rc<Cell<bool>>,
+}
+
+/// Keep the origin of a selection with the focus it produced. The next key can arrive before presentation.
+fn record_menu_choice(arrow: bool, window: &Window, cx: &mut App) {
+    let Some(state) = state(window, cx) else {
+        return;
+    };
+    // A repeated jump to the same row can need a new reveal without changing focus generation.
+    // Each presentation callback owns only its own flag.
+    let shown = Rc::new(Cell::new(false));
+    state.update(cx, |state, _| {
+        state.menu_choice = Some(MenuChoice {
+            generation: window.focus_generation(),
+            arrow,
+            shown: shown.clone(),
+        });
+    });
+    crate::prompt::when_shown(window, move |_, _| shown.set(true));
+}
+
+/// Refuse a clipped row by default (R-G9KB0). Accessibility and focus recovery can land on
+/// any row without passing through either a pointer or a keyboard handler.
+pub(crate) fn menu_choice_clipped(enter: bool, window: &Window, cx: &App) -> bool {
+    let allowed = state(window, cx).is_some_and(|state| {
+        state.read(cx).menu_choice.as_ref().is_some_and(|choice| {
+            choice.generation == window.focus_generation()
+                && (!choice.shown.get() || (enter && choice.arrow))
+        })
+    });
+    !allowed
+        && window
+            .focused(cx)
+            .is_some_and(|handle| fully_clipped(&handle, window, cx))
+}
+
+/// Start at the current control or at the menu boundary. Only the final landing counts for pointer help,
+/// submenu dismissal and scrolling. In particular a trip through the container doesn't clear R-RC5MA's guard.
+fn step_from(
+    boundary: Option<&FocusHandle>,
+    forward: bool,
+    every: bool,
+    window: &mut Window,
+    cx: &mut App,
+) {
     let focus_state = state(window, cx);
     let pointer_landing = focus_state
         .as_ref()
         .and_then(|state| state.read(cx).pointer_landing.clone());
+    let start = boundary.and_then(|_| window.focused(cx));
+    if let Some(trap) = boundary {
+        apply(Move::To(trap), window, cx);
+    }
     walk(forward, every, window, cx);
-    // The walk tries stops it may reject. A Tab that stays on the same item still needs its pointer highlight shown.
+    // With no stops the walk returns to its starting point. The container was only a way to enter the order.
+    if let (Some(trap), Some(start)) = (boundary, start)
+        && trap.is_focused(window)
+    {
+        apply(Move::To(&start), window, cx);
+    }
+    // The walk tries stops it may reject. A key that stays on the same item still needs its pointer highlight shown.
     if let (Some(state), Some(landing)) = (focus_state, pointer_landing)
         && landing.control.upgrade() == window.focused(cx)
     {
@@ -2335,7 +2459,7 @@ fn step(forward: bool, every: bool, window: &mut Window, cx: &mut App) {
     reveal_focused(window, cx);
 }
 
-/// [`step`]'s focus move, without the scroll into view.
+/// [`step_from`]'s focus move, without the scroll into view.
 fn walk(forward: bool, every: bool, window: &mut Window, cx: &mut App) {
     let mut trap = layers::trap(window, cx);
     // R-HHRNV: restricted Tab gets approval buttons only from inside the region. Check
