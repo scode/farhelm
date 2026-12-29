@@ -70,3 +70,95 @@ control keeps focus offscreen. The whole-stack spec review at `2495c4a7` found a
 ambiguous wording about where shortening notices appear and comments repeating shared keyboard rules. I fixed and
 verified those locally. Each shortened file keeps its own notice, and the count of omitted parts stays at the end.
 Gemini 4 Neon High found no wording issues across the final stack.
+
+### Landing
+
+Both PRs merged. The round also landed shared-control-feedback and chat-backend-diagnostics.
+
+Since the work began, main had gained session-list-nav-switcher, which changed the session list and quick switcher, and
+mac-second-display-restore, which decides where a Mac window reopens. Neither touches the chat transcript. The merge
+conflicts were only in the to-do list and in the index of the user experience effort. I kept every removal and corrected
+the index's counts.
+
+**What I changed.**
+
+- **Jumps to the start of the output.** This plan puts the button that shortens a running or failed command's output
+  above that output. Two things could then take you back up to it while you were reading further down. One was an agent
+  correcting a finished command to failed while the button was at the top of your view. The other was the output getting
+  shorter than the line you were on, which can happen while Codex is still running a command. Now what comes after the
+  command stays where it was on your screen in both cases, as it does without this plan. If nothing comes after it yet,
+  you see the end of the output. One new test and one extended test cover this.
+- **Small corrections.** Three notes about other findings still described what this plan changed, or pointed at reports
+  it resolved.
+
+**Reviews.** I read the whole change. A fresh reviewer checked it against the specification, and another compared it
+with the round's other two plans and with what main had gained. Both found the first jump, and nothing else that had to
+be fixed. The first reviewer took the half of the specification that covers the chat transcript, plus every rule the
+plan names. For the other half I relied on the executor's full review. Fresh reviewers also checked my scrolling fix.
+They found cases that my earlier versions got wrong, and the final version had nothing left to fix.
+
+**Leftovers.** Three leftovers from the executor still stand, and my reviewers found one more:
+
+- **Dragging a selection.** Dragging past the edge of the chat doesn't scroll it, and new output moves the selection.
+  The executor left both because they were outside this plan's five findings. They are in the effort's list of findings.
+- **Enter on a table you scrolled past.** If you scroll a focused Copy table button out of view, pressing Enter may
+  still copy that table. Nobody has reproduced it. It isn't on the to-do list or in the effort's list. I left it because
+  the right answer depends on a rule shared by all hidden controls. I recommend including it when that rule is next
+  looked at.
+- **Losing your place in a hidden chat.** This one is from my reviewers, who found it by reading the code. It is an
+  exception to the report's statement that switching back keeps your reading position. You're inside a command's output
+  at the very end of a chat and switch away. While you're gone, the output shrinks to a few lines and a long reply
+  arrives. When you come back you can be somewhere in that reply. It only happens if the output was never longer than 12
+  lines, or if a failed file read is later corrected to completed. Main does the same today and nothing is lost, so I
+  left it. It isn't on the to-do list, and I don't recommend a follow-up.
+- **The Antigravity guide.** It still describes only the first 12 lines of a command's output, not the last 12 that a
+  running, failed or cancelled command shows. Plans like this one don't edit those pages, so it waits for the next
+  documentation refresh.
+
+**Run at landing.** The slow checks ran on Linux cloud machines, because the test worker couldn't be reached. They
+covered all three plans together, on the finished version unless I say otherwise.
+
+- All 7,831 of the desktop app's unit tests passed (`6a1e4f5a-6945-45c0-a5f9-887f715e7dab`). Another 28 tests run only
+  on request. Most are speed measurements, and a few are parts of the screenshot comparison.
+- The screenshot comparison passed (`8a495644-cf4c-45dc-9383-7498bb3250a2`). No executor had compared the three plans
+  together.
+- All 3,225 of the supervisor's tests and the end-to-end tests for chat, checkouts and launches passed
+  (`8ca25aea-b732-4d24-9f5c-c7048fcb8f9f`). One of them skipped itself because the machine had no zsh. It passed in a
+  second run with zsh (`2047c98c-87a0-460d-bce3-3ee7ff35a239`). The first run was before my corrections, but in the code
+  these tests cover the corrections only added two blank lines.
+- I also ran the two tests of the scrolling fix I made to chat-transcript-ergonomics (its own landing notes explain it)
+  with one part of the fix taken out at a time. Both failed without the main part. Without the part for output that has
+  nothing after it, the test that covers that case failed (`9ee9a0c7-681b-47c3-909b-d12d5b9f98a8`,
+  `e2fc2404-fbe2-4e06-a1fe-bf6038739721`).
+- The lint passed for the desktop app, the supervisor and the `farhelm` command. I allowed three kinds of warning that
+  main already had (`large_enum_variant`, `err_expect` and `cloned_ref_to_slice_refs`), because fixing them means
+  changing code these plans don't touch.
+- The tests of the script that agents use to drive the desktop app passed, all 98 of them. They also ran before my
+  corrections, which don't touch what the script uses. These tests don't keep a run id.
+- The specification, changelog, instruction, to-do list, test delay, formatting and whitespace checks passed.
+
+```sh
+cargo nextest run --locked -p farhelm-gui --lib
+cargo nextest run --locked -p farhelm-supervisor -p farhelm --lib \
+  --test spare_builder --test agent_host_entry --test e2e -E '<selection>'
+cargo nextest run --locked -p farhelm-gui --lib \
+  -E 'test(correcting_an_expanded_command_to_failed) | test(a_command_finishing_keeps_the_body)'
+scripts/boat/boat-tests.ts goldens --lease <lease> --out <directory>
+cargo clippy --locked -p farhelm-gui --all-targets -- -D warnings <3 older lints off>
+cargo clippy --locked -p farhelm-supervisor -p farhelm --all-targets -- \
+  -D warnings <3 older lints off>
+python3 -B scripts/test-gui-agent.py
+python3 -B scripts/spec-for check
+python3 releasing/check-changelog.py format
+python3 scripts/check-agents-md.py
+python3 -B scripts/todo-picker.py check
+python -B scripts/check-test-sleeps.py
+rustfmt --edition 2024 --check <changed Rust files>
+dprint check <changed Markdown files>
+git diff --check
+```
+
+**Reused.** Nothing from the executor. The executor's tests ran again as part of the desktop app's unit tests.
+
+**Skipped.** I ran nothing on a Mac. The unit tests simulate its keyboard settings, and the change has no other
+Mac-specific code.
