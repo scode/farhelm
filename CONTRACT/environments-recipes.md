@@ -137,11 +137,12 @@ Tensorlake hosts in the tensorlake-hosts part.
 - R-ZT96Z: A failed build leaves the previous snapshot in use and deletes its builder and the builder's snapshots,
   except any snapshot a recipe on this helm uses as its base.
 - R-0JKHE: Every builder and snapshot is recorded before anything else happens. The next build or recipe deletion cleans
-  up leftovers, never helm startup. A snapshot a recipe on this helm uses as its base is kept. What the saved Tensorlake
-  key cannot confirm stays recorded (detail). The row says when something awaits deletion.
+  up leftovers, never helm startup. A snapshot a recipe on this helm uses as its base is kept (except the mid-build
+  snapshot gap accepted in R-9ANMT). What the saved Tensorlake key cannot confirm stays recorded (detail). The row says
+  when something awaits deletion.
 - R-8T4SM: Changing a recipe's base keeps the built snapshot until a successful rebuild replaces it.
 - R-9ANMT: Farhelm refuses to save a recipe that uses any recorded snapshot Farhelm built for a recipe (its own
-  included) as its base (unrecorded builder and preparer snapshots and a known gap in detail).
+  included) as its base (unrecorded builder and preparer snapshots and an accepted mid-build gap in detail).
 - R-NEGBF: Sandbox cleanup checks for recipe saves on this helm before deleting each snapshot. A recipe saved first
   keeps its base. With no snapshots, skip the base check. If required recipe data is unreadable, stop and keep the
   cleanup listed for retry (columns in detail). While deletion is in flight or remembered as confirmed or unconfirmed,
@@ -158,15 +159,15 @@ Tensorlake hosts in the tensorlake-hosts part.
 **Deleting a recipe**
 
 - R-G6YCY: Recipe deletion cancels builds and preparation, cleans old machines and obsolete snapshots first, and checks
-  current Tensorlake snapshots without deleting them. Spare recipe bases under R-NEGBF and R-9ANMT. When no ordinary
-  failure or recent create blocks cleanup, one Tensorlake warning names all entries no saved key can confirm and
-  explains that they may still exist and cost money. A missing container image can require a separate confirmation
-  (R-KZRQX). Recheck on confirmation and ask again about newly unconfirmed entries. Once cleanup can proceed and all
-  required consent is present, delete reachable current snapshots other than protected bases before removing the recipe.
-  Forget only entries still unconfirmed that the user agreed to forget. Cancel preserves usable current snapshots. On
-  ordinary failure restore surviving current snapshots with their matching source, rechecking uncertain deletions as
-  described below. Keep the recipe on failure or while a recent create may still appear, and name the providers with
-  cleanup left.
+  current Tensorlake snapshots without deleting them. Spare recipe bases during sandbox sweeps under R-NEGBF (recorded
+  snapshots follow R-9ANMT's accepted mid-build gap). When no ordinary failure or recent create blocks cleanup, one
+  Tensorlake warning names all entries no saved key can confirm and explains that they may still exist and cost money. A
+  missing container image can require a separate confirmation (R-KZRQX). Recheck on confirmation and ask again about
+  newly unconfirmed entries. Once cleanup can proceed and all required consent is present, delete reachable current
+  snapshots without rechecking bases (R-9ANMT) before removing the recipe. Forget only entries still unconfirmed that
+  the user agreed to forget. Cancel preserves usable current snapshots. On ordinary failure restore surviving current
+  snapshots with their matching source, rechecking uncertain deletions as described below. Keep the recipe on failure or
+  while a recent create may still appear, and name the providers with cleanup left.
 - R-KF51V: A recipe deletion still running after 20 seconds says it carries on; a later failure keeps the recipe and
   logs the reason only to the helm's log.
 - R-6ZTX0: Until a recipe deletion ends, saving or building that recipe is refused.
@@ -717,15 +718,15 @@ test:crates/farhelm-helm/src/tensorlake/build_tests.rs::a_failed_step_cleans_up_
 ### R-0JKHE: Everything billed is recorded first
 
 The next build or recipe deletion retries cleanup of recorded leftover machines and retired snapshots that the saved
-Tensorlake key can confirm, sparing snapshots a recipe on this helm uses as its base. A current snapshot kept or
-restored after a stopped deletion remains in use under R-G6YCY.
+Tensorlake key can confirm, sparing snapshots a recipe on this helm uses as its base (except the mid-build snapshot gap
+accepted in R-9ANMT). A current snapshot kept or restored after a stopped deletion remains in use under R-G6YCY.
 
 A build or preparation machine that this key cannot confirm stays recorded without stopping a build or preparation. So
 does a request for one whose outcome is still unknown after 15 minutes, and so does a retired snapshot. Later builds and
 the recipe's deletion try them again.
 
-A builder or preparer snapshot kept as a recipe's base still costs money. Once its machine is cleaned up, Farhelm no
-longer tracks it and doesn't delete it later.
+A builder or preparer snapshot kept only as a base still costs money. If no recipe records it as its own, Farhelm stops
+tracking it when the machine is cleaned up and never deletes it later.
 
 enforced_by:
 test:crates/farhelm-helm/src/tensorlake/build_tests.rs::builder_cleanup_keeps_a_base_on_success_and_failure,
@@ -748,8 +749,12 @@ This covers any recipe's current or retired snapshot.
 
 A snapshot a builder or preparer took that no recipe records yet (it is still being completed, or the helm stopped
 before recording it) can still be selected as a base until its cleanup claims it. Once saved, that cleanup spares it
-like any other base (R-6982A). One gap remains. If the build or preparation goes on to record that snapshot as its own,
-a later rebuild, preparation or deletion of that recipe deletes it.
+like any other base (R-6982A).
+
+Accepted gap: if the build or preparation records that snapshot as its own, a later rebuild, preparation or deletion of
+that recipe deletes it without rechecking recipe bases. Copying an unfinished internal snapshot from Tensorlake for use
+as a base is unsupported. Sparing recorded snapshots during retirement or deletion would leave untracked Tensorlake
+charges.
 
 Why: Farhelm deletes those snapshots when their recipe moves on.
 
@@ -814,9 +819,11 @@ enforced_by: review
 
 ### R-G6YCY: Deleting a recipe cleans up first
 
-Deleting a recipe cancels its running build and preparation. Spare recipe bases under R-NEGBF and R-9ANMT. If cleanup
-fails, name the provider or providers with work left and keep the recipe with the reason for retry. Keep it too if a
-build or preparation sandbox requested within the last 15 minutes may still appear. For late failures see R-KF51V.
+Deleting a recipe cancels its running build and preparation. Spare recipe bases during build and preparation sandbox
+sweeps under R-NEGBF. Deletion of recorded retired and current snapshots skips the base check, with the mid-build gap
+accepted in R-9ANMT. If cleanup fails, name the provider or providers with work left and keep the recipe with the reason
+for retry. Keep it too if a build or preparation sandbox requested within the last 15 minutes may still appear. For late
+failures see R-KF51V.
 
 Before deleting current Tensorlake snapshots, reconcile build and preparation machines, retry obsolete cleanup and check
 both current snapshots without deleting them. When no ordinary failure or recent create blocks cleanup, one question
@@ -826,8 +833,8 @@ absence can prompt separately before cleanup runs again (R-KZRQX).
 
 Leave reachable current snapshots out of the question and intact on Cancel. Recheck on confirmation and ask again about
 newly unconfirmed entries. Once cleanup can proceed and all required consent is present, delete reachable current
-snapshots other than protected bases before removing the recipe, whether or not another question was needed. Forget only
-entries still unconfirmed that the user agreed to forget. An outage never leads to that question.
+snapshots without rechecking recipe bases (R-9ANMT) before removing the recipe, whether or not another question was
+needed. Forget only entries still unconfirmed that the user agreed to forget. An outage never leads to that question.
 
 On ordinary failure, restore each undeleted current snapshot, restoring a prepared snapshot only with its surviving
 built source. Recheck Tensorlake after a lost deletion reply. While the outcome remains unknown, retain the evidence

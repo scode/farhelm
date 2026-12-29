@@ -69,10 +69,6 @@ consequences.
   folder now occupies the selected app's old location, the new instructions tell the user to delete that folder after
   restarting.
 
-- [`trailing-later-rebuild-delete-snapshot-already.md`](trailing-later-rebuild-delete-snapshot-already.md) — A user can
-  save a snapshot as a recipe’s base while another recipe’s build is finishing. Rebuilding that other recipe later can
-  permanently delete the saved base.
-
 - [`trailing-stop-end-older-live-shell.md`](trailing-stop-end-older-live-shell.md) — Stop can warn about one open tab
   and kill two, including work in a previously used tab that temporarily vanished from the list.
 
