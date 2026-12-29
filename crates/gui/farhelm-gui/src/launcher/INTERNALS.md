@@ -90,9 +90,9 @@ R-J3WHH; keep its own checks' authority over a prepared draft, R-AFV1Z) is state
 
 - R-84YN8: The launcher footer keeps its own bounded notices and names the launch target through the main action's
   accessible name.
-- R-FSGZE: On a push, Settings close or subsequent account read, check the setup and refusal buttons last drawn, even if
-  temporarily hidden under Settings. Name a safe fallback (R-9BKQW, R-RW94D) unless a template removed the control
-  (R-ESBSE).
+- R-FSGZE: On a push, Settings close or subsequent account read, check the setup, empty recipe and refusal buttons last
+  drawn, even if temporarily hidden under Settings. Name a safe fallback (R-9BKQW, R-RW94D) unless a template removed
+  the control (R-ESBSE).
 - R-0ECGQ: When a push takes away **Keep sessions running**, the launcher uses the same focus recovery as build rows
   (R-RW94D), naming **More options** on Agent or **Save as template** on Command (R-8A4M7).
 - R-NTGC2: Of the built-in agent types, the Command tab's declared agent type offers only those a command launch may
@@ -323,16 +323,17 @@ review
 
 ### R-FSGZE: Losing a Settings button
 
-Only render records which of `open_setup` and `open_fix` it drew. While covered, remember a button even if an import
-temporarily hides it before the push that fixes the problem. A push and `settings_closed` can run before the next frame
-draws the fallback, so both check the same record. The answer to `placement::reread_account` checks again. A template
-applied since the button was drawn owns recovery for the controls it removed (R-ESBSE).
+Only render records whether it drew `open_setup`, the empty recipe link or `open_fix`. The empty recipe link shares the
+snapshot section's focus handle. Show at most one of those two links in the Destination card. While covered, remember a
+button even if an import temporarily hides it before the push that fixes the problem. A push and `settings_closed` can
+run before the next frame draws the fallback, so both check the same record. The answer to `placement::reread_account`
+checks again. A template applied since the button was drawn owns recovery for the controls it removed (R-ESBSE).
 
 Prefer the snapshot section's Settings button where the provider offers that section (keep it for the return), and
 Cancel elsewhere. Use `focus::recover_in_layer_to` with the update's mark while the launcher is topmost and
 `layers::return_instead_to` while covered (R-RW94D). Neither moves focus off a surviving control.
 
-enforced_by:
+enforced_by: test:crates/gui/farhelm-gui/src/launcher/sandbox_view_tests.rs::first_recipe_returns_to_safe_control,
 test:crates/gui/farhelm-gui/src/launcher/sandbox_view_tests.rs::a_recipe_fix_under_settings_keeps_enter_off_launch,
 test:crates/gui/farhelm-gui/src/launcher/sandbox_view_tests.rs::a_refusals_button_opens_the_setting_it_names,
 test:crates/gui/farhelm-gui/src/launcher/recipe_build_tests.rs::the_setup_button_leads_to_settings_and_gives_focus_back,

@@ -368,12 +368,13 @@ review
 
 ### R-9BKQW: Buttons that open the setting a message names
 
-The messages: the launcher's refusal after Launch for a missing Tensorlake API key or SSH key, or for a recipe whose
-sandbox size is invalid, whose disk is too small for its snapshot or whose setup details are unavailable; Restart with's
-refusal after Restart for a custom agent that was deleted (unless Farhelm can't register its ID again) or no longer
-supports resumption; New sandbox's setup line, while a key is missing (R-DHHS2); Add host's line about a missing
-Tensorlake API key (R-Y8MF7); a changed host identity, where the SSH destination can be edited; a failed What's new
-opt-out; and a failed "don't ask again" for host setup or removal, when it is reported in a window notice. In the
+The messages include the launcher's guidance and refusal when the catalog has no compatible recipe, both opening the top
+of Recipes. They also include the launcher's refusal after Launch for a missing Tensorlake API key or SSH key, or for a
+recipe whose sandbox size is invalid, whose disk is too small for its snapshot or whose setup details are unavailable;
+Restart with's refusal after Restart for a custom agent that was deleted (unless Farhelm can't register its ID again) or
+no longer supports resumption; New sandbox's setup line, while a key is missing (R-DHHS2); Add host's line about a
+missing Tensorlake API key (R-Y8MF7); a changed host identity, where the SSH destination can be edited; a failed What's
+new opt-out; and a failed "don't ask again" for host setup or removal, when it is reported in a window notice. In the
 Restart menu, only lost resumption has the entry (R-3TSBX).
 
 For a deleted registration, the button opens **Add custom agent** with focus on **Display name**. It fills in the
@@ -387,13 +388,14 @@ is reread only while its setup is needed (R-S17GV), and turning on sandbox creat
 launcher that is already open (R-H5QV0). While Add host asks for a Tensorlake API key, it reads the account again when
 Settings closes, so a key saved there brings up its sandbox form without another click (R-Y8MF7).
 
-If the launcher's setup line or refusal alert loses its Settings button while it has focus or focus would return to it,
-use **Open Settings → Recipes** in New sandbox (R-X40DV) and **Cancel** elsewhere. This applies to changes pushed while
-Settings is open, including during a saving close, to the close itself and to the account read that follows. Another
-Enter must never land on **Build snapshot** or **Launch**. A click that left focus elsewhere still returns there
-(R-DK175), and the read leaves focus where the user moved it (R-8E0C9).
+If the launcher's setup line, empty recipe guidance or refusal alert loses its Settings button while it has focus or
+focus would return to it, use **Open Settings → Recipes** in New sandbox (R-X40DV) and **Cancel** elsewhere. This
+applies to changes pushed while Settings is open, including during a saving close, to the close itself and to the
+account read that follows. Another Enter must never land on **Build snapshot** or **Launch**. A click that left focus
+elsewhere still returns there (R-DK175), and the read leaves focus where the user moved it (R-8E0C9).
 
-enforced_by: test:crates/gui/farhelm-gui/src/whats_new/tests.rs::a_refused_opt_out_offers_its_setting,
+enforced_by: test:crates/gui/farhelm-gui/src/launcher/sandbox_view_tests.rs::first_recipe_returns_to_safe_control,
+test:crates/gui/farhelm-gui/src/whats_new/tests.rs::a_refused_opt_out_offers_its_setting,
 test:crates/gui/farhelm-gui/src/hosts/setup/tests.rs::an_unsaved_dont_ask_again_posts_a_notice_that_opens_its_setting,
 test:crates/gui/farhelm-gui/src/hosts/remove/tests.rs::an_unsaved_dont_ask_again_for_removal_posts_a_notice,
 test:crates/gui/farhelm-gui/src/launcher/sandbox_view_tests.rs::a_refusals_button_opens_the_setting_it_names,

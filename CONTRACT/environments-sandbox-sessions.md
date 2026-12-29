@@ -26,16 +26,18 @@ Tensorlake hosts added by hand in the tensorlake-hosts part, and container sessi
 
 **Launching in a new sandbox**
 
-- R-X40DV: After New sandbox, Recipe lists options with a cube mark. Show size only for Tensorlake-capable bases. No
-  snapshot, a snapshot larger than the recipe's disk, no API key or no readable SSH key disables a recipe. A
-  container-only recipe stays unavailable with its reason and no size. For a missing snapshot, a separate Build snapshot
-  or Retry action warns about billing, requires the saved API key and readable SSH key, and starts or joins the Settings
-  operation only on explicit activation. Show the same progress, failure and Retry, with a path to Recipes when blocked.
-  Never build on implicit submission, change the target or launch on completion. When a finished build loses its button
-  or a Settings update, close or account read (R-9BKQW) removes a Settings button on the setup line or a refusal, keep
-  Open Settings → Recipes even with every snapshot ready. If focus was there or would return there, move it to Open
-  Settings → Recipes, never Build snapshot or Launch. Recipe choices show the optional display label alongside the
-  immutable name. Before new creation, flag a disk smaller than the snapshot and point to Rebuild snapshot.
+- R-X40DV: After New sandbox, Recipe lists options with a cube mark. When the loaded catalog has no compatible base,
+  explain recipes and offer a single Open Settings → Recipes in Destination. A launch refusal can have its own button
+  (R-9BKQW). Show size only for Tensorlake-capable bases. No snapshot, a snapshot larger than the recipe's disk, no API
+  key or no readable SSH key disables a recipe. A container-only recipe stays unavailable with its reason and no size.
+  For a missing snapshot, a separate Build snapshot or Retry action warns about billing, requires the saved API key and
+  readable SSH key, and starts or joins the Settings operation only on explicit activation. Show the same progress,
+  failure and Retry, with a path to Recipes when blocked. Never build on implicit submission, change the target or
+  launch on completion. When a finished build loses its button or a Settings update, close or account read (R-9BKQW)
+  removes a Settings button on the setup line, the empty recipe guidance or a refusal, keep Open Settings → Recipes even
+  with every snapshot ready. If focus was there or would return there, move it to Open Settings → Recipes, never Build
+  snapshot or Launch. Recipe choices show the optional display label alongside the immutable name. Before new creation,
+  flag a disk smaller than the snapshot and point to Rebuild snapshot.
 - R-DHHS2: New sandbox says in one line which Tensorlake setup is missing and links to Settings → Tensorlake, which
   holds the key-registration command. Farhelm cannot check registration, so once the API key and Farhelm's SSH key are
   there, the line says to register the SSH key until a recipe has a built snapshot.
@@ -277,6 +279,10 @@ enforced_by: review
 
 ### R-X40DV: Choosing a recipe
 
+When the loaded catalog has no compatible base, explain recipes and offer **Open Settings → Recipes**. The Destination
+card has only one such button, even if the last recipe disappears while Settings is open. The launch refusal can have
+its own button (R-9BKQW).
+
 After **New sandbox** is chosen in the host picker, Recipe shows CPUs and memory for each base Tensorlake can run.
 Without a built snapshot such a recipe is disabled with **No snapshot yet**. A missing API key, or an absent or
 unreadable local Farhelm SSH key, also disables it. A saved size on a container-only recipe stays hidden.
@@ -290,12 +296,13 @@ first, refresh instead of rebuilding. Check this at admission (R-327ED).
 A finished build takes its button away. If the button had focus, focus goes to the launcher's **Open Settings →
 Recipes** button, which stays, so that pressing Enter once more cannot start a sandbox. The same holds when the build
 finishes behind Settings, or behind another dialog or menu over the launcher, and closing that would have returned focus
-to the button. The same rule covers a Settings button disappearing from the setup line or a refusal alert during the
-updates, close and account read in R-9BKQW. When a template shortcut itself removes the control, R-ESBSE applies. Keep
-**Open Settings → Recipes** even when every snapshot is ready, whether or not the disappearing button held focus. Only
-redirect focus if it would otherwise be lost. Neither **Build snapshot** nor **Launch** is a fallback.
+to the button. The same rule covers a Settings button disappearing from the setup line, the empty recipe guidance or a
+refusal alert during the updates, close and account read in R-9BKQW. When a template shortcut itself removes the
+control, R-ESBSE applies. Keep **Open Settings → Recipes** even when every snapshot is ready, whether or not the
+disappearing button held focus. Only redirect focus if it would otherwise be lost. Neither **Build snapshot** nor
+**Launch** is a fallback.
 
-enforced_by:
+enforced_by: test:crates/gui/farhelm-gui/src/launcher/sandbox_view_tests.rs::first_recipe_returns_to_safe_control,
 test:crates/gui/farhelm-gui/src/launcher/sandbox_view_tests.rs::sandbox_recipes_are_listed_with_their_mark_size_and_refusal,
 test:crates/gui/farhelm-gui/src/launcher/environment_tests.rs::a_container_base_never_lists_sandbox_resources,
 test:crates/gui/farhelm-gui/src/launcher/sandbox_view_tests.rs::entering_new_sandbox_chooses_the_first_built_recipe_and_names_the_missing_key,

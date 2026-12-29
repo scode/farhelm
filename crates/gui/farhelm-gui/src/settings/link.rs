@@ -42,6 +42,8 @@ pub(crate) enum Link {
     /// The Edit button of the recipe with this name (its name, never its label: R-MGEX3). Edit is where both a sandbox
     /// size and a disk are changed, and a stray press of it bills nothing, unlike Rebuild snapshot beside it.
     Recipe(String),
+    /// The whole catalog, including the action to create the first recipe.
+    Recipes,
 }
 
 impl Link {
@@ -70,6 +72,7 @@ impl Link {
             Link::AddCustomAgent(_) => (Section::AddCustomAgent, Target::CustomAgentName),
             // The page itself is told which recipe ([`Self::open`]), since a target is `Copy`.
             Link::Recipe(_) => (Section::Recipes, Target::LinkedRecipe),
+            Link::Recipes => (Section::Recipes, Target::Top),
         }
     }
 

@@ -26,7 +26,9 @@ use farhelm_proto::{LaunchTarget, Place};
 use gpui::{App, SharedString, Window};
 
 use super::draft::{DestinationKind, RunsOn};
-use super::request::{container_reason, is_container_host};
+use super::request::{
+    CREATE_RECIPE, LOADING_RECIPES, Recipes, container_reason, is_container_host,
+};
 use crate::assets::Icon;
 use crate::components::{
     HoverHelp, MainAction, RadioGroup, RadioOption, Role, Select, SelectOption,
@@ -34,7 +36,7 @@ use crate::components::{
 use crate::environment_ui::{
     LaunchAvailability, ProviderUi, RUNS_ON, Remedy, recipe_choice_help, recipe_words,
 };
-use crate::host_text::{HostSentence, Line};
+use crate::host_text::{HostSentence, HostText, Line};
 use crate::hosts::identity::display_name;
 
 /// Whether the picker names a future template destination or chooses where a launch goes now.
@@ -141,6 +143,30 @@ pub(crate) struct PlacementControls {
     pub container_host: Option<Select>,
 }
 
+pub(super) const RECIPE_HELP: &str = "Software and credentials for the new container or sandbox.";
+
+/// The popup needs a focusable explanation even if the catalog has no rows.
+/// No value is committed by an unavailable option.
+fn empty_recipe_option(catalog: &Recipes) -> SelectOption {
+    match catalog {
+        Recipes::Listed(_) => {
+            SelectOption::new("", "No recipes yet", HoverHelp::tooltip(CREATE_RECIPE))
+                .unavailable(CREATE_RECIPE)
+        }
+        Recipes::Loading => SelectOption::new("", LOADING_RECIPES, HoverHelp::tooltip(RECIPE_HELP))
+            .unavailable("Please wait"),
+        Recipes::Unreadable(error) => {
+            // A long error can be cut off in the menu. Keep it whole in the help.
+            let error = HostText::from_host(error.as_str());
+            let help = HostSentence::new("recipe-list-error")
+                .text("Couldn't load recipes: ")
+                .host(&error);
+            SelectOption::new("", "Couldn't load recipes", HoverHelp::paragraphs([help]))
+                .unavailable(HostSentence::new("recipe-list-reason").host(&error))
+        }
+    }
+}
+
 /// Build Recipe and Container host and include Runs on when authoring a template.
 /// Ordinary Host and launch-only notes belong to the caller. Recipes and hosts arrive in display order. An option
 /// already chosen remains visible even if the backing entry disappears.
@@ -150,11 +176,12 @@ pub(crate) struct PlacementControls {
 pub(crate) fn build_placement_controls(
     mode: PlacementMode<'_>,
     target: Option<&LaunchTarget>,
-    recipes: &[RecipeView],
+    catalog: &Recipes,
     hosts: &[HostView],
     on_enter: Option<MainAction>,
     edit: impl Fn(PlacementEdit, &mut Window, &mut App) + Clone + 'static,
 ) -> PlacementControls {
+    let recipes = catalog.listed();
     let authoring = matches!(&mode, PlacementMode::Authoring);
     let prefix = if authoring { "templates" } else { "launcher" };
     let container_hosts: Vec<_> = hosts
@@ -209,7 +236,6 @@ pub(crate) fn build_placement_controls(
         return controls;
     };
     let words = ProviderUi(target.provider());
-    const RECIPE_HELP: &str = "Software and credentials for the new container or sandbox.";
     let help = HoverHelp::tooltip(RECIPE_HELP);
     // The closed control cuts a long label like a row of the list does, and the size after it goes first. Its help
     // then has to say all of it, as the row's does.
@@ -244,6 +270,9 @@ pub(crate) fn build_placement_controls(
             Some(reason) => option.unavailable(reason),
             None => option,
         });
+    }
+    if options.is_empty() {
+        options.push(empty_recipe_option(catalog));
     }
     let edit_recipe = edit.clone();
     let mut recipe = Select::new(

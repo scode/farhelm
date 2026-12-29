@@ -1239,12 +1239,8 @@ impl Editor {
             palette,
             hosts: &hosts,
             custom_agents: &custom_agents,
-            // A catalog not yet pushed, or unreadable, lists nothing, as in the launcher: a stored recipe then shows
-            // as retained until the catalog arrives.
-            recipes: match &recipes {
-                Some(Recipes::Listed(recipes)) => recipes,
-                Some(Recipes::Loading | Recipes::Unreadable(_)) | None => &[],
-            },
+            // Preserve the read status alongside retained choices so the popup can explain an empty list.
+            recipes: recipes.as_ref().unwrap_or(&Recipes::Loading),
             flags: &flags,
             catalog,
             issues: check_template_save_values(&self.draft.fields, catalog),

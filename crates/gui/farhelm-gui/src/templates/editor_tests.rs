@@ -1777,6 +1777,65 @@ fn entering_an_environment_chooses_its_first_recipe_and_place(cx: &mut TestAppCo
     );
 }
 
+/// Until a read succeeds the editor must distinguish waiting from failure
+/// and display the escaped read error instead of suggesting a new recipe.
+#[gpui::test]
+fn recipe_menu_preserves_catalog_read_state(cx: &mut TestAppContext) {
+    for failed in [false, true] {
+        let mut app = cx.new_app();
+        let kept = TemplateFields {
+            kind: Some(LauncherKind::Agent),
+            target: Some(environment("", Place::PodmanHost(1))),
+            ..TemplateFields::default()
+        };
+        let mut more = vec![crate::launcher::view_tests::fixture_hosts(&[0])];
+        if failed {
+            let mut state = meta(&[]);
+            state.availability = Availability::Unavailable {
+                error: "read \u{202e}failed".into(),
+            };
+            more.push(CollectionState {
+                collection: Collection::Recipes,
+                meta: state,
+                entries: vec![],
+            });
+        }
+        let (mut helm, cx) = open_header_with(&mut app, &[template("kept", kept)], None, more);
+        open_editor(&mut helm, "template-open-kept", cx);
+        click(cx, "templates-recipe");
+        let text = painted(cx);
+        assert!(
+            text.contains(if failed {
+                "read <U+202E>failed"
+            } else {
+                "Loading recipes"
+            }),
+            "{text}"
+        );
+    }
+}
+
+/// An empty menu used to look like a broken picker. Explain how to get
+/// the first recipe without turning the explanation into a saved value.
+#[gpui::test]
+fn empty_recipe_menu_explains_where_to_create_one(cx: &mut TestAppContext) {
+    let kept = TemplateFields {
+        kind: Some(LauncherKind::Agent),
+        target: Some(environment("", Place::PodmanHost(1))),
+        ..TemplateFields::default()
+    };
+    let (mut helm, cx) = open_fleet(cx, &[template("kept", kept)], &[0], vec![]);
+    open_editor(&mut helm, "template-open-kept", cx);
+    click(cx, "templates-recipe");
+    assert!(painted(cx).contains("No recipes yet"));
+    assert!(painted(cx).contains("Create a recipe in Settings → Recipes"));
+    keys(cx, "escape");
+    assert!(!painted(cx).contains("No recipes yet"));
+    keys(cx, "down");
+    assert!(painted(cx).contains("No recipes yet"));
+    assert_eq!(target(cx), Some(environment("", Place::PodmanHost(1))));
+}
+
 /// A recipe or container host the store stops listing must not be lost (the old "(retained)" labels), and since the
 /// editor does not check readiness (R-JWW47), New container must be offered when its only host is
 /// unusable, which the launcher's rule would hide. Specified, with only `tl-image` (no container base) and host2

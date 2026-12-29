@@ -1671,6 +1671,67 @@ fn a_hidden_quick_launch_on_a_too_small_disk_shows_why(cx: &mut TestAppContext) 
 /// The button beside the launcher's refusal.
 const FIX: &str = "launcher-refusal-fix";
 
+/// Creating a first recipe can remove the button that opened Settings.
+/// A second Return must not create an environment or start a billed snapshot.
+#[gpui::test]
+fn first_recipe_returns_to_safe_control(cx: &mut TestAppContext) {
+    for (provider, expected) in [
+        ("launcher-host-option-New container", "launcher-cancel"),
+        ("launcher-host-option-New sandbox", "launcher-open-recipes"),
+    ] {
+        let mut app = cx.new_app();
+        let empty = CollectionState {
+            collection: Collection::Recipes,
+            meta: meta(&[]),
+            entries: vec![],
+        };
+        let (mut helm, cx) = window_with_more(
+            &mut app,
+            command_draft(),
+            fixture_hosts(&[0, 1, 2]),
+            plain_preferences(),
+            vec![empty],
+        );
+        answer_with(&mut helm, cx, Some(&usable()), |_| false);
+        pick_host_menu_row(cx, provider);
+        test_support::click(cx, "launcher-open-recipes");
+        answer_with(&mut helm, cx, Some(&usable()), |_| false);
+        assert!(name_of(cx, "settings-heading").is_some());
+        push_and_close_settings(
+            cx,
+            CollectionChanges {
+                collection: Collection::Recipes,
+                meta: meta(&["ready"]),
+                upsert: vec![KeyedEntry {
+                    key: "ready".into(),
+                    value: built_json("ready"),
+                }],
+                remove: vec![],
+            },
+        );
+        assert_eq!(focused_id(cx).as_deref(), Some(expected), "{provider}");
+        if expected == "launcher-open-recipes" {
+            // Removing the newly created recipe must move the shared button
+            // back to the guidance line without duplicating the focus target.
+            helm.push(CollectionChanges {
+                collection: Collection::Recipes,
+                meta: meta(&[]),
+                upsert: vec![],
+                remove: vec!["ready".into()],
+            });
+            settle(cx);
+            assert_eq!(
+                test_support::frame(cx)
+                    .iter()
+                    .filter(|node| node.element_id.as_deref() == Some(expected))
+                    .count(),
+                1
+            );
+            assert_eq!(focused_id(cx).as_deref(), Some(expected));
+        }
+    }
+}
+
 /// The refusal when a press finds no setup details for the recipe.
 const NO_DETAILS: &str = "Not launched. Recipe setup details are unavailable. Check the recipe in Settings and try again.";
 

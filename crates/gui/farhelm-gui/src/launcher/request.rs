@@ -125,6 +125,25 @@ pub enum Recipes {
 }
 
 impl Recipes {
+    /// A provider may support a recipe whose snapshot or account isn't ready.
+    /// Only base compatibility matters when deciding whether to suggest creating one.
+    pub(super) fn needs_recipe(&self, target: &LaunchTarget) -> bool {
+        let Self::Listed(recipes) = self else {
+            return false;
+        };
+        recipes
+            .iter()
+            .all(|recipe| ProviderUi(target.provider()).base_refusal(recipe).is_some())
+    }
+
+    /// Callers that offer defaults can only use a successful listing.
+    pub(super) fn listed(&self) -> &[RecipeView] {
+        match self {
+            Self::Listed(recipes) => recipes,
+            Self::Loading | Self::Unreadable(_) => &[],
+        }
+    }
+
     /// What `draft`'s launch check needs of the catalog in `collections`: the catalog, for a new environment, and an
     /// empty listing for an existing host, which ignores it, so a draw or press on Existing host copies no catalog.
     pub fn for_draft(draft: &LaunchDraft, collections: &Collections) -> Recipes {
@@ -157,6 +176,9 @@ impl Recipes {
 pub const LOADING_RECIPES: &str = "Loading recipes…";
 /// Why a new environment cannot launch before a recipe is chosen.
 pub const CHOOSE_RECIPE: &str = "Choose a recipe before launching";
+
+/// Both the empty picker and the launch refusal point to the catalog.
+pub(super) const CREATE_RECIPE: &str = "Create a recipe in Settings → Recipes";
 /// Why a new container cannot launch on a container host the registry no longer lists as one, the old launcher's
 /// words.
 pub const CONTAINER_HOST_UNAVAILABLE: &str = "The container host is unavailable";
@@ -1041,7 +1063,11 @@ fn environment_refusal(environment: &LaunchTarget, target: Target<'_>) -> Option
     let name = environment.recipe();
     // Entering a segment while the catalog lists no recipe the provider can run leaves the recipe unchosen.
     if name.is_empty() {
-        return Some(CHOOSE_RECIPE.into());
+        return Some(if target.recipes.needs_recipe(environment) {
+            Refusal::from(CREATE_RECIPE).fixed_at(Link::Recipes)
+        } else {
+            CHOOSE_RECIPE.into()
+        });
     }
     let recipe = match listed_recipe(recipes, name) {
         Ok(recipe) => recipe,
