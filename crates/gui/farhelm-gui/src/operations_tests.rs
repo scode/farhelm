@@ -1609,7 +1609,7 @@ fn a_keyless_sends_answer_is_its_body_and_its_refusal_is_worded_as_an_operations
             markers: Vec::new(),
             body,
         });
-        operations::answer(reply, "PUT /api/x")
+        operations::answer(reply, "PUT /api/x").map_err(|failure| failure.words)
     };
     assert_eq!(
         answered(200, Some(json!({ "a": 1 }))),
@@ -1632,7 +1632,7 @@ fn a_keyless_sends_answer_is_its_body_and_its_refusal_is_worded_as_an_operations
     assert_eq!(answered(404, None), refused("PUT /api/x: 404"));
     assert_eq!(answered(500, Some(json!(" "))), refused("PUT /api/x: 500"));
     assert_eq!(
-        operations::answer(Err(CommandError::Reset), "PUT /api/x"),
+        operations::answer(Err(CommandError::Reset), "PUT /api/x").map_err(|failure| failure.words),
         refused("the connection to the helm is resetting")
     );
 }
@@ -1777,7 +1777,10 @@ fn a_reads_answer_decodes_and_its_refusal_is_worded_as_an_operations() {
             markers: Vec::new(),
             body,
         });
-        operations::decode::<Vec<String>>(operations::answer(reply, "GET /api/x"), "GET /api/x")
+        operations::decode::<Vec<String>>(
+            operations::answer(reply, "GET /api/x").map_err(|failure| failure.words),
+            "GET /api/x",
+        )
     };
     let words = vec!["a".to_owned(), "b".to_owned()];
     assert_eq!(decoded(200, Some(json!(["a", "b"]))), Ok(words.clone()));
@@ -1802,7 +1805,8 @@ fn a_reads_answer_decodes_and_its_refusal_is_worded_as_an_operations() {
     );
     assert_eq!(
         operations::decode::<Vec<String>>(
-            operations::answer(Err(CommandError::Reset), "GET /api/x"),
+            operations::answer(Err(CommandError::Reset), "GET /api/x")
+                .map_err(|failure| failure.words),
             "GET /api/x"
         ),
         refused("the connection to the helm is resetting")

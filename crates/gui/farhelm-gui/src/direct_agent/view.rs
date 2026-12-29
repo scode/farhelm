@@ -6575,6 +6575,18 @@ impl DirectAgentView {
                 || slash::typed(&draft.text, meta) == run)
     }
 
+    /// Tab completes a permission choice only if it is the sole one listed or
+    /// the user picked it. The default highlight is no choice (R-51AQN).
+    pub(super) fn permission_tab_completes(&self, entry: &Entry, rows: usize) -> bool {
+        rows == 1
+            || self
+                .slash
+                .draft
+                .kind
+                .pick()
+                .is_some_and(|pick| pick.same_action(entry))
+    }
+
     /// The editor can occupy only one pane of a split window.
     pub(super) fn slash_width(&self) -> Option<Pixels> {
         self.slash.anchor_width()
@@ -6850,7 +6862,7 @@ impl DirectAgentView {
                         .meta()
                         .permissions
                         .as_ref()
-                        .and_then(|o| o.unavailable.clone());
+                        .and_then(|o| o.clear_unavailable.clone());
                     self.refusal = Some(ViewRefusal::Slash(slash::Refusal::PermissionUnavailable(
                         reason,
                     )));
@@ -6967,7 +6979,7 @@ impl DirectAgentView {
         let draft = slash.then(|| self.slash.draft.clone());
         let weak = cx.weak_entity();
         let win = window.window_handle();
-        let sent = crate::operations::send(
+        let sent = crate::operations::send_judged(
             Method::Post,
             path,
             Some(body),
@@ -6993,7 +7005,7 @@ impl DirectAgentView {
             // Start the same hold as ordinary clear at dispatch. The
             // opening and even its refusal can precede the HTTP reply.
             self.clear_kind = self.slash.draft.kind.clone();
-            self.actions.borrow_mut().clear(self.chat());
+            self.actions.borrow_mut().clear(Some(request), self.chat());
             self.outbox.borrow_mut().clearing(true);
             self.jump = true;
         }
@@ -7030,25 +7042,39 @@ impl DirectAgentView {
         request: [u8; 16],
         draft: Option<Kept>,
         restore: bool,
-        result: Result<Option<serde_json::Value>, HostText>,
+        result: Result<Option<serde_json::Value>, crate::operations::SendFailure>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.permission_request != Some(request) {
+        let current = self.permission_request == Some(request);
+        let recorded = matches!(&result, Ok(Some(answer)) if answer == &serde_json::json!(request));
+        // On this route the helm and the supervisor answer 4xx or 503 only before they take the change. One they took
+        // but can't confirm is a 500 or 504, and a lost command has no status.
+        let refused =
+            matches!(&result, Err(failure) if matches!(failure.status, Some(400..=499 | 503)));
+        // Anything else leaves the action open for a reconnect to ask about. A recorded clear is the stream's to finish,
+        // and a choice recorded for a viewer that has since reconnected may have expired with that viewer.
+        if recorded && current && !restore {
+            self.actions.borrow_mut().permission_recorded();
+        }
+        let was_open = refused && self.actions.borrow_mut().answered(request);
+        if !current {
+            // A new snapshot ended this wait first. A late refusal takes the place of the doubt left on screen,
+            // and of any other refusal there. The draft and the hold now belong to what the user did since.
+            if was_open && let Err(failure) = result {
+                self.refusal = Some(ViewRefusal::Permission(failure.words));
+                cx.notify();
+            }
             return;
         }
         self.finish_permission_wait();
-        self.actions.borrow_mut().permission_answered(request);
         // A failed POST has no guaranteed stream event to end a
         // speculative hold. Leave a witnessed opening to the stream.
-        if restore
-            && !matches!(&result, Ok(Some(answer)) if answer == &serde_json::json!(request))
-            && opening(self.unanswered.as_ref().map(|u| &u.change)).is_none()
-        {
+        if restore && !recorded && opening(self.unanswered.as_ref().map(|u| &u.change)).is_none() {
             self.outbox.borrow_mut().clearing(false);
         }
         match result {
-            Ok(Some(answer)) if answer == serde_json::json!(request) => {
+            Ok(_) if recorded => {
                 if let Some(draft) = draft
                     && draft == self.slash.draft
                     && let Some(state) = self.composer_state()
@@ -7067,7 +7093,7 @@ impl DirectAgentView {
                     self.follow_slash(false, window, cx);
                 }
             }
-            Err(reason) => self.refusal = Some(ViewRefusal::Permission(reason)),
+            Err(failure) => self.refusal = Some(ViewRefusal::Permission(failure.words)),
             _ => {
                 self.refusal = Some(ViewRefusal::Static(
                     "Couldn't confirm the permission change. Check Permissions before continuing.",
@@ -7133,7 +7159,7 @@ impl DirectAgentView {
                 .setting(option_id, value, self.chat());
         }
         if clear {
-            self.actions.borrow_mut().clear(self.chat());
+            self.actions.borrow_mut().clear(None, self.chat());
             self.clear_kind = self.slash.draft.kind.clone();
             // Don't let the next Enter race PendingChanged into the old conversation.
             self.outbox.borrow_mut().clearing(true);
@@ -7372,13 +7398,10 @@ impl DirectAgentView {
                 command: slash::Builtin::Permission,
                 ..
             }
-        ) && !self
+        ) && self
             .slash
-            .draft
-            .kind
-            .pick()
-            .is_some_and(|pick| pick.same_action(&entry))
-            && self.slash.shown().is_some_and(|s| s.entries.len() > 1)
+            .shown()
+            .is_some_and(|s| !self.permission_tab_completes(&entry, s.entries.len()))
         {
             return true;
         }
@@ -12437,7 +12460,7 @@ impl DirectAgentView {
                 Action::Permission { .. } => {
                     "The permission change may not have gone through. Check Permissions."
                 }
-                Action::Clear(_) => "/clear may not have gone through.",
+                Action::Clear { .. } => "/clear may not have gone through.",
                 Action::Queued { label, .. } => {
                     details.push(("Queued: ", label.clone()));
                     queued += 1;

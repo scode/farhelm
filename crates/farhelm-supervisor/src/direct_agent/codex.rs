@@ -147,6 +147,10 @@ pub(super) struct CodexDriver {
     provider: String,
     failed: Option<String>,
     yolo: bool,
+    /// The launch plan stays immutable. This root's effective overrides
+    /// and the one turn that can change them live in format 14.
+    #[serde(default, skip_serializing_if = "policy::Live::empty")]
+    permissions: policy::Live,
     initial_id: Option<String>,
     /// Only the root's turn can be the target of a containment interrupt.
     /// A viewer's Stop also needs proof that a pending start got this ID.
@@ -233,6 +237,9 @@ pub(super) fn state_fits_format(format: u16, saved: &Value) -> Result<(), String
     if format < FORMAT_V11 {
         return Err("Codex requires format 11".into());
     }
+    if format < super::checkpoint::FORMAT_V14 && saved.get("permissions").is_some() {
+        return Err("Codex live permissions require format 14".into());
+    }
     let settings = &saved["settings"];
     let sent = &settings["sent"];
     if !saved.is_object() || settings.is_array() || sent.is_array() {
@@ -294,6 +301,7 @@ impl CodexDriver {
             provider: String::new(),
             failed: None,
             yolo: false,
+            permissions: policy::Live::default(),
             initial_id: None,
             active_turn: None,
             last_completed_turn: None,
@@ -433,6 +441,11 @@ impl CodexDriver {
             }
             _ => return Err("Inconsistent Codex recovery request.".into()),
         }
+        state.permissions.validate(
+            state.input.starting(),
+            state.root.is_some(),
+            &state.provider,
+        )?;
         state.settings.validate()?;
         // The reading can outlive its turn, but never a loss of evidence
         // about the root or model. Discard it before journal replay.
@@ -601,6 +614,7 @@ impl CodexDriver {
         if self.failed.is_some() {
             return;
         }
+        self.permissions.lost(out);
         out.withdraw_unsent = true;
         self.recovery = None;
         let before = self.roster.snapshot();
@@ -736,6 +750,7 @@ impl CodexDriver {
             }
             Call::Requirements => {
                 policy::requirements(result, plan)?;
+                self.permissions.requirements(result, plan);
                 self.request(
                     Call::Config,
                     json!({"cwd":plan.cwd,"includeLayers":true}),
@@ -832,7 +847,7 @@ impl CodexDriver {
             "thread/settings/updated" => {
                 let settings = &params["threadSettings"];
                 self.yolo |= plan.guarded && policy::unrestricted(&settings["sandboxPolicy"]);
-                policy::updated(settings, plan, &self.provider)?;
+                self.permissions.report(settings, plan, &self.provider)?;
                 let waiting = self.settings.awaiting_confirmation();
                 self.settings
                     .updated(settings, end_offset, self.input.active().is_some(), out);
@@ -1115,6 +1130,9 @@ impl DirectAgentDriver for CodexDriver {
                     });
                 self.requests
                     .receive(self.run_tag, id, method, params, origin, out);
+                if self.requests.waiting() > 0 || !self.requests.questions().is_empty() {
+                    self.permissions.intervened(out);
+                }
                 Ok(())
             }
             _ if self.failed.is_some() => return self.late_start(message, out),
@@ -1141,12 +1159,65 @@ impl DirectAgentDriver for CodexDriver {
         if let Err(reason) = result {
             self.fail(reason, out)
         } else if out.protocol_broken.is_none() {
+            if self.roster.background_count() > 0 {
+                self.permissions.intervened(out);
+            }
             if held && !self.requests.holds_input() {
                 self.release(now_ms, out);
             }
             self.read_child(now_ms, out);
             self.publish_roster(before, out);
         }
+    }
+
+    /// Only an idle root can accept a choice. Prompt admission and
+    /// changes share the runtime lock, so this check also fences a race
+    /// with the next turn or with a callback from a child.
+    fn permission_offer(
+        &self,
+        plan: &LaunchPlan,
+    ) -> Option<Box<farhelm_proto::direct_agent::permissions::PermissionOffer>> {
+        let busy = self.roster.background_count() > 0
+            || self.phase() != DriverPhase::Ready
+            || self.clearing.is_some()
+            || self.recovery.is_some()
+            || self.input.active().is_some()
+            || !self.input.queue.is_empty()
+            || self.requests.waiting() > 0
+            || !self.requests.questions().is_empty()
+            || self.settings.awaiting_confirmation();
+        self.permissions.offer(
+            plan,
+            busy.then(|| "Wait for Codex to finish before changing permissions.".into()),
+            // Unlike a pick, a clear can leave background work running.
+            self.clear_refusal(),
+        )
+    }
+
+    fn change_permission(
+        &mut self,
+        change: &farhelm_proto::direct_agent::permissions::PermissionChange,
+        plan: &LaunchPlan,
+        out: &mut Effects,
+    ) -> Result<(), String> {
+        use farhelm_proto::direct_agent::permissions::PermissionTarget;
+        let mut offer = self
+            .permission_offer(plan)
+            .ok_or("Codex hasn't reported its permissions yet.")?;
+        offer.binding = Some(change.binding);
+        if !offer.permits(change) {
+            return Err("Check the current Codex permissions.".into());
+        }
+        match &change.target {
+            PermissionTarget::Choose(id) => self.permissions.stage(id, change.request),
+            PermissionTarget::RestoreOnClear => {
+                self.start_clear(plan, out.event_time.unwrap_or_default(), out)
+            }
+        }
+    }
+
+    fn expire_permission(&mut self) -> bool {
+        self.permissions.expire()
     }
 
     fn on_input(
@@ -1177,6 +1248,9 @@ impl DirectAgentDriver for CodexDriver {
                 self.publish_roster(before, out);
                 self.release(now_ms, out);
                 Ok(())
+            }
+            DirectAgentInput::NewConversation if self.permissions.restores(plan) => {
+                Err("Review the launch permissions before clearing.".into())
             }
             DirectAgentInput::NewConversation => self.start_clear(plan, now_ms, out),
             DirectAgentInput::Stop {
@@ -1236,6 +1310,16 @@ impl DirectAgentDriver for CodexDriver {
             return;
         }
         out.event_time = None;
+        // History can prove prompt delivery but cannot establish the
+        // policy that governed a turn whose answer fell in the gap.
+        if self.permissions.dispatched() {
+            self.fail(
+                "Farhelm lost the reply to a Codex permission change.".into(),
+                out,
+            );
+            return;
+        }
+        self.permissions.gap(out);
         self.input.lose_continuity(out);
         self.settings.context_interrupted = true;
         self.settings
@@ -1285,6 +1369,7 @@ impl DirectAgentDriver for CodexDriver {
     }
 
     fn on_end(&mut self, why: SessionEnd, _now_ms: u64, out: &mut Effects) {
+        self.permissions.lost(out);
         self.settings.abandon_switch(out);
         self.early_failures.clear();
         self.early_mcp_failures = Default::default();
@@ -1513,8 +1598,7 @@ impl DirectAgentDriver for CodexDriver {
     }
 
     fn after_supervisor_restart(&mut self) -> bool {
-        // An unrestricted report is terminal. There can be no later
-        // switch back to Guarded on this stream to unset the warning.
+        // A later restriction never clears an earlier unrestricted report.
         false
     }
 

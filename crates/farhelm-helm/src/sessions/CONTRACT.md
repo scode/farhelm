@@ -58,11 +58,11 @@ The merged list and the viewer marks are the session list module's.
 
 **Waiting on the host**
 
-- R-JEEEJ: Rename, ordinary Delete, plain Stop, Restart, Replace, ordinary create, New terminal and closing a terminal
-  tab wait at most 20 s for the host, then reply 504 with `HelmMarker::HostReplyBound` while the helm keeps waiting. An
-  ordinary create, Replace's included, whose answer is lost or unusable after it was sent gets 504 without the marker.
-  That request has ended, though a session may still start. A sent Restart with a lost or unusable answer before the
-  bound gets 500 with `HelmMarker::RestartUnconfirmed`.
+- R-JEEEJ: Rename, ordinary Delete, plain Stop, Restart, Replace, ordinary create, New terminal, closing a terminal tab
+  and a live permission change wait at most 20 s for the host, then reply 504 with `HelmMarker::HostReplyBound` while
+  the helm keeps waiting. An ordinary create, Replace's included, whose answer is lost or unusable after it was sent
+  gets 504 without the marker. That request has ended, though a session may still start. A sent Restart with a lost or
+  unusable answer before the bound gets 500 with `HelmMarker::RestartUnconfirmed`.
 - R-06PFW: The launcher's host reads (Browse, its folder check, checkout preview) stop waiting at the same bound and
   drop the read; the host's own operation may run on.
 - R-C5P91: Require a bounded `InspectResumeGoal` reply before resuming Codex (Farhelm). For agent requests, authorize
@@ -88,8 +88,8 @@ The merged list and the viewer marks are the session list module's.
 
 - R-86HKJ: Every mutation whose result changes what the helm has recorded records it before answering: create seeds,
   restart and rename store the fresh `SessionInfo`, Stop turns a recorded live status into Exited and removes the closed
-  tabs, opening or closing a tab stores the changed tab list, delete forgets the row (what waits for the next listing in
-  detail).
+  tabs, opening or closing a tab stores the changed tab list, a live permission change adds only the warnings its reply
+  proves, delete forgets the row (what waits for the next listing in detail).
 - R-TD4PH: Recording a mutation's result is best effort and can never fail the mutation.
 - R-NH71F: Another entry's equal session suffix cannot refuse or redirect a create; output is qualified with the
   operation's own claim.
@@ -226,10 +226,11 @@ watchdog does, must wait longer than that. A create that was never sent does not
 launch reports through its run instead (R-0NTQR).
 
 Only the helm's own deadline sets `HelmMarker::HostReplyBound`, never a supervisor's timeout. The message says the helm
-is still waiting for the host's answer and points to Notifications for late problems (R-W9SPS). A create whose answer
-was lost has ended, a Replace's included, and carries no such marker, so the app can tell the two apart (R-WCVME). An
-environment session's Delete, a whole-environment Delete, Suspend and Resume answer at the same bound without this
-marker (R-6EA17, R-BN33Z). Stop and suspend has its own (R-F4FQM).
+is still waiting for the host's answer and points to Notifications for late problems (R-W9SPS). A live permission change
+points to Permissions instead, since the session shows the outcome there, and only logs a late failure. A create whose
+answer was lost has ended, a Replace's included, and carries no such marker, so the app can tell the two apart
+(R-WCVME). An environment session's Delete, a whole-environment Delete, Suspend and Resume answer at the same bound
+without this marker (R-6EA17, R-BN33Z). Stop and suspend has its own (R-F4FQM).
 
 For Restart, only loss of a usable answer to the mutating request before the bound gets `RestartUnconfirmed` with
 Internal. A failed preliminary read gets no such marker. An explicit supervisor timeout is a definite failure.
@@ -341,7 +342,8 @@ This covers every mutation whose result changes what the helm has recorded. Stop
 `SessionInfo` back, so the helm edits its recorded row with only what the reply proves. The rest waits for the next
 listing, among it the exit code, the stop annotation (R-ZKTPS), the tabs when Stop's reply carries a cleanup notice, and
 any status that was not live. An Error keeps its `agent_ended` (R-CF6Z6) and an Unknown stays (R-PR742), because an
-ended status weakens Delete's question. Until then a stopped session reads as an exit with an unknown code.
+ended status weakens Delete's question. Until then a stopped session reads as an exit with an unknown code. A permission
+change's reply can be older than a listing, so it never makes the recorded evidence safer. The next listing can.
 
 Why: the merged list and owner lookup are served from those records; a mutation that recorded nothing would leave the
 list contradicting the answer the caller just got.
@@ -350,7 +352,8 @@ enforced_by: test:crates/farhelm-helm/src/sessions_tests.rs::a_session_created_h
 test:crates/farhelm-helm/src/sessions_tests.rs::a_session_created_on_an_identity_less_host_is_routable_at_once,
 test:crates/farhelm-helm/src/sessions_tests.rs::stop_and_tab_changes_are_listed_before_their_replies,
 test:crates/farhelm-helm/src/sessions_tests.rs::a_late_open_after_disconnect_lists_the_tab_and_advances_its_number,
-test:crates/farhelm-helm/src/sessions_tests.rs::a_stop_records_only_what_its_reply_proves, review
+test:crates/farhelm-helm/src/sessions_tests.rs::a_stop_records_only_what_its_reply_proves,
+test:crates/farhelm-helm/src/sessions_tests.rs::a_late_permission_reply_survives_an_older_refresh, review
 
 ### R-TD4PH: Recording is best effort
 

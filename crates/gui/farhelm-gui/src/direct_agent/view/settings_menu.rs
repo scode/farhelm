@@ -566,7 +566,11 @@ impl Panel {
 
     /// Never move a row under a press merely to put the new pick first.
     fn same_offers(&self, rows: &[Entry]) -> bool {
-        rows.len() == self.rows.len() && rows.iter().zip(&self.rows).all(|(a, b)| a.same_action(b))
+        rows.len() == self.rows.len()
+            && rows
+                .iter()
+                .zip(&self.rows)
+                .all(|(a, b)| a.same_action(b) || a.same_disabled(b))
     }
 
     fn initial(&self) -> usize {
@@ -1040,7 +1044,7 @@ impl Render for Panel {
                         |d| {
                             d.child(slash::permission_keys(
                                 palette,
-                                false,
+                                None,
                                 !self.stops.is_empty(),
                             ))
                         },
@@ -1049,7 +1053,7 @@ impl Render for Panel {
         if self.rows.is_empty()
             && let Some(stop) = self.stops.first()
         {
-            return scroll_stop_on(
+            return crate::components::setting_entrance(scroll_stop_on(
                 list,
                 &"prompt-settings-explanation".into(),
                 stop,
@@ -1059,8 +1063,7 @@ impl Render for Panel {
                 Ring::default(),
                 window,
                 cx,
-            )
-            .into_any_element();
+            ));
         }
         if self.stops.is_empty() {
             return crate::components::setting_entrance(list);

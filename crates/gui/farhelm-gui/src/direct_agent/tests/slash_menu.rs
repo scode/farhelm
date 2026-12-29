@@ -39,6 +39,7 @@ fn live_permission() -> SessionMeta {
         summary: Default::default(),
 
         restore_on_clear: None,
+        clear_unavailable: None,
         unavailable: None,
     }));
     meta
@@ -686,6 +687,7 @@ fn permission_names_require_an_exact_unique_label_and_live_identity() {
         summary: Default::default(),
 
         restore_on_clear: None,
+        clear_unavailable: None,
         unavailable: None,
     }));
     for name in [
@@ -1106,6 +1108,7 @@ fn permission_clear_refreshes_after_work_ends() {
             let old = busy.permissions.as_mut().unwrap();
             old.binding = None;
             old.unavailable = Some("Wait for the agent.".into());
+            old.clear_unavailable = Some("Not cleared yet.".into());
             h.open_menu(busy, if tab { "/cle" } else { "/clear" });
             if tab {
                 keys(h.cx, "tab");
@@ -1113,7 +1116,23 @@ fn permission_clear_refreshes_after_work_ends() {
             }
             h.menu_stands_still();
             keys(h.cx, "enter");
+            h.present();
+            assert_eq!(
+                test_support::label(h.cx, REFUSAL_ID).as_deref(),
+                Some("Not cleared yet.")
+            );
             assert!(h.helm.commands().is_empty());
+            if !tab {
+                // Something else can take over without ever freeing either action.
+                let mut other = meta.clone();
+                let offer = other.permissions.as_mut().unwrap();
+                offer.binding = None;
+                offer.unavailable = Some("Wait for the agent.".into());
+                offer.clear_unavailable = Some("Not cleared yet, for another reason.".into());
+                h.send(DirectAgentOutput::SessionMetaUpdated(other));
+                h.present();
+                assert_eq!(test_support::label(h.cx, REFUSAL_ID), None);
+            }
             if reconnect {
                 reattach_undrawn(&mut h, advertising(snapshot(vec![], None, vec![]), meta));
             } else {
@@ -1210,6 +1229,266 @@ fn permission_clear_requires_the_restoration_to_be_shown() {
         h.replace_and_enter("next");
         assert_eq!(h.sent(), [send_prompt("next")]);
     });
+}
+
+/// Background work holds back a new choice but not `/clear`. The row must send the restoration even though every
+/// permission choice is unavailable.
+#[test]
+fn permission_clear_goes_ahead_while_choices_wait() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        let mut meta = live_permission();
+        let offer = meta.permissions.as_mut().unwrap();
+        offer.restore_on_clear = Some(offer.choices[0].clone());
+        offer.unavailable = Some("Wait for Codex to finish.".into());
+        h.open_menu(meta, "/clear");
+        h.menu_stands_still();
+        keys(h.cx, "enter");
+        let (_, body) = test_support::one_command(
+            &mut h.helm,
+            farhelm_helm_client::Method::Post,
+            "/api/sessions/s1/permissions",
+        );
+        assert_eq!(body["target"], "restore_on_clear");
+    });
+}
+
+/// The key line is an instruction. With several choices and none picked Tab does nothing, so the line can't offer it.
+#[test]
+fn permission_keys_offer_tab_only_when_it_completes() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        let mut meta = live_permission();
+        let choices = &mut meta.permissions.as_mut().unwrap().choices;
+        let mut other = choices[0].clone();
+        other.id = "read".into();
+        other.name = "Read-only".into();
+        choices.push(other);
+        h.open_menu(meta, "/permission ");
+        h.menu_stands_still();
+        let tab = |h: &mut Harness<'_>| {
+            test_support::label(h.cx, "permission-keys")
+                .unwrap()
+                .contains("Tab")
+        };
+        assert!(!tab(&mut h));
+        keys(h.cx, "tab");
+        assert_eq!(h.draft_text(), "/permission ");
+        keys(h.cx, "down");
+        h.present();
+        assert!(tab(&mut h));
+        keys(h.cx, "tab");
+        assert_eq!(h.draft_text(), "/permission Read-only");
+    });
+}
+
+/// A report can confirm the setting while the user reads why it can't change yet. Nothing in the menu could act before
+/// or after, so closing it would only take the text away. Once a choice becomes available the menu has to close.
+#[test]
+fn an_open_permission_menu_takes_new_evidence_while_unavailable() {
+    use farhelm_proto::direct_agent::permissions::PermissionEvidence;
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        let live = live_permission();
+        let mut meta = live.clone();
+        let offer = meta.permissions.as_mut().unwrap();
+        offer.binding = None;
+        offer.unavailable = Some("Wait for the current turn.".into());
+        offer.current = Some("native".into());
+        offer.summary.source = PermissionEvidence::Accepted;
+        h.attach(advertising(snapshot(vec![], None, vec![]), meta.clone()));
+        h.choose();
+        h.present();
+        let at =
+            h.cx.debug_bounds("direct-agent-setting-Permissions")
+                .unwrap()
+                .center();
+        h.click_at(at);
+        h.present();
+        let note = |h: &mut Harness<'_>| test_support::label(h.cx, "permission-evidence");
+        assert!(note(&mut h).is_some_and(|s| s.contains("Last accepted choice was Full access")));
+        meta.permissions.as_mut().unwrap().summary.source = PermissionEvidence::Reported;
+        h.send(DirectAgentOutput::SessionMetaUpdated(meta));
+        h.present();
+        assert!(note(&mut h).is_some_and(|s| s.contains("Agent reported Full access")));
+        h.send(DirectAgentOutput::SessionMetaUpdated(live));
+        h.present();
+        assert_eq!(note(&mut h), None);
+    });
+}
+
+/// When a permission change's reply arrives, relative to the reconnect that has to report on it.
+#[derive(Clone, Copy, Debug)]
+enum ReplyAt {
+    BeforeBreak,
+    BeforeSnapshot,
+    AfterSnapshot,
+}
+
+/// A refusal is the whole answer when the host turns down a permission change before starting it. No stream event
+/// follows, so a reconnect must not suggest that the change may still have happened, whichever comes first. Any other
+/// reply leaves the outcome open, and then the reconnect has to say so.
+#[test]
+fn only_a_refusal_settles_a_permission_change_across_a_reconnect() {
+    use ReplyAt::*;
+    for restore in [true, false] {
+        for (status, reply, at, settled) in [
+            (409, "refused", BeforeBreak, true),
+            (409, "refused", BeforeSnapshot, true),
+            (409, "refused", AfterSnapshot, true),
+            (503, "The host is busy.", BeforeBreak, true),
+            (504, "The host hasn't confirmed it.", BeforeBreak, false),
+            (500, "The host didn't confirm it.", BeforeBreak, false),
+            (500, "The host didn't confirm it.", AfterSnapshot, false),
+            (200, "another request", BeforeBreak, false),
+        ] {
+            permission_change_across_a_reconnect(restore, status, reply, at, settled);
+        }
+    }
+}
+
+/// One case of [`only_a_refusal_settles_a_permission_change_across_a_reconnect`]. A late refusal must also show its
+/// words, since it takes away the only line about the change.
+fn permission_change_across_a_reconnect(
+    restore: bool,
+    status: u16,
+    reply: &str,
+    at: ReplyAt,
+    settled: bool,
+) {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let case = format!("restore {restore}, {status}, {at:?}");
+        let mut h = harness(cx);
+        let mut meta = live_permission();
+        let offer = meta.permissions.as_mut().unwrap();
+        offer.current = Some("read-only".into());
+        offer.restore_on_clear = Some(offer.choices[0].clone());
+        let draft = if restore {
+            "/clear"
+        } else {
+            "/permission Full access"
+        };
+        h.open_menu(meta.clone(), draft);
+        h.menu_stands_still();
+        keys(h.cx, "enter");
+        let (id, body) = test_support::one_command(
+            &mut h.helm,
+            farhelm_helm_client::Method::Post,
+            "/api/sessions/s1/permissions",
+        );
+        assert_eq!(body["target"] == "restore_on_clear", restore, "{case}");
+        // The choice is not in force yet, so the snapshot itself settles nothing.
+        meta.permissions.as_mut().unwrap().current = None;
+        let same = advertising(snapshot(vec![], None, vec![]), meta);
+        let answer = Some(serde_json::json!(reply));
+        match at {
+            ReplyAt::BeforeBreak => {
+                h.helm.reply(id, status, answer);
+                settle(h.cx);
+                h.present();
+                assert!(test_support::label(h.cx, REFUSAL_ID).is_some(), "{case}");
+                reattach_undrawn(&mut h, same);
+            }
+            ReplyAt::BeforeSnapshot => {
+                h.fake().drop_proven_link();
+                settle(h.cx);
+                h.helm.reply(id, status, answer);
+                settle(h.cx);
+                h.attach(same);
+            }
+            ReplyAt::AfterSnapshot => {
+                reattach_undrawn(&mut h, same);
+                h.present();
+                assert!(action_note(&mut h).is_some(), "{case}");
+                h.helm.reply(id, status, answer);
+                settle(h.cx);
+                h.present();
+                assert_eq!(
+                    test_support::label(h.cx, REFUSAL_ID).is_some(),
+                    settled,
+                    "{case}"
+                );
+            }
+        }
+        h.present();
+        let doubt = if restore {
+            "/clear may not have gone through."
+        } else {
+            "The permission change may not have gone through. Check Permissions."
+        };
+        assert_eq!(
+            action_note(&mut h).as_deref(),
+            (!settled).then_some(doubt),
+            "{case}"
+        );
+    });
+}
+
+fn action_note(h: &mut Harness) -> Option<String> {
+    test_support::label(h.cx, crate::direct_agent::view::ACTION_NOTE_ID)
+}
+
+/// The host can refuse a second clear while the first may still have happened. The refusal answers only the one it
+/// names, so a reconnect still has to ask about the first.
+#[test]
+fn a_refused_clear_leaves_an_earlier_one_in_doubt() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        let mut meta = live_permission();
+        let offer = meta.permissions.as_mut().unwrap();
+        offer.restore_on_clear = Some(offer.choices[0].clone());
+        h.open_menu(meta.clone(), "/clear");
+        for status in [504, 409] {
+            h.present();
+            h.menu_stands_still();
+            keys(h.cx, "enter");
+            let (id, _) = test_support::one_command(
+                &mut h.helm,
+                farhelm_helm_client::Method::Post,
+                "/api/sessions/s1/permissions",
+            );
+            h.helm.reply(id, status, Some(serde_json::json!("no")));
+            settle(h.cx);
+        }
+        reattach_undrawn(&mut h, advertising(snapshot(vec![], None, vec![]), meta));
+        h.present();
+        assert_eq!(
+            action_note(&mut h).as_deref(),
+            Some("/clear may not have gone through.")
+        );
+    });
+}
+
+/// A choice whose reply was lost must not come back as a doubt once a later choice is confirmed, or once a new
+/// conversation has started with the launch permissions. Neither can still be waiting for the first one.
+#[test]
+fn a_newer_choice_or_conversation_settles_an_earlier_one() {
+    for newer in [true, false] {
+        crate::launcher::view_tests::with_real_text_system(|cx| {
+            let mut h = harness(cx);
+            let meta = live_permission();
+            h.open_menu(meta.clone(), "/permission Full access");
+            for status in [504, 200].into_iter().take(1 + usize::from(newer)) {
+                h.present();
+                h.menu_stands_still();
+                keys(h.cx, "enter");
+                let (id, body) = test_support::one_command(
+                    &mut h.helm,
+                    farhelm_helm_client::Method::Post,
+                    "/api/sessions/s1/permissions",
+                );
+                h.helm.reply(id, status, Some(body["request"].clone()));
+                settle(h.cx);
+            }
+            let mut next = snapshot(vec![], None, vec![]);
+            if !newer && let DirectAgentOutput::Snapshot(snapshot) = &mut next {
+                snapshot.conversation = 1;
+            }
+            reattach_undrawn(&mut h, advertising(next, meta));
+            h.present();
+            assert_eq!(action_note(&mut h), None, "newer choice {newer}");
+        });
+    }
 }
 
 /// Voice upload can finish while a different viewer is changing modes.

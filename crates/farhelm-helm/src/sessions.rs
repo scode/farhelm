@@ -3551,6 +3551,14 @@ pub(crate) async fn change_permission(
             let result = async {
                 let (claim, client) = route_active_session(&state, &key).await?;
                 let request = change.request;
+                // This is how `/clear` arrives when it also restores permissions, so it counts like any other
+                // `/clear`. A permission choice doesn't act on what the agent is waiting for (R-X79PX).
+                if matches!(
+                    change.target,
+                    farhelm_proto::direct_agent::permissions::PermissionTarget::RestoreOnClear
+                ) {
+                    crate::attention::user_input(&state, &key);
+                }
                 let session = client.change_permission(&key.session_id, change).await?;
                 record_change(&state, &claim, &key.session_id, |cached| {
                     record_permission_warning(cached, &session);

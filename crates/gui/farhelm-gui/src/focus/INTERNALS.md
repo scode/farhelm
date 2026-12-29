@@ -12,7 +12,7 @@ Focus rules, dismissal guards, keystroke order and GPUI traps.
 - R-ED8A6: A press-focusing element takes focus only if the press did not move focus into a control inside it.
 - R-GWYZ0: A focus move a closing layer makes during the press does not count as the press being taken.
 - R-R9P8N: A press on the page's empty space that no element took sends focus home.
-- R-MC09V: On macOS Tab follows Keyboard navigation, read on every press, except per R-HHRNV. On Linux it reaches all
+- R-MC09V: On macOS Tab follows Keyboard navigation at every press, except per R-HHRNV and R-QHC43. Linux reaches all
   controls.
 - R-X3YRT: Key presses count toward "the user moved on" before any binding runs, and keys an input method takes count
   when the platform reports them.
@@ -101,9 +101,9 @@ test:crates/gui/farhelm-gui/src/focus_tests.rs::a_right_or_middle_press_on_the_p
 
 ### R-MC09V: Tab reach per platform
 
-Read macOS Keyboard navigation on every Tab or Shift+Tab. Off by default, it limits both to text fields, pop-ups and
-enabled answers to destructive questions. A walk starting inside the approval region also reaches its buttons and
-waiting headers under R-HHRNV. With it on, with Option or on Linux, both reach all controls. Chat handles Tab to
+Read Keyboard navigation on every Tab or Shift+Tab. Off by default, it limits both to text fields, pop-ups, prompt
+settings (R-QHC43) and enabled answers to destructive questions. A walk from the approval region also reaches its
+buttons and waiting headers (R-HHRNV). With it on, with Option or on Linux, both reach all controls. Chat takes Tab to
 permission answers first (R-7Q1B1).
 
 enforced_by: test:crates/gui/farhelm-gui/src/focus_tests.rs::the_tab_setting_is_read_on_every_press,

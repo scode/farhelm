@@ -57,7 +57,9 @@ part.
 - R-GXK7M: Antigravity (Farhelm) is an experimental agent type that runs `agy acp`; it offers Antigravity (TUI)'s models
   and efforts, which the supervisor applies over the protocol rather than as flags.
 - R-X38P6: Antigravity (Farhelm) defaults to Guarded, a protocol mode the supervisor sets; YOLO adds
-  `--dangerously-skip-permissions`; it offers no Custom permission flags; a Wrapper prefix is kept.
+  `--dangerously-skip-permissions`; it offers no Custom permission flags; a Wrapper prefix is kept. While the session is
+  ready and idle the user can switch among the modes the agent offers. That never removes
+  `--dangerously-skip-permissions`.
 - R-JE2Q9: An Antigravity (Farhelm) initial prompt is the session's first protocol turn, and `--conversation <ID>` opens
   that conversation through the protocol's session resume or load.
 - R-CGZ9J: Antigravity (Farhelm) reports Waiting exactly while a permission question or a form it asked over the
@@ -200,6 +202,9 @@ test:crates/farhelm-proto/src/launch.rs::antigravity_acp_borrows_antigravity_mod
 test:crates/farhelm-proto/src/launch.rs::antigravity_acp_has_its_hyphenated_wire_word
 
 ### R-X38P6: Antigravity (Farhelm) permissions
+
+A running session's mode can change only as `crates/farhelm-supervisor/src/direct_agent/CONTRACT.md`, R-3CZP5, allows. A
+mode choice leaves the launch's permission bypass in place.
 
 Guarded adds no flag: the supervisor sets the agent's protocol mode once the session starts. The agent's own permission
 questions arrive over the protocol and are answered in the session's surface.

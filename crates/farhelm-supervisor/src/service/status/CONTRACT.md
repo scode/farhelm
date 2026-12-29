@@ -62,10 +62,10 @@ maps them onto replies.
 - R-FFRWB: A definite YOLO footer or a direct agent's switch to unrestricted permissions latches `screen_yolo`,
   including a Guarded Codex (Farhelm) run that fails over that switch. Later readings cannot clear it. Hint on change.
   Hint on direct permission evidence changes even without a status change.
-- R-30RW7: Rename preserves the run latch. A new run resets it. Retain direct run warnings across adoption, handling
-  legacy records separately.
+- R-30RW7: Rename preserves the run latch. A new run resets it. A supervisor restart clears a terminal agent's latch
+  until definite evidence. Retain direct run warnings across adoption, handling legacy records separately.
 - R-CB51Q: `screen_yolo` is an additive wire bool omitted when false; helm cache merges take the incoming value as
-  given, including a restart's false.
+  given, including a restart's false, except that a live permission change's reply only adds the warning (R-86HKJ).
 - R-VJZ1J: The Claude trust-prompt flag starts false on reload or replacement, follows the sampled screen, is shared by
   renames, hints on change, and is an additive wire bool omitted when false.
 - R-A8HRH: `workspace_trust_prompt` is separate from the Claude-only flag: read through the harness seam independently
@@ -324,7 +324,8 @@ test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_supervisor_resta
 
 The shared `entry_info` builder publishes the latch as an additive bool that is omitted when false. Helm cache merges
 take the incoming value as given, with no sticky merge on the helm side, including the false a supervisor restart
-produces.
+produces. The reply to a live permission change is the exception. It can only add the warning until the next listing
+(R-86HKJ).
 
 enforced_by: test:crates/farhelm-proto/src/lib.rs::screen_yolo_is_additive_and_false_is_omitted, review
 

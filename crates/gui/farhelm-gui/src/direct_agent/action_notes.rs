@@ -72,7 +72,12 @@ pub(super) enum Action {
         choice: String,
         conversation: u64,
     },
-    Clear(u64),
+    Clear {
+        conversation: u64,
+        /// Names a `/clear` sent as a command because it restores permissions. Its reply settles only this one.
+        /// An earlier clear in the same conversation can still be in doubt.
+        request: Option<[u8; 16]>,
+    },
     Queued {
         id: String,
         label: PromptLabel,
@@ -165,9 +170,12 @@ impl Actions {
 
     /// Only an advance in the same run's conversation number proves that
     /// a clear succeeded when the host's live answer never arrived.
-    pub(super) fn clear(&mut self, chat: Chat<'_>) {
+    pub(super) fn clear(&mut self, request: Option<[u8; 16]>, chat: Chat<'_>) {
         self.acted(chat);
-        self.track(Action::Clear(chat.conversation));
+        self.track(Action::Clear {
+            conversation: chat.conversation,
+            request,
+        });
     }
 
     /// A reconnect can replace the command channel before the reply.
@@ -181,9 +189,24 @@ impl Actions {
         });
     }
 
-    pub(super) fn permission_answered(&mut self, request: [u8; 16]) {
+    /// The reply settled this permission choice or restoring `/clear`, so neither a reconnect nor a note already
+    /// shown may ask about it. Returns whether it was still in question. Nothing on the stream reports a refusal of
+    /// either. The caller must not call this for a reply that only says the outcome is unknown.
+    pub(super) fn answered(&mut self, request: [u8; 16]) -> bool {
+        let before = self.items.len();
+        self.items.retain(|(_, action)| match action {
+            Action::Permission { request: id, .. } => *id != request,
+            Action::Clear { request: id, .. } => *id != Some(request),
+            _ => true,
+        });
+        self.items.len() < before
+    }
+
+    /// The host recorded a choice for this viewer. That uses up the offer every earlier choice was made on, so one
+    /// still in doubt either was replaced by this one or can no longer apply.
+    pub(super) fn permission_recorded(&mut self) {
         self.items
-            .retain(|(_, action)| !matches!(action, Action::Permission { request: id, .. } if *id == request));
+            .retain(|(_, action)| !matches!(action, Action::Permission { .. }));
     }
 
     /// Only another choice of this option supersedes it. Track choices made during
@@ -313,7 +336,7 @@ impl Actions {
         match event {
             Event::ClearRefused { text } => {
                 self.items
-                    .retain(|(_, action)| !matches!(action, Action::Clear(_)));
+                    .retain(|(_, action)| !matches!(action, Action::Clear { .. }));
                 // The note supplies its own /clear outcome. Keep the entire
                 // reason, including unfamiliar wording from another version.
                 let prefix = farhelm_proto::direct_agent::clear_refused("");
@@ -503,19 +526,23 @@ impl Actions {
                     true
                 }
                 Action::Permission { request, choice, conversation } => {
+                    // A choice belongs to its conversation. A new one starts with the launch permissions.
+                    if chat.conversation != *conversation {
+                        return false;
+                    }
                     // After reconnect the effect can settle the uncertainty note.
                     // It cannot acknowledge the command or consume the draft.
                     !chat.transcript.meta().permissions.as_deref().is_some_and(|offer| {
                         match &offer.pending {
                             Some(pending) => pending.request == *request,
-                            None => *stage == Stage::Shown && chat.conversation == *conversation
+                            None => *stage == Stage::Shown
                                 && offer.current.as_ref() == Some(&*choice)
                                 && offer.summary.source == farhelm_proto::direct_agent::permissions::PermissionEvidence::Reported,
                         }
                     })
                 }
-                Action::Clear(number) => {
-                    if chat.conversation > *number {
+                Action::Clear { conversation, .. } => {
+                    if chat.conversation > *conversation {
                         return false;
                     }
                     if matches!(pending, Some(PendingKind::Clear { .. })) {

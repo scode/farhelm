@@ -89,8 +89,8 @@
 //!   built against WebKitGTK but was released only for the Mac, so there is no shipped behavior to keep, and a click
 //!   follows the platform.
 //! - **Which controls Tab reaches** ([`TabReach`]). On macOS, Tab follows the system's Keyboard navigation setting
-//!   except for answers to destructive questions and walks inside the approval region (R-HHRNV). With it off,
-//!   Tab otherwise skips buttons. Option-Tab or turning the setting on reaches every control. Linux has no setting and
+//!   except for answers to destructive questions, prompt settings (R-QHC43) and walks inside the approval region
+//!   (R-HHRNV). With it off, Tab otherwise skips buttons. Option-Tab or turning the setting on reaches every control. Linux has no setting and
 //!   Tab reaches every control there. The desktop binary supplies how to read the setting ([`follow_tab_reach`]), and the
 //!   coordinator reads it on every Tab and Shift+Tab press, as WebKit follows the setting's change at once: the user
 //!   can flip it from the keyboard (Control-F7 by default) without leaving the app. The migration's orchestrator
@@ -161,7 +161,7 @@ pub enum TabReach {
     /// Every focusable control, buttons included: Linux, and macOS with the system's Keyboard navigation setting on.
     EveryControl,
     /// With Keyboard navigation off (the macOS default), Tab skips buttons except for
-    /// answers to destructive questions and walks within the approval region (R-HHRNV).
+    /// answers to destructive questions, prompt settings (R-QHC43) and walks within the approval region (R-HHRNV).
     TextFieldsAndPopups,
 }
 
@@ -797,7 +797,7 @@ pub(crate) struct ButtonFocus {
     pub(crate) danger: bool,
     pub(crate) discards: bool,
     /// A destructive question keeps all its answers in the restricted Mac Tab order,
-    /// including the harmless ones.
+    /// including the harmless ones. The prompt settings use it too (R-QHC43).
     pub(crate) always_tab: bool,
 }
 
@@ -2230,7 +2230,7 @@ fn apply_and_reveal(target: Move, window: &mut Window, cx: &mut App) {
 /// (R-FSJA7: every modal dialog keeps Tab within its controls, and R-KR9GC: inside a dialog or menu focus stays
 /// inside), except a popover that lets Tab through, whose controls Tab walks in the page's order ([`walk_through`]),
 /// and a walk starting in the approval region (R-EN4P4).
-/// With `every` false, skip ordinary buttons except on walks inside the approval region (R-HHRNV).
+/// With `every` false, skip buttons without `always_tab` except on walks inside the approval region (R-HHRNV).
 /// Option-Tab and [`TabReach::EveryControl`] pass `true`.
 ///
 /// When no stop qualifies (a dialog of ordinary buttons only, with Tab reaching text fields only), focus stays where it

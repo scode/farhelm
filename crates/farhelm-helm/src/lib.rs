@@ -2045,12 +2045,14 @@ fn http_error(e: anyhow::Error) -> axum::response::Response {
 
 /// The HTTP status for a kind the helm decided itself.
 ///
-/// Direct, because the helm is choosing what to tell its own client. The one
-/// arm with client-visible weight is `Unauthorized`: a 401 is what sends the
-/// browser to the token prompt, and nothing in the helm raises this kind
-/// today (device authentication answers in the auth middleware before any
-/// route runs), so it stays mapped only for a future helm-side refusal that
-/// really does mean "sign in again".
+/// Direct, because the helm is choosing what to tell its own client. On the
+/// permission route the app reads these as it reads a supervisor's
+/// ([`supervisor_reply_status`]), so a failure after the change was sent
+/// must stay `Internal` or `Timeout`. `Unauthorized` matters on every route:
+/// a 401 is what sends the browser to the token prompt, and nothing in the
+/// helm raises this kind today (device authentication answers in the auth
+/// middleware before any route runs), so it stays mapped only for a future
+/// helm-side refusal that really does mean "sign in again".
 fn helm_status(kind: ErrorKind) -> axum::http::StatusCode {
     match kind {
         ErrorKind::NotFound => axum::http::StatusCode::NOT_FOUND,
@@ -2095,6 +2097,13 @@ pub(crate) fn error_kind_is_a_supervisor_reply(e: &anyhow::Error) -> bool {
 /// a case-by-case decision. The supervisor is untrusted, so the test for
 /// each arm is what a client does with the status and whether a lying
 /// supervisor could use that to reach beyond its own sessions.
+///
+/// The permission route reads more into the status. The desktop app takes
+/// a 4xx or 503 there as proof that nothing happened and anything else as
+/// an unknown outcome (R-QHC43). The supervisor answers with such a kind
+/// only before it takes the change. Any later failure must be `Timeout` or
+/// `Internal`. A supervisor lying about it can only hide the doubt about
+/// its own session.
 fn supervisor_reply_status(kind: ErrorKind) -> axum::http::StatusCode {
     match kind {
         // A supervisor's `Unauthorized` means a session-scoped peer asked
@@ -2110,11 +2119,13 @@ fn supervisor_reply_status(kind: ErrorKind) -> axum::http::StatusCode {
         // controls anyway.
         ErrorKind::NotFound => axum::http::StatusCode::NOT_FOUND,
         // The supervisor judged the request's content (a cwd, an
-        // invocation) against its own host. Clients only display the text.
+        // invocation) against its own host. Except on the permission
+        // route, clients only display the text.
         ErrorKind::InvalidRequest => axum::http::StatusCode::BAD_REQUEST,
-        // Conflicts with the supervisor's own state. Clients display the
-        // text. A stale-create refusal needs a helm-only header, so a
-        // supervisor's 409 cannot trigger it.
+        // Conflicts with the supervisor's own state. Except on the
+        // permission route, clients display the text. A stale-create
+        // refusal needs a helm-only header, so a supervisor's 409 cannot
+        // trigger it.
         ErrorKind::Conflict | ErrorKind::TakenOver => axum::http::StatusCode::CONFLICT,
         // The supervisor can refuse deletion of its own session. A 409
         // alone never offers to change the guard or skip a record, even
@@ -2132,11 +2143,12 @@ fn supervisor_reply_status(kind: ErrorKind) -> axum::http::StatusCode {
         // the definitely-unaccepted header for this kind; a supervisor
         // lying about it can only cause a duplicate attempt on itself.
         ErrorKind::CheckoutConflict => axum::http::StatusCode::CONFLICT,
-        // Clients display these without acting on the status, and each
-        // already describes a failure upstream of the helm. `Unavailable`
-        // is how a supervisor refuses a request before doing anything: any
-        // management request while it is busy, and a create, Restart or tab
-        // open while a Linux host's systemd user manager is not usable. A
+        // Clients mostly display these, and each already describes a
+        // failure upstream of the helm. The permission route acts on all
+        // three, and a create reads a 504 as "it may still start".
+        // `Unavailable` is how a supervisor refuses a request before doing
+        // anything: any management request while it is busy, and a create,
+        // Restart or tab open while a Linux host's systemd user manager is not usable. A
         // supervisor lying with it can only make its own host's actions show
         // an error.
         ErrorKind::Internal => axum::http::StatusCode::INTERNAL_SERVER_ERROR,

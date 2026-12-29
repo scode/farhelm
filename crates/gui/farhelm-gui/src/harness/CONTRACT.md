@@ -1,6 +1,6 @@
 +++
 summary = "The GUI's exhaustive per-harness and per-provider answers: marks and their geometry, identity colors, product names, command hints, status-line words, permission shield and words, persistent-hook agents, environment-provider wording."
-depends = ["crates/farhelm-helm-client","crates/farhelm-proto","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch","crates/gui/farhelm-gui/src/components"]
+depends = ["crates/farhelm-helm-client","crates/farhelm-proto","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch","crates/farhelm-proto/src/direct_agent","crates/gui/farhelm-gui/src/components"]
 wire_depends = ["crates/farhelm-helm/src/launches"]
 implements = ["harness-claude","harness-codex","harness-muse","harness-grok","harness-antigravity","harness-omp","harness-goose","harness-pi","harness-cursor","harness-opencode","harness-custom","harness-shells","session-status-row","agent-integration","launch-agent-options","agent-cli-approvals","direct-agents"]
 implements_rules = ["R-NHE74","R-ESR6G"]
@@ -66,7 +66,7 @@ environment-provider wording. The code lives in claimed files until it moves her
 
 ## Rules
 
-### R-XK5ZE: The observed-YOLO latch drives the shield
+### R-XK5ZE: What drives the shield
 
 A direct summary distinguishes actual unrestricted root reports, accepted use, possible bypass and unknown access
 (R-X3YRS). A stale row cannot establish green. For older direct sessions with just the legacy flag, describe possible
@@ -79,10 +79,10 @@ hover and screen-reader description. The latch's lifetime and wire field are the
 A directly integrated agent with only the legacy flag has no status line: its latch is protocol evidence of a switch to
 an unrestricted mode, either the agent's report of one or a switch the user asked for that was still unanswered when
 output was lost or when the user stopped waiting for it, which the supervisor counts as made (R-X3YRS, R-2G0T3,
-R-HCKBW). Its shield escalates the same way, and the sentence ahead of its description names both cases instead of
-quoting a status-line mode; the session listing carries only the flag, so it cannot say which case applies and names no
-mode. The launch description after it is unchanged, so a Guarded launch still reads as started Guarded. Whether an agent
-is directly integrated is its stream kind (`AgentKind::stream_kind`), per R-48XTJ.
+R-HCKBW). Its shield escalates the same way, and the sentence ahead of its description says only that the agent may have
+run without permission checks, since the flag cannot say which case applies. The launch description after it is
+unchanged, so a Guarded launch still reads as started Guarded. Whether an agent is directly integrated is its stream
+kind (`AgentKind::stream_kind`), per R-48XTJ.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/row_marks_tests.rs::status_line_evidence_escalates_the_shield_and_keeps_the_launch_described,

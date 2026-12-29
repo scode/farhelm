@@ -1092,7 +1092,10 @@ fn check_adopted(format: u16, names: &[&'static str]) -> Vec<(&'static str, Vec<
         // Older unguarded ACP launches already carry the skip flag.
         // Check its new display separately, then compare every original
         // field against the view written by that version.
-        let skip = !name.starts_with("codex-") && body_of(&golden)["plan"]["guarded"] == false;
+        // Format 14's own views already show it.
+        let skip = format < FORMAT_V14
+            && !name.starts_with("codex-")
+            && body_of(&golden)["plan"]["guarded"] == false;
         let bypass = farhelm_proto::direct_agent::permissions::PermissionSummary {
             launch_bypass: true,
             possible_bypass: true,
@@ -1181,10 +1184,9 @@ fn check_adopted(format: u16, names: &[&'static str]) -> Vec<(&'static str, Vec<
             expected =
                 format!("{before}, has_background_work: false, background_work_unknown: false }}");
         }
-        // These fixtures record no permission operation. Even the
-        // format 14 views predate the session list's summary. Pin the
+        // Older formats record no permission operation. Pin the
         // absence of evidence rather than trusting a launch default.
-        if format <= FORMAT_V14 && !expected.contains(", permission_summary:") {
+        if format < FORMAT_V14 {
             expected = expected.replacen(
                 ", ended_before_opening:",
                 ", permission_summary: None, ended_before_opening:",
@@ -1472,19 +1474,7 @@ fn format_fourteen_blobs_match_the_golden_fixtures() {
     let goldens = check_adopted(FORMAT_V14, &names);
     for ((name, blob), (_, golden)) in written.into_iter().zip(goldens) {
         let (written_header, written_body) = frozen_part(&blob);
-        let (_, mut golden_body) = frozen_part(&golden);
-        // These fixtures predate the adapters in this same unreleased
-        // format. Pin their added evidence without replacing the original
-        // bytes or relying on the current writer to supply expectations.
-        if matches!(
-            name,
-            "mid-turn" | "clear-configuring" | "clear-opening" | "permission-history"
-        ) {
-            golden_body["driver"]["live_modes"] = json!({"valid":true,"observed":false,"possible":false,"request":null,"changed":false});
-        }
-        if !name.starts_with("codex-") && golden_body["plan"]["guarded"] == false {
-            golden_body["runtime"]["permission_history"] = json!({"last_request":null,"observed_unrestricted":false,"accepted_unrestricted":false,"possible_bypass":true});
-        }
+        let (_, golden_body) = frozen_part(&golden);
         assert_eq!(
             written_header,
             header(FORMAT_V14),

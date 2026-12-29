@@ -732,9 +732,9 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
 - R-3CZP5: Switching to an unrestricted mode latches YOLO for the run (kept across `/clear`); a Guarded launch that
   cannot be guarded, or a Guarded clear that loses output after its new conversation opened and before its setup
   finished, fails before the first turn or cleared conversation's first (detail). Codex also fails if it loses the
-  agreed permissions during a session, withholding prompts and grants and interrupting the active root turn. A refused
-  candidate leaves the existing root in place. Preserve run-long warnings across adoption even after a later
-  restriction.
+  agreed permissions during a session (including live changes under R-072SE), withholding prompts and grants and
+  interrupting the active root turn. A refused candidate leaves the existing root in place. Preserve run-long warnings
+  across adoption even after a later restriction.
 - R-BWGME: Refuse a clear during an unresolved permission switch. When clearing changes permissions, require the
   disclosed launch setting. Keep the old conversation on refusal. Verify required launch setup before releasing fresh
   work, failing visibly on uncertainty. `/clear` opens a fresh conversation (resetting the transcript and detaching
@@ -1561,28 +1561,29 @@ answered, with a warning that whether the agent made it is unknown: its answer m
 one waits a conversation clear is refused (R-BWGME), so an answer that never comes would refuse every later `/clear`
 until Restart, or until the user stops waiting for it (R-HCKBW). Such a stop retires the changes it names the same way,
 with a warning that says so. A late answer to a retired change is ignored by its ID, one read after the gap included (a
-reconnect's replayed tail, or the answer to a change not yet written when the gap came). A retired switch to a mode that
-does not ask therefore counts as made, with a second warning. The session records the last such mode ID as current
-(display as in R-3CZP5). The YOLO latch fires as if the agent had answered the retired switches in order, since it may
-have made them. A clear's setup steps follow R-BWGME instead. A stdout line the runtime drops for running past its 4 MiB
-bound can be lost output too: it may have been the answer a start or a conversation clear (R-BWGME) waits on, which
-would otherwise never come. Unless it counts as a notification, it is handled as a gap at that point in the stream,
-except that the transcript shows the warning that a message was ignored rather than a gap. A line counts as a
-notification when its first bytes show a JSON-RPC message with a method and no ID ahead of its payload, unless the
-method is `session/request_permission` or `elicitation/create`, whose ID may follow the payload, or the bytes Farhelm
-kept of the line show a complete JSON object followed by non-whitespace bytes, which may be another message. Only the
-first bytes of a line dropped past 4 MiB are kept, so text after a longer update is not seen there, and the line still
-counts as a notification. A notification answers and asks nothing, so an agent's large update—which a `session/load`
-replays on every Restart—neither fails the start, withdraws a pending request, retires pending setting changes, nor
-marks turn continuity uncertain; in a live conversation, however, it may have carried a `tool_call` or
-`tool_call_update`, so dropping it clears kept actions on running calls and engages the lost-tool-state guard alongside
-its warning. A conversation is live from the request that opens or resumes it until the run ends or fails, through its
-setup and a running conversation clear (R-BWGME), except while a `session/load` replays it, since those messages are
-about the earlier run's calls. A loss before the first turn therefore lasts until the agent answers a turn or a `/clear`
-opens a new conversation. One before a clear's new conversation opens is forgotten when it opens, and stays on when the
-old conversation goes on; one during the new conversation's setup lasts until the agent answers a turn there. A whole
-message that is the first line after lost output is still read, whatever it is (an answer a conversation clear waits
-for, R-BWGME, included), so it is not lost with the partial line before it.
+reconnect's replayed tail, or the answer to a change not yet written when the gap came). A retired live permission
+change to a mode that does not ask keeps a possible-bypass warning and leaves the current mode unknown, without firing
+the observed YOLO latch (R-3CZP5). Only a switch from before live permission requests counts as made, with a second
+warning. The session then records the last such mode ID as current (display as in R-3CZP5) and the YOLO latch fires as
+if the agent had answered the retired switches in order, since it may have made them. A clear's setup steps follow
+R-BWGME instead. A stdout line the runtime drops for running past its 4 MiB bound can be lost output too: it may have
+been the answer a start or a conversation clear (R-BWGME) waits on, which would otherwise never come. Unless it counts
+as a notification, it is handled as a gap at that point in the stream, except that the transcript shows the warning that
+a message was ignored rather than a gap. A line counts as a notification when its first bytes show a JSON-RPC message
+with a method and no ID ahead of its payload, unless the method is `session/request_permission` or `elicitation/create`,
+whose ID may follow the payload, or the bytes Farhelm kept of the line show a complete JSON object followed by
+non-whitespace bytes, which may be another message. Only the first bytes of a line dropped past 4 MiB are kept, so text
+after a longer update is not seen there, and the line still counts as a notification. A notification answers and asks
+nothing, so an agent's large update—which a `session/load` replays on every Restart—neither fails the start, withdraws a
+pending request, retires pending setting changes, nor marks turn continuity uncertain; in a live conversation, however,
+it may have carried a `tool_call` or `tool_call_update`, so dropping it clears kept actions on running calls and engages
+the lost-tool-state guard alongside its warning. A conversation is live from the request that opens or resumes it until
+the run ends or fails, through its setup and a running conversation clear (R-BWGME), except while a `session/load`
+replays it, since those messages are about the earlier run's calls. A loss before the first turn therefore lasts until
+the agent answers a turn or a `/clear` opens a new conversation. One before a clear's new conversation opens is
+forgotten when it opens, and stays on when the old conversation goes on; one during the new conversation's setup lasts
+until the agent answers a turn there. A whole message that is the first line after lost output is still read, whatever
+it is (an answer a conversation clear waits for, R-BWGME, included), so it is not lost with the partial line before it.
 
 The driver tracks at most 256 tool calls, and when another needs a place it evicts the oldest ended one, or the oldest
 running one when all of them run. In a live conversation, evicting a running call engages the lost-tool-state guard too,
@@ -1943,14 +1944,15 @@ leaving the agent's own. An answer to any setting change (a launch's or a clear'
 reports the option at another value, or omits the option or the value, is a warning saying what the agent reports, and
 the session keeps what it reported. A bare success to the user's own permission mode change made with
 `session/set_config_option` is a warning too, saying that the agent did not confirm the mode. R-3CZP5 says when such a
-switch still counts as made, and that a `session/set_mode` request saved by an earlier supervisor is confirmed by any
-success. For settings other than the permission mode, an answer that lists the option without a current value but still
-offers the requested value counts as accepting it. Guarded needs explicit confirmation (R-3CZP5). A permission mode
-change never saves the model and effort or triggers a fallback for that pair, whatever category the agent gives it. A
-change superseded by a later pending change of the same option is not judged. Answers are assumed to come in request
-order (accepted gap): one answered after a later change can warn about the later value. The launch's other modes are not
-set again: the new conversation starts in the agent's own. The runtime reports the new conversation for capture by the
-rule above, so Restart continues it, and a run whose agent can continue no conversation still captures nothing.
+switch leaves a possible-bypass warning, and that a `session/set_mode` request saved by an earlier supervisor is
+confirmed by any success. For settings other than the permission mode, an answer that lists the option without a current
+value but still offers the requested value counts as accepting it. Guarded needs explicit confirmation (R-3CZP5). A
+permission mode change never saves the model and effort or triggers a fallback for that pair, whatever category the
+agent gives it. A change superseded by a later pending change of the same option is not judged. Answers are assumed to
+come in request order (accepted gap): one answered after a later change can warn about the later value. The launch's
+other modes are not set again: the new conversation starts in the agent's own. The runtime reports the new conversation
+for capture by the rule above, so Restart continues it, and a run whose agent can continue no conversation still
+captures nothing.
 
 While a form waits for the user (R-FW5K0), a mode or setting change is refused and saves nothing (R-HCKBW).
 
@@ -2289,6 +2291,13 @@ and both temporary-directory exclusion flags present as booleans. Either exclusi
 access. Reject unknown sandbox fields, external sandboxes and unverifiable policies. An explicit YOLO launch instead
 requests and requires `never` and unrestricted access, with no reviewer selection.
 
+A live turn override (R-072SE) changes the expected policy only on acceptance of its matching start. Until the reply,
+validate root settings against either the previous or requested combination in stream order. After rejection require the
+previous combination. After acceptance require the requested one. Check folder, provider and all policy fields
+throughout. Preserve unrestricted observations in every order. Neither Stop nor a lost reply confirms an override. Stop
+waits for the matching start reply to identify the turn to interrupt. A gap withdraws current permission evidence until
+a fresh root report passes the checks. A fresh root must pass launch checks again even after a live change.
+
 Check the opening reply's `sandbox` before releasing any prompt. Repeat the checks on every root
 `thread/settings/updated`, using `threadSettings.sandboxPolicy`. Guarded also requires an explicitly null
 `activePermissionProfile` there. On an unrestricted report during a Guarded session latch YOLO for the run, including
@@ -2336,9 +2345,10 @@ keep a possible bypass warning without recording the requested ID as current. On
 live choice. Keep the earlier inference for legacy requests (R-A6JEC). A replacement `configOptions` list that drops
 `mode` gives no such evidence. The prompt strip shows the current mode only while the agent lists it (R-QHC43).
 
-The latch fires whether the agent or the user changed the mode (R-X3YRS), or lost output left a switch the user asked
-for unanswered (R-2G0T3), or the user stopped waiting for its answer (R-HCKBW), and holds for the rest of the run, a
-switch back included (R-P951M). The checkpoint saves it, and adopting the host again keeps it as saved: after a lost
+The latch fires whether the agent or the user changed the mode (R-X3YRS). It also fires when lost output left a switch
+from before live permission requests unanswered (R-2G0T3), or the user stopped waiting for its answer (R-HCKBW). A live
+change left without an answer keeps only the possible-bypass warning (R-2G0T3). The latch holds for the rest of the run,
+a switch back included (R-P951M). The checkpoint saves it, and adopting the host again keeps it as saved: after a lost
 connection, and in the runtime a refused Restart reopens on a host this supervisor already drove. Only for the legacy
 latch, a supervisor restart may clear it, until a new definite sample: the starting supervisor's first adoption of the
 host (its startup reload's, or a keyed create retry's recovery of a launch an earlier supervisor left unconfirmed,
@@ -2387,6 +2397,12 @@ recorded is no switch and latches nothing.
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_working_chat_reconnected_on_refusal_keeps_a_local_yolo_latch,
 test:codex/open.rs::early_widening_interrupts_only_the_resuming_goal,
+test:codex/tests.rs::a_gap_withdraws_permission_evidence_until_the_root_reports,
+test:codex/tests.rs::a_staged_restriction_cannot_disappear_on_clear,
+test:codex/tests.rs::permission_reports_straddle_acceptance_and_refusal,
+test:codex/tests.rs::permission_clear_requires_disclosure_and_checks_the_new_root,
+test:codex/tests/switch.rs::model_and_permission_share_only_the_turn_start,
+test:runtime/tests.rs::codex_permission_write_requires_the_current_viewer_and_save,
 test:codex/tests.rs::history_cannot_confirm_permissions,
 test:codex/tests/switch.rs::confirmation_cannot_mask_widened_permissions,
 test:codex/policy.rs::guarded_checks_profiles_before_opening_the_thread,
@@ -2435,9 +2451,12 @@ request or a blocking form (R-FW5K0) is pending, a mode or setting change is una
 the session is not ready. What waits for the user goes on waiting. Taking the waiting prompts back and then stopping
 gets past all of them on a ready run (R-HCKBW), except a Guarded clear whose new conversation is being set up, a turn of
 a run whose conversation ID is too long to send (R-A6JEC), an agent that does not read or honor the stop, and a Codex
-switch check after a turn (R-A6JEC). For that check ask the user to try again shortly without suggesting Escape.
-Refusing a clear does not start the two-second limit for a waiting prompt. With no prompt waiting, the refusal can last
-until the read's 60-second deadline.
+switch check after a turn (R-A6JEC). For that check ask the user to try again shortly without suggesting Escape. A clear
+that restores permissions is refused for the same reasons, and also when the agent's list of modes is too malformed to
+show what would be restored. The refusal suggests a new session. A later usable list from the agent also ends it.
+Permission choices that are merely unavailable don't refuse it, as while background work runs or once a list of modes is
+lost. Refusing a clear does not start the two-second limit for a waiting prompt. With no prompt waiting, the refusal can
+last until the read's 60-second deadline.
 
 When no such condition holds, the runtime asks the agent for a new conversation (Antigravity (Farhelm): `session/new`)
 within the same process and protocol session, applying the launch's instruction policy (R-A6JEC). It never sends the

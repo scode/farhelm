@@ -862,6 +862,25 @@ pub fn send(
     send_in_lane(Lane::Ordered, method, path, body, shown, cx, then)
 }
 
+/// [`send`] for a caller that must tell a refusal from an unknown outcome.
+pub(crate) fn send_judged(
+    method: Method,
+    path: ApiPath,
+    body: Option<Value>,
+    shown: impl Into<String>,
+    cx: &mut App,
+    then: impl FnOnce(Result<Option<Value>, SendFailure>, &mut App) + 'static,
+) -> bool {
+    send_judged_in_lane(Lane::Ordered, method, path, body, shown, cx, then)
+}
+
+/// Why a keyless command didn't succeed. A lost command has no reply, so it has no status either. What a status says
+/// about the outcome depends on the route, so the caller decides that.
+pub(crate) struct SendFailure {
+    pub(crate) words: HostText,
+    pub(crate) status: Option<u16>,
+}
+
 /// Send a keyless command that can run independently of other requests. The Checkout Trash read uses its
 /// own serial to discard an answer overtaken by a later read. Reset and refusal handling are the same as [`send`].
 pub(crate) fn send_unordered(
@@ -875,7 +894,7 @@ pub(crate) fn send_unordered(
     send_in_lane(Lane::Unordered, method, path, body, shown, cx, then)
 }
 
-/// Keep both lanes' keyless callbacks within the current UI session and out of its reply update.
+/// [`send_judged_in_lane`] for a caller that only needs a failure's words.
 fn send_in_lane(
     lane: Lane,
     method: Method,
@@ -884,6 +903,21 @@ fn send_in_lane(
     shown: impl Into<String>,
     cx: &mut App,
     then: impl FnOnce(Result<Option<Value>, HostText>, &mut App) + 'static,
+) -> bool {
+    send_judged_in_lane(lane, method, path, body, shown, cx, |result, cx| {
+        then(result.map_err(|failure| failure.words), cx)
+    })
+}
+
+/// Keep both lanes' keyless callbacks within the current UI session and out of its reply update.
+fn send_judged_in_lane(
+    lane: Lane,
+    method: Method,
+    path: ApiPath,
+    body: Option<Value>,
+    shown: impl Into<String>,
+    cx: &mut App,
+    then: impl FnOnce(Result<Option<Value>, SendFailure>, &mut App) + 'static,
 ) -> bool {
     let Some(current) = crate::session::connection(cx).and_then(|c| c.read(cx).session().cloned())
     else {
@@ -899,24 +933,29 @@ fn send_in_lane(
     true
 }
 
-/// What the reply to the command shown as `shown` says, as [`send`] hands it on: the body of any 2xx, or the refusal
-/// in the store's words. Share the operation's reply classification and
-/// keep command errors here because they arrive without a reply.
+/// What the reply to the command shown as `shown` says, as [`send_judged`] hands it on: the body of any 2xx, or the
+/// refusal in the store's words. Share the operation's reply classification and keep command errors here because they
+/// arrive without a reply.
 ///
-/// Words only, unlike an operation's [`Refusal`]: what fails here is not always a reply (a lost command, and for
-/// [`read`] a body that does not decode, have no status, so a status here would be made up), and the refusals a
-/// feature answers rather than shows (such as a YOLO launch to confirm, a busy host, an environment Delete nobody could
-/// ask, an uninstall plan to replace with removal, a stale connection, a create that never started) are refusals of
-/// work on a key, which settles through
-/// [`Operations::start`]. A keyless command whose caller must branch on a status or a marker is a change here.
+/// A [`SendFailure`] carries less than an operation's [`Refusal`]: what fails here is not always a reply (a lost
+/// command, and for [`read`] a body that does not decode, have no status), and the refusals a feature answers rather
+/// than shows (such as a YOLO launch to confirm, a busy host, an environment Delete nobody could ask, an uninstall plan
+/// to replace with removal, a stale connection, a create that never started) are refusals of work on a key, which
+/// settles through [`Operations::start`]. A keyless command whose caller must branch on a marker is a change here.
 pub(crate) fn answer(
     result: Result<Reply, CommandError>,
     shown: &str,
-) -> Result<Option<Value>, HostText> {
-    let reply = result.map_err(|error| HostText::from_host(error.to_string()))?;
+) -> Result<Option<Value>, SendFailure> {
+    let reply = result.map_err(|error| SendFailure {
+        words: HostText::from_host(error.to_string()),
+        status: None,
+    })?;
     match Outcome::from_reply(reply, shown) {
         Outcome::Done(body) | Outcome::Accepted(body) => Ok(body),
-        Outcome::Refused(refusal) => Err(refusal.words),
+        Outcome::Refused(refusal) => Err(SendFailure {
+            words: refusal.words,
+            status: Some(refusal.status),
+        }),
     }
 }
 

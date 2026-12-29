@@ -122,10 +122,11 @@ Only the terminal agent uses the profile, home probe, screen recognition and hoo
 - R-04E0J: On each Codex (Farhelm) app-server connection, opt into explicit gateway authentication and complete the
   gateway check before authenticated requests. Farhelm never signs the user in.
 - R-072SE: Codex (Farhelm) defaults to Guarded with automatic review and workspace write. Human review is unavailable.
-  Only an authorized YOLO launch requests unrestricted access. Verify the folder, provider and full effective policy
-  before sending input and on root settings updates. On uncertainty or mismatch fail visibly and withhold prompts and
-  grants. During a run also request interruption of any active turn and warn about containment. Latch YOLO on a switch
-  to unrestricted access (R-X3YRS).
+  Only an authorized YOLO launch or an explicit live choice can request Full access. Apply a live choice to the
+  selecting viewer's next new turn on acceptance. Verify the folder, provider and full effective policy before sending
+  input and on root settings updates. On uncertainty or mismatch fail visibly and withhold prompts and grants. During a
+  run also request interruption of any active turn and warn about containment. Latch YOLO on a switch to unrestricted
+  access (R-X3YRS).
 - R-H7VBZ: In Codex (Farhelm), Enter steers the running turn. Queue or Ctrl+Enter waits for a new turn. Never redirect a
   steer to another turn. Show the host-accepted model and effort immediately on the strip. Keep only confirmed choices
   across Restart. Native media requires a completed upload in this session and confirmed model support.
@@ -241,11 +242,28 @@ session directory, the provider that passed R-04E0J and the requested approval a
 workspace and Codex's standard temporary directories, with no additional writable roots or network access. A named
 profile, external sandbox or incomplete projection that leaves the actual permissions unknown cannot establish Guarded.
 
+Offer live overrides only on a verified root with compatible provider, workspace, project trust and managed settings.
+Apply the Guarded profile checks even on a YOLO launch. Read-only uses `never` and `readOnly` without network. Workspace
+write uses `on-request`, `auto_review` and `workspaceWrite` without network or extra roots. Preserve each temporary
+directory exclusion from opening independently, excluding both on return from a YOLO launch. Full access uses `never`
+and `dangerFullAccess`.
+
+Stage only while idle with no queued messages, outstanding requests or autonomous work. Use only the selecting viewer's
+next explicit new prompt. Expire the choice visibly if other work intervenes or that viewer goes away. Never change a
+steer or a waiting message. Send the override with any model and effort choices on `turn/start`. On acceptance show the
+setting as accepted for subsequent work from all senders. Codex need not send a settings update. Acceptance alone cannot
+verify enforcement. Keep the session warning separate (R-X3YRS). Explain refusal or uncertainty without retry. On
+successful `/clear` discard live choices and verify the launch policy before sending work.
+
 If the check fails during a run, tell the user that interrupting the turn cannot ensure containment and point to Stop or
 Replace. Offer Restart only for a confirmed conversation. A failed protocol session can leave the process and work it
 started running.
 
 enforced_by:
+test:crates/farhelm-supervisor/src/direct_agent/codex/tests.rs::only_a_new_accepted_turn_can_change_permissions,
+test:crates/farhelm-supervisor/src/direct_agent/codex/tests.rs::workspace_exclusions_survive_a_full_access_turn,
+test:crates/farhelm-supervisor/src/direct_agent/codex/tests.rs::managed_profiles_withhold_both_restricted_choices_on_yolo,
+test:crates/farhelm-supervisor/src/direct_agent/codex/tests.rs::permission_reports_straddle_acceptance_and_refusal,
 test:crates/farhelm-supervisor/src/direct_agent/codex/policy.rs::guarded_checks_the_entire_sandbox_at_open_and_on_updates,
 test:crates/farhelm-supervisor/src/direct_agent/codex/policy.rs::effective_settings_must_still_match_the_launch,
 test:crates/farhelm-supervisor/src/direct_agent/codex/tests.rs::widening_interrupts_only_the_running_root_and_latches_the_warning,
@@ -272,8 +290,8 @@ rejected start or a successful `/clear` discards the unconfirmed selection. A la
 rejection. A model switch by Codex for one turn affects only that turn. Show the host-accepted choice directly in the
 prompt strip (R-QHC43). While another turn runs, put muted `Next turn` beside each changed value, once for the pair if
 the changed values are uncertain. Show `Checking` once sent and `Unconfirmed` if verification fails or another turn
-overtakes the check. A pending choice from an older host shows `Pending`. Otherwise an idle pick and confirmed settings
-need no qualifier.
+overtakes the check. A pending choice from an older host shows `Pending`. Otherwise an idle Model or Effort pick and
+confirmed settings need no qualifier. A staged permission shows `Next turn` even when idle (R-072SE).
 
 Only an accepted start and matching conversation settings establish a new pair for plain Restart. If Codex hasn't
 reported the settings by acceptance, check the conversation with a metadata-only `thread/read`. Retry once at turn

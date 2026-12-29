@@ -1,6 +1,6 @@
 +++
 summary = "The helm-supervisor wire protocol (hello and skew, framing, multiplexing and flow control, request/reply and upcall vocabulary, TCP relay and file-read channels, session identity types, the rule that every wire type exists once, here) and the disposable-environment vocabulary (ProviderKind static policy, recipe shapes and validation grammar)."
-depends = ["crates/farhelm-proto/src/launch","crates/farhelm-proto/src/gui_api"]
+depends = ["crates/farhelm-proto/src/direct_agent","crates/farhelm-proto/src/launch","crates/farhelm-proto/src/gui_api"]
 wire_depends = ["crates/farhelm-helm/src/client","crates/farhelm-helm/src/environment","crates/farhelm-supervisor/src/agent_kind"]
 implements_rules = ["R-5SAXR","R-E7RV8","R-GY219","R-8XZ82","R-J2P84","R-W8CDF","R-1TMAS","R-PEVNX","R-2D97P","R-JWW47","R-W2PMD","R-RHA5A","R-VZRF9","R-V8Z4G","R-GHTWC","R-MHSFN","R-KBW56","R-632BV","R-S2GM6","R-A2RY0","R-4KYS3"]
 exports = ["crates/farhelm-proto/src/grid","crates/farhelm-proto/src/direct_agent","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch","crates/farhelm-proto/src/ntfy"]

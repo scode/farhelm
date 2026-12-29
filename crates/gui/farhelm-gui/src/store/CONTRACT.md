@@ -262,6 +262,9 @@ Within one UI session the following messages can outlast a command's reply.
 - A lost or unusable Restart answer before the helm's bound leaves the helm's unconfirmed result on the source row and
   in the header or recovery card (R-N3XXK). It starts no waiting line and lasts only as long as the ordinary operation
   result or until a reset.
+- A live permission change or a `/clear` that restores permissions says by the editor that its reply is lost, late or
+  uncertain. A chat reconnect while the outcome is open leaves the note in R-A70GF until a late refusal arrives, the
+  session shows the outcome or the user acts (R-QHC43).
 - The host row's line for a slow SSH Remove or confirmed **Forget this host** follows its own attempt in the pushed host
   entry (R-TRBNN, R-Q0EWA).
 
@@ -523,8 +526,9 @@ test:crates/gui/farhelm-gui/src/operations_tests.rs::a_reads_answer_decodes_and_
 ### R-8X47Y: Keyless sends
 
 Examples: a remembered preference, the automatic seen mark, the session list's filter query. The keyless send hands the
-caller the reply's body or its refusal's words, and the caller decides what, if anything, to show. The read helper is
-that send plus a decode.
+caller the reply's body or its refusal's words, and the caller decides what, if anything, to show. A caller that must
+tell a refusal from an unknown outcome also gets the reply's status, if there was one. The read helper is that send plus
+a decode.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/operations_tests.rs::a_keyless_sends_answer_is_its_body_and_its_refusal_is_worded_as_an_operations,

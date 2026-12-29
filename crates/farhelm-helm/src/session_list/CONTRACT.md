@@ -570,7 +570,8 @@ Beyond R-KAMR0 (the product's clearing rules), the clearing paths are:
    stream, sending a prompt, retracting a queued prompt, answering a permission question, answering, declining or
    cancelling a form question, stopping what the surface shows (a turn, a permission request, or an unanswered setting
    change or conversation clear) or clearing the conversation counts; changing the agent's mode or a setting such as its
-   model does not, since neither acts on what the agent is waiting for.
+   model does not, since neither acts on what the agent is waiting for. A `/clear` that restores permissions arrives
+   through the permission route and counts the same way. A permission choice there does not.
 2. A successful Stop or Restart.
 3. Confirmed Delete and Replace's removal of its source.
 4. Each accepted listing on the current connection, which clears a session reported ended or, when the listing is not
@@ -581,6 +582,7 @@ The attention route's switch (R-7MAKJ) clears it too.
 enforced_by: test:crates/farhelm-helm/src/attention.rs::only_the_users_own_terminal_input_counts_as_attention,
 test:crates/farhelm-helm/src/attention.rs::only_acting_on_the_agent_counts_as_direct_attention,
 test:crates/farhelm-helm/src/attention.rs::terminal_input_clears_the_mark,
+test:crates/farhelm-helm/src/sessions_tests.rs::only_a_restoring_clear_counts_as_attention_on_the_permission_route,
 test:crates/farhelm-helm/src/attention.rs::a_refresh_clears_the_marks_of_ended_and_vanished_sessions_only, review
 
 ### R-C0QKK: Notification read and cleared marks
