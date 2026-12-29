@@ -237,7 +237,15 @@ async function* prompts() {
  * replace a non-finite number with null. Only absent optional fields may disappear.
  * Check again on reply since the SDK still owns the objects it passed. */
 function matchesRequest(request, sent) {
-  return Object.entries(request).every(([key, value]) => isDeepStrictEqual(value, sent[key]));
+  return Object.entries(request).every(([key, value]) => {
+    // A whole-tool rule can have an explicit undefined pattern. Check
+    // the live rule again on reply, without relaxing input comparisons.
+    if (key === "matchedAskRule" && value && Object.hasOwn(value, "ruleContent") && value.ruleContent === undefined) {
+      const { ruleContent, ...rule } = value;
+      return isDeepStrictEqual(rule, sent[key]);
+    }
+    return isDeepStrictEqual(value, sent[key]);
+  });
 }
 
 /** Bind each one-shot reply to the exact invocation, even if the SDK
@@ -245,7 +253,10 @@ function matchesRequest(request, sent) {
 function canUseTool(
   name,
   input,
-  { signal, toolUseID, agentID, blockedPath, mcpServer, autoModeUnchecked, defaultToNo, requestId, decisionReason },
+  {
+    signal, toolUseID, agentID, blockedPath, mcpServer, autoModeUnchecked, defaultToNo, requestId, decisionReason,
+    title, displayName, description, matchedAskRule,
+  },
 ) {
   const denied = { behavior: "deny", message: "Farhelm denied this request." };
   if (stopping) return Promise.resolve(denied);
@@ -277,6 +288,12 @@ function canUseTool(
     defaultToNo,
     requestId,
     decisionReason,
+    // An ask rule can name an alias. Keep it alongside the actual
+    // invocation. Suggestions for persistent grants stay out of v1.
+    title,
+    displayName,
+    description,
+    matchedAskRule,
   };
   let line;
   let reason;

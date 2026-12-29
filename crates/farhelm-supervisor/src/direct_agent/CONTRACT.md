@@ -1603,7 +1603,8 @@ test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_clear_the_ho
 would be refused. A tool call ID alone doesn't identify a callback. After settlement a new callback needs its own
 answer. Only an omitted `agentID` means the root. An `mcp__` tool needs both the server name and its configuration
 source. A server tool named `AskUserQuestion` isn't a built-in question. Deny a malformed action by its valid callback
-ID without ending the conversation. Warn without quoting private input.
+ID without ending the conversation. Warn without quoting private input. Keep the SDK's prompt and matching ask rule
+separate from the action. The rule can name an alias and come from a different source than the server.
 
 **Codex (Farhelm).** Keep one table of pending server requests per run, forms included (R-FW5K0). A second request with
 an outstanding server ID makes a reply ambiguous, even from another thread or for an unsupported method. Fail the
@@ -1810,9 +1811,10 @@ enforced_by: test:claude-v1.test.mjs::overlapping SDK request IDs end the exchan
 input survives JSON and stays fixed through approval, test:claude/requests.rs::origin_and_action_survive_decoding,
 test:claude/requests.rs::malformed_requests_remain_addressable,
 test:claude/requests.rs::server_names_do_not_identify_questions, test:claude/mod.rs::unchecked_call_is_denied_once,
-test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::execute_drawers_keep_the_approval_raw,
-test:codex/recovery.rs::descending_pages_stop_at_the_open_turn_and_merge_by_both_ids,
+test:claude/requests.rs::ask_rule_keeps_its_own_origin, test:claude-v1.test.mjs::ask rule context stays separate from
+the tool input, test:codex/recovery.rs::descending_pages_stop_at_the_open_turn_and_merge_by_both_ids,
 test:codex/recovery.rs::live_snapshots_win_except_for_a_withdrawal,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::execute_drawers_keep_the_approval_raw,
 test:codex/recovery.rs::only_a_completed_command_gets_an_orphan_finish,
 test:codex/recovery.rs::a_missing_anchor_or_wrong_turn_cannot_extend_the_scan,
 test:codex/recovery.rs::active_flags_require_a_live_decision_on_the_same_turn,
