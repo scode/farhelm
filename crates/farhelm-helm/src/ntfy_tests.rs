@@ -412,7 +412,7 @@ struct Received {
 /// first request that stays unanswered until the test releases it.
 enum Answer {
     Success,
-    Refuse,
+    Refuse(StatusCode),
     Redirect,
     Hang,
     /// Every request succeeds, the first only once [`StandIn::release`] is notified: a slow send that ends when the
@@ -486,11 +486,11 @@ async fn stand_in(answer: Answer) -> StandIn {
             arrivals.send_replace(count);
             match answer {
                 Answer::Success => StatusCode::OK.into_response(),
-                Answer::Refuse => {
+                Answer::Refuse(status) => {
                     // Echo the actual request, which carries a session title only for background alerts.
                     let echo = String::from_utf8_lossy(&body);
                     (
-                        StatusCode::FORBIDDEN,
+                        status,
                         format!(
                             "access denied\r\n\u{202e}{TOPIC} {TOKEN} {echo} {}",
                             "x".repeat(10_000)
@@ -925,6 +925,115 @@ async fn changing_server_from_a_stale_form_never_forwards_the_saved_token() {
     }
 }
 
+/// Pasted spaces do not count against either field's limit. Save returns the
+/// normalized values so Settings can use its ordinary saved-form comparison.
+#[farhelm_testtrace::test]
+fn save_trims_the_server_url_and_topic_before_validation() {
+    let base = "https://example.test/";
+    let url = format!("{base}{}", "a".repeat(2048 - base.len()));
+    let mut draft = save(&format!("  {url}\t"), None, true);
+    draft.topic = format!("\n{}  ", "b".repeat(64));
+    let saved = Config::saved(Config::default(), draft).unwrap();
+    assert_eq!(saved.settings.server_url, url);
+    assert_eq!(saved.settings.topic, "b".repeat(64));
+    let mut empty = save(&url, None, true);
+    empty.topic = " \t ".into();
+    assert_eq!(
+        Config::saved(saved, empty).err(),
+        Some("enter a topic before enabling ntfy alerts")
+    );
+}
+
+/// A URL that fits only before percent encoding would make the saved
+/// configuration impossible to import. Refuse it on the first save.
+#[farhelm_testtrace::test]
+fn server_url_must_fit_after_encoding() {
+    let base = "https://example.test/";
+    let url = format!("{base}{}é ", "a".repeat(2048 - base.len() - "é".len()));
+    assert_eq!(url.trim().len(), 2048);
+    let parsed = reqwest::Url::parse(url.trim()).unwrap();
+    assert!(parsed.as_str().len() > 2048);
+    assert!(Config::saved(Config::default(), save(&url, None, true)).is_err());
+}
+
+/// A bare host with a port can parse as a URL with an unknown scheme.
+/// Both forms of missing scheme need the same hint, without echoing the input.
+#[farhelm_testtrace::test]
+fn server_url_refusals_distinguish_a_missing_scheme_from_forbidden_parts() {
+    let refusal = |url: &str| Config::saved(Config::default(), save(url, None, true)).err();
+    for url in [
+        "ntfy.example.com",
+        "ntfy.example.com:8080",
+        "ftp://x",
+        "https://",
+    ] {
+        assert_eq!(
+            refusal(url),
+            Some("enter a valid server URL starting with https:// or http://")
+        );
+    }
+    for url in [
+        "https://user@example.test",
+        "https://example.test?token=x",
+        "https://example.test#x",
+        &"a".repeat(2049),
+    ] {
+        assert_eq!(
+            refusal(url),
+            Some("use an http or https server URL without credentials, query or fragment")
+        );
+    }
+}
+
+/// A reverse proxy may use a path that happens to be the topic. The Settings
+/// warning must leave that configuration portable, including the topic when
+/// the user opts into exporting credentials.
+#[farhelm_testtrace::test]
+async fn a_server_path_ending_in_the_topic_survives_configuration_import() {
+    let source = helm().await;
+    let url = format!("https://example.test/prefix/{TOPIC}");
+    source
+        .store
+        .save_ntfy_config(save(&url, None, true))
+        .await
+        .ok()
+        .unwrap();
+    let bundle = source
+        .store
+        .export_config_bundle(farhelm_proto::gui_api::config_bundle::ExportConfigRequest {
+            include_credentials: true,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let destination = FleetBuilder::new()
+        .await
+        .local(HostScript {
+            identity: Some("destination".into()),
+            ..Default::default()
+        })
+        .await
+        .start()
+        .await;
+    let store = &destination.store;
+    let local = crate::rest_harness::local_id(store).await;
+    destination
+        .await_refreshed_as(local, "destination", 0)
+        .await;
+    assert!(store.ntfy_config().await.unwrap().settings.topic.is_empty());
+    let loaded = store
+        .load_config_bundle(bundle.bytes, Some(bundle.sha256))
+        .await
+        .unwrap();
+    store
+        .apply_config_bundle(loaded, false, Default::default(), Vec::new())
+        .await
+        .unwrap();
+    let imported = store.ntfy_config().await.unwrap();
+    assert_eq!(imported.settings.server_url, url);
+    assert_eq!(imported.settings.topic, TOPIC);
+}
+
 /// Validation and malformed JSON use fixed refusals even when a secret was
 /// submitted where serde expects another type. No failed save changes settings.
 #[farhelm_testtrace::test]
@@ -1012,13 +1121,29 @@ async fn test_send_request_shape_and_saved_secret() {
     );
 }
 
-/// Send test shows a bounded, escaped explanation. The same refusal of
-/// a background alert logs only the status, since the server echoes titles.
+/// Send test carries status-specific advice and a bounded, masked explanation
+/// for Settings to escape. The same refusal of a background alert logs only
+/// the status, since the server echoes titles.
 /// Neither request gets retried or redirected.
 #[farhelm_testtrace::test]
 async fn refusal_and_redirect_do_not_leak_or_retry() {
     let capture = crate::test_capture::current();
-    for (answer, code) in [(Answer::Refuse, 403), (Answer::Redirect, 307)] {
+    for (code, advice) in [
+        (401, "Check the access token and topic."),
+        (403, "Check the access token and topic."),
+        (404, "Check the server URL."),
+        (429, "Wait and try again."),
+        (500, "The ntfy server refused the alert (HTTP 500)"),
+        (
+            307,
+            "Farhelm does not follow redirects. Check the server URL.",
+        ),
+    ] {
+        let answer = if code == 307 {
+            Answer::Redirect
+        } else {
+            Answer::Refuse(StatusCode::from_u16(code).unwrap())
+        };
         let mut server = stand_in(answer).await;
         let harness = helm().await;
         harness
@@ -1039,16 +1164,19 @@ async fn refusal_and_redirect_do_not_leak_or_retry() {
         assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
         let status = format!("The ntfy server refused the alert (HTTP {code})");
         let reply = text(response).await;
-        if code == 403 {
-            let detail = reply.strip_prefix(&format!("{status}: ")).unwrap();
-            // In the first 512 scalars the two masks save 20 characters,
-            // while the three escapes add 21. The final cap must trim one x.
-            let prefix = "access denied<U+000D><U+000A><U+202E>[redacted] [redacted] Farhelm ntfy alerts are working ";
-            let padding = "x".repeat(512 - prefix.chars().count());
-            assert_eq!(detail, format!("{prefix}{padding}"));
-            assert!(!detail.contains(TOKEN) && !detail.contains(TOPIC));
+        assert!(reply.contains(&format!("(HTTP {code})")), "{reply}");
+        assert!(reply.contains(advice), "{reply}");
+        if code == 307 {
+            assert!(reply.contains("https:// instead of http://"));
         } else {
-            assert_eq!(reply, status);
+            // The masks and whitespace collapse shorten the original window. Never refill it.
+            let echo = "Farhelm ntfy alerts are working";
+            let source = format!("access denied\r\n\u{202e}{TOPIC} {TOKEN} {echo} ");
+            let padding = "x".repeat(512 - source.chars().count());
+            assert!(reply.ends_with(&format!(
+                "access denied \u{202e}[redacted] [redacted] {echo} {padding}"
+            )));
+            assert!(!reply.contains(TOKEN) && !reply.contains(TOPIC));
         }
         server.arrived(1).await;
         assert_eq!(server.received.lock().unwrap().len(), 1);
@@ -1075,6 +1203,88 @@ async fn refusal_and_redirect_do_not_leak_or_retry() {
             .expect("complete trace evidence")
             .is_empty()
     );
+}
+
+/// Dropping a redirect or an HTML page after reading it would still make the
+/// user wait on a body we never use. Polling any of these bodies fails the test.
+#[farhelm_testtrace::test]
+async fn redirects_and_html_skip_the_body_entirely() {
+    for (code, mime) in [
+        (301, "text/plain"),
+        (400, "Text/HTML; charset=utf-8"),
+        (502, "application/xhtml+xml"),
+    ] {
+        let stream = futures_util::stream::poll_fn::<Result<&str, std::io::Error>, _>(|_| {
+            panic!("unexpected body read")
+        });
+        let response = axum::http::Response::builder()
+            .status(code)
+            .header("Content-Type", mime)
+            .body(reqwest::Body::wrap_stream(stream))
+            .unwrap();
+        assert_eq!(test_refusal(response.into(), &Config::default()).await, "");
+    }
+}
+
+/// Feed the same bounded reader as the network path without needing a server
+/// for each combination of reply format and secret length.
+async fn excerpt(body: String, config: &Config) -> String {
+    let response = axum::http::Response::builder()
+        .status(400)
+        .body(reqwest::Body::from(body))
+        .unwrap();
+    test_refusal(response.into(), config).await
+}
+
+/// ntfy wraps its explanation in JSON. A proxy may return plain text instead.
+/// Both must mask overlapping secrets and leave bidi characters for Settings.
+#[farhelm_testtrace::test]
+async fn json_and_plain_refusals_mask_before_collapsing_whitespace() {
+    let mut config =
+        Config::saved(Config::default(), save("https://x", Some(TOKEN), true)).unwrap();
+    config.settings.topic = "private".into();
+    let raw = format!(" \t denied\r\n  {TOKEN}\t \u{202e} \n");
+    let json = serde_json::json!({"error":raw, "code":400}).to_string();
+    for body in [raw, json] {
+        assert_eq!(excerpt(body, &config).await, "denied [redacted] \u{202e}");
+    }
+    let other = r#"{"error":42}"#;
+    assert_eq!(excerpt(other.into(), &config).await, other);
+    config.settings.topic = "x".into();
+    assert_eq!(
+        excerpt("x".repeat(600), &config).await,
+        format!("{}[r", "[redacted]".repeat(51))
+    );
+}
+
+/// A collapse before the window cut could expose a prefix of a token that
+/// doesn't fit under the byte cap. A token starting at scalar 512 does fit
+/// and its first byte must already be masked.
+#[farhelm_testtrace::test]
+async fn whitespace_never_pulls_a_partial_token_into_view() {
+    let token = "X".repeat(4096);
+    let config = Config::saved(Config::default(), save("https://x", Some(&token), true)).unwrap();
+    let body = format!("denied{}{token}", "\n".repeat(4000));
+    assert!(body.len() > 6 * 1024);
+    assert_eq!(excerpt(body, &config).await, "denied");
+    let prefix = "\u{10000}".repeat(511);
+    assert_eq!(
+        excerpt(format!("{prefix}{token}"), &config).await,
+        format!("{prefix}[")
+    );
+}
+
+/// A transport error can reach either destination. A newline must reach the
+/// app literally but must never start a second log line.
+#[farhelm_testtrace::test]
+fn only_the_background_log_escapes_the_masked_cause() {
+    let capture = crate::test_capture::current();
+    let cause = diagnostic("cause\n\u{202e}", &Config::default(), None);
+    assert_eq!(cause, "cause\n\u{202e}");
+    log_alert_failure(&cause);
+    let log = crate::test_capture::matching(&capture, "ntfy alert failed");
+    assert_eq!(log.len(), 1);
+    assert_eq!(log[0].field("reason"), Some("cause<U+000A><U+202E>"));
 }
 
 /// A reserved but non-listening port proves a connect refusal, not a server
@@ -1119,7 +1329,7 @@ async fn interrupted_refusal_discards_the_partial_echo() {
         Ok("partial private-token"),
         Err(std::io::Error::new(
             std::io::ErrorKind::TimedOut,
-            format!("read stalled {TOKEN} {TOPIC}"),
+            format!("read stalled\n\u{202e} {TOKEN} {TOPIC}"),
         )),
     ]);
     let response = axum::http::Response::builder()
@@ -1128,7 +1338,7 @@ async fn interrupted_refusal_discards_the_partial_echo() {
         .unwrap();
     let detail = test_refusal(response.into(), &config).await;
     assert!(
-        detail.contains("read stalled [redacted] [redacted]"),
+        detail.contains("read stalled\n\u{202e} [redacted] [redacted]"),
         "{detail}"
     );
     for unexpected in ["partial", "private-token", TOPIC, "ntfy server"] {

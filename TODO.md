@@ -216,13 +216,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   launch times out connecting. Effort: `efforts/user-experience-tweaks.md`. Plan:
   `plans/queue/sandbox-environment-errors.md`.
 
-- **Settings validation visibility, updates, and ntfy setup.** Scroll refused Settings page saves and red-marked
-  sections into view, clarify the Hosts panel from Settings → Hosts and in-Settings messages, show update check outcomes
-  under Version in Settings → App, focus Name when opening New recipe in Settings, warn when ntfy blocked alerts are on
-  without asking agents to report, trim and clarify ntfy setup validation and redirect errors, and replace raw or
-  double-escaped Send test refusals with actionable advice. Effort: `efforts/user-experience-tweaks.md`. Plan:
-  `plans/queue/settings-and-ntfy-ux.md`.
-
 - **Improve voice dictation pill feedback and withheld-send notices.** Keep the microphone menu open while choosing a
   replacement device (and keep actionable microphone/permission errors readable), avoid showing an empty level bar under
   Reduce Motion or in an inactive window, and tell the user whenever a dictated prompt is inserted without being sent.

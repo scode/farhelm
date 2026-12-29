@@ -8340,8 +8340,8 @@ fn notifications_reads_its_settings_once_and_stays_locked_until_they_answer(
 /// Specified: with alerts saved off, the line beside Send test reads [`ntfy::OFF_LINE`] and the waiting switch is on;
 /// turning the master switch on changes the line to [`ntfy::UNSAVED_LINE`]; turning the waiting switch off and saving
 /// sends `"enabled": true` and `"notify_waiting": false`; once the helm answers with those (blocked alerts off too),
-/// the line reads [`ntfy::EVENTS_OFF_LINE`]; with blocked alerts on and waiting off, no line shows, since blocked
-/// alerts still go out; once it answers a save with waiting on, no line shows.
+/// the line reads [`ntfy::EVENTS_OFF_LINE`]. Enabling blocked alerts alone leaves the instruction off and warns
+/// about that, even with waiting alerts on. Saving the instruction on clears the warning.
 #[gpui::test]
 fn the_line_beside_send_test_says_what_the_saved_settings_send(cx: &mut TestAppContext) {
     let (mut helm, cx, _gear) = open_rail(cx, &Preferences::default());
@@ -8383,13 +8383,15 @@ fn the_line_beside_send_test_says_what_the_saved_settings_send(cx: &mut TestAppC
     keys(cx, "space");
     let (id, body) = save_ntfy(&mut helm, cx);
     assert_eq!(body["notify_blocked"], json!(true));
+    assert_eq!(body["ask_agents_when_blocked"], json!(false));
     stored["notify_blocked"] = json!(true);
+    stored["ask_agents_when_blocked"] = json!(false);
     helm.reply(id, 200, Some(stored.clone()));
     settle(cx);
     assert!(drawn(cx, "ntfy-saved"), "the premise: the save is done");
-    assert!(
-        !drawn(cx, "ntfy-saved-state"),
-        "blocked alerts alone still send, so nothing is off"
+    assert_eq!(
+        label_of(cx, "ntfy-saved-state").as_deref(),
+        Some(ntfy::ASK_OFF_LINE)
     );
 
     reach(cx, "ntfy-waiting");
@@ -8397,10 +8399,91 @@ fn the_line_beside_send_test_says_what_the_saved_settings_send(cx: &mut TestAppC
     let (id, body) = save_ntfy(&mut helm, cx);
     assert_eq!(body["notify_waiting"], json!(true));
     stored["notify_waiting"] = json!(true);
+    helm.reply(id, 200, Some(stored.clone()));
+    settle(cx);
+    assert_eq!(
+        label_of(cx, "ntfy-saved-state").as_deref(),
+        Some(ntfy::ASK_OFF_LINE)
+    );
+    reach(cx, "blocked-ask-agents");
+    keys(cx, "space");
+    assert_eq!(
+        label_of(cx, "ntfy-saved-state").as_deref(),
+        Some(ntfy::UNSAVED_LINE)
+    );
+    let (id, body) = save_ntfy(&mut helm, cx);
+    assert_eq!(body["ask_agents_when_blocked"], json!(true));
+    assert_eq!(body["notify_blocked"], json!(true));
+    stored["ask_agents_when_blocked"] = json!(true);
     helm.reply(id, 200, Some(stored));
     settle(cx);
     assert!(drawn(cx, "ntfy-saved"), "the premise: the save is done");
     assert!(!drawn(cx, "ntfy-saved-state"));
+}
+
+/// A pasted subscription URL often includes the topic. Warn for an exact last segment only,
+/// and let Save submit both fields unchanged since a reverse proxy can use that path.
+#[gpui::test]
+fn a_topic_in_the_server_url_warns_without_blocking_save(cx: &mut TestAppContext) {
+    let (mut helm, cx, _gear) = open_rail(cx, &Preferences::default());
+    show_ntfy(&mut helm, cx, ntfy("https://ntfy.sh", "", "default", false));
+    let hint = "ntfy-topic-in-server";
+    let server = " https://example.test/prefix/alerts// ";
+    fill(cx, "ntfy-server", server);
+    assert!(!drawn(cx, hint), "an empty topic is no match");
+    fill(cx, "ntfy-topic", "prefix");
+    assert!(!drawn(cx, hint), "only the last non-empty segment counts");
+    fill(cx, "ntfy-topic", " alerts ");
+    let warning = label_of(cx, hint).expect("the warning is readable");
+    assert!(warning.contains("server URL") && warning.contains("Topic"));
+    let (id, body) = save_ntfy(&mut helm, cx);
+    assert_eq!(body["server_url"], server);
+    assert_eq!(body["topic"], " alerts ");
+    helm.reply(
+        id,
+        200,
+        Some(ntfy(
+            "https://example.test/prefix/alerts",
+            "alerts",
+            "default",
+            false,
+        )),
+    );
+    settle(cx);
+    assert!(drawn(cx, "ntfy-saved"));
+    assert!(!drawn(cx, NOTIFICATIONS_SAVE));
+    assert_eq!(label_of(cx, hint), Some(warning));
+}
+
+/// Both a server reply and a transport cause come from the helm as unescaped text.
+/// Settings must expose the control characters once, even at the end of the
+/// accessible name where trimming whitespace would swallow a line separator.
+#[gpui::test]
+fn send_test_escapes_http_and_transport_refusals_once(cx: &mut TestAppContext) {
+    let (mut helm, cx, _gear) = open_rail(cx, &Preferences::default());
+    show_ntfy(
+        &mut helm,
+        cx,
+        ntfy("https://ntfy.sh", "alerts", "default", false),
+    );
+    for prefix in [
+        "The ntfy server refused the alert (HTTP 500)",
+        "The ntfy server could not be reached",
+    ] {
+        reach(cx, "ntfy-send-test");
+        keys(cx, "space");
+        let (test, _) = one_command(&mut helm, Method::Post, "/api/ntfy-alerts/test");
+        helm.reply(
+            test,
+            502,
+            Some(json!(format!("{prefix}: denied\n\u{202e}\u{2028}"))),
+        );
+        settle(cx);
+        assert_eq!(
+            label_of(cx, "ntfy-tested"),
+            Some(format!("{prefix}: denied<U+000A><U+202E><U+2028>"))
+        );
+    }
 }
 
 /// The user can say what counts as blocked, and must see Farhelm's own wording while they have not, without the box

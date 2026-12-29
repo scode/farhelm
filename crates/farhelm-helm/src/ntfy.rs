@@ -63,29 +63,41 @@ impl Config {
     /// Preserve an omitted secret only for the same server origin. Resolve this
     /// against stored settings inside the save operation: a stale form must not
     /// move a stored token to a new server. Refusals use fixed messages
-    /// so a bad URL, topic or token cannot escape in an error string.
+    /// so a bad URL, topic or token cannot escape in an error string. The URL
+    /// and topic limits apply after trimming pasted whitespace. The token
+    /// must already be visible ASCII when it reaches the helm.
     pub(crate) fn saved(previous: Self, save: SaveSettings) -> Result<Self, &'static str> {
-        let server =
-            reqwest::Url::parse(&save.server_url).map_err(|_| "enter a valid server URL")?;
-        if save.server_url.len() > 2048
-            || !matches!(server.scheme(), "http" | "https")
-            || server.host_str().is_none()
+        const INVALID: &str = "enter a valid server URL starting with https:// or http://";
+        const RESTRICTED: &str =
+            "use an http or https server URL without credentials, query or fragment";
+        let server_url = save.server_url.trim();
+        let topic = save.topic.trim();
+        if server_url.len() > 2048 {
+            return Err(RESTRICTED);
+        }
+        let server = reqwest::Url::parse(server_url).map_err(|_| INVALID)?;
+        if !matches!(server.scheme(), "http" | "https") || server.host_str().is_none() {
+            return Err(INVALID);
+        }
+        // Percent encoding can grow a pasted URL. The saved form has to
+        // pass this same validator on the next save and on import.
+        let stored_url = server.as_str().trim_end_matches('/');
+        if stored_url.len() > 2048
             || !server.username().is_empty()
             || server.password().is_some()
             || server.query().is_some()
             || server.fragment().is_some()
         {
-            return Err("use an http or https server URL without credentials, query or fragment");
+            return Err(RESTRICTED);
         }
-        if save.topic.len() > 64
-            || !save
-                .topic
+        if topic.len() > 64
+            || !topic
                 .bytes()
                 .all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-')
         {
             return Err("topic must contain at most 64 letters, numbers, underscores or dashes");
         }
-        if save.enabled && save.topic.is_empty() {
+        if save.enabled && topic.is_empty() {
             return Err("enter a topic before enabling ntfy alerts");
         }
         // An older client's save omits it and keeps the stored value.
@@ -120,8 +132,8 @@ impl Config {
         Ok(Self {
             settings: Settings {
                 enabled: save.enabled,
-                server_url: server.as_str().trim_end_matches('/').to_string(),
-                topic: save.topic,
+                server_url: stored_url.to_owned(),
+                topic: topic.to_owned(),
                 priority: save.priority,
                 token_set: token.is_some(),
                 // An older client's save omits the switch and keeps it as stored.
@@ -997,8 +1009,13 @@ async fn deliver(
     .await
     {
         Ok(()) => tracing::info!("ntfy alert sent"),
-        Err(reason) => tracing::warn!(%reason, "ntfy alert failed; dropping alert"),
+        Err(reason) => log_alert_failure(&reason),
     }
+}
+
+/// Alert failures go straight to the log. Send test leaves this escaping to Settings (R-KWMXF).
+fn log_alert_failure(reason: &str) {
+    tracing::warn!(reason = %farhelm_proto::text::escaped(reason), "ntfy alert failed; dropping alert");
 }
 
 /// No redirects or retries: a configured endpoint cannot forward a token or
@@ -1018,7 +1035,8 @@ enum Outgoing<'a> {
     Alert { body: String, title: &'a str },
 }
 
-/// Send once. Keep the response body off the background path entirely.
+/// Send once. The server may echo the alert, so a background HTTP failure
+/// gets just the status. Only a test has a user waiting for advice in Settings.
 async fn post(
     client: Option<&reqwest::Client>,
     config: &Config,
@@ -1029,7 +1047,7 @@ async fn post(
         return Err("save a topic before sending a test".into());
     }
     let client = client.ok_or("this helm cannot make outbound connections")?;
-    let reads_refusal_body = matches!(outgoing, Outgoing::Test);
+    let test = matches!(outgoing, Outgoing::Test);
     let (body, title) = match outgoing {
         Outgoing::Test => ("Farhelm ntfy alerts are working".into(), None),
         Outgoing::Alert { body, title } => (body, Some(title)),
@@ -1051,14 +1069,31 @@ async fn post(
     if response.status().is_success() {
         return Ok(());
     }
-    let mut reason = format!(
-        "The ntfy server refused the alert (HTTP {})",
-        response.status().as_u16()
-    );
-    if reads_refusal_body {
+    let code = response.status().as_u16();
+    let mut reason = match (test, code) {
+        (true, 300..=399) => format!(
+            "The ntfy server redirected the request (HTTP {code}). Farhelm does not follow redirects. \
+             Check the server URL. You may need https:// instead of http://."
+        ),
+        (true, 401 | 403) => format!(
+            "The ntfy server rejected the alert (HTTP {code}). Check the access token and topic."
+        ),
+        (true, 404) => {
+            "The ntfy server returned Not Found (HTTP 404). Check the server URL.".into()
+        }
+        (true, 429) => {
+            "The ntfy server is rate-limiting requests (HTTP 429). Wait and try again.".into()
+        }
+        _ => format!("The ntfy server refused the alert (HTTP {code})"),
+    };
+    if test {
         let detail = test_refusal(response, config).await;
         if !detail.is_empty() {
-            reason.push_str(": ");
+            reason.push_str(if reason.ends_with('.') {
+                " Details: "
+            } else {
+                ": "
+            });
             reason.push_str(&detail);
         }
     }
@@ -1079,6 +1114,7 @@ fn transport(error: reqwest::Error, config: &Config, title: Option<&str>) -> Str
 
 /// Once the server has answered, only the cause belongs beside the status.
 /// A read timeout at that point says nothing about reachability.
+/// Keep the masked cause unescaped for the log or the app to escape once (R-KWMXF, R-07RYQ).
 fn transport_cause(error: reqwest::Error, config: &Config, title: Option<&str>) -> String {
     let cause = anyhow::Error::new(error.without_url());
     diagnostic(&format!("{cause:#}"), config, title)
@@ -1086,10 +1122,24 @@ fn transport_cause(error: reqwest::Error, config: &Config, title: Option<&str>) 
 
 const MAX_DETAIL_CHARS: usize = 512;
 
-/// Read enough to check a whole token (4096 ASCII bytes, R-7YYNM) starting
-/// anywhere in the first 512 scalars, even if it crosses a chunk boundary.
+/// Only Send test gets a reply excerpt. Skip redirects and HTML without reading the body.
+/// The extra bytes let us recognize a whole token (4096 ASCII bytes, R-7YYNM) starting
+/// anywhere in the first 512 scalars of a plain reply, even across a chunk boundary.
 async fn test_refusal(mut response: reqwest::Response, config: &Config) -> String {
     const LIMIT: usize = MAX_DETAIL_CHARS * 4 + 4096;
+    if response.status().is_redirection()
+        || response
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.split(';').next())
+            .is_some_and(|mime| {
+                mime.trim().eq_ignore_ascii_case("text/html")
+                    || mime.trim().eq_ignore_ascii_case("application/xhtml+xml")
+            })
+    {
+        return String::new();
+    }
     let mut bytes = Vec::new();
     while bytes.len() < LIMIT {
         match response.chunk().await {
@@ -1101,11 +1151,24 @@ async fn test_refusal(mut response: reqwest::Response, config: &Config) -> Strin
             Err(error) => return transport_cause(error, config, None),
         }
     }
-    diagnostic(&String::from_utf8_lossy(&bytes), config, None)
+    let body = String::from_utf8_lossy(&bytes);
+    let json = serde_json::from_str::<serde_json::Value>(&body).ok();
+    let source = json
+        .as_ref()
+        .and_then(|value| value.get("error")?.as_str())
+        .unwrap_or(&body);
+    // Collapsing first could bring the start of a token cut off by LIMIT into view.
+    // Keep non-ASCII invisible characters for the app to spell out (R-07RYQ).
+    diagnostic(source, config, None)
+        .split_ascii_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// Check for matches against the original text at every position. Replacing
 /// one secret at a time can expose part of the next when they overlap.
+/// Limit the source window first, with lookahead into all of `raw`, then cap again
+/// since a mask can be longer than the secret. Both counts precede escaping (R-KWMXF).
 fn diagnostic(raw: &str, config: &Config, title: Option<&str>) -> String {
     let secrets = [
         config.token.as_deref().unwrap_or_default(),
@@ -1127,16 +1190,7 @@ fn diagnostic(raw: &str, config: &Config, title: Option<&str>) -> String {
             masked.push(ch);
         }
     }
-    let mut shown = String::new();
-    let mut remaining = MAX_DETAIL_CHARS;
-    for unit in farhelm_proto::text::escaped_units(&masked) {
-        let Some(left) = remaining.checked_sub(unit.chars().count()) else {
-            break;
-        };
-        remaining = left;
-        shown.push_str(&unit);
-    }
-    shown
+    masked.chars().take(MAX_DETAIL_CHARS).collect()
 }
 
 /// GET never serializes the stored token, including after a replacement.

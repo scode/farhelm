@@ -3836,6 +3836,11 @@ retired: R-M5WZD
   decision (`fix spec`) of 2026-12-12 on `trailing-waiting-alert-attention-counted-from-listing.md` chose the gap, and
   the maintainer's planning answers of 2026-12-13 for the `notifications-and-activity-status` plan approved the wording
 
+- 2026-12-29 (R-MT065, R-7YYNM): the maintainer chose to warn in Settings when the ntfy server URL ends in the topic,
+  and to keep accepting the URL on Save. A self-hosted server can live under such a path, and an exported configuration
+  can hold one. Rejected: refusing Save. Source: planning answer `ntfy-topic-in-server-url` for the
+  `settings-and-ntfy-ux` plan, recorded on this date in #7290.
+
 ## Harnesses and agent integration
 
 - 2026-10-01 (R-X67KB, R-RW2D3): confirmed Claude Code and Codex as the first-class harnesses, whose clear activity

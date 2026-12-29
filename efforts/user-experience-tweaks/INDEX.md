@@ -15,7 +15,7 @@
 - [Keyboard and accessibility](#keyboard-and-accessibility) (7)
 - [Launch templates](#launch-templates) (14)
 - [Launcher](#launcher) (33)
-- [Notifications and feedback](#notifications-and-feedback) (5)
+- [Notifications and feedback](#notifications-and-feedback) (2)
 - [Prompts and forms](#prompts-and-forms) (20)
 - [Requests and approvals](#requests-and-approvals) (5)
 - [Sessions and window controls](#sessions-and-window-controls) (43)
@@ -717,18 +717,6 @@
   mentions `name:` (`launcher/search.rs:868`).
 
 ## Notifications and feedback
-
-- [`ntfy-setup-refusals-miss-the-slip.md`](ntfy-setup-refusals-miss-the-slip.md) — Small ntfy setup slips get unhelpful
-  answers: a topic pasted with a trailing space is refused as if it had bad letters, and a server typed without https://
-  gets "enter a valid server URL" with no mention of what is missing.
-
-- [`blocked-alert-switch-asks-no-agent.md`](blocked-alert-switch-asks-no-agent.md) — Turning on the "Agent is blocked"
-  phone alert usually sends nothing, because agents are told to report being blocked only by a second switch that is off
-  by default; the form shows no warning about it.
-
-- [`refused-test-alert-shows-raw-reply.md`](refused-test-alert-shows-raw-reply.md) — When Send test is refused, the user
-  reads up to 512 characters of the server's raw JSON or HTML, with line breaks shown as "<U+003C>U+000A>", and no hint
-  to check the token or address.
 
 - [`ntfy-setup-omits-subscribing.md`](ntfy-setup-omits-subscribing.md) — A first-time ntfy user fills in the form, sees
   "Test alert sent" and gets nothing on the phone: that the ntfy app must be installed and subscribed to the topic is

@@ -19,6 +19,11 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   its turn can now also be lost to a reconnect, so R-QMEWR's window includes that wait. Source: triage outcome
   `batched-ntfy-alerts-ignore-late-changes.md`, plan `status-follows-the-agent`.
 
+- 2026-12-29 (R-KWMXF, R-PX0ES): Send test's excerpt leaves out redirect and HTML bodies and prefers the `error` text of
+  a JSON reply. The app escapes it. Until this change the helm escaped it too, so line breaks showed as escaped escapes.
+  The 2026-12-19 decision stands: masked, bounded, and Send test only. Source: review finding
+  `refused-test-alert-shows-raw-reply.md`, plan `settings-and-ntfy-ux` (implementation date).
+
 ## Delete and Replace notices
 
 - 2026-12-26 (R-068V0, R-T383X): The helm saves every Delete or Replace cleanup notice, including a timely one, and

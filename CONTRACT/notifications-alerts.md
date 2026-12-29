@@ -99,8 +99,11 @@ agent-integration part; the notice bell is in the notifications-notices part.
   explicit opt-in configuration export, and a server change clears it unless replaced, as the form warns before saving.
 - R-YAFDH: **Send test** uses the saved configuration even while disabled, reports inline, and goes at the priority
   alerts would have now (quiet-hours details in detail).
-- R-QW9BV: A line beside Send test says when the form has unsaved changes, the saved master switch is off, or both saved
-  alert switches are off.
+- R-QW9BV: A line beside Send test says when the form has unsaved changes, the saved master switch is off or both saved
+  alert switches are off. Only if none applies does it warn that saved blocked alerts are on while **Ask agents to
+  notify when blocked** is off.
+- R-MT065: Under **Server URL**, warn if the last non-empty path segment equals the non-empty topic after trimming both
+  fields. The match never blocks Save.
 - R-75NAZ: An ntfy refusal keeps its reason on the form. A close still waiting for that save shows the form (R-NR1D5).
   If the closing Save sent or joined it, keep Settings open and show the form if the user waited, otherwise report the
   failure in place even during search (R-MBG7X). A reopened Settings rereads the ntfy settings from the helm.
@@ -474,10 +477,22 @@ test:crates/farhelm-helm/src/ntfy_tests.rs::send_test_reports_the_priority_quiet
 With unsaved changes, alerts and the test still use the saved settings. The line also shows when the saved waiting and
 blocked switches are both off.
 
+The blocked-alert line shows only when none of the other cases applies. Neither switch changes the other (R-8X42V).
+Turning on **Ask agents to notify when blocked** reaches sessions started or restarted after Save (R-WZ1M0, R-ZWYMS), so
+the line does not say that no blocked alert can arrive.
+
 Why: a test that arrives proves only the server and topic.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/settings/tests.rs::the_line_beside_send_test_says_what_the_saved_settings_send
+
+### R-MT065: The topic in the server URL
+
+When the server URL's last non-empty path segment matches the entered topic (after trimming whitespace), the form warns
+under **Server URL** that the topic belongs in **Topic**. An empty topic gives no warning. This stays a warning because
+a self-hosted server can live under a path (R-7YYNM).
+
+enforced_by: test:crates/gui/farhelm-gui/src/settings/tests.rs::a_topic_in_the_server_url_warns_without_blocking_save
 
 ### R-75NAZ: A refused save while Settings closes
 

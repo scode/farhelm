@@ -306,7 +306,7 @@ fn path(tail: &[&str]) -> Result<ApiPath, PathError> {
 /// server, so it promises nothing about the token; the helm decides for real when the form is saved.
 fn server_changed(saved: &str, draft: &str) -> bool {
     let origin = |value: &str| {
-        url::Url::parse(value)
+        url::Url::parse(value.trim())
             .ok()
             .filter(|url| matches!(url.scheme(), "http" | "https") && url.host_str().is_some())
             .map(|url| url.origin())
@@ -315,6 +315,18 @@ fn server_changed(saved: &str, draft: &str) -> bool {
         (Some(saved), Some(draft)) => saved != draft,
         _ => false,
     }
+}
+
+/// Pasting a subscription URL can leave the topic in both fields. A reverse proxy
+/// can legitimately use the same path, so this comparison only drives a hint.
+fn topic_in_server_url(server: &str, topic: &str) -> bool {
+    let topic = topic.trim();
+    !topic.is_empty()
+        && url::Url::parse(server.trim()).is_ok_and(|url| {
+            url.path_segments()
+                .and_then(|mut segments| segments.rfind(|segment| !segment.is_empty()))
+                == Some(topic)
+        })
 }
 
 /// Describe the waiting switch from each built-in agent's [`WaitingAlertSupport`]. A separate list here could
@@ -431,6 +443,9 @@ pub(super) const OFF_LINE: &str = "ntfy alerts are off, so none are sent. Send t
 /// then no session sends an alert, whatever the master switch says.
 pub(super) const EVENTS_OFF_LINE: &str = "Waiting and blocked alerts are both off. Send test still works, but sessions \
      won't send alerts.";
+/// Limit the warning to future starts so it doesn't promise silence (R-QW9BV).
+pub(super) const ASK_OFF_LINE: &str = "Blocked alerts are on, but \"Ask agents to notify when blocked\" is off. \
+     In new or restarted sessions, Farhelm won't ask agents to report when they're blocked.";
 
 /// The form's text fields, each bound to its part of the [`Form`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -464,7 +479,7 @@ impl Field {
             Self::Server => (
                 "ntfy-server",
                 "Server URL",
-                "ntfy server that receives session alerts",
+                "ntfy server that receives session alerts. Keep the URL within 2048 bytes before and after URL encoding.",
             ),
             Self::Topic => (
                 "ntfy-topic",
@@ -814,6 +829,8 @@ impl NtfyAlerts {
         } else if !stored.notify_waiting && !stored.notify_blocked {
             // Either switch alone still lets its alerts go out, so only both off means nothing is sent.
             Some(EVENTS_OFF_LINE)
+        } else if stored.notify_blocked && !stored.asks_agents_when_blocked() {
+            Some(ASK_OFF_LINE)
         } else {
             None
         }
@@ -1415,6 +1432,15 @@ impl Render for NtfyAlerts {
                     .child(self.field(Field::Server, None, palette))
                     .child(self.field(Field::Topic, None, palette)),
             )
+            .children(topic_in_server_url(&form.server_url, &form.topic).then(|| {
+                card::help(
+                    "ntfy-topic-in-server",
+                    "The server URL ends with this topic. Put it only in Topic unless it's also part of your server's path.",
+                    cx,
+                )
+                .text_color(theme::color(palette.warn))
+                .debug_selector(|| "ntfy-topic-in-server".to_owned())
+            }))
             .child(
                 div()
                     .flex()
