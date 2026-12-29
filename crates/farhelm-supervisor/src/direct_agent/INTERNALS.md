@@ -420,17 +420,22 @@ newest such host's checkpoint and the output after it over the kept connection, 
 no input, stores no checkpoint, and drops the connection after reading. If the agent is working without consent to stop
 it, Restart refuses before comparing conversations or stopping anything (R-2AHS7). It reconnects that host, moving the
 row first for a later launch and confirming the address for either launch. A failed move leaves it alone for the next
-attempt. Carry that transcript, record and list. Settle open prompts in the copy, then add any unsaved prompts the
-closed runtime held that the host lacks, by ID. Never restore entries the host already cleared or trimmed. Warnings for
-prompts settled during this read, including at an exit found in the journal, follow the separator so a load can repeat
-them. A runtime that did catch up and then lost its host carries no transcript: an older host's history would lack that
-run without saying so. Farhelm knows this only while the supervisor runs: after a supervisor restart that leaves the
-session with no runtime, the older host is read all the same, without the lost run's part. Output that waits for room
-(`CONTRACT.md`, R-PS4ZX) is not waited for: what was read up to there is carried. A Restart that names no conversation
-is refused when that host is in another one than it would resume. This includes a clear no accepted checkpoint holds,
-since the transcript already belongs to that conversation. The refusal says that the previous launch was in a different,
-unsaved conversation and names both IDs in full for Restart with…. If the capture would refuse that ID, it says that it
-cannot be recorded and names only the saved one. A Restart that names one goes ahead
+attempt.
+
+Accepted gap: with no live runtime to accept client input during conversation verification (including a Codex probe),
+Restart relies on that one reading of the settled host. It does not check the host again before sweeping (R-BB0YW).
+
+Carry the transcript, record and list from that reading. Settle open prompts in the copy, then add any unsaved prompts
+the closed runtime held that the host lacks, by ID. Never restore entries the host already cleared or trimmed. Warnings
+for prompts settled during this read, including at an exit found in the journal, follow the separator so a load can
+repeat them. A runtime that did catch up and then lost its host carries no transcript: an older host's history would
+lack that run without saying so. Farhelm knows this only while the supervisor runs: after a supervisor restart that
+leaves the session with no runtime, the older host is read all the same, without the lost run's part. Output that waits
+for room (`CONTRACT.md`, R-PS4ZX) is not waited for: what was read up to there is carried. A Restart that names no
+conversation is refused when that host is in another one than it would resume. This includes a clear no accepted
+checkpoint holds, since the transcript already belongs to that conversation. The refusal says that the previous launch
+was in a different, unsaved conversation and names both IDs in full for Restart with…. If the capture would refuse that
+ID, it says that it cannot be recorded and names only the saved one. A Restart that names one goes ahead
 (`crates/farhelm-supervisor/src/service/core/CONTRACT.md`, R-RG0ME). If the host stops being readable after the settle
 (no answer in time, a read error or a closed connection), Restart is refused, saying to try again. The refusal speaks of
 the process holding the conversation, never a terminal host, and does not say that it ended, which a lost connection
