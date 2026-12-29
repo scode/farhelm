@@ -7,7 +7,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [complete] `launcher-yolo-visible-before-enter.md` — Keep higher permission modes visible in the launcher's fixed footer and wait for presentation after any agent pick before Enter launches.
 - [complete] `stop-card-pinned-tab-summary.md` — Pin a compact live tab-closing summary directly above the answer bar on agent Stop approval cards.
 - [complete] `held-click-consent-changes.md` — Ignore held mouse clicks across state changes on launcher Restart/Replace, session lifecycle controls, and Settings Custom agents Save again.
-- [in-flight 9b31a7] `quit-tunnel-warning-timer.md` — Keep safe focus return when a card tunnel warning expires behind Quit, expires before its first paint, or uncovers a newly destructive control.
+- [complete] `quit-tunnel-warning-timer.md` — Keep safe focus return when a card tunnel warning expires behind Quit, expires before its first paint, or uncovers a newly destructive control.
 - [complete] `resize-scrollback-surplus.md` — Stop blank-screen clears from evicting resize scrollback surplus and cap live resize surplus at 1,000,000 cells.
 - [complete] `ctrl-c-cancel-turn-commands.md` — Keep Ctrl+C from cancelling a chat turn while a minimized blocking question still shows on screen.
 - [blocked] `idle-chat-stop-reject-message.md` — Reject incoming chat messages once Stop passes its idle check.
