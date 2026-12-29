@@ -12,10 +12,10 @@
 - [Files and attachments](#files-and-attachments) (7)
 - [Host setup and connections](#host-setup-and-connections) (39)
 - [Installation and updates](#installation-and-updates) (20)
-- [Keyboard and accessibility](#keyboard-and-accessibility) (10)
+- [Keyboard and accessibility](#keyboard-and-accessibility) (9)
 - [Launch templates](#launch-templates) (16)
 - [Launcher](#launcher) (43)
-- [Notifications and feedback](#notifications-and-feedback) (8)
+- [Notifications and feedback](#notifications-and-feedback) (7)
 - [Prompts and forms](#prompts-and-forms) (21)
 - [Requests and approvals](#requests-and-approvals) (6)
 - [Sessions and window controls](#sessions-and-window-controls) (49)
@@ -778,10 +778,6 @@
   a very long link, the end of the address can be hidden below the visible part of the card. No key scrolls it, so a
   keyboard user can press Allow but can't read the rest.
 
-- [`linux-toolbar-click-takes-terminal-keyboard.md`](linux-toolbar-click-takes-terminal-keyboard.md) — On Linux,
-  clicking a text size button or a copy field moves the keyboard there: further typing never reaches the agent, and each
-  space or Enter presses the button again.
-
 ## Launch templates
 
 - [`save-as-template-refusal-below-fold.md`](save-as-template-refusal-below-fold.md) — In the default window, Enter on a
@@ -1035,10 +1031,6 @@
 - [`feedback-length-limit-hides-count.md`](feedback-length-limit-hides-count.md) — Pasting a log into Send feedback
   disables Send and says only that the message is longer than 4000 characters, so the user cuts text by guesswork until
   the line goes away.
-
-- [`copy-buttons-never-confirm-click.md`](copy-buttons-never-confirm-click.md) — Copy on a host setup plan, a host's
-  last connection error, the uninstall notice and approval cards changes nothing on screen, while other copy controls
-  say "Copied", so the user cannot tell whether the click worked.
 
 - [`feedback-dialog-ignores-enter-to-send.md`](feedback-dialog-ignores-enter-to-send.md) — In Send feedback, Cmd+Enter
   (Ctrl+Enter on Linux) in the message and Enter in the contact line do nothing, with no hint, and on a Mac plain Tab

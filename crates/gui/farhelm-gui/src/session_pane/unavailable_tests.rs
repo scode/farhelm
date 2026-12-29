@@ -32,7 +32,7 @@ use super::unavailable::{
     BAND_AGE_ID, BAND_ID, BAND_STATUS_ID, Band, CARD_ID, DETAIL_ID, EXPLANATION_ID, HEADING_ID,
     HOST_SETTINGS_ID, Notice, notice as notice_in,
 };
-use crate::actions::{DELETE_SESSION_CHORD, FocusPreviousControl};
+use crate::actions::{DELETE_SESSION_CHORD, FocusNextControl, FocusPreviousControl};
 use crate::host_text::HostText;
 use crate::hosts::identity::LOCAL_NAME;
 use crate::hosts::tests::{LOCAL_DIAL_FAILURE, start_work};
@@ -399,13 +399,14 @@ fn a_wheel_turn_over_the_card_leaves_the_terminal_beneath_it_alone(cx: &mut Test
 /// R-QTNR6: "The terminal never takes focus from a control that holds it", and things the user did
 /// not start never take focus (`terminal-multihost.spec.ts`: "focus left on another control is not taken", "recovery
 /// does not steal focus"). The card moves focus only off the session's own terminal. Specified: with a live and focus
-/// on the details bar's directory field (clicked, which focuses it on Linux), a push that lists a stale and then one
+/// on the details bar's directory field (reached by keyboard), a push that lists a stale and then one
 /// that lists it reachable leave focus on that field throughout.
 #[gpui::test]
 fn focus_elsewhere_stays_as_the_card_comes_and_goes(cx: &mut TestAppContext) {
     let (mut main, _) = open(cx, fleet(&[a(false), session("b")], connected()));
     main.terminal_live();
-    test_support::click(main.cx, DIRECTORY_ID);
+    assert!(terminal_focused(main.cx));
+    main.cx.dispatch_action(FocusNextControl);
     assert_eq!(
         focused_id(main.cx).as_deref(),
         Some(DIRECTORY_ID),
@@ -988,7 +989,8 @@ fn the_card_is_a_scroll_stop_that_tab_reaches(cx: &mut TestAppContext) {
         scroll.max_offset().y > px(0.),
         "the premise: the card overflows its area"
     );
-    test_support::click(main.cx, DIRECTORY_ID);
+    assert_eq!(settled_focus(&mut main).as_deref(), Some(CARD_ID));
+    main.cx.dispatch_action(FocusNextControl);
     assert_eq!(
         focused_id(main.cx).as_deref(),
         Some(DIRECTORY_ID),

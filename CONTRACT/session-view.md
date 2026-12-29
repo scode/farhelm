@@ -163,6 +163,8 @@ filters in the session-list part, and the terminal's own behavior in the termina
 - R-TTZPZ: The bar's host icon follows the session list's rules and shows the full display name; a missing host name
   omits the host; the home directory shows as `~`.
 - R-HD5JQ: Keyboard order is top row, terminal, then bottom bar; the terminal loses no height in the steady state.
+- R-V7ZBZ: Clicking the top row's text size buttons or the bottom bar's directory and command fields leaves keyboard
+  focus where it was on every platform. Tab still reaches them, and a control reached by Tab keeps focus (R-QTNR6).
 - R-PKGSY: Conditional notices sit between top row and terminal; a stale session's status appears only in its stale
   notice, not again in the bottom bar.
 - R-2RQ74: Directory and command line are muted click-to-copy buttons that ellipsize before name or host when short of
@@ -758,6 +760,13 @@ enforced_by:
 test:crates/gui/farhelm-gui/src/session_pane/details_tests.rs::the_copy_fields_follow_the_terminal_in_tab_order,
 test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::cancelling_the_headers_question_gives_the_terminal_its_height_back,
 review
+
+### R-V7ZBZ: Keep typing through a size change or copy
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::a_text_size_press_leaves_focus_on_the_terminal,
+test:crates/gui/farhelm-gui/src/session_pane/details_tests.rs::clicking_the_copy_fields_keeps_typing_in_the_terminal,
+test:crates/gui/farhelm-gui/src/components/tests/copy_field.rs::clicking_a_copy_field_leaves_keyboard_focus_alone
 
 ### R-PKGSY: Conditional notices
 

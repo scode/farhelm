@@ -4,6 +4,10 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## Decisions
 
+- 2026-12-29 (R-5AS7H) A silent Copy button left the user guessing whether the click landed. Plan
+  `shared-control-feedback` chose the details bar's brief label and accessible name. The same id can serve a new
+  connection error on retry, so a confirmation belongs to the text that was copied.
+
 - 2026-12-28 (R-XY93X) In plan `safe-approval-return` the maintainer chose to judge exits by what they erase. In the
   credential editor, either Cancel or ‹ Credentials can throw away a typed name or token just as Discard can on another
   page. The user can still choose either exit deliberately.

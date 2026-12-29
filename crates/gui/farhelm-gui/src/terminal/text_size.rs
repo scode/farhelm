@@ -204,7 +204,11 @@ pub(crate) fn controls(compact: bool, cx: &App) -> AnyElement {
     let points = current(cx).points();
     let height = Button::toolbar_height(compact.then_some(Condensed::Words));
     let magnifier = |button: IconButton, side| {
-        let button = button.tier(Tier::Neutral).joined(side);
+        // The user can keep typing in the terminal through a size change on either platform (R-V7ZBZ).
+        let button = button
+            .tier(Tier::Neutral)
+            .joined(side)
+            .keeps_focus_on_press();
         if compact {
             button.compact()
         } else {

@@ -3,11 +3,9 @@
 //! Copy plan, the Tensorlake key command and the uninstall notice copy text frozen when the button was drawn, so
 //! the clipboard gets what the user was shown. The Tensorlake key command draws it through [`super::CommandWell`].
 //!
-//! Copy plan leaves its label unchanged. The Tensorlake key command draws "Command copied" under the command when
-//! [`copy_button_then`] tells the settings section the clipboard was written. The details bar's
-//! directory and command line confirm too, but they are a different control: a value drawn as itself rather than a
-//! labelled button, which says "✓ Copied" for a moment after each click ([`super::CopyField`]). All of them write the
-//! clipboard through [`write`], so they cannot drift apart on how.
+//! [`copy_button`] says "✓ Copied" in place for a moment after each click, as [`super::CopyField`] does.
+//! Settings and the session bell use [`copy_button_then`] so they can draw a confirmation line of their own.
+//! All of them write the clipboard through [`write`].
 //!
 //! ## Counting Farhelm's clipboard writes
 //!
@@ -27,6 +25,7 @@ use super::{Button, HoverHelp, Role, Tier};
 
 /// A button labelled `label` with hover help `help` that copies `text` to the clipboard when activated, in the neutral
 /// tier the old copy buttons used. It is an ordinary [`Button`], so the caller may restyle it (Copy plan is compact).
+/// It owns the click handler. Use [`copy_button_then`] to run an action after copying.
 /// Its role is always [`Role::Button`], so the constructor does not take one: a copy control is a push button wherever
 /// it sits, and none of the old ones was a menu item or a toggle.
 pub fn copy_button(
@@ -35,12 +34,13 @@ pub fn copy_button(
     help: HoverHelp,
     text: impl Into<SharedString>,
 ) -> Button {
-    copy_button_then(id, label, help, text, |_| {})
+    let mut button = Button::new(id, label, help, Role::Button).tier(Tier::Neutral);
+    button.copy_text = Some(text.into());
+    button
 }
 
-/// [`copy_button`], also running `copied` after each copy, for the one old copy button that confirmed a click with a
-/// line of its own (Settings → Tensorlake's "Command copied"); the owner draws and times the line. The text is written
-/// first, so `copied` follows a copy the user can already paste.
+/// A copy button that keeps its label and calls `copied` after each clipboard write. The owner draws and times
+/// its own confirmation, such as "Command copied" in Settings → Tensorlake.
 pub fn copy_button_then(
     id: impl Into<SharedString>,
     label: impl Into<SharedString>,

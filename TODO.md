@@ -156,11 +156,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
     Farhelm under `R-0E2HJ`). Separately decide whether plain printed (non-OSC 8) URLs wrapped across box-drawn table
     cells also warrant multi-row reconstruction. Printed URLs already stop at box-drawing and block characters.
 
-- **Shared GUI control feedback and focus.** Show live progress while confirmation dialogs wait on slow actions, keep or
-  immediately reveal hover help when clicking unavailable controls, confirm shared Copy buttons with "✓ Copied" without
-  shifting layout, and keep Linux terminal focus when clicking text-size buttons or bottom-bar copy fields. Effort:
-  `efforts/user-experience-tweaks.md`. Plan: `plans/queue/shared-control-feedback.md`.
-
 - **Direct-agent error details and startup output.** Log ACP JSON-RPC error codes and include readable error details,
   display a crashed ready chat agent's last error output beside its exit, quiet direct-agent bare cache and spare
   fetches and indicate when startup output continues past 40 lines, and remove ANSI color/cursor codes and progress-bar

@@ -105,6 +105,26 @@ fn a_click_copies_the_raw_bytes_and_confirms_for_a_moment_per_click(cx: &mut Tes
     assert_eq!(painted(cx), [COPIED], "Enter copies and confirms");
 }
 
+/// A press preserves whichever control held focus, even where ordinary buttons take it. Tab still reaches
+/// the field, and clicking a field reached by keyboard leaves focus there too (R-V7ZBZ).
+#[gpui::test]
+fn clicking_a_copy_field_leaves_keyboard_focus_alone(cx: &mut TestAppContext) {
+    for focuses in [false, true] {
+        let mut app = cx.new_app();
+        let (cx, _, _) = field(&mut app, "/home/user/src");
+        cx.update(|_, cx| crate::focus::set_click_focuses_controls(focuses, cx));
+        let before = crate::test_support::focused_handle(cx);
+        assert_ne!(crate::test_support::focused_id(cx).as_deref(), Some(FIELD));
+        click(cx, FIELD);
+        assert_eq!(clipboard(cx).as_deref(), Some("/home/user/src"));
+        assert!(crate::test_support::focused(cx, &before));
+        keys(cx, "tab");
+        assert_eq!(crate::test_support::focused_id(cx).as_deref(), Some(FIELD));
+        click(cx, FIELD);
+        assert_eq!(crate::test_support::focused_id(cx).as_deref(), Some(FIELD));
+    }
+}
+
 /// What the field painted in the frame the app last drew, without asking for a frame of its own: a test of what
 /// redraws the field must not supply the redraw itself. The driver record must be on already ([`frame`] turns it on).
 fn drawn(cx: &mut VisualTestContext) -> (Vec<String>, usize) {

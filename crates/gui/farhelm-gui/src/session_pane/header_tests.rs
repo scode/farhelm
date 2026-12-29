@@ -4815,29 +4815,50 @@ fn the_text_size_buttons_keep_their_places_as_the_readout_and_the_session_change
     assert_eq!(places(cx), at_nine, "in session b");
 }
 
-/// The old app's limit-button case: a press on a size button at the end of the range once dropped the terminal's focus,
-/// so the next typing went nowhere. Here a click focuses a control only where the platform's rule says so
-/// (`CONTRACT/keyboard-focus.md`); under the Mac's rule the terminal must keep focus through any press, at a limit or
-/// not, so typing goes on reaching the program. Specified: with clicks not focusing controls and the terminal focused,
-/// Larger at 28 (sending nothing) and then Smaller (stepping to 27) each leave focus on the terminal.
+/// A size change mid-command used to send the next Space to the button on Linux. Both buttons must leave
+/// the terminal focused under either platform's rule, even when the size has already reached its limit.
+/// Stepping back through the toolbar by keyboard still reaches both and keeps focus there on activation.
 #[gpui::test]
-fn a_text_size_press_leaves_focus_on_the_terminal_under_the_macs_click_rule(
-    cx: &mut TestAppContext,
-) {
+fn a_text_size_press_leaves_focus_on_the_terminal(cx: &mut TestAppContext) {
+    use crate::terminal::text_size::{LARGER_ID, SMALLER_ID};
+
     let (mut fake, cx) = open_main(cx, sized(Some(28)));
-    cx.update(|_, cx| focus::set_click_focuses_controls(false, cx));
     size_writes(&mut fake);
-    assert_eq!(
-        focused_id(cx).as_deref(),
-        Some("terminal-grid"),
-        "the premise: the terminal is home"
-    );
-    test_support::click(cx, crate::terminal::text_size::LARGER_ID);
-    assert_eq!(size_writes(&mut fake), [], "the premise: at the limit");
-    assert_eq!(focused_id(cx).as_deref(), Some("terminal-grid"));
-    test_support::click(cx, crate::terminal::text_size::SMALLER_ID);
-    assert_eq!(size_writes(&mut fake).len(), 1);
-    assert_eq!(focused_id(cx).as_deref(), Some("terminal-grid"));
+    for focuses in [false, true] {
+        cx.update(|_, cx| focus::set_click_focuses_controls(focuses, cx));
+        assert_eq!(readout(cx), "28");
+        assert_eq!(focused_id(cx).as_deref(), Some("terminal-grid"));
+        test_support::click(cx, LARGER_ID);
+        assert_eq!(size_writes(&mut fake), [], "already at the limit");
+        assert_eq!(focused_id(cx).as_deref(), Some("terminal-grid"));
+        for (button, size) in [(SMALLER_ID, "27"), (LARGER_ID, "28")] {
+            test_support::click(cx, button);
+            assert_eq!(size_writes(&mut fake).len(), 1);
+            assert_eq!(readout(cx), size);
+            assert_eq!(focused_id(cx).as_deref(), Some("terminal-grid"));
+        }
+    }
+
+    // The terminal keeps the Tab key. Walk backwards with the coordinator's action, allowing room for
+    // the lifecycle buttons between it and the size controls.
+    for _ in 0..20 {
+        cx.dispatch_action(crate::actions::FocusPreviousControl);
+        if focused_id(cx).as_deref() == Some(LARGER_ID) {
+            break;
+        }
+    }
+    assert_eq!(focused_id(cx).as_deref(), Some(LARGER_ID));
+    test_support::click(cx, SMALLER_ID);
+    assert_eq!(readout(cx), "27");
+    assert_eq!(focused_id(cx).as_deref(), Some(LARGER_ID));
+    test_support::keys(cx, "enter");
+    assert_eq!(readout(cx), "28");
+    assert_eq!(focused_id(cx).as_deref(), Some(LARGER_ID));
+    cx.dispatch_action(crate::actions::FocusPreviousControl);
+    assert_eq!(focused_id(cx).as_deref(), Some(SMALLER_ID));
+    test_support::keys(cx, "enter");
+    assert_eq!(readout(cx), "27");
+    assert_eq!(focused_id(cx).as_deref(), Some(SMALLER_ID));
 }
 
 /// R-KG94Z: a step held ahead of the store is forgotten on a reset, as R-TH7YZ has the sidebar's hold forgotten, since

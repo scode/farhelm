@@ -28,8 +28,8 @@
 //!
 //! A button activates on click, and on Enter or Space while it has keyboard focus (a held key does not repeat it:
 //! R-9K1CK). Focus is the focus coordinator's: an enabled button is a tab stop tracked through [`focus::track`], which
-//! applies the coordinator's click rule (on Linux a click focuses it, on macOS it does not, as in WebKit there) in
-//! place of GPUI's own focus-on-press.
+//! applies the coordinator's click rule in place of GPUI's own focus-on-press. On Linux a click focuses it unless
+//! [`Button::keeps_focus_on_press`] applies. On macOS a click leaves focus alone.
 //! A disabled button is not a tab stop and takes no focus on a click (R-FSJA7: Tab stays within a dialog's "visible,
 //! enabled controls"). A busy button ([`Button::busy`]) is the old app's `aria-disabled` control, different in that it
 //! keeps focus, its place in Tab's order and its hover help, and does nothing when pressed. The old app used it for
@@ -373,8 +373,10 @@ pub struct Button {
     /// Animation step for a spinner that occupies the leading icon's slot while work is pending.
     spinner_step: Option<u8>,
     show_label: bool,
-    /// The longer label whose space this button needs before its action is pending.
+    /// The alternate label that needs to fit in the same box.
     reserved_label: Option<SharedString>,
+    /// Only [`super::copy_button`] uses the button's own confirmation (R-5AS7H).
+    pub(super) copy_text: Option<SharedString>,
     /// The accessible name, when it says more than the visible label ([`Button::accessible_name`]).
     accessible_name: Option<SharedString>,
     disabled: bool,
@@ -472,6 +474,7 @@ impl Button {
             spinner_step: None,
             show_label: true,
             reserved_label: None,
+            copy_text: None,
             accessible_name: None,
             disabled: false,
             busy: false,
@@ -669,8 +672,8 @@ impl Button {
         self
     }
 
-    /// Reserve room for a longer label while still centering the current label and icon as one group.
-    /// An action can then show progress in place without moving the controls next to it.
+    /// Fit the wider of the two labels, centering the current label and icon together. A progress or
+    /// confirmation label can be shorter or longer than the resting label without moving nearby controls.
     pub(crate) fn reserve_label(mut self, label: impl Into<SharedString>) -> Self {
         self.reserved_label = Some(label.into());
         self
@@ -743,6 +746,7 @@ impl Button {
     ///   bar (`desktop::linux_title_bar`; the migration's coordinator granted the exception on 2026-11-14);
     /// - one beside a field that the user goes on typing in: the SSH sign-in form's;
     /// - Copy and Dismiss over a terminal, so typing can continue there after either click (R-PQ114);
+    /// - the terminal text size controls, for the same reason (R-V7ZBZ);
     /// - one whose own question is open beside it, which it does not ask again: a shell tab's × (`terminal::set`);
     /// - one in the approval area, so answering with the mouse leaves the keyboard alone (R-EN4P4).
     pub fn keeps_focus_on_press(mut self) -> Self {
@@ -1069,7 +1073,27 @@ impl Button {
 }
 
 impl RenderOnce for Button {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        if let Some(text) = self.copy_text.take() {
+            let feedback = window.use_keyed_state(
+                ElementId::Name(format!("{}-copy-feedback", self.id).into()),
+                cx,
+                |_, _| super::CopyFeedback::default(),
+            );
+            // Keep both labels in the measurement even while confirming. Some callers also give the button
+            // a more specific accessible name ("Copy from session ID"), which must change with its label.
+            if feedback.read(cx).confirming_text(&text) {
+                self.reserved_label =
+                    Some(std::mem::replace(&mut self.label, super::COPIED.into()));
+                self.accessible_name = None;
+            } else {
+                self = self.reserve_label(super::COPIED);
+            }
+            self = self.on_click(move |_, _, cx| {
+                super::copy_button::write(&text, cx);
+                feedback.update(cx, |feedback, cx| feedback.confirm(&text, cx));
+            });
+        }
         let palette = if self.on_dark {
             &theme::DARK
         } else {
@@ -1484,14 +1508,20 @@ impl RenderOnce for Button {
             })
         };
         if let Some(reserved) = self.reserved_label {
-            // Measure the progress label in the same font and line height as the visible group. The overlay
-            // centers the whole group within that space, including the icon when it has one.
+            // The column takes its width from both labels and its height from one. Include the icon slot
+            // exactly once so the overlay can center icon and words as a group.
             let sizer = div()
                 .invisible()
                 .flex()
                 .gap(gap)
                 .children(glyph.as_ref().map(|_| div().size(icon_size)))
-                .child(reserved);
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .child(self.label.clone())
+                        .child(div().h(px(0.)).overflow_hidden().child(reserved)),
+                );
             let group = div()
                 .absolute()
                 .inset_0()
