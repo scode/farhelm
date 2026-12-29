@@ -77,3 +77,69 @@ the search and queue documentation with behavior.
 The whole-stack spec review at `fcfbc367` found wording and test-reference gaps. Fixed and verified locally at
 `1acaf1ba`, including the search tie-breaker, focus after scrolling, which group actions release the hold, and when the
 progress clock starts. The Antigravity wording review found no issues.
+
+### Landing
+
+All three PRs merged. This was the only plan in the round.
+
+Since the work began, main had gained one other product change, mac-second-display-restore, which decides which display
+and size a Mac window reopens with. It shares no code or rules with this plan. The merge conflicts were only in the
+to-do list and in the index of the user experience effort. Entries that either side had removed stay removed, and I
+corrected the index's count.
+
+**What I changed.** I corrected one code comment. It described how a row stops being held during an action, but left out
+the new case of a row waiting its turn in a batch Restart or Replace. Behavior didn't change, and I checked the
+correction myself without another review.
+
+**Reviews.** I read the whole change and found no bugs. A fresh reviewer checked it against the specification, and
+another compared it with what main had gained. Neither found anything that had to be fixed. The first reviewer took the
+half of the specification that covers the session list and quick switcher, plus every rule the plan names. For the other
+half I relied on the executor's full review.
+
+**Leftovers.** None of these is on the to-do list or, except where I say so, in the effort's list of findings.
+
+- **A slow New group.** If saving a new group takes more than 20 seconds, the dialog stays open with a message until
+  Farhelm learns the outcome, and the list doesn't reorder at once. If the group was created, it appears when the
+  pointer leaves the list or stays still for five seconds. A reviewer found this by reading the code. I left it because
+  the list catches up by itself, and I don't recommend a follow-up.
+- **The documentation.** The website's session list page doesn't mention searching with several words or for a
+  destination like `build:~/src`. What it says is still true. Plans like this one don't edit those pages, so this waits
+  for the next documentation refresh.
+- **The executor's two suggestions.** Scrolling the list to the session you just opened is in the effort's list. Keeping
+  a filter that already shows the session you pick in the quick switcher isn't, and I also couldn't find the file the
+  plan names for it. Today, if either the host filter or the status filter hides your pick, both are cleared. Opening a
+  new session now clears only the filter that hides it. I recommend making the switcher work the same way, so that you
+  keep a filter that wasn't in the way. The cost is that the two filters no longer reset together. I left it because the
+  plan told the executor not to change it, and it's your call.
+
+**Run at landing.** The unit tests, lint and screenshot comparison ran on Linux cloud machines because the test worker
+couldn't be reached. They ran just before I corrected the comment, which can't affect them. The other checks ran again
+afterwards, on the version that merged.
+
+- All 7,797 of the desktop app's unit tests passed (`1f86392d-a638-423a-8eb6-49b81d7fdf0c`). Another 28 tests aren't
+  part of a normal run and were left out.
+- The screenshot comparison passed (`361cc8c2-8e87-4c3c-bfa0-fbdd70817161`), so no pictured screen changed.
+- The lint passed for the desktop app. I allowed three kinds of warning that main already had, because fixing them means
+  changing code this plan doesn't touch.
+- The specification, changelog, instruction, to-do list, test delay, formatting and whitespace checks passed.
+
+```sh
+cargo nextest run --locked -p farhelm-gui --lib
+scripts/boat/boat-tests.ts goldens --lease <lease> --out <directory>
+cargo clippy --locked -p farhelm-gui --all-targets -- -D warnings <3 older lints off>
+python3 -B scripts/spec-for check
+python3 releasing/check-changelog.py format
+python3 scripts/check-agents-md.py
+python3 -B scripts/todo-picker.py check
+python -B scripts/check-test-sleeps.py
+rustfmt --edition 2024 --check <changed Rust files>
+dprint check <changed Markdown files>
+git diff --check
+```
+
+**Reused.** Nothing. The executor's tests ran again as part of the desktop app's unit tests.
+
+**Skipped.** I skipped the helm, supervisor and end-to-end tests because only the desktop app changed. I ran nothing on
+a Mac because the change has no Mac-specific code. The screenshot comparison has no picture of the "Waiting to restart"
+line or of the notice that a filter hides a new session, so only unit tests cover those two. I didn't add pictures
+because the plan didn't ask for them and the unit tests check the wording.
