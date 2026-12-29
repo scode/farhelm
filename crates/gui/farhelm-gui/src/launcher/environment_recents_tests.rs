@@ -39,6 +39,22 @@ use crate::test_support::{self, keys, meta, settle};
 /// holds.
 const HELD_DESTINATION: &str = "You can't change the destination during a replace.";
 
+/// Tests that take an api setup need that recipe in the pushed catalog.
+/// The shared fixture lists only web, which would exercise a deleted recipe.
+fn with_api(
+    cx: &mut TestAppContext,
+    opened: LaunchDraft,
+    hosts: CollectionState,
+) -> (FakeHelm, &mut VisualTestContext) {
+    let mut recipes = super::environment_launch_tests::catalog();
+    recipes.meta = meta(&["web", "api"]);
+    recipes.entries.push(KeyedEntry {
+        key: "api".into(),
+        value: recipe_json("api", json!({ "kind": "tensorlake_ubuntu" })),
+    });
+    window_with_more(cx, opened, hosts, plain_preferences(), vec![recipes])
+}
+
 /// A new container of `recipe` on host1.
 fn container(recipe: &str) -> LaunchTarget {
     LaunchTarget::Environment {
@@ -238,7 +254,7 @@ fn an_environment_setup_shows_by_a_chosen_recipe_with_no_host_connected(cx: &mut
     let mut opened = LaunchDraft::new(Some(2), "~".into(), None);
     opened.choose_runs_on(RunsOn::New(ProviderKind::Podman), Some(container("web")));
     let hosts = fixture_hosts(&[0, 1, 2]);
-    let (mut helm, cx) = window_with(cx, opened, hosts, plain_preferences());
+    let (mut helm, cx) = with_api(cx, opened, hosts);
     let host_reads = Cell::new(0);
     let history = json!([environment("api", None, 2)]);
     answer_reads(&mut helm, cx, None, Some(&history), |command| {
@@ -286,7 +302,7 @@ fn a_press_whose_recent_setup_is_replaced_before_release_applies_nothing(cx: &mu
     for removed in [false, true] {
         let case = if removed { "removed" } else { "pushed down" };
         let opened = LaunchDraft::new(Some(1), "/tmp".into(), None);
-        let (mut helm, cx) = window_with(cx, opened, fixture_hosts(&[0]), plain_preferences());
+        let (mut helm, cx) = with_api(cx, opened, fixture_hosts(&[0]));
         let mut next = environment("web", None, 1);
         next["selection"]["harness"] = json!("claude");
         let entries = if removed {
@@ -350,7 +366,7 @@ fn a_press_whose_recent_setup_is_replaced_before_release_applies_nothing(cx: &mu
 #[gpui::test]
 fn a_press_on_a_recent_setup_survives_a_redraw(cx: &mut TestAppContext) {
     let opened = LaunchDraft::new(Some(1), "/tmp".into(), None);
-    let (mut helm, cx) = window_with(cx, opened, fixture_hosts(&[0]), plain_preferences());
+    let (mut helm, cx) = with_api(cx, opened, fixture_hosts(&[0]));
     assert!(answer(&mut helm, cx, &[environment("api", None, 0)]).is_empty());
     let pressed = recent_row(cx, 0);
     let [down, up] = test_support::click_at(test_support::center(cx, pressed));
@@ -575,6 +591,76 @@ fn environment_setups_stay_apart_from_a_hosts_held_folder_default(cx: &mut TestA
     assert_eq!(draft(cx).target, Some(container("web")));
 }
 
+/// Selecting a different recipe resumes live matching. The Claude setup
+/// visible before the click must now give way to the filled Codex choices.
+#[gpui::test]
+fn changing_recipe_ends_a_recent_comparison(cx: &mut TestAppContext) {
+    let opened = LaunchDraft::new(Some(1), "/tmp".into(), None);
+    let (mut helm, cx) = with_api(cx, opened, fixture_hosts(&[0]));
+    let mut other = environment("api", None, 1);
+    other["selection"]["harness"] = json!("claude");
+    answer(&mut helm, cx, &[environment("web", None, 2), other]);
+    click_recent(cx, 0);
+    assert!(recent_name(cx, 1).is_some());
+    edit_draft(cx, |draft| draft.choose_placement(Some(container("api"))));
+    assert!(recent_name(cx, 1).is_none());
+}
+
+/// A history entry can outlive either part of its placement. Both surfaces
+/// must explain the missing choice before a pick can replace the user's draft.
+#[gpui::test]
+fn missing_placement_keeps_the_draft_intact(cx: &mut TestAppContext) {
+    for (missing_recipe, reason) in [
+        (true, "Recipe \"web\" is unavailable"),
+        (false, "The container host is unavailable"),
+    ] {
+        let recipes = CollectionState {
+            collection: Collection::Recipes,
+            meta: meta(&[]),
+            entries: Vec::new(),
+        };
+        let opened = LaunchDraft::new(Some(1), "/tmp".into(), None);
+        let mut setup = environment("web", None, 2);
+        if !missing_recipe {
+            setup["target"] = serde_json::to_value(LaunchTarget::Environment {
+                recipe: "web".into(),
+                place: Place::PodmanHost(999),
+            })
+            .unwrap();
+        }
+        // The second case has no catalog yet. The host list independently
+        // settles whether the saved host is still available.
+        let (mut helm, cx) = super::environment_launch_tests::window_with_only(
+            cx,
+            opened,
+            fixture_hosts(&[0]),
+            plain_preferences(),
+            if missing_recipe {
+                vec![recipes]
+            } else {
+                vec![]
+            },
+        );
+        answer(&mut helm, cx, &[setup]);
+        let before = draft(cx);
+        let row = recent_row(cx, 0);
+        let help =
+            super::recents_view_tests::recent_help(cx, row).expect("disabled row explains why");
+        assert!(help.starts_with(reason), "{help}");
+        click_recent(cx, 0);
+        assert_eq!(draft(cx), before);
+        test_support::click(cx, "launcher-search-row");
+        cx.simulate_input("recent:");
+        settle(cx);
+        keys(cx, "enter");
+        assert_eq!(
+            name_of(cx, "launcher-search-refusal").as_deref(),
+            Some(reason)
+        );
+        assert_eq!(draft(cx), before);
+    }
+}
+
 /// R-NNPK9: "Restart, Restart with, Replace and Replace with stay in the existing sandbox"; the
 /// launcher area decided on 2026-11-16 that Replace with shows a new environment's setup and refuses it rather than
 /// leaving it out. Replace with now holds the destination every setup sets, so the refusal gives that reason. In
@@ -587,6 +673,10 @@ fn replace_with_refuses_an_environment_setup(cx: &mut TestAppContext) {
     let opened = LaunchDraft::replace_with("a", &source, Some(1));
     let (mut helm, cx) = launcher_with_hosts(cx, opened, fixture_hosts(&[0]));
     answer(&mut helm, cx, &[environment("web", None, 2)]);
+    assert_eq!(
+        name_of(cx, "launcher-empty-launch-hint").as_deref(),
+        Some("Enter on an empty field replaces")
+    );
     let name = recent_name(cx, 0).unwrap_or_default();
     assert!(name.starts_with("~ · web container on host1"), "{name}");
     let before = draft(cx);
@@ -646,7 +736,7 @@ fn replace_with_refuses_an_environment_setup(cx: &mut TestAppContext) {
 #[gpui::test]
 fn an_environment_setup_brings_its_own_destination(cx: &mut TestAppContext) {
     let opened = LaunchDraft::new(Some(1), "/tmp".into(), None);
-    let (mut helm, cx) = window_with(cx, opened, fixture_hosts(&[0]), plain_preferences());
+    let (mut helm, cx) = with_api(cx, opened, fixture_hosts(&[0]));
     let history = [
         environment("api", Some("baz"), 3),
         environment("web", None, 2),

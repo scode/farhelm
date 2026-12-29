@@ -109,12 +109,12 @@ Tensorlake hosts added by hand in the tensorlake-hosts part, and container sessi
 
 **Templates, Clone, Restart and Replace**
 
-- R-43XN2: Templates store an immutable recipe name and place apart from host identity; missing recipes or non-home
-  Folder recipes are inapplicable. So are a container host's templates after a new identity is adopted for it (a
-  reinstall included), after a configuration import strips its identity for matching this computer's (R-CC2S1), or after
-  a check finds another machine or user account than the one recorded, at the saved address of an unused SSH container
-  host with no recorded Farhelm identity. That lasts until the user picks a container host again, or an editor opened
-  earlier saves the old one back (R-TSDZ2).
+- R-43XN2: Recipe templates, Clone, quick launch and recent setups carry the immutable recipe name and place apart from
+  host identity. A missing recipe, a missing place host or a non-home Folder makes that placement inapplicable. So are a
+  container host's templates after a new identity is adopted for it (a reinstall included), after a configuration import
+  strips its identity for matching this computer's (R-CC2S1), or after a check finds another machine or user account
+  than the one recorded, at the saved address of an unused SSH container host with no recorded Farhelm identity. That
+  lasts until the user picks a container host again, or an editor opened earlier saves the old one back (R-TSDZ2).
 - R-SM6K2: Recent setups for a sandbox restore the recipe and place and obtain a fresh environment, never the old host.
 - R-QFTN1: Clone of a sandbox session targets the recipe for a fresh sandbox with the source's launch and repository
   intent, never a disk copy.

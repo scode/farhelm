@@ -982,6 +982,50 @@ impl LaunchDraft {
     }
 }
 
+/// A missing recipe has the same explanation at selection and at submission.
+fn listed_recipe<'a>(
+    recipes: impl IntoIterator<Item = &'a RecipeView>,
+    name: &str,
+) -> Result<&'a RecipeView, String> {
+    recipes
+        .into_iter()
+        .find(|recipe| recipe.name == name)
+        .ok_or_else(|| format!("Recipe \"{name}\" is unavailable"))
+}
+
+/// An existing host that can no longer hold containers counts as removed.
+fn container_host<'a>(
+    hosts: impl IntoIterator<Item = &'a HostView>,
+    id: i64,
+) -> Option<&'a HostView> {
+    hosts
+        .into_iter()
+        .find(|host| host.id == id && is_container_host(host))
+}
+
+/// Only an authoritative listing proves a saved choice has gone away.
+/// Temporary launch problems still allow filling the form to change other choices.
+pub(super) fn missing_target(
+    environment: &LaunchTarget,
+    collections: &Collections,
+) -> Option<String> {
+    if collections
+        .meta(Collection::Recipes)
+        .is_some_and(|meta| meta.availability == Availability::Available)
+        && let Err(reason) =
+            listed_recipe(collections.ordered::<RecipeView>(), environment.recipe())
+    {
+        return Some(reason);
+    }
+    let id = environment.place().container_host()?;
+    if collections.meta(Collection::Hosts)?.availability != Availability::Available {
+        return None;
+    }
+    container_host(collections.ordered::<HostView>(), id)
+        .is_none()
+        .then(|| CONTAINER_HOST_UNAVAILABLE.to_owned())
+}
+
 /// A new environment's reason, if it has one, in the old launcher's order: the catalog has arrived and can be read, it
 /// lists the recipe, the provider can run it with the account as read ([`ProviderUi::recipe_refusal`]: a sandbox's API
 /// key, SSH key and snapshot), and a container's host can hold it.
@@ -999,8 +1043,9 @@ fn environment_refusal(environment: &LaunchTarget, target: Target<'_>) -> Option
     if name.is_empty() {
         return Some(CHOOSE_RECIPE.into());
     }
-    let Some(recipe) = recipes.iter().find(|recipe| recipe.name == name) else {
-        return Some(format!("Recipe \"{name}\" is unavailable").into());
+    let recipe = match listed_recipe(recipes, name) {
+        Ok(recipe) => recipe,
+        Err(reason) => return Some(reason.into()),
     };
     if let Some(remedy) =
         ProviderUi(environment.provider()).recipe_refusal(recipe, target.account.settings())
@@ -1009,11 +1054,7 @@ fn environment_refusal(environment: &LaunchTarget, target: Target<'_>) -> Option
     }
     // A place on a container host needs that host; another place has no host of the user's to check.
     let id = environment.place().container_host()?;
-    match target
-        .hosts
-        .iter()
-        .find(|host| host.id == id && is_container_host(host))
-    {
+    match container_host(target.hosts, id) {
         None => Some(CONTAINER_HOST_UNAVAILABLE.into()),
         Some(host) => container_reason(host).map(Refusal::from),
     }

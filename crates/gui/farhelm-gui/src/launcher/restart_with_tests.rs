@@ -1541,6 +1541,11 @@ fn restart_with_explains_antigravity_hook_setup_from_the_launch() {
 fn restart_with_stops_a_working_agent_with_consent(cx: &mut TestAppContext) {
     let (mut helm, cx) = window_with(cx, Some("a"));
     assert!(restart_with(cx, "a"), "Restart with opened");
+    // Return can stop work even when the user never looks at the main button.
+    assert_eq!(
+        name_of(cx, "launcher-empty-launch-hint").as_deref(),
+        Some("Enter on an empty field stops and restarts")
+    );
     assert!(matches!(draft(cx).mode, Mode::RestartWith(_)));
     assert_eq!(
         name_of(cx, "launcher-changed-effort"),
@@ -1673,6 +1678,10 @@ fn restart_with_an_idle_agent_asks_no_consent(cx: &mut TestAppContext) {
     let (mut helm, cx) = window_with(cx, Some("a"));
     assert!(restart_with(cx, "a"));
     a_idles(&mut helm, cx);
+    assert_eq!(
+        name_of(cx, "launcher-empty-launch-hint").as_deref(),
+        Some("Enter on an empty field restarts")
+    );
     let action = name_of(cx, "launcher-launch").unwrap_or_default();
     assert!(action.starts_with("Restart "), "{action}");
     assert_eq!(name_of(cx, "launcher-source-warning"), None);

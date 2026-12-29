@@ -13,8 +13,9 @@
 //! - **Enter** on an empty field takes the highlighted setup or template, or the main action if none is highlighted.
 //!   Either choice must have reached the screen. If narrowing removes the pick and Enter beats presentation of
 //!   the new action, Enter takes nothing and explains the loss (R-WHFSN). With text, Enter reopens closed results,
-//!   takes the highlighted row of open ones, and does nothing when they offer no default row (their message stays). A
-//!   vanished explicit choice consumes Enter, keeps the query and shows an inline warning. A held Enter does nothing
+//!   takes the highlighted row, or explains the first refusal if only unavailable setups match. With no matches the
+//!   message stays.
+//!   A vanished explicit choice consumes Enter, keeps the query and shows an inline warning. A held Enter does nothing
 //!   (R-9RDJC), so holding it after a pick cannot launch the pick.
 //! - **Taking a row** (Enter or a click) makes the one edit it names through the same draft method a hand edit uses,
 //!   then empties the box and closes the results, with focus back in the box for the next word; choosing Custom moves
@@ -77,8 +78,64 @@ use crate::theme::{self, metrics};
 
 mod start;
 
-/// The input's name describes what typing there does and stays in place when a query hides its placeholder.
-const SEARCH_LABEL: &str = "Choose an agent, host, folder, model or session name";
+/// The mode and (for Restart) tab stay fixed. The source can start working while the
+/// dialog is open, so the Return hint and help follow the live action on the button.
+pub(super) struct CommandWords {
+    pub(super) placeholder: &'static str,
+    label: &'static str,
+    help: &'static str,
+    action: &'static str,
+    hint: &'static str,
+}
+
+/// Keep the list and input names aligned even when typing hides the placeholder.
+pub(super) fn command_words(mode: &Mode, tab: Tab, working: bool) -> CommandWords {
+    match mode {
+        Mode::New | Mode::Clone { .. } => CommandWords {
+            placeholder: "type an agent, host, folder, model or name…",
+            label: "Choose an agent, host, folder, model or session name",
+            help: "Type an agent, host, folder, model, effort, permission, or session name, then press Enter to apply it. Press Enter with an empty box to launch.",
+            action: "launches",
+            hint: "Enter on an empty field launches",
+        },
+        Mode::ReplaceWith { .. } => CommandWords {
+            placeholder: "type an agent, model, effort, permission or name…",
+            label: "Choose an agent, model, effort, permission or session name",
+            help: "Type an agent, model, effort, permission or session name and press Enter to apply it. Press Enter with an empty box to replace the session.",
+            action: "replaces",
+            hint: "Enter on an empty field replaces",
+        },
+        Mode::RestartWith(_) => {
+            let (placeholder, label, help) = match tab {
+                Tab::Agent => (
+                    "type a model, effort or permission…",
+                    "Choose a model, effort or permission",
+                    "Type a model, effort or permission and press Enter to apply it.",
+                ),
+                Tab::Command => (
+                    "edit the command below, or press Enter",
+                    "Restart command",
+                    "You can edit the command below.",
+                ),
+            };
+            let (action, hint) = if working {
+                (
+                    "stops & restarts",
+                    "Enter on an empty field stops and restarts",
+                )
+            } else {
+                ("restarts", "Enter on an empty field restarts")
+            };
+            CommandWords {
+                placeholder,
+                label,
+                help,
+                action,
+                hint,
+            }
+        }
+    }
+}
 
 /// The dialog adds the source title to these words. The input keeps the short placeholder.
 pub(super) const fn command_title(mode: &Mode) -> &'static str {
@@ -250,6 +307,7 @@ impl Launcher {
         let destination_held = self.draft.holds(Field::Destination);
         search(&Inputs {
             folder_fixed: destination_held || self.draft.target.is_some(),
+            missing_setup: &|entry| self.missing_setup(entry, cx).is_some(),
             recents_held: destination_held || self.browse_pending(),
             query: &query,
             tab: self.draft.tab,
@@ -408,6 +466,15 @@ impl Launcher {
         {
             let reason = self.withdrawn_row_reason(&choice.row, cx);
             self.refuse_stale_choice(reason, window, cx);
+        } else if self.search_box.typed_choice.is_none()
+            && let Some(row @ Row::Recent { .. }) = results.rows.first()
+            && let Some(reason) = self.pick_refusal(row, cx)
+        {
+            // With only unavailable setups, nothing can be preselected. Explain
+            // the first refusal without treating an unhighlighted row as a pick.
+            self.search_box.refusal = Some(reason);
+            self.close_search(window, cx);
+            cx.notify();
         }
     }
 
@@ -466,11 +533,7 @@ impl Launcher {
         if self.save_panel.is_some() && matches!(row, Row::Template(_)) {
             return;
         }
-        let refusal = self.row_disabled(&row, cx).or_else(|| {
-            self.search_row_refusal(&row, cx)
-                .map(|words| HostSentence::new("launcher-refusal-reason").text(words))
-        });
-        if let Some(refusal) = refusal {
+        if let Some(refusal) = self.pick_refusal(&row, cx) {
             self.search_box.refusal = Some(refusal);
             // The results would cover the reason; closing them keeps the query, and Enter opens them again.
             self.close_search(window, cx);
@@ -489,6 +552,15 @@ impl Launcher {
         }
         self.apply_search_row(row, window, cx);
         cx.notify();
+    }
+
+    /// With no default, Enter checks the first row for the same refusal as an explicit pick.
+    /// A held field takes precedence over a retired setup or a withdrawn choice.
+    fn pick_refusal(&self, row: &Row, cx: &App) -> Option<HostSentence> {
+        self.row_disabled(row, cx).or_else(|| {
+            self.search_row_refusal(row, cx)
+                .map(|words| HostSentence::new("launcher-refusal-reason").text(words))
+        })
     }
 
     /// After [`Self::row_disabled`] checks the current draft, refuse retired setups and rows since withdrawn.
@@ -545,6 +617,15 @@ impl Launcher {
         }
         self.held_row_reason(row)
             .map(|words| HostSentence::new("launcher-held-choice").text(words))
+            .or_else(|| match row {
+                Row::Recent { entry, .. }
+                    if !crate::launcher::recents::retired_setup(&entry.selection) =>
+                {
+                    self.missing_setup(entry, cx)
+                        .map(|reason| HostSentence::new("launcher-missing-setup").text(reason))
+                }
+                _ => None,
+            })
             .or_else(|| {
                 self.draft.target.as_ref()?;
                 environment_refusal(row)
@@ -792,22 +873,28 @@ impl Launcher {
         let empty = self.search.text(cx).is_empty();
         let mark = command_icon_tile(Icon::Launch, palette)
             .debug_selector(|| "launcher-command-mark".into());
+        let words = command_words(&self.draft.mode, self.draft.tab, self.source_working(cx));
         let suffix = empty.then(|| {
-            key_chip(format!("{RETURN_KEY} launches"), palette.fg_1, palette)
-                .id("launcher-empty-launch-hint")
-                .debug_selector(|| "launcher-empty-launch-hint".into())
-                .role(Role::Label)
-                .aria_label("Enter on an empty field launches")
+            key_chip(
+                format!("{RETURN_KEY} {}", words.action),
+                palette.fg_1,
+                palette,
+            )
+            .id("launcher-empty-launch-hint")
+            .debug_selector(|| "launcher-empty-launch-hint".into())
+            .role(Role::Label)
+            .aria_label(words.hint)
         });
         let field = command_field(
             self.launcher_input(
                 "launcher-search",
                 &self.search,
-                SEARCH_LABEL,
-                HoverHelp::tooltip(
-                    "Type an agent, host, folder, model, effort, permission, or session name, then press Enter to \
-                     apply it. Press Enter with an empty box to launch.",
-                ),
+                words.label,
+                HoverHelp::tooltip(if matches!(self.draft.mode, Mode::RestartWith(_)) {
+                    format!("{} {} the session.", words.help, words.hint)
+                } else {
+                    words.help.to_owned()
+                }),
             ),
             mark,
             suffix,
@@ -1244,7 +1331,8 @@ fn draw_search_rows(
     let list = if results.rows.is_empty() {
         list
     } else {
-        list.role(Role::ListBox).aria_label(SEARCH_LABEL)
+        list.role(Role::ListBox)
+            .aria_label(command_words(&launcher.draft.mode, launcher.draft.tab, false).label)
     };
     let mut children: Vec<AnyElement> = Vec::new();
     if let Some(message) = results.message {

@@ -10,13 +10,47 @@ use farhelm_proto::{
 use super::recents::{
     Choice, DraftDestination, RecentFilter, append_choices, destination_label,
     explicit_before_permissions, merged, permission_value, ranked, remembered_folder,
-    selection_summary, strip, summary_before_permissions, summary_without_wrapper,
-    uses_guarded_default, wrapper_summary,
+    selection_summary, summary_before_permissions, summary_without_wrapper, uses_guarded_default,
+    wrapper_summary,
 };
 use crate::host_text::HostSentence;
 use crate::host_text::tests::paints_isolated;
 
 // ---- Fixtures ------------------------------------------------------------------------------------------------------
+
+/// Most ranking tests use a complete catalog and host registry.
+fn strip<'a>(
+    history: &'a LaunchHistoryReply,
+    filter: &RecentFilter,
+    destination: DraftDestination<'_>,
+) -> Vec<&'a LaunchHistoryEntry> {
+    super::recents::strip(history, filter, destination, |_| false)
+}
+
+/// A frequent unavailable setup must not push the third usable one off the strip.
+/// The full ranking still puts the most frequent setup first for search.
+#[test]
+fn unavailable_setups_move_back_before_truncation() {
+    use LaunchHarness::{Claude, Codex, GrokBuild, Muse};
+    let history = history(
+        [Codex, Claude, Muse, GrokBuild, Codex, Muse, Codex]
+            .into_iter()
+            .map(|agent| launch("/work", selection(agent)))
+            .collect(),
+    );
+    let filter = RecentFilter::default();
+    let rows = super::recents::strip(
+        &history,
+        &filter,
+        DraftDestination::Folder("/work"),
+        |entry| entry.selection.harness == Codex,
+    );
+    assert_eq!(harnesses(&rows), [Muse, Claude, GrokBuild]);
+    assert_eq!(
+        harnesses(&ranked(&history, &filter, None)),
+        [Codex, Muse, Claude, GrokBuild]
+    );
+}
 
 /// `harness` with every choice left to its default.
 fn selection(harness: LaunchHarness) -> LaunchSelection {

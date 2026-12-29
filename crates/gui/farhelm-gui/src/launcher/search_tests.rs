@@ -83,6 +83,7 @@ struct Draft {
     history: Option<LaunchHistoryReply>,
     folder_fixed: bool,
     recents_held: bool,
+    missing_setup: fn(&LaunchHistoryEntry) -> bool,
     host_history: HistoryState,
     environment_history: HistoryState,
 }
@@ -103,6 +104,7 @@ impl Draft {
             history: None,
             folder_fixed: false,
             recents_held: false,
+            missing_setup: |_| false,
             host_history: HistoryState::Read,
             environment_history: HistoryState::Read,
         }
@@ -132,6 +134,7 @@ impl Draft {
             history: self.history.as_ref(),
             folder_fixed: self.folder_fixed,
             recents_held: self.recents_held,
+            missing_setup: &self.missing_setup,
             host_history: self.host_history,
             environment_history: self.environment_history,
             host: Some(&placement),
@@ -1510,15 +1513,16 @@ fn retired_setup() -> LaunchHistoryEntry {
 }
 
 /// Typing `farhelm` shouldn't change projects just because a previous session used a direct agent.
-/// Even a retired project match can't promote those setups. Explicit searches still offer them in order.
+/// Even a retired project match can't promote those setups. Explicit searches keep history order
+/// but default to the first usable setup, even when it matches only in parentheses.
 #[test]
 fn suffix_only_setups_yield_to_agents_with_either_folder_policy() {
     let weak = launch("/other", LaunchHarness::CodexDirect, None);
     let another = launch("/elsewhere", LaunchHarness::AntigravityAcp, None);
     for folder_fixed in [false, true] {
-        for launches in [
-            vec![weak.clone(), another.clone()],
-            vec![retired_setup(), weak.clone()],
+        for (launches, first_usable) in [
+            (vec![weak.clone(), another.clone()], 0),
+            (vec![retired_setup(), weak.clone()], 1),
         ] {
             let setups: Vec<_> = launches.iter().cloned().map(recent).collect();
             let draft = Draft {
@@ -1527,13 +1531,31 @@ fn suffix_only_setups_yield_to_agents_with_either_folder_policy() {
             };
             let scoped = draft.search("recent:farhelm");
             assert_eq!(scoped.rows, setups);
-            assert_eq!(scoped.default, 0);
+            assert_eq!(scoped.default, first_usable);
             let agents = draft.rows("harness:farhelm");
             assert_eq!(agents[0], Row::Harness(LaunchHarness::CodexDirect));
             let result = draft.search("FaRhElM");
             assert_eq!(result.rows[result.default], agents[0]);
             assert_eq!(result.rows, [agents, setups].concat());
         }
+    }
+}
+
+/// A missing target stays visible in history but can't win Enter just because
+/// its setup was more recent. With no usable match nothing is preselected.
+#[test]
+fn missing_targets_keep_search_order_without_winning_enter() {
+    let gone = launch("/farhelm-gone", LaunchHarness::Claude, None);
+    let usable = launch("/farhelm-here", LaunchHarness::Codex, None);
+    for launches in [vec![gone.clone()], vec![gone.clone(), usable]] {
+        let expected = launches.iter().cloned().map(recent).collect::<Vec<_>>();
+        let draft = Draft {
+            missing_setup: |entry| entry.cwd == "/farhelm-gone",
+            ..with_history(None, launches, &[])
+        };
+        let result = draft.search("recent:farhelm");
+        assert_eq!(result.rows, expected);
+        assert_eq!(result.default, 1);
     }
 }
 
@@ -1590,7 +1612,7 @@ fn fixed_folder_prefers_the_first_usable_matching_setup() {
     let setups = [recent(retired), recent(first), recent(second)];
     let scoped = draft.search("recent:farhelm");
     assert_eq!(scoped.rows, setups);
-    assert_eq!(scoped.default, 0, "the labelled search keeps its first row");
+    assert_eq!(scoped.default, 1, "Enter skips the retired first row");
 
     let result = draft.search("farhelm");
     assert_eq!(

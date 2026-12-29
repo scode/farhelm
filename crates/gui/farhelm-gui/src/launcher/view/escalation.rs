@@ -46,6 +46,8 @@ pub(super) struct EscalationBanner {
     pub(super) displaced_offers: [Option<HookAgent>; 2],
     /// The source that filled the draft Undo restores. A template can change both the agent and the source at once.
     source_before: Option<SetupSource>,
+    /// Undo restores the alternatives visible alongside the marked setup.
+    pin_before: Option<super::recents::PinnedRecentFilter>,
     /// The time left to show, as of the last time the count stopped or started.
     remaining: Duration,
     /// While counting: when the count last started, and the deadline that takes the banner away when it runs out.
@@ -80,6 +82,7 @@ impl Launcher {
             escalation,
             notice_before,
             source_before: self.search_box.source.clone(),
+            pin_before: self.recent_pin.clone(),
             remaining: SHOWS_FOR,
             counting: None,
             hovered: false,
@@ -181,6 +184,7 @@ impl Launcher {
         }
         self.notice = banner.notice_before;
         self.search_box.source = banner.source_before;
+        self.recent_pin = banner.pin_before;
         // The whole draft goes back, whatever was edited since, so text typed for the later one goes too.
         self.drop_typed_model(window, cx);
         self.sync_fields(window, cx);

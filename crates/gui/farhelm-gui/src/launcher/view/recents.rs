@@ -1,10 +1,12 @@
 //! Choose and restore the recent setups shown in the launcher's command pane and search results.
 //!
-//! The command pane asks for up to three matches against the current draft. Both lists restore a setup through the
+//! The command pane asks for up to three matches against the draft as it was before a series of clicks.
+//! Both lists restore a setup through the
 //! draft's ordinary edit methods, including the recorded folder or environment. Taking a row rechecks the current host
 //! and history, since a store update can retire the setup between drawing and taking it.
 
 use farhelm_proto::session_requests::LaunchHistoryEntry;
+use farhelm_proto::{GithubRepo, LaunchTarget};
 use gpui::{App, Context, IntoElement, ParentElement as _, Styled as _, Window, div, px};
 
 use super::{Launcher, host_name_with_phase, search::SetupSource};
@@ -34,7 +36,70 @@ pub(super) enum RecentSurface {
     Search,
 }
 
+/// Keep criteria, never rows. History can lose a setup while the user compares choices.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct PinnedRecentFilter {
+    before: Criteria,
+    filled: Snapshot,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Criteria {
+    filter: RecentFilter,
+    destination: Destination,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Snapshot {
+    criteria: Criteria,
+    host: Option<i64>,
+    target: Option<LaunchTarget>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Destination {
+    Folder(String),
+    Checkout(Option<GithubRepo>),
+}
+
 impl Launcher {
+    /// Include the placement even though it selects history upstream of the filter.
+    /// A host switch must never carry a comparison into another host's history.
+    fn snapshot(&self) -> Snapshot {
+        Snapshot {
+            criteria: Criteria {
+                filter: self.recent_filter(),
+                destination: match &self.draft.checkout {
+                    None => Destination::Folder(self.draft.folder.value().to_owned()),
+                    Some(checkout) => Destination::Checkout(checkout.repo.clone()),
+                },
+            },
+            host: self.draft.host,
+            target: self.draft.target.clone(),
+        }
+    }
+
+    /// Only a change that affects matching ends a comparison. Editing a prompt or
+    /// session name should leave the other choices where the user saw them.
+    pub(super) fn invalidate_recent_filter(&mut self) {
+        if self
+            .recent_pin
+            .as_ref()
+            .is_some_and(|pin| pin.filled != self.snapshot())
+        {
+            self.recent_pin = None;
+        }
+    }
+
+    /// Recheck the snapshot on read too, since store updates can change the draft.
+    fn visible_criteria(&self) -> Criteria {
+        let current = self.snapshot();
+        match &self.recent_pin {
+            Some(pin) if pin.filled == current => pin.before.clone(),
+            _ => current.criteria,
+        }
+    }
+
     /// The draft's filter for the recent setups: its agent type, model and effort, and its permission only when the
     /// user chose it (`recents`' module docs).
     fn recent_filter(&self) -> RecentFilter {
@@ -48,25 +113,34 @@ impl Launcher {
         }
     }
 
+    /// Recheck on dispatch as a catalog push can arrive after the row was drawn.
+    pub(super) fn missing_setup(&self, entry: &LaunchHistoryEntry, cx: &App) -> Option<String> {
+        super::super::request::missing_target(
+            entry.target.as_ref()?,
+            self.store.read(cx).collections(),
+        )
+    }
+
     /// Up to three setups matching the draft, each named by the place where it ran. The command pane can still
     /// show those choices in Restart with, where it draws them disabled.
     pub(super) fn recent_rows(&self, cx: &App) -> Vec<(LaunchHistoryEntry, super::HostLabel)> {
         let Some(history) = self.command_pane_history(cx) else {
             return Vec::new();
         };
-        let destination = match &self.draft.checkout {
-            None => DraftDestination::Folder(self.draft.folder.value()),
-            Some(checkout) => match &checkout.repo {
-                Some(repo) => DraftDestination::Repository(repo),
-                None => DraftDestination::RepositoryInput,
-            },
+        let criteria = self.visible_criteria();
+        let destination = match &criteria.destination {
+            Destination::Folder(folder) => DraftDestination::Folder(folder),
+            Destination::Checkout(Some(repo)) => DraftDestination::Repository(repo),
+            Destination::Checkout(None) => DraftDestination::RepositoryInput,
         };
         let host = self.chosen_host(cx).map(host_name_with_phase);
         let hosts = self.hosts(cx);
-        strip(&history, &self.recent_filter(), destination)
-            .into_iter()
-            .filter_map(|entry| Some((entry.clone(), placement(entry, host.as_ref(), &hosts)?)))
-            .collect()
+        strip(&history, &criteria.filter, destination, |entry| {
+            self.missing_setup(entry, cx).is_some()
+        })
+        .into_iter()
+        .filter_map(|entry| Some((entry.clone(), placement(entry, host.as_ref(), &hosts)?)))
+        .collect()
     }
 
     /// Why `entry` cannot be taken now, if it cannot. Both lists use the same reason when disabling a row and when validating a pick.
@@ -105,6 +179,7 @@ impl Launcher {
         // A recent setup carries its place (R-RHA5A: recipe and place together): a new environment's
         // restores that recipe and place, and any other goes back to Existing host on the host whose history it came
         // from, as the old launcher's did, rather than filling a host's folder into an environment that cannot use it.
+        let before = matches!(surface, RecentSurface::CommandPane).then(|| self.visible_criteria());
         let previous_tab = self.draft.tab;
         self.draft.choose_placement(entry.target.clone());
         self.draft
@@ -122,6 +197,10 @@ impl Launcher {
                 self.folder_picked();
             }
         }
+        self.recent_pin = before.map(|before| PinnedRecentFilter {
+            before,
+            filled: self.snapshot(),
+        });
         self.search_box.source = Some(SetupSource::recent(entry, self.chosen_host(cx)));
         self.notice = None;
         self.drop_typed_model(window, cx);

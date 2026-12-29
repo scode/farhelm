@@ -9,7 +9,9 @@ Rules for changing recent setup rows and applying remembered choices.
 - R-2J498: Recent setups group a complete selection by canonical destination and effective permission, so an omitted
   YOLO default and an explicit YOLO row are one setup.
 - R-WJ053: Legacy launch rows without a canonical destination keep their own spelling as a distinct group.
-- R-Z9J65: Recent setups sort by frequency, descending, the newest retained occurrence breaking ties.
+- R-Z9J65: Recent setups sort by frequency, descending, the newest retained occurrence breaking ties. Only the strip
+  puts usable setups ahead of retired and missing-target setups before limiting the result to three. Preserve order
+  within each group.
 - R-RSGN2: An omitted model or effort is part of a selection's identity, not a wildcard that merges explicit choices.
 
 ## Rules
@@ -30,7 +32,11 @@ enforced_by: review
 
 ### R-Z9J65: Recent setup order
 
-enforced_by: test:crates/gui/farhelm-gui/src/launcher/recents_tests.rs::frequency_then_recency_and_three_at_most
+Before limiting the strip to three rows, move retired setups and those missing a recipe or container host behind usable
+setups. Preserve frequency and recency order within each group. Search retains the full ranking.
+
+enforced_by: test:crates/gui/farhelm-gui/src/launcher/recents_tests.rs::frequency_then_recency_and_three_at_most,
+test:crates/gui/farhelm-gui/src/launcher/recents_tests.rs::unavailable_setups_move_back_before_truncation
 
 ### R-RSGN2: Omitted model or effort is identity
 

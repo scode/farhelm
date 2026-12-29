@@ -239,8 +239,12 @@ pub fn strip<'a>(
     history: &'a LaunchHistoryReply,
     filter: &RecentFilter,
     destination: DraftDestination<'_>,
+    missing: impl Fn(&LaunchHistoryEntry) -> bool,
 ) -> Vec<&'a LaunchHistoryEntry> {
     let mut rows = ranked(history, filter, Some(destination));
+    // Partition before truncating. Within each group the stable sort preserves
+    // the same frequency and recency ordering as search.
+    rows.sort_by_cached_key(|entry| retired_setup(&entry.selection) || missing(entry));
     rows.truncate(STRIP_ROWS);
     rows
 }
