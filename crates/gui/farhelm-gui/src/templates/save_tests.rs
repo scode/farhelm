@@ -17,7 +17,7 @@ use farhelm_proto::{
     CommandLaunch, LaunchEffort, LaunchHarness, LaunchPermission, LaunchSelection, LaunchTarget,
     Place, RestartOffer, SessionInfo, SessionLaunch,
 };
-use gpui::{Styled as _, TestAppContext, VisualTestContext};
+use gpui::{Role, Styled as _, TestAppContext, VisualTestContext, px, size};
 use serde_json::json;
 
 use super::dialog_tests::{painted, push, template, templates_state};
@@ -30,7 +30,7 @@ use crate::focus::Mark;
 use crate::launcher::draft::{Install, LaunchDraft, RunsOn, Tab};
 use crate::launcher::environment_launch_tests::container_draft;
 use crate::launcher::folder_default_tests::edit_draft;
-use crate::launcher::view_tests::{retarget_history_host, search_focused};
+use crate::launcher::view_tests::{retarget_history_host, search_focused, with_real_text_system};
 use crate::layers;
 use crate::main_view::MainView;
 use crate::session_list::host_rail::tests::texts_within;
@@ -1134,7 +1134,8 @@ fn a_moved_folder_saves_only_apart_from_its_host(cx: &mut TestAppContext) {
         assert!(drawn(cx, "save-template-error"));
         assert!(painted(cx).contains("Can't save this host and folder together"));
         assert!(helm.commands().is_empty());
-        click(cx, uncheck);
+        // The pinned refusal shortens the checklist's viewport. Scroll to the choice before clicking it.
+        crate::launcher::view_tests::click_in_body(cx, uncheck);
         test_support::show_next_frame(cx);
         assert!(!drawn(cx, "save-template-folder-warning"));
         assert!(!drawn(cx, "save-template-error"));
@@ -1240,7 +1241,7 @@ fn enter_held_on_save_as_template_does_not_save(cx: &mut TestAppContext) {
 /// An Enter held in the name field sent the save again as soon as the helm refused it, for as long as the key stayed
 /// down, as the launcher's own Enter never does. Specified: with a good name, a fresh Enter sends one save; once the
 /// helm has refused it, the key's repeats send nothing and its words stay; the next fresh Enter sends the save again.
-/// With a taken name, a fresh Enter refuses it in the panel, and a repeat sends nothing even once that name is free.
+/// With a taken name, a fresh Enter shows the refusal below the footer, and a repeat sends nothing even once that name is free.
 #[gpui::test]
 fn enter_held_in_the_name_field_saves_once(cx: &mut TestAppContext) {
     let taken = template("taken", TemplateFields::default());
@@ -1283,7 +1284,7 @@ fn enter_held_in_the_name_field_saves_once(cx: &mut TestAppContext) {
 
 /// R-THAAP: "errors preserve the launcher draft", and a failed save is reported and never retried (R-ZAXXN, R-9VCZC).
 /// While the save is out the launcher holds still, so its refusal has somewhere to be said. Specified: while the PUT is
-/// in flight Cancel, the header Close and Escape do nothing; the helm's refusal shows in the panel, the launcher stays
+/// in flight Cancel, the header Close and Escape do nothing; the helm's refusal shows below the footer, the launcher stays
 /// with Codex still chosen, and nothing more is sent.
 #[gpui::test]
 fn a_refused_save_is_reported_and_keeps_the_launcher(cx: &mut TestAppContext) {
@@ -1542,7 +1543,7 @@ fn escape_from_outside_the_panel_returns_focus_to_the_pinned_command_field(
 /// a result, so it must leave focus where the user is: in the panel's name field if they stayed, in the launcher's
 /// search box if they went there while the save was out (the old spec's "save as template refusal respects … focus").
 /// Specified: a save refused with focus left in the name field keeps it there; a second save, with the search box
-/// clicked while it is out, is refused with focus still in the search box; both refusals are shown in the panel.
+/// clicked while it is out, is refused with focus still in the search box. Both refusals show below the footer.
 #[gpui::test]
 fn a_refused_save_leaves_focus_where_the_user_put_it(cx: &mut TestAppContext) {
     let (mut helm, cx) = launcher_on(cx, codex_draft(), &[]);
@@ -1586,7 +1587,7 @@ fn a_refused_save_leaves_focus_where_the_user_put_it(cx: &mut TestAppContext) {
 /// more than the answer did: a next key that went to the card or to a launcher control would do something the user
 /// didn't ask for. Specified: with the launcher open on a Codex draft and a stop request waiting, the save of
 /// `my-codex` is out; a click on the card's Deny sends that answer with focus still in the panel's name field; with
-/// the answer still out, the helm's refusal of the save is shown in the panel; focus is in the name field then and
+/// the answer still out, the helm's refusal of the save is shown below the footer. Focus is in the name field then and
 /// after the answer is accepted, the launcher and its panel stay, and nothing more is sent.
 #[gpui::test]
 fn a_refused_save_leaves_focus_alone_after_a_card_was_answered(cx: &mut TestAppContext) {
@@ -1913,6 +1914,163 @@ fn opening_the_panel_brings_its_name_field_into_view(cx: &mut TestAppContext) {
     assert!(painted(cx).contains("typed"), "focus is in the name field");
 }
 
+/// A node still has bounds when clipped by a scroll region. Keep the visible part too so an
+/// offscreen refusal can't pass just because it was laid out.
+fn launcher_node(cx: &mut VisualTestContext, id: &str) -> gpui::DriverNode {
+    test_support::frame(cx)
+        .into_iter()
+        .find(|node| node.element_id.as_deref() == Some(id))
+        .unwrap_or_else(|| panic!("{id} was not drawn"))
+}
+
+/// The pinned message is fully readable and leaves the focused field clear of the taller footer.
+fn check_feedback(cx: &mut VisualTestContext, id: &str, role: Role, words: &str) {
+    let message = launcher_node(cx, id);
+    let notices = test_support::bounds(cx, "launcher-notices");
+    let footer = test_support::bounds(cx, "launcher-cancel");
+    assert_eq!(message.role, Some(role));
+    assert!(
+        message.label.as_deref().unwrap().contains(words),
+        "{:?}",
+        message.label
+    );
+    assert!(!message.bounds.is_empty());
+    assert_eq!(message.visible_bounds, message.bounds, "{id}");
+    assert!(footer.bottom() <= notices.top() && notices.top() <= message.bounds.top());
+    assert!(message.bounds.bottom() <= notices.bottom());
+    assert!(panel_name_focused(cx));
+    let name = launcher_node(cx, "save-template-name");
+    assert_eq!(name.visible_bounds, name.bounds, "name field clipped");
+    assert!(name.bounds.bottom() <= footer.top());
+}
+
+/// Enter in the newly opened panel used to put the refusal at the far end of the checklist.
+/// At the default size the local error, pending write and helm error must each appear without
+/// scrolling to Save or obscuring the name the user can correct. Editing the checklist clears the error.
+#[test]
+fn save_feedback_stays_in_view() {
+    with_real_text_system(|cx| {
+        let (mut helm, cx) = launcher_on(cx, codex_draft(), &[]);
+        cx.simulate_resize(size(px(1100.), px(760.)));
+        settle(cx);
+        click(cx, "launcher-save-template");
+        assert!(panel_name_focused(cx));
+        assert!(
+            test_support::bounds(cx, "save-template-save").top()
+                > test_support::bounds(cx, "launcher-body").bottom()
+        );
+        cx.simulate_input("bad name");
+        keys(cx, "enter");
+        assert!(helm.commands().is_empty());
+        check_feedback(
+            cx,
+            "save-template-error",
+            Role::Alert,
+            "cannot contain whitespace",
+        );
+
+        cx.update(|window, cx| window.dispatch_action(EditCommand::SelectAll.action(), cx));
+        cx.simulate_input("good");
+        keys(cx, "enter");
+        let (id, method, path, _) = one(&mut helm);
+        assert_eq!(
+            (method, path.as_str()),
+            (Method::Put, "/api/templates/good")
+        );
+        check_feedback(cx, "save-template-saving", Role::Status, "Saving…");
+        helm.reply(id, 409, Some(json!("fixture template save refused")));
+        settle(cx);
+        check_feedback(
+            cx,
+            "save-template-error",
+            Role::Alert,
+            "fixture template save refused",
+        );
+        crate::launcher::replace_with_tests::tab_to_chip(cx, "save-template-field-agent");
+        keys(cx, "space");
+        assert!(!drawn(cx, "save-template-error"));
+    });
+}
+
+/// Wheel to the end so the name keeps focus for Enter. A redraw must respect that scroll even
+/// when there's an earlier save message at the top.
+fn scroll_to_launch_failure_end(cx: &mut VisualTestContext) {
+    let position = test_support::center(cx, "launcher-notices");
+    cx.simulate_mouse_move(position, None, gpui::Modifiers::none());
+    cx.simulate_event(gpui::ScrollEvent {
+        position,
+        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-5000.))),
+        ..Default::default()
+    });
+    test_support::redraw(cx);
+    let failure = launcher_node(cx, "launcher-refusal");
+    assert!(failure.visible_bounds.top() > failure.bounds.top());
+    assert_eq!(failure.visible_bounds.bottom(), failure.bounds.bottom());
+    assert!(panel_name_focused(cx));
+}
+
+/// A failed Restart with leaves both the working-agent warning and a long failure beside
+/// the actions. Even in the smallest window, each refusal must reveal itself once, including
+/// another Enter with the same invalid name after scrolling back to read the failure.
+#[test]
+fn save_feedback_reveals_once_over_scrolled_launch_messages() {
+    for viewport in [size(px(1100.), px(760.)), crate::bootstrap::MIN_WINDOW_SIZE] {
+        with_real_text_system(|cx| {
+            let source = agent_session(LaunchHarness::Codex, Some(LaunchPermission::Yolo));
+            let mut sessions =
+                listing(&["a"], &[session("a").host(1).launch(json!(source.launch))]);
+            sessions.entries[0].value["host_identity"] = json!("identity1");
+            let main = test_support::open_main(
+                cx,
+                vec![
+                    sessions,
+                    crate::launcher::view_tests::fixture_hosts(&[0]),
+                    preferences(&[], None),
+                    templates_state(&[], Availability::Available),
+                ],
+            );
+            let (mut helm, cx) = (main.helm, main.cx);
+            cx.simulate_resize(viewport);
+            settle(cx);
+            assert!(
+                cx.update(|window, cx| crate::launcher::entry::open_restart_with("a", window, cx))
+            );
+            edit_draft(cx, |draft| {
+                draft.choose_permissions(Some(LaunchPermission::Guarded))
+            });
+            let restart =
+                crate::launcher::launch_tests::press(&mut helm, cx, "/api/sessions/a/restart");
+            helm.reply(
+                restart.id,
+                409,
+                Some(json!("The folder could not be prepared. ".repeat(30))),
+            );
+            settle(cx);
+            click(cx, "launcher-save-template");
+            assert!(panel_name_focused(cx));
+            cx.simulate_input("bad name");
+            settle(cx);
+            assert!(drawn(cx, "launcher-source-warning"));
+            assert!(drawn(cx, "launcher-refusal"));
+            for _ in 0..2 {
+                scroll_to_launch_failure_end(cx);
+                keys(cx, "enter");
+                check_feedback(
+                    cx,
+                    "save-template-error",
+                    Role::Alert,
+                    "cannot contain whitespace",
+                );
+                let message = launcher_node(cx, "save-template-error");
+                assert!(
+                    message.bounds.bottom()
+                        <= test_support::bounds(cx, "launcher-source-warning").top()
+                );
+            }
+        });
+    }
+}
+
 /// R-V4P1S: "Once the user has moved on, a later result moves no focus, opens no dialog", closing its own subject
 /// being the one thing a completion still does. The old launcher opened Templates whatever the user did meanwhile;
 /// here a press while the save is out keeps Templates closed. Specified: after a click during the save, its success
@@ -1940,23 +2098,20 @@ fn a_save_the_user_moved_on_from_opens_no_dialog(cx: &mut TestAppContext) {
 fn cancel_and_close_are_drawn_busy_during_the_save(cx: &mut TestAppContext) {
     let (mut helm, cx) = launcher_on(cx, codex_draft(), &[]);
     click(cx, "launcher-save-template");
-    let node = |cx: &mut VisualTestContext, id: &str| {
-        test_support::frame(cx)
-            .into_iter()
-            .find(|node| node.element_id.as_deref() == Some(id))
-            .unwrap_or_else(|| panic!("{id} was not drawn"))
-    };
     for id in ["launcher-cancel", "launcher-close"] {
-        assert!(node(cx, id).flags.click, "the premise: {id} takes a click");
+        assert!(
+            launcher_node(cx, id).flags.click,
+            "the premise: {id} takes a click"
+        );
     }
     let (id, _) = save_as(&mut helm, "my-codex", cx);
-    let cancel = node(cx, "launcher-cancel");
+    let cancel = launcher_node(cx, "launcher-cancel");
     assert!(
         cancel.flags.focusable && !cancel.flags.click,
         "Cancel is busy"
     );
     assert!(
-        !node(cx, "launcher-close").flags.click,
+        !launcher_node(cx, "launcher-close").flags.click,
         "Close is unavailable"
     );
     helm.reply(id, 409, Some(json!("fixture template save refused")));

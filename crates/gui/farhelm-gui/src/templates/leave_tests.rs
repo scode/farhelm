@@ -1487,7 +1487,7 @@ fn detaching_a_focused_footer_requires_a_fresh_delete(cx: &mut TestAppContext) {
     }
 }
 
-/// The old dialog had one status line, which every save cleared; an Undo refusal must not linger under the panes as if
+/// The old dialog had one status line, which every save cleared; an Undo refusal must not linger in the pinned messages as if
 /// it answered a later, unrelated save. Specified: with `codex-deep` deleted and its name taken again, Undo's refusal
 /// shows while `webbuilder` is open; an edit and a successful save of `webbuilder` clear it.
 #[gpui::test]

@@ -4278,6 +4278,10 @@ impl Render for Launcher {
             .map(|text| Self::source_warning_line(palette, text));
         let note = self.note_element(palette);
         let save_refusal = self.save_refusal_line(palette);
+        let panel = self.save_panel.as_ref().map(|panel| panel.read(cx));
+        let save_feedback = panel.and_then(|panel| Self::save_feedback_line(panel, palette));
+        let reveal_save =
+            panel.is_some_and(SavePanel::take_feedback_reveal) && save_feedback.is_some();
         let question = self
             .yolo_inline(cx)
             .cloned()
@@ -4346,6 +4350,7 @@ impl Render for Launcher {
                 .children(copies)
         });
         let notices = (recovery.is_some()
+            || save_feedback.is_some()
             || warning.is_some()
             || note.is_some()
             || hook_saved.is_some()
@@ -4360,6 +4365,7 @@ impl Render for Launcher {
                 .flex_col()
                 .gap(px(6.))
                 .children(wait_alert)
+                .children(save_feedback)
                 .children(warning)
                 .children(note)
                 .children(hook_saved)
@@ -4607,7 +4613,7 @@ impl Render for Launcher {
         }
         if let Some(notices) = notices {
             frame = frame.notices(notices).notices_below();
-            if reveal_wait {
+            if reveal_wait || reveal_save {
                 frame = frame.notices_from_start();
             }
             // Name the region for what it holds when it takes focus itself. The user can also page

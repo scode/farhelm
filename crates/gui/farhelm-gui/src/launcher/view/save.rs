@@ -165,6 +165,30 @@ impl Launcher {
         self.save_panel.clone()
     }
 
+    /// Enter saves from the name field, often a whole viewport above the Save button. Keep both
+    /// outcomes of the press in the same place below the footer, whichever end of the panel is visible.
+    pub(super) fn save_feedback_line(
+        panel: &SavePanel,
+        palette: &theme::Palette,
+    ) -> Option<Stateful<Div>> {
+        if panel.saving() {
+            return Some(
+                super::choices::status_line("save-template-saving", "Saving…", palette)
+                    .text_color(theme::color(palette.fg_1)),
+            );
+        }
+        panel.error().map(|error| {
+            div()
+                .id("save-template-error")
+                .debug_selector(|| "save-template-error".into())
+                .role(Role::Alert)
+                .aria_label(error.accessible_name())
+                .text_size(metrics::TEXT_SM)
+                .text_color(theme::color(palette.warn_bright))
+                .child(error.clone())
+        })
+    }
+
     /// Why Save as template did not open, for the notices region: a plain line in the warning ink, not a refused
     /// launch.
     pub(super) fn save_refusal_line(&self, palette: &theme::Palette) -> Option<Stateful<Div>> {

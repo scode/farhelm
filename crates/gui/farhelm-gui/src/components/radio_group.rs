@@ -187,8 +187,9 @@ struct Glyph {
 }
 
 impl<V> RadioOption<V> {
-    /// An option labelled `label` with hover help `help`, standing for `value`. The label must be unique within its
-    /// group: it keys the option's focus and tooltip, so they follow the option when the options around it change.
+    /// An option labelled `label` with hover help `help`, standing for `value`. By default the label must be unique
+    /// within its group. It keys the tooltip and the option's own focus handle so they follow the option when
+    /// the options around it change. An owner-supplied handle follows the group's entry instead ([`RadioGroup::focus`]).
     pub fn new(label: impl Into<SharedString>, help: HoverHelp, value: V) -> Self {
         RadioOption {
             label: label.into(),
@@ -338,6 +339,8 @@ pub struct RadioGroup<V: Clone + PartialEq + 'static> {
     fit_words: bool,
     on_change: Option<OnChange<V>>,
     on_enter: Option<MainAction>,
+    /// A stable entry point the owner can name before the group has drawn.
+    focus: Option<FocusHandle>,
     /// Where each drawing reports the focus handle of the option Tab enters on ([`RadioGroup::report_entry_handle`]).
     entry_handle: Option<Rc<RefCell<Option<FocusHandle>>>>,
 }
@@ -404,6 +407,7 @@ impl<V: Clone + PartialEq + 'static> RadioGroup<V> {
             fit_words: false,
             on_change: None,
             on_enter: None,
+            focus: None,
             entry_handle: None,
         }
     }
@@ -530,12 +534,24 @@ impl<V: Clone + PartialEq + 'static> RadioGroup<V> {
         self
     }
 
+    /// Use the owner's handle for the first available button of a [`Role::Group`]. That lets the action that shows
+    /// the group request focus before its first draw. Entering the group makes no choice. Use this only when the
+    /// first available button stays the same while focused, since the handle would follow a different button.
+    ///
+    /// A [`Role::RadioGroup`]'s entry moves with the choice. Use [`Self::report_entry_handle`] there.
+    pub fn focus(mut self, handle: &FocusHandle) -> Self {
+        debug_assert_eq!(self.role, Role::Group);
+        self.focus = Some(handle.clone());
+        self
+    }
+
     /// Put the focus handle of the option Tab enters the group on (the focused or chosen option of a radio group, the
     /// first available otherwise; see `tab_stops`) in `slot` each time the group is drawn, so its owner can bring the
     /// group into view with `focus::reveal_control`, which moves no focus. The options' handles live in their element
     /// state, out of the owner's reach otherwise, and only a tab stop's position is recorded for a reveal, which is why
     /// it is that option's handle and no other. The slot keeps the handle of the last drawing: a group no longer drawn
-    /// leaves a handle that `reveal_control` ignores, since it reveals only drawn controls.
+    /// leaves a handle that `reveal_control` ignores, since it reveals only drawn controls. For a [`Role::Group`]
+    /// whose owner needs the handle before the first draw, see [`Self::focus`].
     pub fn report_entry_handle(mut self, slot: &Rc<RefCell<Option<FocusHandle>>>) -> Self {
         self.entry_handle = Some(slot.clone());
         self
@@ -684,16 +700,20 @@ impl<V: Clone + PartialEq + 'static> RenderOnce for RadioGroup<V> {
                 format!("{prefix}-{key}").into()
             })
             .collect();
-        let handles: Vec<FocusHandle> = ids
-            .iter()
-            .map(|id| {
-                focus::control_handle(ElementId::Name(format!("{id}-focus").into()), window, cx)
-            })
-            .collect();
         let enabled: Vec<bool> = self
             .options
             .iter()
             .map(|option| !self.disabled && !option.disabled)
+            .collect();
+        let handles: Vec<FocusHandle> = ids
+            .iter()
+            .zip(&enabled)
+            .map(|(id, &enabled)| {
+                if enabled && let Some(handle) = self.focus.take() {
+                    return handle;
+                }
+                focus::control_handle(ElementId::Name(format!("{id}-focus").into()), window, cx)
+            })
             .collect();
         let chosen = self
             .options
