@@ -74,11 +74,10 @@ identity-checked stop in `crates/farhelm-supervisor/src/managed_supervisor.rs`.
 - R-YG515: A version 2 (physical-pixel) window record reads as unusable and takes the safe fallback once.
 - R-K703W: Window persistence reuses bootstrap's resolved state directory, so it can never silently move to the current
   working directory.
-- R-R7VWC: A missing window file keeps first-run defaults; corrupt, unsupported or display-unsafe state gets a
-  monitor-fitting centered fallback.
-- R-CXWY8: Where window positions are reported, a saved frame is restored only if it fits entirely on one connected
-  monitor's full bounds (not its work area), checked without arithmetic overflow; on Wayland R-3P5K0 keeps a usable
-  saved size instead.
+- R-R7VWC: A missing window file keeps first-run defaults; a corrupt or unsupported record gets the centered safe size,
+  fitted to the display. A valid record whose display or frame is unusable follows R-CXWY8.
+- R-CXWY8: Where positions are reported, the full saved frame must fit one display's full bounds, checked without
+  arithmetic overflow. If only the position fails, center the saved size.
 - R-BPZK4: The saved frame is the window's origin with its content size.
 - R-19MF7: On macOS only the primary display is considered, so a window last moved to another display reopens on the
   primary one (gap in detail).
@@ -330,17 +329,18 @@ enforced_by: review
 
 ### R-R7VWC: Missing and unusable records
 
-Beyond R-PQG7D (the last ordinary rectangle comes back only when it fits a connected display, otherwise a safe centered
-size): a missing file is a first run, not evidence of a bad frame.
+Beyond R-PQG7D (when a saved window comes back and what replaces it): a missing file is a first run, not evidence of a
+bad frame.
 
 enforced_by: test:src/window_state.rs::restore_frame_picks_default_saved_or_fallback_by_record,
 test:src/window_state.rs::record_parser_rejects_corrupt_and_unsupported_state
 
 ### R-CXWY8: The fit check
 
-Beyond R-PQG7D: where window positions are reported (not on Wayland, R-3P5K0), the complete saved frame must fit one
-connected monitor. The check uses the displays' full bounds, not their work areas (GPUI's visible bounds), and the
-fallback caps its size.
+Beyond R-PQG7D: where window positions are reported (not on Wayland, R-3P5K0), the complete saved frame must fit the
+display it is restored on. The check uses that display's full bounds, not its work area (GPUI's visible bounds). A saved
+size is usable if it is at least 320 by 240 and fits those bounds. If the position does not fit, a usable size is
+centered there. The capped fallback applies only when the size is not usable.
 
 enforced_by: test:src/window_state.rs::sliver_and_oversize_are_rejected,
 test:src/window_state.rs::removed_monitor_uses_bounded_primary_fallback,

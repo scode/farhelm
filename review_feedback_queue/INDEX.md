@@ -1124,10 +1124,6 @@ consequences.
   example on a quota limit, its row goes to Idle and rings the finished sound like a completed one; only the transcript
   says that it failed.
 
-- [`window-past-edge-loses-size.md`](window-past-edge-loses-size.md) — If the Mac window hangs even slightly over a
-  screen edge when Farhelm quits, the next launch drops its size as well as its place and opens a centered 1100 by 760
-  window.
-
 - [`welcome-denies-remote-macs.md`](welcome-denies-remote-macs.md) — Welcome says agents run on your Mac and on any
   Linux box you can SSH to, so a new user with a second Mac concludes it is not supported, although it is.
 
