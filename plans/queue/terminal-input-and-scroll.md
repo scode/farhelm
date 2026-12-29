@@ -897,34 +897,61 @@ until it is updated. No output is lost, and that is no worse than today.
 In the report, under "things you should know" or "open questions and possible follow-ups", describe the original block
 and this choice, say that the outcome was confident, and link the decision, so the maintainer can revisit it.
 
-## Blocked
+### 2026-12-29: answer to a blocked question
 
-Blocked on 2026-12-29 (claim 8da82e).
+The question, as the executor put it:
 
-### When resizing moves the line you were reading onto the live screen, when should Farhelm start following output?
+> Blocked on 2026-12-29 (claim 8da82e).
+>
+> ### When resizing moves the line you were reading onto the live screen, when should Farhelm start following output?
+>
+> Scroll up one line in a busy terminal. The last line of history is a prompt, and the screen shows several identical
+> prompts. Make the window one row taller. Your prompt now fits on the live screen. The program prints one more prompt,
+> pushing yours back into history. When the next message arrives, should the view move with it or stay on your prompt?
+>
+> The draft keeps your place if your prompt is in history when the host sends history again. If it has moved onto the
+> live screen, the draft tries to follow new output. But the host sends long histories in pieces. The window can receive
+> exactly the same messages whether that last prompt was already in the history being sent or arrived just afterwards.
+> The run number approved for Restart cannot help because the run is the same.
+>
+> The draft can jump to another copy of a prompt after a quick shrink and grow, or forget a wrapped line when the rest
+> of it arrives late. Keeping the screen match provisional instead can pull someone back into history after they see
+> live output. No text is lost. You can scroll to the passage or back to the bottom.
+>
+> **May the supervisor tell the window where the history being sent ends?** I recommend yes. Include the end it already
+> knows when it starts sending history again. Keep your place if the passage was in that history. Follow new output if
+> the passage had moved onto the screen. With an older host that omits the end, prefer the saved passage if it arrives
+> later, even if that moves the view back into history. This extends the approved message change beyond Restart.
+>
+> The reading-place rule says “A terminal following live output stays at the bottom” (R-SA04J). I propose adding “If the
+> passage returned to history before the host started resending it, keep your place. If it was on the live screen at
+> that moment, follow new output even if it later scrolls back into history. If the host does not say where the resent
+> history ends, a later matching passage can still restore the old place.”
+>
+> The narrower option is to leave the messages alone and allow that later match on all hosts. That saves a change to the
+> supervisor but can hide new output until you scroll to the bottom.
 
-Scroll up one line in a busy terminal. The last line of history is a prompt, and the screen shows several identical
-prompts. Make the window one row taller. Your prompt now fits on the live screen. The program prints one more prompt,
-pushing yours back into history. When the next message arrives, should the view move with it or stay on your prompt?
+The maintainer's answer:
 
-The draft keeps your place if your prompt is in history when the host sends history again. If it has moved onto the live
-screen, the draft tries to follow new output. But the host sends long histories in pieces. The window can receive
-exactly the same messages whether that last prompt was already in the history being sent or arrived just afterwards. The
-run number approved for Restart cannot help because the run is the same.
+The landing monitor is answering on the maintainer's behalf under the blocked-plan delegation. Yes, extend the messages
+beyond Restart. The
+[council decision](https://github.com/scode/farhelm/blob/main/product-council/decisions/2026-12-29-terminal-reading-place-after-resize.md)
+was tentative.
 
-The draft can jump to another copy of a prompt after a quick shrink and grow, or forget a wrapped line when the rest of
-it arrives late. Keeping the screen match provisional instead can pull someone back into history after they see live
-output. No text is lost. You can scroll to the passage or back to the bottom.
+If you make the window taller while reading a build error, keep the same line at the top and your position within it as
+long as it was still in history when the supervisor started resending history after the resize settled. If it was back
+on the live screen then, follow output even if that line immediately scrolls off again. Apply this across session
+switches and ordinary reconnects too. If the line aged out, show the oldest line left. An offset within a partly trimmed
+first line can be approximate.
 
-**May the supervisor tell the window where the history being sent ends?** I recommend yes. Include the end it already
-knows when it starts sending history again. Keep your place if the passage was in that history. Follow new output if the
-passage had moved onto the screen. With an older host that omits the end, prefer the saved passage if it arrives later,
-even if that moves the view back into history. This extends the approved message change beyond Restart.
+Update the reading-place rule and affected contracts accordingly. On attach and reset, allow optional fields identifying
+the history generation, how many whole logical lines have been dropped and where the resent history ends. Track the line
+by number before wrapping. Matching text can jump to another identical prompt. Follow live output on a clear, supervisor
+restart or reconstruction, or when an older host omits this information. Keep the checkpoint format unchanged. Use the
+repository's patch procedure for any vendored changes.
 
-The reading-place rule says “A terminal following live output stays at the bottom” (R-SA04J). I propose adding “If the
-passage returned to history before the host started resending it, keep your place. If it was on the live screen at that
-moment, follow new output even if it later scrolls back into history. If the host does not say where the resent history
-ends, a later matching passage can still restore the old place.”
-
-The narrower option is to leave the messages alone and allow that later match on all hosts. That saves a change to the
-supervisor but can hide new output until you scroll to the bottom.
+All three members chose line numbers. One remained unsure about losing the place on recovery, which can look like a
+brief disconnect. Saving it permanently would add a compatibility obligation. One would try the same position after a
+clear in case the program reprints everything. We don't know how often that would help, and it can show unrelated
+output. Include the original block, tentative choice, tradeoff, uncertainty and record link as an FYI or possible
+follow-up in the report.
