@@ -1344,17 +1344,147 @@ fn a_refused_delete_is_reported_and_keeps_the_editor(cx: &mut TestAppContext) {
     assert!(!drawn(cx, "templates-undo-notice"));
 }
 
-/// The editor keeps a template an agent deleted, and its Delete must not send a deletion with no copy to undo.
-/// Specified: with `codex-deep` open and then deleted elsewhere, Delete sends nothing and says the template is no
-/// longer stored.
+/// A press can reach the old footer after an agent deletes the open template. It must not send a deletion with no copy
+/// to undo. Specified: with `codex-deep` deleted elsewhere, that press sends nothing and says the template has already
+/// been deleted. The editor then shows the draft as a new template without Delete or Duplicate (R-Y3VFW).
 #[gpui::test]
 fn deleting_a_template_deleted_elsewhere_sends_nothing(cx: &mut TestAppContext) {
     let (mut helm, cx) = open_header(cx, &templates(), None);
     open_editor(&mut helm, "template-open-codex-deep", cx);
-    push_removal(&mut helm, &without("codex-deep"), "codex-deep", cx);
-    click(cx, "templates-delete");
+    // Present Delete first so the shown-frame check cannot reject the click on its own.
+    test_support::show_next_frame(cx);
+    let delete = test_support::center(cx, "templates-delete");
+    cx.update(|window, cx| {
+        test_support::withdraw_presented_choice::<LaunchTemplate>("codex-deep", cx);
+        test_support::click_before_redraw(delete, window, cx);
+    });
+    settle(cx);
+    assert!(!drawn(cx, "templates-delete"));
+    assert!(!drawn(cx, "templates-duplicate"));
+    assert!(painted(cx).contains("New template"));
     assert!(painted(cx).contains("This template has already been deleted."));
     assert!(helm.commands().is_empty());
+}
+
+/// Queue both changes before letting the executor run. A per-frame check would see only the replacement.
+#[gpui::test]
+fn leave_save_observes_a_deletion_between_frames(cx: &mut TestAppContext) {
+    let (mut helm, cx) = open_header(cx, &templates(), Some("codex-deep"));
+    open_editor(&mut helm, "template-open-codex-deep", cx);
+    cx.simulate_input("er");
+    settle(cx);
+    click(cx, "template-open-webbuilder");
+    assert!(painted(cx).contains(QUESTION));
+    let state = templates_state(&templates()[1..], Availability::Available);
+    helm.push(CollectionChanges {
+        collection: state.collection,
+        meta: state.meta,
+        upsert: vec![],
+        remove: vec!["codex-deep".into()],
+    });
+    push(&mut helm, &templates(), Availability::Available, cx);
+    click(cx, "prompt-confirm");
+    one(&mut helm, Method::Put, "/api/templates/codex-deeper");
+}
+
+/// The permanent-delete question carries consent for the original only, even if the replacement
+/// has the same defect and would also be deleted without Undo.
+#[gpui::test]
+fn permanent_delete_cannot_follow_a_reused_name(cx: &mut TestAppContext) {
+    let mut list = templates();
+    list[2].fields.command = Some("make\u{200B}dev".into());
+    let (mut helm, cx) = open_header(cx, &list, None);
+    open_editor(&mut helm, "template-open-webbuilder", cx);
+    click(cx, "templates-delete");
+    push_removal(&mut helm, &list[..2], "webbuilder", cx);
+    push(&mut helm, &list, Availability::Available, cx);
+    click(cx, "prompt-confirm");
+    assert!(painted(cx).contains("already been deleted"));
+    assert!(helm.commands().is_empty());
+}
+
+/// The stale Duplicate must refuse before asking to throw away edits to a now detached draft.
+#[gpui::test]
+fn stale_duplicate_keeps_edited_draft(cx: &mut TestAppContext) {
+    let (mut helm, cx) = open_header(cx, &templates(), None);
+    open_unsaved(&mut helm, cx);
+    let duplicate = test_support::center(cx, "templates-duplicate");
+    cx.update(|window, cx| {
+        test_support::withdraw_presented_choice::<LaunchTemplate>("codex-deep", cx);
+        test_support::click_before_redraw(duplicate, window, cx);
+    });
+    settle(cx);
+    assert!(!painted(cx).contains(QUESTION));
+    assert!(painted(cx).contains("Can’t duplicate"));
+    assert_eq!(draft(cx).fields.model, Some(Some("gpt-6-luna".into())));
+    assert!(helm.commands().is_empty());
+}
+
+/// Discard meant to open a copy of the original. If it vanished, explain why the edited draft remains,
+/// replacing the earlier Save error in the same line.
+#[gpui::test]
+fn discard_cannot_duplicate_a_missing_original(cx: &mut TestAppContext) {
+    let (mut helm, cx) = open_header(cx, &templates(), None);
+    open_unsaved(&mut helm, cx);
+    click(cx, "templates-save");
+    let (id, _) = one(&mut helm, Method::Put, "/api/templates/codex-deep");
+    helm.reply(id, 409, Some(json!("Save refused")));
+    settle(cx);
+    assert!(painted(cx).contains("Save refused"));
+    click(cx, "templates-duplicate");
+    push_removal(&mut helm, &templates()[1..], "codex-deep", cx);
+    click(cx, "prompt-alternative-0");
+    assert!(painted(cx).contains("Can’t duplicate"));
+    assert_eq!(draft(cx).fields.model, Some(Some("gpt-6-luna".into())));
+    assert!(helm.commands().is_empty());
+}
+
+/// Even a successful rename says nothing about a subsequent removal of its target. A queued Duplicate
+/// must see the new draft state before it can replace that draft with a copy.
+#[gpui::test]
+fn deleted_rename_target_detaches_before_departure(cx: &mut TestAppContext) {
+    let (mut helm, cx) = open_header(cx, &templates(), None);
+    open_editor(&mut helm, "template-open-codex-deep", cx);
+    cx.simulate_input("er");
+    settle(cx);
+    click(cx, "templates-duplicate");
+    click(cx, "prompt-confirm");
+    let (id, _) = one(&mut helm, Method::Post, "/api/template-rename");
+    push_replacement(&mut helm, "codex-deep", &renamed(), cx);
+    push_removal(&mut helm, &templates()[1..], "codex-deeper", cx);
+    helm.reply(id, 200, Some(json!(renamed()[0])));
+    settle(cx);
+    assert_eq!(draft(cx).name, "codex-deeper");
+    assert!(painted(cx).contains("Can’t duplicate"));
+    assert!(!drawn(cx, "templates-delete"));
+}
+
+/// Detachment removes both stored-only controls. The shared focus checks must still pass and a fresh
+/// Delete on a saved copy under the same name must wait for presentation.
+#[gpui::test]
+fn detaching_a_focused_footer_requires_a_fresh_delete(cx: &mut TestAppContext) {
+    let (mut helm, cx) = open_header(cx, &templates(), None);
+    open_editor(&mut helm, "template-open-codex-deep", cx);
+    for button in ["templates-duplicate", "templates-delete"] {
+        test_support::focus_without_pressing(cx, button);
+        assert_eq!(test_support::focused_id(cx).as_deref(), Some(button));
+        push_removal(&mut helm, &templates()[1..], "codex-deep", cx);
+        assert!(!drawn(cx, button));
+        click(cx, "templates-save");
+        let (id, _) = one(&mut helm, Method::Put, "/api/templates/codex-deep");
+        push(&mut helm, &templates(), Availability::Available, cx);
+        helm.reply(id, 200, None);
+        settle(cx);
+        if button == "templates-delete" {
+            let at = test_support::center(cx, "templates-delete");
+            cx.update(|window, cx| test_support::click_before_redraw(at, window, cx));
+            settle(cx);
+            assert!(helm.commands().is_empty());
+            test_support::show_next_frame(cx);
+            click(cx, "templates-delete");
+            one(&mut helm, Method::Delete, "/api/templates/codex-deep");
+        }
+    }
 }
 
 /// The old dialog had one status line, which every save cleared; an Undo refusal must not linger under the panes as if

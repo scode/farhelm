@@ -272,23 +272,6 @@
   R-ZGZWJ / R-1K60C and add tests covering a scrolled Stop card when a tab opens from 0 to 1.
 - Execution: planned in `plans/queue/stop-card-pinned-tab-summary.md`
 
-## trailing-save-remove-newly-recreated-template.md
-
-- Outcome: `fix spec+code`
-- Assessment: Confirmed on main (`2f226eacb`) by reading `crates/gui/farhelm-gui/src/templates/dialog.rs:708-756`,
-  `templates/editor.rs:991-996, 1485-1505`, `crates/farhelm-helm/src/agent_requests.rs:3955-3988`, and
-  `store.rs:7483-7521`, not reproduced. `editor.save` re-checks live `self.stored(cx).is_some()` at click time, so if
-  the original template disappears while editing and is recreated under the same name (e.g., via an approval card while
-  the leave question is open), clicking **Save** sends a rename that permanently deletes the newly created template and
-  moves its shortcuts. Bucket: `highest`.
-- Decision: Maintainer chose "Detach the draft as a new template once the original disappears" (`fix spec+code`) on
-  2026-12-28. Update `crates/gui/farhelm-gui/src/templates/CONTRACT.md` R-Y3VFW.
-- Completion criteria: Once a readable template-catalog update shows the original template being edited has disappeared
-  (never on a failed read or disconnect), detach the open editor draft from `previous` so it becomes a new template
-  (showing that state in the editor) and both footer **Save** and the leave question create via `PUT` without ever
-  deleting or stealing shortcuts from a recreated template of the old name. Update R-Y3VFW and add tests.
-- Execution: planned in `plans/queue/save-template-recreated-original.md`
-
 ## trailing-enter-launch-agent-higher-permissions.md
 
 - Outcome: `fix spec+code`

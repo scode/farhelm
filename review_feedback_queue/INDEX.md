@@ -38,10 +38,6 @@ consequences.
   to close tabs, scroll down to read about permissions, and approve after a tab opens. The changed warning can stay
   offscreen while Allow becomes active and closes the new tab.
 
-- [`trailing-save-remove-newly-recreated-template.md`](trailing-save-remove-newly-recreated-template.md) — A user saving
-  edits under a free name after the original disappeared can unknowingly replace and remove a new template recreated
-  under the original name.
-
 - [`trailing-enter-launch-agent-higher-permissions.md`](trailing-enter-launch-agent-higher-permissions.md) — A quick
   keyboard selection and launch can start an agent before the user sees its higher permission level.
 

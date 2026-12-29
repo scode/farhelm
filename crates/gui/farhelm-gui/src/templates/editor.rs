@@ -10,8 +10,8 @@
 //!
 //! Here's the TLDR of the rules:
 //!
-//! - **What it holds.** The stored template's name it opened (`previous`, none for a new template), the draft as it
-//!   was stored (`baseline`), and the draft being edited. Save compares what it would write against the raw stored
+//! - **What it holds.** The stored name (`previous`), the stored draft (`baseline`), and the draft being edited.
+//!   New and detached drafts have no stored name and an empty baseline. Save compares against the raw stored
 //!   fields. An inferred switch, dropped workspace trust or outer whitespace in a stored model ID thus shows as
 //!   unsaved. The leave question asks only about edits the user made since opening or saving that Save would
 //!   store, so those automatic changes alone never interrupt a departure.
@@ -43,7 +43,8 @@
 //!   crate sends a command's changes, then its reply), so the list already holds a template just saved, which closes
 //!   the old dialog's gap where a reload could still lack it. While the helm reports the collection unavailable, or
 //!   before its first snapshot, a new name cannot be proven free and is refused.
-//! - **Renaming.** Keep the save on the old name's key until the reply succeeds (R-Y3VFW, R-HQ281). The editor
+//! - **Renaming.** Keep the save on the old name's key until the reply succeeds (R-Y3VFW, R-HQ281). If the source
+//!   disappears during a write, wait for the reply and detach on refusal. The editor
 //!   needs no separate shortcut writes or retry state (R-ERVXQ, R-NE523).
 //! - **Duplicate** (stored templates only) opens an unsaved copy of the template as it was opened or last saved, not of
 //!   unsaved edits, named by [`duplicate_name`] over the stored names, as a new template that needs Save.
@@ -62,7 +63,7 @@ use farhelm_proto::launcher::{
     check_new_template_name, check_template_save_values, check_template_shape,
     quick_launch_eligible,
 };
-use farhelm_proto::ui_channel::HostView;
+use farhelm_proto::ui_channel::{Availability, Collection, HostView};
 use farhelm_proto::{LaunchPermission, LaunchTarget};
 use gpui::{
     AnyElement, AnyWindowHandle, App, Context, FocusHandle, FontWeight, InteractiveElement as _,
@@ -243,9 +244,11 @@ pub(super) enum DeleteKind {
 
 /// One open template. See the module docs.
 pub(super) struct Editor {
-    /// The stored template's name this editor opened or last saved, or `None` for a new template.
+    /// The name opened or last saved, absent for a new draft or once its source disappears (R-Y3VFW).
     previous: Option<String>,
-    /// The raw stored template, or an empty template before the first save. Differences after trimming enable Save.
+    /// A rename or deletion push can beat its reply. Remember even a brief absence until we know who removed it.
+    missing_while_writing: bool,
+    /// The raw stored template, empty for new and detached drafts. Differences after trimming enable Save.
     baseline: Draft,
     /// What the editor showed on opening or just after Save. Leaving asks only when the draft differs from this and
     /// from storage after ignoring retired workspace trust ([`Editor::needs_leave_confirmation`]).
@@ -324,6 +327,7 @@ impl Editor {
                 baseline.clone()
             },
             previous,
+            missing_while_writing: false,
             baseline,
             draft,
             stored_delete: None,
@@ -344,6 +348,32 @@ impl Editor {
     /// The stored template this editor holds, by name: the list's row drawn pressed.
     pub(super) fn previous(&self) -> Option<&str> {
         self.previous.as_deref()
+    }
+
+    /// The source may reappear under the same name before a refusal arrives.
+    pub(super) fn mark_missing_while_writing(&mut self) {
+        self.missing_while_writing = true;
+    }
+
+    /// A refused write cannot account for a disappearance, even if the catalog is unreadable by now.
+    pub(super) fn take_missing_while_writing(&mut self) -> bool {
+        std::mem::take(&mut self.missing_while_writing)
+    }
+
+    /// A reused name belongs to someone else's template (R-Y3VFW). Save now creates a template, but the
+    /// leave question still measures edits against what the user opened. Even saving the same name again
+    /// needs a fresh Delete offer before the user can act on it.
+    pub(super) fn detach_deleted_original(&mut self) {
+        self.previous = None;
+        self.baseline = Draft::default();
+        self.stored_delete = None;
+        self.delete_frame.clear();
+        self.missing_while_writing = false;
+    }
+
+    /// A stale footer action must replace any earlier refusal in the visible editor status line.
+    pub(super) fn set_status(&mut self, message: &'static str) {
+        self.status = Some(said(message));
     }
 
     /// Whether a write of this editor's is in flight.
@@ -972,8 +1002,8 @@ impl Editor {
     }
 
     /// Send the checked draft in one write and tell a pending departure whether to wait for its reply.
-    /// If the catalog already lost the old template, save under the free new name as a new template (R-Y3VFW).
-    /// Otherwise a rename would keep failing on the missing source, trapping the user's edits.
+    /// The dialog has already detached any missing source. A name lookup here cannot distinguish a
+    /// replacement from the original (R-Y3VFW).
     pub(super) fn save(
         &mut self,
         catalog: Option<&[LaunchCatalogModel]>,
@@ -990,7 +1020,7 @@ impl Editor {
         }
         let template = self.draft.template();
         let (key, command) = match self.previous.as_deref() {
-            Some(old) if old != template.name && self.stored(cx).is_some() => {
+            Some(old) if old != template.name => {
                 (OpKey::template(old), rename_command(old, &template))
             }
             _ => (OpKey::template(&template.name), save_command(&template)),
@@ -1082,6 +1112,7 @@ impl Editor {
         match started {
             Ok(()) => {
                 self.writing = Some(writing);
+                self.missing_while_writing = false;
                 true
             }
             Err(not_started) => {
@@ -1091,8 +1122,8 @@ impl Editor {
         }
     }
 
-    /// Only a successful save advances the baseline. A refusal leaves the draft editable against the same
-    /// stored name and puts the helm's words in the status line. A successful deletion retires the editor.
+    /// Only a successful save advances the baseline. A refusal keeps the draft editable and leaves the
+    /// dialog to resolve any disappearance during the write. A successful deletion retires the editor.
     pub(super) fn settled(
         &mut self,
         outcome: Outcome,
@@ -1113,6 +1144,7 @@ impl Editor {
                 Ended::Saved
             }
             (Writing::Delete { undo, mark }, Outcome::Done(_) | Outcome::Accepted(_)) => {
+                self.missing_while_writing = false;
                 return Ended::Deleted { undo, mark };
             }
         };
@@ -1123,6 +1155,7 @@ impl Editor {
 
     /// The draft cannot change during a save, so it is also the new baseline for the leave question.
     fn finish_save(&mut self, name: String) {
+        self.missing_while_writing = false;
         self.draft.fields.trim_model();
         self.baseline = self.draft.clone();
         self.leave_baseline = self.draft.clone();
@@ -1130,6 +1163,25 @@ impl Editor {
     }
 
     // ---- Drawing ----------------------------------------------------------------------------------------------------
+
+    /// A refresh can turn a valid stored name into an invalid new one without a keystroke (R-WNTDZ).
+    /// A failed read proves no collision, and a pending save may have pushed its own target already.
+    pub(super) fn name_invalid(&self, cx: &App) -> bool {
+        let name = self.draft.name.as_str();
+        if self.is_writing() || self.previous() == Some(name) {
+            return false;
+        }
+        check_new_template_name(name).is_err()
+            || session::current_store(cx).is_some_and(|store| {
+                let collections = store.read(cx).collections();
+                matches!(
+                    collections
+                        .meta(Collection::Templates)
+                        .map(|meta| &meta.availability),
+                    Some(Availability::Available)
+                ) && collections.get::<LaunchTemplate>(name).is_some()
+            })
+    }
 
     /// The editor pane (`section.templates-editor`): heading, name, quick-launch line, switch, the fields it sets, the
     /// add menu, the hint and the footer with Save. `busy` is whether the dialog has any write in flight, this editor's
@@ -1180,6 +1232,7 @@ impl Editor {
         let drawn = DrawnEditor::new(weak, self, cx);
         let rows = rows::Rows {
             editor: self,
+            name_invalid: self.name_invalid(cx),
             edited_model: self.writing.is_none() && self.removal_discards(Field::Model, cx),
             edited_flags: self.writing.is_none() && self.removal_discards(Field::Permissions, cx),
             drawn: &drawn,
@@ -1291,6 +1344,9 @@ impl Editor {
             .justify_between()
             .child(
                 div()
+                    .id("templates-editor-title")
+                    .role(Role::Label)
+                    .aria_label(title)
                     .text_size(px(HEADING_TEXT))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(theme::color(palette.fg_0))
@@ -1298,6 +1354,9 @@ impl Editor {
             )
             .children(self.dirty().then(|| {
                 div()
+                    .id("templates-unsaved")
+                    .role(Role::Label)
+                    .aria_label("Unsaved changes")
                     .debug_selector(|| "templates-unsaved".into())
                     .text_size(metrics::TEXT_SM)
                     .text_color(theme::color(palette.warn))

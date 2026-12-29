@@ -58,9 +58,10 @@ to this module. The eligibility fold `stacked_quick_launch_eligible` is the prot
 
 - R-TY8RF: Accepted gap: `PUT` template writes stay last-write-wins and the editor's name checks take no atomic
   cross-client reservation. The helm refuses to overwrite an existing destination on `POST /api/template-rename`.
-- R-Y3VFW: A template rename sends one atomic helm request with the old name, new name and draft fields. Only an old
-  template already gone from the pushed catalog falls back to a plain save. The editor refuses a taken name, and the
-  helm checks again on rename (race on a plain save: R-TY8RF).
+- R-Y3VFW: A rename sends both names and the draft in one atomic helm request. Editor and helm both check the new name
+  is free. A readable disappearance permanently detaches the draft unless a pending editor write succeeds. After a
+  successful save, check the saved name again before leaving. A detached draft saves by PUT under a free name (R-TY8RF).
+  Once detached, Save never renames a replacement or moves its shortcuts, and a pending Delete never removes it.
 - R-TZWDV: The editor checks a new or changed name against the pushed templates collection; while it is unavailable or
   not yet received, a new name cannot be proven free and save is refused.
 - R-95N90: Delete acts only after the enabled button and its label appeared together for the same editor and stored
@@ -161,15 +162,33 @@ enforced_by: review
 
 Renaming a stored template sends one atomic helm rename (`POST /api/template-rename`) carrying the old name, new name
 and draft fields (R-HQ281). On failure the helm leaves templates and shortcuts unchanged and the editor keeps the draft
-against the old name, ready for the user to retry. The editor refuses a name another template already has (R-TZWDV) and
-the helm checks again on rename. If the old template disappeared from the pushed catalog before Save, Save writes the
-draft as a new template via `PUT` once the catalog shows the new name is free.
+against the old name for retry unless the editor saw the original disappear. The editor refuses a name another template
+already has (R-TZWDV) and the helm checks again on rename.
+
+Once a readable catalog update shows the open template has disappeared, the editor keeps the draft as a new template. An
+unavailable catalog or disconnect does not count. During a write, remember the disappearance until the reply. Detach on
+refusal. A successful rename or deletion retires the old name itself. After a successful save, check the saved name
+against the current catalog before acting on a pending departure.
+
+Reusing the old name never reconnects the draft. Both the footer and leave question save it with `PUT` once the catalog
+shows its name is free. Neither can rename a replacement or move its shortcuts. An outstanding deletion confirmation
+cannot delete the replacement.
 
 enforced_by: test:editor_tests.rs::a_rename_with_both_shortcuts_sends_one_save,
 test:fields_tests.rs::the_open_name_always_saves_and_a_rename_must_be_free,
 test:editor_tests.rs::a_refused_rename_keeps_the_draft_and_the_list_refusal,
 test:editor_tests.rs::a_rename_succeeds_without_readable_preferences,
-test:editor_tests.rs::a_missing_source_before_save_creates_the_new_template
+test:editor_tests.rs::a_missing_source_before_save_creates_the_new_template,
+test:editor_tests.rs::footer_save_leaves_a_recreated_template_alone,
+test:editor_tests.rs::detached_clean_draft_cannot_overwrite_its_replacement,
+test:editor_tests.rs::failed_read_keeps_the_rename_source,
+test:editor_tests.rs::refused_rename_remembers_an_intervening_deletion,
+test:leave_tests.rs::leave_save_observes_a_deletion_between_frames,
+test:leave_tests.rs::deleted_rename_target_detaches_before_departure,
+test:leave_tests.rs::permanent_delete_cannot_follow_a_reused_name,
+test:leave_tests.rs::stale_duplicate_keeps_edited_draft,
+test:leave_tests.rs::discard_cannot_duplicate_a_missing_original,
+test:leave_tests.rs::detaching_a_focused_footer_requires_a_fresh_delete
 
 ### R-TZWDV: The editor checks names against the pushed collection
 
