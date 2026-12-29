@@ -86034,3 +86034,20 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: change `okortzytwsorotkolrxvzmznlxkkzzxw`, bookmark
   `plan/cross-project-sandbox-name/01-longer-sandbox-suffix`,
   [#7277](https://github.com/scode/farhelm/pull/7277/changes).
+
+## trailing-reboot-during-catch-up-loses.md
+
+- Outcome: `fix code`
+- Assessment: Confirmed on main (`2f226eacb`) by reading
+  `crates/farhelm-supervisor/src/service/direct_stream.rs:233-247`,
+  `crates/gui/farhelm-gui/src/direct_agent/view.rs:4103-4140, 4247-4251, 4379-4380, 4570`, `transcript.rs:936`, and
+  `session_pane/card.rs:475-550`, not run live. Waiting until `Prompts { last: true }` to call `remember_queue` drops a
+  complete waiting queue that already arrived in `Snapshot` if the host reboots mid-catch-up. Bucket: `highest`.
+- Decision: Maintainer chose "Save the waiting queue for reboot recovery as soon as it arrives" (`fix code`) on
+  2026-12-28 (chosen because the fix is tiny and simple).
+- Completion criteria: Call `waiting.replace_messages(&snapshot.queued_prompts)` (including when empty) as soon as
+  `Snapshot` is applied in `direct_agent/view.rs`, while keeping `forget_returned` on `Prompts { last: true }` and live
+  updates. Add a regression test covering a disconnect/reboot after `Snapshot` and before `Prompts { last: true }`.
+- Execution: change `oowqmutxswoulvrytlzllpxrzrvzlpyt`, bookmark
+  `plan/reboot-during-chat-catch-up/01-save-queue-on-snapshot`,
+  [#7272](https://github.com/scode/farhelm/pull/7272/changes).

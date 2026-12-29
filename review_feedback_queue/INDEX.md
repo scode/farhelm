@@ -19,10 +19,6 @@ consequences.
 - [`trailing-completed-replacement-clear-receive-held.md`](trailing-completed-replacement-clear-receive-held.md) — A
   message typed during a clear that fails can be sent automatically into a different viewer's new conversation.
 
-- [`trailing-reboot-during-catch-up-loses.md`](trailing-reboot-during-catch-up-loses.md) — If a host reboots after
-  sending the queue but before finishing reconnect, the interruption card can omit the latest messages and offer stale
-  ones instead.
-
 - [`trailing-recording-delivered-history-loses-local.md`](trailing-recording-delivered-history-loses-local.md) — Edit a
   recalled prompt while a voice upload finishes and Farhelm can delete the saved recording even though the audio never
   reached the current draft. Quitting then loses the in-app way back to it.

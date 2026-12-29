@@ -4196,10 +4196,17 @@ impl DirectAgentView {
         {
             self.answering = None;
         }
-        // Queue changes always arrive as full replacements, including dispatch and retraction.
-        // A live event belongs to this attachment's complete snapshot, even for an unknown run.
-        if let DirectAgentOutput::QueueUpdated { prompts, .. } = &output {
-            self.remember_queue(prompts);
+        match &output {
+            // The queue is complete already (R-6A50T, R-F20D9). Save it in case the link
+            // drops here. The transcript still holds the previous attachment's returns,
+            // so filtering now could remove a message from the new queue.
+            DirectAgentOutput::Snapshot(snapshot) => self
+                .waiting
+                .borrow_mut()
+                .replace_messages(&snapshot.queued_prompts),
+            // A live replacement can use this attachment's returns, even for an unknown run.
+            DirectAgentOutput::QueueUpdated { prompts, .. } => self.remember_queue(prompts),
+            _ => {}
         }
         let was_open = self.closed().is_none();
         // A handler on the outgoing frame can fire before the new rows are drawn.
@@ -4485,8 +4492,8 @@ impl DirectAgentView {
         self.waiting
             .borrow_mut()
             .observe_initial(&ledger, Some(&parts.record), loss, cx);
-        // An interrupted catch-up must not overwrite the last complete observation.
-        self.remember_queue(self.transcript.held());
+        // Only now can we remove returned IDs from the queue saved at the snapshot.
+        self.forget_returned(&mut self.waiting.borrow_mut());
         self.recall
             .borrow_mut()
             .reconcile(&self.transcript, &self.outbox.borrow(), true);
