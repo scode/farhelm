@@ -1625,6 +1625,11 @@ Glob and Grep need a pattern. Preserve an omitted search path. Require nonempty 
 path and Grep filters. Grep also accepts its output mode, boolean flags and nonnegative integer context, offset and
 limit options.
 
+NotebookEdit requires an absolute notebook path and the complete source string, even on deletion. Replacement (the
+default) and deletion need a cell ID. Insertion needs a cell type and can omit the ID to insert at the beginning. Accept
+only `code` or `markdown` when a type is supplied. A supplied ID must be nonempty, free of control characters and at
+most 256 bytes.
+
 Built-in Bash needs a nonblank command without NUL. Accept an optional description, background flag and positive integer
 timeout in milliseconds up to 600000 (7200000 in the background). Decline requests to disable the sandbox or allow
 additional domains. Explain that the command may run outside the session folder.
@@ -1852,6 +1857,7 @@ test:claude/requests.rs::permission_charges_the_displayed_action, test:claude/mo
 test:claude/mod.rs::root_approval_joins_the_start_in_either_order,
 test:claude/mod.rs::approval_keeps_the_complete_input, test:claude/requests.rs::bash_approval_requires_a_known_shape,
 test:claude/requests.rs::bash_refusal_keeps_domains_private,
+test:claude/requests.rs::notebook_approval_requires_a_target,
 test:claude/requests.rs::file_approval_requires_a_known_shape,
 test:claude/requests.rs::search_approval_requires_a_known_shape,
 test:claude/mod.rs::retiring_root_approval_preserves_child, test:claude/mod.rs::root_denials_precede_the_next_prompt,

@@ -1060,6 +1060,15 @@ pub(crate) mod tests {
             ("Grep", json!({"pattern":"x","-C":0})),
             ("Grep", json!({"pattern":"x","context":2})),
             (
+                "NotebookEdit",
+                json!({"notebook_path":"/work/a.ipynb","edit_mode":"insert",
+                "cell_type":"markdown","new_source":"# Title\nBody"}),
+            ),
+            (
+                "NotebookEdit",
+                json!({"notebook_path":"/work/a.ipynb","cell_id":"a","new_source":""}),
+            ),
+            (
                 "Bash",
                 json!({"command":"pwd\npwd","description":"First line only",
                 "run_in_background":true,"timeout":700000,"dangerouslyDisableSandbox":false,
