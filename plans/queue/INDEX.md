@@ -13,7 +13,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [in-flight 6def02] `resize-scrollback-surplus.md` — Stop blank-screen clears from evicting resize scrollback surplus and cap live resize surplus at 1,000,000 cells.
 - [in-flight 1fdb1e] `ctrl-c-cancel-turn-commands.md` — Keep Ctrl+C from cancelling a chat turn while a minimized blocking question still shows on screen.
 - [in-flight 9be5bf] `idle-chat-stop-reject-message.md` — Reject incoming chat messages once Stop passes its idle check.
-- [pending] `rename-preserves-status-loss.md` — Preserve the permanent status-loss mark across late rename replies.
+- [in-flight 5703f0] `rename-preserves-status-loss.md` — Preserve the permanent status-loss mark across late rename replies.
 - [pending] `trash-delete-all-snapshot.md` — Bind Trash Delete all controls to their presented checkout batches.
 - [pending] `cross-project-sandbox-name.md` — Lengthen generated Tensorlake sandbox name suffixes from 4 to 12 hex characters.
 - [pending] `reboot-during-chat-catch-up.md` — Save queued chat messages for reboot recovery as soon as a reconnecting session receives them.
