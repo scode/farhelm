@@ -1,6 +1,6 @@
 +++
 participants = ["crates/farhelm","crates/farhelm/src/agent","crates/farhelm/src/hook","crates/farhelm/src/uninstall","packaging/installer","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/agent_kind","crates/farhelm-proto/src/launch","crates/farhelm-supervisor/src/procs","crates/farhelm-supervisor/src/service/capture","crates/farhelm-supervisor/src/installation","crates/farhelm-supervisor/src/hosts","crates/farhelm-supervisor/src/direct_agent","crates/terminal-host","crates/agent-host","crates/farhelm-terminal-emulator","crates/farhelm-helm/src/agent_requests","crates/farhelm-helm/src/launches","crates/farhelm-helm/src/sessions","crates/farhelm-helm/src/provisioning","crates/farhelm-supervisor/src/service/core","crates/farhelm-supervisor/src/service/core/host_launch","crates/farhelm-supervisor/src/service/core/host_handover","crates/farhelm-supervisor/src/store","crates/farhelm-desktop","packaging","crates/farhelm-supervisor/src/hosts/terminal","crates/farhelm-supervisor/src/service/core/vendor"]
-parts = ["sessions-restart","durability-and-upgrades","agent-integration","agent-cli-core","terminal-core","harness-goose","harness-pi","harness-omp","agent-cli-launch","agent-cli-environments","templates","harness-cursor","harness-grok","harness-antigravity","direct-agents"]
+parts = ["sessions-restart","durability-and-upgrades","agent-integration","agent-cli-core","terminal-core","harness-goose","harness-pi","harness-omp","harness-claude","agent-cli-launch","agent-cli-environments","templates","harness-cursor","harness-grok","harness-antigravity","direct-agents"]
 +++
 
 # What running sessions hold across versions
@@ -19,8 +19,9 @@ binds any change to the host or to code that starts or talks to one. The agent h
 - R-A2BX8: A newer `farhelm` must accept everything a running or resumable session was handed and will hand back; these
   values are a compatibility surface held to wire-format care (the surfaces are listed in detail).
 - R-9GJ9F: The injected hook command line outlives the binary that wrote it, so newer binaries must keep accepting it.
-- R-KGEXY: Every path a session holds (hook program, reporter variables, PATH entry, `-e` asset, supervisor socket) must
-  keep naming a working `farhelm` or file; nothing may move or remove one while a session can reach it.
+- R-KGEXY: Every path a session holds (hook program, reporter variables, PATH entry, `-e` asset, Claude adapter,
+  supervisor socket) must keep naming a working `farhelm` or file; nothing may move or remove one while a session can
+  reach it.
 - R-SNEXS: Supervisor-private state (database, launch records, scope unit names) follows its own migration and adoption
   rules, and terminal and agent hosts have their own permanent surfaces, outside this surface.
 - R-PR8CE: The supervisor's `LaunchSpec` JSON under `launch/` and its status file are outside the surface: in the Mac
@@ -76,8 +77,10 @@ state its part of the surface:
   versioned report files they write: R-P6AC4, R-ESFX7, R-WH6NC, R-HP63B
   (`crates/farhelm-supervisor/src/service/capture`), and R-9GJ9F here.
 - Goose's stored reporter declaration: R-4XC14 (`crates/farhelm-supervisor/src/agent_kind`).
-- The Pi and OMP reporters, their hook JSON and their materialized `-e` assets: R-TA0BV
-  (`crates/farhelm-supervisor/src/agent_kind`).
+- The Pi and OMP reporters, their hook JSON and their materialized `-e` assets, and the Claude (Farhelm) adapter and its
+  stdio protocol: R-TA0BV (`crates/farhelm-supervisor/src/agent_kind`). A replacement supervisor can inherit a live Node
+  process with unanswered requests. Version 1 uses one UTF-8 JSON object per line, at most 1 MiB including LF, with
+  `v: 1` in both directions.
 - The environment a launch sets, including the `farhelm` directory first on `PATH`: R-EMBB6, R-3SVDF
   (`crates/farhelm-supervisor/src/launch`).
 - What agents were taught (`farhelm spawn`, the `farhelm agent` verbs, their flags, aliases and the output agents read):
@@ -98,7 +101,10 @@ permanent surfaces in its CONTRACT, R-D5JYH and the rules it governs, with R-7T2
 Why: sessions outlive the binary that started them, nothing re-issues their values, and the protocol hello does not
 help, since no handshake stands between a session's command line and the program it ends up running.
 
-enforced_by: check:scripts/test-install-sh.sh, review
+enforced_by: check:scripts/test-install-sh.sh,
+test:crates/farhelm-supervisor/src/pi_extension.rs::claude_adapter_keeps_other_versions_and_refuses_collisions,
+test:crates/farhelm-supervisor/src/direct_agent/claude/wire.rs::v1_commands,
+test:crates/farhelm-supervisor/src/direct_agent/claude/wire.rs::v1_frames, review
 
 ### R-9GJ9F: Injected hook command lines outlive their writer
 
@@ -108,9 +114,9 @@ enforced_by: review
 
 ### R-KGEXY: Held paths keep naming a working farhelm
 
-Every path among those values (the hook's program, the reporter variables, the `PATH` entry, the `-e` asset, the
-supervisor socket) must keep naming a working `farhelm` or file after an update. An installer, a change of layout, or a
-cleanup of old versions may not move or remove one while a session can still reach it.
+Every path among those values (the hook's program, the reporter variables, the `PATH` entry, the `-e` asset, the Claude
+adapter, the supervisor socket) must keep naming a working `farhelm` or file after an update. An installer, a change of
+layout, or a cleanup of old versions may not move or remove one while a session can still reach it.
 
 enforced_by: test:crates/farhelm-supervisor/src/installation/install/tests.rs::a_busy_or_running_version_is_kept,
 test:crates/farhelm/tests/version_lock_forwarder.rs::a_program_started_through_the_forwarder_holds_its_version_while_it_runs,
