@@ -85989,3 +85989,29 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: change `kzklqkmonsyqwxkstqsxuopxsqrrvlzn`, bookmark
   `plan/rename-preserves-status-loss/01-preserve-unknown-authoritative-on-mutation-merge`,
   [#7274](https://github.com/scode/farhelm/pull/7274/changes).
+
+## trailing-trash-delete-all-rebuilds-checkout.md
+
+- Outcome: `fix code`
+- Assessment: Confirmed on main (`2f226eacb`) by reading
+  `crates/gui/farhelm-gui/src/trash/dialog.rs:205-268, 546-565, 777, 898` and `trash/listing.rs:250-311`, not
+  reproduced. `Handles::ask` for Delete all and Delete all on `<host>` captures only `Option<i64>` (unlike row Delete
+  ten lines below, which uses `ShownAction`) and `TrashDialog::ask` rebuilds batches from live `snapshot(cx)` without
+  checking `self.settled`, allowing a refresh before the press to substitute different checkouts under identical
+  host/count/size totals. Contradicts `crates/gui/farhelm-gui/src/prompt/CONTRACT.md` R-DT3YT ("The same rule (act on
+  what was shown) starts at the control that asks the question or sends the request directly, not at the question
+  alone.") and R-2TZ5M ("Beyond the shown-frame check (R-TS3VJ), live state may also refuse a missing or unavailable
+  target, for every control that asks a question or sends a request... A question or request that goes ahead uses the
+  snapshot that admitted the press."). Bucket: `highest`.
+- Decision: Recorded on 2026-12-28 without asking, under `review_feedback_queue/.agents/triage.md`, "Preparing each
+  item": R-DT3YT and R-2TZ5M state the required behavior directly with no `open-question:`, HEAD contradicts them, and
+  the fix follows the sibling `ShownAction` pattern in the same file.
+- Completion criteria: Bind Delete all and Delete all on `<host>` to the presented batches (hosts, incarnations, and
+  eligible checkout IDs) via `ShownAction`, refuse the press if the live eligible set or host incarnation changed (or is
+  unsettled) while preserving `R-ADFJ2` exclusion of ongoing removals, and add tests covering a listing refresh
+  substituting checkouts with identical totals before the press. If this takes more than about 100 lines of diff (code,
+  tests, and docs, not counting `TRIAGE_OUTCOMES.md`, the queue removal, or the changelog fragment), block and bring the
+  item back to the user.
+- Execution: change `kzmkllnmouqtnsrwrznvmytlzrunwsqz`, bookmark
+  `plan/trash-delete-all-snapshot/01-bind-bulk-trash-batches`,
+  [#7271](https://github.com/scode/farhelm/pull/7271/changes).

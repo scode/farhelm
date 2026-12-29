@@ -1063,12 +1063,12 @@ fn a_recheck_leaves_other_hosts_deletes_usable(cx: &mut TestAppContext) {
 
 /// Why this matters: the button a keyboard user has reached must not lose focus because its host is read again
 /// (R-1AA63), and a press must still not act on a button that is unavailable. An unchanged answer starts no pause, so
-/// an entry's Delete must also ignore an Enter pressed before the user was shown the button
+/// both controls must ignore an Enter pressed before the user was shown the button
 /// available again (R-G9KB0).
 ///
 /// Specified, with the local host removing `b` and focus on `a`'s Delete, then on that host's "Delete all on": during
 /// the recheck focus stays on the button, which cannot be pressed, and Enter does nothing. Once the same rows come back
-/// focus is still there. An Enter on `a`'s Delete before the frame showing it available was presented opens nothing,
+/// focus is still there. An Enter before the frame showing it available was presented opens nothing,
 /// then or later. The next Enter opens the right question with the right default.
 #[gpui::test]
 fn a_focused_button_keeps_focus_through_its_hosts_recheck(cx: &mut TestAppContext) {
@@ -1093,16 +1093,103 @@ fn a_focused_button_keeps_focus_through_its_hosts_recheck(cx: &mut TestAppContex
         test_support::settle(cx);
         assert_eq!(focused_id(cx).as_deref(), Some(control), "after the read");
         assert!(pressable(&frame(cx), control), "{control} is back");
-        if control == "trash-entry-delete-1-a" {
-            // Raw input: the shared helper would present the frame first.
-            cx.simulate_keystrokes("enter");
-            test_support::show_next_frame(cx);
-            assert!(take(&mut helm).is_empty(), "not presented yet");
-            assert!(!test_support::drawn(cx, "prompt-confirm"));
-        }
+        // Raw input: the shared helper would present the frame first.
+        cx.simulate_keystrokes("enter");
+        test_support::show_next_frame(cx);
+        assert!(take(&mut helm).is_empty(), "not presented yet");
+        assert!(!test_support::drawn(cx, "prompt-confirm"));
         test_support::keys(cx, "enter");
         assert_eq!(focused_id(cx).as_deref(), Some(default));
         assert!(take(&mut helm).is_empty());
+    }
+}
+
+/// Swap the measured checkout without changing totals. Neither the old listener nor
+/// an unpresented redraw may ask to delete its replacement. A second swap during
+/// a click must defeat even the new, presented listener. A fresh press must work.
+#[gpui::test]
+fn bulk_delete_waits_for_the_replacement_to_be_shown(cx: &mut TestAppContext) {
+    for control in ["trash-delete-all", "trash-host-delete-1"] {
+        let (mut helm, button, cx) = opened(cx);
+        tab_to(cx, control);
+        test_support::show_next_frame(cx);
+        let at = test_support::center(cx, control);
+        let swap = |id: &str, cx: &mut gpui::App| {
+            button.update(cx, |button, cx| {
+                let host = button.current.current(cx).hosts.get_mut(&1).unwrap();
+                let listing = host.listing.as_mut().unwrap().as_mut().unwrap();
+                Rc::make_mut(listing).checkouts[0].id = id.into();
+                cx.notify();
+            });
+        };
+        cx.update(|window, cx| {
+            swap("new", cx);
+            test_support::click_before_redraw(at, window, cx);
+        });
+        test_support::settle(cx);
+        assert!(!test_support::drawn(cx, "prompt-confirm"), "{control}");
+        assert_eq!(focused_id(cx).as_deref(), Some(control));
+        assert!(pressable(&frame(cx), control));
+        cx.simulate_keystrokes("enter");
+        test_support::show_next_frame(cx);
+        assert!(!test_support::drawn(cx, "prompt-confirm"), "{control}");
+        let at = test_support::center(cx, control);
+        cx.simulate_mouse_down(at, gpui::MouseButton::Left, gpui::Modifiers::none());
+        cx.update(|_, cx| swap("next", cx));
+        test_support::show_next_frame(cx);
+        assert!(pressable(&frame(cx), control));
+        assert_eq!(at, test_support::center(cx, control));
+        cx.simulate_mouse_up(at, gpui::MouseButton::Left, gpui::Modifiers::none());
+        test_support::settle(cx);
+        assert!(!test_support::drawn(cx, "prompt-confirm"), "{control}");
+        test_support::click(cx, control);
+        test_support::click(cx, "prompt-confirm");
+        assert_eq!(deletes(&take(&mut helm))[0].1["ids"], json!(["next", "b"]));
+    }
+}
+
+/// Even identical IDs cannot authorize a different connection. Keep its listing ready
+/// to distinguish that refusal from the one while a read is still pending.
+#[gpui::test]
+fn bulk_delete_rechecks_the_host_before_redraw(cx: &mut TestAppContext) {
+    for control in ["trash-delete-all", "trash-host-delete-1"] {
+        for (pending, incarnation) in [(false, 1), (true, 1), (false, 2)] {
+            let (_helm, button, cx) = opened(cx);
+            tab_to(cx, control);
+            test_support::show_next_frame(cx);
+            assert!(pressable(&frame(cx), control));
+            let at = test_support::center(cx, control);
+            cx.update(|window, cx| {
+                if incarnation != 1 {
+                    use farhelm_helm_client::collections::decode_changes;
+                    let mut host = local();
+                    host.incarnation = incarnation;
+                    let state = crate::hosts::tests::hosts(&[host, remote(), down()]);
+                    let change = decode_changes(CollectionChanges {
+                        collection: Collection::Hosts,
+                        meta: state.meta,
+                        upsert: state.entries,
+                        remove: vec![],
+                    })
+                    .unwrap();
+                    let store = session::current_store(cx).unwrap();
+                    store.update(cx, |store, cx| store.apply(&change, cx));
+                }
+                button.update(cx, |button, cx| {
+                    let host = button.current.current(cx).hosts.get_mut(&1).unwrap();
+                    host.incarnation = incarnation;
+                    host.loading = pending;
+                    let live = button.snapshot(cx);
+                    assert_eq!(live.hosts[0].pending, pending);
+                    assert_eq!(live.hosts[0].batch().is_some(), !pending);
+                });
+                test_support::click_before_redraw(at, window, cx);
+            });
+            test_support::settle(cx);
+            let asked = test_support::drawn(cx, "prompt-confirm");
+            let unchanged = !pending && incarnation == 1;
+            assert_eq!(asked, unchanged, "{control} {pending} {incarnation}");
+        }
     }
 }
 

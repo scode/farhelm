@@ -16,10 +16,6 @@ consequences.
 - [`cross-project-pending-host-name.md`](cross-project-pending-host-name.md) — A rare name collision after forgetting a
   host can delete that old sandbox and its sessions while leaving the intended sandbox untracked.
 
-- [`trailing-trash-delete-all-rebuilds-checkout.md`](trailing-trash-delete-all-rebuilds-checkout.md) — If Trash
-  refreshes before Delete all opens its question, different checkouts could be deleted under identical totals. The
-  timing of that substitution remains unverified.
-
 - [`trailing-guarded-desktop-stop-accept-turn.md`](trailing-guarded-desktop-stop-accept-turn.md) — Stopping an idle
   direct agent without confirming work can end a prompt the session accepts while Stop is pending.
 
