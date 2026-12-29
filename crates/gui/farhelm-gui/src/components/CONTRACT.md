@@ -57,7 +57,8 @@ host text (`crates/gui/farhelm-gui/src/host_text.rs`), and the ticker with local
 
 - R-7KPFS: Host-supplied text is its own type (`HostText`) from the moment it is decoded.
 - R-BHA03: Only one element draws host text, escaping hidden characters and isolating direction with the escape table
-  shared with the CLI, the only framework-free GUI piece the CLI shares (terminal grid content excepted).
+  shared with the CLI, the only framework-free GUI piece the CLI shares (terminal grid content excepted). Text drawn
+  with its line breaks kept has each line escaped and isolated on its own (which text, in detail).
 - R-3K9DF: Host text yields only its escaped spellings, its raw value and its plain stretches to act on; an escaped
   spelling never becomes a saved value. A launcher or template editor field that R-YQCPT names shows hidden characters
   spelled out and reads each complete spelling back as its character, for as long as that rule says. A direct agent's
@@ -189,10 +190,18 @@ characters and isolates text direction, using one escape table shared with the c
 `crates/farhelm-proto/src/text.rs`; of the GUI's framework-free pieces only this table is shared with the CLI). It
 covers host-authored text shown anywhere outside the terminal, link disclosures and accessible names included.
 
+A line feed is spelled out like any other control character unless the caller asks to keep line breaks. Callers ask only
+for text that is meant to have lines, such as a failure's output, a sign-in question (R-D1FSJ), a saved post-clone
+command or an approval card's long text. Each line then goes through the same table and its own isolate, and everything
+else, a lone carriage return included, stays spelled out. A name, path or other one-line value shown on its own never
+keeps a line break, and neither does a notice that is one sentence naming a path, since the rest could pose as a line of
+the app's own. A value quoted inside a failure's output follows that output.
+
 Exception: terminal grid content keeps its own rendering contract.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/host_text.rs::every_spoofing_string_is_shown_escaped_and_kept_raw_for_editing,
+test:crates/gui/farhelm-gui/src/host_text.rs::host_lines_escape_and_isolate_each_line_of_output,
 test:crates/gui/farhelm-gui/src/hosts/tests.rs::host_text_is_drawn_escaped,
 test:crates/gui/farhelm-gui/src/session_list/tests.rs::a_rows_host_text_is_painted_and_named_escaped,
 test:crates/farhelm/src/render.rs::a_hidden_selector_in_a_cell_is_escaped_and_an_emoji_is_not, review

@@ -658,7 +658,7 @@ fn submit(removal: &Removal, attempt: Option<Attempt>, origin: Origin, cx: &mut 
 fn refused_line(words: &HostText) -> HostSentence {
     HostSentence::new("host-remove-refused")
         .text(REFUSED_LEAD_IN)
-        .host(words)
+        .host_lines(words)
 }
 
 /// The old dialog's refusal summary, which here leads the reason since the question's summary is frozen as it opened.

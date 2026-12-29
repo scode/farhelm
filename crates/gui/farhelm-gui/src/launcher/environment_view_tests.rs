@@ -503,7 +503,8 @@ fn new_container(
 /// Specified: with `web` chosen on host1, the note says "Checking build status…" while the helm has sent no places, and
 /// "This recipe isn't available on host1" when it has sent them without `web` there; then "Builds on first launch here (a
 /// few minutes)" for a place with nothing built and nothing building; "Ready on host1" once it is ready; and a failed
-/// Rebuild's reason instead of that, though the previous image is still ready.
+/// Rebuild's reason instead of that, though the previous image is still ready. The visible and spoken
+/// note keep the error and the explanation of what happens next on separate lines.
 #[gpui::test]
 fn the_note_follows_the_recipe_place(cx: &mut TestAppContext) {
     let mut unanswered = cx.new_app();
@@ -527,7 +528,7 @@ fn the_note_follows_the_recipe_place(cx: &mut TestAppContext) {
         name_of(cx, "launcher-place-note").as_deref(),
         Some("Ready on host1")
     );
-    const FAILED: &str = "Rebuild failed: no such package. New sessions use the previous image.";
+    const FAILED: &str = "Rebuild failed: no such package.\nNew sessions use the previous image.";
     push_place(
         &mut helm,
         cx,
@@ -537,6 +538,8 @@ fn the_note_follows_the_recipe_place(cx: &mut TestAppContext) {
         },
     );
     assert_eq!(name_of(cx, "launcher-place-note").as_deref(), Some(FAILED));
+    let painted = crate::session_list::tests::painted(&test_support::frame(cx)).join("\n");
+    assert!(painted.contains(FAILED), "{painted}");
 }
 
 /// A failed read says nothing about the recipe, so it must neither look like an answer still to come nor claim that the

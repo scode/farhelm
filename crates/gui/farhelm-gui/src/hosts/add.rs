@@ -559,7 +559,7 @@ impl Problem {
     /// The problem appended to the empty `line`, each host value its own part.
     pub(super) fn sentence(self, line: HostSentence) -> HostSentence {
         match self {
-            Problem::Helm(words) => super::diagnostic_lines(line, words.raw()),
+            Problem::Helm(words) => line.host_lines(&words),
             Problem::App(words) => line.text(words),
             Problem::Unreadable(error) => line.text(UNREADABLE).host(&error),
         }
@@ -1216,10 +1216,7 @@ impl AddHostDialog {
                         dialog.set_read_only(false, cx);
                         match result {
                             Ok(()) => dialog.request(replay, asks_before_setup, handle, cx),
-                            Err(reason) => {
-                                dialog.problem =
-                                    Some(super::diagnostic_lines(error_line(), reason.raw()))
-                            }
+                            Err(reason) => dialog.problem = Some(error_line().host_lines(&reason)),
                         }
                         cx.notify();
                     });

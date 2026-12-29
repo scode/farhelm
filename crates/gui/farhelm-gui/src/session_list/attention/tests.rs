@@ -2163,7 +2163,11 @@ fn failed_deletes_show_the_reason_and_open_hosts_for_retry(cx: &mut TestAppConte
 #[gpui::test]
 fn delete_failures_are_escaped_in_the_row_name_and_help(cx: &mut TestAppContext) {
     let (mut fake, cx) = open(cx, &[], &[], &[], true);
-    for &(raw, shown) in SPOOFING_CORPUS {
+    // Only single-line reasons use the standalone label. The next test covers the LF case.
+    for &(raw, shown) in SPOOFING_CORPUS
+        .iter()
+        .filter(|(raw, _)| !raw.contains('\n'))
+    {
         let host = troubled(2, deleting(Some(raw)), Some("delivery refused"), None);
         push_hosts(&mut fake, &[host], &[], cx);
         let open = "host-attention-open-2";
@@ -2195,6 +2199,42 @@ fn delete_failures_are_escaped_in_the_row_name_and_help(cx: &mut TestAppContext)
         cx.simulate_mouse_move(away, None, Modifiers::none());
         test_support::advance(cx, crate::layers::HOVER_DELAY);
     }
+}
+
+/// The row and its tooltip draw the same failure through different paths. Both must show
+/// the command output on separate lines and keep it together in the control's name.
+#[test]
+fn a_delete_failure_keeps_both_lines_in_the_row_name_and_help() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let host = troubled(
+            2,
+            deleting(Some("one\ntwo")),
+            Some("delivery refused"),
+            None,
+        );
+        let (_fake, cx) = open(cx, &[host], &[], &[], true);
+        let open = "host-attention-open-2";
+        let expected =
+            "env: Delete failed — one\ntwo; Credentials not delivered; open Hosts for details";
+        let nodes = frame(cx);
+        assert_eq!(label(&nodes, open), expected);
+        assert_eq!(hover_help(cx, open).as_deref(), Some(expected));
+        let help = frame(cx);
+        for painted in [
+            texts_within(&nodes, open),
+            texts_within(&help, "host-attention-help-2"),
+        ] {
+            let top = |part| {
+                painted
+                    .iter()
+                    .find(|line| paints_isolated(&line.text, part))
+                    .unwrap_or_else(|| panic!("missing {part:?} in {painted:?}"))
+                    .bounds
+                    .top()
+            };
+            assert!(top("one") < top("two"));
+        }
+    });
 }
 
 /// An empty error still means deletion failed. Keep Details available without adding an

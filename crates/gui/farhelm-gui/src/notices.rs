@@ -335,10 +335,11 @@ impl WaitingLaunch {
         use LaunchAction::{Replace, Restart, Start};
         let words = HostSentence::new(self.kind.id());
         if let Some(detail) = &self.detail {
-            return match &self.name {
-                Some(name) => words.text("“").host(name).text("” — ").host(detail),
-                None => words.host(detail),
+            let words = match &self.name {
+                Some(name) => words.text("“").host(name).text("” — "),
+                None => words,
             };
+            return words.host_lines(detail);
         }
         match self.kind {
             LaunchNotice::NotStarted => match (self.reason, self.action) {

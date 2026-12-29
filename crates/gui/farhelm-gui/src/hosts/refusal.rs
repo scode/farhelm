@@ -244,10 +244,7 @@ impl Render for RefusalDialog {
                     .text_color(theme::color(palette.danger))
                     .child("Couldn't complete this action"),
             );
-        let reason = super::diagnostic_lines(
-            HostSentence::new("host-refusal-reason"),
-            refusal.reason.raw(),
-        );
+        let reason = HostSentence::new("host-refusal-reason").host_lines(&refusal.reason);
         let copy = crate::components::copy_button(
             "host-refusal-copy",
             "Copy",

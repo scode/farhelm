@@ -4235,12 +4235,12 @@ impl Render for Launcher {
                     .as_ref()
                     .is_some_and(|refused| refused.may_still_start || refused.complete) =>
             {
-                Some(HostSentence::new("launcher-refusal-words").host(words))
+                Some(HostSentence::new("launcher-refusal-words").host_lines(words))
             }
             (_, Some(words)) => Some(
                 HostSentence::new("launcher-refusal-words")
                     .text(format!("{lead} "))
-                    .host(words)
+                    .host_lines(words)
                     .text(self.refusal_suffix()),
             ),
             _ => None,

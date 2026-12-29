@@ -847,7 +847,8 @@ fn only_rowless_helpers_with_matching_names_omit_the_unpushed_work_warning(
 /// the row, so the user can retry ("retryable failure"). Specified: Delete on a leftover without a host row asks
 /// a question naming it, with focus on Cancel and nothing sent; Cancel closes it with nothing sent; Delete
 /// container sends `DELETE /api/container-orphans` with that place and id, while Refresh takes no press; the helm's
-/// refusal shows under the section and the row stays; a second confirmed Delete that succeeds reads the leftovers
+/// refusal keeps both lines on screen and in the alert's name so the cause stays readable. The row stays
+/// and a second confirmed Delete that succeeds reads the leftovers
 /// again.
 #[gpui::test]
 fn a_leftover_delete_asks_sends_its_place_and_id_and_shows_a_refusal(cx: &mut TestAppContext) {
@@ -897,13 +898,15 @@ fn a_leftover_delete_asks_sends_its_place_and_id_and_shows_a_refusal(cx: &mut Te
         (Some(true), Some(false)),
         "busy while it is out"
     );
-    helm.reply(
-        deletes[0].id,
-        502,
-        Some(json!("container cleanup did not finish: fixture refusal")),
-    );
+    const FAILURE: &str = "container cleanup did not finish:\nfixture refusal";
+    helm.reply(deletes[0].id, 502, Some(json!(FAILURE)));
     settle(cx);
-    assert!(painted(cx).contains("container cleanup did not finish: fixture refusal"));
+    assert_eq!(
+        label_of(cx, "containers-delete-error").as_deref(),
+        Some(FAILURE)
+    );
+    let lines = crate::session_list::tests::painted(&frame(cx)).join("\n");
+    assert!(lines.contains(FAILURE), "{lines}");
     assert!(painted(cx).contains("Interrupted launch"), "the row stays");
     assert_eq!(sent(&mut helm), [], "a refusal reads nothing");
 

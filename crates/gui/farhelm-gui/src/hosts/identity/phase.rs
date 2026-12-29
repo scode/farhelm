@@ -289,7 +289,7 @@ fn pushed(value: &str) -> HostText {
 
 /// Hosts and Copy get the full diagnostic, including the command that can name an aliased address.
 pub(crate) fn failure_line(line: HostSentence, failure: &ConnectionFailure) -> HostSentence {
-    crate::hosts::diagnostic_lines(line, &failure.detail)
+    line.host_lines(&pushed(&failure.detail))
 }
 
 /// An install id the helm pushed for this host, in the identity spelling ([`HostText::identity`]): every space and
@@ -488,7 +488,7 @@ pub(crate) fn host_evidence<'a>(
         (HostStateView::Deleting { failure }, Some(provider)) => {
             let line = line.text(ProviderUi(provider).deleting_detail(failure.is_some()));
             match failure {
-                Some(reason) => line.text(": ").host(&pushed(reason)),
+                Some(reason) => line.text(": ").host_lines(&pushed(reason)),
                 None => line,
             }
         }
@@ -499,7 +499,7 @@ pub(crate) fn host_evidence<'a>(
 /// A failed start can include host output. Keep that evidence separate from the app's remedy.
 fn stopped_line(line: HostSentence, start_failed: Option<&str>) -> HostSentence {
     match start_failed {
-        Some(reason) => line.text(" Start failed: ").host(&pushed(reason)),
+        Some(reason) => line.text(" Start failed: ").host_lines(&pushed(reason)),
         None => line,
     }
 }
@@ -535,7 +535,7 @@ pub(crate) fn evidence<'a>(
             match last_error {
                 Some(error) => line
                     .text(format!("{lead} (last error: "))
-                    .host(&pushed(error))
+                    .host_lines(&pushed(error))
                     .text(")"),
                 None => line.text(lead),
             }
@@ -547,14 +547,14 @@ pub(crate) fn evidence<'a>(
             if last_error.trim().is_empty() {
                 line.text("No supervisor is running on this machine")
             } else {
-                line.host(&pushed(last_error))
+                line.host_lines(&pushed(last_error))
             }
         }
         HostStateView::Unreachable { last_error, .. } => {
             if last_error.trim().is_empty() {
                 line.text("The host did not answer")
             } else {
-                line.host(&pushed(last_error))
+                line.host_lines(&pushed(last_error))
             }
         }
         HostStateView::Connected {
@@ -652,7 +652,7 @@ pub(crate) fn evidence<'a>(
             failure: Some(reason),
         } => line
             .text("Failed to delete this host: ")
-            .host(&pushed(reason)),
+            .host_lines(&pushed(reason)),
         HostStateView::Suspended {
             observed_at,
             suspended_by_farhelm_at,

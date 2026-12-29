@@ -195,12 +195,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   internal supervisor jargon. Effort: `efforts/user-experience-tweaks.md`. Plan:
   `plans/queue/launcher-validation-errors.md`.
 
-- **Sandbox and container build errors.** Show multi-line recipe build and Podman errors as separate lines instead of
-  `<U+000A>` codes, display plain step labels and counts for snapshot builds and failures, name the container host
-  machine when a container status check times out, and include the last connection error when a new sandbox or container
-  launch times out connecting. Effort: `efforts/user-experience-tweaks.md`. Plan:
-  `plans/queue/sandbox-environment-errors.md`.
-
 - - **Session list row actions, groups, ordering, and hover cards.** Keep marked sessions selected when New group… is
     refused, give disabled Restart/Replace accurate single-cause and mixed-cause help, give skipped bulk Suspend, Stop
     and suspend, and Resume sessions plain state-specific reasons, explain why held row-menu metadata items and the held

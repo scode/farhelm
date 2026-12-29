@@ -1231,6 +1231,35 @@ fn a_change_names_whom_farhelm_asked() {
     }
 }
 
+/// Both provider-specific explanations lead into command output. Keep the provider's lines
+/// separate so a second error stays readable beside the app's explanation.
+#[test]
+fn start_and_delete_evidence_keep_the_providers_lines() {
+    let reason = "command failed\nquota exceeded";
+    for state in [
+        HostStateView::Stopped {
+            start_failed: Some(reason.into()),
+        },
+        HostStateView::Deleting {
+            failure: Some(reason.into()),
+        },
+    ] {
+        let container = host(5, "podman", state);
+        let evidence = super::host_evidence(
+            HostSentence::new("evidence"),
+            &container,
+            &|_| None,
+            Zone::UTC,
+        );
+        assert!(evidence.accessible_name().ends_with(reason));
+        let drawn = evidence.drawn_text();
+        assert!(crate::host_text::tests::painted_words(&drawn).ends_with(reason));
+        for part in reason.split('\n') {
+            assert!(crate::host_text::tests::paints_isolated(&drawn, part));
+        }
+    }
+}
+
 /// A stopped machine always has a remedy, so its line names Resume and keeps the last start's failure beside it,
 /// including when the host has no provider to name.
 #[test]

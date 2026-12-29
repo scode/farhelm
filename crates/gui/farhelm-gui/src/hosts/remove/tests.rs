@@ -514,8 +514,8 @@ fn remove_sends_the_delete_under_the_hosts_key(cx: &mut TestAppContext) {
 /// still happen (the old "Remove keeps its dialog open through a refused request: ${dismissal}", which also pressed the
 /// header close, which this question does not have, a recorded deviation). Specified: with the `DELETE /api/hosts/2`
 /// out and focus in the question, Escape and a click on Cancel each leave the question open, send nothing and leave
-/// the removal in flight; the helm's 409 to it then leaves the question open with "Farhelm refused this action: "
-/// and the helm's words inside it, focus on Cancel, and nothing under `build-box`'s row, whose Details switch stays off
+/// the removal in flight. The helm's 409 leaves the question open with both lines of the reason, focus
+/// on Cancel, and nothing under `build-box`'s row, whose Details switch stays off
 /// and whose row stays closed (the old "a failed removal stays visible with details collapsed"); Remove pressed again
 /// sends a second `DELETE /api/hosts/2`, which clears the reason, and once the helm forgets the host the question
 /// closes.
@@ -547,13 +547,21 @@ fn a_refused_removal_keeps_the_question_up_with_the_reason(cx: &mut TestAppConte
         "the removal is still out"
     );
 
-    helm.reply(commands[0].id, 409, Some(json!(BUSY)));
+    let reason = format!("{BUSY}\nRetry later.");
+    helm.reply(commands[0].id, 409, Some(json!(reason)));
     settle(cx);
     assert!(any_open(cx), "the question stayed up");
     assert_eq!(
         label(cx, "host-remove-refused"),
-        Some(format!("Couldn't remove this host: {BUSY}"))
+        Some(format!("Couldn't remove this host: {reason}"))
     );
+    let text = crate::session_list::tests::texts_within(&frame(cx), "host-remove-refused");
+    for line in [BUSY, "Retry later."] {
+        assert!(
+            text.iter()
+                .any(|t| crate::host_text::tests::paints_isolated(&t.text, line))
+        );
+    }
     // Focus is on Cancel because this test clicked it while the removal was out (a click focuses a control under the
     // Linux click rule), so the refusal leaves it there; the refusal's own move to Cancel is pinned by
     // `cancel_after_a_refusal_returns_focus_to_the_rows_toggle` and the prompt's refusal-focus tests.

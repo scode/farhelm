@@ -500,9 +500,15 @@ fn sentence(id: SharedString, line: &Failure) -> HostSentence {
     {
         sentence = sentence.text(prefix);
     }
-    sentence = sentence.host(&line.message);
+    sentence = sentence.host_lines(&line.message);
     if let Some(detail) = &line.detail {
-        sentence = sentence.text(" ").host(detail);
+        // A grouped Stop can include the provider's output. Restart's detail is a registration ID.
+        sentence = sentence.text(" ");
+        sentence = if line.work == Work::StopAndSuspend {
+            sentence.host_lines(detail)
+        } else {
+            sentence.host(detail)
+        };
     }
     if let Some(reason) = &line.bulk_skip {
         sentence = sentence.text(" · ").text(reason.clone());
@@ -852,6 +858,38 @@ pub(super) fn in_flight(key: &str, cx: &App) -> Option<Work> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::host_text::{HostText, tests::painted_words};
+
+    /// A provider can report the error directly or in the detail of a grouped Stop and
+    /// suspend. Restart uses that same field for an ID, where a second line could fake app text.
+    #[gpui::test]
+    fn session_outcomes_keep_output_lines_but_escape_a_registration_id(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (_helm, handle, _events) = farhelm_helm_client::fake::FakeHelm::new();
+        let operations = cx.new(|_| crate::operations::Operations::new(handle));
+        let key = OpKey::session("a");
+        let reason = HostText::from_host("pause failed\npermission denied");
+        let check = |operations: &crate::operations::Operations, expected: &str| {
+            let line = sentence("outcome".into(), operations.failure(&key).unwrap());
+            assert_eq!(line.accessible_name().as_ref(), expected);
+            assert_eq!(painted_words(&line.drawn_text()), expected);
+        };
+        operations.update(cx, |ops, cx| {
+            ops.note(&key, Work::Suspend, reason.clone(), cx);
+            check(ops, "Suspend: pause failed\npermission denied");
+            ops.grouped_stop_line(
+                &key,
+                HostText::from_host("Stopped."),
+                Some(reason),
+                Tone::RecoverSuspend { host: 2 },
+                cx,
+            );
+            check(ops, "Stopped. pause failed\npermission denied");
+            ops.note_missing_registration(&key, "Missing", HostText::from_host("agent\nid"), cx);
+            check(ops, "Restart: Missing agent<U+000A>id");
+        });
+    }
 
     /// A refusal on the selected row was once drawn red on the accent fill, near unreadable; the old sheet switched it
     /// to the fill's ink (`.session-row.selected .action-error`). Specified, in both palettes: the fill's ink when

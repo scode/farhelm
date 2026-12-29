@@ -510,6 +510,59 @@ fn late_delete_and_replace_notices_say_how_they_ended_and_name_the_session(
     }
 }
 
+/// A checkout path may contain a line feed. Spell it out so the path can't
+/// add a line to a cleanup notice. A command failure can use separate lines
+/// even when, like the cleanup notice, it has no session to name.
+#[gpui::test]
+fn failures_keep_lines_and_cleanup_notices_spell_out_path_characters(cx: &mut TestAppContext) {
+    let entry = |id: i64, content: Value| {
+        json!({
+            "id": id, "host": 2, "raised_at": id, "read": false, "resolved": false,
+            "content": content
+        })
+    };
+    const FAILURE: &str = "Podman failed\npermission denied";
+    let (_fake, cx) = open(
+        cx,
+        &[
+            entry(
+                1,
+                json!({
+                    "kind": "late_delete", "detail": "Checkout not archived: /work/a\nb"
+                }),
+            ),
+            entry(
+                2,
+                json!({
+                    "kind": "late_environment_delete_failed", "provider": "podman",
+                    "detail": FAILURE
+                }),
+            ),
+            entry(
+                3,
+                json!({
+                    "kind": "late_delete", "detail": "Stop failed\nhost offline",
+                    "problem": { "action": "stop", "outcome": "failed", "session_title": "Fix build" }
+                }),
+            ),
+        ],
+    );
+    cx.simulate_resize(size(px(1200.), px(800.)));
+    test_support::settle(cx);
+    open_panel(cx);
+    let nodes = frame(cx);
+    let text = painted(&nodes).join("\n");
+    for (id, expected) in [
+        (1, "Checkout not archived: /work/a<U+000A>b"),
+        (2, FAILURE),
+        (3, "Stop failed\nhost offline"),
+    ] {
+        let detail = node(&nodes, &format!("rail-notice-{id}-detail")).expect("notice detail");
+        assert_eq!(detail.label.as_deref(), Some(expected));
+        assert!(text.contains(expected), "{text}");
+    }
+}
+
 /// The launch left no session or host to look up. The saved destination
 /// must distinguish a sandbox from a container, and all three values from
 /// the helm must show invisible characters even inside the title.
@@ -520,7 +573,7 @@ fn failed_agent_launch_notices_name_the_destination_and_removal(cx: &mut TestApp
             "id": id, "host": null, "raised_at": 10, "read": false, "resolved": false,
             "content": {
                 "kind": "agent_environment_launch_failed", "provider": provider,
-                "recipe": "dev\u{202e}", "place_name": place, "reason": "Refused\u{202e}"
+                "recipe": "dev\u{202e}", "place_name": place, "reason": "Refused\nBusy\u{202e}"
             }
         })
     };
@@ -551,8 +604,8 @@ fn failed_agent_launch_notices_name_the_destination_and_removal(cx: &mut TestApp
         );
         assert!(node(&nodes, &format!("rail-notice-{id}-session")).is_none());
     }
-    let texts = painted(&nodes).join(" ");
-    assert!(texts.contains("Refused<U+202E>"), "{texts}");
+    let texts = painted(&nodes).join("\n");
+    assert!(texts.contains("Refused\nBusy<U+202E>"), "{texts}");
     assert!(!texts.contains("Not launched."), "{texts}");
 }
 

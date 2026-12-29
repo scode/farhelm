@@ -1558,6 +1558,42 @@ fn sign_in_uses_the_completed_attempt_or_only_the_known_phase() {
     }
 }
 
+/// A session may be the first place someone sees a failed deletion or connection. The
+/// card must keep both lines in the diagnosis while the host name remains one value.
+#[test]
+fn the_unavailable_card_keeps_delete_and_connection_errors_on_separate_lines() {
+    let reason = "command failed\nquota exceeded";
+    for state in [
+        deleting(Some(reason)),
+        crate::hosts::tests::connecting(2, Some(reason)),
+        HostStateView::Unreachable {
+            cause: "transport-failure".into(),
+            last_error: reason.into(),
+        },
+    ] {
+        let host = environment_host(Provider::Container, state);
+        let card = notice(
+            "build\nbox",
+            &SessionStatus::Running,
+            HostLookup::Known(&host),
+            None,
+            |_| None,
+        );
+        let detail = card.detail.unwrap();
+        let name = detail.accessible_name();
+        assert!(name.starts_with("build<U+000A>box: "), "{name}");
+        assert!(name.contains(reason), "{name}");
+        let drawn = detail.drawn_text();
+        assert_eq!(
+            crate::host_text::tests::painted_words(&drawn),
+            name.as_ref()
+        );
+        for part in reason.split('\n') {
+            assert!(crate::host_text::tests::paints_isolated(&drawn, part));
+        }
+    }
+}
+
 /// A standalone sandbox uses the ordinary host card. Keep its name and Resume explanation while showing
 /// the same cause as Hosts, even though it lacks a session-owned environment.
 #[test]

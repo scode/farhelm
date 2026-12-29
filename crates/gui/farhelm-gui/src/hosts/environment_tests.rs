@@ -884,14 +884,14 @@ fn retry_on_a_failed_deletion_deletes_again_and_a_late_answer_carries_on(cx: &mu
     click(cx, "host-menu-toggle-4");
     click(cx, "host-menu-retry");
     let (id, _) = one_command(&mut helm, Method::Post, "/api/hosts/4/retry-delete");
-    let failure = "the helm's database refused";
+    let failure = "the helm's database refused\ndisk full";
     helm.reply(id, 500, Some(json!(failure)));
     settle(cx);
     assert_eq!(
         label(cx, "host-refusal-title").as_deref(),
         Some("Retry host · gpubox")
     );
-    assert_eq!(label(cx, "host-refusal-reason").as_deref(), Some(failure));
+    super::tests::assert_diagnostic(&frame(cx), "host-refusal-reason", failure);
 }
 
 /// Why this matters: when a deletion fails, Retry keeps its name and place, but what it does turns from a reconnect into

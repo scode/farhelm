@@ -702,7 +702,8 @@ fn recipes_draws_the_pushed_catalog_and_reads_only_the_account_when_shown(cx: &m
 
 /// An imported configuration can bring a recipe whose image or login user holds a direction override or a control
 /// character, and a summary that drew it as is would name another image than the one that runs (R-07RYQ). Specified, over
-/// the pushed catalog: a container recipe's row paints and names both values with those characters spelled out; an
+/// the pushed catalog: a container recipe's row paints and names both values with those characters spelled out,
+/// even a line feed that would start another line in build output. An
 /// ordinary right-to-left value stays as written; and each value is painted inside its own isolate, so it cannot reorder
 /// the app's words around it.
 #[gpui::test]
@@ -715,7 +716,7 @@ fn a_summarys_base_values_are_drawn_escaped_and_isolated(cx: &mut TestAppContext
     let (_helm, cx) = open_with(
         cx,
         vec![
-            container("hostile", "evil\u{202e}moc.elpmaxe", "de\u{1b}v"),
+            container("hostile", "evil\u{202e}moc.elpmaxe", "de\u{1b}v\nroot"),
             container("rtl", "כלים", "מפתח"),
         ],
     );
@@ -723,7 +724,11 @@ fn a_summarys_base_values_are_drawn_escaped_and_isolated(cx: &mut TestAppContext
     click(cx, section_button(Section::Recipes));
     let painted = painted(cx);
     for (name, reference, user) in [
-        ("hostile", "evil<U+202E>moc.elpmaxe", "de<U+001B>v"),
+        (
+            "hostile",
+            "evil<U+202E>moc.elpmaxe",
+            "de<U+001B>v<U+000A>root",
+        ),
         ("rtl", "כלים", "מפתח"),
     ] {
         assert_eq!(

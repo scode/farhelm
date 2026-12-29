@@ -434,10 +434,10 @@ impl Recipes {
         } else {
             let sentence = match own.or(refusal) {
                 Some(reason) if !base_supported => sentence
-                    .host(&HostText::from_host(reason.clone()))
+                    .host_lines(&HostText::from_host(reason.clone()))
                     .text(" · ")
                     .text(provider.recipe_base_unsupported()),
-                Some(reason) => sentence.host(&HostText::from_host(reason.clone())),
+                Some(reason) => sentence.host_lines(&HostText::from_host(reason.clone())),
                 None if !base_supported => sentence.text(provider.recipe_base_unsupported()),
                 None if place.ready => sentence.text(words.ready),
                 None => sentence.text(words.not_built),

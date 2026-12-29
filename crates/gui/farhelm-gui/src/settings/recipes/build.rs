@@ -249,7 +249,7 @@ impl SnapshotBuild {
             status.lines.push(Line {
                 key: "availability",
                 tone: Tone::Warning,
-                words: vec![Words::Host(HostText::from_host(reason.clone()))],
+                words: vec![Words::Failure(HostText::from_host(reason.clone()))],
                 running: false,
             });
         } else if place.is_none()
@@ -466,7 +466,7 @@ pub(crate) fn recipe_work(name: &str, cx: &App) -> (bool, Option<HostSentence>) 
                 operations.in_flight(&key).is_some(),
                 operations.failure(&key).map(|failure| {
                     if failure.recipe_users.is_empty() {
-                        HostSentence::new("recipe-refusal").host(&failure.message)
+                        HostSentence::new("recipe-refusal").host_lines(&failure.message)
                     } else {
                         RecipeUsers::new(&failure.recipe_users).sentence(name, cx)
                     }

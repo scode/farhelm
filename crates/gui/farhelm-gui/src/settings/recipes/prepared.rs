@@ -102,7 +102,7 @@ pub(in crate::settings) fn prepared_status(
                     step_of(*step)
                 )),
                 // The preparer's own words, from the sandbox.
-                Words::Host(crate::host_text::HostText::from_host(message.clone())),
+                Words::Failure(crate::host_text::HostText::from_host(message.clone())),
                 Words::App(format!(".{tries_again}")),
             ],
             running: false,

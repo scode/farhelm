@@ -395,7 +395,7 @@ impl Launcher {
             match build {
                 None => on_place(sentence, note.not_offered_on),
                 Some(row) => match &row.reason {
-                    Some(reason) => sentence.host(&HostText::from_host(reason.as_str())),
+                    Some(reason) => sentence.host_lines(&HostText::from_host(reason.as_str())),
                     None if row.ready => on_place(sentence, note.ready_on),
                     None => sentence.text(note.first_launch),
                 },
