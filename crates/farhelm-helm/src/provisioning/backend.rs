@@ -4,6 +4,7 @@
 use super::command_status::Tag;
 use super::plan::{DirectorySpec, PayloadTarget, ProvisioningTarget};
 use crate::access::RemoteRoute;
+use crate::diagnostic::{display_line, display_lines};
 use crate::manager::peer_text;
 use crate::ssh::startup_banner::{
     EXCERPT_LIMIT, PreNulExcerpt, StartupBannerError, StartupState, StartupStdoutReader,
@@ -339,6 +340,9 @@ enum StartupDiagnosis {
 /// escape stderr, and only the app can quote startup text from stdout.
 #[derive(Debug)]
 pub struct BackendFailure {
+    /// Farhelm's single-line explanation. Bound and quote individual peer
+    /// values before embedding them here. Applying the stderr cap to the
+    /// whole sentence could cut off the remedy after a long quoted value.
     pub(crate) context: String,
     /// What the host printed, or with `own_detail` Farhelm's own reason.
     stderr: String,
@@ -554,65 +558,89 @@ impl BackendFailure {
         self.startup_reason.is_some()
     }
 
-    /// The setup dialog and progress in Hosts can show what the shell printed.
-    /// Quote it once here, keeping SSH's own failure ahead of shell advice.
+    /// A command's final line terminator would show up as a stray escape
+    /// in delivery warnings. Keep blank lines within the output and lone
+    /// carriage returns, which still need escaping.
+    fn detail(&self) -> &str {
+        self.stderr
+            .strip_suffix("\r\n")
+            .or_else(|| self.stderr.strip_suffix('\n'))
+            .unwrap_or(&self.stderr)
+    }
+
+    /// A step's retry advice must leave the last line of output intact.
+    pub(super) fn has_detail(&self) -> bool {
+        !self.detail().is_empty()
+    }
+
+    /// Keep the lines of a step's explanation in the setup dialog and Hosts.
+    /// When startup advice accompanies an SSH failure, put it below SSH's
+    /// diagnostic, with any quoted shell output on a line between them.
     pub(super) fn rendered_for_app(&self) -> String {
+        let detail = display_lines(self.detail());
+        let excerpt = self.app_excerpt();
+        if let Some(StartupDiagnosis::AfterSsh(reason)) = &self.startup_reason {
+            return format!("{}{excerpt}\n{reason}", self.render_diagnostic(&detail, ""));
+        }
+        self.render_diagnostic(&detail, &excerpt)
+    }
+
+    /// Startup stdout is a separate, quoted value even in the app. Escape
+    /// any invisible characters left in the quote by Debug.
+    fn app_excerpt(&self) -> String {
         let Some(excerpt) = &self.startup_excerpt else {
-            return self.rendered();
+            return String::new();
         };
         let bytes = excerpt.bytes();
-        let quote = peer_text(&String::from_utf8_lossy(
-            &bytes[..bytes.len().min(EXCERPT_LIMIT)],
-        ));
+        let text = String::from_utf8_lossy(&bytes[..bytes.len().min(EXCERPT_LIMIT)]);
+        let quote = display_line(&peer_text(&text));
         let cut = if self.incomplete_stdout || excerpt.truncated() || bytes.len() > EXCERPT_LIMIT {
             " (truncated)"
         } else {
             ""
         };
-        // When SSH failed, stdout follows the status or the quoted stderr.
-        // Other failures put the excerpt before any stderr.
         let label = match self.startup_reason {
-            Some(StartupDiagnosis::AfterSsh(_)) if self.stderr.is_empty() => ": host stdout",
-            Some(StartupDiagnosis::AfterSsh(_)) => "; host stdout",
+            Some(StartupDiagnosis::AfterSsh(_)) => "\nhost stdout:",
             _ => "; host stdout:",
         };
-        self.render_with(&format!("{label} {quote}{cut}"))
+        format!("{label} {quote}{cut}")
     }
 
-    /// Bound and escape host stderr for logs and delivery warnings, and
-    /// say that it is the host's, unless it isn't ([`Self::own`]).
+    /// Logs and delivery warnings need the diagnosis on one line.
     /// This is also Display, so it must never include the stdout excerpt.
     /// Stderr must already be safe to show. Podman masks proxy secrets
     /// first with `map_stderr`. Credential uploads use `redacted_reason`.
     pub(crate) fn rendered(&self) -> String {
-        self.render_with("")
-    }
-
-    /// Both surfaces quote stderr identically. Only the app renderer
-    /// supplies an already escaped excerpt here.
-    fn render_with(&self, excerpt: &str) -> String {
+        let diagnostic = self.render_diagnostic(&display_line(self.detail()), "");
         if let Some(StartupDiagnosis::AfterSsh(reason)) = &self.startup_reason {
-            return format!("{}{excerpt}. {reason}", self.render_diagnostic(""));
+            let gap = farhelm_proto::text::sentence_gap(&diagnostic);
+            return format!("{diagnostic}{gap}{reason}");
         }
-        self.render_diagnostic(excerpt)
+        diagnostic
     }
 
-    /// Format the primary error, keeping any host diagnostic bounded and quoted.
-    fn render_diagnostic(&self, excerpt: &str) -> String {
+    /// Attribute only the host's words to stderr. A local error can also
+    /// include a path or command, so both sources need the same escaping.
+    fn render_diagnostic(&self, detail: &str, excerpt: &str) -> String {
         let status = if self.safe_refusal.is_some() {
             " (SSH exit status 255)"
         } else {
             ""
         };
-        if self.stderr.is_empty() {
+        if detail.is_empty() {
             format!("{}{status}{excerpt}", self.context)
         } else {
-            let source = if self.own_detail { "" } else { "host stderr " };
-            let separator = if excerpt.is_empty() { ":" } else { ";" };
+            let source = if self.own_detail { "" } else { "host stderr: " };
+            let separator = if !excerpt.is_empty() {
+                ";"
+            } else if self.own_detail {
+                ":"
+            } else {
+                " —"
+            };
             format!(
-                "{}{status}{excerpt}{separator} {source}{}",
-                self.context,
-                peer_text(&self.stderr)
+                "{}{status}{excerpt}{separator} {source}{detail}",
+                self.context
             )
         }
     }
@@ -1221,7 +1249,7 @@ impl SystemBackend {
                     .require_shell(target, &script, "cleaning orphaned Farhelm temporary files")
                     .await
                 {
-                    warn!(error = %error, "could not complete orphaned Farhelm temporary-file cleanup");
+                    warn!(error = ?error.rendered(), "could not complete orphaned Farhelm temporary-file cleanup");
                 }
             }
         }
@@ -5348,31 +5376,54 @@ mod tests {
         }
     }
 
-    /// Only what the host printed is introduced as its words. The same quoted
-    /// form for a local reason sent people to look for the problem on the
-    /// wrong computer. Farhelm's own detail is still escaped, bounded and
-    /// masked like host output: it can repeat a path or a command's
-    /// arguments.
+    /// Attributing a local reason to the host sends people to the wrong
+    /// computer. Keep masking and escaping both, since either may repeat
+    /// a command's arguments. The final line terminator is layout and
+    /// should leave no trace even in single-line warnings.
     #[test]
     fn rendered_says_host_stderr_only_for_host_output() {
-        let host = BackendFailure::new("checking the host", "denied\n");
-        assert_eq!(
-            host.rendered(),
-            "checking the host: host stderr \"denied\\n\""
-        );
+        for stderr in ["denied", "denied\n", "denied\r\n"] {
+            let host = BackendFailure::new("checking the host", stderr);
+            assert_eq!(host.rendered(), "checking the host — host stderr: denied");
+            assert_eq!(host.rendered_for_app(), host.rendered());
+        }
         let own = |detail: &str| BackendFailure::own("opening the staged payload", detail);
         assert_eq!(
             own("no such\u{1b} file").rendered(),
-            "opening the staged payload: \"no such\\u{1b} file\""
+            r"opening the staged payload: no such\u{1b} file"
         );
         assert!(own(&"x".repeat(5000)).rendered().ends_with("(truncated)"));
         assert_eq!(
             own("proxy secret")
                 .map_stderr(|detail| detail.replace("secret", "***"))
                 .rendered(),
-            "opening the staged payload: \"proxy ***\""
+            "opening the staged payload: proxy ***"
         );
         assert_eq!(BackendFailure::new("whole", "").rendered(), "whole");
+    }
+
+    /// A failed step can include commands the user needs to copy. Keep their
+    /// quotes, backslashes and line breaks in the app. A log or delivery
+    /// warning still has to fit one line, and neither can carry raw controls.
+    #[test]
+    fn only_the_app_keeps_step_diagnostic_lines() {
+        let detail = "failed\r\n\ntry \"a\\b\"\r\u{202e}\n";
+        for (failure, prefix) in [
+            (BackendFailure::new("step", detail), "step — host stderr: "),
+            (BackendFailure::own("step", detail), "step: "),
+        ] {
+            assert_eq!(
+                failure.rendered_for_app(),
+                format!("{prefix}failed\n\ntry \"a\\b\"\\u{{d}}\\u{{202e}}")
+            );
+            assert_eq!(
+                failure.to_string(),
+                format!(r#"{prefix}failed\u{{d}}\u{{a}}\u{{a}}try "a\b"\u{{d}}\u{{202e}}"#)
+            );
+        }
+        let long = BackendFailure::new("step", "line\n".repeat(1024));
+        let app = long.rendered_for_app();
+        assert!(app.len() < 1100 && app.ends_with("(truncated)"));
     }
 
     /// Real failures from both sides of an upload read as what they are.
@@ -5405,7 +5456,7 @@ mod tests {
             ("exit 3", "fixture (exit status 3)"),
             (
                 "echo denied >&2; exit 3",
-                "fixture (exit status 3): host stderr \"denied\\n\"",
+                "fixture (exit status 3) — host stderr: denied",
             ),
         ] {
             let failure = backend
@@ -5417,7 +5468,7 @@ mod tests {
     }
 
     /// When removing the temporary file fails too, the message is still about
-    /// the first failure, quoted once.
+    /// the first failure, shown once.
     ///
     /// Why it matters: the finished cleanup message used to be nested inside
     /// the quoted host output, so the user read a quote within a quote and the
@@ -5433,11 +5484,11 @@ mod tests {
         for (primary, expected) in [
             (
                 BackendFailure::new(DESTINATION_CHANGED, "denied"),
-                "host stderr \"denied\"",
+                " — host stderr: denied",
             ),
             (
                 BackendFailure::own(DESTINATION_CHANGED, "denied"),
-                "\"denied\"",
+                ": denied",
             ),
         ] {
             let failure = backend
@@ -5446,7 +5497,7 @@ mod tests {
             assert!(failure.install_refused(DESTINATION_CHANGED));
             assert_eq!(
                 failure.rendered(),
-                format!("{DESTINATION_CHANGED}{CLEANUP_FAILED}: {expected}")
+                format!("{DESTINATION_CHANGED}{CLEANUP_FAILED}{expected}")
             );
         }
         assert!(temporary.is_dir(), "premise: the cleanup failed");
@@ -5600,7 +5651,7 @@ mod tests {
             .await
             .unwrap_err()
             .rendered();
-        assert!(failure.contains("exit status 13") && failure.contains("denied\\n"));
+        assert!(failure.contains("exit status 13") && failure.contains(r"denied\u{a}"));
         assert!(failure.ends_with("(truncated)"));
         assert!(!failure.contains("END") && !failure.contains("private-token"));
     }
@@ -6017,16 +6068,23 @@ mod tests {
         backend.launcher = Arc::new(LoginShell(
             "printf welcome; echo 'Permission denied (publickey).' >&2; exit 255",
         ));
-        let message = backend.probe(&target).await.unwrap_err().rendered_for_app();
+        let failure = backend.probe(&target).await.unwrap_err();
+        let message = failure.rendered_for_app();
         let (first, _) = message.split_once("The host printed text").unwrap();
         assert!(
             first.contains("SSH socket needs") && first.contains("Permission denied (publickey)"),
             "{message}"
         );
         assert!(
-            first.contains("connection. SSH failed (exit status 255): host stderr")
-                && first.contains("; host stdout \"welcome\""),
+            first.contains("connection. SSH failed (exit status 255) — host stderr")
+                && first.ends_with("Permission denied (publickey).\nhost stdout: \"welcome\"\n"),
             "{message}"
+        );
+        assert!(
+            failure
+                .to_string()
+                .contains("Permission denied (publickey). The host printed text"),
+            "{failure}"
         );
 
         backend.launcher = Arc::new(LoginShell("echo diagnostic >&2; exit 255"));
@@ -6036,7 +6094,7 @@ mod tests {
             "{message}"
         );
         assert!(
-            message.contains(": host stderr \"diagnostic") && !message.contains(".: host stderr"),
+            message.contains(" — host stderr: diagnostic") && !message.contains(".: host stderr"),
             "{message}"
         );
     }
@@ -6124,8 +6182,9 @@ mod tests {
     }
 
     /// An early exit before the upload wrapper leaves no record. Keep its
-    /// actual status and diagnostic, but neither stream may reach a warning
-    /// about credential delivery, and agents must never receive the excerpt.
+    /// actual status and diagnostic. Even in the app a startup greeting
+    /// occupies one quoted line. Neither stream may reach a warning about
+    /// credential delivery, and agents must never receive the excerpt.
     #[farhelm_testtrace::test]
     async fn startup_output_is_private_on_upload_and_environment_failures() {
         let root = control_root();
@@ -6143,7 +6202,7 @@ mod tests {
         assert_eq!(std::fs::read(&destination).unwrap(), b"x\0y");
 
         backend.launcher = Arc::new(LoginShell(
-            "printf 'private\\033[2J'; echo diagnostic >&2; exit 3",
+            "printf 'private\\033[2J\\nhello'; echo diagnostic >&2; exit 3",
         ));
         let error = backend
             .remote_put(route, None, &source, &destination)
@@ -6151,16 +6210,16 @@ mod tests {
             .unwrap_err();
         let app = error.rendered_for_app();
         assert!(app.contains("(exit status 3); host stdout: "), "{app}");
-        assert!(app.contains("; host stderr \"diagnostic"), "{app}");
+        assert!(app.contains("; host stderr: diagnostic"), "{app}");
         assert!(
-            app.contains("private\\u{1b}[2J") && !app.contains('\x1b'),
+            app.contains(r#"host stdout: "private\u{1b}[2J\nhello""#) && !app.contains('\x1b'),
             "{app}"
         );
         assert!(!error.to_string().contains("private"));
         assert!(
             error
                 .to_string()
-                .contains("(exit status 3): host stderr \"diagnostic")
+                .contains("(exit status 3) — host stderr: diagnostic")
         );
         assert_eq!(error.redacted_reason("fixed warning"), "fixed warning");
         for environment in [

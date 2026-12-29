@@ -1183,35 +1183,44 @@ fn the_stopped_card_names_the_machine_to_start() {
 }
 
 /// A failed sign-in can follow a submitted answer. Show SSH's own words while available and make no
-/// claim about the answer when only the durable wait for Retry survives.
+/// claim about the answer when only the durable wait for Retry survives. Each diagnostic line gets
+/// its own direction isolate. Only Hosts may show the invocation that gives away the address.
 #[test]
 fn sign_in_uses_the_completed_attempt_or_only_the_known_phase() {
-    let mut host = known(HostStateView::SignInNeeded);
+    let mut host = crate::hosts::tests::aliased(
+        known(HostStateView::SignInNeeded),
+        "buildbox",
+        "private.invalid",
+    );
     let card = |host: &HostView| {
-        lines(&notice(
-            "buildbox",
+        notice(
+            &host.name,
             &SessionStatus::Running,
             HostLookup::Known(host),
             None,
             |_| None,
-        ))
+        )
     };
     assert_eq!(
-        card(&host).2.as_deref(),
+        lines(&card(&host)).2.as_deref(),
         Some("buildbox: SSH sign-in did not finish.")
     );
+    let error = "stderr: \"connection closed\"";
+    let step = "SSH sign-in · SSH started: yes · Exit status: 255";
+    let sign_in = format!("{error}\n{step}");
     host.connection_failure = Some(farhelm_proto::ui_channel::ConnectionFailure {
-        detail: "SSH sign-in · SSH started: yes · Command: ssh private.invalid · Exit status: 255 · stderr: \"connection closed\"".into(),
-        sign_in: Some("SSH sign-in · SSH started: yes · Exit status: 255 · stderr: \"connection closed\"".into()),
+        detail: format!("{sign_in}\nCommand: ssh private.invalid"),
+        sign_in: Some(sign_in.clone()),
     });
-    let (_, remedy, detail) = card(&host);
+    let attempt = card(&host);
+    let (_, remedy, detail) = lines(&attempt);
     assert_eq!(remedy, "Choose Sign in to try again.");
-    assert_eq!(
-        detail.as_deref(),
-        Some(
-            "buildbox: SSH sign-in · SSH started: yes · Exit status: 255 · stderr: \"connection closed\""
-        )
-    );
+    assert_eq!(detail, Some(format!("buildbox: {sign_in}")));
+    let drawn = attempt.detail.unwrap().drawn_text();
+    assert!(!drawn.contains("private.invalid"));
+    for part in [error, step] {
+        assert!(crate::host_text::tests::paints_isolated(&drawn, part));
+    }
 }
 
 /// A standalone sandbox uses the ordinary host card. Keep its name and Resume explanation while showing

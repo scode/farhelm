@@ -292,7 +292,7 @@ pub(crate) fn notice<'a>(
                 .as_ref()
                 .and_then(|f| f.sign_in.as_deref())
         {
-            return evidence_line().host(&HostText::from_host(message));
+            return crate::hosts::diagnostic_lines(evidence_line(), message);
         }
         phase::evidence(evidence_line(), &host.state, &twin, zone)
     };

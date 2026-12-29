@@ -594,7 +594,12 @@ pub(super) fn submit_plan(
             // A new host's falls back to the panel's line, which reads the same record under the add's key, which
             // nothing else starts work on.
             if let Outcome::Refused(refusal) = &settled.outcome
-                && !reopen_new(&offer, add::error_line().host(&refusal.words), window, cx)
+                && !reopen_new(
+                    &offer,
+                    super::diagnostic_lines(add::error_line(), refusal.words.raw()),
+                    window,
+                    cx,
+                )
             {
                 match &offer.target {
                     Target::New { .. } | Target::Environment(_) => {
@@ -1080,9 +1085,10 @@ pub(crate) fn panel_lines(cx: &App) -> Vec<HostSentence> {
         return Vec::new();
     };
     let setup = setup_refusal(lines, cx).map(|words| {
-        HostSentence::new("hosts-add-error")
-            .text("Add host: ")
-            .host(&words)
+        super::diagnostic_lines(
+            HostSentence::new("hosts-add-error").text("Add host: "),
+            words.raw(),
+        )
     });
     let current = super::current_operations_id(cx);
     let stop_asking = lines

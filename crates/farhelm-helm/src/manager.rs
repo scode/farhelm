@@ -74,7 +74,7 @@ pub use crate::ui_channel::UiSeat;
 pub(crate) mod activity;
 
 use crate::client::{SessionListing, SupervisorClient, SupervisorError, SupervisorTransportError};
-use crate::diagnostic::CommandFailure;
+use crate::diagnostic::{CommandFailure, display_line, display_lines};
 use crate::environment::{
     AskAgain, ConnectedResources, EnvironmentBinding, EnvironmentStatus, ProviderHandle, Providers,
     StatusUnanswered,
@@ -4822,20 +4822,20 @@ fn setup_refusal(binding: &EnvironmentBinding) -> AttemptOutcome {
     }
 }
 
-/// The attempt's end when the provider's answer rules out a dial. The answer
-/// doesn't say whether the provider ran SSH to get it. Only a failed `command`
-/// can supply that evidence.
+/// A provider can rule out a dial without telling us whether it ran SSH.
+/// Only a failed `command` can supply that evidence. Otherwise Hosts can
+/// show the answer's lines while the public refusal still fits on one line.
 fn status_refusal(error: String, command: Option<CommandFailure>) -> AttemptOutcome {
     AttemptOutcome::Failed {
         cause: UnreachableCause::TransportFailure,
         diagnostic: Some(command.map_or_else(
             || ConnectionFailure {
                 sign_in: None,
-                detail: format!("Checking host status · {}", peer_text(&error)),
+                detail: format!("{}\nChecking host status", display_lines(&error)),
             },
             CommandFailure::into_view,
         )),
-        error,
+        error: display_line(&error),
     }
 }
 
@@ -6030,7 +6030,7 @@ impl HostActor {
                     warn!(
                         attempt,
                         destination = %self.destination(),
-                        error = error.as_str(),
+                        error = ?error,
                         "host connection attempt failed"
                     );
                     // Two paths skip the next backoff publication. An
@@ -6191,7 +6191,7 @@ impl HostActor {
                             sign_in: None,
                             detail: progress.status_command.as_ref().map_or_else(
                                 || error.clone(),
-                                |command| format!("{} · {error}", command.detail()),
+                                |command| format!("{error}\n{}", command.detail()),
                             ),
                         }
                     }
@@ -6211,7 +6211,7 @@ impl HostActor {
             {
                 *error = format!("{unavailable} {error}");
                 if let Some(detail) = diagnostic {
-                    detail.detail = format!("{unavailable} · {}", detail.detail);
+                    detail.detail = format!("{unavailable}\n{}", detail.detail);
                 }
             }
             if let Some(ssh) = progress.ssh.as_ref()
@@ -6222,7 +6222,7 @@ impl HostActor {
                 // invocation and unexpected stdout out of that error.
                 *diagnostic = Some(ConnectionFailure {
                     sign_in: None,
-                    detail: format!("{}{} · {error}", ssh.stdout_lead(), command.detail()),
+                    detail: format!("{error}\n{}{}", ssh.stdout_lead(), command.detail()),
                 });
             } else if diagnostic.is_none() {
                 *diagnostic = Some(failure_summary(
@@ -8210,7 +8210,7 @@ fn request_lost_connection(error: &anyhow::Error) -> bool {
 }
 
 /// Clip a raw diagnostic component without escaping it. The complete failure
-/// crosses `peer_text` once, after composition; truncation stays visible and
+/// crosses `display_line` once, after composition. Truncation stays visible and
 /// UTF-8 boundaries remain valid even for lossy-decoded stderr.
 pub(crate) fn diagnostic_excerpt(text: &str, cap: usize) -> String {
     let end = (0..=text.len().min(cap))
@@ -8226,11 +8226,9 @@ pub(crate) fn diagnostic_excerpt(text: &str, cap: usize) -> String {
 
 /// Give an exact pasteable remedy only when the command the user will copy is
 /// the command that was built: anything else could start a different install.
-/// Clipping would cut a path inside shell quotes, and `failure`'s final
-/// `peer_text` escaping rewrites backslashes (every apostrophe, which
-/// `shell_quote` spells `'\''`), double quotes and control characters; a
-/// doubled backslash inside single quotes names another path. Either way the
-/// remedy is the descriptive instruction instead, which names no paths.
+/// Clipping can cut a path inside shell quotes. Spelling out a control
+/// character inside those quotes names a different path too. In either
+/// case describe the command without giving the paths.
 fn remote_supervisor_remedy(row: &HostRow) -> String {
     const DESCRIPTIVE: &str = "start it there with `farhelm supervisor run`, using this host entry's configured Farhelm program and state directory (command shown without those arguments)";
     let program = row.remote_farhelm.as_deref().unwrap_or("farhelm");
@@ -8245,11 +8243,8 @@ fn remote_supervisor_remedy(row: &HostRow) -> String {
             crate::ssh::shell_quote(state_dir)
         ));
     }
-    // `peer_text` escapes each character on its own (it is `Debug`), so a
-    // command it leaves unchanged by itself stays unchanged inside the longer
-    // diagnostic. The 192-byte limit keeps its cap from clipping either one.
-    let survives_escaping = peer_text(&command) == format!("\"{command}\"");
-    if command.len() > 192 || !survives_escaping {
+    // Leave room for the diagnosis ahead of the command in the same line.
+    if command.len() > 192 || display_line(&command) != command {
         return DESCRIPTIVE.to_string();
     }
     format!("start it there with `{command}`")
@@ -8393,10 +8388,15 @@ fn ssh_failure_detail(
         } else {
             "; cause: "
         });
-        detail.push_str(&diagnostic_excerpt(
-            &format!("{}; {error:#}", error.root_cause()),
-            320,
-        ));
+        // Alternate Display includes the root at the end. Walk the chain
+        // backwards instead so even a clipped cause starts with it, once.
+        let chain = error
+            .chain()
+            .rev()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join("; ");
+        detail.push_str(&diagnostic_excerpt(&chain, 320));
     }
     detail
 }
@@ -8415,6 +8415,18 @@ fn append_process_detail(
     };
     // Keep peer output ahead of the command/error chain: a long configured
     // path or contextual error must not consume the whole-message cap first.
+    let quote_line = |detail: &mut String, line: &crate::transport::SshStderrLine| {
+        // The relay splits on LF. Drop the CR of a CRLF here so the
+        // original bytes remain available to the relay and its log.
+        let bytes = line.bytes.strip_suffix(b"\r").unwrap_or(&line.bytes);
+        let decoded = String::from_utf8_lossy(bytes);
+        detail.push('"');
+        detail.push_str(&diagnostic_excerpt(&decoded, 128));
+        if line.truncated && decoded.len() <= 128 {
+            detail.push_str(" (truncated)");
+        }
+        detail.push('"');
+    };
     if let Some(refusal) = &snapshot.session_refusal
         && !snapshot
             .stderr_tail
@@ -8425,10 +8437,7 @@ fn append_process_detail(
             detail.push('.');
         }
         detail.push_str(&format!(" Earlier {process} refusal "));
-        detail.push_str(&diagnostic_excerpt(
-            &String::from_utf8_lossy(&refusal.bytes),
-            128,
-        ));
+        quote_line(detail, refusal);
     }
     // Startup advice ends in a full stop. Begin a fresh sentence for
     // the first piece of evidence, then group stderr and status as usual.
@@ -8440,13 +8449,7 @@ fn append_process_detail(
             if index != 0 {
                 detail.push_str(" / ");
             }
-            let decoded = String::from_utf8_lossy(&line.bytes);
-            detail.push('"');
-            detail.push_str(&diagnostic_excerpt(&decoded, 128));
-            if line.truncated && decoded.len() <= 128 {
-                detail.push_str(" (truncated)");
-            }
-            detail.push('"');
+            quote_line(detail, line);
         }
     }
     match &snapshot.exit {
@@ -8500,13 +8503,11 @@ fn attempt_failure(
     }
 }
 
-/// Without command evidence, show the step alongside the diagnosis from
-/// [`failure`]. It already quotes and bounds the error, so quoting it again
-/// would display the escape characters around the whole message.
-fn failure_summary(step: &str, started: bool, quoted_error: &str) -> ConnectionFailure {
+/// Without command evidence, lead with the single-line diagnosis from
+/// [`failure`]. Don't cap it again after escaping has expanded its text.
+fn failure_summary(step: &str, started: bool, error: &str) -> ConnectionFailure {
     let mut view = CommandFailure::reason(step, started, "").into_view();
-    view.detail.push_str(" · ");
-    view.detail.push_str(quoted_error);
+    view.detail = format!("{error}\n{}", view.detail);
     view
 }
 
@@ -8536,11 +8537,9 @@ fn failure(row: &HostRow, error: anyhow::Error) -> AttemptOutcome {
             .downcast_ref::<CommandFailure>()
             .cloned()
             .map(CommandFailure::into_view),
-        // Bounded and escaped: an anyhow chain from a dial can carry the
-        // peer's own words (SSH diagnostics, a supervisor's
-        // refusal), and this string is both logged and RETAINED in the
-        // unreachable state a UI renders. See `peer_text`.
-        error: peer_text(&format!("{error:#}")),
+        // The host row and session refusals need one bounded line, even
+        // when the peer supplied several. Only the log adds field quotes.
+        error: display_line(&format!("{error:#}")),
     }
 }
 
@@ -8886,12 +8885,10 @@ mod tests {
         }
     }
 
-    /// What the user pastes is the diagnostic after `failure`'s final escaping,
-    /// not the remedy helper's output: checking the helper alone once passed
-    /// while the shown command named another state directory. Ordinary paths
-    /// get the exact command; a path that escaping would rewrite (an
-    /// apostrophe or a backslash, in either argument) gets the descriptive
-    /// instruction, which names no path.
+    /// Parse the command the user can actually paste. Testing the remedy
+    /// helper alone once passed while the displayed command named another
+    /// state directory. Shell quoting must survive display unchanged. If
+    /// the display has to spell out a character, leave out the paths.
     #[farhelm_testtrace::test]
     fn start_remedy_is_exact_after_the_final_escaping_or_descriptive() {
         let shown = |program: &str, state_dir: &str| {
@@ -8917,25 +8914,25 @@ mod tests {
             text
         };
 
-        let text = shown("/opt/farhelm fixture", "/state/fixture data");
-        let pasted = text.split('`').nth(1).expect("exact quoted command");
-        assert_eq!(
-            shell_words::split(pasted).unwrap(),
-            [
-                "/opt/farhelm fixture",
-                "supervisor",
-                "run",
-                "--state-dir",
-                "/state/fixture data"
-            ],
-            "{text}"
-        );
+        for (program, state_dir) in [
+            ("/opt/farhelm fixture", "/state/fixture data"),
+            (r"/opt/fixture\program", "/state/fixture's data"),
+            ("/opt/fixture's program", r#"/state/"fixture"\data"#),
+        ] {
+            let text = shown(program, state_dir);
+            let pasted = text.split('`').nth(1).expect("exact quoted command");
+            assert_eq!(
+                shell_words::split(pasted).unwrap(),
+                [program, "supervisor", "run", "--state-dir", state_dir],
+                "{text}"
+            );
+        }
 
-        for hazard in ["/state/fixture's data", r"/state/fixture\data"] {
+        for hazard in ["/state/fixture\ndata", "/state/fixture\u{202e}data"] {
             // The premise: quoting this path and then escaping it changes its
             // bytes, so an exact command built from it would be a wrong one.
             let quoted = crate::ssh::shell_quote(hazard);
-            assert_ne!(peer_text(&quoted), format!("\"{quoted}\""), "{quoted}");
+            assert_ne!(display_line(&quoted), quoted);
             for (program, state_dir) in [
                 ("/opt/farhelm fixture", hazard),
                 (hazard, "/state/fixture data"),
@@ -9029,7 +9026,11 @@ mod tests {
             false,
             Some(&malformed),
         );
-        assert!(protocol.contains("invalid control frame"), "{protocol}");
+        assert_eq!(
+            protocol.matches("invalid control frame").count(),
+            1,
+            "{protocol}"
+        );
         assert!(protocol.contains("SSH exited with status 75"), "{protocol}");
         assert!(!protocol.contains("supervisor run"), "{protocol}");
     }
@@ -9086,6 +9087,26 @@ mod tests {
         assert!(!detail.contains("supervisor run"), "{detail}");
     }
 
+    /// The row and session refusals share one line even when the peer
+    /// prints several. Hosts adds the failed step on its own line without
+    /// quoting the diagnosis or rewriting paths in it.
+    #[farhelm_testtrace::test]
+    fn last_error_stays_on_one_line_and_leads_the_failure_summary() {
+        let row = diagnostic_ssh_row();
+        let message = "cannot open \"a\\b\"\r\npermission denied";
+        let AttemptOutcome::Failed { error, .. } = failure(&row, anyhow::anyhow!(message)) else {
+            unreachable!("a diagnostic is a failure");
+        };
+        assert!(error.starts_with(r#"cannot open "a\b""#), "{error}");
+        assert!(error.ends_with("permission denied"), "{error}");
+        assert!(!error.contains(['\r', '\n']), "{error:?}");
+        let summary = failure_summary("SSH sign-in", false, &error);
+        assert_eq!(
+            summary.detail,
+            format!("{error}\nSSH sign-in · SSH started: no")
+        );
+    }
+
     /// Keep both recent lines ahead of a noisy error chain, then escape once
     /// at the existing boundary. The root cause must survive long outer text;
     /// invalid UTF-8, control bytes and each kind of clipping remain explicit.
@@ -9124,7 +9145,7 @@ mod tests {
         let AttemptOutcome::Failed { error: text, .. } = failure(&row, anyhow::anyhow!(raw)) else {
             unreachable!("a diagnostic is a failure");
         };
-        assert!(text.contains("permission denied"), "{text}");
+        assert!(text.contains("permission denied\""), "{text}");
         assert!(text.contains("owned pipe broke"), "{text}");
         assert!(text.contains("\\u{1b}"), "{text}");
         assert!(!text.contains('\x1b'));
@@ -9575,7 +9596,7 @@ mod tests {
             result = reader.read(&mut buf) => panic!("the reader must still be waiting: {result:?}"),
             () = async {
                 wait_for_ssh_line(&observation, b"fixture ready").await;
-                wait_for_stdout_lead(&ssh, r#"The host printed "stalled greeting" · "#).await;
+                wait_for_stdout_lead(&ssh, "The host printed \"stalled greeting\"\n").await;
             } => {}
         }
         drop(reader);
@@ -9633,7 +9654,7 @@ mod tests {
             .unwrap();
         let observation = ssh.observation();
         wait_for_ssh_line(&observation, b"fixture ready").await;
-        let lead = r#"The host printed "private-welcome\u{1b}end" · "#;
+        let lead = "The host printed \"private-welcome\\u{1b}end\"\n";
         wait_for_stdout_lead(&ssh, lead).await;
         drop(ssh);
         tokio::time::pause();
@@ -9694,8 +9715,7 @@ mod tests {
         assert!(!error.contains("SSH exited with status"), "{error}");
         assert!(refusal.contains(&error), "{refusal}");
         let detail = &row.connection_failure.as_ref().unwrap().detail;
-        assert!(detail.starts_with(lead), "{detail}");
-        assert!(detail.contains(&error), "{detail}");
+        assert!(detail.starts_with(&format!("{error}\n{lead}")), "{detail}");
         assert!(
             !detail.contains('\x1b')
                 && !detail.contains("Exit status:")
@@ -9709,7 +9729,7 @@ mod tests {
         assert!(
             failures.iter().any(|event| {
                 event.fields.get("destination").map(String::as_str) == Some("greeting.example")
-                    && event.fields.get("error") == Some(&error)
+                    && event.fields.get("error") == Some(&format!("{error:?}"))
                     && event.span_fields.get("host") == Some(&host.to_string())
             }),
             "missing failure event for the timed-out dial"
@@ -10073,7 +10093,7 @@ mod tests {
             assert!(
                 crate::test_capture::matching(&captured, "host connection attempt failed")
                     .iter()
-                    .any(|event| event.field("error") == Some(error.as_str())),
+                    .any(|event| event.fields.get("error") == Some(&format!("{error:?}"))),
                 "the log must include this attempt's public error: {error}"
             );
             assert!(
@@ -10094,7 +10114,7 @@ mod tests {
             );
             assert!(!error.contains("private banner"), "{error}");
             assert!(
-                report.starts_with("The host printed \"private banner"),
+                report.starts_with(&format!("{error}\nThe host printed \"private banner")),
                 "{report}"
             );
             assert!(!report.contains('\x1b'), "{report}");
@@ -10283,7 +10303,9 @@ mod tests {
                     "{error}"
                 );
                 assert!(
-                    report.starts_with("The host printed \"private wrapper\" [truncated]"),
+                    report.starts_with(&format!(
+                        "{error}\nThe host printed \"private wrapper\" [truncated]"
+                    )),
                     "{report}"
                 );
             } else {
@@ -10317,7 +10339,7 @@ mod tests {
         );
         assert!(!error.contains("xxxx"), "{error}");
         assert!(report.starts_with(&format!(
-            "The host printed \"{}\" [truncated]",
+            "{error}\nThe host printed \"{}\" [truncated]",
             "x".repeat(128)
         )));
         assert!(report.contains(&format!("stdout: \"{}\" [truncated]", "x".repeat(1024))));

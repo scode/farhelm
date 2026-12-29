@@ -3634,15 +3634,17 @@ async fn tokenless_codex_waits_for_hello_and_keeps_unstamped_settings() {
     assert!(!f.operations().iter().any(|op| op == "read-agent-settings"));
 }
 
-/// Both the host warning and the save acknowledgement keep escaped stderr
-/// on reads and directory creation. Uploads can carry credentials on stdin,
+/// Both the host warning and the save acknowledgement keep stderr on one
+/// escaped line for reads and directory creation. Uploads can carry credentials on stdin,
 /// so their failures must still omit both backend context and stderr.
 /// The failed file stays absent or unchanged until retry. The repaired launch gets
 /// both tokens from the managed launch file after legacy Codex cleanup succeeds.
 #[farhelm_testtrace::test]
 async fn backend_failures_leave_saved_values_and_safe_warnings() {
     let diagnostic = |operation: &str| {
-        format!(r#"planted failure in {operation}: host stderr "\u{{1b}}[31mhost said no\nnext""#)
+        format!(
+            r"planted failure in {operation} — host stderr: \u{{1b}}[31mhost said no\u{{a}}next"
+        )
     };
     for (operation, reason) in [
         (

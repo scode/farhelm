@@ -53,7 +53,7 @@ fn setup(status: RunStatus) -> ProvisioningView {
     done.explanation = Some("Prepared once a day, or after Farhelm updates.".into());
     done.message = Some("Created 3 directories".into());
     let mut warned = step("Upload the farhelm binary", StepStatus::Degraded);
-    warned.message = Some("The upload was retried once".into());
+    warned.message = Some("The upload was retried once\nConnection reset".into());
     let mut current = step("Install the farhelm binary", StepStatus::Running);
     current.explanation = Some("Replaces the binary in ~/.local/bin.".into());
     view.steps = vec![
@@ -188,7 +188,7 @@ fn only_a_running_run_has_a_card(cx: &mut TestAppContext) {
 /// Specified: the title is the host's short name (its alias); the count reads "Setting up: 2 of 4 steps done", a
 /// warned step counting as done; the time reads "0:00 elapsed"; the list "Setup steps" names every step with its result
 /// word; the completed step shows its explanation and not its message, the warned one its reason, the running one its
-/// explanation, the pending one nothing.
+/// explanation, the pending one nothing. Keep the warning's two lines in one label.
 #[gpui::test]
 fn the_card_shows_the_host_its_count_time_and_every_step(cx: &mut TestAppContext) {
     let (_fake, harness, cx) = open(cx, &[build_box()], &[setup(RunStatus::Running)]);
@@ -228,7 +228,7 @@ fn the_card_shows_the_host_its_count_time_and_every_step(cx: &mut TestAppContext
             .collect()
     };
     assert_eq!(lines(0), ["Prepared once a day, or after Farhelm updates."]);
-    assert_eq!(lines(1), ["The upload was retried once"]);
+    assert_eq!(lines(1), ["The upload was retried once\nConnection reset"]);
     assert_eq!(lines(2), ["Replaces the binary in ~/.local/bin."]);
     assert_eq!(lines(3), Vec::<String>::new());
 }
@@ -397,15 +397,14 @@ fn whole(nodes: &[DriverNode], id: &str, window_height: f32) -> bool {
     })
 }
 
-/// The preview's cases at `steps` steps (three, the second running, or none yet): at 300 pixels high, with a long
-/// connection error and a long run message, the card says "Full details in Hosts", the notice and the current step
-/// (when there is one) are whole, and the run message is clipped at its start only, so its end shows; at 1200 pixels
-/// high there is no notice and the message is whole; back at 300 pixels with a short error and message there is no
-/// notice either.
+/// With or without steps, a long connection error and a multiline run message need previews at 300 pixels.
+/// Keep "Full details in Hosts", the current step (if any) and whole lines from the end of the message
+/// in view. At 1200 pixels the message fits and the notice goes away. A short message fits even at 300.
 fn previews_only_what_cannot_fit(steps: usize, cx: &mut TestAppContext) {
     let mut sick = build_box();
     sick.state = connecting(2, Some(&long()));
-    let (mut fake, harness, cx) = open(cx, &[sick], &[diagnosed(steps, &long())]);
+    let report = "SSH failed\n".repeat(18) + "Permission denied";
+    let (mut fake, harness, cx) = open(cx, &[sick], &[diagnosed(steps, &report)]);
     cx.simulate_resize(size(px(720.), px(300.)));
     assert!(show(&harness, 2, cx));
     let nodes = fitted(cx);
@@ -424,6 +423,13 @@ fn previews_only_what_cannot_fit(steps: usize, cx: &mut TestAppContext) {
         );
     }
     let message = node(&nodes, "host-card-run-message-2").expect("the message is drawn");
+    assert_eq!(
+        label(&nodes, "host-card-run-message-2").as_deref(),
+        Some(report.as_str())
+    );
+    let visible = f32::from(message.visible_bounds.size.height);
+    assert!(visible >= super::DIAGNOSTIC_LINE);
+    assert_eq!(visible % super::DIAGNOSTIC_LINE, 0.);
     assert!(
         message.visible_bounds.size.height < message.bounds.size.height,
         "the message is a preview"

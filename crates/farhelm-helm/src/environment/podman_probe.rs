@@ -8,7 +8,7 @@
 //! start and end bump the fleet feed the hosts collection is re-read on.
 
 use crate::access::{BaseRoute, RemoteCommand, base_route};
-use crate::diagnostic::CommandFailure;
+use crate::diagnostic::{CommandFailure, escaped_lines};
 use crate::manager::{ConnectionManager, HostState};
 use crate::provisioning::{
     CommandResult, ENABLE_LINGER_SCRIPT, linger_admin_command, linger_failure_reason,
@@ -739,19 +739,21 @@ pub(super) struct PlaceStartupFailure {
 /// When startup output explains the failure, Settings and the launcher
 /// can show the same short excerpt as Hosts (R-Q0BDK).
 fn startup_check_failure(
-    command: CommandFailure,
+    mut command: CommandFailure,
     noise: StartupBannerError,
     reason: String,
     text: Option<PreNulExcerpt>,
     mask: Option<impl Fn(&str) -> String>,
 ) -> CommandFailure {
     let public = noise.to_string();
-    let mut command = command.with_cause(&public).with_message(public);
     let mut inline = reason.replace('\n', " ");
     if let Some(text) = text {
         command = with_startup_excerpt(command, text, mask, Some(&mut inline));
     }
-    command.with_inline(inline)
+    command
+        .with_cause(&public)
+        .with_message(public)
+        .with_inline(inline)
 }
 
 /// Keep unexpected stdout in Hosts and Copy even when SSH itself failed.
@@ -771,13 +773,15 @@ fn with_startup_excerpt(
     let excerpt = &masked[..masked.floor_char_boundary(EXCERPT_LIMIT)];
     let truncated = text.truncated() || excerpt.len() < masked.len();
     if !excerpt.is_empty() {
-        command = command.with_cause(excerpt);
+        // Keep the greeting quoted on a single line in both views.
+        let quoted = crate::manager::peer_text(excerpt);
+        command = command.with_host_output(&quoted);
         if let Some(inline) = inline {
             if !inline.ends_with('.') {
                 inline.push('.');
             }
             inline.push_str(" Host output: ");
-            inline.push_str(&crate::manager::peer_text(excerpt));
+            inline.push_str(&quoted);
             if truncated {
                 inline.push_str(" [truncated]");
             }
@@ -2416,23 +2420,6 @@ fn shown_with_tail(text: &str, tail: usize) -> String {
     text.to_owned()
 }
 
-/// Keep line breaks as layout. Every other unsafe character is data,
-/// including a carriage return outside a CRLF pair.
-fn escaped_lines(text: &str) -> String {
-    let mut escaped = String::with_capacity(text.len());
-    for line in text.lines() {
-        for ch in line.chars() {
-            if farhelm_proto::text::is_presentation_unsafe(ch) {
-                escaped.extend(ch.escape_unicode());
-            } else {
-                escaped.push(ch);
-            }
-        }
-        escaped.push('\n');
-    }
-    escaped
-}
-
 /// Failure text for commands with ordinary stderr. Keep stdout private even
 /// on failure since it can carry identity fields or Podman configuration.
 pub(super) fn command_failure(reason: &str, output: &CommandResult) -> String {
@@ -3323,8 +3310,8 @@ pub(super) mod tests {
     }
 
     /// SSH's own connection failure or a refused channel on the shared
-    /// master wins. Hosts and Copy still need the unexpected stdout,
-    /// with the proof scrubbed, except on a private environment read.
+    /// master wins. Hosts and Copy put SSH's error before the unexpected
+    /// stdout, with the proof scrubbed, except on a private environment read.
     #[farhelm_testtrace::test]
     async fn ssh_failures_take_precedence_over_an_unmatched_greeting() {
         let commands = SystemPlaceCommands {
@@ -3392,6 +3379,12 @@ pub(super) mod tests {
             let command = error.downcast_ref::<CommandFailure>().unwrap();
             assert!(command.inline().is_none());
             let detail = command.detail();
+            let (failure, greeting) = detail.split_once("\nHost output: ").unwrap();
+            assert!(failure.contains(&format!("stderr: {stderr:?}")), "{detail}");
+            assert!(
+                greeting.contains("\nChecking whether the container exists · "),
+                "{detail}"
+            );
             assert!(detail.contains("private-greeting<redacted>"), "{detail}");
             assert!(!detail.contains('\x07'));
             assert!(detail.contains("stdout [truncated]"), "{detail}");

@@ -533,14 +533,6 @@
   or Take over, the dialog says things like "host 7 already holds identity ...; host 2 cannot adopt it", with numbers
   shown nowhere in the app, so the user cannot tell which host to fix.
 
-- [`last-connection-error-buries-reason.md`](last-connection-error-buries-reason.md) — The "Last connection error" for
-  an SSH host opens with "SSH started: yes" and a long ssh command the user never typed; the reason, such as "Connection
-  refused", is at the end of one unbroken grey paragraph.
-
-- [`ssh-errors-shown-as-escaped-strings.md`](ssh-errors-shown-as-escaped-strings.md) — Nearly every SSH connection
-  failure is shown wrapped in quotation marks, with backslashes before SSH's own quoted words and the cause repeated, so
-  the one useful phrase is hard to find and is copied with the noise.
-
 - [`dropped-connection-reason-only-logged.md`](dropped-connection-reason-only-logged.md) — If Farhelm drops a connected
   host, for example because the host took over 30 seconds to list its sessions, the reason is never shown; a host that
   keeps dropping just alternates between Connected and Connecting.
@@ -595,10 +587,6 @@
 - [`mac-app-refusal-omits-opening-it.md`](mac-app-refusal-omits-opening-it.md) — Adding a Mac that has the Farhelm app
   installed but not running says setup is not supported and to update Farhelm there, when opening the app on that Mac is
   what would help.
-
-- [`host-step-errors-shown-escaped.md`](host-step-errors-shown-escaped.md) — When a setup, update or uninstall step
-  fails on the host, the host's error is shown as one string with literal \n and backslashed quotes, so advice of
-  several lines and commands in it are hard to read and wrong when copied.
 
 - [`restart-supervisor-advice-has-no-way.md`](restart-supervisor-advice-has-no-way.md) — The website, and one error in
   the app, say to restart the supervisor on a host, but no control, command or page says how, and quitting the app does

@@ -957,7 +957,7 @@ fn a_discovered_host_closes_the_dialog(cx: &mut TestAppContext) {
 /// keyboard entry"), but this app's helm is the one built with it and its reply type requires the steps
 /// (`farhelm_proto::provisioning::ProbeReply`), so such a reply must not open a confirmation built from nothing.
 ///
-/// Specified: for a `manual` reply, a 409 refusal and the 504 that says the check carries on, the dialog stays open with
+/// For a `manual` reply, a 409 refusal, a multiline SSH failure or a 504, the dialog stays open with
 /// the helm's words in its error line, `dev@newbox` still in the destination field, the key free and Add reading "Add"
 /// again. For a 200 whose result the app does not know, and for a 200 `provisionable` reply with a probe id, a plan and
 /// its text but no steps, no confirmation opens, the dialog stays open with the destination, and the error line says
@@ -978,6 +978,11 @@ fn manual_setup_refusals_and_the_timeout_show_in_the_dialog_with_the_destination
             409,
             json!("a host is already displayed as \"newbox\""),
             "a host is already displayed as \"newbox\"",
+        ),
+        (
+            502,
+            json!("SSH failed\nPermission denied\u{202e}"),
+            "SSH failed\nPermission denied<U+202E>",
         ),
         (504, json!(timeout), timeout),
     ];

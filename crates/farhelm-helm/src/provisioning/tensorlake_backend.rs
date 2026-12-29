@@ -713,7 +713,7 @@ stat() {
                 (Some("exit 23"), "(exit status 23)"),
                 (
                     Some("printf 'no space' >&2; exit 42"),
-                    "(exit status 42): host stderr \"no space\"",
+                    "(exit status 42) — host stderr: no space",
                 ),
                 (None, "(terminated by signal 15)"),
             ] {
@@ -834,7 +834,7 @@ stat() {
             (
                 "printf 'Connection closed' >&2; exit 255",
                 Some(STATE_UNCHECKED),
-                "(exit status 255): host stderr \"Connection closed\"",
+                "(exit status 255) — host stderr: Connection closed",
             ),
             ("exit 2", Some(STATE_UNCHECKED), "(exit status 2)"),
             ("exec sleep 600", Some(STATE_UNCHECKED), "timed out"),

@@ -1020,8 +1020,8 @@ fn a_running_setup_opens_its_row_once_and_collapse_folds_it(cx: &mut TestAppCont
 /// Why this matters: R-ZCG2R: "Failure opens the row for the step and its reason", whatever the user folded, and
 /// the drive of the first Add host port found a failed setup's reason ("disk full") shown nowhere. Specified: a running
 /// setup the user folded, once pushed failed with its step's reason and the run's message, opens its row with
-/// "Setup provisioning Failed", the failed step named "Failed", its reason and the run's message under the steps, and
-/// no Collapse; the inline status gives way to the phase words.
+/// "Host setup Failed" and no Collapse. Both messages keep line breaks, even blank lines, without
+/// letting host control characters change the direction of the next line.
 #[gpui::test]
 fn a_failed_setup_opens_its_row_with_the_step_and_the_reason(cx: &mut TestAppContext) {
     let running = setup_run(
@@ -1053,9 +1053,8 @@ fn a_failed_setup_opens_its_row_with_the_step_and_the_reason(cx: &mut TestAppCon
             StepStatus::Pending,
         ],
     );
-    failed.steps[1].message = Some("disk full".into());
-    failed.message =
-        Some("step 2 (install-farhelm) failed: disk full; rerun provisioning to continue".into());
+    failed.steps[1].message = Some("disk full\n\nremove \"old\"\u{202e}".into());
+    failed.message = Some("step 2 (install-farhelm) failed: disk full\ntry again".into());
     push_run(&mut fake, &failed, cx);
     let nodes = frame(cx);
     assert_eq!(label(&nodes, "host-run-title-3"), "Host setup Failed");
@@ -1063,10 +1062,13 @@ fn a_failed_setup_opens_its_row_with_the_step_and_the_reason(cx: &mut TestAppCon
         label(&nodes, "host-step-3-1"),
         "Install the farhelm binary: Failed"
     );
-    assert_eq!(label(&nodes, "host-step-3-1-message"), "disk full");
+    assert_eq!(
+        label(&nodes, "host-step-3-1-message"),
+        "disk full\n\nremove \"old\"<U+202E>"
+    );
     assert_eq!(
         label(&nodes, "host-run-message-3"),
-        "step 2 (install-farhelm) failed: disk full; rerun provisioning to continue"
+        "step 2 (install-farhelm) failed: disk full\ntry again"
     );
     assert!(
         node(&nodes, "host-run-fold-3").is_none(),
@@ -2022,10 +2024,19 @@ fn attention_explains_a_restored_sign_in_wait(cx: &mut TestAppContext) {
     assert!(node(&nodes, "host-failure-2").is_none());
 }
 
-/// The helm's fake Tailscale command exits successfully with a GUI error on stdout. Its test checks this
-/// fixture against the pushed diagnostic during a blocked retry. Follow both attention controls through
+/// Use the same diagnostic for Hosts' golden and its Copy test. The helm checks this fixture against
+/// what it pushes during a retry when Tailscale exits successfully with a GUI error on stdout.
+pub(crate) fn tailscale_failure() -> farhelm_proto::ui_channel::ConnectionFailure {
+    serde_json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../farhelm-helm/src/connection_failure.json"
+    )))
+    .unwrap()
+}
+
+/// A failed command can still have exit status zero. Follow both attention controls through
 /// to the clipboard. Each click must bring the focused toggle and the whole diagnostic into view
-/// without further input, and a retry must leave the original error available to copy.
+/// without further input, and a retry must leave the original error available to copy, line breaks included.
 #[test]
 fn attention_reveals_and_copies_only_the_chosen_hosts_connection_failure() {
     use crate::session_list::tests::{listing, open_main, preferences};
@@ -2038,11 +2049,8 @@ fn attention_reveals_and_copies_only_the_chosen_hosts_connection_failure() {
         .flat_map(|action| [(action, false), (action, true)])
     {
         crate::launcher::view_tests::with_real_text_system(|cx| {
-            let failure: ConnectionFailure = serde_json::from_str(include_str!(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/../../farhelm-helm/src/connection_failure.json"
-            )))
-            .unwrap();
+            let failure = tailscale_failure();
+            assert!(failure.detail.contains('\n'));
             let failed = |id| {
                 let mut row = host(
                     id,
@@ -2111,6 +2119,7 @@ fn attention_reveals_and_copies_only_the_chosen_hosts_connection_failure() {
             assert!(!details_switch(&nodes));
             assert!(node(&nodes, "host-failure-41").is_none());
             let shown = label(&nodes, "host-failure-40");
+            assert_eq!(shown, failure.detail);
             assert!(painted(&nodes).contains("Tailscale GUI"));
             for part in [
                 "Reading Tailscale status",

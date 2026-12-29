@@ -259,7 +259,10 @@ impl Render for RefusalDialog {
             .child(
                 div()
                     .line_height(px(REASON_LINE))
-                    .child(HostSentence::new("host-refusal-reason").host(&refusal.reason)),
+                    .child(super::diagnostic_lines(
+                        HostSentence::new("host-refusal-reason"),
+                        refusal.reason.raw(),
+                    )),
             );
         let close = Button::new(
             "host-refusal-done",
