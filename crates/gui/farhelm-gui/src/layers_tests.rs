@@ -5690,8 +5690,8 @@ pub(crate) fn cancel_card_warning(cx: &mut VisualTestContext) {
     crate::test_support::show_next_frame(cx);
 }
 
-/// Keep the real warning open so a test can change the editor underneath it.
-fn open_card_warning(cx: &mut VisualTestContext) -> LayerId {
+/// Keep the real warning open so tests can change the controls underneath it.
+pub(crate) fn open_card_warning(cx: &mut VisualTestContext) -> LayerId {
     let warning = cx.update(|window, cx| {
         let mark = Mark::take(cx);
         let id = crate::terminal::tunnels::ask_consent(&mark, window, cx)

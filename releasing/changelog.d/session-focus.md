@@ -11,3 +11,6 @@ If a tunnel request expires while the Quit question is open, cancelling Quit kee
 saved recording.
 
 If a tunnel request expires before its warning appears over a Delete question, Enter now cancels instead of deleting.
+
+If a marked session disappears as a tunnel warning closes, Enter no longer deletes a remaining session with an
+unsent draft or stops one with an unsent answer without asking.

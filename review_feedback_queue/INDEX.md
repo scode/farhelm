@@ -26,9 +26,6 @@ consequences.
 - [`trailing-guarded-desktop-stop-accept-turn.md`](trailing-guarded-desktop-stop-accept-turn.md) — Stopping an idle
   direct agent without confirming work can end a prompt the session accepts while Stop is pending.
 
-- [`trailing-first-uncovered-frame-leave-focus.md`](trailing-first-uncovered-frame-leave-focus.md) — A change while
-  dismissing an approval warning can leave Enter on an action that now drops unfinished work.
-
 - [`trailing-completed-replacement-clear-receive-held.md`](trailing-completed-replacement-clear-receive-held.md) — A
   message typed during a clear that fails can be sent automatically into a different viewer's new conversation.
 

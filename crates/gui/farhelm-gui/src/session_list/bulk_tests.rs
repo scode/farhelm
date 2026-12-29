@@ -309,6 +309,48 @@ fn card_warning_skips_marked_delete_with_a_prompt(cx: &mut TestAppContext) {
     assert!(lifecycle(fake.commands()).0.is_empty());
 }
 
+/// The open tab makes Delete ask even with confirmations skipped. If its session
+/// disappears before the bar redraws, Enter must spare the stopped session and its draft.
+#[gpui::test]
+fn card_warning_rechecks_marked_delete_after_redraw(cx: &mut TestAppContext) {
+    let (mut fake, _list, cx) = open_list(
+        cx,
+        snapshot(
+            &[
+                (idle("a"), 0),
+                (ended("b").agent_kind("antigravity-acp"), 0),
+                (idle("c"), 1),
+            ],
+            true,
+        ),
+    );
+    requests(&mut fake);
+    cx.update(|_, cx| {
+        let mut draft = crate::drafts::PromptDraft::default();
+        draft.draft.text = "unsent".into();
+        crate::drafts::keep_prompt("b", draft, cx);
+    });
+    mark(cx, &["session-row-b", "session-row-c"]);
+    test_support::focus_without_pressing(cx, DELETE_ID);
+    let button = test_support::focused_handle(cx);
+    assert!(!cx.update(|window, cx| focus::discards_immediately(&button, window, cx)));
+    let warning = crate::layers_tests::open_card_warning(cx);
+    let changes = decode_changes(change(listing_meta(&["a", "b"], 2, false), &[], &["c"])).unwrap();
+    // One update puts the removal between focus return and the first uncovered frame.
+    cx.update(|window, cx| {
+        layers::close(warning, window, cx);
+        assert!(button.is_focused(window));
+        let store = session::current_store(cx).unwrap();
+        store.update(cx, |store, cx| store.apply(&changes, cx));
+    });
+    show_next_frame(cx);
+    assert!(cx.update(|window, cx| focus::discards_immediately(&button, window, cx)));
+    assert!(test_support::terminal_focused(cx));
+    test_support::keys(cx, "enter");
+    assert!(lifecycle(fake.commands()).0.is_empty());
+    assert!(cx.update(|_, cx| crate::drafts::unfinished_session("b", cx)));
+}
+
 /// A minimized answer belongs to the marked session even when another session
 /// is open. A card warning must not leave Enter on an immediate Stop or Delete.
 /// Once a second mark forces a question, returning to Delete is safe again.
