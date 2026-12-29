@@ -4,8 +4,26 @@ Status: open
 
 When I return to a session, I want to see what the agent is doing, who needs me and how long I've been waiting. Start
 with Antigravity (ACP). Once the basic experience works there, add direct Codex support to the same surface. Keep the
-existing terminal modes available. Test the [direct Claude design](#direct-claude-design) before deciding whether to
-offer it. Child conversation history stays out of scope.
+existing terminal modes available. Land [direct Claude](#direct-claude-design) before starting conversation history.
+Build history for Codex, Claude and Antigravity together. Child conversation history stays out of scope.
+
+**[Keep the conversation when the live view fills up](#conversation-history-milestones).**
+
+**2026-12-28.** A single prompt can produce enough command output to push the prompt and the first replies out of view.
+I want to scroll back to the start even after switching sessions or reopening the app. Keep structured history in SQLite
+on the session's supervisor, including while the desktop is away. Keep the user's messages and the agent's replies until
+the user clears or deletes the conversation. A limit on what we load at once must never erase messages.
+
+Open quickly on recent messages. Load older pages as I scroll up and keep my place while replies arrive. Give the
+conversation priority over bulky tool output. Keep enough to tell what ran and how it ended. Load saved details on
+expansion and distinguish details we no longer keep from ones we haven't loaded yet. Settle tool retention, deletion,
+privacy and upgrade behavior in planning. Leave independent Up-arrow recall for separate work.
+
+Give the conversation an identity independent of any one harness session. Keep who said what, in order, across changes
+of the underlying session. We may eventually want an always-on helm to keep a copy so a new agent on another host can
+pick up the conversation even if the original host is gone. That would require a helm that can run with the laptop
+closed. Preserve that option without building replication, host moves, context reconstruction or workspace recovery now.
+For now, losing the supervisor's disk can still lose the history.
 
 **2026-12-24.** The maintainer considers the combined Mac walkthrough done. This settles the earlier requests below to
 wait for a visual review before planning Codex. Start with the
@@ -21,6 +39,90 @@ Use the [approved prompt](#bottom-aligned-conversation-and-compact-prompt) for t
 For the rest of the pane use [the animated turn](https://snippets.scode.org/s/agent-turn/) as the visual target. The
 decisions here take precedence over the demo. Keep pinned children deferred on Antigravity and omit child history. The
 recording, example agents and timings are illustrative.
+
+## Conversation history milestones
+
+**2026-12-28.** The maintainer chose SQLite on the supervisor. Wait for working direct Claude support to land. Then
+refresh the first milestone against the shared code for Codex, Claude and Antigravity and schedule only that milestone.
+Each milestone is a separate plan that leaves Farhelm working. After each landing, pause for review, ask what we learned
+and adjust the remaining outline with the maintainer. The estimates include tests and specification changes. Expect
+roughly 14–19 PRs through milestone 8. Later steps are provisional.
+
+The [Claude host study](#investigation-for-claude-host-proof) tested a replacement client with the same live agent. It
+did not prove recovery after losing that agent or enable direct Claude. In scripted tests identical prompts had distinct
+IDs. One result can name several prompts or none. Keep delivery uncertainty explicit. Only the live agent can establish
+that a question still needs an answer. Never restore that authority from saved conversation rows.
+
+1. **Keep messages ahead of tool details (2 PRs, medium risk).** When an attachment would lose older messages, shorten
+   older finished tool results first. Apply the same priority to the supervisor's retained transcript. Keep useful
+   descriptions, paths, outcome, exit code and edit totals where available. Mark omitted details. Preserve
+   relationships, timing, warnings and grouped activity. Reuse these summaries later. Test reconnecting after a single
+   prompt with 14 replies, 142 commands and 37 file changes. Check the first prompt and early replies. The desktop still
+   has its own limit and reboot still loses the transcript. Reassess if this needs more than two PRs.
+2. **Define and store the record (2–3 PRs, medium).** Give each conversation a stable Farhelm identity and distinguish
+   the agent runs within it. Record authors, order, timestamps, revisions, compact tool summaries, interruptions and
+   gaps. Use a storage format independent of the live protocol and record why detail is missing. Test SQLite upgrades,
+   indexed reads in both directions, writes and deletion against temporary databases. Decide database placement and
+   privacy rules before production capture. Keep reads independent of a live agent.
+3. **Capture through crashes (2–3 PRs, high).** Exercise capture before trimming, still off in production. Include
+   progress and final replies. Keep provisional Codex answers off disk until settled. Never save withdrawn text. Save
+   before acknowledging the corresponding host checkpoint. Replay must neither duplicate nor overwrite unrelated work.
+   Keep original times. Use journal positions and separate identities after gaps where IDs could repeat. When the agent
+   outlives a missing supervisor and output overflows the buffer, leave a permanent visible gap for anything
+   unrecoverable. Warn if saving fails and let the agent continue. Test actual supervisor replacement for all three
+   harnesses, crashing before and after checkpoint handoff. Preserve rows already saved beyond the last checkpoint if
+   replay is incomplete.
+4. **Settle lifecycle and deletion (2 PRs, high).** Keep recording off until erasure is safe. Preserve history on Stop,
+   Restart and reboot. Reconcile provider replay without duplicating messages or matching by text. Delete and Replace
+   remove associated history. A successful Farhelm clear starts fresh and erases the old conversation. A failed one
+   preserves it. Finish interrupted deletion before serving history. Revisit the warning before Replace discards saved
+   history the user cannot read after a reboot. Defer reading without Restart.
+5. **Enable saving (1–2 PRs, medium-high).** Disclose local persistence, turn on messages and compact tool summaries,
+   and seed existing sessions only from what survives. Carry earlier omissions across Restart. Mark missing portions.
+   Revisit the current memory-only rules before enabling persistence. Restore the recent view after a successful
+   Restart, including after reboot. Keep the recovery card until then. Explain which older details were never saved.
+   Check disk growth, upgrade behavior and write failures in practice.
+6. **Load earlier messages (2–3 PRs, medium-high).** Load pages on request. At the desktop limit, make room at the newer
+   end before inserting older rows. Offer a return to the latest view. Join saved pages to the live view in order
+   without overlap, stale replies after a switch or clear, or reactivating old controls. Hold the reader's place.
+   Distinguish more saved history, retryable errors and permanent loss. Check the original single-turn case end to end.
+7. **Navigate in bounded memory (2 PRs, high).** Move the loaded window in either direction. Reach the first prompt and
+   return to the latest reply while work continues. Stress selection, variable heights, tables, folds, page boundaries
+   and readers who stay put while new messages arrive.
+8. **Load automatically (1–2 PRs, medium).** Fetch near either edge without jumps or repeated requests. Keep manual
+   retry. Test oversized items, slow connections and memory with five recently active sessions. This completes the core
+   experience.
+9. **Retain selected tool details (conditional, 2–4 PRs, medium-high).** Decide which output and diffs justify the
+   privacy and disk cost, quotas and expiration after using the preceding milestones. Fetch on expansion. Keep summaries
+   and distinguish unloaded, expired and never saved details.
+
+Leave separate prompt recall, browsing without Restart, helm replication, moving hosts, workspace recovery and
+reconstructing agent context outside this sequence. Keep ordinary terminals unchanged.
+
+### Decisions for the first history plan
+
+The user returned to a chat and could only see replies six onward. The original prompt was also missing from Up-arrow
+recall. A large volume of tool output could explain the cutoff, but we did not measure the exact point of loss. Build
+the single-turn example above with synthetic data. Show the old cutoff and prove the prompt and all 14 replies survive
+in order when the conversation and summaries fit. A separate recall feature can later address prompts that still fall
+outside the loaded history.
+
+- First change only the copy sent on reconnect. Then change what the supervisor keeps. Shortening the latter permanently
+  loses detail even if a later viewer has more room. Keep the existing limits. Test the 1 MiB attachment and 2 MiB
+  supervisor limits separately. An open desktop can still trim independently until the paging work.
+- At both limits, protect up to **64 KiB total** of the newest finished tool output, even if fewer older messages fit. A
+  recent failure should still have an explanation. Count only bytes actually used. Shorten older finished calls first,
+  only to save a prompt, reply, answered form, warning or gap. Extra tool rows alone don't justify a cut. Keep full
+  details when they fit. Keep the existing fallback when event counts or even the summaries exceed the limit.
+- Mark shortened output on that call. Show missing history only for actual event loss. Leave running or ambiguous calls,
+  questions and approval actions alone. Keep the ordered tail and required startup notices. Preserve replacement and
+  withdrawal behavior, including repeated call IDs after Restart. Never resurrect a withheld answer.
+- A restored edit with unknown original line counts stays intact. Emptying it could make a real change look like
+  `+0 −0`. Check fresh and restored edits, a second restore, bodyless finishes and failed commands in the actual viewer.
+  Check that streaming into a full transcript doesn't scan or copy the whole conversation for each fragment.
+- The maintainer chose Opus High for the implementation review and no separate release highlight for this milestone.
+  Keep the ordinary changelog entry. Recheck the current contracts and the new Claude driver during planning. No SQLite
+  writes, new protocol, desktop redesign or paging in this first step.
 
 ## Warnings about unfinished messages
 
@@ -2617,11 +2719,14 @@ of boilerplate.
 
 ## Direct Claude design
 
-**2026-12-28.** Start the first two pieces under [Planning boundary for Claude](#planning-boundary-for-claude) together.
-First check whether a pending denial reaches Claude exactly once when the reader reconnects. Then test which launch
-settings reach the local provider and what survives a lost connection. Keep these checks in the manual drift workflow,
-isolated from installed agents and personal accounts. Record any missing remote evidence for follow-up. Decide on a
-complete conversation after reviewing the results. Subscription use and distribution still need a separate decision.
+**2026-12-28, after the [host study](#investigation-for-claude-host-proof).** The maintainer wants to use the Claude
+Code installation and configuration already on the session host. Claude chooses how to authenticate. Farhelm neither
+chooses credentials nor certifies where Claude sends requests or bills usage. This supersedes the earlier requirement to
+prove the destination of every request. Do not repeat the routing study as a prerequisite.
+
+The next deliverable is [a working conversation](#planning-boundary-for-claude). Keep the implementation on the existing
+direct-agent path. The following design notes include later capabilities. Only the first delivery described there
+belongs in the initial plan.
 
 **2026-12-22.** The maintainer asked for the same depth of preparation as for Codex. This is a proposal for later
 planning. It doesn't schedule work or change terminal Claude. The common constraints above still apply. In particular, a
@@ -2630,7 +2735,7 @@ passing experiment doesn't make a private interface usable.
 The maintainer wants to use an existing subscription and accepts a separate host-side SDK helper. Keep Farhelm and the
 desktop in Rust. The first target is the user's own unmodified installation on a trusted ordinary host. The
 [subscription assessment](#why-we-think-this-use-is-defensible) supports doing the engineering without waiting for a
-reply from Anthropic. The maintainer still decides whether to ship.
+reply from Anthropic. The [account decision](#required-account-risk-decision) covers the first delivery.
 
 The decisive test is what happens if you ask Claude to run a build, send a correction, close the viewer and come back to
 a child asking for permission. You'll want to know which prompt Claude picked up, whether the build is still running,
@@ -2687,20 +2792,16 @@ permission to offer subscription access.
   login or routing requests through users' plan credentials. Its developer guidance points to Console keys or supported
   cloud providers. Calling the binary with `-p` doesn't settle this. Anthropic describes
   [headless use](https://code.claude.com/docs/en/headless) as an SDK interface too.
-- Before enabling subscription use for users, have the maintainer recheck the sources and decide whether to accept the
-  remaining uncertainty. Stop and reassess if Anthropic clarifies the rules against this use. Bundling Claude,
-  preinstalling it in disposable environments, managing login or providing an independent harness would each need a
-  fresh assessment. This reasoning covers only the scope above.
-- Keep sign-in outside Farhelm (R-RCF9H, R-7GQP7). A linked Console key can draw on monthly API credits on eligible
-  plans. That is still API billing. Never fall back to that key. If subscription use isn't cleared, keep terminal Claude
-  available and return to the maintainer before considering an API-only product.
+- The maintainer accepts the remaining uncertainty with the one-time disclosure below. Stop and reassess if Anthropic
+  clarifies the rules against this use. Bundling Claude, preinstalling it in disposable environments, managing login or
+  providing an independent harness would each need a fresh assessment. This reasoning covers only the scope above.
+- Keep sign-in outside Farhelm (R-RCF9H, R-7GQP7). Claude may use a subscription, an API key or another method the user
+  configured. Never have Farhelm select a fallback. Keep terminal Claude available.
 - Before distribution, have a human review the commercial conditions, including the competing-product restriction, who
   runs the binary, keeping all its built-in authentication methods intact and who may redistribute what. Don't patch,
-  repackage, restrict the binary's login methods or resell usage. Choosing a supported credential for one SDK query and
-  changing the user's installation look distinct to me. Review whether refusing to launch with another method would
-  itself restrict built-in sign-in. Obtain any required commercial agreement before shipping. Start with a neutral text
-  label such as **Claude** in Agents with a separate **Farhelm** interface label. Clear branding before reusing a mark
-  or calling an SDK feature Claude Code.
+  repackage, restrict the binary's login methods or resell usage. Obtain any required commercial agreement before
+  shipping. Start with a neutral text label such as **Claude** in Agents with a separate **Farhelm** interface label.
+  Clear branding before reusing a mark or calling an SDK feature Claude Code.
 
 **Which supported interface?** Use the
 [TypeScript Agent SDK reference](https://code.claude.com/docs/en/agent-sdk/typescript) as the contract below. Unless
@@ -2714,8 +2815,8 @@ exact package, executable and documented minimum for each operation when plannin
 | Official SDK on the session host                                                                                             | `query()` with streaming input, callbacks, task identity, interruption receipts and partial recovery. This is the reference design.                             | Requires a host runtime and a maintained helper. Python also introduces a runtime and needs its own feature audit. Don't assume identical fields or use obsolete preview examples.                                                                                                                                                                                                     |
 
 Use the separate TypeScript helper. Document its narrow boundary alongside R-QDBET in the implementing change. R-5HAG9
-still rules out shipping JS in the desktop app. Build one driver. If Anthropic permits only the CLI route, bring the
-reduced feature set back for a decision.
+keeps JavaScript execution out of the desktop app. The adapter travels as data for the session host. Build one driver.
+If Anthropic permits only the CLI route, bring the reduced feature set back for a decision.
 
 If we get an opportunity to ask Anthropic, ask whether this exact SDK design requires approval, whether the answer
 differs for CLI-only use, whether we may distribute the SDK helper without the CLI and what SDK/executable version skew
@@ -2723,60 +2824,27 @@ they support. Record the scope of any answer here.
 
 ### Required account risk decision
 
-The maintainer decides whether Farhelm can offer direct Claude. The person whose subscription is at stake then decides
-whether to use it. Neither decision substitutes for the other or overrides Anthropic's terms.
+**2026-12-28.** The maintainer approved shipping the experimental integration with the revised notice once tested,
+subject to applicable terms. Give the user one global choice in Settings for direct Claude across all hosts. Offer the
+same choice on the first interactive launch. Explain how Farhelm uses the official SDK and the host's installed Claude
+Code, what Claude handles itself and why subscription terms have been confusing. Ask the user to take responsibility for
+any risk under those terms. Usage may incur charges. Leave the ordinary Claude Code choice available in the launcher.
+Default to Cancel and keep the draft. Once enabled, starting and restarting need no further account question. Turning it
+off prevents new starts and resumes without interrupting running sessions or reattachment. Unattended requests while
+disabled fail with directions to Settings. Agents cannot grant this consent. Keep it separate from project trust and
+tool permissions. Do not build an account registry or inspect sign-in state.
 
-Before opening a subscription-backed SDK session, show a dialog in Farhelm identifying the destination and the Claude
-login the user is about to use, to the extent the documented interface permits. Explain the uncertainty in the dialog
-itself. Link to Anthropic's legal and SDK guidance for the details. Here's a draft for planning.
+### Claude owns authentication
 
-> **Use your Claude subscription with direct Claude?**
->
-> Farhelm uses Anthropic's Agent SDK to run your installed Claude Code with your existing sign-in. Anthropic allows
-> subscription sign-in to the unmodified CLI, but restricts how third-party apps can offer subscription access. We
-> believe this use fits the rules. Anthropic hasn't confirmed that for Farhelm. If it disagrees, it could restrict or
-> suspend your account. You can still use Claude Code in a terminal instead.
->
-> **Cancel** · **I accept the risk to my account**
+Use the installed executable and the same host configuration as terminal Claude. Honor an endpoint the user explicitly
+selected in Farhelm through the existing launch path. Otherwise leave Claude’s configured authentication alone. No
+sign-in check, credential inspection, settings edits, automatic fallback or provider selection by the helper. Never copy
+a desktop login to a remote host or log credentials.
 
-Require an explicit choice by the user. Default to Cancel. Dismissing the dialog leaves the draft intact and starts
-nothing. Never switch to API billing or send the prompt elsewhere. Keep this decision separate from workspace trust,
-tool permissions and approval of an agent-requested launch.
-
-Enforce the decision at the shared launch boundary before starting Query, including cold resume, which can start work
-without a prompt. Cover GUI and CLI launches, templates, clones, replacements and agent requests. No flag, saved
-template or agent can accept for the user. If the user can't be asked and no applicable acceptance exists, refuse with
-instructions for completing the decision in Farhelm. Reattaching to the same running process isn't a new launch.
-
-Settle how long to remember acceptance during planning. Never reuse it across accounts, destinations or a material
-change to the disclosed risk. If the documented interface can't reliably distinguish accounts without keeping
-credentials or exposing private account details, ask again on each new process.
-
-### Subscription preflight if approved
-
-Use the user's destination installation and existing login. Don't start a login flow, handle a token, request a new
-scope, set up a gateway or forward a desktop login to a remote machine. An SSH host needs its own working sign-in.
-Recheck at creation and cold Restart, never as a side effect of listing sessions.
-
-1. After trust resolution run the documented [`claude auth status`](https://code.claude.com/docs/en/cli-reference) in
-   the exact target context. Read the JSON locally. Require success and `authMethod: "claude.ai"`. Reject `oauth_token`,
-   API keys, helpers, third-party providers, unknown methods and inconsistent evidence. Check `configDirectory` for a
-   different installation context. Optional `loginExpiresAt` is a hint. Give actionable guidance for an expired login,
-   locked keychain or missing remote configuration. Never log the response.
-2. Check for overrides separately. The status command doesn't prove what a subsequent noninteractive invocation will
-   use. Test login shell, wrapper, SDK options, user and project settings, managed policy and gateways against
-   [authentication precedence](https://code.claude.com/docs/en/authentication#authentication-precedence).
-   `resolveSettings()` is a diagnostic snapshot with documented differences from a live query. Never use it as
-   authorization. Refuse a conflicting configuration rather than rewriting it. If the supported interfaces can't
-   establish the route early enough, keep that profile unavailable.
-3. Compare initialization's `account` metadata and `claude_code_version` with the admitted profile. Omit email,
-   organization and raw values from the wire. Treat contradictions as fatal. In particular, `apiKeySource: "none"` on
-   init is consistent with a bearer or cloud credentials too. Neither that field nor `subscriptionType` proves the
-   charge destination. Don't rely on fields that arrive only after sending the first billable prompt.
-4. Surface `rate_limit_event` warnings, rejection and reported reset time. Subscription usage may incur extra charges
-   under the user's own usage-credit settings. Never enable them, buy credits or retry against a different account. For
-   explicit `/usage`, prefer structured `usage_report` where supported. Missing limits mean unavailable. Don't parse
-   prose or poll an undocumented usage endpoint. Keep the account's usage window separate from turn cost.
+[Noninteractive Claude](https://code.claude.com/docs/en/authentication#authentication-precedence) can use a configured
+key without the interactive prompt. Respect the user's configuration. Do not reject it, audit it or add a second
+chooser. If Claude reports a sign-in or usage failure, surface it without sensitive details and let the user resolve it
+on that host. Keep launch diagnostics and saved state free of secrets.
 
 ### What the Claude probes established
 
@@ -2817,11 +2885,11 @@ durable launch and runtime identity (proposed `claude-direct`). Never convert an
 UUID. Audit every exhaustive decision reached from both Claude and Antigravity ACP, including the agent-kind map,
 serialized defaults, capability and permission checks at both ends, recipes and CLI help.
 
-- **Helm** resolves the destination, managed checkout, trust, wrapper, model, billing route, permissions and launch
-  approval. Apply the same checks to New, quick launches, templates, recents, Clone, inherited and agent-requested
-  spawns, Restart with and Replace. Show the effective choices to the approving person. Agents can't supply raw SDK
-  options, flags, helper paths, credentials or a looser mode. Keep direct launches unavailable to command templates and
-  `farhelm agent prompt`. Shell tabs remain PTYs.
+- **Helm** resolves the destination, managed checkout, trust, wrapper, model, permissions and launch approval. Apply the
+  same checks to New, quick launches, templates, recents, Clone, inherited and agent-requested spawns, Restart with and
+  Replace. Show the effective choices to the approving person. Agents can't supply raw SDK options, flags, helper paths,
+  credentials or a looser mode. Keep direct launches unavailable to command templates and `farhelm agent prompt`. Shell
+  tabs remain PTYs.
 - **Supervisor** owns the session, launch generation, persisted identity, direct reducer and checkpoint. Add a sibling
   driver on both creation and restore. Keep provider-specific choices there. Use the same typed direct events for the
   helm and pane. Persist the capability set needed for replay. A new viewer doesn't renegotiate the live query.
@@ -2834,35 +2902,19 @@ serialized defaults, capability and permission checks at both ends, recipes and 
   operations and limits. Frame bounded records on private stdio. Reserve stdout, segregate stderr and wrapper output.
   Reject incompatible versions before starting a query. No generic method invocation or pass-through JSON. Validate
   fields, sizes, nesting, numbers and IDs at both boundaries. Never truncate an approval into something approvable.
-- **Distribution** needs a separate decision for the local host too. First evaluate a standalone helper built with
-  [Bun and the SDK core entry](https://code.claude.com/docs/en/agent-sdk/typescript#compile-to-a-single-executable).
-  Pass the user's installed executable rather than embedding or extracting Claude. Verify that combination per platform.
-  This avoids requiring Node but still ships runtime and SDK code. Compare size, signing, updates and redistribution
-  with a separately installed pinned Node runtime. Lock dependencies and verify platform, architecture, license,
-  provenance and actual CLI version. Select an explicit executable through the documented option. Account for the SDK
-  package's own binary even when overriding it. Resolve from a trusted installation outside the checkout, with no
-  project module search, preload flags, runtime package downloads or network install on launch. Keep old installations
-  usable by live hosts through upgrade, rollback and uninstall. No desktop bundle change by implication. Provide a GUI
-  path for prerequisite status and repair consistent with R-AXJCJ, or exclude the destination until one exists.
+- **Distribution.** Settle how the helper runs in the first PR. Choose one supported runtime for the host. Load the
+  pinned SDK from a trusted installation outside the checkout. Use the documented executable option to run the user's
+  installed Claude. No runtime downloads, project package lookup or changes to the desktop bundle. Account for signing,
+  redistribution and upgrades. Explain any missing prerequisite in the app (R-AXJCJ).
 
-Admit tested pairs per helper build, initially one matching SDK and CLI patch release. The mixed versions above are
-research evidence only. Check before every new process, including after a CLI auto-update. Refuse unsupported skew with
-both versions and a repair path. Never disrupt an already running pair to make it match the latest installation.
+Test a known SDK and CLI pair. Require the minimum version and capabilities the integration actually uses. A patch
+update alone shouldn't lock someone out. Explain incompatibilities and leave running sessions undisturbed.
 
-Use the existing agent-host byte journal and input positions. A position means bytes were accepted at that boundary.
-Give each mutating command a generation and sequence number. Have the live helper reject stale generations, remember the
-last applied sequence and reply to repeats without reissuing the operation. Serialize application, not the lifetime of
-an approval or a turn. Keep reading decisions and interrupts while input or output is backpressured. Acknowledge receipt
-separately from SDK evidence. Bound the retained acknowledgments with a checkpoint watermark. If an old outcome is gone,
-say unknown. Never retry an ambiguous external effect on a fresh process.
-
-On a journal gap request a helper snapshot at an event sequence boundary, then apply only newer events. Include live
-callbacks, known input disposition, active work, mode and the most recent terminal evidence still retained. Bound and
-chunk it, with an explicit incomplete marker. Keep an omission in transcript history where bytes were lost. Reconcile
-the SDK separately as described below. Check partial lines, duplicate commands, helper crash between write and
-acknowledgment, old checkpoints and adoption of an older live helper. Change the agent-host contract only if its current
-framing or ownership can't support this. Follow the host compatibility rules and bump the helm–supervisor protocol for
-changed wire semantics.
+Use the existing agent-host journal, input positions and supervisor checkpoint. Keep host receipt separate from Claude's
+acknowledgment of a prompt. Never retry an uncertain action automatically. Preserve a pending decision across an
+ordinary reconnect. When output is lost, show the gap and retire stale decisions under R-2G0T3. Avoid a second replay
+protocol. Test a partial line at disconnect, late answers, helper death and supervisor replacement. Keep old checkpoints
+readable and bump the helm–supervisor protocol for changed wire semantics.
 
 ### From launch to the first prompt
 
@@ -2871,38 +2923,19 @@ changed wire semantics.
    Project hooks, helpers or servers can run before the first approval. This includes a supposedly harmless session
    opened to populate a model picker. Never prewarm in an unresolved project. Use destination policy on every path
    (R-ZTZX0). Require affirmative coverage of this directory including the home and ancestor exclusions. Clarify the
-   scope of the existing terminal switch before treating it as consent for headless execution. Refuse when uncertain.
-   Don't reproduce the terminal settings edit (R-83Q6H) or treat a missing prompt as trust.
+   scope of the existing switch in Settings and at launch. Require it on every direct launch and resume, including
+   requests from other agents. Say that project scripts and servers can run immediately. Refuse when uncertain. Don't
+   reproduce the terminal settings edit (R-83Q6H) or treat a missing prompt as trust.
 2. Pass a deliberate environment to the helper and to Query. Resolve the login shell and wrapper first, then test the
    effective child environment, including wrapper changes. Preserve required session variables, PATH, locale, home,
    config identity and OS services. Exclude ambient launch controls such as automatic interrupted-turn continuation,
-   scheduled-run flags and inherited child identity. Don't erase mandatory organizational policy. Fail closed on
-   conflicts. Keep secrets out of argv, helper frames, journal, diagnostics, approval previews and persisted launch
-   data. Show the owner and route in nonsecret terms. A same-account child, hook or command may inherit environment
-   credentials. Test with dummy markers across the wrapper, hooks, Bash, child agent, MCP and sibling shell tabs.
-   Disclose exposure and resolve unintended inheritance before enabling that path. Never promise a security boundary the
-   account doesn't have.
-3. Check [credential precedence](https://code.claude.com/docs/en/authentication#authentication-precedence). Provider
-   flags and a bearer can beat an API key. Print mode can use an environment key the interactive user never approved.
-   Helpers, profiles, OAuth and managed gateways complicate fallback. Reject ambiguous configurations before sending any
-   user content. Don't infer billing from a successful init, inspect login files or try a real request to discover the
-   route. Validate with distinct loopback sinks and inert credentials. Include overridden base URL, custom headers,
-   redirects, key rotation, a missing key on Restart and policy changes. Defer Farhelm endpoints, third-party clouds and
-   recipe provisioning until independently verified. In particular, the tokenless terminal endpoint sends a fixed bearer
-   (R-K9KZ9). Never let an inherited secret follow it to another URL. Settings `env` can override Query's environment.
-   First fixture: a trusted project tries to point the base URL at the other loopback sink. Require zero user bytes at
-   that sink. Refuse conflicting settings. Don't set
-   [`CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST`](https://code.claude.com/docs/en/env-vars) as a shortcut. It can also
-   override managed model settings and change telemetry behavior.
-4. Specify [settings sources](https://code.claude.com/docs/en/agent-sdk/configuration) explicitly. Evaluate normal
-   trusted `user`, `project` and `local` sources against the proposed billing route. Require evidence they cannot
-   silently change it. For an isolated configuration document exactly which instructions, rules, plugins, hooks, skills
-   and MCP servers are absent. Even empty sources can retain managed policy, the user's Claude config and auto memory.
-   Disclose shared memory with terminal sessions. Never write or delete it ourselves. Tell the user that personal,
-   project and plugin MCP servers and account connectors will be missing from this initial profile. Start with
-   `strictMcpConfig: true` and no application-added servers. Settings filtering alone isn't a sandbox. Do not silently
-   switch to `--bare`. Anthropic flags a future print-mode default change. Bare can change authentication, instruction
-   discovery, hooks and background work. Test actual SDK behavior before admitting a new CLI.
+   scheduled-run flags and inherited child identity. Preserve managed policy. Keep secrets out of arguments, helper
+   frames, the journal, diagnostics and saved launch data.
+3. Leave the user's Claude authentication alone as described above. Check the arguments and options Farhelm supplies
+   with a test double. No provider traffic inspection or credential matrix.
+4. Use the SDK's documented [settings sources](https://code.claude.com/docs/en/agent-sdk/configuration) for trusted
+   user, project and local settings. Respect the workspace trust decision before loading them. Do not silently force
+   bare mode or replace the user's settings. Report any material SDK differences from terminal Claude.
 5. Supply the Claude Code system preset explicitly. Append the existing ordered Farhelm instruction block once (R-ANJE2,
    R-035YF), honoring the pointer switch, blocked-agent instruction and user extras. No checkout edits or synthetic user
    prompt. The
@@ -2931,9 +2964,8 @@ permission denial, `cli_version_too_old` from missing executable, and `session_h
 
 ### Initial tool policy
 
-Use the documented `tools` selection for a reviewed inventory, and bare names in `disallowedTools` where removal is
-needed. Verify what children inherit and what the loaded skills, plugins, project hooks and managed policy can add. An
-inventory is no sandbox. Bash can do many of these things too. Don't relax existing rules to make a fixture pass.
+Start with Claude's normal tools and settings. Use documented exclusions only where a tool would break a Farhelm
+guarantee. Keep the user's rules in force and decline any approval the pane cannot represent faithfully.
 
 | Group                                                                      | Proposed first profile                                                                                                                                                                                                                                     |
 | -------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -2942,14 +2974,15 @@ inventory is no sandbox. Bash can do many of these things too. Don't relax exist
 | EnterPlanMode and ExitPlanMode                                             | Omit both until entering and exiting can preserve the chosen policy. Showing a task list doesn't require a mode switch.                                                                                                                                    |
 | EnterWorktree and ExitWorktree                                             | Omit both. Moving the session would break the directory binding for recovery.                                                                                                                                                                              |
 | Cron, scheduled wakeups, remote triggers, workflows and push notifications | Omit. Don't enroll the user in future work, remote execution or new delivery channels. Still handle unsolicited events, including inherited work on resume.                                                                                                |
-| MCP, third-party extensions and new tool families                          | Defer additions. Verify exclusions before launch. Deny unexpected interactive grants, retain unknown display events generically and fail closed on unknown authority changes.                                                                              |
+| MCP, third-party extensions and new tool families                          | Respect the user's configuration. Show unfamiliar tools generically and refuse unsupported grants.                                                                                                                                                         |
 
 ### What Enter and Escape do
 
-The SDK doesn't give us Codex's checked turn target. My proposal is **Enter sends after current tools**, with a separate
-**Queue** that Farhelm holds and a later **Send now** only if we can explain its side effects. Show the difference in
-the editor before sending. At idle Enter starts immediately. During approval keep the answer controls separate from the
-draft. No implicit answer, permission or cancellation from ordinary typing.
+For the first delivery, Enter sends at idle and queues in Farhelm while Claude works. Keep permission answers separate.
+Escape interrupts active work. Do not send a queued prompt on a child completion or an unrelated result. Match the
+user's prompt UUID and leave ambiguous delivery visible.
+
+The options below describe possible later work. Mid-turn sending is outside the first delivery.
 
 | Action               | Send                                                                                             | What the user can rely on                                                                                                                                                                                  |
 | -------------------- | ------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -3119,7 +3152,11 @@ that change auth, settings, model, tools or permissions outside the launch polic
 A real `conversation_reset` replaces the conversation. Handle it even for unknown triggers. Correlate the initiating
 UUID when available, fence old events and controls, retire stale title, transcript, plans and draft bindings, and switch
 to the reported new conversation ID. Don't confuse that ID with the SDK session locator. Verify cold resume after clear
-before exposing it. Keep interruption, clear, compact, Restart and a fresh session distinct.
+before exposing it. Use the
+[SDK's in-session reset](https://code.claude.com/docs/en/agent-sdk/typescript#sdkconversationresetmessage) for an
+intentional `/clear`. Starting a second Claude process would introduce unnecessary questions about credentials and the
+lifetime of background work. Test that the original session keeps its launch settings and running jobs. Keep
+interruption, clear, compact, Restart and a fresh session distinct.
 
 Use the shared attachment lifecycle and destination transfer limits. For images prove the supported content-block type,
 model, media type, dimensions and encoded frame size before submission. Keep text and media in order, send each once,
@@ -3139,7 +3176,7 @@ interpretation is a transcript.
 | ------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Viewer or helm went away                         | Restore the supervisor snapshot and deltas. No new query, reinitialization, approval default or prompt replay.                                                                                                                                                    |
 | Supervisor restarted, same agent host and helper | Adopt at the checkpoint and replay. Reconcile input positions and command acknowledgments. With a complete journal keep the live callbacks.                                                                                                                       |
-| Events missing, Query still alive                | Reconcile the helper snapshot. No SDK reinitialization for journal loss. Missing text and unresolved inputs stay unknown unless independently recovered.                                                                                                          |
+| Events missing, Query still alive                | Show the gap, retire stale decisions and leave unconfirmed input uncertain. Never reinitialize the SDK just to fill a journal gap.                                                                                                                                |
 | Helper or CLI died                               | Fence old controls, mark unfinished work unknown, retire the live roster, reap the owned process tree and preserve recoverable drafts. Never attach a new helper to private CLI pipes. A new process requires explicit cold recovery.                             |
 | Session ended intentionally                      | Fence sends, interrupt active work with bounded grace, call Query `close()` and escalate through existing host teardown and verify descendants on Linux and macOS. SIGTERM can end without a result. Don't paint it as completion. Never kill unrelated sessions. |
 
@@ -3150,25 +3187,24 @@ dispatches the wrapper's pending list via callbacks. Wait for the subsequent bac
 foreground or text recovery is implied.
 
 Start with [resume](https://code.claude.com/docs/en/agent-sdk/sessions) of Farhelm-created direct sessions only. Store a
-typed locator bound to destination, canonical working directory, config identity, launch generation and nonsecret
-billing route. Separate allocated, observed, eligible and known-degraded states. A session with no prompt might have
-nothing to resume. On `session_writes_lost` show the risk and disable assertions of continuity. Never scrape a
-transcript, choose the latest session, offer arbitrary `--conversation`, fork implicitly or reconstruct a conversation
-by replaying prompts.
+typed locator bound to destination, canonical working directory, config identity and launch generation. Separate
+allocated, observed, eligible and known-degraded states. A session with no prompt might have nothing to resume. On
+`session_writes_lost` show the risk and disable assertions of continuity. Never scrape a transcript, choose the latest
+session, offer arbitrary `--conversation`, fork implicitly or reconstruct a conversation by replaying prompts.
 
 Check `getSessionInfo(id, { dir })` with the same configuration and directory before cold resume. Never omit `dir`,
 which allows a wider lookup. Check the bound directory separately. Metadata can't prove complete history or exclude
-autonomous work. Initialization doesn't supply a guaranteed session ID. Require a verified preflight, explicit resume
+autonomous work. Initialization doesn't supply a guaranteed session ID. Require a verified directory, explicit resume
 target and matching first session-bearing event. If verification requires input, hold automatic sends and make that
 limitation explicit before any manual continuation.
 
-For Restart, verify launch prerequisites before tearing down the old session. Warn that goals, scheduled work or
-interrupted activity may continue and incur charges. Ask before opening the replacement, even when idle, until the
-supported interface can exclude that possibility. Don't set `CLAUDE_CODE_RESUME_INTERRUPTED_TURN` implicitly. Interrupt
-active work first with bounded grace. Ensure only one Farhelm writer, including simultaneous clone and recovery
-requests. Warn against external concurrent resume. Bind replacement to the same ID and verify it before releasing
-pending input. Handle early events and `unfinished_at_resume` for the correct prior run. Don't carry forward a live
-approval, timer, callback or assumed active child.
+For Restart, verify launch prerequisites before tearing down the old session. Explain in Restart help and existing
+confirmations that goals, scheduled work or interrupted activity may continue and incur charges. Use the usual Restart
+rules without another confirmation after enablement. Don't set `CLAUDE_CODE_RESUME_INTERRUPTED_TURN` implicitly.
+Interrupt active work first with bounded grace. Ensure only one Farhelm writer, including simultaneous clone and
+recovery requests. Warn against external concurrent resume. Bind replacement to the same ID and verify it before
+releasing pending input. Handle early events and `unfinished_at_resume` for the correct prior run. Don't carry forward a
+live approval, timer, callback or assumed active child.
 
 If missing, expired, unsupported, on a different host or unexpectedly fresh, keep the old history with a clear failure
 and an explicit start-new choice. Don't silently change directory, identity, provider, mode or model. Distinguish a
@@ -3177,42 +3213,36 @@ lifecycle. Don't remove vendor history or add startup sweeps.
 
 ### Planning boundary for Claude
 
-I'd plan the first two pieces together without waiting for private correspondence. Use scripted peers and the local
-provider for that work. The usual opt-in for real harness tests still applies. Resolve distribution rights and the
-maintainer's release decision before shipping. Refresh against the then-current Codex and ACP drivers before deciding
-what can be shared.
+**First delivery.** Make it possible to choose Claude in the Farhelm interface on a trusted ordinary host, send a
+prompt, follow a tool call, answer a question, interrupt and come back to the same conversation. Keep terminal Claude
+unchanged. Use one implementation plan with small reviewable PRs. A helper demo or test fixture alone is incomplete.
 
-**Required when scheduling.** Include the [account risk dialog](#required-account-risk-decision) and enforcement in the
-first plan that enables subscription-backed launches, or make it an explicit prerequisite. Don't defer it to UI polish.
-Test cancellation, account changes and unattended launches. Verify that no query starts or resumes without applicable
-consent, that explicit acceptance permits the intended launch and that terminal Claude is unaffected.
+1. Connect the official TypeScript SDK helper to the existing agent host and a sibling supervisor driver. Settle
+   packaging here. Pass the installed executable explicitly. Exercise two turns through production code with the
+   existing test provider. Keep the choice hidden until a user can finish a conversation.
+2. Carry prompts, streamed replies, tools, permission requests, questions and completion through the common pane. Keep
+   repeated prompts distinct. Show which child needs a decision. Never answer twice or apply a stale answer. Preserve
+   Stop, interrupt, status and the existing queue semantics where supported. Show only supported controls.
+3. Reconnect to the same live helper through viewer and supervisor replacement. Keep gaps visible and retire stale
+   decisions after lost output. Cold Restart resumes the named conversation through Claude, without resending prompts or
+   replaying approvals. Surface an unavailable resume honestly. Keep old terminal sessions and their saved launches
+   working.
+4. Wire the host prerequisite, selector and account decision into launch and resume. Verify the complete interaction in
+   the app with a scripted agent on Linux and macOS, including remote use, failed launch and recovery. Check Codex and
+   Antigravity still work. The maintainer authorized isolated tests using fixed downloads, a local simulated provider
+   and dummy data. Real account tests and paid prompts require separate permission.
 
-1. **Supported launch profile.** Prove or rule out one trusted host profile through the real wrapper with a local
-   scripted provider. Exercise cold startup with no prompt, trust off with inert hook and MCP markers, all settings
-   sources, conflicting credentials, bare/default behavior, instruction changes, model and mode fallback, no login,
-   version mismatch and no usable executable. Assert where requests went and which markers never ran. Document what is
-   actually safe to offer. Cover auto available and unavailable at startup, lost on model change and denied without a
-   callback. Require opt-in classifier evidence before defaulting to Guarded. No user-visible launcher yet.
-2. **Host lifetime and replay.** Independently use a scripted peer behind the real agent host. Split frames, fill the
-   journal, disconnect before and after approval writes, race snapshot restoration with withdrawal, restart the
-   supervisor mid-tool and kill the helper with descendants. Prove one decision, no duplicate prompt, bounded memory,
-   old-host adoption and an actionable unknown outcome. Include a macOS host and Linux over SSH. If a supported
-   deployment can't keep callbacks and the process alive, revisit the architecture before building UI.
-3. **One complete conversation**, after both. Land launch, persistence, permissions, questions, prompt IDs, literal
-   input, queue, interrupt, rendering, status, resume, stop and error handling behind the same availability gate.
-   Include child decisions and background lifecycle protection here. Claude can delegate without the user asking.
-   Include two identical inputs, hook-blocked pickup, a late result, unsolicited work, concurrent questions, large tool
-   output and an interrupted stream corrected on retry. Verify both visible state and exact actions sent. Update
-   relevant product and module contracts with implementation.
-4. **Richer surface.** Polish the pinned roster independently of optional usage, plan details, media and commands. Test
-   20 parallel calls, a foreground child becoming background, repeated task ID, child failure after the parent answered,
-   mixed tasks and a stale completion after reconnect. Compare narrow and wide panes with terminal Claude, direct Codex
-   and ACP regressions covered separately.
-5. **Release evidence.** With explicit opt-in use real accounts only on cleared paths. Record sanitized versions,
-   effective settings and omissions. Check billing destination, supported model and effort, human and automatic review,
-   a child needing input, mid-build correction, Escape, viewer loss, upgrade and cold recovery. Repeat at the oldest and
-   newest admitted versions. Disable a drifting capability or refuse an incompatible launch. Never fall back to a
-   private interface.
+**First-use setup.** On the first launch attempt, show everything the user needs to install missing prerequisites on the
+named session host. Give the exact installer link, steps and copyable commands for that platform, and a way to retry
+without losing the draft. A user should be able to finish without looking up documentation.
+
+**Later milestone — simplify Claude setup.** Remove the need to install Node.js and the SDK by hand on each host.
+Revisit distribution, licensing, compatible updates and the experience on remote hosts after the first delivery. Keep
+already running sessions working. This is independent of shared history.
+
+**After the first delivery.** Start shared conversation history once direct Claude works. Leave optional media, usage
+reports, additional commands and richer child presentation for separate work. No prerequisite to prove how every user's
+Claude configuration behaves.
 
 ## Interface audit findings
 
@@ -4049,14 +4079,13 @@ here unless a trace of a slow interaction gives a reason to pursue one of those 
 
 ## Investigation for `claude-host-proof`
 
-**Direct Claude remains unavailable.** The experiment used dummy credentials and an artificial local endpoint. A launch
-on a subscription would have to reject both overrides. Even a successful denial cannot establish the destination of a
-later request, subscription eligibility, billing or classifier behavior. In an earlier isolated run, synthetic prompts
-reached a second local endpoint. No real account or external service received them. Treat this as a failed profile. The
-published denial fixture does not reproduce the routing observation. The narrowed study stopped further routing
-experiments. The plan's log names two profiles that did this. One had a redirect in the project and the other wrapped
-only the Claude executable. The exact settings and steps weren't published, although the study's decision asked for
-them. Treat the observation as unverified until a separately authorized assessment reproduces it.
+**The study shipped tests only.** The experiment used dummy credentials and an artificial local endpoint. A successful
+denial tells us nothing about subscription eligibility, billing or classifier behavior. In an earlier isolated run,
+synthetic prompts reached a second local endpoint. No real account or external service received them. The published
+denial fixture does not reproduce the routing observation. The narrowed study stopped further routing experiments. The
+plan's log names two profiles that did this. One had a redirect in the project and the other wrapped only the Claude
+executable. The exact settings and steps weren't published, although the study's decision asked for them. Treat the
+observation as unverified until a separately authorized assessment reproduces it.
 
 ### What ran on Linux
 
@@ -4117,16 +4146,14 @@ The designated Mac closed SSH before prerequisites could be confirmed. It remain
 When reachable, use a disposable checkout with existing Rust, Python 3.13+ and Deno and run the scripted-only command
 there. No remote installation or alternate host was used.
 
-The decision stopped further routing attempts. No new two-endpoint comparison, settings redirect, credential change
-between turns, provider conflict or wrapper override test ran. Each would need a separate authorized assessment with
-offline isolation and dummy data. A supported way to constrain the destination through startup, later turns and resume
-needs independent evidence before planning a conversation slice. Keep the account-risk decision before any subscription
-launch or resume, including unattended use. Real accounts, paid prompts and shipping changes were outside this study.
+The study stopped further routing attempts. The maintainer subsequently removed that prerequisite in
+[Direct Claude design](#direct-claude-design). Keep this result as evidence about the tested setup only. The study used
+no real accounts or paid prompts and shipped no Claude integration.
 
 The narrowed study kept the SDK to one Write per fresh query. The following questions remain open.
 
 - Cold resume, follow-up turns, slash and mention handling, composed input and instruction replacement need a
-  conversation fixture with more than one input. They cannot establish the missing route guarantee.
+  conversation fixture with more than one input.
 - The gate deliberately admits one staged executable and an empty settings profile. It doesn't exercise noisy shell
   startup with Claude, wrapping the executable alone, bare startup, user or managed settings, hooks, MCP or missing
   login. Comparing those profiles requires a separately specified trusted profile and positive controls for each source.
@@ -4152,14 +4179,14 @@ accepted input surviving disconnect, control traffic under load, checkpoint repl
 
 Reuse the supervisor's queue, prompt record, transcript and write-ahead delivery. On adoption it asks for `Info`, reads
 from the checkpoint offset and sends only writes the host never accepted. A completed pipe write still leaves two
-questions open. Did the helper apply the command? Which inputs did Claude pick up? Keep receipts by live generation and
-command sequence, and link each Farhelm prompt ID to its own SDK UUID. One result can name both identical prompts or
-neither. Codex targets a specific turn when steering and supplies a separate client message ID. Antigravity splits turns
-and can infer earlier reads from a later RPC reply. Neither rule transfers to Claude. See
-`crates/farhelm-supervisor/src/direct_agent/`, `runtime.rs` (16–54, 2946), `prompts.rs`, `codex/input.rs` (493–499) and
-`acp.rs` (3820–3884). The checkpoint reader currently allows a second message ID only for Codex (`checkpoint.rs`, 681).
-A sibling driver needs its own creation and restore paths (`direct_agent.rs`, 95, 144), a new checkpoint format and a
-distinct identity from terminal Claude. Cold resume must verify the saved session and starts with no live callbacks.
+questions open. Did the helper apply the command? Which inputs did Claude pick up? Link each Farhelm prompt ID to its
+own SDK UUID. One result can name both identical prompts or neither. Codex targets a specific turn when steering and
+supplies a separate client message ID. Antigravity splits turns and can infer earlier reads from a later RPC reply.
+Neither rule transfers to Claude. See `crates/farhelm-supervisor/src/direct_agent/`, `runtime.rs` (16–54, 2946),
+`prompts.rs`, `codex/input.rs` (493–499) and `acp.rs` (3820–3884). The checkpoint reader currently allows a second
+message ID only for Codex (`checkpoint.rs`, 681). A sibling driver needs its own creation and restore paths
+(`direct_agent.rs`, 95, 144), a new checkpoint format and a distinct identity from terminal Claude. Cold resume must
+verify the saved session and starts with no live callbacks.
 
 Reuse the viewer's question handles. ACP keeps the original property names and values, Codex the question IDs and
 labels. Claude needs the original input and answers keyed by unambiguous question text. Keep a live callback by
