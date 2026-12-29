@@ -655,7 +655,7 @@ impl Launcher {
 
     /// Show the agent's own default on omission. Otherwise the form could suggest
     /// Guarded for an agent that would actually start in YOLO.
-    fn displayed_permission(&self) -> Option<LaunchPermission> {
+    pub(super) fn displayed_permission(&self) -> Option<LaunchPermission> {
         let agent = &self.draft.agent;
         match agent.harness {
             Some(harness) => agent.permissions.or(harness.omitted_permission()),

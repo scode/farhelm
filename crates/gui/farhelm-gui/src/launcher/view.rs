@@ -3562,6 +3562,34 @@ impl Launcher {
 }
 
 impl Launcher {
+    /// The agent chips can still be in view when the permission row has
+    /// scrolled away. Keep high-risk modes in the same pinned frame as
+    /// Launch, without exposing a hidden Agent draft on Command.
+    fn footer_permission_label(&self) -> Option<String> {
+        // Remembered YOLO already counts as displayed before the first pick
+        // (R-YPHS5), so it must be visible even without a selected agent.
+        if self.draft.tab != Tab::Agent
+            || self
+                .draft
+                .agent
+                .harness
+                .is_some_and(LaunchHarness::is_shell)
+        {
+            return None;
+        }
+        let mode = self.displayed_permission();
+        matches!(
+            mode,
+            Some(LaunchPermission::Yolo | LaunchPermission::Custom)
+        )
+        .then(|| {
+            format!(
+                "Permissions: {}",
+                crate::permission::words::permission_display(mode)
+            )
+        })
+    }
+
     /// Once the helm confirms deletion, a retained entry can no longer supply capabilities for this restart.
     /// More options and the action both need this answer, including on a press before the next frame.
     fn custom_registration(&self, id: Option<&str>, cx: &App) -> CustomRegistration {
@@ -4493,21 +4521,44 @@ impl Render for Launcher {
                         writing && !self.browse_open()
                     },
             );
-        // The picker can clip the end of a long host name. Keep the phase out of that
-        // label's width budget and in the pinned row even when the form scrolls away.
-        if let Some((_, words)) = wake {
-            let label = format!("Host: {words}");
-            frame = frame.footer_actions(
-                div()
-                    .id("launcher-wake-phase")
-                    .debug_selector(|| "launcher-wake-phase".into())
-                    .role(Role::Label)
-                    .aria_label(label.clone())
-                    .flex_none()
-                    .text_size(metrics::TEXT_SM)
-                    .text_color(theme::color(palette.fg_1))
-                    .child(label),
-            );
+        let permission = self.footer_permission_label();
+        if wake.is_some() || permission.is_some() {
+            let mut labels = div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .justify_end()
+                .gap(px(8.));
+            if let Some((_, words)) = wake {
+                // A long name can clip the host picker. Keep the phase
+                // visible independently of that name and the body's scroll.
+                let label = format!("Host: {words}");
+                labels = labels.child(
+                    div()
+                        .id("launcher-wake-phase")
+                        .debug_selector(|| "launcher-wake-phase".into())
+                        .role(Role::Label)
+                        .aria_label(label.clone())
+                        .flex_none()
+                        .text_size(metrics::TEXT_SM)
+                        .text_color(theme::color(palette.fg_1))
+                        .child(label),
+                );
+            }
+            if let Some(label) = permission {
+                labels = labels.child(
+                    div()
+                        .id("launcher-footer-permission")
+                        .debug_selector(|| "launcher-footer-permission".into())
+                        .role(Role::Label)
+                        .aria_label(label.clone())
+                        .flex_none()
+                        .text_size(metrics::TEXT_SM)
+                        .text_color(theme::color(palette.danger))
+                        .child(label),
+                );
+            }
+            frame = frame.footer_actions(labels);
         }
         if wide {
             // Two independent scroll viewports need the same finite space between the pinned header and actions.

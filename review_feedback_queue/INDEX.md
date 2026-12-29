@@ -38,10 +38,6 @@ consequences.
   to close tabs, scroll down to read about permissions, and approve after a tab opens. The changed warning can stay
   offscreen while Allow becomes active and closes the new tab.
 
-- [`trailing-first-enter-leave-higher-mode.md`](trailing-first-enter-leave-higher-mode.md) — On a scrolled launcher,
-  choosing the first agent can leave its higher permissions below the visible area. Pressing Enter again can launch
-  without the user seeing the new mode.
-
 - [`trailing-clearing-blank-screen-evicts-resize.md`](trailing-clearing-blank-screen-evicts-resize.md) — After shrinking
   a full terminal onto a blank last row, a program clearing the already blank screen can permanently discard older
   output. Reconnecting can make lines disappear.

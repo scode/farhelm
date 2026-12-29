@@ -3503,6 +3503,142 @@ fn permission_window(
     )
 }
 
+/// Check the words that are both spoken and painted. An offscreen or clipped
+/// label would leave a keyboard user guessing about the second Enter.
+fn assert_permission_label(cx: &mut VisualTestContext, expected: &str) {
+    let id = "launcher-footer-permission";
+    let label = node_of(cx, id).unwrap();
+    assert_eq!(label.role, Some(Role::Label));
+    assert!(label.focus.is_none());
+    assert_eq!(name_of(cx, id).as_deref(), Some(expected));
+    assert_eq!(label.bounds, label.visible_bounds);
+    let lines = texts_under(cx, id);
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.text.as_ref() == expected && painted_whole(line))
+    );
+}
+
+/// In the smallest window the agent list can push Permissions below
+/// the fold. A higher mode must appear beside the still-focused chip
+/// before a second Enter can launch. Remembered YOLO must be visible
+/// even before the first Enter, since that press launches immediately.
+#[test]
+fn yolo_stays_in_view_when_the_permission_row_is_below_the_fold() {
+    for (chip, remembered) in [
+        ("launcher-harness-OpenCode", None),
+        ("launcher-custom-acme-code", None),
+        ("launcher-harness-OpenCode", Some(LaunchPermission::Yolo)),
+    ] {
+        // Registration names determine how many rows the chips occupy.
+        with_real_text_system(|app| check_below_fold(app, chip, remembered));
+    }
+
+    /// Keep the same crowded form for a first pick and a remembered mode so
+    /// both launch paths have to rely on the footer alone.
+    fn check_below_fold(
+        app: &mut TestAppContext,
+        chip: &str,
+        remembered: Option<LaunchPermission>,
+    ) {
+        let mut hosts = hosts();
+        hosts.entries[0].value["yolo_without_asking"] = true.into();
+        let mut start = LaunchDraft::new(Some(1), "~".into(), remembered);
+        start.edit_folder("/src/app".into());
+        let entries: Vec<_> = std::iter::once(acme_agent())
+            .chain((0..40).map(|i| farhelm_proto::custom_agents::CustomAgent {
+                id: format!("extra-{i}"),
+                display_name: format!("Additional registration {i}"),
+                ..acme_agent()
+            }))
+            .map(|agent| KeyedEntry {
+                key: agent.id.clone(),
+                value: serde_json::to_value(agent).unwrap(),
+            })
+            .collect();
+        let catalog = CollectionState {
+            collection: Collection::CustomAgents,
+            meta: meta(
+                &entries
+                    .iter()
+                    .map(|entry| entry.key.as_str())
+                    .collect::<Vec<_>>(),
+            ),
+            entries,
+        };
+        let (mut helm, cx) = launcher_over(
+            app,
+            start,
+            vec![
+                listing(&["a"], &[session("a")]),
+                hosts,
+                preferences(&[], None),
+                catalog,
+            ],
+        );
+        cx.simulate_resize(crate::bootstrap::MIN_WINDOW_SIZE);
+        settle(cx);
+        super::replace_with_tests::tab_to_chip(cx, chip);
+        let below_fold = |cx: &mut VisualTestContext| {
+            test_support::frame(cx);
+            let row = test_support::bounds(cx, "launcher-permissions-row");
+            assert!(row.top() >= test_support::bounds(cx, "launcher-body").bottom());
+        };
+        below_fold(cx);
+        if remembered.is_none() {
+            keys(cx, "enter");
+            assert!(super::launch_tests::creates(&mut helm, cx).is_empty());
+            below_fold(cx);
+        }
+        let focused = node_of(cx, chip).unwrap();
+        assert!(focused.flags.focused);
+        assert_eq!(focused.visible_bounds, focused.bounds);
+        assert_permission_label(cx, "Permissions: YOLO");
+        keys(cx, "enter");
+        assert_eq!(super::launch_tests::creates(&mut helm, cx).len(), 1);
+    }
+}
+
+/// The label describes only the active agent. Custom flags count even
+/// while the editor has focus, but a hidden draft cannot speak for Command.
+#[test]
+fn the_permission_label_tracks_the_active_agent() {
+    with_real_text_system(|cx| {
+        let mut start = LaunchDraft::new(Some(1), "~".into(), None);
+        start.choose_harness(LaunchHarness::Codex, None, None);
+        let (_helm, cx) = launcher_on(cx, start);
+        click_in_body(cx, "launcher-permissions-YOLO");
+        assert_permission_label(cx, "Permissions: YOLO");
+        click_in_body(cx, "launcher-permissions-Custom");
+        assert_permission_label(cx, "Permissions: Custom");
+        test_support::click(cx, "launcher-tabs-Command");
+        assert!(!has_node(cx, "launcher-footer-permission"));
+        test_support::click(cx, "launcher-tabs-Agent");
+        for shell in ["launcher-shells-Bash", "launcher-shells-Zsh"] {
+            click_in_body(cx, shell);
+            assert!(!has_node(cx, "launcher-footer-permission"));
+        }
+    });
+}
+
+/// Waking a host and granting YOLO are independent facts. Neither
+/// label can replace the other in the dialog's single action slot.
+#[test]
+fn the_permission_label_shares_the_footer_with_host_status() {
+    with_real_text_system(|cx| {
+        let mut start = LaunchDraft::new(Some(12), "~".into(), None);
+        start.choose_harness(LaunchHarness::OpenCode, None, None);
+        let (_helm, cx) = launcher_with_hosts(cx, start, fixture_hosts(&[0, 11]));
+        cx.simulate_resize(crate::bootstrap::MIN_WINDOW_SIZE);
+        settle(cx);
+        assert!(
+            name_of(cx, "launcher-wake-phase").is_some_and(|phase| phase.contains("Suspended"))
+        );
+        assert_permission_label(cx, "Permissions: YOLO");
+    });
+}
+
 /// Ordinary input helpers present the latest frame first. Dispatch directly
 /// to catch a second action after the redraw but before presentation.
 pub(super) fn check_rapid_launch(
@@ -3625,6 +3761,7 @@ fn guarded_after_approve_waits_for_presentation(cx: &mut TestAppContext) {
     super::replace_with_tests::tab_to_chip(cx, "launcher-harness-Claude");
     keys(cx, "enter");
     assert_eq!(draft(cx).agent.harness, Some(LaunchHarness::Claude));
+    assert!(!has_node(cx, "launcher-footer-permission"));
     check_rapid_launch(&mut helm, cx, false, LaunchPermission::Guarded);
 }
 
