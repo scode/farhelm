@@ -18,7 +18,7 @@
 - [Notifications and feedback](#notifications-and-feedback) (8)
 - [Prompts and forms](#prompts-and-forms) (21)
 - [Requests and approvals](#requests-and-approvals) (6)
-- [Sessions and window controls](#sessions-and-window-controls) (54)
+- [Sessions and window controls](#sessions-and-window-controls) (52)
 - [Settings and configuration transfer](#settings-and-configuration-transfer) (9)
 - [Terminal and shell tabs](#terminal-and-shell-tabs) (21)
 - [Tunnels](#tunnels) (3)
@@ -1281,14 +1281,6 @@
 - [`session-limit-notice-omits-remedy.md`](session-limit-notice-omits-remedy.md) — When a host has more than 500
   sessions, the notice says older ones aren't accessible in Farhelm and offers only Send feedback. It never says that
   deleting listed sessions brings the older ones back.
-
-- [`switcher-matches-hidden-home-prefix.md`](switcher-matches-hidden-home-prefix.md) — The quick switcher searches the
-  home folder part that its rows show as ~, so a word like home, or the user's account name, matches every session with
-  nothing highlighted, and Enter opens one where a new name was meant.
-
-- [`switcher-search-cannot-combine-words.md`](switcher-search-cannot-combine-words.md) — Typing 'login devbox' to pick
-  one of two login sessions by its host finds nothing in the quick switcher, because the whole text must fit in the
-  title, the host or the folder alone. The list says 'No sessions match'.
 
 - [`empty-switcher-blames-the-search.md`](empty-switcher-blames-the-search.md) — On a new installation the template list
   says 'No templates match' and the quick switcher 'No sessions match' although nothing was typed. The template list

@@ -130,17 +130,21 @@ keyboard-focus part; the session list's own rows and filters are in the session-
 - R-WTM2M: Cmd+K (Mac) or Ctrl+Shift+K (Linux) opens the quick switcher, even from a terminal or during a pending
   launch; not while another modal is open or before preferences load. These key actions apply only to presses and
   repeats that dictation has not consumed under R-6VHWT.
-- R-Z5PDW: The quick switcher matches a case-insensitive subsequence across sessions on all hosts, independent of the
-  sidebar's host selector.
-- R-6HPXC: Quick switcher ranking: title matches first, then word-start, unbroken and scattered tiers, then most recent
-  activity (details).
+- R-Z5PDW: The quick switcher splits text on whitespace and searches all hosts regardless of the sidebar's host
+  selector. Every word must match the title, host name or folder as a case-insensitive subsequence. A word containing
+  `:` can also match `host:folder` (R-6HPXC).
+- R-6HPXC: The quick switcher puts titles matching all words first, then some, then none. Within each group the worst
+  word sets the tier (word start, unbroken, scattered). Use the title's tier whenever it matches that word, otherwise
+  the best other match. For ties in the first group prefer the whole query unbroken in the title. Break remaining ties
+  by most recent activity. A folder shown with `~` matches as shown. Its full path also counts when the word or its part
+  after the first `:` starts with `/`.
 - R-SXMET: Every quick switcher match is reachable by scrolling; if the helm's listing cap cut the snapshot, the
   switcher says only the most recently active sessions were searched.
 - R-KBCWJ: Quick switcher rows show the harness mark, title and host:path (home abbreviated), with the host's chosen
   mark, status glyph and activity age on the right. Hover help names the agent and gives the status details and last
   activity time.
-- R-5Z8ZW: Matching characters in the values a row shows are marked at the first word-start occurrence, else the first
-  unbroken one, else the leftmost scattered characters.
+- R-5Z8ZW: For each typed word, matching characters in the values a row shows are marked at the first word-start
+  occurrence, else the first unbroken one, else the leftmost scattered characters.
 - R-4F4BY: Arrow keys choose and Enter opens the selected session even during a pending session action. The first match
   starts selected. If the highlighted session disappears, nothing is selected until an arrow key, a query edit or a row
   click. A held Enter picks nothing here or in the template list.
@@ -622,21 +626,31 @@ review
 ### R-Z5PDW: What the switcher searches
 
 enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/quick_switcher/tests.rs::every_word_counts_and_the_weakest_word_sets_the_tier,
+test:crates/gui/farhelm-gui/src/session_list/quick_switcher/tests.rs::joined_words_mark_the_host_and_folder_separately,
+test:crates/gui/farhelm-gui/src/session_list/quick_switcher/tests.rs::hidden_home_words_leave_new_selected,
+test:crates/gui/farhelm-gui/src/session_list/quick_switcher/tests.rs::a_leading_tl_still_searches_templates_on_a_host_named_tl,
 test:crates/gui/farhelm-gui/src/session_list/quick_switcher/tests.rs::subsequences_keep_the_original_character_positions,
 review
 
 ### R-6HPXC: Ranking
 
-Title matches come before matches only in host name or directory. For a session in its own sandbox or container, both
-the label that the row shows and the name that label replaces (the environment's alias, else its generated resource
-name) count as the host name. Within each of those groups, sessions where the typed text appears unbroken at a word
-start come first, then those where it appears unbroken anywhere, then those where its characters are scattered. A word
-start is the start of the value, or right after a character that is not a letter or digit; camelCase does not start a
-word. In the second group the best of host name (either one), full directory and directory as shown, with the home
-folder as `~` (R-KBCWJ), counts. Most recent activity comes first among equally good matches. With nothing typed,
-sessions appear in most-recent-activity order.
+Every word must match the title, the host name, the folder or, if it contains :, the host name and folder joined by :.
+For a session in its own sandbox or container, both the label that the row shows and the name that label replaces (the
+environment's alias, else its generated resource name) count as the host name, also in a joined word. The folder is
+matched as the row shows it, with the home folder as ~ (R-KBCWJ). Its full path counts too for a word that starts with
+/, or for a joined word whose part after the first : does. Sessions whose title matches every word come first, then
+those whose title matches at least one, then the rest. A word that matches the title takes its tier from the title, and
+any other word takes the best tier among the other values. A session's tier is that of its worst word: unbroken at a
+word start, then unbroken anywhere, then scattered. When every word matches the title and the tiers are equal, a title
+that holds the whole typed text unbroken comes first. Most recent activity comes first among equally good matches. A
+word start is the start of the value or right after a character that is not a letter or digit. A change of case within a
+word does not start a word. With nothing typed, sessions appear in most-recent-activity order.
 
 enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/quick_switcher/tests.rs::every_word_counts_and_the_weakest_word_sets_the_tier,
+test:crates/gui/farhelm-gui/src/session_list/quick_switcher/tests.rs::joined_words_mark_the_host_and_folder_separately,
+test:crates/gui/farhelm-gui/src/session_list/quick_switcher/tests.rs::hidden_home_words_leave_new_selected,
 test:crates/gui/farhelm-gui/src/session_list/quick_switcher/tests.rs::tiers_split_word_starts_from_substrings_from_scattered_matches,
 test:crates/gui/farhelm-gui/src/session_list/quick_switcher/tests.rs::title_matches_come_first_and_each_group_ranks_by_tier,
 test:crates/gui/farhelm-gui/src/session_list/quick_switcher/tests.rs::ties_keep_activity_order_and_the_second_group_takes_the_better_value,
@@ -654,16 +668,19 @@ The host mark is the host's chosen mark. Hover help names the agent and gives th
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/quick_switcher/tests.rs::a_row_draws_its_hosts_chosen_mark_to_the_right_of_the_destination,
-test:crates/gui/farhelm-gui/src/session_list/quick_switcher/tests.rs::abbreviating_home_keeps_the_selected_path_occurrence,
 review
 
 ### R-5Z8ZW: Marking the matched characters
 
-Characters are marked in each matching value that the row shows. A session in its own sandbox or container that is found
-only by the name its label replaces (R-6HPXC) has no marks, because the row shows the environment's label instead
-(R-9V9W1, R-G5AX6).
+Characters are marked in each matching value that the row shows. A host:folder word marks its characters in the host
+name and folder, skipping the colon. Characters matched in a part the row omits, such as the home directory shown as
+`~`, get no marks. A match in a sandbox or container name that the environment label replaces (R-6HPXC) leaves the label
+unmarked. Matching folder characters still get marks (R-9V9W1, R-G5AX6).
 
 enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/quick_switcher/tests.rs::every_word_counts_and_the_weakest_word_sets_the_tier,
+test:crates/gui/farhelm-gui/src/session_list/quick_switcher/tests.rs::joined_words_mark_the_host_and_folder_separately,
+test:crates/gui/farhelm-gui/src/session_list/quick_switcher/tests.rs::abbreviating_home_keeps_the_selected_path_occurrence,
 test:crates/gui/farhelm-gui/src/session_list/quick_switcher/tests.rs::marks_show_the_occurrence_that_earned_the_tier,
 test:crates/gui/farhelm-gui/src/session_list/quick_switcher/tests.rs::marks_are_found_on_the_shown_spelling_of_a_matched_value,
 test:crates/gui/farhelm-gui/src/session_list/quick_switcher/tests.rs::a_folder_is_found_and_marked_as_it_is_shown,

@@ -313,13 +313,12 @@ pub fn element(text: &HostText) -> Div {
 /// them in the accent color at weight 600).
 ///
 /// `marks` is handed the escaped presentation, the spelling the user sees, and returns the char indices to mark in it.
-/// Matching on that spelling keeps presentation from changing which characters look matched: a raw match whose escaped
-/// form does not match shows no mark. An index inside a `<U+…>` escape is dropped, so no escape is ever drawn partly
-/// marked, and an index past the end is dropped too; a matcher that settles on a hit inside an escape therefore marks
-/// less, rather than moving on to a later visible hit. The value stays one text element, so its direction stays
+/// A caller matching raw text must account for the width of each escape when placing those indices. Indices inside
+/// a `<U+…>` escape or past the end are dropped, so an escape can never be partly marked.
+/// The value stays one text element, so its direction stays
 /// isolated, and it has no accessible name of its own, as [`element`] has none: the marks are drawn, not announced.
 ///
-/// The presentation reaches `marks` only to be matched against: a caller must not keep it or draw it, which would put a
+/// The presentation reaches `marks` only to locate marks. A caller must not keep it or draw it, which would put a
 /// host value on screen outside this module's elements (the one rule of R-BHA03).
 pub fn marked(
     text: &HostText,

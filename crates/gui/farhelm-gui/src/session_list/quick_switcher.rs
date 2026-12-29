@@ -19,27 +19,14 @@
 //!   reaches nobody, and never a switcher opened since. The read is a plain command, not an operation: nothing waits
 //!   on it but this dialog. Until it answers the switcher says "Loading sessions…" and Enter picks nothing; a refusal
 //!   says "Couldn't load sessions:" and the helm's words.
-//! - **Matching.** Which sessions match is the old matcher's rule ([`matching_positions`]): the trimmed query as a
-//!   case-insensitive subsequence (lowercase mapping, not full case folding) of the title, the host's name or the
-//!   working directory, in full or as the row shows it, with the home folder as `~`. The host's name is the one the row
-//!   draws ([`environment::host_name`]). A session in its own sandbox or container has a second one that counts: beside
-//!   the label its row draws ("dev sandbox"), the `host_name` the helm sent, which is the environment's alias, or
-//!   without one the resource name Farhelm generated. A user who chose that alias, or copied that name from the
-//!   provider's console or the host's details in Hosts, can still search for it.
-//!   The order ([`ranked`]) puts title matches first, then matches only in the host or the directory, and within each
-//!   group ranks a row by how well it matched ([`Tier`]): the query at a word start, then the query as an unbroken
-//!   substring, then scattered. In the second group the best of the host's names and the directory's two spellings
-//!   counts. The helm's activity order breaks ties. The tiers exist because activity order alone lists a scattered
-//!   title match from a recently active session above a title holding exactly what the user typed, which is usually
-//!   the one they are looking for. Matching reads the values before display escaping, so how a value is escaped on
-//!   screen never changes which sessions match or how they rank.
-//! - **Marks.** A value whose raw form matched has its matched characters drawn in the accent at weight 600 (the old
-//!   `mark`; the fill's ink on the selected row): the occurrence that earned the value its tier, found again on the
-//!   escaped spelling the user sees ([`mark_positions`], [`host_text::marked`]). Each drawn value (title, host,
-//!   directory) is marked at its own best occurrence, not only the value that decided the row's place. A directory
-//!   shown with its home as `~` is marked in whichever of its two spellings matched better, the full path on a tie
-//!   ([`abbreviated_path_marks`]). A value that did not match is never marked; one that matched only through a
-//!   character shown as an escape marks less or nothing, since no escape is drawn partly marked.
+//! - **Matching.** Every word has to match somewhere in the session (R-Z5PDW). A colon adds the row's
+//!   `host:folder` as a searchable value, so pasting the destination works too. Plain words search the folder
+//!   as shown. Searching the hidden home prefix as well would make "home" find almost every session on Linux.
+//!   A slash at the start of the word or just after its first colon opts into the full path (R-6HPXC).
+//!   [`ranked`] uses the title first for each word. It keeps the helm's activity order among equal matches.
+//! - **Marks.** Each word marks its best occurrence in each matching value, even when another value decided
+//!   the row's rank. All matching is on raw characters. Only at drawing time do we translate their positions
+//!   to the escaped spelling, leaving escapes and hidden characters unmarked (R-5Z8ZW).
 //! - **Session rows.** The harness mark leads two lines, the title and the mono `host:path`. The right-hand slots hold
 //!   the host mark, status and age, keeping long paths away from the marks. The host mark comes from the registry as
 //!   drawn because the session read carries only the host's id and name. The label of a session's own sandbox or
@@ -263,9 +250,7 @@ impl Tier {
 /// Where `query` occurs in `text` the way `tier` asks, as the original characters' indices; `None` when it does not.
 ///
 /// The unbroken tiers take the first (leftmost) occurrence that qualifies. For [`Tier::Substring`] any unbroken
-/// occurrence qualifies, a word-start one included, since a caller asks for it only when it wants "the first
-/// substring occurrence" of a value no word start was found in, or on a spelling ([`mark_positions`]) that may differ
-/// from the one the tier was earned on. [`Tier::Scattered`] is [`matching_positions`]. Comparison is the same
+/// occurrence qualifies, including a word-start one. [`Tier::Scattered`] is [`matching_positions`]. Comparison is the same
 /// lowercase mapping as there, over the same sequence of lowered characters: an occurrence may begin or end partway
 /// through a character that lowercases to several, and its positions are the original characters it touches, each
 /// listed once. An empty query matches at no positions in every tier.
@@ -275,7 +260,7 @@ fn find(text: &str, query: &str, tier: Tier) -> Option<Vec<usize>> {
     }
     let wanted: Vec<char> = query.chars().flat_map(char::to_lowercase).collect();
     if wanted.is_empty() {
-        // `windows(0)` would panic, and the row-drawing code does ask with an empty query.
+        // `windows(0)` would panic. An empty query matches at no positions.
         return Some(Vec::new());
     }
     let chars: Vec<char> = text.chars().collect();
@@ -316,109 +301,210 @@ fn best_match(text: &str, query: &str) -> Option<(Tier, Vec<usize>)> {
         .find_map(|tier| find(text, query, tier).map(|positions| (tier, positions)))
 }
 
-/// The characters to mark in `shown`, the escaped spelling the user sees of the value `raw`: none unless `query` matches
-/// `raw` itself (the value took part in the match), and then the occurrence in `shown` of the tier `raw` earned, which
-/// may be nowhere. A value is matched on its raw form ([`ranked`]) but marked on what is shown, so a title found by
-/// typing an invisible character, which shows as its `<U+…>` escape, is listed with nothing marked, and a value that
-/// did not match is not marked because its escapes happen to spell the query, as in the old switcher.
-///
-/// The tier comes from `raw` rather than from the best match in `shown` because an escape is itself text with word
-/// starts in it: `v2` followed by U+200B shows as `v2<U+200B>`, and the best match of `2` there is the word start
-/// inside the escape, which is never drawn marked, while the `2` that earned the title its substring tier is index 1.
-/// What remains is a smaller miss the old switcher had too: an earlier occurrence of the same tier inside an escape
-/// still marks nothing.
-pub(crate) fn mark_positions(raw: &str, shown: &str, query: &str) -> Vec<usize> {
-    let Some((tier, _)) = best_match(raw, query) else {
-        return Vec::new();
-    };
-    find(shown, query, tier).unwrap_or_default()
+/// Project the union of the words' raw character indices onto the spelling [`HostText::from_host`] draws.
+/// Searching the escaped spelling again could pick a different occurrence, even one inside an escape.
+fn mark_positions(raw: &str, shown: &str, mut positions: Vec<usize>) -> Vec<usize> {
+    positions.sort_unstable();
+    positions.dedup();
+    if raw == shown || positions.is_empty() {
+        return positions;
+    }
+    let mut wanted = positions.into_iter().peekable();
+    let mut marks = Vec::new();
+    let mut offset = 0;
+    for (index, unit) in farhelm_proto::text::escaped_units(raw).enumerate() {
+        let width = unit.chars().count();
+        if wanted.next_if_eq(&index).is_some() && width == 1 {
+            marks.push(offset);
+        }
+        offset += width;
+    }
+    marks
 }
 
-/// The characters to mark in `shown`, the escaped spelling of the folder `raw` with its home abbreviated. The spelling
-/// that earned the folder its place in [`ranked`] is the one marked, the full path when both did equally well.
-///
-/// A match in the full path keeps the occurrence chosen there. The part of the path that `~` stands for has no
-/// characters of its own to mark, but the characters in the retained suffix still explain the match, including when a
-/// scattered match began inside the home. Searching `shown` for it instead could mark a later occurrence that had
-/// nothing to do with the match.
-fn abbreviated_path_marks(raw: &str, shown: &str, query: &str) -> Vec<usize> {
-    if query.is_empty() {
-        return Vec::new();
+/// The row and the matcher must agree on the host label and on which part of the folder is visible.
+/// Only the two display values go into the row. The other spellings are for search alone.
+struct Destination<'a> {
+    host: HostText,
+    replaced: Option<&'a str>,
+    folder: String,
+    full: &'a str,
+}
+
+/// Indices in the two visible values, before escaping. A joined match contributes to both.
+#[derive(Default)]
+struct Marks {
+    host: Vec<usize>,
+    folder: Vec<usize>,
+}
+
+impl<'a> Destination<'a> {
+    /// A sandbox or container label replaces a name someone might have copied from the provider's console.
+    /// Keep that name searchable too, including for a pasted destination (R-6HPXC).
+    fn of(row: &'a SessionRow, collections: Option<&Collections>) -> Self {
+        let host =
+            environment::host_name(row, collections).unwrap_or_else(|| HostText::from_host(""));
+        let replaced = collections
+            .and_then(|store| environment::Environment::of(row, store))
+            .map(|_| row.host_name.as_str());
+        Self {
+            host,
+            replaced,
+            folder: super::abbreviate_home(&row.info.cwd),
+            full: &row.info.cwd,
+        }
     }
-    if !shown.starts_with('~') || raw.starts_with('~') {
-        return mark_positions(raw, shown, query);
+
+    /// Split at the separator we inserted, even if the name itself contains a colon. Positions
+    /// in a replaced name or in the home prefix don't have a corresponding character on screen.
+    /// The suffix of a full path starts just after the tilde on screen.
+    fn mark_path(
+        &self,
+        marks: &mut Marks,
+        host: Option<&str>,
+        folder: &str,
+        positions: Vec<usize>,
+    ) {
+        let host_len = host.map_or(0, |name| name.chars().count());
+        let start = host_len + usize::from(host.is_some());
+        let (removed, kept_at) = if folder == self.folder {
+            (0, 0)
+        } else {
+            (folder.chars().count() - self.folder.chars().count() + 1, 1)
+        };
+        for pos in positions {
+            if pos < host_len && host == Some(self.host.raw()) {
+                marks.host.push(pos);
+            } else if pos >= start + removed {
+                marks.folder.push(pos - start - removed + kept_at);
+            }
+        }
     }
-    let short = super::abbreviate_home(raw);
-    let tier = |text: &str| best_match(text, query).map(|(tier, _)| tier);
-    if let Some(earned) = tier(&short)
-        && tier(raw).is_none_or(|full| earned < full)
-    {
-        return mark_positions(&short, shown, query);
+
+    /// The best non-title tier for one word. Ranking needs only that tier. Drawing also wants the
+    /// occurrence in each matching value, including when the title won the word.
+    fn word(&self, word: &str, mut marks: Option<&mut Marks>) -> Option<Tier> {
+        let mut best = None;
+        let mut record = |tier: Tier| best = Some(best.map_or(tier, |old: Tier| old.min(tier)));
+        if let Some((tier, indices)) = best_match(self.host.raw(), word) {
+            record(tier);
+            if let Some(marks) = &mut marks {
+                marks.host.extend(indices);
+            }
+        }
+        if let Some((tier, _)) = self.replaced.and_then(|name| best_match(name, word)) {
+            record(tier);
+        }
+
+        // A colon adds a value to try. It doesn't stop a literal colon in a title, host or folder
+        // from matching, and a word without one must never bridge the two fields.
+        let joined = word.split_once(':');
+        let full = self.full != self.folder
+            && (word.starts_with('/') || joined.is_some_and(|(_, path)| path.starts_with('/')));
+        let mut path_match = |host: Option<&str>| {
+            let search = |folder: &str| match host {
+                Some(name) => best_match(&format!("{name}:{folder}"), word),
+                None => best_match(folder, word),
+            };
+            // min_by_key takes the first minimum, so an equally good visible occurrence wins.
+            let Some((tier, positions, folder)) = std::iter::once(self.folder.as_str())
+                .chain(full.then_some(self.full))
+                .filter_map(|folder| {
+                    search(folder).map(|(tier, positions)| (tier, positions, folder))
+                })
+                .min_by_key(|(tier, _, _)| *tier)
+            else {
+                return;
+            };
+            record(tier);
+            if let Some(marks) = &mut marks {
+                self.mark_path(marks, host, folder, positions);
+            }
+        };
+        path_match(None);
+        if joined.is_some() {
+            path_match(Some(self.host.raw()));
+            if let Some(name) = self.replaced {
+                path_match(Some(name));
+            }
+        }
+        best
     }
-    let full = farhelm_proto::text::escaped(raw);
-    let removed = full.chars().count() - (shown.chars().count() - 1);
-    mark_positions(raw, &full, query)
-        .into_iter()
-        .filter_map(|index| index.checked_sub(removed).map(|index| index + 1))
+
+    /// Collect all the words' marks, including those in a destination that didn't decide the rank.
+    fn marks(&self, query: &str) -> Marks {
+        let mut marks = Marks::default();
+        for word in query.split_whitespace() {
+            self.word(word, Some(&mut marks));
+        }
+        marks
+    }
+}
+
+/// Title matches use the same per-word occurrence rule as the host and folder, even when the
+/// whole typed phrase breaks a ranking tie.
+fn title_marks(title: &str, query: &str) -> Vec<usize> {
+    query
+        .split_whitespace()
+        .filter_map(|word| best_match(title, word))
+        .flat_map(|(_, indices)| indices)
         .collect()
 }
 
-/// The sessions of `sessions` (the helm's activity order) that `query` finds, as indices into it, in the order the
-/// switcher lists them. Every title match comes first, then every session that matches only in its host's name or its
-/// working directory. Within each group rows are ordered by [`Tier`], the title's tier in the first group and the
-/// best of the host's names and the directory's two spellings in the second, and rows of the same tier keep the helm's
-/// order, so among equally good matches the most recently active comes first. A scattered title match still comes
-/// before an exact match in a folder: the group outranks the tier.
-///
-/// The host's name is the one the rows draw ([`environment::host_name`]), so what the user reads there is what they can
-/// type; `collections` holds the registry it needs. For a session's own sandbox or container the name that label
-/// replaces is matched too (R-6HPXC).
-///
-/// The directory is matched in both spellings the user may know it by: the full path, and the one the row shows, with
-/// the home folder as `~` ([`super::abbreviate_home`]). Matching only the full path would leave `~/src` finding
-/// nothing beside rows that all read `~/src/…`.
-///
-/// The query is trimmed first. Matching reads the title, the host's name and the listing's `cwd` before display
-/// escaping, so a hidden character in a title is found by typing it, and typing its escaped spelling (`<U+200B>`) finds
-/// nothing (unlike the launcher's editable fields, where a typed spelling stands for its character). A staged capture
-/// supplies its display folders in that listing.
-/// An empty query matches every row in one tier, which leaves the helm's order as it is.
+/// Indices in switcher order (R-6HPXC). Titles matching all words come first, then those matching
+/// some, then those matching none. Each word must match somewhere in the row.
+/// Within each group the weakest word decides the tier, taking a title match even when another value
+/// would have been better. A whole phrase in the title breaks ties only in the first group.
+/// Stable sorting leaves all remaining ties, including an empty search, in the helm's activity order.
 pub(crate) fn ranked(
     sessions: &[SessionRow],
     collections: Option<&Collections>,
     query: &str,
 ) -> Vec<usize> {
-    /// Which group a row is in, title matches first; the derived `Ord` is the group order.
     #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
     enum Group {
-        Title,
-        Elsewhere,
+        All,
+        Some,
+        None,
     }
     let query = query.trim();
-    let tier = |text: &str| best_match(text, query).map(|(tier, _)| tier);
-    let mut found: Vec<(Group, Tier, usize)> = sessions
-        .iter()
-        .enumerate()
-        .filter_map(|(index, row)| match tier(&row.info.title) {
-            Some(title) => Some((Group::Title, title, index)),
-            None => {
-                let host = environment::host_name(row, collections);
-                [
-                    tier(host.as_ref().map_or("", HostText::raw)),
-                    tier(&row.host_name),
-                    tier(&row.info.cwd),
-                    tier(&super::abbreviate_home(&row.info.cwd)),
-                ]
-                .into_iter()
-                .flatten()
-                .min()
-                .map(|elsewhere| (Group::Elsewhere, elsewhere, index))
-            }
-        })
-        .collect();
-    // Stable, so the helm's activity order survives within each (group, tier).
-    found.sort_by_key(|(group, tier, _)| (*group, *tier));
-    found.into_iter().map(|(_, _, index)| index).collect()
+    if query.is_empty() {
+        return (0..sessions.len()).collect();
+    }
+    let words: Vec<_> = query.split_whitespace().collect();
+    let mut found = Vec::new();
+    'session: for (index, row) in sessions.iter().enumerate() {
+        let mut title_words = 0;
+        let mut worst = Tier::WordStart;
+        let mut destination = None;
+        for &word in &words {
+            let tier = if let Some((tier, _)) = best_match(&row.info.title, word) {
+                title_words += 1;
+                tier
+            } else {
+                let destination =
+                    destination.get_or_insert_with(|| Destination::of(row, collections));
+                let Some(tier) = destination.word(word, None) else {
+                    continue 'session;
+                };
+                tier
+            };
+            worst = worst.max(tier);
+        }
+        let group = if title_words == words.len() {
+            Group::All
+        } else if title_words > 0 {
+            Group::Some
+        } else {
+            Group::None
+        };
+        let phrase = group == Group::All
+            && words.len() > 1
+            && find(&row.info.title, query, Tier::Substring).is_some();
+        found.push(((group, worst, !phrase), index));
+    }
+    found.sort_by_key(|(rank, _)| *rank);
+    found.into_iter().map(|(_, index)| index).collect()
 }
 
 // ---- Opening ------------------------------------------------------------------------------------------------------------
@@ -1824,18 +1910,15 @@ fn result_row(
         font_weight: Some(FontWeight::SEMIBOLD),
         ..Default::default()
     };
-    let marked = |value: &HostText| {
+    let marked = |value: &HostText, positions| {
         host_text::marked(
             value,
-            |shown| mark_positions(value.raw(), shown, query),
+            |shown| mark_positions(value.raw(), shown, positions),
             style,
         )
     };
-    // Marked in the name as drawn, never in the listing's `host_name`: a session found only by the name its
-    // environment's label replaces has no marks (R-5Z8ZW).
-    let host_name =
-        environment::host_name(row, collections).unwrap_or_else(|| HostText::from_host(""));
-    let cwd = row.info.cwd.as_str();
+    let values = Destination::of(row, collections);
+    let marks = values.marks(query);
     let destination = div()
         .flex()
         .items_center()
@@ -1850,20 +1933,16 @@ fn result_row(
         }))
         .font_family(assets::TERMINAL_FONT)
         .child(
-            marked(&host_name)
+            marked(&values.host, marks.host)
                 .flex_none()
                 .max_w(gpui::relative(0.4))
                 .truncate(),
         )
         .child(":")
         .child(
-            host_text::marked(
-                &HostText::from_host(super::abbreviate_home(cwd)),
-                |shown| abbreviated_path_marks(cwd, shown, query),
-                style,
-            )
-            .min_w_0()
-            .truncate(),
+            marked(&HostText::from_host(values.folder), marks.folder)
+                .min_w_0()
+                .truncate(),
         );
 
     let (agent, ink) = row_marks::agent_mark(row, selected, palette);
@@ -1930,7 +2009,7 @@ fn result_row(
         Some(div().mt(px(3.)).child(agent)),
         Some(text_width),
         [
-            marked(&title)
+            marked(&title, title_marks(title.raw(), query))
                 .truncate()
                 .font_weight(FontWeight::MEDIUM)
                 .into_any_element(),
