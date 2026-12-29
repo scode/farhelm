@@ -32,10 +32,6 @@ consequences.
   dies during delivery, later clearing the credential on the host can leave an extra copy on the machine running
   Farhelm.
 
-- [`trailing-wayland-double-close-delay.md`](trailing-wayland-double-close-delay.md) — A second click made within the
-  double-click interval can close a second shell or answer the question that just appeared if the event loop processes
-  it late.
-
 - [`trailing-launcher-replace-hidden-tab-warning.md`](trailing-launcher-replace-hidden-tab-warning.md) — Enter can close
   a shell the user never saw mentioned, even after waiting for the screen to settle.
 

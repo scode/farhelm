@@ -209,8 +209,8 @@ second clippy run on floating stable is needed.
 - The vendored GPUI core's recorded native-key, driver record, hitbox occlusion, accessibility press, interrupted press,
   motion preference, activation token, mixed-font ellipsis and right-to-left wrap tests from `.agents/validation.md`
   (`vendor/gpui`), which the workspace batteries never reach either
-- The vendored Linux tree's recorded Wayland clipboard tests from `.agents/validation.md` (`gpui_platform_linux`, not a
-  workspace member either)
+- The vendored Linux tree's recorded Wayland clipboard, native key, drop position and click timing tests from
+  `.agents/validation.md` (`gpui_platform_linux`, not a workspace member either)
 - The GPUI app's screenshot goldens from `.agents/validation.md` (`scripts/check-gui-goldens.py`), ignored in the
   workspace batteries because they need the software renderer the script selects, and needing read access to the storage
   repository that holds their references (or a fetched copy in `FARHELM_GOLDENS_DIR`). The development profile optimizes

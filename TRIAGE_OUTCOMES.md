@@ -1,19 +1,5 @@
 # Triage outcomes
 
-## trailing-wayland-double-close-delay.md
-
-- Outcome: `fix code`
-- Assessment: On Linux, if the app stalls between the clicks of a double-click, the second counts as a new click. It can
-  close a second tab or answer a question that just appeared. Confirmed from the calculation; how often such stalls
-  happen was not measured. Checked on main (`18aa078e2`) by reading the code, not reproduced.
-  `vendor/gpui_platform_linux/src/linux/wayland/client.rs` measures the time between handling two presses, not the time
-  the events carry. Farhelm's Linux build has no X11. Bucket: `highest`.
-- Decision: One question settled 9 findings: "Which remaining stray clicks and key presses should Farhelm ignore?" The
-  maintainer chose "Fix items 1-5, drop 6-9" on 2026-12-28. For this finding that means `fix code`.
-- Completion criteria: Count double-clicks by the events' own timestamps, with wrapping subtraction. A test covers a
-  late second press and two slow, separate clicks. Update the vendored patch file (`vendor/README.md`).
-- Execution: planned in `plans/queue/ignore-stray-clicks.md`
-
 ## trailing-marked-menu-shift-before-close.md
 
 - Outcome: `fix spec+code`
