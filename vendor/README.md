@@ -1357,9 +1357,10 @@ one search finds every modified vendored file. The later `hitbox-occlusion` laye
 `mixed-font-ellipsis` the two files it changes and its new test, `zoomed-open` and `reduce-motion-observer` their new
 tests, `accessibility-press` its new test and the three files it is the first to change, and `right-to-left-wrap` the
 file it changes and its new test. `aria-disabled` and `accessibility-focus` change only files that carry the marker
-already. Unlike the terminal crates' patches, these layers do not mark each patched spot with a `Farhelm patch` comment:
-the first of them were carried over from the prototype that way, and the patch files themselves are the record of what
-changed. `THIRD_PARTY_NOTICES.md` has the entries, including one for the Lucide icons GPUI Kit bundles.
+already. `interrupted-press` marks its new test. Unlike the terminal crates' patches, these layers do not mark each
+patched spot with a `Farhelm patch` comment: the first of them were carried over from the prototype that way, and the
+patch files themselves are the record of what changed. `THIRD_PARTY_NOTICES.md` has the entries, including one for the
+Lucide icons GPUI Kit bundles.
 
 Zed's crates other than GPUI and the utility crates published with it are treated as GPL unless checked; none of their
 code is here, and none may be copied in. Every GPUI, Kit and `gpui_*` utility crate in this graph (`gpui_sum_tree`,
@@ -1390,6 +1391,7 @@ Here's what each layer changes and why, in application order. Sizes are `git app
 | `live-setting-dump`      | gpui 3 / 0                                                                                | Show in tests what a screen reader is told unprompted       |
 | `aria-disabled`          | gpui 313 / 2                                                                              | Tell screen readers which controls are unavailable          |
 | `accessibility-focus`    | gpui 63 / 17                                                                              | Let a window refuse a screen reader's focus request         |
+| `interrupted-press`      | gpui 108 / 0                                                                              | End a mouse press when a button stops taking clicks         |
 
 Each layer was checked against the 0.3.0 source before it was ported, and only what 0.3.0 still lacks is here.
 `capture-alpha` was not carried over. It made screenshot capture use the surface's premultiplied-alpha mode: 0.3.0's
@@ -1556,6 +1558,11 @@ renderer keeps that mode with its pipelines and applies it to every frame it dra
   even if it returned to the same button before the next key. Farhelm's focus tests use
   `Window::simulate_accessibility_focus` to send the request straight to the action handler and inspect focus before a
   redraw. Drop the layer when upstream lets the app make the same check.
+- **interrupted-press.** A button can lose its click listener while a press is down. GPUI keeps the press by element id,
+  so when the button comes back a release on it can click it, even if the next press began elsewhere. Clear the press
+  when painting the element without a click, auxiliary-click or drag listener. Waiting for mouse-up would miss both a
+  release while the button has no hitbox and a press held through the whole interval. `tests/interrupted_press.rs`
+  covers both. Drop the layer if upstream clears the press when the listeners go away.
 
 Two Linux hunks are carried but never compiled by the workspace: the bridge's capture hook in `src/linux/x11/window.rs`
 and native-key's event conversion in `src/linux/x11/client.rs`. The workspace builds `gpui_platform` without its `x11`
@@ -1667,6 +1674,7 @@ git apply --directory=vendor/gpui patches/gpui/live-setting-dump/gpui-0.3.0.patc
 git apply --directory=vendor/gpui_platform_macos patches/gpui/first-mouse/gpui_platform_macos-0.3.0.patch
 git apply --directory=vendor/gpui patches/gpui/aria-disabled/gpui-0.3.0.patch
 git apply --directory=vendor/gpui patches/gpui/accessibility-focus/gpui-0.3.0.patch
+git apply --directory=vendor/gpui patches/gpui/interrupted-press/gpui-0.3.0.patch
 ```
 
 - Remove `vendor/gpui-agent/docs/`, `vendor/gpui-agent/scripts/`, `vendor/gpui-agent/patches/` and
@@ -1709,12 +1717,12 @@ dependency, so the lockfile now lists it, at 1.53.3 or newer; no build of ours u
 
 ### Running their tests
 
-The native-key, bridge, label value, unavailable state, hitbox-occlusion, accessibility-press, motion preference,
-activation-token, mixed-font-ellipsis and right-to-left-wrap tests of the core, outside the workspace like the terminal
-crates' tests (minutes, since it builds GPUI on its own; `.agents/validation.md` has the recorded form):
+The native-key, bridge, label value, unavailable state, hitbox-occlusion, accessibility-press, interrupted-press, motion
+preference, activation-token, mixed-font-ellipsis and right-to-left-wrap tests of the core, outside the workspace like
+the terminal crates' tests (minutes, since it builds GPUI on its own; `.agents/validation.md` has the recorded form):
 
 ```sh
-cargo test --locked --manifest-path vendor/gpui/Cargo.toml --features test-support --test native_key_metadata --test driver_record --test hitbox_occlusion --test accessibility_press --test reduce_motion --test activation_token --test mixed_font_ellipsis --test right_to_left_wrap
+cargo test --locked --manifest-path vendor/gpui/Cargo.toml --features test-support --test native_key_metadata --test driver_record --test hitbox_occlusion --test accessibility_press --test interrupted_press --test reduce_motion --test activation_token --test mixed_font_ellipsis --test right_to_left_wrap
 ```
 
 The attachment-clipboard layer's Wayland tests (flavor order of the text and payload reads, file lists, fallback and

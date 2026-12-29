@@ -122,6 +122,8 @@ host text (`crates/gui/farhelm-gui/src/host_text.rs`), and the ticker with local
 - R-BN6N3: GPUI Kit is used only for `Root`, text inputs and named primitives, and only in the app crate.
 - R-BB5SS: GPUI Kit's own overlays are never used, even inside the component layer.
 - R-CEG08: Controls take clicks through `components::activate_on_click`.
+- R-665XY: A mouse press ends when a frame draws the control disabled or busy and it stops taking clicks. No later
+  release completes that press. A button marked only with `Button::refused` still takes clicks.
 - R-KB6F9: Every clipboard write the app makes, and every file-contents copy started to read from a host, is counted
   through `write_clipboard` or `note_clipboard_write`, so an earlier pending file copy stands down for any newer copy.
 
@@ -624,6 +626,18 @@ key-down (and also turns a held key's repeat into one), so a control that activa
 per press, and a held Enter that answered one question answered the next one too.
 
 enforced_by: test:crates/gui/farhelm-gui/src/components/tests/button.rs::enter_or_space_on_a_focused_button_runs_it_once
+
+### R-665XY: A press ends when its control stops taking clicks
+
+The next click needs a fresh press. The vendored GPUI drops the press when an element is painted without a click,
+auxiliary-click or drag listener, which is how `components::activate_on_click` draws an unavailable control. A control
+that goes unavailable and back with no frame drawn between keeps its press. A button marked only with `Button::refused`
+still takes clicks even though it looks unavailable (R-R6TZG).
+
+enforced_by: test:vendor/gpui/tests/interrupted_press.rs::releasing_while_unavailable_cannot_arm_a_later_release,
+test:vendor/gpui/tests/interrupted_press.rs::a_press_held_through_an_unavailable_frame_ends_there,
+test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::a_moved_approval_needs_a_fresh_press_after_the_pause,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_refused_close_needs_a_fresh_press_after_the_busy_frame
 
 ### R-KB6F9: Every app clipboard write is counted
 

@@ -1817,13 +1817,18 @@ impl DirectAgentView {
                     );
                 // No handle: the options are reached through the form's stop and never hold focus themselves.
                 let element = with_hover_help(element, &id.into(), &help, true, None, window, cx);
-                activate_on_click(
-                    element,
-                    Some(Rc::new(move |_, window, cx| {
-                        let _ = view.update(cx, |view, cx| view.go(Go::Pick(row), window, cx));
-                    })),
-                )
-                .into_any_element()
+                // A press held through a disconnect must end even if the form is live again at release.
+                element
+                    .when(!locked, |element| {
+                        activate_on_click(
+                            element,
+                            Some(Rc::new(move |_, window, cx| {
+                                let _ =
+                                    view.update(cx, |view, cx| view.go(Go::Pick(row), window, cx));
+                            })),
+                        )
+                    })
+                    .into_any_element()
             })
             .collect()
     }

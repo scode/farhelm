@@ -556,6 +556,9 @@ pub(crate) type Handler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 /// `handler`; do not narrow the filter further to catch them. A mouse click whose release had its default prevented is
 /// dropped too: only the session list's Shift sweep (`session_list::pin_drag`) does that, so a press the sweep began
 /// cannot fire as a click on the row it ends on; nothing else should prevent a release's default.
+///
+/// Keep `None` free of click listeners. An inert handler would preserve a mouse press across a busy
+/// frame and let its release activate the control when it comes back (R-665XY).
 pub(crate) fn activate_on_click<E: StatefulInteractiveElement>(
     element: E,
     handler: Option<Handler>,

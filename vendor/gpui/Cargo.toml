@@ -321,6 +321,11 @@ path = "tests/accessibility_press.rs"
 required-features = ["test-support"]
 
 [[test]]
+name = "interrupted_press"
+path = "tests/interrupted_press.rs"
+required-features = ["test-support"]
+
+[[test]]
 name = "reduce_motion"
 path = "tests/reduce_motion.rs"
 required-features = ["test-support"]

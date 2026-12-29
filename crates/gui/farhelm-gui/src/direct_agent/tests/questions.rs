@@ -1772,7 +1772,8 @@ fn a_refused_answer_can_be_corrected_and_sent_again(cx: &mut TestAppContext) {
 /// who can't see that they stopped answering the pointer.
 ///
 /// Spec: no option reports that it is unavailable while the form can be answered; each does while the answer is on its
-/// way, the chosen one still as chosen; none does once a refusal opens the form again.
+/// way, the chosen one still as chosen; none does once a refusal opens the form again. The listener must also
+/// go away while locked or a press could survive until after a refusal (R-665XY).
 #[gpui::test]
 fn the_options_say_they_are_unavailable_while_an_answer_is_sent(cx: &mut TestAppContext) {
     let mut h = Harness::waiting(cx);
@@ -1789,7 +1790,10 @@ fn the_options_say_they_are_unavailable_while_an_answer_is_sent(cx: &mut TestApp
                         .as_deref()
                         .is_some_and(|id| id.starts_with(DOCK_ROW_ID))
             })
-            .map(|node| node.disabled)
+            .map(|node| {
+                assert_eq!(node.flags.click, !node.disabled);
+                node.disabled
+            })
             .collect()
     };
     let before = states(&mut h);
