@@ -85892,3 +85892,28 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: change `ynvltxoywtrmzyrpzqssruovrunvwrkl`, bookmark
   `plan/replace-readonly-prompt-box/02-yolo-question-lock-and-recovery`,
   [#7258](https://github.com/scode/farhelm/pull/7258/changes).
+
+## trailing-cancelling-quit-tunnel-warning-expires.md
+
+- Outcome: `fix code`
+- Assessment: Confirmed on main (`2f226eacb`) by reading
+  `crates/gui/farhelm-gui/src/layers.rs:1563, 1767-1788, 1954-1966` and `focus.rs:2772-2790`, not reproduced. When the
+  Quit question outlives an expiring tunnel warning opened from an approval card, `close_as` copies `from_card` onto
+  Quit but not card-warning provenance (`above_region` stays `false` on Quit), so cancelling Quit returns focus directly
+  to a kept voice recording's **Discard** button where a fresh Enter deletes the recording. Contradicts
+  `crates/gui/farhelm-gui/src/layers/CONTRACT.md` R-9B0KF ("The exit question (R-WP6AH) is about the whole app, so it
+  stays open when the layer under it closes, and then belongs to the layer that one was opened from, if any, and returns
+  focus where that one would have."), `CONTRACT/keyboard-focus.md` R-DK175, and `layers/CONTRACT.md` R-EN4P4 ("Use the
+  same safe order when a warning opened from a card would return to a control that discards unsaved work, withdraws
+  unsent answers or deletes a kept recording, including in an editor or on the page."). Bucket: `highest`.
+- Decision: Recorded on 2026-12-28 without asking, under `review_feedback_queue/.agents/triage.md`, "Preparing each
+  item": R-9B0KF, R-DK175, and R-EN4P4 state the required behavior directly with no `open-question:`, HEAD contradicts
+  them, and the fix follows directly.
+- Completion criteria: Preserve card-warning provenance separately from `above_region` when `close_as` reparents an
+  outliving layer, use that provenance when selecting `focus::ReturnTo::CardWarning`, and add a test covering Quit
+  opened over an expiring tunnel warning returning safely away from kept-recording Discard. If this takes more than
+  about 100 lines of diff (code, tests, and docs, not counting `TRIAGE_OUTCOMES.md`, the queue removal, or the changelog
+  fragment), block and bring the item back to the user.
+- Execution: change `kxzonulytnumkkqnoltuuwxwsmmnkpvp`, bookmark
+  `plan/quit-tunnel-warning-timer/01-quit-outlives-tunnel-warning`,
+  [#7265](https://github.com/scode/farhelm/pull/7265/changes).

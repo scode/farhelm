@@ -26,9 +26,6 @@ consequences.
 - [`trailing-guarded-desktop-stop-accept-turn.md`](trailing-guarded-desktop-stop-accept-turn.md) — Stopping an idle
   direct agent without confirming work can end a prompt the session accepts while Stop is pending.
 
-- [`trailing-cancelling-quit-tunnel-warning-expires.md`](trailing-cancelling-quit-tunnel-warning-expires.md) — When an
-  approval expires behind the Quit question, cancelling Quit can leave the next Enter on Discard for a kept recording.
-
 - [`trailing-early-tunnel-expiry-leave-enter.md`](trailing-early-tunnel-expiry-leave-enter.md) — If a tunnel request
   disappears right after its warning opens, a fresh Enter can confirm the underlying destructive question instead of
   cancelling it.

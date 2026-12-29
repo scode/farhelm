@@ -6,3 +6,6 @@ reach Sessions. Press it again to return to an answer you were writing if the fi
 
 After an approval or a warning opened from one, pressing Enter no longer accidentally stops a turn with an unsent
 answer, discards a recording or cancels an editor with unsaved changes.
+
+If a tunnel request expires while the Quit question is open, cancelling Quit keeps Enter away from Discard on a
+saved recording.
