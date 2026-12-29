@@ -183,13 +183,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
     Farhelm under `R-0E2HJ`). Separately decide whether plain printed (non-OSC 8) URLs wrapped across box-drawn table
     cells also warrant multi-row reconstruction. Printed URLs already stop at box-drawing and block characters.
 
-- **Prompt editor, attachments, and question forms.** Place the cursor at the end of a kept chat draft after switching
-  sessions; let only × remove an attached file, show its full name on hover, and keep pasted-N numbering continuous
-  across session switches; show the slash-command menu's key hint in the menu itself; fix question-form key hints for
-  the Other box, multi-line Shift+Enter, and focused buttons; mark overflowing slash menus and question forms (revealing
-  pre-selected options); and add a Copy button to waiting agent permission requests. Effort:
-  `efforts/user-experience-tweaks.md`. Plan: `plans/queue/prompt-and-form-ergonomics.md`.
-
 - **Terminal copy key, selection contrast, and scroll continuity.** Bind Ctrl+Shift+C to copy a terminal selection on
   Linux, make selection highlights and hovered-link underlines contrast against light or reversed cells, explain why New
   terminal is disabled while a session action holds it, stop finished file uploads from jumping to the bottom or

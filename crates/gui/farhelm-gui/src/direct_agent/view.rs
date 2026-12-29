@@ -287,7 +287,7 @@
 //! (R-W4PPP). The transcript is also a scroll stop of its own, the component layer's one (R-A06TZ, R-KNSJK), and
 //! while it holds focus the scroll keys scroll it. GPUI orders tab stops as they are drawn. Shift+Tab from the editor
 //! reaches the transcript, passing any attachment buttons, Replace's Cancel while its YOLO question waits,
-//! permission buttons, the permission details' own stop, and the upload strip's buttons and stop while they show.
+//! permission answers, Copy, the permission details' own stop, and the upload strip's buttons and stop while they show.
 //! The stop is named by every line in the strip.
 //! A draft with hidden characters adds a stop after the editor for the full escaped copy.
 //! The view's own focus handle is no tab stop (see "Focus"). A press on the transcript still sends focus to the
@@ -1488,6 +1488,7 @@ pub(crate) const NEW_LINES_ID: &str = "direct-agent-new-lines";
 pub(crate) const ENDED_ID: &str = "direct-agent-ended";
 pub(crate) const CONNECTING_ID: &str = "direct-agent-connecting";
 pub(crate) const ASK_DETAILS_ID: &str = "direct-agent-ask-details";
+pub(crate) const ASK_COPY_ID: &str = "direct-agent-ask-copy";
 pub(crate) const ASK_KEYS_ID: &str = "direct-agent-ask-keys";
 pub(crate) const ASK_BLOCKED_ID: &str = "direct-agent-ask-blocked";
 pub(crate) const CHIP_ID: &str = "direct-agent-chip";
@@ -2512,6 +2513,11 @@ struct RenderedAsk {
     drawing: u64,
     /// A new drawing starts at its own title, even when it replaces a scrolled request.
     details: ScrollHandle,
+    /// Copy is a stop of its own, outside both lists (R-7Q1B1). Its text
+    /// and warning stay fixed for this drawing, even as the wait ticks.
+    copy: FocusHandle,
+    copy_text: SharedString,
+    copy_hidden: bool,
     /// The answers scroll independently of the details so they remain reachable on small screens.
     options: ScrollHandle,
     /// Only these buttons take plain answer keys. A replacement request must never inherit that focus.
@@ -2915,6 +2921,9 @@ pub struct DirectAgentView {
     /// soon as an applied event leaves another request, or none, waiting first ([`Self::release_rendered_ask`]), so a
     /// resolved request's action outlives its resolution nowhere, drawn or not (R-9AFFA).
     rendered_ask: Option<RenderedAsk>,
+    /// Resolution releases the request between draws, without a window to
+    /// check focus in. Keep only the handle until the next draw (R-40VYY).
+    left_ask_copy: Option<FocusHandle>,
     /// Whether an agent approval card was waiting when [`Self::follow_store`] last looked. It only tells a change from
     /// the store's other updates. Whether the bar can be answered is always read from the store
     /// ([`approval_card_open`]), since a key can arrive before this is brought up to date.
@@ -3198,6 +3207,7 @@ impl DirectAgentView {
             drawn_instant: None,
             history: None,
             rendered_ask: None,
+            left_ask_copy: None,
             approvals_open: approval_card_open(cx),
             permission_request: None,
             connection: 0,
@@ -5122,7 +5132,7 @@ impl DirectAgentView {
                 .ask()
                 .is_none_or(|pending| !rendered.request.same_ask_content(pending))
         }) {
-            self.rendered_ask = None;
+            self.left_ask_copy = self.rendered_ask.take().map(|ask| ask.copy);
         }
     }
 
@@ -6228,7 +6238,8 @@ impl DirectAgentView {
         let ask = self.rendered_ask.as_ref()?;
         let options = &ask.request.options;
         let composer = self.composer.as_ref()?;
-        if (self.dock_engaged() && ask.focused_button(window).is_none())
+        if ask.copy.is_focused(window)
+            || (self.dock_engaged() && ask.focused_button(window).is_none())
             || composer.state.is_composing(window, cx)
         {
             return None;
@@ -11524,7 +11535,8 @@ impl DirectAgentView {
     /// editor has to say so. It empties the guard's cell and drops a click under way, but does not disarm the record: the
     /// user has not lost sight of the options, and a scrolled list must not have to be read again for every message sent.
     ///
-    /// The buttons are busy and the line of keys is hidden while [`Self::ask_ready`] refuses, so a bar that would ignore
+    /// Only answers wait for [`Self::ask_ready`]. Copy stays available under R-N40W8.
+    /// The answer buttons are busy and the line of keys is hidden while it refuses, so a bar that would ignore
     /// an answer never looks ready for one. An approval card is the one cover that can leave the bar in plain sight,
     /// with the editor focused, for as long as the card waits, so then the line, the buttons' help and their names say
     /// so ([`ASK_BLOCKED_TEXT`]). Nothing may move when the look changes, since the user may be about to click, so both
@@ -11535,6 +11547,18 @@ impl DirectAgentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        // A reconnect can replace the controls even when the same request
+        // still waits. Leave focus alone if the user already moved on.
+        let old_copy = self.left_ask_copy.take();
+        if old_copy
+            .as_ref()
+            .is_some_and(|copy| copy.is_focused(window))
+            || self.rendered_ask.as_ref().is_some_and(|ask| {
+                ask.copy.is_focused(window) && (self.inert || self.current_ask().is_none())
+            })
+        {
+            self.return_from_answers(window, cx);
+        }
         let Some(ask) = self.transcript.ask().cloned() else {
             self.rendered_ask = None;
             return None;
@@ -11548,9 +11572,13 @@ impl DirectAgentView {
             // bottom can now be entirely below it, without an edit or focus move to reveal it.
             // Wait for the new bounds and leave subsequent manual scrolling alone.
             self.reveal_question(window, cx);
+            let (copy_text, copy_hidden) = super::transcript::request_copy(&ask);
             self.rendered_ask = Some(RenderedAsk {
                 connection: self.connection,
                 request: ask.clone(),
+                copy: cx.focus_handle().tab_stop(true),
+                copy_text: copy_text.into(),
+                copy_hidden,
                 buttons: ask
                     .options
                     .iter()
@@ -11647,12 +11675,9 @@ impl DirectAgentView {
                 .debug_selector(|| ASK_DETAILS_ID.into())
                 .flex()
                 .flex_col()
-                // Give up details before scrolling answers. Flex distributes the deficit in proportion to
-                // scaled shrink factors. Keep the answers' share below a layout pixel until details hit
-                // their floor. One line still leaves the entire action reachable at the largest text size.
-                .flex_shrink(1_000_000.)
-                .min_h(self.metrics.line_height())
-                .max_h(self.metrics.line_height() * ASK_DETAIL_LINES)
+                .flex_1()
+                .min_w_0()
+                .min_h_0()
                 .child(
                     div()
                         .id("direct-agent-ask-scroller")
@@ -11680,6 +11705,45 @@ impl DirectAgentView {
                 )
             }
         };
+        let copy = (!self.inert).then(|| {
+            let help = if rendered.copy_hidden {
+                "Copy the exact request text, including hidden characters"
+            } else {
+                "Copy the exact request text"
+            };
+            // Scope the button's pending press to this drawing. A release
+            // over the next request must never copy it (R-G9KB0).
+            div()
+                .id(format!("ask-copy-slot-{drawing}"))
+                .flex()
+                .flex_none()
+                .min_h_0()
+                .max_h(px(23.))
+                .child(
+                    crate::components::copy_button(
+                        ASK_COPY_ID,
+                        "Copy",
+                        HoverHelp::tooltip(help),
+                        rendered.copy_text.clone(),
+                    )
+                    .focus(&rendered.copy)
+                    .on_dark(true)
+                    .compact(),
+                )
+        });
+        // Give up details before scrolling answers (R-F20D9). The large
+        // shrink factor keeps the answers' share of the deficit below a
+        // pixel until the row hits its floor. Stretch Copy to the row up
+        // to its compact height so even a short text line sets the floor.
+        let request = div()
+            .flex()
+            .gap(px(6.))
+            .flex_shrink(1_000_000.)
+            .min_h(self.metrics.line_height())
+            .max_h(self.metrics.line_height() * ASK_DETAIL_LINES)
+            .child(request)
+            .children(copy);
+        let copying = rendered.copy.is_focused(window);
         let focused = rendered.focused_button(window).is_some();
         let mut occurrences = HashMap::new();
         let options = ask.options.iter().enumerate().map(|(index, option)| {
@@ -11750,7 +11814,9 @@ impl DirectAgentView {
                         div()
                             .w(width)
                             .flex_none()
-                            .when(self.dock_engaged() && !focused, |key| key.invisible())
+                            .when(copying || (self.dock_engaged() && !focused), |key| {
+                                key.invisible()
+                            })
                             // Fainter than the name it stands beside, but not on a busy button: its name is the
                             // fainter of the two there, and a key that does nothing would stand out.
                             .when(!primary && !busy, |key| {
@@ -11894,7 +11960,7 @@ impl DirectAgentView {
                                 .row_start(1)
                                 .col_start(1)
                                 .min_w_0()
-                                .when(busy, |keys| keys.invisible())
+                                .when(busy || copying, |keys| keys.invisible())
                                 .child(hint),
                         )
                         .when(card_waits, |keys| {
@@ -12150,6 +12216,9 @@ impl DirectAgentView {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
+        // The opening form scrolls against the layout we just drew. A narrower pane can
+        // stack the settings on the next draw and take room from it even at the same height.
+        let mut layout_pending = self.pane_height != height;
         if self.pane_width != width {
             self.pane_width = width;
             let padded = self.pad_strip();
@@ -12157,6 +12226,7 @@ impl DirectAgentView {
                 .prompt_strip(window, cx)
                 .fit(width, self.metrics, padded, window);
             if fit != self.strip_fit {
+                layout_pending = true;
                 cx.notify();
             }
         }
@@ -12168,6 +12238,23 @@ impl DirectAgentView {
         }
         let line = self.metrics.line_height();
         let (bare, strip) = (self.strip_fit.height(false), self.strip_fit.height(true));
+        // Without a request, budget 274 px for eight 17 px warning lines (see `ASK_CONTROLS`), three chip rows
+        // (85 px) and the slot the upload strip and the menu share (44 px, `STRIP_ROOM`). Allow two terminal lines for
+        // the activity line, plus at least one for the request's scrolling text when it is up. Those three and one for
+        // the draft must fit with the strip before keeping the extra padding.
+        let roomy = height >= px(ASK_CONTROLS + TURN_PADDING) + strip + line * 4.;
+        if let Some(composer) = &mut self.composer
+            && composer.room_for_padding != roomy
+        {
+            composer.room_for_padding = roomy;
+            layout_pending = true;
+            cx.notify();
+        }
+        if !self.inert
+            && let Some(dock) = &mut self.dock
+        {
+            dock.measured(layout_pending);
+        }
         let Some(composer) = &mut self.composer else {
             return;
         };
@@ -12177,15 +12264,6 @@ impl DirectAgentView {
         let room_for_menu = height >= px(ASK_CONTROLS);
         if composer.room_for_menu != room_for_menu {
             composer.room_for_menu = room_for_menu;
-            cx.notify();
-        }
-        // Without a request, budget 274 px for eight 17 px warning lines (see `ASK_CONTROLS`), three chip rows
-        // (85 px) and the slot the upload strip and the menu share (44 px, `STRIP_ROOM`). Allow two terminal lines for
-        // the activity line, plus at least one for the request's scrolling text when it is up. Those three and one for
-        // the draft must fit with the strip before keeping the extra padding.
-        let roomy = height >= px(ASK_CONTROLS + TURN_PADDING) + strip + line * 4.;
-        if composer.room_for_padding != roomy {
-            composer.room_for_padding = roomy;
             cx.notify();
         }
         let (controls, lines) = if self.transcript.ask().is_some() {

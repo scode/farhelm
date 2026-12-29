@@ -9,6 +9,10 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## Decisions
 
+- 2026-12-29 (R-NZ6AQ) The maintainer chose to copy a waiting permission request's raw text through the tracked
+  clipboard writer and warn on hover about hidden characters. This is an exception to copying what is drawn. See R-N40W8
+  in the root history and `permission-copy-format` in the planning questions for `prompt-and-form-ergonomics`.
+
 - 2026-12-28 (R-04EA0, R-1S9PD) The maintainer chose to keep recordings whose drafts moved to history. Viewing the entry
   still leaves it in history, while editing it brings the pending upload back to the active draft. See triage outcome
   `trailing-recording-delivered-history-loses-local.md`.

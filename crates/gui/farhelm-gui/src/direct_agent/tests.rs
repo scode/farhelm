@@ -45,11 +45,11 @@ use super::view::prompt_strip::HINT_ID;
 use super::view::{
     ACTIVITY_CONNECTING, ACTIVITY_ENDED, ACTIVITY_FAILED, ACTIVITY_LINE_ID, ACTIVITY_LOST,
     ACTIVITY_NOT_CONNECTED, ACTIVITY_READY, ACTIVITY_STARTING, ASK_BAR_ID, ASK_BLOCKED_ID,
-    ASK_BLOCKED_TEXT, ASK_DETAILS_ID, ASK_GUARD, ASK_KEYS_ID, ASK_OPTIONS_ID, ATTACHMENT_NOTE_ID,
-    CLEAR_REFUSAL_ID, COMPOSER_ID, CONNECTING_ID, CONNECTING_TEXT, Counts, ENDED_ID, ENDED_TEXT,
-    EXPERIMENTAL_NOTICE, FAILED_TEXT, HandedBack, LATE_PASTE_ID, LATE_PASTE_TEXT, LOST_TEXT,
-    NOT_READY_TEXT, NOT_SHOWN_TEXT, NOTE_ID, POSSIBLE_TEXT, REFUSAL_ID, RETRACTED_TEXT, STATUS_ID,
-    TRANSCRIPT_STOP_ID, UNSENT_TEXT, VIEW_ID, elapsed,
+    ASK_BLOCKED_TEXT, ASK_COPY_ID, ASK_DETAILS_ID, ASK_GUARD, ASK_KEYS_ID, ASK_OPTIONS_ID,
+    ATTACHMENT_NOTE_ID, CLEAR_REFUSAL_ID, COMPOSER_ID, CONNECTING_ID, CONNECTING_TEXT, Counts,
+    ENDED_ID, ENDED_TEXT, EXPERIMENTAL_NOTICE, FAILED_TEXT, HandedBack, LATE_PASTE_ID,
+    LATE_PASTE_TEXT, LOST_TEXT, NOT_READY_TEXT, NOT_SHOWN_TEXT, NOTE_ID, POSSIBLE_TEXT, REFUSAL_ID,
+    RETRACTED_TEXT, STATUS_ID, TRANSCRIPT_STOP_ID, UNSENT_TEXT, VIEW_ID, elapsed,
 };
 use super::{DirectAgentTarget, DirectAgentView, DraftKind, OpenDirectAgent};
 use crate::session::Connection;
@@ -8282,6 +8282,253 @@ fn an_input_method_commit_types_rather_than_answering(cx: &mut TestAppContext) {
     assert_eq!(h.sent(), [answered("r2", "o-no")]);
 }
 
+// ---- Copying a waiting request -------------------------------------------------------------------------------------
+
+/// The editor skips Copy on the way to an answer. Walking back must
+/// reach it even on a Mac configured to skip buttons by default.
+fn focus_permission_copy(h: &mut Harness<'_>) {
+    test_support::follow(h.cx, &Rc::new(Cell::new(focus::TabReach::EveryControl)));
+    tab_to_answers(h);
+    keys(h.cx, "shift-tab");
+    assert_eq!(test_support::focused_id(h.cx).as_deref(), Some(ASK_COPY_ID));
+}
+
+/// The transcript can have an older or shorter edit. Copy takes the whole
+/// pending action, including lines scrolled away, with the bar's own labels
+/// and raw line endings. An empty text part contributes a blank line.
+#[test]
+fn permission_copy_preserves_raw_diff_and_patch_text() {
+    use farhelm_proto::direct_agent::{PatchKind, PatchStatus};
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        let mut ask = three_way_ask("r1", Some("t1"));
+        ask.title = "Edit\tthis\u{200b}\r\n".into();
+        ask.locations.push(ToolLocation {
+            path: "/work/a\tb".into(),
+            line: Some(4),
+        });
+        let context = " unchanged\r\n".repeat(40);
+        ask.body = vec![
+            ToolBody::Diff {
+                // The path's final newline must survive independently of the row boundary.
+                path: "a\n".into(),
+                old_text: Some("same\nold\trow\r\n".into()),
+                new_text: "same\nnew\x1b[m".into(),
+                truncated: false,
+            },
+            ToolBody::Text {
+                text: "why\rhere\n".into(),
+            },
+            ToolBody::Text {
+                text: String::new(),
+            },
+            ToolBody::Patch {
+                path: "b".into(),
+                kind: PatchKind::Update {
+                    move_path: Some("c".into()),
+                },
+                status: PatchStatus::Proposed,
+                patch: format!("@@ -1 +1 @@\n{context}-x\n+y\tz\r\n"),
+                truncated: false,
+            },
+        ];
+        h.attach(snapshot(vec![long_edit()], turn_one(), vec![ask]));
+        h.choose();
+        h.minimum_pane();
+        focus_permission_copy(&mut h);
+        let before = h.control(ASK_COPY_ID).unwrap().bounds;
+        keys(h.cx, "shift-tab");
+        assert_eq!(
+            test_support::focused_id(h.cx).as_deref(),
+            Some(ASK_DETAILS_ID)
+        );
+        let title_visible = |cx: &mut VisualTestContext| {
+            crate::session_list::tests::texts_within(&test_support::frame(cx), ASK_DETAILS_ID)
+                .iter()
+                .any(|line| line.text.contains("Edit") && !line.visible_bounds.is_empty())
+        };
+        assert!(title_visible(h.cx));
+        keys(h.cx, "end");
+        assert!(!title_visible(h.cx));
+        assert_eq!(h.control(ASK_COPY_ID).unwrap().bounds, before);
+        h.click_control(ASK_COPY_ID);
+        assert_eq!(
+            h.clipboard_text().unwrap(),
+            format!(
+                "Edit\tthis\u{200b}\r\n/work/a\tb:4\na\n\n- old\trow\r\n+ new\x1b[m\nwhy\rhere\n\nProposed · move and update file\nb\nDestination\nc\n@@ -1 +1 @@\n{context}-x\n+y\tz\r\n"
+            )
+        );
+        assert!(h.sent().is_empty());
+    });
+}
+
+/// Paths render as a single host value. Only in the title and content
+/// can tabs and line endings be ordinary layout without a warning.
+#[gpui::test]
+fn permission_copy_warns_for_hidden_request_text(cx: &mut TestAppContext) {
+    for (title, location, path, text, hidden) in [
+        ("a\tb", "a", "b", "a\tb\r\n", false),
+        ("a\u{202e}", "a", "b", "ok", true),
+        ("edit", "a", "b", "a\rb", true),
+        ("edit", "a\nb", "b", "ok", true),
+        ("edit", "a", "b\tc", "ok", true),
+    ] {
+        let mut app = cx.new_app();
+        let mut h = harness(&mut app);
+        let mut ask = three_way_ask("r1", None);
+        ask.title = title.into();
+        ask.locations.push(ToolLocation {
+            path: location.into(),
+            line: None,
+        });
+        ask.body.push(ToolBody::Diff {
+            path: path.into(),
+            old_text: None,
+            new_text: text.into(),
+            truncated: false,
+        });
+        h.attach(snapshot(Vec::new(), turn_one(), vec![ask]));
+        let button = h.control(ASK_COPY_ID).unwrap();
+        assert_eq!(button.label.as_deref(), Some("Copy"));
+        h.rest_on(button.bounds.center());
+        advance(h.cx, crate::layers::HOVER_DELAY);
+        let help =
+            h.cx.update(|window, cx| crate::layers::shown_tooltip(window, cx))
+                .unwrap();
+        assert_eq!(
+            help.text.as_ref(),
+            if hidden {
+                "Copy the exact request text, including hidden characters"
+            } else {
+                "Copy the exact request text"
+            }
+        );
+        app.quit();
+    }
+}
+
+/// Reading the request is harmless even before answers are enabled or
+/// when an approval card holds them back. No request timestamp is needed.
+#[gpui::test]
+fn permission_copy_works_while_answers_are_blocked(cx: &mut TestAppContext) {
+    use crate::approvals::region_tests::waiting;
+    let mut h = harness_with(cx, vec![waiting(&[])]);
+    h.attach(snapshot(
+        Vec::new(),
+        turn_one(),
+        vec![three_way_ask("r1", None)],
+    ));
+    h.choose();
+    assert!(!h.has_element("direct-agent-approval-wait"));
+    assert_eq!(h.ask_look(), AskLook::Dimmed);
+    h.click_control(ASK_COPY_ID);
+    assert_eq!(h.clipboard_text().as_deref(), Some("Run make"));
+    h.send(resolved("r1", "o-no"));
+    let mut next = three_way_ask("r2", None);
+    next.title = "Run tests".into();
+    h.send(DirectAgentOutput::PermissionRequested(next));
+    let uncover = h.cover(Cover::ApprovalCard);
+    advance(h.cx, ASK_GUARD);
+    assert_eq!(h.ask_look(), AskLook::Blocked);
+    h.click_control(ASK_COPY_ID);
+    assert_eq!(h.clipboard_text().as_deref(), Some("Run tests"));
+    assert!(h.sent().is_empty());
+    uncover(&mut h);
+}
+
+/// A replacement can occupy the same pixels and even reuse the same
+/// request ID. Neither a press nor keyboard focus may carry over.
+#[gpui::test]
+fn permission_copy_returns_focus_when_the_request_changes(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let waiting = || snapshot(Vec::new(), turn_one(), vec![three_way_ask("r1", None)]);
+    h.attach(waiting());
+    h.choose();
+    focus_permission_copy(&mut h);
+    let at = h.control(ASK_COPY_ID).unwrap().bounds.center();
+    assert_eq!(h.clipboard_text(), None);
+    h.rest_on(at);
+    h.cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+    settle(h.cx);
+    assert!(h.control(ASK_COPY_ID).unwrap().flags.focused);
+    h.send(resolved("r1", "o-no"));
+    h.send(DirectAgentOutput::PermissionRequested(three_way_ask(
+        "r2", None,
+    )));
+    h.present();
+    assert!(h.editor_focused());
+    assert!(h.control(ASK_COPY_ID).unwrap().bounds.contains(&at));
+    h.cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+    settle(h.cx);
+    assert_eq!(h.clipboard_text(), None);
+
+    focus_permission_copy(&mut h);
+    h.send(resolved("r2", "o-no"));
+    h.present();
+    assert!(!h.has_element(ASK_COPY_ID));
+    assert!(h.editor_focused());
+
+    h.send(DirectAgentOutput::PermissionRequested(three_way_ask(
+        "r1", None,
+    )));
+    h.present();
+    focus_permission_copy(&mut h);
+    reattach_undrawn(&mut h, waiting());
+    h.present();
+    assert!(h.editor_focused());
+    focus_permission_copy(&mut h);
+    let uncover = h.cover(Cover::Veil);
+    assert!(!h.has_element(ASK_COPY_ID));
+    uncover(&mut h);
+    h.present();
+    assert!(h.editor_focused());
+}
+
+/// A compact control can be taller than one terminal line. In a minimum
+/// pane Copy must stay clear of the answers at either text-size limit.
+/// It has its own keyboard stop and never takes answer shortcuts.
+#[test]
+fn permission_copy_stays_beside_the_scrolling_details() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        let mut ask = three_way_ask("r1", None);
+        ask.requested_at_ms = Some(1_000);
+        ask.body = long_edit_body();
+        h.attach(snapshot(Vec::new(), turn_one(), vec![ask]));
+        h.choose();
+        h.minimum_pane();
+        advance(h.cx, ASK_GUARD);
+        for step in [-30, 30] {
+            h.cx.update(|_, cx| text_size::step(step, cx));
+            h.present();
+            let frame = test_support::frame(h.cx);
+            let copy = h.control(ASK_COPY_ID).unwrap();
+            assert!(!copy.bounds.is_empty());
+            assert_eq!(copy.visible_bounds, copy.bounds);
+            assert!(node_bounds(&frame, ASK_DETAILS_ID).right() <= copy.bounds.left());
+            assert!(copy.bounds.bottom() <= node_bounds(&frame, ASK_OPTIONS_ID).top());
+        }
+        assert_eq!(h.ask_look(), AskLook::Ready);
+        focus_permission_copy(&mut h);
+        for key in ["y", "1", "alt-1"] {
+            keyboard(&mut h, key, false);
+        }
+        keys(h.cx, "enter");
+        assert!(h.clipboard_text().unwrap().starts_with("Run make\n"));
+        assert!(h.sent().is_empty());
+        keys(h.cx, "shift-tab");
+        assert_eq!(
+            test_support::focused_id(h.cx).as_deref(),
+            Some(ASK_DETAILS_ID)
+        );
+        keys(h.cx, "shift-tab");
+        assert_eq!(
+            test_support::focused_id(h.cx).as_deref(),
+            Some(TRANSCRIPT_STOP_ID)
+        );
+    });
+}
+
 // ---- Answering only what is on screen ------------------------------------------------------------------------------
 
 /// A request `request_id` titled `title`, offering `options` (ID, label, kind) in that order.
@@ -10524,7 +10771,7 @@ fn the_ask_bar_shows_the_whole_call_it_asks_about() {
                 })
         };
         // On a Mac, button stops depend on the user's keyboard navigation setting.
-        for _ in 0..=3 {
+        for _ in 0..=4 {
             keys(h.cx, "shift-tab");
             if test_support::focused_id(h.cx).as_deref() == Some(ASK_DETAILS_ID) {
                 break;
@@ -26186,7 +26433,7 @@ fn the_upload_strip_is_no_tab_stop_while_the_view_is_inert(cx: &mut TestAppConte
 /// it never skips one or jumps past the transcript.
 ///
 /// Spec: with a permission request waiting, an upload failure standing and the editor focused, Shift+Tab (past the
-/// request's answer buttons where the platform makes them stops) reaches the permission details, then the upload
+/// request's answer buttons and Copy where the platform makes them stops) reaches the permission details, then the upload
 /// controls, the upload strip and the transcript's stop.
 #[gpui::test]
 fn shift_tab_passes_the_permission_details_and_the_upload_strip_on_its_way_to_the_transcript(
@@ -26222,8 +26469,8 @@ fn shift_tab_through_ask(cx: &mut TestAppContext, recording: bool) {
     );
     assert!(h.editor_focused(), "the premise: the editor has focus");
     // Whether the answers are stops depends on the platform's keyboard navigation setting (R-HHRNV), so pass however
-    // many there are; the three answers are at most three presses.
-    for _ in 0..=3 {
+    // many there are. Three answers and Copy take at most four presses.
+    for _ in 0..=4 {
         keys(h.cx, "shift-tab");
         if test_support::focused_id(h.cx).as_deref() == Some(ASK_DETAILS_ID) {
             break;

@@ -71,19 +71,20 @@ links are found and followed.
   inert surface keeps none. With a form in the editor's place (R-YC4WY), it goes to the editor until the user takes the
   form up, then to the form.
 - R-7Q1B1: With the slash menu closed, Tab from the editor reaches the permission answers first, even on macOS. Tab
-  selects nothing. In the answers Up and Down select, focus and reveal an option (endpoints in detail). Transcript,
-  permission details, the upload strip, the missing-file reminder (R-A70GF), the escaped copy of a draft (R-67S0N) and a
-  closed surface's read-only draft (R-F8PMQ) each have a named scroll stop; Shift+Tab from the editor reaches the
-  transcript (even with the slash menu open); Shift+PageUp/PageDown scroll from the editor. Fold rows, group headers,
-  body toggles, link labels, shortened paths and the surface handle are not tab stops. Overflowing answers scroll from
-  their buttons even while busy. Only fully visible, presented options can answer. The controls of a reply table in
-  view, and a focused one until focus leaves it, come before the transcript in forward Tab order and hand focus back to
-  it when they disappear, and a table's stop splits its axes (R-2ZY9Q). An open form (R-YC4WY) is one more named stop
-  that scrolls, with its steps, text field and buttons as ordinary stops. Page Up, Page Down, Home and End scroll the
-  upload strip from Copy and Dismiss (R-4QMTF). Queue adds one stop after the editor and answers during a steerable
-  turn. A consequential review opens with focus in its scrolling body. While Replace's inline YOLO confirmation waits,
-  its status row's Cancel button adds one stop in the prompt area before the draft's attachment chips and read-only
-  editor (or after an open form when a form stands in the editor's place, R-DEXZZ).
+  selects nothing. The request's Copy button stays outside the scrolling details, between them and the answers in
+  forward Tab order where buttons are stops. In the answers Up and Down select, focus and reveal an option (endpoints in
+  detail). Transcript, permission details, the upload strip, the missing-file reminder (R-A70GF), the escaped copy of a
+  draft (R-67S0N) and a closed surface's read-only draft (R-F8PMQ) each have a named scroll stop; Shift+Tab from the
+  editor reaches the transcript (even with the slash menu open); Shift+PageUp/PageDown scroll from the editor. Fold
+  rows, group headers, body toggles, link labels, shortened paths and the surface handle are not tab stops. Overflowing
+  answers scroll from their buttons even while busy. Only fully visible, presented options can answer. The controls of a
+  reply table in view, and a focused one until focus leaves it, come before the transcript in forward Tab order and hand
+  focus back to it when they disappear, and a table's stop splits its axes (R-2ZY9Q). An open form (R-YC4WY) is one more
+  named stop that scrolls, with its steps, text field and buttons as ordinary stops. Page Up, Page Down, Home and End
+  scroll the upload strip from Copy and Dismiss (R-4QMTF). Queue adds one stop after the editor and answers during a
+  steerable turn. A consequential review opens with focus in its scrolling body. While Replace's inline YOLO
+  confirmation waits, its status row's Cancel button adds one stop in the prompt area before the draft's attachment
+  chips and read-only editor (or after an open form when a form stands in the editor's place, R-DEXZZ).
 
 **The slash-command menu**
 
@@ -114,14 +115,15 @@ links are found and followed.
   identity (mapping, cover, inactivity and hide resets in detail). Keys and clicks require a wholly visible, presented
   option in an uncovered, active window, and permission options plus form Submit/Decline/Cancel buttons set
   `Button::first_click_only(true)` (with `click_count <= 1` in their capture press checks) while form navigation stays
-  fast. A key scrolls to a hidden answer without taking it. Draw the buttons busy and hide the line of keys while
+  fast. A key scrolls to a hidden answer without taking it. Draw the answer buttons busy and hide the line of keys while
   `ask_ready` refuses; an approval card puts its reason there (detail). What sends or refuses a form (R-YC4WY) keeps the
   same guard, and before the user takes the form up, everything that could be typing goes to the editor (detail). While
   `dock_ready` refuses, draw those actions busy and hide the key hint. On a live form that isn't sending, explain a
-  waiting approval card there, in hover help and in spoken names. Both guards redraw at expiry and a cover cancels even
-  a pending presentation. A consequential answer requires an explicit choice or text and then the guarded Submit button
-  on a separate review showing every field, option and description beside the answers. Offer only actions the form
-  accepts.
+  waiting approval card there, in hover help and in spoken names. The form's hint follows focus and the count of lines
+  below stays visible (R-YC4WY). Restarting the guard never repeats the scroll to a selected option. Both guards redraw
+  at expiry and a cover cancels even a pending presentation. A consequential answer requires an explicit choice or text
+  and then the guarded Submit button on a separate review showing every field, option and description beside the
+  answers. Offer only actions the form accepts.
 - R-1S9PD: Each draft has 32 attachment slots shared across chips and in-flight uploads, including uploads started
   before the user left and came back. Refuse over-budget offers whole before upload, keep refusals beside prompt notes,
   send only finished chips' paths, and refuse new offers on closed surfaces while their draft's chips (file uploads
@@ -163,7 +165,7 @@ links are found and followed.
   R-Z6HX9's table spelling across all cells, including offscreen ones. Selection keeps the same stats and times. Copy
   table writes the complete retained table including headings without metadata through the same tracked writer. Neither
   reflow nor an append below the selection changes it. A settled form's row (R-YC4WY) copies as any other, and an open
-  form's text field has its own selection.
+  form's text field has its own selection. A waiting permission request's Copy takes its raw text instead (R-N40W8).
 
 **Links**
 
@@ -726,7 +728,8 @@ while any part of it is. A focused control stays a stop until focus leaves it, e
 Scrolling the transcript brings the others into the order. Reveal keyboard focus clear of sticky content. Return to
 Transcript if the focused table control disappears and the surface still owns focus. Omit these stops and controls while
 inert. "Permission details" scrolls the title and details together, leaving the answers in place. That way the user can
-read the whole request before answering, even when the editor and its warnings leave room for only part of it.
+read the whole request before answering, even when the editor and its warnings leave room for only part of it. Copy
+stands outside the scrolling details and stays in view (R-N40W8).
 
 When shrinking the details still leaves too many answers to fit, the buttons scroll in their own region
 (`focus::scroll_region` with `scroll_from_controls`). Start a new request at the top. Tab and Shift+Tab reveal the
@@ -757,15 +760,16 @@ to one line. Where even that line doesn't leave so much, the transcript yields b
 
 GPUI orders tab stops as they are drawn. From the prompt editor, Shift+Tab (repeated as needed) passes any attachment
 buttons, Replace's Cancel button while YOLO confirmation waits, the "Missing attachments" stop while that reminder shows
-(R-A70GF) and any permission buttons in the tab order, then the "Permission details" stop when a request is pending, the
-voice indicator's controls while it shows, and the upload strip's buttons and stop while they show, before reaching
-"Transcript". This works even with the slash-command menu open. Plain Tab from the editor then completes the highlighted
-row (R-Y35VV, R-51AQN). With several permission choices listed, it completes only one the user picked. With the menu
-closed and no composition in progress, plain Tab from the editor visibly focuses the first answer on an uncovered
-permission bar, even on macOS and during the answer guard. This is local to the chat. Further presses walk the answers,
-then continue past the editor so Tab cannot trap the user in the bar. With no answers, or after the last one, go to
-Queue when shown, then to the named scroll stop for the escaped copy of the draft (R-67S0N) when shown, otherwise to
-whatever the window draws next. Return focus to the editor on Queue or when a focused Queue disappears at turn end.
+(R-A70GF), any permission answers and the request's Copy button where buttons are in the tab order, then the "Permission
+details" stop when a request is pending, the voice indicator's controls while it shows, and the upload strip's buttons
+and stop while they show, before reaching "Transcript". This works even with the slash-command menu open. Plain Tab from
+the editor then completes the highlighted row (R-Y35VV, R-51AQN). With several permission choices listed, it completes
+only one the user picked. With the menu closed and no composition in progress, plain Tab from the editor visibly focuses
+the first answer on an uncovered permission bar, even on macOS and during the answer guard. This is local to the chat.
+Further presses walk the answers, then continue past the editor so Tab cannot trap the user in the bar. With no answers,
+or after the last one, go to Queue when shown, then to the named scroll stop for the escaped copy of the draft (R-67S0N)
+when shown, otherwise to whatever the window draws next. Return focus to the editor on Queue or when a focused Queue
+disappears at turn end.
 
 In forward Tab order put Replace's Cancel button in `prompt_area` before the read-only editor and its attachment chips.
 The chips keep their Tab stops even while unavailable (`.busy(true)`) so the keyboard can still scroll `chip_list`
@@ -795,6 +799,8 @@ On a consequential review, put focus on the scrolling part so an extra Enter aft
 Submit stays reachable by Tab. The pinned subagent rows introduce no new tab stops.
 
 enforced_by: test:tests/draft_kind.rs::an_ended_draft_scrolls_and_copies_the_original_text,
+test:tests.rs::permission_copy_stays_beside_the_scrolling_details,
+test:tests.rs::permission_copy_returns_focus_when_the_request_changes,
 test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::replace_yolo_cancel_from_chat,
 test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::replace_yolo_cancel_after_form,
 test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::replace_yolo_row_cancel_restores_chat,
@@ -1114,8 +1120,8 @@ ninth has no number. The listener stops a key it takes so it never types. Kit's 
 
 Only Up and Down in the focused answers select an option (R-7Q1B1). Enter answers only while that same button has focus
 and the arrow selection still holds. Neither focusing a button nor submitting the editor selects anything. Show the
-arrow and Enter hint only with focus on an answer and the slash menu closed. Space on a focused button, clicks and
-direct shortcuts work without an arrow selection.
+arrow and Enter hint only with focus on an answer and the slash menu closed. Space on a focused answer button, clicks
+and direct shortcuts work without an arrow selection.
 
 Check the 400 ms guard for answer keys and arrow selection. Measure it with `cx.background_executor().now()`, the clock
 the tests advance, from uncovered presentation of the current request in an active window (`ticker::is_active`, never
@@ -1132,19 +1138,19 @@ asks for a redraw when a request or form waits. The bar's answer buttons are dra
 its room kept, whenever `ask_ready` refuses. What refuses only one option or one key changes neither: a clipped option,
 an option ID that another option shares, a composing input method. The look follows at the next draw, so every handler
 still checks for itself. A card can wait for long with the bar in plain sight and the editor focused, so meanwhile the
-line says why, as do the buttons' help and names. The editor and form keep their keys. A ticker deadline (R-2HHWP) that
-starts with the guard and is cancelled with it asks for the draw that ends the pause; it decides nothing about an
-answer. Identical uncovered redraws in an active window keep the guard, unless the draft is gone since the last one:
-that restarts it and drops a click begun before it, but keeps what the user has already seen of the options. Comparing
-draws sees every way the editor empties, because GPUI draws a changed window before it handles the next key. A click
-doesn't draw first, so the check every answer passes also refuses while the draft is gone but no draw has seen it.
+line says why, as do the answer buttons' help and names. The editor and form keep their keys. A ticker deadline
+(R-2HHWP) that starts with the guard and is cancelled with it asks for the draw that ends the pause; it decides nothing
+about an answer. Identical uncovered redraws in an active window keep the guard, unless the draft is gone since the last
+one: that restarts it and drops a click begun before it, but keeps what the user has already seen of the options.
+Comparing draws sees every way the editor empties, because GPUI draws a changed window before it handles the next key. A
+click doesn't draw first, so the check every answer passes also refuses while the draft is gone but no draw has seen it.
 Refuse ambiguous or stale answers. A new or changed request starts without a highlight. A new connection clears it even
 for an identical request. Clear it too when focus leaves the selected button or the user edits or sends a draft. The
 time the supervisor observed the request is display metadata (R-6A50T). Omitting it to fit a snapshot changes neither
 the answer target nor the options and must never move the highlight from Reject to Allow.
 
-Key each button and its label by request presentation and option identity (R-SAMRN). Keep ambiguous duplicates distinct
-and unanswerable. Help prefers below on hover and keyboard focus (R-RKT1Z).
+Key each answer button and its label by request presentation and option identity (R-SAMRN). Keep ambiguous duplicates
+distinct and unanswerable. Help prefers below on hover and keyboard focus (R-RKT1Z).
 
 Require the target button wholly visible, both in the options viewport and inside the window's visible area, and
 presented in an uncovered, active view for all shortcuts above, a focused button's Enter or Space, and clicks. Check
@@ -1201,10 +1207,12 @@ activation of that focused button can send. Enter from the review body does noth
 The bar and form share `AnswerGuard`. Measure from presentation before setting the `ticker::after` redraw deadline, or
 the redraw can come too early. On cover, `follow_dock` disarms even a frame waiting for presentation so it can't start
 the guard or scroll to a stale tab. While `dock_ready` refuses, `act_button_with` draws the actions busy (R-7Q1B1) and
-the hidden key hint still sizes `DOCK_KEYS_ID`. Only while an approval card waits on a live form that isn't sending,
-overlay `DOCK_BLOCKED_ID` there as status text and give the same reason in the buttons' tooltips and after each label in
-`Button::accessible_name`. Leave the slot blank for every other refusal, including sending or disconnect with an
-approval card waiting.
+`DOCK_KEYS_ID` keeps its size. Only while an approval card waits on a live form that isn't sending, overlay
+`DOCK_BLOCKED_ID` on the hint as status text and give the same reason in the buttons' tooltips and after each label in
+`Button::accessible_name`. Leave the hint's part of the slot blank for every other refusal, including sending or
+disconnect with an approval card waiting. The count of lines below (R-YC4WY) stays.
+
+A form's key hint follows R-YC4WY. A guard that starts over does not scroll the form again.
 
 A form that opened by itself leaves focus in the editor, which stays laid out at no height so the platform's input
 method keeps its target. It is taken up by an arrow, Tab unless it reaches uncovered permission answers, a click in it,
@@ -1214,6 +1222,9 @@ identity and marked text are typing. Whatever ends up in the editor puts the for
 typed is ever out of sight.
 
 enforced_by: test:tests/questions.rs::what_ends_the_wait_needs_a_whole_click_after_the_guard,
+test:tests/questions.rs::form_keys_follow_focus, test:tests/questions.rs::form_marks_remaining_lines_even_while_busy,
+test:tests/questions.rs::a_selected_option_is_revealed_once_per_step,
+test:tests.rs::permission_copy_works_while_answers_are_blocked,
 test:tests/questions.rs::consent_requires_a_choice_and_an_explicit_submit,
 test:tests/questions.rs::form_actions_brighten_without_input,
 test:tests/questions.rs::a_cover_cancels_a_form_still_waiting_for_presentation,
@@ -1560,9 +1571,12 @@ in an editor that lost focus or is not drawn never takes precedence.
 
 The row of a settled form (R-YC4WY) copies what it shows, folded or open, with its age. A waiting form isn't in the
 transcript and can't be selected as rows. While its text field has focus, copying means that field's selection, as the
-editor's.
+editor's. A waiting permission request can't be selected as rows either. Its Copy button writes the raw text through the
+same tracked writer, an exception to copying what is drawn (R-N40W8).
 
 enforced_by: test:tests.rs::a_table_at_the_start_of_a_reply_copies_without_its_age,
+test:tests.rs::permission_copy_preserves_raw_diff_and_patch_text,
+test:tests.rs::permission_copy_warns_for_hidden_request_text,
 test:tests/questions.rs::an_opened_row_shows_all_that_was_asked_and_sent,
 test:tests.rs::a_drag_across_rows_copies_what_they_show,
 test:tests/work.rs::a_narrow_heading_keeps_its_failures_and_copies_everything,

@@ -7,6 +7,12 @@ removing a cited rule; nothing here is a current rule.
 The first part of "Maintainer-confirmed decisions" dates each subsection of the old product spec's section of that name;
 where a later entry describes one of those decisions at more length, it repeats the date.
 
+## Copying permission requests
+
+- 2026-12-29 (R-N40W8, R-NZ6AQ) The maintainer chose to copy the raw text of a waiting permission request and warn on
+  hover when it has hidden characters. The bar still shows those characters escaped. See `permission-copy-format` in the
+  planning questions for `prompt-and-form-ergonomics`.
+
 ## Chat diagnostics
 
 - 2026-12-29 (R-07RYQ, R-TVR0D) The maintainer narrowed the 2026-12-08 and 2026-12-10 decisions for chat output. The

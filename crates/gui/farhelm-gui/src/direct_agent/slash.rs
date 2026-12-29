@@ -99,8 +99,8 @@ use crate::theme::{self, Palette, Token, metrics};
 pub(crate) const MENU_ID: &str = "direct-agent-slash";
 pub(super) const MENU_MORE_ID: &str = "direct-agent-slash-more";
 
-/// The element the menu is anchored above: the activity line, the ask bar and the prompt editor together, so the menu
-/// never covers a waiting request (R-N40W8) or what the agent is doing.
+/// Anchor above the activity line, the whole ask bar including Copy, and the editor so the menu
+/// leaves the request and its controls visible (R-N40W8, R-7Q1B1).
 pub(crate) const ANCHOR_ID: &str = "direct-agent-slash-anchor";
 
 /// The anchor's keyed state, which must differ from the element's own id (GPUI keys element state by path and type).
