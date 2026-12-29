@@ -507,15 +507,17 @@ The helm plans the removal over SSH. The plan: the supervisor's user service and
 terminal hosts and agent hosts are ended; Farhelm's private lib directory with the binary is removed, together with any
 tmux binary an earlier release left there. Each file or directory is named by its path on the host, hosts without their
 socket paths. The host's Farhelm data directory stays, named by its path, with a note that deleting it by hand removes
-the data too. The hook files Farhelm set up for Grok and Antigravity (R-HR0F4) stay too; when they exist in their
-standard places, the plan names them and says how to delete them. The plan names a hook folder such as Antigravity's
-plugin folder only when the path is a real directory. It skips files and symbolic links at that path. The last step
-explains that this Farhelm forgets the host's settings, recent folders and recent setups, that its sessions, ended ones
-included, leave the list and lose their groups, pins, mutes and read marks, and that container templates using the host
-need another one. The note about the data directory says that session data stays there. It also says that the directory
-may still hold the GitHub token (`github-token`) and Claude Code or Codex API tokens (`agent-credentials`), and how to
-clear them before uninstalling. It says so whatever the host's current choices are, because an earlier removal may not
-have reached the host (R-42X20). The plan never promises that setting the host up again brings anything back.
+the data too. The note also says that, if managed checkouts were used, hidden `.farhelm-spares` folders inside checkout
+folders stay and can be deleted by hand after uninstalling. The plan does not look for them. The hook files Farhelm set
+up for Grok and Antigravity (R-HR0F4) stay too; when they exist in their standard places, the plan names them and says
+how to delete them. The plan names a hook folder such as Antigravity's plugin folder only when the path is a real
+directory. It skips files and symbolic links at that path. The last step explains that this Farhelm forgets the host's
+settings, recent folders and recent setups, that its sessions, ended ones included, leave the list and lose their
+groups, pins, mutes and read marks, and that container templates using the host need another one. The note about the
+data directory says that session data stays there. It also says that the directory may still hold the GitHub token
+(`github-token`) and Claude Code or Codex API tokens (`agent-credentials`), and how to clear them before uninstalling.
+It says so whatever the host's current choices are, because an earlier removal may not have reached the host (R-42X20).
+The plan never promises that setting the host up again brings anything back.
 
 Accepted gap: a Grok hook file under a custom `GROK_HOME` is not found or named.
 

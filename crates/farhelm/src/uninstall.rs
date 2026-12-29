@@ -167,9 +167,14 @@ fn run_with_inputs(
     if kept_data.is_empty() {
         preview.push_str("no Farhelm data folder in the standard locations\n");
     }
-    // The same sentences before and after: deleting these is the one thing
-    // left for the user, and the preview may have scrolled away by then.
+    // Repeat the hook cleanup instructions after uninstall because
+    // the preview may have scrolled away by then.
     let kept_hooks = kept_hook_notes(home, inputs.grok_home.as_deref());
+    // Spare clones live outside the data folders. Explain where to look
+    // without opening the helm's settings or probing checkout paths.
+    const SPARES: &str = "If you used managed checkouts, any hidden .farhelm-spares folders stay inside your \
+                          checkout folders and you can delete them by hand after uninstalling.\n";
+    preview.push_str(SPARES);
     preview.push_str(&kept_hooks);
     preview.push_str("Other custom data locations, projects, agent tools and dependencies are untouched.\nAn install or upgrade running now makes uninstall refuse, and one started during it refuses instead.\n");
     if options.dry_run {
@@ -255,6 +260,7 @@ fn run_with_inputs(
                 dirs.join(" and ")
             )?;
         }
+        report.push_str(SPARES);
         report.push_str(&kept_hooks);
     }
     let written = output
@@ -922,7 +928,8 @@ mod tests {
     /// folder is named before and after, a missing one is not, and with none
     /// both texts say that the standard locations had no folder, although
     /// taking the macOS locks creates the folders. Each says once that custom
-    /// folders stay.
+    /// folders stay. Even with no standard data folder, both messages must
+    /// explain how to clean up spare clones stored elsewhere.
     #[test]
     fn the_kept_data_folders_that_exist_are_named_before_and_after() {
         for platform in [PlatformArtifacts::Macos, PlatformArtifacts::Linux] {
@@ -977,6 +984,12 @@ mod tests {
                     "{case}"
                 );
                 assert_eq!(before.matches("ustom data").count(), 1, "{case}");
+                for message in [before, after] {
+                    assert!(message.contains(
+                        "If you used managed checkouts, any hidden .farhelm-spares folders stay inside your \
+                         checkout folders and you can delete them by hand after uninstalling."
+                    ), "{case}");
+                }
                 assert_eq!(
                     after.contains(
                         " There was no data folder in the standard locations. Any custom data \

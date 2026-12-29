@@ -10430,7 +10430,8 @@ master.touch()
     /// everything in it, and distinguishes the local settings and listings
     /// that disappear from the session data left on the host. It names
     /// the kept state directory and the credential files that may remain,
-    /// explains how to clear them before uninstalling, then names
+    /// explains how to clear them before uninstalling, points out spare
+    /// clones outside that directory that need separate cleanup, then names
     /// the hooks Farhelm set up for Grok and Antigravity when the host has
     /// them in their standard places, with how to delete them. It
     /// has no warning about unchecked sessions, since they were checked. The
@@ -10493,7 +10494,9 @@ master.touch()
                     "For container templates that use this host, pick a host again.\n",
                     "Farhelm data, including session data, stays on the host in {}. Deleting that folder by hand removes the data too. ",
                     "That folder may still contain your GitHub token (github-token) and Claude Code or Codex API tokens (agent-credentials). ",
-                    "To clear them first, cancel. While connected, set GitHub token, Claude Code and Codex to None in Host settings → Credentials. Save and look for “Credentials saved and sent to this host”. If you can’t save or confirm delivery, check the folder on the host and remove any remaining copies by hand.\n",
+                    "To clear them first, cancel. While connected, set GitHub token, Claude Code and Codex to None in Host settings → Credentials. Save and look for “Credentials saved and sent to this host”. If you can’t save or confirm delivery, check the folder on the host and remove any remaining copies by hand. ",
+                    "If you used managed checkouts, any hidden .farhelm-spares folders stay inside your ",
+                    "checkout folders and you can delete them by hand after uninstalling.\n",
                 ),
                 unit.display(),
                 lib.display(),
