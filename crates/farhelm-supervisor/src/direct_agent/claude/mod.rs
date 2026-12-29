@@ -236,6 +236,11 @@ impl Query {
                 Ok(())
             }
             Frame::Withdraw { .. } | Frame::Reply { .. } => Ok(()),
+            // The adapter closes on a collision. An ordinary refusal
+            // affects just one callback and leaves the Query usable.
+            Frame::Refused { reason, .. } if reason == "collision" => Err(
+                "Claude reused a pending request ID. Farhelm stopped the conversation because it couldn't tell which request an answer would reach.",
+            ),
             Frame::Refused { .. } => {
                 out.notice(
                     NoticeKind::Warning,
@@ -875,6 +880,31 @@ pub(crate) mod tests {
         init["event"]["permissionMode"] = json!("default");
         step(&mut q, &plan, init);
         assert_eq!(q.failure.as_deref(), Some(MODE));
+    }
+
+    /// A duplicate request ID breaks the protocol even after setup.
+    /// A later exit mustn't hide the reason from a returning viewer.
+    #[farhelm_testtrace::test]
+    fn callback_collision_survives_exit() {
+        use crate::direct_agent::driver::SessionEnd;
+        let (plan, mut q) = opening();
+        step(
+            &mut q,
+            &plan,
+            json!({"type":"mode","mode":"auto","refused":false}),
+        );
+        step(&mut q, &plan, json!({"type":"refused","reason":"size"}));
+        assert!(q.available());
+        let mut out = step(
+            &mut q,
+            &plan,
+            json!({"type":"refused","reason":"collision"}),
+        );
+        assert!(out.withdraw_unsent);
+        q.on_end(SessionEnd::AgentEnded, 40, &mut out);
+        assert!(
+            matches!(restore(&q).phase(), DriverPhase::Failed(reason) if reason.contains("pending request ID"))
+        );
     }
 
     /// An adopted child counts independently of a root prompt.

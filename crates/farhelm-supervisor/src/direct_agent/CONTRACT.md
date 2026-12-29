@@ -910,7 +910,7 @@ guarded fails the run (R-3CZP5): the session is Error, as for a failed start, bu
 ending or a Stop afterwards does not read it as one that never opened. An agent that ends while a clear runs is an
 ordinary exit.
 
-enforced_by:
+enforced_by: test:claude/mod.rs::callback_collision_survives_exit,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_later_direct_host_needs_only_one_probe_before_its_first_status,
 test:codex/children.rs::a_command_outlives_its_turn_and_the_root_switch,
 test:codex/children.rs::tracking_limits_preserve_confirmed_work, test:claude/tasks.rs::background_is_a_level,
@@ -1598,6 +1598,10 @@ test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_clear_the_ho
 
 ### R-2G0T3: Permission requests across reconnects
 
+**Claude (Farhelm).** Two live callbacks with the same SDK request ID end the exchange even when the second request
+would be refused. A tool call ID alone doesn't identify a callback. After settlement a new callback needs its own
+answer.
+
 **Codex (Farhelm).** Keep one table of pending server requests per run, forms included (R-FW5K0). A second request with
 an outstanding server ID makes a reply ambiguous, even from another thread or for an unsupported method. Fail the
 exchange without answering it. Give each request a fresh local handle even if Codex reuses an ID after settlement.
@@ -1800,6 +1804,8 @@ Once the adoption has caught up and there is room for the step (R-PS4ZX), it is 
 unless the agent has ended, and prompts that only it held back then go (R-S4ME6).
 
 enforced_by: test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::execute_drawers_keep_the_approval_raw,
+test:claude-v1.test.mjs::overlapping SDK request IDs end the exchange, test:claude-v1.test.mjs::permission
+input survives JSON and stays fixed through approval,
 test:codex/recovery.rs::descending_pages_stop_at_the_open_turn_and_merge_by_both_ids,
 test:codex/recovery.rs::live_snapshots_win_except_for_a_withdrawal,
 test:codex/recovery.rs::only_a_completed_command_gets_an_orphan_finish,

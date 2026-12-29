@@ -138,6 +138,17 @@ export function query({ prompt, options }) {
           yield {type:"result",origin:{kind:"task-notification"},result_index:3};
           continue;
         }
+        if (message.message.content === "collision") {
+          const ask = (toolUseID, requestId, content) => options.canUseTool("Write", {content}, {
+            signal:new AbortController().signal, toolUseID, requestId
+          });
+          yield {type:"result",subtype:(await ask("missing",undefined,"x")).behavior};
+          const first = ask("first","shared","one");
+          const second = ask("second","shared","x".repeat(1048576));
+          const outcomes = await Promise.all([first, second]);
+          if (outcomes.some(result => result.behavior !== "deny")) process.exit(43);
+          continue;
+        }
         if (message.message.content === "exact") {
           const ask = input => options.canUseTool("Write", input, {
             signal:new AbortController().signal, toolUseID:"w", requestId:"r"
@@ -158,7 +169,9 @@ export function query({ prompt, options }) {
         }
         if (message.message.content === "limits") {
           const control = new AbortController();
-          const ask = (toolUseID,input) => options.canUseTool("Write",input,{signal:control.signal,toolUseID});
+          const ask = (toolUseID,input) => options.canUseTool("Write",input,{
+            signal:control.signal,toolUseID,requestId:"request-"+toolUseID
+          });
           const deep = Array.from({length:128}).reduce(value => [value], "nested");
           for (const input of [{data:"x".repeat(1048576)},{"\\ud800":1},{data:"\\ud800"},{deep}]) {
             yield {type:"assistant",message:{content:[{type:"tool_use",name:"Write",id:"w",input}]}};
@@ -174,7 +187,7 @@ export function query({ prompt, options }) {
           for (const agentID of [undefined,undefined,undefined,"child"]) {
             const input = {questions:[{question:"Which?"}]};
             const result = await options.canUseTool("AskUserQuestion",input,
-              {signal:new AbortController().signal,toolUseID:"q",agentID});
+              {signal:new AbortController().signal,toolUseID:"q",agentID,requestId:"question"});
             input.questions[0].question = "changed";
             yield {type:"result",subtype:result.behavior,is_error:result.behavior==="allow" &&
               (result.updatedInput.answers["Which?"]!=="A" || result.updatedInput.questions[0].question!=="Which?")};
@@ -183,7 +196,9 @@ export function query({ prompt, options }) {
         }
         if (options.permissionMode === "bypassPermissions") {
           if (message.message.content !== "/clear" || "client_composed" in JSON.parse(JSON.stringify(message))) throw Error();
-          const pending = options.canUseTool("Write", {}, {signal:new AbortController().signal,toolUseID:"old"});
+          const pending = options.canUseTool("Write", {}, {
+            signal:new AbortController().signal,toolUseID:"old",requestId:"old"
+          });
           yield {type:"conversation_reset", new_conversation_id:"new", user_message_uuid:message.uuid};
           yield {type:"result",subtype:(await pending).behavior};
           continue;
@@ -194,7 +209,7 @@ export function query({ prompt, options }) {
         yield {type:"future_event", content:"private"};
         const control = new AbortController();
         const ask = (agentID) => options.canUseTool("Write", { file_path: "λ" }, {
-          agentID, toolUseID: "same", signal: control.signal
+          agentID, toolUseID: "same", signal: control.signal, requestId:"request-"+agentID
         });
         const a = ask("first");
         const b = ask("second");
@@ -604,6 +619,21 @@ test("reject unrepresentable and excess requests", { timeout: 5000 }, async (t) 
   for (let i = 0; i < 16; i++) assert.equal((await f.next()).type, "withdraw");
 });
 
+// Even a second call too large to forward can make the first reply
+// ambiguous. An absent ID alone should leave the Query usable.
+test("overlapping SDK request IDs end the exchange", { timeout: 5000 }, async (t) => {
+  const f = await scenario(t, "collision");
+  assert.deepEqual(await f.next(), { v: 1, type: "refused", reason: "encoding", toolUseID: "missing" });
+  assert.equal((await f.next()).event.subtype, "deny");
+  const first = await f.next();
+  assert.equal(first.requestId, "shared");
+  assert.equal(first.toolUseID, "first");
+  assert.deepEqual(await f.next(), { v: 1, type: "refused", reason: "collision" });
+  assert.equal((await f.lines.next()).done, true);
+  assert.equal(await f.closed, 1);
+  assert.equal(f.stderr(), "Claude adapter failed.\n");
+});
+
 // A one-time grant covers only the input that made it across the pipe.
 // Check both the adapter receipt and what the SDK sees after mutation.
 test("permission input survives JSON and stays fixed through approval", { timeout: 5000 }, async (t) => {
@@ -612,9 +642,17 @@ test("permission input survives JSON and stays fixed through approval", { timeou
     assert.deepEqual(await f.next(), { v: 1, type: "refused", reason: "encoding", toolUseID: "w" });
     assert.equal((await f.next()).event.subtype, "deny");
   }
+  let prior;
   for (const behavior of ["deny", "allow"]) {
     const request = await f.next();
     assert.equal(request.type, "request");
+    assert.equal(request.requestId, "r");
+    if (prior) {
+      assert.notEqual(request.id, prior);
+      f.send("reply", { id: prior, action: "allow" });
+      assert.deepEqual(await f.next(), { v: 1, type: "reply", id: prior, found: false });
+    }
+    prior = request.id;
     assert.deepEqual(request.input, { nested: { path: "shown" } });
     f.send("reply", { id: request.id, action: "allow" });
     assert.deepEqual(await f.next(), { v: 1, type: "reply", id: request.id, found: true, behavior });
