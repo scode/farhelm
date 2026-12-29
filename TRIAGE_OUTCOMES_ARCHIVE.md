@@ -85214,3 +85214,21 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: change `usnyytvpqvyusstwzwlkvlmtzzlroqrw`, bookmark
   `plan/keep-replace-warnings-visible/02-changed-warning-press`,
   [#7213](https://github.com/scode/farhelm/pull/7213/changes).
+
+## trailing-launcher-replace-hidden-tab-warning.md
+
+- Outcome: `fix spec+code`
+- Assessment: In Replace with, the warning about the old session is at the top of a small scrolling area and the
+  permission question's answers are at the bottom. If the session gains its first terminal while the answers are in
+  view, the new warning isn't seen. Confirmed from the code (`launcher/view.rs`, `components/dialog.rs`) on main
+  (`18aa078e2`), not reproduced; that both don't fit at ordinary window heights is calculated. Bucket: `highest`.
+- Decision: One question settled 2 findings: "Must a warning about closing a terminal stay visible while you answer a
+  Replace question?" The maintainer chose "Keep the warning in view in both places" on 2026-12-28 and agreed with the
+  council's opinion. For this finding that means `fix spec+code`. Rule to change: R-6DWQA or R-SK9D8, whichever governs
+  where the warning is shown.
+- Completion criteria: The launcher's warning about the old session stays in view while an inline question is answered.
+  If the window is too small for that, a changed warning is brought into view. A test covers 720x560 with a tab
+  appearing while the answers are in view. Update the reference images.
+- Execution: change `ylozxxyzmytkmuuzmrxrsrzrsrqqzypx`, bookmark
+  `plan/keep-replace-warnings-visible/03-pinned-source-warning`,
+  [#7226](https://github.com/scode/farhelm/pull/7226/changes).

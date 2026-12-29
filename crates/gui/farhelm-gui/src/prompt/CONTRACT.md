@@ -38,9 +38,10 @@ never on what is current when the answer arrives.
 - R-2JEE1: The prompt is the one way to ask the user a question.
 - R-CYFE7: A confirmation freezes its targets, consequences and preconditions when it opens; its answers act on that
   frozen state (exceptions in detail).
-- R-6DWQA: The launcher's YOLO and hook setup questions keep their source warnings live until answered, except that
-  Replace with pins its captured (or first observed) non-ended direct-agent failed_run across non-ended Error refreshes
-  once the inline confirmation opens (R-2PHC8).
+- R-6DWQA: The launcher's YOLO and hook setup questions keep their source warnings live and in view until answered (a
+  window too small for that scrolls a changed warning into view), except that Replace with pins its captured (or first
+  observed) non-ended direct-agent failed_run across non-ended Error refreshes once the inline confirmation opens
+  (R-2PHC8).
 - R-2GRVD: Plain Replace's guarded answer can carry over a concurrent rename.
 - R-K0WA9: Commands name targets by stable id, never by list position; the helm refuses a target that is gone.
 - R-2ZREY: Each route's existing refusal of a target changed since its prompt stays.
@@ -155,7 +156,9 @@ enforced_by: test:crates/gui/farhelm-gui/src/prompt_tests.rs::a_confirmation_act
 ### R-6DWQA: Live source warnings
 
 The launcher's YOLO and hook setup questions keep their source warnings live until the user answers, an exception to
-R-CYFE7. Each answer uses the warning shown at that moment.
+R-CYFE7. Each answer uses the warning shown at that moment. The warning sits beside the answers, outside the region the
+question scrolls in. In a window so small that the whole launcher scrolls (R-GN61V), a changed warning is scrolled into
+view without moving focus.
 
 The failed run is the part that is not live. Replace with's warning reads the same for every failed direct agent not
 shown as ended, so following a newer run would change what an answer stops without changing a word on screen. Once the
@@ -164,6 +167,8 @@ ending, or gaining or losing tabs, still update the answer. The launcher before 
 accepts as a gap.
 
 enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::a_late_tab_stays_in_view_beside_the_replace_answers,
+test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::a_changed_replace_warning_reveals_the_footer_once,
 test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::replace_with_warns_about_a_running_source_and_sends_its_guard,
 test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::a_yolo_answer_follows_a_failed_source_that_works_again,
 test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::a_yolo_answer_holds_the_failed_run_but_not_its_tabs,

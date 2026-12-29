@@ -2357,6 +2357,12 @@ static SCENES: &[Scene] = &[
         setup: launcher_stale_choice_setup,
     },
     Scene {
+        name: "launcher-replace-yolo-question",
+        size: (720., 560.),
+        draw: session_lists_then,
+        setup: launcher_replace_yolo_setup,
+    },
+    Scene {
         name: "launcher-yolo-question",
         size: (1080., 1160.),
         draw: session_lists_then,

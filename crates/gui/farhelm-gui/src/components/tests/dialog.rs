@@ -1239,6 +1239,31 @@ fn notices_layout(cx: &mut TestAppContext, below: bool) -> [gpui::Bounds<gpui::P
     ]
 }
 
+/// Reaching an answer can hide the start of its question. The warning between the
+/// actions and the question must stay put even then.
+#[gpui::test]
+fn the_footer_band_stays_between_the_actions_and_the_scrolling_question(cx: &mut TestAppContext) {
+    let cx = open(cx, |_, _| {
+        trash_question(40, true, Rc::default())
+            .notices_below()
+            .footer_band(
+                div().debug_selector(|| "warning".into()).child("Warning"),
+                false,
+            )
+            .into_any_element()
+    });
+    cx.simulate_resize(size(px(720.), px(400.)));
+    redraw(cx);
+    let band = bounds(cx, "warning");
+    assert!(bounds(cx, "close").bottom() <= band.top());
+    assert!(band.bottom() <= bounds(cx, "trash-notices").top());
+    let start = bounds(cx, "line-0").top();
+    keys(cx, "tab tab tab tab");
+    assert_eq!(focused_id(cx).as_deref(), Some("q-submit"));
+    assert!(bounds(cx, "line-0").top() < start, "the question scrolled");
+    assert_eq!(bounds(cx, "warning"), band);
+}
+
 /// Settings pins the recipe editor's messages above its actions. Without `notices_below` the notices region sits above the
 /// answers' row, and the body above both.
 #[gpui::test]

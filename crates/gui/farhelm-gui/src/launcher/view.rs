@@ -39,6 +39,7 @@
 //!   drawing, and the remembered wrapper prefixes when an agent type is chosen.
 //!
 //! The notices region scrolls from the keyboard whatever it shows, a question or a long failure (R-73S9R, R-4QMTF).
+//! While a question is open the source warning stays outside it, above the scrolling region (R-6DWQA).
 //! `checkout` says which parts of managed checkouts remain. Launch text holding invisible characters is spelled out
 //! by `shown_text`. The model field is
 //! `model_field`, the host picker
@@ -897,11 +898,12 @@ pub(crate) struct Launcher {
     opened: shown_text::Opened,
     /// The model field's list and what the user is doing in it.
     model_field: model_field::ModelField,
-    /// How tall the footer's lines were last drawn, zero without any. A press outside the model field can apply the
-    /// text there, and an edit takes away what the footer said about the last press. While that press is held the lines
-    /// go on taking this much room, so that the main action above them does not move from under the pointer
-    /// ([`model_field::ModelField::press_held`]).
-    footer_lines_height: Rc<Cell<gpui::Pixels>>,
+    /// A press outside the model field can apply its text and dismiss a question. Keep the footer
+    /// at least as tall until release so Launch stays under the pointer.
+    footer_height: Rc<Cell<gpui::Pixels>>,
+    /// Reveal the warning once per wording change, even when the change grants no new permission.
+    /// Clear this on leaving the question so its next opening gets a fresh reveal.
+    pinned_warning: Option<String>,
     /// Each refused press beside a waiting question reveals its reason once. Further draws must let
     /// the user scroll back to Cancel even while the alert stays up.
     reveal_wait: bool,
@@ -1284,7 +1286,8 @@ impl Launcher {
             custom_effort,
             opened,
             model_field: model_field::ModelField::default(),
-            footer_lines_height: Rc::default(),
+            footer_height: Rc::default(),
+            pinned_warning: None,
             reveal_wait: false,
             search,
             search_box: search::SearchBox::default(),
@@ -2047,19 +2050,16 @@ impl Launcher {
         Some(warning)
     }
 
-    /// Announce live changes without interrupting. Only the pending launch alert can come before this warning.
-    fn source_warning_line(&self, palette: &theme::Palette, cx: &App) -> Option<Stateful<Div>> {
-        let warning = self.source_warning(cx)?;
-        Some(
-            div()
-                .id("launcher-source-warning")
-                .debug_selector(|| "launcher-source-warning".into())
-                .role(Role::Status)
-                .aria_label(SharedString::from(warning.clone()))
-                .text_size(metrics::TEXT_SM)
-                .text_color(theme::color(palette.warn_bright))
-                .child(warning),
-        )
+    /// Announce live changes without interrupting, whether the warning is pinned or scrolls with the notices.
+    fn source_warning_line(palette: &theme::Palette, warning: String) -> Stateful<Div> {
+        div()
+            .id("launcher-source-warning")
+            .debug_selector(|| "launcher-source-warning".into())
+            .role(Role::Status)
+            .aria_label(SharedString::from(warning.clone()))
+            .text_size(metrics::TEXT_SM)
+            .text_color(theme::color(palette.warn_bright))
+            .child(warning)
     }
 
     /// Enter on the dialog, a single-line field or a control that keeps its value presses the main action.
@@ -4191,10 +4191,12 @@ impl Render for Launcher {
                     .into_any_element(),
             )
         });
-        // The answers carry the source warning's guard, so keep the warning above the question. A question
-        // usually takes the refusal's place. When Launch has to explain why the answers are disabled, put
-        // its alert first and scroll back to it from the answers at the bottom (R-Q8HQG).
-        let warning = self.source_warning_line(palette, cx);
+        // A question usually takes the refusal's place. When Launch has to explain why the answers
+        // are disabled, put its alert first in the scrolling messages and reveal it (R-Q8HQG).
+        let words = self.source_warning(cx);
+        let mut warning = words
+            .clone()
+            .map(|text| Self::source_warning_line(palette, text));
         let note = self.note_element(palette);
         let save_refusal = self.save_refusal_line(palette);
         let question = self
@@ -4221,11 +4223,16 @@ impl Render for Launcher {
         };
         let shows_fix = has_fix && show_alert;
         self.drawn_fix = shows_fix || (covered && self.drawn_fix);
-        let held_height = if self.model_field.press_held() {
-            self.footer_lines_height.get()
+        // Reaching the answers can scroll the start of the question out of view. Keep what those
+        // answers would stop or delete outside that scroll region (R-6DWQA).
+        let pinned = if question.is_some() {
+            warning.take()
         } else {
-            px(0.)
+            None
         };
+        let words = words.filter(|_| pinned.is_some());
+        let reveal_warning = self.pinned_warning != words;
+        self.pinned_warning = words;
         // A confirmed create can lack a usable session key. Keep these buttons in the scrollable
         // footer, outside the draft and its refusal (which disappears on the first edit).
         let messages = launch::unidentified(cx)
@@ -4259,8 +4266,7 @@ impl Render for Launcher {
                 .child(help_line(help, palette))
                 .children(copies)
         });
-        let notices = (held_height > px(0.)
-            || recovery.is_some()
+        let notices = (recovery.is_some()
             || warning.is_some()
             || note.is_some()
             || hook_saved.is_some()
@@ -4270,15 +4276,7 @@ impl Render for Launcher {
             || alert.is_some()
             || registration_status.is_some())
         .then(|| {
-            let height = self.footer_lines_height.clone();
-            let measure = gpui::canvas(
-                move |bounds, _, _| height.set(bounds.size.height),
-                |_, _, _, _| (),
-            );
             div()
-                .relative()
-                .min_h(held_height)
-                .child(measure.absolute().top_0().left_0().size_full())
                 .flex()
                 .flex_col()
                 .gap(px(6.))
@@ -4293,9 +4291,6 @@ impl Render for Launcher {
                 .children(recovery)
                 .children(question)
         });
-        if notices.is_none() {
-            self.footer_lines_height.set(px(0.));
-        }
 
         // Footer Cancel would discard the draft, so it waits for a folder read. Escape and the header's Close
         // reach the dismissal hook, which only cancels the read (R-KB711).
@@ -4446,6 +4441,7 @@ impl Render for Launcher {
         // Across the top of the launcher, pinned while the body scrolls, as the old sticky banner was.
         let escalation = self.escalation_band(holding, palette, window, cx);
         let mut frame = DialogFrame::new("launcher", title, body, answers)
+            .footer_height(self.footer_height.clone(), self.model_field.press_held())
             .heading_control(command, guidance, Some(command_anchor))
             .width(px(WIDTH))
             .flat_margin_when_wide()
@@ -4499,8 +4495,10 @@ impl Render for Launcher {
             };
             frame = frame.fixed_height(px(height)).split_body();
         }
+        if let Some(warning) = pinned {
+            frame = frame.footer_band(warning, reveal_warning);
+        }
         if let Some(notices) = notices {
-            // Under the actions row: the refusal, the Replace and Restart warnings and the YOLO question follow it.
             frame = frame.notices(notices).notices_below();
             if reveal_wait {
                 frame = frame.notices_from_start();

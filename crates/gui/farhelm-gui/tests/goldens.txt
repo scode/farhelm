@@ -448,6 +448,8 @@ linux/launcher-renamed-custom-search--dark.png 4a173a97a00cc4e2486978f9dca4309b8
 linux/launcher-renamed-custom-search--light.png cc0b3548bad9e27f0b719186fdcbee4582771c65
 linux/launcher-replace-with--dark.png 6318c74d3d3b4cf65fd574a8a2fe892e35a2616e
 linux/launcher-replace-with--light.png d3cc90d4d16192c541a211e5f80fd48b1ffd8332
+linux/launcher-replace-yolo-question--dark.png 3ba48b23bf3bfb74144a18cf17338017ce925dd9
+linux/launcher-replace-yolo-question--light.png 1cdf7780676ac66e60c8a493cfaa8882610e4802
 linux/launcher-repository-history-failure--dark.png 2eb9bb4cb57e623f8c300fb83b340eb6713eb840
 linux/launcher-repository-history-failure--light.png 0fa81ada76108b7077442ec756b7597d33121341
 linux/launcher-restart-wake-refusal--dark.png c97639625f7fa2fa3440ca8dddf9b6a6cca8138f
