@@ -16,10 +16,6 @@ consequences.
 - [`trailing-launcher-replace-hidden-tab-warning.md`](trailing-launcher-replace-hidden-tab-warning.md) — Enter can close
   a shell the user never saw mentioned, even after waiting for the screen to settle.
 
-- [`trailing-launcher-replace-held-tab-count.md`](trailing-launcher-replace-held-tab-count.md) — A click begun when the
-  warning names one shell can still trigger replacement after it changes to two. The question is whether that press must
-  be rejected even where closing both is allowed.
-
 - [`trailing-shared-replace-notice-changes-target.md`](trailing-shared-replace-notice-changes-target.md) — If a second
   replacement fails before you click Open launcher, the button can bring back that newer form. An untitled session can
   still leave it unclear which session will be deleted.
