@@ -17,10 +17,6 @@ consequences.
   list and returning to its top, a user can confirm the same-looking batch while a session further down has gained its
   first shell. That shell can be ended without a visible update.
 
-- [`trailing-interrupted-recipe-upload-copy.md`](trailing-interrupted-recipe-upload-copy.md) — If the desktop process
-  dies during delivery, later clearing the credential on the host can leave an extra copy on the machine running
-  Farhelm.
-
 - [`trailing-launcher-replace-hidden-tab-warning.md`](trailing-launcher-replace-hidden-tab-warning.md) — Enter can close
   a shell the user never saw mentioned, even after waiting for the screen to settle.
 

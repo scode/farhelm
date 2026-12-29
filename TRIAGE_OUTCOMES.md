@@ -16,22 +16,6 @@
   failed launch the notice showed when the press began. Tests cover both.
 - Execution: planned in `plans/queue/keep-replace-warnings-visible.md`
 
-## trailing-interrupted-recipe-upload-copy.md
-
-- Outcome: `fix code`
-- Assessment: While sending a credential to a sandbox or container, Farhelm keeps it in a private temporary file on the
-  user's computer. A crash leaves the file behind, and so does an ordinary Quit on macOS, which the finding doesn't
-  mention. Clearing the credential later doesn't remove it. Confirmed. SSH hosts use another route. Checked on main
-  (`18aa078e2`) by reading the code (`crates/farhelm-helm/src/provisioning/backend.rs`, `install_bytes`;
-  `crates/farhelm-desktop/src/lib.rs`), not reproduced. Bucket: `highest`, provisionally: only the user's own account
-  can read the file.
-- Decision: One question settled 3 findings: "Should Farhelm close three gaps that leave a credential in place longer
-  than you asked?" The maintainer chose "Close all three" on 2026-12-28 and agreed with the council's opinion. For this
-  finding that means `fix code`.
-- Completion criteria: Sending a credential to a sandbox or container never puts it in a named file on the user's
-  computer, so neither Quit nor a crash can leave one. Covered by a test.
-- Execution: planned in `plans/queue/credential-copy-cleanup.md`
-
 ## trailing-bulk-replace-warning-below-fold.md
 
 - Outcome: `fix spec+code`

@@ -1637,12 +1637,14 @@ impl SystemBackend {
     }
 
     /// Converge bytes and mode through a same-directory atomic replacement.
+    /// Open path sources only when an install is needed. Inline sources stay
+    /// in memory until they reach the target, even if the helm exits abruptly.
     /// Any failed copy, transfer, chmod, or rename removes the temporary while
     /// preserving the previously installed path.
     async fn install_source(
         &self,
         target: &ProvisioningTarget,
-        source: &Path,
+        source: InstallSource<'_>,
         source_hash: &str,
         install: InstallDestination<'_>,
     ) -> Result<ActionOutcome, BackendFailure> {
@@ -1678,12 +1680,7 @@ impl SystemBackend {
         let install: Result<(), BackendFailure> = match target {
             ProvisioningTarget::Local => {
                 async {
-                    let mut input = tokio::fs::File::open(source).await.map_err(|error| {
-                        BackendFailure::own(
-                            format!("opening staged {description} {}", source.display()),
-                            error.to_string(),
-                        )
-                    })?;
+                    let mut input = source.reader().await?;
                     let mut options = tokio::fs::OpenOptions::new();
                     options.write(true).create_new(true);
                     #[cfg(unix)]
@@ -1754,7 +1751,7 @@ impl SystemBackend {
             }
             ProvisioningTarget::Remote { route, prepared } => {
                 async {
-                    self.remote_put(route, prepared.as_deref(), source, temporary)
+                    self.upload(route, prepared.as_deref(), source, temporary)
                         .await?;
                     // Only a generation mismatch (79) merits a second merge.
                     // A link or special file (80) can also appear after a missing
@@ -2009,10 +2006,31 @@ impl SystemBackend {
         source: &Path,
         remote: &Path,
     ) -> Result<(), BackendFailure> {
-        let source_bytes = tokio::fs::metadata(source)
+        self.upload(route, prepared, InstallSource::Path(source), remote)
             .await
-            .map_err(|error| BackendFailure::own("reading staged payload size", error.to_string()))?
-            .len();
+    }
+
+    /// Both sources use the same remote growth reports and feeder supervision.
+    /// Only the non-secret label may reach transfer diagnostics.
+    async fn upload(
+        &self,
+        route: &crate::access::RemoteRoute,
+        prepared: Option<&crate::ssh::SshAccess>,
+        source: InstallSource<'_>,
+        remote: &Path,
+    ) -> Result<(), BackendFailure> {
+        let (source_bytes, label) = match &source {
+            InstallSource::Path(path) => (
+                tokio::fs::metadata(path)
+                    .await
+                    .map_err(|error| {
+                        BackendFailure::own("reading staged payload size", error.to_string())
+                    })?
+                    .len(),
+                path.display().to_string(),
+            ),
+            InstallSource::Bytes(bytes) => (bytes.len() as u64, format!("the {SERVICE_FILE}")),
+        };
         let (mut command, status_tag) = self
             .remote_command(route, upload_script(remote)?, prepared)
             .await
@@ -2025,9 +2043,7 @@ impl SystemBackend {
             .stderr(Stdio::piped())
             .kill_on_drop(true);
         isolate_process_group(&mut command);
-        let mut input = tokio::fs::File::open(source).await.map_err(|error| {
-            BackendFailure::own("opening the staged payload", error.to_string())
-        })?;
+        let mut input = source.reader().await?;
         let mut child = self.launcher.spawn(&mut command).map_err(|error| {
             BackendFailure::own("spawning the payload transfer", error.to_string())
         })?;
@@ -2067,14 +2083,12 @@ impl SystemBackend {
         let fed = feeder.await;
         let output = output?;
         if output.code != Some(0) {
-            return Err(
-                output.into_failure(&format!("transferring {} to the host", source.display()))
-            );
+            return Err(output.into_failure(&format!("transferring {label} to the host")));
         }
         match fed {
             Ok(Ok(_)) => Ok(()),
             Ok(Err(error)) => Err(BackendFailure::own(
-                format!("streaming {} to the host", source.display()),
+                format!("streaming {label} to the host"),
                 error.to_string(),
             )),
             Err(error) => Err(BackendFailure::own(
@@ -2512,6 +2526,33 @@ pub(super) async fn stage_payload(source: &Path) -> Result<PreparedPayload, Back
         file,
         hash: lower_hex(&digest.finalize()),
     })
+}
+
+/// The visible diagnostics cover both systemd units and launchd jobs.
+/// Callers sending private settings or credentials replace these diagnostics.
+const SERVICE_FILE: &str = "service file";
+
+/// Only executable payloads have a staging path. Inline data can contain
+/// credentials, so never stage it in a named file or derive Debug here.
+enum InstallSource<'a> {
+    Path(&'a Path),
+    Bytes(&'a [u8]),
+}
+
+impl InstallSource<'_> {
+    /// The upload feeder runs in its own task and must own its input.
+    /// Defer copying the bytes until convergence actually needs a write.
+    async fn reader(self) -> Result<Box<dyn tokio::io::AsyncRead + Send + Unpin>, BackendFailure> {
+        match self {
+            Self::Path(path) => {
+                let file = tokio::fs::File::open(path).await.map_err(|error| {
+                    BackendFailure::own("opening the staged payload", error.to_string())
+                })?;
+                Ok(Box::new(file))
+            }
+            Self::Bytes(bytes) => Ok(Box::new(std::io::Cursor::new(bytes.to_vec()))),
+        }
+    }
 }
 
 /// Final and temporary coordinates plus convergence policy for one artifact.
@@ -3880,7 +3921,7 @@ impl ProvisioningBackend for SystemBackend {
             ProvisioningTarget::Local => {
                 self.install_source(
                     target,
-                    payload.path(),
+                    InstallSource::Path(payload.path()),
                     &payload.hash,
                     InstallDestination {
                         path: destination,
@@ -3908,22 +3949,15 @@ impl ProvisioningBackend for SystemBackend {
         mode: u32,
         expected: Option<ExpectedSettings<'_>>,
     ) -> Result<ActionOutcome, BackendFailure> {
-        use std::io::Write;
-        let mut file = tempfile::NamedTempFile::new().map_err(|error| {
-            BackendFailure::own("creating the local unit transfer file", error.to_string())
-        })?;
-        file.write_all(content).map_err(|error| {
-            BackendFailure::own("writing the local unit transfer file", error.to_string())
-        })?;
         self.install_source(
             target,
-            file.path(),
+            InstallSource::Bytes(content),
             &hex_sha256(content),
             InstallDestination {
                 path: destination,
                 temporary,
                 mode,
-                description: "unit content",
+                description: SERVICE_FILE,
                 expected,
             },
         )
@@ -5758,6 +5792,105 @@ mod tests {
         assert!(
             !temporary.exists(),
             "failure must remove its sensitive temporary too"
+        );
+    }
+
+    /// An interrupted upload used to leave a named file in the helm's temp
+    /// directory. At the point ssh starts, the fictional credential must be
+    /// absent from open regular files and still arrive intact and private.
+    #[cfg(target_os = "linux")]
+    #[farhelm_testtrace::test]
+    async fn remote_credentials_stream_without_a_local_staging_file() {
+        use std::os::unix::fs::PermissionsExt as _;
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        /// Inspect open regular files for the marker before the
+        /// stand-in creates the simulated remote copy in this process's tree.
+        struct CheckUpload {
+            marker: String,
+            checked: AtomicBool,
+        }
+
+        impl CommandLauncher for CheckUpload {
+            fn spawn(
+                &self,
+                command: &mut tokio::process::Command,
+            ) -> std::io::Result<tokio::process::Child> {
+                if command
+                    .as_std()
+                    .get_args()
+                    .last()
+                    .unwrap()
+                    .to_string_lossy()
+                    .contains("umask 077; cat >")
+                {
+                    for entry in std::fs::read_dir("/proc/self/fd")? {
+                        let path = entry?.path();
+                        // The iterator can include a descriptor that just closed.
+                        let metadata = match std::fs::metadata(&path) {
+                            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                            result => result?,
+                        };
+                        if !metadata.is_file() || metadata.len() < self.marker.len() as u64 {
+                            continue;
+                        }
+                        let file = match std::fs::File::open(path) {
+                            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                            result => result?,
+                        };
+                        // Scan the original extent in overlapping chunks. A header or
+                        // newline must not conceal a copy, even across a chunk boundary.
+                        use std::os::unix::fs::FileExt as _;
+                        let mut buffer = [0u8; 16384];
+                        let mut offset = 0;
+                        while metadata.len() - offset >= self.marker.len() as u64 {
+                            let len = (metadata.len() - offset).min(buffer.len() as u64) as usize;
+                            file.read_exact_at(&mut buffer[..len], offset)?;
+                            assert!(
+                                !buffer[..len]
+                                    .windows(self.marker.len())
+                                    .any(|part| part == self.marker.as_bytes()),
+                                "credential staged locally"
+                            );
+                            offset += (len - self.marker.len() + 1) as u64;
+                        }
+                    }
+                    self.checked.store(true, Ordering::Relaxed);
+                }
+                LoginShell("").spawn(command)
+            }
+        }
+
+        let root = control_root();
+        let mut backend = SystemBackend::new(root.path().to_owned());
+        let check = Arc::new(CheckUpload {
+            marker: format!("fictional-{}", uuid::Uuid::new_v4()),
+            checked: AtomicBool::new(false),
+        });
+        backend.launcher = check.clone();
+        let destination = root.path().join("agent-credentials");
+        let temporary = root.path().join(format!(
+            ".agent-credentials.farhelm-tmp-{}",
+            uuid::Uuid::new_v4()
+        ));
+        backend
+            .install_bytes(
+                &ProvisioningTarget::ssh("fixture.example"),
+                check.marker.as_bytes(),
+                &destination,
+                &temporary,
+                0o600,
+            )
+            .await
+            .unwrap();
+        assert!(check.checked.load(Ordering::Relaxed));
+        assert_eq!(
+            std::fs::read(destination.as_path()).unwrap(),
+            check.marker.as_bytes()
+        );
+        assert_eq!(
+            std::fs::metadata(destination).unwrap().permissions().mode() & 0o777,
+            0o600
         );
     }
 

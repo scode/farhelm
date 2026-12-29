@@ -363,8 +363,9 @@ rule here that starts "Beyond R-..." adds to that product rule.
 - R-GK76R: Rerunning provisioning converges: identical payloads are skipped by hash, service files are written only when
   their content differs, and matching content repairs mode drift.
 - R-RQ8NG: The supervisor state directory is private to its user (`0700`).
-- R-JSRGA: The shared SSH uploader sets `umask 077` before creating its temporary file, and its finishing command
-  applies the requested final mode.
+- R-JSRGA: On a remote target, containers on this machine included, the shared uploader sets `umask 077` before creating
+  its temporary file, and its finishing command applies the requested final mode. A credential goes to it from memory,
+  never through a named file on the helm's machine outside the target container.
 
 **The Linux supervisor unit**
 
@@ -958,8 +959,12 @@ enforced_by: review
 
 Beyond R-CVCVV (credential files are private from the start of upload): because the umask is set before the temporary
 file exists, even an existing mode-0755 agent directory cannot expose tokens during the upload or after an interruption.
+Because a credential is sent from memory, neither Quit nor a crash can leave a staged copy of it outside the sandbox or
+container it was going to. R-42X20 says when a copy left inside is cleaned up. Program payloads hold no secrets and are
+still staged as files.
 
-enforced_by: review
+enforced_by:
+test:/crates/farhelm-helm/src/provisioning/backend.rs::remote_credentials_stream_without_a_local_staging_file, review
 
 ### R-ZD5TB: No tmux in the supervisor unit
 
