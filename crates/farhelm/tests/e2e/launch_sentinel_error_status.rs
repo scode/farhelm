@@ -94,6 +94,7 @@ async fn unexecutable_invocation_lists_as_error_and_outranks_a_reboot() {
     let h = harness_believing_boot("boot-a").await;
     let work = farhelm_teststate::tempdir().expect("workdir");
     let missing_binary = work.path().join("no-such-farhelm-agent");
+    assert!(!missing_binary.try_exists().unwrap());
 
     let session = h
         .client
@@ -121,7 +122,10 @@ async fn unexecutable_invocation_lists_as_error_and_outranks_a_reboot() {
         other => panic!("expected Error, an exec failure must never read as {other:?}"),
     };
     assert!(
-        detail.contains("exec_failed") && detail.contains("errno="),
+        detail.contains("Farhelm could not run")
+            && detail.contains(missing_binary.to_str().unwrap())
+            && detail.contains("Check the path")
+            && detail.contains(&std::io::Error::from_raw_os_error(libc::ENOENT).to_string()),
         "the shim's own errno detail must reach the wire verbatim: {detail}"
     );
 

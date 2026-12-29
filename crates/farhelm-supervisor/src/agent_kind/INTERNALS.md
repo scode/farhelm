@@ -233,7 +233,9 @@ This probe belongs to terminal Codex. Codex (Farhelm) runs the app server itself
 Beyond R-T7RS3 (the profile goes into the home Codex reports when asked) and R-JNRYZ in the launch module (how the shim
 runs a probe): `CodexIntegration::farhelm_args` returns, beside a non-empty profile, the recipe `codex::home_probe` (the
 `app-server --listen stdio://` arguments, an `initialize` request naming Farhelm and its version, the pointer
-`/result/codexHome`, and the advice that ends the launch's error when Codex does not answer, which names `app-server`).
+`/result/codexHome`, and advice naming `app-server`). That advice ends the launch's error when Codex or its wrapper ran
+without answering. R-JNRYZ says which failures leave it out.
+
 The supervisor's launch preparation composes the argv from the command it has just composed (`home_probe_argv` in
 `crates/farhelm-supervisor/src/service/core.rs`): an unwrapped structured launch runs its program word (after the
 custom-program expansion and the fills), a wrapped one runs the raw prefix and that word through `bash -c` as the real

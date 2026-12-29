@@ -9,7 +9,7 @@
 //! supervisor ever removes a tree (R-R11AS).
 
 use super::{
-    CheckoutPreparation, LaunchSpec, NO_AUTO_GIT_CLEANUP, git_preparation_command,
+    CheckoutFailure, CheckoutPreparation, LaunchSpec, NO_AUTO_GIT_CLEANUP, git_preparation_command,
     parse_launch_file_name, run_preparation_child_process,
 };
 use crate::bounded_command::{Ended, GroupChild, OutputCaps};
@@ -47,13 +47,24 @@ const OVERWRITE_CHECK_DEADLINE: Duration = Duration::from_secs(10);
 /// retain an unbounded directory listing before committing to any move.
 const ENTRY_CAP: usize = 100_000;
 
+/// The folder may contain someone else's files. Say only what Farhelm
+/// placed there, even if the check failed after a successful fetch.
+fn folder_failure(reason: impl std::fmt::Display) -> CheckoutFailure {
+    CheckoutFailure::clone(
+        format!(
+            "Farhelm could not use the ready checkout. It placed no files in the checkout folder. The folder check failed: {reason:#}"
+        ),
+        false,
+    )
+}
+
 /// Try a take without acquiring the cache lock or reading ownership records.
 /// False leaves ordinary clone safe; Err forbids another credential request.
 pub(super) fn take(
     spec: &LaunchSpec,
     preparation: &CheckoutPreparation,
     status: &Path,
-) -> Result<bool, String> {
+) -> Result<bool, CheckoutFailure> {
     if !preparation.keep_spare {
         return Ok(false);
     }
@@ -74,7 +85,7 @@ pub(super) fn take(
             scope
                 .spawn(run)
                 .join()
-                .map_err(|_| "spare inspection thread panicked".to_string())?
+                .map_err(|_| "checking the ready checkout stopped unexpectedly.".to_string())?
         });
     }
     run()
@@ -88,7 +99,7 @@ pub(super) fn take_with_rename(
     status: &Path,
     rename: &mut impl FnMut(RawFd, &CStr, RawFd, &CStr) -> std::io::Result<()>,
     make_trash_name: impl FnOnce(&str) -> CString,
-) -> Result<bool, String> {
+) -> Result<bool, CheckoutFailure> {
     if !preparation.keep_spare {
         return Ok(false);
     }
@@ -121,13 +132,19 @@ pub(super) fn take_with_rename(
                 // A failed rename on a remote filesystem can have an
                 // ambiguous outcome. Clone is safe only if cwd stayed empty.
                 candidate.verify_destination(preparation).map_err(|e| {
-                    format!("prepared checkout move failed with uncertain destination: {e:#}")
+                    CheckoutFailure::clone(
+                        format!("Farhelm could not move the ready checkout. Files may already be in the checkout folder. The move failed: {error}. The folder check also failed: {e:#}"),
+                        false,
+                    )
                 })?;
                 candidate.discard(make_trash_name);
                 return Ok(false);
             }
-            return Err(format!(
-                "moving prepared checkout entry after a partial move: {error}"
+            return Err(CheckoutFailure::clone(
+                format!(
+                    "Farhelm could not finish moving the ready checkout. Some files are already in the checkout folder. The move failed: {error}"
+                ),
+                false,
             ));
         }
     }
@@ -136,7 +153,10 @@ pub(super) fn take_with_rename(
         candidate.name.as_c_str(),
         rustix::fs::AtFlags::REMOVEDIR,
     )
-    .map_err(|e| format!("removing empty prepared checkout claim: {e}"))?;
+    .map_err(|e| CheckoutFailure::clone(
+        format!("The ready checkout files are in place, but Farhelm could not remove the leftover folder: {e}"),
+        false,
+    ))?;
     let mut merge = git_preparation_command(spec);
     merge
         .current_dir(&preparation.cwd)
@@ -149,7 +169,15 @@ pub(super) fn take_with_rename(
         merge.arg("--quiet");
     }
     merge.arg(&tracking);
-    run_preparation_child_process(&mut merge, "spare fast-forward")?;
+    run_preparation_child_process(&mut merge, "Git fast-forward").map_err(|error| {
+        // The move precedes the merge. Only a child that ran could have partially applied it.
+        let detail = if error.ran() {
+            format!("Farhelm could not update the ready checkout. Git may already have changed some files in the checkout folder. {error}")
+        } else {
+            format!("Farhelm moved the ready checkout into the checkout folder but could not start the update. {error}")
+        };
+        CheckoutFailure::clone(detail, error.ran())
+    })?;
     Ok(true)
 }
 
@@ -159,7 +187,7 @@ fn prepare_move(
     candidate: &Candidate,
     query: &Queries<'_>,
     preparation: &CheckoutPreparation,
-) -> Result<Option<(String, Vec<CString>)>, String> {
+) -> Result<Option<(String, Vec<CString>)>, CheckoutFailure> {
     let Some((remote, tracking)) = candidate.git_facts(query, &preparation.clone_url) else {
         return Ok(None);
     };
@@ -190,7 +218,12 @@ fn prepare_move(
         "--prune-tags",
         &remote,
     ]);
-    run_preparation_child_process(&mut fetch, "spare fetch")?;
+    run_preparation_child_process(&mut fetch, "Git fetch").map_err(|error| {
+        CheckoutFailure::clone(
+            format!("Farhelm could not fetch updates for the ready checkout. It placed no files in the checkout folder. {error}"),
+            error.ran(),
+        )
+    })?;
 
     // A pruned source branch is caught even when old Git leaves HEAD dangling.
     // Use the saved full tracking ref, never the multi-ref FETCH_HEAD file.
@@ -259,7 +292,7 @@ fn prepare_move(
     }
     candidate
         .verify_destination(preparation)
-        .map_err(|e| format!("spare destination: {e:#}"))?;
+        .map_err(folder_failure)?;
     let Ok(mut entries) = entries(&candidate.directory) else {
         return Ok(None);
     };
@@ -378,17 +411,16 @@ impl Candidate {
         preparation: &CheckoutPreparation,
         status: &Path,
         rename: &mut impl FnMut(RawFd, &CStr, RawFd, &CStr) -> std::io::Result<()>,
-    ) -> Result<Option<Self>, String> {
+    ) -> Result<Option<Self>, CheckoutFailure> {
         // A positively observed unsafe destination must not be turned into an
         // optional-path decline: plain clone would target that same replacement.
         let cwd = Path::new(&preparation.cwd);
-        let current =
-            fs::symlink_metadata(cwd).map_err(|e| format!("spare destination observation: {e}"))?;
+        let current = fs::symlink_metadata(cwd).map_err(folder_failure)?;
         if !current.is_dir()
             || (current.dev(), current.ino())
                 != (preparation.directory_device, preparation.directory_inode)
         {
-            return Err("spare destination: allocated checkout was replaced".to_string());
+            return Err(folder_failure("the allocated checkout folder was replaced"));
         }
         let Some(root_path) = cwd.parent() else {
             return Ok(None);
@@ -415,7 +447,7 @@ impl Candidate {
         let Ok((root, destination)) = opened else {
             return Ok(None);
         };
-        verify_empty(&destination, preparation).map_err(|e| format!("spare destination: {e:#}"))?;
+        verify_empty(&destination, preparation).map_err(folder_failure)?;
         let candidate = (|| -> anyhow::Result<_> {
             let (session, generation) = parse_launch_file_name(
                 status

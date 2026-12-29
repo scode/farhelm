@@ -1993,7 +1993,9 @@ fn launch_shim_records_exec_failure_only_on_failure() {
         (spec_path, status_file)
     };
 
-    let (bad_spec, bad_status) = write_spec("bad", vec!["/nonexistent/definitely-not-here"]);
+    let missing = dir.path().join("definitely-not-here");
+    assert!(!missing.try_exists().unwrap());
+    let (bad_spec, bad_status) = write_spec("bad", vec![missing.to_str().unwrap()]);
     let out = std::process::Command::new(farhelm_bin())
         .args(["internal", "launch"])
         .arg(&bad_spec)
@@ -2002,7 +2004,9 @@ fn launch_shim_records_exec_failure_only_on_failure() {
     assert!(!out.status.success(), "failed exec must exit nonzero");
     let sentinel = std::fs::read_to_string(&bad_status).expect("sentinel must exist");
     assert!(
-        sentinel.contains("exec_failed") && sentinel.contains("errno="),
+        sentinel.contains("Farhelm could not run")
+            && sentinel.contains(missing.to_str().unwrap())
+            && sentinel.contains(&std::io::Error::from_raw_os_error(libc::ENOENT).to_string()),
         "sentinel must name the failure and its errno, got: {sentinel}"
     );
     assert!(

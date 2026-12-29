@@ -439,8 +439,8 @@ pub(super) fn profile(
 /// as the session about to start would anyway, and any wrapper runs twice per launch.
 ///
 /// When Codex cannot be asked on a structured launch (a wrapper or `codex` script that does not pass `app-server`
-/// through, a wrapper that waits for input in the terminal, which the probe is not given, a missing program, no answer
-/// within the shim's deadline), the launch fails with the shim's refusal, which ends with `advice` below. The advice
+/// through, a wrapper that waits for input in the terminal, a missing program, no answer within the shim's deadline),
+/// the launch fails. R-JNRYZ says when the shim appends the advice below. The advice
 /// names the prompting wrapper because the rest of the refusal may not: one that waits for input in the terminal looks
 /// to the shim like any other program that did not answer in time. Guessing the login shell's home instead would be
 /// right only when nothing moved the home, which is exactly what the shim cannot tell, and wrong silently otherwise, a
