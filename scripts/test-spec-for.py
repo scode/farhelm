@@ -3138,6 +3138,34 @@ class ReferenceChecksTest(unittest.TestCase):
         files[index] = "Formerly `alpha.md`.\n"
         self.assertIn(f"{path}:13: cites R-QQQ12", check_errors(files))
 
+    def test_other_plans_can_record_a_failure_on_a_still_queued_question(self):
+        """Landing the observer first must not turn its account of a failed check into another failure.
+
+        Only the ID in the queued question gets that latitude, and only in reports and questions.
+        A goal or answer still needs a real rule, and the last landing ends the deferral everywhere.
+        """
+        files = base_files()
+        index = "plans/queue/INDEX.md"
+        files[index] = "- [blocked] `alpha.md` — awaiting an answer\n"
+        files["plans/queue/alpha.md"] = "## Blocked\n\nChange R-QQQ12?\n"
+        report = "plans/reports/beta.report.md"
+        files[report] = "## Checks\nFailed on R-QQQ12. Typo R-QQQ13.\n"
+        goal = "plans/queue/beta.md"
+        files[goal] = (
+            "Goal R-QQQ12\n\n## Decisions\n\nThe question, as the executor put it:\n\n"
+            "> Failed on R-QQQ12.\n\nThe maintainer's answer:\n\nKeep R-QQQ12.\n"
+        )
+        errors = check_errors(files)
+        self.assertNotIn(f"{report}:2: cites R-QQQ12", errors)
+        self.assertIn(f"{report}:2: cites R-QQQ13", errors)
+        self.assertNotIn(f"{goal}:7: cites R-QQQ12", errors)
+        for line in (1, 11):
+            self.assertIn(f"{goal}:{line}: cites R-QQQ12", errors)
+        files[index] = ""
+        errors = check_errors(files)
+        self.assertIn(f"{report}:2: cites R-QQQ12", errors)
+        self.assertIn(f"{goal}:7: cites R-QQQ12", errors)
+
     def test_duplicate_ids_across_files(self):
         """IDs are global: one ID, one rule, or a grep for it lands in two places."""
         files = base_files()

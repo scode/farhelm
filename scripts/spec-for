@@ -4404,7 +4404,7 @@ def plan_files(tree: Tree) -> tuple[set[str], set[str]]:
 
 
 def plan_question_lines(text: str) -> set[int]:
-    """Locate the executor's questions in a queued plan, including ones preserved by `queue answer`.
+    """Locate the executor's questions in a plan, including ones preserved by `queue answer`.
 
     Like a delivery report, a question can discuss a rule introduced by a still-open PR. Only the question
     gets that latitude. The answer becomes part of the goal, even when it includes quotes of its own.
@@ -4428,13 +4428,29 @@ def plan_question_lines(text: str) -> set[int]:
     return questions
 
 
+def queued_question_ids(tree: Tree, queued_plans: set[str]) -> set[str]:
+    """A second plan may have recorded a check failure on the first plan's draft rule.
+
+    Its report or quoted question can reach main first. Bound that exception to the IDs still present
+    in queued questions so the last plan to leave the queue has to resolve every copy.
+    """
+    ids = set()
+    for path in queued_plans:
+        text = tree.read(path) or ""
+        if "## Blocked" in text or "## Decisions" in text:
+            lines = text.split("\n")
+            for number in plan_question_lines(text):
+                ids.update(rule_id for _, rule_id in _iter_rule_citations(lines[number - 1]))
+    return ids
+
+
 def unlanded_plan_reports(tree: Tree) -> set[str]:
     """Reports under plans/reports/ whose plan is still listed in plans/queue/INDEX.md.
 
     Executors commit `plans/reports/<slug>.report.md` directly to main on delivery, before the plan's PRs land, and
     the report remains on main if landing blocks and returns the plan to pending. That report legitimately cites rule
     IDs newly minted by the plan's unlanded PRs, so check 6 skips it while `<slug>.md` is listed in `INDEX.md`. Once
-    the plan lands and leaves `INDEX.md`, its new rules exist on main and the report is checked like any other file.
+    the plan leaves `INDEX.md`, only references to outstanding questions can still be deferred.
     """
     index = tree.read("plans/queue/INDEX.md") or ""
     listed = set(re.findall(r"^- \[[^\]]+\] `([^`/\n]+)\.md`", index, re.M))
@@ -5376,6 +5392,7 @@ def run_checks(mapping: Mapping) -> CheckResult:
     crates = workspace_crates(tree)
     dependency_warnings: list[str] = []
     dependency_owner_cache: dict[str, list[str]] = {}
+    draft_ids = None
     for path in sorted(tree.paths):
         want_rule = not _is_exempt(path, rule_exact, rule_prefixes)
         want_old = run_old and not _is_exempt(path, old_exact, old_prefixes)
@@ -5399,10 +5416,15 @@ def run_checks(mapping: Mapping) -> CheckResult:
                 if rule_id not in rule_index and rule_id not in mapping.retired:
                     line_no += text.count("\n", pos, start)
                     pos = start
-                    if path in queued_plans:
+                    if re.fullmatch(r"plans/queue/[^/]+\.md", path) and path != "plans/queue/INDEX.md":
                         if question_lines is None:
                             question_lines = plan_question_lines(text)
-                        if line_no in question_lines:
+                    if (question_lines and line_no in question_lines) or re.fullmatch(r"plans/reports/[^/]+\.report\.md", path):
+                        if path in queued_plans:
+                            continue
+                        if draft_ids is None:
+                            draft_ids = queued_question_ids(tree, queued_plans)
+                        if rule_id in draft_ids:
                             continue
                     errors.append(f"{path}:{line_no}: cites {rule_id}, which is no rule and not retired")
             if cited and ".md" in text:
