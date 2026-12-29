@@ -9198,6 +9198,44 @@ fn the_tallest_sections_last_line_clears_the_footer_scrolled_to_the_end(cx: &mut
     );
 }
 
+/// A saved topic alone does not subscribe a phone. Show setup instructions without a hover,
+/// and open the app site only when the user follows its link.
+#[gpui::test]
+fn ntfy_explains_subscriptions_beside_the_topic(cx: &mut TestAppContext) {
+    let (mut helm, cx, _) = open_rail(cx, &Preferences::default());
+    show_ntfy(
+        &mut helm,
+        cx,
+        ntfy("https://ntfy.sh", "alerts", "default", false),
+    );
+    into_view(cx, "ntfy-subscribe");
+    assert_eq!(
+        frame(cx)
+            .into_iter()
+            .find(|node| node.element_id.as_deref() == Some("ntfy-subscribe"))
+            .and_then(|node| node.value)
+            .as_deref(),
+        Some("Install the ntfy app on your phone and subscribe to this topic.")
+    );
+    let visible = painted(cx);
+    assert!(visible.contains("Install the ntfy app on your phone and subscribe to this topic."));
+    assert!(visible.contains("ntfy.sh ↗"));
+    assert_eq!(
+        label_of(cx, "ntfy-app-link").as_deref(),
+        Some("ntfy.sh (opens in your browser)")
+    );
+    assert!(
+        frame(cx)
+            .iter()
+            .any(|node| node.element_id.as_deref() == Some("ntfy-app-link")
+                && node.role == Some(Role::Link))
+    );
+    assert_eq!(cx.opened_url(), None);
+    click(cx, "ntfy-app-link");
+    assert_eq!(cx.opened_url().as_deref(), Some("https://ntfy.sh/"));
+    assert!(sent(&mut helm).is_empty());
+}
+
 /// R-YAFDH: "**Send test** uses the saved configuration even while disabled" and "reports success or failure inline",
 /// and the old spec's rule: "A test send is a separate request with no form payload. Drafts and both outcomes survive
 /// navigation; closing discards drafts". The old form also locked itself while the test was out, so a Save could not
@@ -9206,7 +9244,7 @@ fn the_tallest_sections_last_line_clears_the_footer_scrolled_to_the_end(cx: &mut
 /// send and change nothing; the helm's refusal shows in its own words with the alert role; an edit takes that line
 /// away; with an unsaved topic typed, Escape during the pending test asks nothing, and the test's refusal then keeps
 /// Settings open on its line instead of asking. A test refusal stays after showing Sessions and Notifications again,
-/// beside the unsaved topic; a test answered with no body shows "Test alert sent" with the status role, which also
+/// beside the unsaved topic; a test answered with no body reports server acceptance with a subscription reminder that also
 /// stays across that switch; closing Settings with it showing (Discard in the close question) and opening it again
 /// shows no line, and Save sends the stored topic, not the unsaved one.
 #[gpui::test]
@@ -9318,13 +9356,17 @@ fn send_test_sends_nothing_of_the_form_and_reports_how_it_went(cx: &mut TestAppC
     settle(cx);
     assert_eq!(
         label_of(cx, "ntfy-tested").as_deref(),
-        Some("Test alert sent")
+        Some(
+            "The ntfy server accepted the test alert. If nothing arrived, check that your ntfy app is subscribed to this topic."
+        )
     );
     assert_eq!(role_of(cx, "ntfy-tested"), Some(Role::Status));
     switch_sections(cx);
     assert_eq!(
         label_of(cx, "ntfy-tested").as_deref(),
-        Some("Test alert sent"),
+        Some(
+            "The ntfy server accepted the test alert. If nothing arrived, check that your ntfy app is subscribed to this topic."
+        ),
         "the success stayed across sections"
     );
 
@@ -9381,7 +9423,7 @@ pub(super) fn push_hosts(helm: &mut FakeHelm, listed: &[HostView], cx: &mut Visu
 /// and Off from the priority segments marks the form unsaved, and Save sends `quiet_hours` as on, 21 to 7 with a null
 /// priority; once the helm answers with those, the form shows them saved; a Send test answered with `high` and
 /// `silenced` shows the line that real alerts are silenced, with the status role; one answered with `low` and `active`
-/// shows "Test alert sent (Low — quiet hours)"; one answered with `urgent` and `inactive`, "Test alert sent (Urgent)".
+/// names quiet hours and Low, and an inactive one names Urgent. Each success reminds the user to check the subscription.
 #[gpui::test]
 fn quiet_hours_save_with_the_form_and_send_test_says_what_they_did(cx: &mut TestAppContext) {
     let (mut helm, cx, _gear) = open_rail(cx, &Preferences::default());
@@ -9427,15 +9469,15 @@ fn quiet_hours_save_with_the_form_and_send_test_says_what_they_did(cx: &mut Test
     for (outcome, line) in [
         (
             json!({ "priority": "high", "quiet_hours": "silenced" }),
-            "Test alert sent (High \u{2014} quiet hours are active and set to Off, so real alerts are silenced)",
+            "The ntfy server accepted the test alert (High \u{2014} quiet hours are active and set to Off, so real alerts are silenced). If nothing arrived, check that your ntfy app is subscribed to this topic.",
         ),
         (
             json!({ "priority": "low", "quiet_hours": "active" }),
-            "Test alert sent (Low \u{2014} quiet hours)",
+            "The ntfy server accepted the test alert (Low \u{2014} quiet hours). If nothing arrived, check that your ntfy app is subscribed to this topic.",
         ),
         (
             json!({ "priority": "urgent", "quiet_hours": "inactive" }),
-            "Test alert sent (Urgent)",
+            "The ntfy server accepted the test alert (Urgent). If nothing arrived, check that your ntfy app is subscribed to this topic.",
         ),
     ] {
         reach(cx, "ntfy-send-test");

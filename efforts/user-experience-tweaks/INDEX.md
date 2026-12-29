@@ -15,7 +15,7 @@
 - [Keyboard and accessibility](#keyboard-and-accessibility) (5)
 - [Launch templates](#launch-templates) (8)
 - [Launcher](#launcher) (33)
-- [Notifications and feedback](#notifications-and-feedback) (2)
+- [Notifications and feedback](#notifications-and-feedback) (1)
 - [Prompts and forms](#prompts-and-forms) (14)
 - [Requests and approvals](#requests-and-approvals) (4)
 - [Sessions and window controls](#sessions-and-window-controls) (43)
@@ -609,10 +609,6 @@
   mentions `name:` (`launcher/search.rs:868`).
 
 ## Notifications and feedback
-
-- [`ntfy-setup-omits-subscribing.md`](ntfy-setup-omits-subscribing.md) — A first-time ntfy user fills in the form, sees
-  "Test alert sent" and gets nothing on the phone: that the ntfy app must be installed and subscribed to the topic is
-  said only in a hover tooltip.
 
 - [`feedback-dialog-ignores-enter-to-send.md`](feedback-dialog-ignores-enter-to-send.md) — In Send feedback, Cmd+Enter
   (Ctrl+Enter on Linux) in the message and Enter in the contact line do nothing, with no hint, and on a Mac plain Tab
