@@ -4807,3 +4807,5 @@ retired: R-QKS1Y
   Effort where they see them. This supersedes the display-only strip. The settings share one Tab stop. The agent name
   and mark still take no input. During work, “Next turn” belongs beside each value known to have changed. A single
   status still describes the pair when the host cannot say which value changed.
+- 2026-12-28 (R-K6457) The maintainer chose to qualify Linux manual removal advice because an installer filename alone
+  cannot establish ownership. A user may already have a backup directory named `.farhelm.old`.

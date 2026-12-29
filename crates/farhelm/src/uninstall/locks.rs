@@ -89,7 +89,8 @@ impl InstallLock {
                 // A journal means an installer stopped partway through
                 // replacing files. Only an installer could restore the
                 // previous installation from it, and none runs on Linux any
-                // more, so what is left is removing everything by hand.
+                // more. That leaves manual removal, and only the program
+                // is known to belong to Farhelm.
                 // Without one (an install or uninstall interrupted before or
                 // after its changes, this command's own Ctrl-C included), the
                 // lock is only a marker the user can clear once its process
@@ -486,7 +487,7 @@ mod tests {
     ///
     /// Why: the journal belongs to an installer that stopped halfway, and no
     /// installer runs on Linux any more to finish or undo its work. Spec: the
-    /// refusal names the program, the record and the lock folder to delete,
+    /// refusal names the program to delete and the record and lock to check,
     /// does not mention rerunning an installer, and changes nothing.
     #[test]
     fn an_interrupted_installers_lock_names_the_by_hand_removal() {
@@ -503,7 +504,9 @@ mod tests {
             .map(|name| super::super::path_text(&root.path().join(name)));
         assert!(
             error.ends_with(&format!(
-                ". Otherwise, stop Farhelm, then delete {program}, {record}, and {lock} by hand."
+                ". Otherwise, stop Farhelm, then delete {program} by hand. Check {record} and {lock}. \
+                 Delete each item only if it belongs to this Farhelm installation and no install or \
+                 update is running. Leave unrelated files and folders alone."
             )),
             "{error}"
         );

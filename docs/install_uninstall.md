@@ -259,9 +259,10 @@ Farhelm app set up as a host, the refusal says to uninstall it from that host's 
 Farhelm.app, remove Farhelm.app first: the host's uninstall is refused while it is there.
 
 On Linux the installer cannot repair anything, since it refuses to run there. If the Farhelm app set the computer up as
-a host, uninstall it from that host's menu in the app. Otherwise stop Farhelm, then delete the files the refusal names:
-the `farhelm` program, its `.farhelm-installation` record if there is one, and what an interrupted install left: the
-`.farhelm-install.lock` folder and the `.farhelm.old` copy of the previous program.
+a host, uninstall it from that host's menu in the app. Otherwise stop Farhelm, then delete the `farhelm` program the
+message names. Check any `.farhelm-installation`, `.farhelm-install.lock` or `.farhelm.old` beside it. An interrupted
+update can leave a previous copy of `farhelm` at `.farhelm.old`. Delete each item only if it belongs to this Farhelm
+installation and no install or update is running. Leave unrelated files and folders alone.
 
 Removal can fail after some work has completed, for example if deleting a file fails. The output reports completed
 actions and the failure. Uninstall removes everything else before the files `farhelm uninstall` itself needs (on a Mac
