@@ -2,7 +2,7 @@
 
 [Effort brief](../user-experience-tweaks.md)
 
-- [Agent commands](#agent-commands) (4)
+- [Agent commands](#agent-commands) (3)
 - [Agent setup and restart](#agent-setup-and-restart) (8)
 - [Checkouts and trash](#checkouts-and-trash) (6)
 - [Containers and sandboxes](#containers-and-sandboxes) (18)
@@ -24,10 +24,6 @@
 - [Tunnels](#tunnels) (3)
 
 ## Agent commands
-
-- [`crlf-prompt-file-refused-misleadingly.md`](crlf-prompt-file-refused-misleadingly.md) — A prompt file saved with
-  Windows line endings is refused because it contains "control characters other than newline and tab", which does not
-  tell the user that the line endings are the problem.
 
 - [`agent-host-states-use-internal-words.md`](agent-host-states-use-internal-words.md) — `farhelm agent hosts` prints
   "version-skew" or "unreachable-reprobing" where the app says "Needs update", "Too new" or "Unreachable, retrying", so

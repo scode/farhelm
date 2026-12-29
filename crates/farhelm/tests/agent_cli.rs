@@ -2211,15 +2211,15 @@ fn create_sends_every_flag_and_prints_only_the_new_id_on_stdout() {
     );
 }
 
-/// The shared flags must send message contents rather than a file path, with
-/// newlines, tabs and leading hyphens intact. Feeding stdin from a file keeps
-/// the child bounded without changing the test runner's own environment.
+/// The wire must carry the same message for all three inputs. Windows line endings
+/// in files and stdin become LF, with tabs and leading hyphens intact (R-HTJXG).
+/// Feeding stdin from a file keeps the child bounded without changing the test runner's own environment.
 #[farhelm_testtrace::test]
 fn create_initial_prompt_reads_literal_file_and_stdin_text() {
     const TEXT: &str = "--help\n\t{farhelm_args}";
     let temp = farhelm_teststate::tempdir().unwrap();
     let file = temp.path().join("message.txt");
-    std::fs::write(&file, TEXT).unwrap();
+    std::fs::write(&file, TEXT.replace('\n', "\r\n")).unwrap();
     for (case, (flag, value)) in [
         ("--prompt", TEXT),
         ("--prompt-file", file.to_str().unwrap()),
