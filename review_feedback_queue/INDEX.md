@@ -21,10 +21,6 @@ consequences.
   list and returning to its top, a user can confirm the same-looking batch while a session further down has gained its
   first shell. That shell can be ended without a visible update.
 
-- [`trailing-stalled-sweep-delays-removal.md`](trailing-stalled-sweep-delays-removal.md) — After selecting None, a
-  sandbox or container can keep supplying the previous login to new sessions if checking leftover files takes too long.
-  Farhelm warns and retries on reconnection.
-
 - [`trailing-interrupted-recipe-upload-copy.md`](trailing-interrupted-recipe-upload-copy.md) — If the desktop process
   dies during delivery, later clearing the credential on the host can leave an extra copy on the machine running
   Farhelm.

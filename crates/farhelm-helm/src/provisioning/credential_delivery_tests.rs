@@ -1217,7 +1217,11 @@ async fn schema_109_clears_an_unrecorded_claude_login_once_lookup_recovers() {
     let blocked = f.operations();
     assert_eq!(
         &blocked[before.len()..],
-        ["sweep-github-token-copies", "remove-github-token"]
+        [
+            "remove-github-token",
+            "sweep-github-token-copies",
+            "remove-github-token"
+        ]
     );
     assert_eq!(f.claude().await, legacy);
     let pending = f.delivery.read_record(&f.row).await.unwrap();
@@ -2465,6 +2469,124 @@ async fn github_setup_waits_for_copy_cleanup_on_install_and_rotation() {
         let settled = f.operations();
         drop(f.connected().await);
         assert_eq!(f.operations(), settled);
+    }
+}
+
+/// A hung search for copies must not leave a withdrawn credential available
+/// to new sessions. Only a successful retry can certify the removal.
+#[farhelm_testtrace::test]
+async fn a_stalled_sweep_leaves_only_the_copy_for_reconnect() {
+    use CredentialFileSlot::{AgentCredentials, GithubToken};
+    for container in [false, true] {
+        for (slot, sweep) in [
+            (AgentCredentials, "sweep-agent-credentials-copies"),
+            (GithubToken, "sweep-github-token-copies"),
+        ] {
+            let f = Fixture::environment(container).await;
+            drop(f.connected().await);
+            let github = slot == GithubToken;
+            let file = if github {
+                f.github_path()
+            } else {
+                f.claude_path()
+            };
+            let copy = file.with_file_name(format!(
+                "{}{}",
+                FileWording::of(slot).temporary,
+                uuid::Uuid::new_v4()
+            ));
+            assert!(std::fs::copy(&file, &copy).unwrap() > 0);
+            f.select_claude(false).await;
+            *f.backend.stall.lock().unwrap() = Some(sweep);
+            let lease = f.delivery.enter(&f.row);
+            tokio::time::pause();
+            f.delivery.connect(&f.row, &f.events).await;
+            tokio::time::resume();
+            assert_eq!(
+                f.delivery.warning(f.row.id).as_deref(),
+                Some(FileWording::of(slot).timeout)
+            );
+            assert!(!file.try_exists().unwrap());
+            assert!(copy.is_file());
+            let record = f.delivery.read_record(&f.row).await.unwrap();
+            assert_eq!(record.github.is_none(), github);
+            assert_eq!(record.claude_environment.is_none(), !github);
+            drop(lease);
+
+            *f.backend.stall.lock().unwrap() = None;
+            let _lease = f.connected_without_warning().await;
+            assert!(!copy.try_exists().unwrap());
+            assert!(!file.try_exists().unwrap());
+            let record = f.delivery.read_record(&f.row).await.unwrap();
+            assert!(record.github.is_some() && record.claude_environment.is_some());
+        }
+    }
+}
+
+/// The second unlink can succeed after the first failed, or fail after the
+/// first succeeded. Neither result certifies removal. Still try all steps
+/// so a transient error does not needlessly leave a credential available.
+#[farhelm_testtrace::test]
+async fn either_unlink_failure_keeps_the_slot_unknown() {
+    for fail_first in [true, false] {
+        let f = Fixture::environment(false).await;
+        drop(f.connected().await);
+        f.select_codex(true, false).await;
+        let unlink = "remove-github-token";
+        let sweep = "sweep-github-token-copies";
+        *f.backend.fail.lock().unwrap() = fail_first.then(|| unlink.into());
+        let backend = Arc::downgrade(&f.backend);
+        *f.backend.on_operation.lock().unwrap() = Some((
+            sweep,
+            Box::new(move || {
+                *backend.upgrade().unwrap().fail.lock().unwrap() =
+                    (!fail_first).then(|| unlink.into());
+            }),
+        ));
+        let before = f.operations().len();
+        let _lease = f.delivery.enter(&f.row);
+        f.delivery.connect(&f.row, &f.events).await;
+        assert_eq!(&f.operations()[before..], [unlink, sweep, unlink]);
+        assert!(f.delivery.warning(f.row.id).unwrap().contains(unlink));
+        assert!(
+            f.delivery
+                .read_record(&f.row)
+                .await
+                .unwrap()
+                .github
+                .is_none()
+        );
+    }
+}
+
+/// A previous upload can finish after the first unlink. The second unlink
+/// must remove that file before the helm remembers a successful withdrawal.
+#[farhelm_testtrace::test]
+async fn removal_catches_an_upload_during_the_sweep() {
+    for container in [false, true] {
+        let f = Fixture::environment(container).await;
+        drop(f.connected().await);
+        let file = f.github_path();
+        assert!(file.is_file());
+        f.select_codex(true, false).await;
+        *f.backend.on_operation.lock().unwrap() = Some((
+            "sweep-github-token-copies",
+            Box::new(move || {
+                assert!(!file.try_exists().unwrap());
+                std::fs::write(file, "fictional-late-upload").unwrap();
+            }),
+        ));
+        let _lease = f.connected_without_warning().await;
+        assert!(f.backend.on_operation.lock().unwrap().is_none());
+        assert!(!f.github_path().try_exists().unwrap());
+        assert!(
+            f.delivery
+                .read_record(&f.row)
+                .await
+                .unwrap()
+                .github
+                .is_some()
+        );
     }
 }
 

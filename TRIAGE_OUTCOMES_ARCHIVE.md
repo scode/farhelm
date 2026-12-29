@@ -85086,3 +85086,19 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: change `rpnpmxqysluowpuympxolqqoonltvukl`, bookmark
   `plan/protect-dictated-speech/05-dictation-key-hint`,
   [#7222](https://github.com/scode/farhelm/pull/7222/changes).
+
+## trailing-stalled-sweep-delays-removal.md
+
+- Outcome: `fix code`
+- Assessment: After a recipe's credential is set to None, the next connection first looks for leftover copies on the
+  sandbox or container and only then removes the credential. If the look uses up the time limit, the removal isn't
+  attempted and new sessions still get the old credential. Farhelm warns and retries. Confirmed as an ordering mistake;
+  that the look can stall while a plain removal would work was not shown. Checked on main (`18aa078e2`) by reading the
+  code (`crates/farhelm-helm/src/provisioning/credential_delivery.rs`), not reproduced. Bucket: `highest`, doubtful.
+- Decision: One question settled 3 findings: "Should Farhelm close three gaps that leave a credential in place longer
+  than you asked?" The maintainer chose "Close all three" on 2026-12-28 and agreed with the council's opinion. For this
+  finding that means `fix code`.
+- Completion criteria: Remove the credential first, look for leftovers, then remove it again in case a late upload put
+  its copy in place. All steps must succeed for the removal to count. A test covers a look that never finishes.
+- Execution: change `vsrvyvkkoyvyyoptpkpysxqnrslwoznk`, bookmark `plan/credential-copy-cleanup/01-remove-before-look`,
+  [#7215](https://github.com/scode/farhelm/pull/7215/changes).

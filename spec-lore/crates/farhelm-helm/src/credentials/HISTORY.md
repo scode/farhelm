@@ -73,6 +73,10 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   credentials too. This follows from the decision to offer that; the wording was not submitted to the maintainer.
   Source: triage outcome `replaced-tensorlake-key-forgets-live-sandboxes.md`, plan `replaced-key-keeps-sandboxes`.
 
+- 2026-12-28 (R-0FYHC): the maintainer chose to remove a withdrawn credential before looking for leftover copies, and
+  again after. Until then a look that stalled used up the time and the credential stayed on the host. Source: triage
+  outcome `trailing-stalled-sweep-delays-removal.md`, plan `credential-copy-cleanup`.
+
 ## Protocol and schema changes
 
 - undated (R-XSVRY, R-ZVWEX): protocol 85 moved Claude recipe credentials from settings-file keys to injection from the

@@ -2012,7 +2012,8 @@ impl CredentialDelivery {
     /// backend. Directory creation and removal retain stderr (R-JP9V3).
     /// The install and the subsequent copy check share one deadline. Once
     /// the install succeeds, even a timeout must say the file is in place
-    /// (R-GS2BM).
+    /// (R-GS2BM). Removal shares one deadline across both unlinks and the
+    /// intervening copy check. All three must succeed to record absence.
     /// A Replaced answer comes back as [`StepError::Replaced`] for the pass to judge.
     async fn sync_file(
         &self,
@@ -2082,17 +2083,20 @@ impl CredentialDelivery {
                     .await
                     .map_err(|reason| format!("{} — {reason}", wording.leftover))?;
                 } else {
-                    // An install cut off halfway leaves the credential in a
-                    // temporary copy, so removing the file alone would not
-                    // withdraw it (R-42X20). A failed sweep does not keep the
-                    // file: that is what new sessions read.
+                    // Withdraw what sessions read before a sweep can stall.
+                    // Interrupted installs leave secrets in temporary copies
+                    // (R-42X20). A late upload can rename its copy into place
+                    // during the sweep. Try both unlinks even on returned
+                    // errors, retaining the first failure (R-0FYHC).
                     remote_step(deadline, wording.timeout, async {
+                        let first = backend.remove_owned_file(target, &path).await;
                         let swept = backend
                             .remove_temporary_copies(target, state_dir, wording.temporary)
                             .await;
                         let removed = backend.remove_owned_file(target, &path).await;
-                        removed
+                        first
                             .and(swept)
+                            .and(removed)
                             .map_err(|error| format!("{} — {}", wording.remove, error.rendered()))
                     })
                     .await?;

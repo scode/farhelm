@@ -17,9 +17,9 @@ the one-time legacy settings cleanup and the onboarding seed edit a host's agent
 - R-Q6YPE: The delivery record holds the known home and per-slot stamps (legacy cleanup and launch environment per
   agent, GitHub token) identifying name, revision and creation UUID (list in detail); the local host's holds only the
   take-over cleanup mark.
-- R-0FYHC: Mark slots unknown before sending. Retry unknowns. Commit each success before the next slot. Try GitHub
-  despite launch failures. Supervisor orders strictly increase in memory. Retry `Behind` once. `Replaced` stops the pass
-  and fails unless a newer lease is live.
+- R-0FYHC: Mark slots unknown before sending. Retry unknowns. Commit each success before the next slot. Environment
+  removals unlink before and after clearing copies. Try GitHub despite launch failures. Supervisor orders strictly
+  increase in memory. Retry `Behind` once. `Replaced` stops the pass and fails unless a newer lease is live.
 - R-FXK33: Delivery reconciles the combined launch environment, then GitHub, resolving each name at its own slot.
 - R-210AQ: On an environment host a successful GitHub token stamp implies helper setup succeeded or gh was missing, so
   ordinary token replacements do not rerun it; on an ordinary SSH host it covers only the token file.
@@ -105,9 +105,12 @@ leaving the abandoned content (a withdrawn token, say) on the host. A connection
 on a NULL record or after a take-over: its pass sends the slot whatever its value.
 
 Each slot's remote steps end before the pass deadline, so a stalled one is reported as that slot's failure beside the
-other slot's result. Unless the host has no GitHub token chosen and none recorded, the launch slot gets only a share of
-the remaining time, so it cannot use up the GitHub slot's. Record writes are never cut off by a slot's deadline, since
-they carry the mutex guard.
+other slot's result. On an environment host, a removal unlinks the file, removes leftover copies, then unlinks the file
+again in case an abandoned upload put its copy in place meanwhile. The first unlink comes before the look for copies, so
+a look that stalls doesn't stop the installed file from being removed. All three must succeed before the stamp is
+written. Unless the host has no GitHub token chosen and none recorded, the launch slot gets only a share of the
+remaining time, so it cannot use up the GitHub slot's. Record writes are never cut off by a slot's deadline, since they
+carry the mutex guard.
 
 Each request over the supervisor connection carries the helm's order for its host and slot, which the supervisor
 compares with the last order it tried there (R-4FXJF): the greater of the last order issued there plus one and the wall
@@ -152,9 +155,13 @@ tried order for the slot resets only when it restarts, and this helm's own order
 host is removed or adopts another identity. No other host's orders move (R-KT45S).
 
 Whether gh's git helper setup runs is decided from the GitHub stamp as it was before the send (R-GEKT5). An abandoned
-provisioning command that is still running can finish on the host after a newer delivery; that is not handled.
+provisioning command that is still running can finish on the host after a newer delivery has ended. A removal's second
+unlink catches only an upload that finished before it; anything later is not handled.
 
 enforced_by:
+test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::a_stalled_sweep_leaves_only_the_copy_for_reconnect,
+test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::either_unlink_failure_keeps_the_slot_unknown,
+test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::removal_catches_an_upload_during_the_sweep,
 test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::a_failed_gh_setup_keeps_the_file_and_retries_only_the_unfinished_slot,
 test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::a_github_save_succeeds_despite_a_failed_launch_write,
 test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::a_launch_copy_left_behind_does_not_prevent_github_removal,
