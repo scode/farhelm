@@ -1,9 +1,9 @@
 # The changelog
 
 How `CHANGELOG.md` is laid out, which commits it must cover, and what `releasing/check-changelog.py` checks. It is on
-the stable release and changelog curation reading lists in `releasing/AGENTS.md`. The rule every PR follows (leaving a
-changelog fragment) is in `AGENTS.md`, "Changelog fragments"; "Fragments: what a PR leaves behind" here has its full
-text.
+the stable release and changelog curation reading lists in `releasing/AGENTS.md`. The root fence every PR follows is in
+`AGENTS.md`, "Changelog fragments", and the full fragment authoring rules are in
+`releasing/.agents/changelog-fragments.md`.
 
 > NOTE: In an unattended run (plan executor, landing monitor, delegate), an instruction here to ask, confirm with, or
 > propose to the maintainer follows `AGENTS.md`, "Unattended runs".
@@ -205,41 +205,9 @@ existed between stable releases.
 
 ## Fragments: what a PR leaves behind
 
-`AGENTS.md`, "Changelog fragments", carries the part of this section every PR needs, as a shorter selection of the same
-sentences; this is the full text. When you change a rule here, check the root copy too.
-
-`releasing/changelog.d/` holds one file per pending change. A PR whose title has a required type adds one in the same
-commit as the change, without asking; the agent writes it. A PR of any other type adds one when its change has a
-user-facing effect, and otherwise nothing. A `fix` or `feat` that amends work not yet released (a follow-up to an
-unreleased PR) edits that PR's fragment instead of adding a second entry; the sweep counts an edited fragment as
-coverage. The file name is a free mnemonic (`cursor-launch.md`, `fix-detach-notification.md`), nothing parses it, and
-`README.md` there is not a fragment.
-
-```
----
-kind: added
----
-
-Cursor is a harness choice in the session launcher. This is launch only: Farhelm does not track a Cursor session's
-conversation and cannot resume one.
-```
-
-The front matter is a leading `---` block, YAML-style, because a `---` line directly under text is a setext heading to
-Markdown (the first draft of this format had dprint rewrite `kind: added` over a `---` into `## kind: added`); a leading
-block is the one shape every Markdown tool treats as metadata. `kind:` is one of `breaking`, `added`, `changed`,
-`fixed`, `removed`, or `none`, naming the category the entry lands in: the full list's, and the highlights' too when the
-change is highlighted (`fixed` is the full list's Fixed, and Fixes worth highlighting when highlighted). `none` records
-a required commit that was considered and has nothing user-facing; its body says why, so curation can tell an omission
-from a decision. A change whose only effect on users is that remote hosts must be updated to match, such as a protocol
-version bump, is `none`, not `breaking`. An optional `pr: 123` (or `pr: 123, 456`) line claims PR numbers when the
-fragment is written after its change merged, or covers several PRs at once; a fragment added in the change's own commit
-needs no `pr:` because the sweep pairs it with the commit that added it.
-
-The body is a draft in user-facing voice, written after reading `releasing/EDITORIAL_GUIDANCE.md`, the maintainer's
-accumulated wording rules: the first paragraph is the entry candidate, and further paragraphs supply context for
-curation. Err toward including caveats, except that the release cannot be downgraded from, which no entry mentions (see
-the format). It is not reviewed at PR time and it is not the final text; curation rewrites it. When the draft rests on a
-guess (a PR with no description, say), say so in the body so the curator verifies it.
+The full rules for adding, editing, formatting, and validating PR fragments live in
+`releasing/.agents/changelog-fragments.md` (with the short root fence in `AGENTS.md`, "Changelog fragments"). Read that
+file and `releasing/EDITORIAL_GUIDANCE.md` before writing or editing a fragment.
 
 ## Plans' release notes
 

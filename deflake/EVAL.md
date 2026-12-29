@@ -1,8 +1,9 @@
 # Evaluating the deflake tooling
 
 NOTE: This is the procedure for checking that the deflake driver and `deflake/AGENTS.md` still work end to end after a
-change to either. It is not a deflake run and finds no real flakes. Use it when you change `deflake/bin/deflake`, the
-agent instructions, or the recorder's interfaces the driver depends on.
+behavioral change to either. It is not a deflake run and finds no real flakes. Use it when you change
+`deflake/bin/deflake`, the recorder interfaces the driver depends on, or the loop, waiting, or event-handling rules in
+`deflake/AGENTS.md` — not for routine reading-list, cross-reference, or wording edits to `deflake/AGENTS.md`.
 
 ## What it proves
 

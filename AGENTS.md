@@ -15,7 +15,9 @@ hostnames, or details of local environments.
 ## Reading these instructions
 
 Codex injects only the first 32 KiB, so this file stays under 28 KiB (`scripts/check-agents-md.py`). If the final
-`# End of AGENTS.md` heading is missing from context, read this file from disk.
+`# End of AGENTS.md` heading is missing from context, read this file from disk. Never drive-by squeeze unrelated
+sections of this file to make room for a new rule — before editing any `AGENTS.md` or any `.agents/` file at any depth,
+read `.agents/editing-instructions.md`.
 
 - Start agents at the checkout root; from anywhere else, also read the `AGENTS.md` files between the root and there.
 - A pointer (a "before ..., read X" or "when ..., read X" line, a "Flows" entry, an "Instructions by path" entry) is
@@ -23,19 +25,17 @@ Codex injects only the first 32 KiB, so this file stays under 28 KiB (`scripts/c
   long output with `…N tokens truncated…`) and that you reached the end. A `Fence:` holds even if you never open the
   file.
 - Read a flow's files once, before its first action, and a phase file on entering that phase. Re-read only after a
-  compaction or resume, or when a file's text is no longer visible to you (a cleared tool result), and then every
-  instruction file governing unfinished work, however you reached it. A summary saying a file was read is not its text,
-  and re-reading instructions is not "duplicated work".
+  compaction or resume, when a file's text is no longer visible to you (a cleared tool result), or at a boundary your
+  flow names (such as a drain's plan boundary or a landing round), and then every instruction file governing unfinished
+  work, however you reached it. A summary saying a file was read is not its text, and re-reading instructions is not
+  "duplicated work".
 - After a compaction, find what governs unfinished work from "Flows" and "Instructions by path", listing changed paths
   from the repository, not the summary: `jj diff --summary -r 'main@origin..@'`, or
-  `git diff --name-only origin/main...HEAD` plus `git status`. Read your working log first if your flow keeps one. At a
-  drain's plan boundary or a landing round boundary, re-read the role's reading list and treat other instruction files
-  read earlier as unread.
+  `git diff --name-only origin/main...HEAD` plus `git status`. Read your working log first if your flow keeps one.
 - A delegate gets only this file, or nothing if started outside a checkout: name the governing files in its prompt and
   tell it to read them (and this file, if needed) in full first.
-- Detail files repeat some rules here word for word; change both copies together. Cite as `` `path`, "Heading" ``; old
-  root headings resolve through `.agents/old-sections.md`. Never add a `CLAUDE.md`: it stops Claude Code from reading
-  `AGENTS.md`.
+- Old root heading citations resolve through `.agents/old-sections.md`. Never add a `CLAUDE.md` or `CLAUDE.local.md`: it
+  stops Claude Code from reading `AGENTS.md`.
 
 ## Unattended runs
 
@@ -91,25 +91,15 @@ The rest is in `.agents/machine.md`.
 
 ## Agent scratch space
 
-Anything you create outside the checkout at your own discretion goes under `/tmp/farhelm-tmp/<id>/`, where `<id>` is the
-output of one `uuidgen` you run the first time you need scratch space and reuse for the rest of the session. If you lose
-track of it (after compaction, say), mint a new one rather than guessing which existing directory is yours, unless your
-working log records it. Nothing bulky goes in `$HOME` (`~/.cache`, `~/.local`, the checkout's parent directory) or loose
-in `/tmp`. Size does not matter: small files go there too. A directory beside the checkouts is a long-lived checkout or
-a file a flow names there, never a clone, worktree, jj workspace or tool environment made for one task. A `mktemp -d`
-that a skill asks for goes inside your directory, not beside it. When you hand work to a delegate or subagent, give it a
-subdirectory of yours and tell it to use that instead of minting its own. When the task that needed something bulky is
-over, delete it, and remove any container or image you made; keep what the task still cites. `/tmp` is emptied only at
-boot or after 30 days unused, so nothing reclaims a leftover sooner. Never delete another agent's directory.
+Put everything you create outside the checkout at your own discretion (small or large: scratch clones/worktrees, venvs,
+tool installs, saved logs, delegate files, `mktemp -d`) under `/tmp/farhelm-tmp/<id>/`, using one `uuidgen` per session
+(give subagents a subdirectory), except where another rule names a place (working logs, goal files, records) or standard
+tool caches and harness state already go. Nothing bulky goes in `$HOME`, loose in `/tmp`, or beside the checkouts.
+Delete bulky leftovers and containers or images you made when done; never delete another agent's directory. Do not point
+`TMPDIR` at scratch when running tests or repo scripts, and put hand-started unix sockets directly under `/tmp`.
 
-Leave these where they already go: the checkout's own build output; shared caches of standard tools (use them the way
-the tools do by default; do not redirect them); state created by the repo's harnesses and scripts (do not point `TMPDIR`
-at your scratch directory when running tests or repo scripts); anything of your own that binds a unix socket (directly
-under `/tmp` with a random name); anything another rule tells you to keep somewhere specific, such as goal files and
-working logs.
-
-When about to create anything outside the checkout, install a tool environment, allocate a build directory, use docker
-or podman, or clean up, read `.agents/machine.md` in full first.
+Before creating anything outside the checkout, installing a tool environment, allocating a build directory, using docker
+or podman, or cleaning up, read `.agents/machine.md` in full first.
 
 ## Claude Code shell commands
 
@@ -140,24 +130,11 @@ types: `feat`, `fix`, `docs`, `perf`, `refactor`, `style`, `test`, `chore`, `ci`
 
 ## Changelog fragments
 
-A PR whose title type is `feat`, `fix`, `perf`, `style`, or `revert`, or whose type carries `!`, adds a changelog
-fragment under `releasing/changelog.d/` in the same commit as the change, without asking; the agent writes it. The file
-name is a free mnemonic (`cursor-launch.md`); `README.md` there is not a fragment. The content is a leading `---` front
-matter block holding a `kind:` line (`breaking`, `added`, `changed`, `fixed`, `removed`, or `none` for a change with
-nothing user-facing, with the reason as its body; a protocol bump alone is `none`), then a draft entry written for
-someone running Farhelm: what changed for them, with caveats, and without internal mechanics, following the maintainer's
-wording rules in `releasing/EDITORIAL_GUIDANCE.md`; its first paragraph is the entry candidate, further paragraphs
-context for curation. It is not reviewed at PR time; the release-time curation rewrites it.
-`python3 releasing/check-changelog.py format` validates it. Other types add one only when the change has a user-facing
-effect.
-
-A `fix` or `feat` that amends work not yet released (a follow-up to an unreleased PR) edits that PR's fragment instead
-of adding a second entry; the sweep counts an edited fragment as coverage. A `revert` of something that shipped in a
-stable release is an entry; a revert of something that never shipped only removes the original's fragment. An optional
-`pr: 123` (or `pr: 123, 456`) line claims PR numbers when the fragment is written after its change merged, or covers
-several PRs at once; a fragment added in the change's own commit needs no `pr:`. Err toward including caveats, except
-that the release cannot be downgraded from, which no entry mentions. When the draft rests on a guess (a PR with no
-description, say), say so in the body so the curator verifies it.
+A PR whose title type is `feat`, `fix`, `perf`, `style`, or `revert`, or carries `!` (or any other type with a
+user-facing effect), adds a changelog fragment under `releasing/changelog.d/` in the same commit without asking; a
+follow-up to unreleased work edits that PR's fragment instead, and reverting unreleased work removes it. Before writing
+or editing a fragment, read `releasing/.agents/changelog-fragments.md` and `releasing/EDITORIAL_GUIDANCE.md`, then
+validate with `python3 releasing/check-changelog.py format`.
 
 ## Frozen material
 
@@ -190,8 +167,6 @@ Per-harness behavior lives in the places mapped by `crates/farhelm-supervisor/sr
 that map before changing it. Never write `kind == X`, `matches!` over specific harnesses, or a `_` arm over harnesses in
 shared code (each silently misclassifies new harnesses).
 
-Vendored harness-mark geometry gets an entry in `THIRD_PARTY_NOTICES.md`.
-
 Disposable-environment provider decisions belong in the provider implementation or an exhaustive method on provider
 kind, place, binding, recipe base/state, host kind, or shared recipe projection (read the map in
 `crates/farhelm-helm/src/environment/mod.rs` first; UI wording, marks, and help belong in one exhaustive UI module).
@@ -199,64 +174,37 @@ Never compare individual providers, use `matches!` over providers, or add a wild
 
 ## TODO.md and FLAKES.md
 
-`TODO.md` is the maintainer's running list of wanted fixes and features. When a PR addresses an entry, remove that entry
-in the same PR. Do not add entries on your own initiative. Four exceptions: a deflake run (`deflake/AGENTS.md`) records
-the flakes it finds as Deflake entries, recording a newly established open flake in `FLAKES.md` adds its Deflake entry,
-the plans landing monitor records each call it makes for the maintainer on a blocked plan in "Plan decisions to revisit"
-(`plans/.agents/landing.md`, "Answering blocks"), and a drift run files real drift in "Immediate"
-(`docs/harness-drift-tests.md`). When a Deflake entry is removed, remove the matching line in `deflake/known-flakes.txt`
-in the same PR.
+`TODO.md` is the maintainer's running list of wanted fixes and features. When a PR addresses an entry, remove it in the
+same PR (and for a Deflake entry, its `deflake/known-flakes.txt` line). Never add `TODO.md` entries on your own
+initiative beyond the exceptions `.agents/todo.md` lists. Before editing `TODO.md` or answering what it holds, read
+`.agents/todo.md`.
 
-Before adding or revising an entry, and before answering any question about what TODO.md currently holds (a "tldr todo"
-included), fetch and rebase the working copy onto the latest main per jjstack: `jj git fetch`, then rebase the
-working-copy change onto `main@origin`. In a stack (a deflake run, plan or triage execution), fetch and read main's
-`TODO.md` instead of rebasing mid-run, and keep both sides when the stack's own rebase meets a `TODO.md` conflict.
-
-`FLAKES.md` holds the LATENT flakes believed active: tests that pass where they were written and fail elsewhere,
-sometimes, or under load, whose cause was not obvious when they failed. When you establish that a failure is a true
-flake of that kind — pre-existing, or one that survived past the session that wrote it — add a dated entry. Do NOT log a
-test that was written, flaked, and was fixed within the same session. Each also gets a Deflake entry in TODO.md and its
-`deflake/known-flakes.txt` line, as `deflake/AGENTS.md` describes. The PR closing one (fixed, dismissed, moot) moves its
-entries, with a dated closing entry, to the append-only `FLAKES_ARCHIVE.md`; search that by test name, never read it
-whole. Before writing an entry, read `.agents/test-evidence.md`, "FLAKES.md", for its fields.
+`FLAKES.md` holds active established latent flakes only — never log a test that flaked and was fixed in the same
+session. Never read `FLAKES_ARCHIVE.md` whole (search by test name). Before adding or closing a flake entry, read
+`.agents/test-evidence.md`, "FLAKES.md".
 
 ## Tests and validation
 
-For changes to tests or their fixtures, apply `.agents/test-authoring.md` during authoring and supply its full text
-verbatim to the independent reviewer. Use the review process selected for the task; this checklist does not request an
-additional reviewer or a review swarm. Run `python -B scripts/check-test-sleeps.py` with the isolated interpreter
-prepared in `docs/test-sleep-check.md` when changing Rust tests, their helpers, or the checker.
+For test or fixture changes, apply `.agents/test-authoring.md` (supply its full text verbatim to any independent
+reviewer) and run `python -B scripts/check-test-sleeps.py` (`docs/test-sleep-check.md`) for Rust test changes.
 
-Before creating, updating, or merging a PR, or claiming work is done, make a judgment call about what validation would
-add useful evidence. Never mechanically run the entire test battery. A PR, rebase, stack completion, or merge request is
-not by itself a reason to launch it. For a documentation-only change that cannot affect generated artifacts or
-executable examples — ordinary Markdown documentation, a lore entry, agent instructions, or comments with no doctest or
-generation role — do NOT run Rust, JavaScript, desktop, installer, or provisioning tests. Run only formatters, linters,
-link checkers, or other checks that actually inspect the changed files, if any exist. Reuse is per command. Failed,
-interrupted, poorly identified runs, or runs whose coverage no longer applies are not evidence of a pass. Report checks
-run now; checks reused, with the covered revision and why their coverage still applies; and checks skipped, with the
-reason.
+Before creating, updating, or merging a PR, or claiming work is done, choose only the checks that add useful evidence:
+never mechanically run the full battery, and for doc-only changes that cannot affect generated artifacts or executable
+examples, do not run runtime tests (run only formatters, linters, or link checkers on the changed files). Report checks
+run now, checks reused (with covered revision and why coverage still applies), and checks skipped (with reason).
 
-Run local and worker runtime tests through `python3 scripts/record-test-run.py`, including each reproduction attempt.
-Runtime `SKIPPED` messages still require reading the retained output: an early-return test is a JUnit pass, not proof
-that its required systemd or SSH substrate ran. Keep the failed UUID run directory before retrying, and record its path
-and disposition in the session's working log. A later pass is another observation, not a replacement for the failure.
-When investigating a failing, flaky, or suspicious test, reproduce it with the narrowest run that could show it, and
-widen only when the narrow run will not reproduce; read `.agents/narrow-tests.md` first.
+Run local and worker runtime tests through `python3 scripts/record-test-run.py`, keep failed UUID run directories before
+retrying, inspect runtime `SKIPPED` output, and reproduce failures with the narrowest run first
+(`.agents/narrow-tests.md`).
 
-The CI workflow runs ONLY on demand: it has no push or pull-request trigger (removed 2026-09-12), so neither a PR, a
-`gh pr ready`, nor a merge to main starts a run. PRs are still opened as drafts and marked ready when the user asks to
-publish them, or as part of landing them, never on the agent's own initiative. Landing is authorized where a flow's own
-file says so: plan landing, approved planning PRs, plan-review follow-ups and abandoned-plan source updates, release fix
-forward, stable changelog/finalization PRs, its screenshot PR once the maintainer confirms release, stable re-cut
-changelog PRs, RC announcements PRs, run-all-tests fixes, council records, the todo flow.
+CI runs only on demand (no push or PR trigger). Open PRs as drafts and never mark ready or merge on your own initiative
+— only when the user asks, or when the active flow's own instructions explicitly authorize landing (consolidated list in
+`.agents/validation.md`, "Finishing work").
 
 - Before choosing validation, running any runtime test (Rust, JS, installer, provisioning), creating or updating a PR,
   merging one, or reporting a change to the repository's files as done, read `.agents/test-evidence.md` in full, plus
   `## Finishing work` and only the applicable check entries in `.agents/validation.md` (it is a lookup inventory; do not
   read it end to end, especially after compaction).
-- When changing CI or release workflows, a check or test script, or the deflake sweep, update the inventory in
-  `.agents/validation.md` and the lists in `.agents/run-all-tests.md` in the same change.
 - Any change to an instruction file, or one that renames or removes a Markdown heading or moves or renames a file, runs
   `python3 scripts/check-agents-md.py`.
 - A PR that edits a spec file, adds, moves or deletes a file, or changes a rule-ID citation runs
@@ -266,6 +214,9 @@ changelog PRs, RC announcements PRs, run-all-tests fixes, council records, the t
 
 Before creating, editing or deleting anything under these paths, read the file named:
 
+- `AGENTS.md`, `.agents/`: `.agents/editing-instructions.md`.
+- `TODO.md`: `.agents/todo.md`.
+- `FLAKES.md`, `FLAKES_ARCHIVE.md`: `.agents/test-evidence.md`.
 - `plans/`: `plans/AGENTS.md`.
 - `efforts/`: `efforts/AGENTS.md`.
 - `releasing/` (except fragment files under `releasing/changelog.d/`), `CHANGELOG.md`, the version in `Cargo.toml` or
@@ -287,18 +238,16 @@ Before creating, editing or deleting anything under these paths, read the file n
 
 ## Flows
 
-Each entry: trigger phrases, the file to read in full before the first action, and its fence.
+Each entry gives its triggers, the file to read in full before the first action, and any `Fence:` that holds even if you
+never open the file (in-flow procedures live in the target file).
 
 - **P0 trial vX.Y.Z** → `releasing/mac-vm-test/TRIAL.md`. Trial only. Keep disks.
 - **Release brick test** ("brick test release vX.Y.Z", "stop after P0/P1/P2 checks", "did P0/P1/P2 checks succeed?"):
-  `releasing/mac-vm-test/BRICK-TEST.md` (default Skydive; guest-native on request). Fence: no publication/promotion;
-  repair safe setup issues and continue, stop on OS/CUA/auth blocks without host UI rescue; delete owned clones, keep
-  bases/evidence; never interrupt operators, force-stop, or touch unrelated VMs.
+  `releasing/mac-vm-test/BRICK-TEST.md`. Fence: no publication/promotion; never interrupt operators, force-stop guests,
+  or touch unrelated VMs.
 - **Releases** (stable, RC or dev releases, fixing forward, advisories, changelog curation): `releasing/AGENTS.md`.
-  Fence: no release tag before its base and version are settled with the maintainer, which happens when the release is
-  requested, never by stopping later; never reuse or delete a tag; agents never author, run or replace the signing and
-  publication step, publish an advisory file, or move `/latest`; no release bump reaches main; every wait on the
-  maintainer sends an urgent notification first (this adds no waits).
+  Fence: no release tag before base and version are settled with the maintainer; never reuse or delete a tag; never
+  author, run, or replace signing/publication, publish advisories, or move `/latest`; no release bump reaches main.
 - **Careful rebase**: `.agents/careful-rebase.md`. Fence: a rebase that applies cleanly can still be wrong; a conflict
   that needs a design decision is the user's (unattended: a block).
 - **Vercel** ("trigger vercel on main", "deploy the website", "trigger vercel on this PR"): `.agents/vercel.md`. Fence:
@@ -312,15 +261,11 @@ Each entry: trigger phrases, the file to read in full before the first action, a
 - **Deflake run** ("start a deflake run"): `deflake/AGENTS.md`. Fence: never poll; act only when
   `deflake/bin/deflake wait` returns.
 - **Run all tests and fix** (and similar wording asking for every test to be run and the failures fixed):
-  `.agents/run-all-tests.md`. Fence: an explicit request, never a finishing step; land straightforward fixes when their
-  checks pass, and record non-trivial or scope-expanding work for a decision.
-- **Planning system** ("todo planning flow [for <bucket>]", "plan to implement <TODO items>", "use the planning system
-  to schedule these", "pick a plan to execute", "execute the next plan [in order]", "execute plan X", "drain the plans
-  [and keep monitoring]", "monitor for complete plans", "land the complete plans", "review the plans", "show/check for
-  blocked plans", "release plan X", "(un)hold plan X", "(un)expedite plan X", "plan help"): `plans/AGENTS.md`. Fence:
-  every planning flow starts on a clean working copy of the latest `main`, after reconciling any recorded claim of its
-  own (a dirty working copy belonging to that claim is resumed or reset, not reported); any other dirty working copy
-  aborts the flow with a report; see also "Unattended runs".
+  `.agents/run-all-tests.md`. Fence: an explicit request, never a finishing step.
+- **Planning system** ("todo planning flow [for <bucket>]", "plan to implement ...", "use the planning system to
+  schedule these", or any request to pick, execute, drain, monitor, land, review, release, hold, expedite, or check
+  blocked plans, or "plan help"): `plans/AGENTS.md`. Fence: start on a clean working copy of latest `main` (abort on
+  unrelated dirty state); see "Unattended runs" for executors and the monitor.
 - **Review feedback** (recording it, commissioning a review that feeds the queue, "triage review feedback", "execute
   triage outcomes"): `review_feedback_queue/AGENTS.md`. Fence: triage is persistent; "fix this", "yes", "agreed" during
   it are decisions to record, not permission to edit; execution needs a separate command that names it. A fix of a
@@ -331,8 +276,7 @@ Each entry: trigger phrases, the file to read in full before the first action, a
   Fence: unattended; see `review_feedback_queue/.agents/trailing-review.md`.
 - **Docs website** (explicit docs tasks, "refresh the docs"): `website/AGENTS.md`. Fence: regular code/spec PRs and
   plans never edit `website/src/content/docs/` (except `custom-agent-contract.md`) or `scripts/docs-shots/`; leave
-  optional gotcha notes in `website/docs-notes.d/` instead. Main docs work hands over preview links unasked; unattended
-  runs and non-docs co-changes start none.
+  optional gotcha notes in `website/docs-notes.d/` instead.
 - **User-facing text review** (any regular PR adding or changing user-visible in-app wording, and once at the end of a
   plan before delivery): `.agents/user-facing-text-review.md`. Fence: hard-coded to `gemini-4-neon` (`high`) via
   Antigravity (never substitute another model).
