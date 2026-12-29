@@ -221,6 +221,11 @@ version 11) and is not maintained as the protocol grows; source: I0306.4
 
 ## Decisions
 
+- 2026-12-28 (R-M429Y): the maintainer chose that bulk Replace leaves a session alone when the agent's host answered a
+  new connection and was lost before Farhelm finished checking the process, unless all output is known to have been
+  read. A host already gone at the new connection is not covered. Source: triage outcome
+  `trailing-bulk-replace-unread-during-pinning.md`, plan `chat-sessions-after-failures`.
+
 - 2026-12-28 (R-M429Y) The maintainer accepted that marked Replace treats a chat session as having no conversation when
   its opening reply was dropped because the new agent wrote too much while disconnected. Source: triage outcome
   `trailing-replace-trimmed-opening-reply.md`.

@@ -270,12 +270,23 @@ impl AgentConnection {
         socket: &Path,
         deadlines: ClientDeadlines,
     ) -> Result<(Self, Info), ConnectError> {
+        Self::greet(socket, deadlines).await?.first_info().await
+    }
+
+    /// The first half of [`Self::connect_with`], up to the host's
+    /// `Welcome`. A caller that must know whether a failed connect got that
+    /// far runs the halves itself. The connection is only good for
+    /// [`Self::first_info`], which sets where its input starts.
+    pub(crate) async fn greet(
+        socket: &Path,
+        deadlines: ClientDeadlines,
+    ) -> Result<Self, ConnectError> {
         let Welcomed {
             stream,
             peer,
             inbound,
         } = connect(socket, deadlines, Greeting::Agent).await?;
-        let mut connection = Self {
+        Ok(Self {
             stream,
             socket: socket.to_path_buf(),
             peer,
@@ -295,17 +306,22 @@ impl AgentConnection {
                 drained: false,
             },
             ended: None,
-        };
+        })
+    }
+
+    /// The second half of [`Self::connect_with`]: ask the host that
+    /// welcomed this connection its first `Info`.
+    pub(crate) async fn first_info(mut self) -> Result<(Self, Info), ConnectError> {
         // No stream runs yet, so no record can precede this reply (one
         // would be malformed, and end the connection): the sink never runs.
-        match connection.info(&mut |_| {}).await {
+        match self.info(&mut |_| {}).await {
             Ok(info) => {
-                connection.input = InputFlight::connected(&info);
-                Ok((connection, info))
+                self.input = InputFlight::connected(&info);
+                Ok((self, info))
             }
             Err(error) => Err(ConnectError::Unavailable {
                 reason: first_info_unavailable(error),
-                peer,
+                peer: self.peer,
             }),
         }
     }

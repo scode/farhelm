@@ -765,6 +765,11 @@ pub(crate) struct Core {
     /// Read. A new connection supplies its own boundary, including when
     /// this core survives a deferral. Neither observation is checkpointed.
     replay_end: u64,
+    /// An input poll can report output ahead of the stream (R-BEYC2).
+    /// Remember how far we still need to read without moving the boundary
+    /// that dates live output ([`Self::reads_live`]). A restored core gets
+    /// the current end from the host, so this needs no checkpoint field.
+    known_end: u64,
     /// Exit consumes no output bytes and can follow the last byte later.
     /// Only Info can tell us the child had already exited at adoption.
     replay_exit: bool,
@@ -873,6 +878,7 @@ impl Core {
             before_clear: None,
             deferred: false,
             replay_end: 0,
+            known_end: 0,
             replay_exit: false,
         };
         core.told_phase = core.direct_agent_phase();
@@ -969,6 +975,7 @@ impl Core {
             unsaved_opening: None,
             deferred: false,
             replay_end: offset,
+            known_end: offset,
             replay_exit: false,
         };
         // The phase viewers were last told is the restored run's own, before
@@ -1045,11 +1052,11 @@ impl Core {
     }
 
     /// Whether the host holds output this core knows of and has not read:
-    /// what waits for room (R-PS4ZX), or what is left up to the end the
-    /// host's last `Info` gave, as while waiting output is read again. The
-    /// agent may have named a conversation there (`SharedState::unread`).
+    /// what waits for room (R-PS4ZX), or what remains up to the end the
+    /// host reported at adoption or in a later input poll. The agent may
+    /// have named a conversation there (`SharedState::unread`).
     fn leaves_unread(&self) -> bool {
-        self.deferred || self.offset < self.replay_end
+        self.deferred || self.offset < self.replay_end.max(self.known_end)
     }
 
     /// The agent can no longer be told anything: its process ended, or its
@@ -1096,9 +1103,10 @@ impl Core {
         true
     }
 
-    /// A reply or the agent's exit may already be in the journal. Let
-    /// replay run first, including after a deferred read. A broken pipe
-    /// during startup has its own grace so Stop can still win (R-650Q4).
+    /// A reply or the agent's exit may already be in the journal. Wait
+    /// for replay and any output an input poll reported ahead of the
+    /// stream. A broken pipe during startup has its own grace so Stop
+    /// can still win (R-650Q4).
     fn driver_deadline_ms(&self) -> Option<u64> {
         let deadline = self.driver.next_deadline_ms()?;
         if self.ended()
@@ -3000,8 +3008,10 @@ impl Core {
         self.dirty = true;
     }
 
-    /// Settle inherited intents against a later `Info`.
+    /// Settle inherited intents and remember any output the host reported
+    /// even if the connection dies before it delivers the next byte.
     pub(crate) fn settle_inherited(&mut self, info: &Info) {
+        self.known_end = self.known_end.max(info.end);
         let mut lost = Vec::new();
         self.intents.retain(|intent| {
             if !matches!(intent.delivery, Delivery::Inherited { .. }) {
@@ -3856,7 +3866,7 @@ pub(crate) struct DirectReading {
     /// supersedes an earlier launch's ID (R-BWGME).
     pub(crate) lost_clear: bool,
     pub(crate) continues_none: bool,
-    /// Whether the host held output nobody read, so that `conversation` may
+    /// Whether the host may have held unread output, so `conversation` may
     /// lack one the agent named (`SharedState::unread`).
     pub(crate) unread: bool,
 }
@@ -4243,18 +4253,17 @@ struct SharedState {
     /// A clear that no checkpoint holds leaves only its count so
     /// Restart knows to ignore an older report (R-BWGME).
     ///
-    /// Only what was read of the host's output counts. That more of it was
-    /// there is [`Self::unread`]'s to say.
+    /// Only what was read of the host's output counts. Whether there
+    /// could have been more is [`Self::unread`]'s to say.
     last_named: LastConversation,
-    /// Whether the host said it held output that no core of this session
-    /// has read. The agent may have named a conversation there, so once the
-    /// host is gone nobody can tell whether the session has one, and bulk
-    /// Replace must refuse it (R-M429Y). True from the moment a host answers
-    /// until a core has read as far as the host's `Info` said, so a
-    /// connection lost at any point in between leaves it set. A published
-    /// core answers for itself ([`Core::leaves_unread`]), since its output
-    /// can wait for room (R-PS4ZX): this is then unset, every reader here
-    /// asks the core too, and [`retire`] keeps its answer when it goes.
+    /// Evidence for bulk Replace (R-M429Y). Set while catching up
+    /// with the end reported by the host, and also if a host answered a
+    /// connection that failed before we could establish that end
+    /// ([`doubt_output`]). The next connection checks again. Once
+    /// published, the core tracks its own progress
+    /// ([`Core::leaves_unread`]), including output waiting for room
+    /// (R-PS4ZX). Every reader asks it too, and [`retire`] keeps its
+    /// answer when it goes.
     unread: bool,
     /// The last error output of the core this runtime dropped ([`retire`]),
     /// as [`DirectAgentHandle::stderr_tail_text`] gives it. A launch that
@@ -4395,8 +4404,8 @@ pub(crate) struct KnownRun {
     /// session whose host went with a failed Delete or Restart could start
     /// over or resume an older conversation unasked (R-M429Y, R-BQ832).
     pub(crate) last_named: LastConversation,
-    /// Whether the closed runtime left output of the host unread that it
-    /// knew was there, for bulk Replace alone (`SharedState::unread`).
+    /// Whether the closed runtime may have left output unread, for bulk
+    /// Replace alone (`SharedState::unread`).
     pub(crate) unread: bool,
     /// Whether the agent is known to continue no conversation (R-3XDE5).
     pub(crate) continues_none: bool,
@@ -5560,7 +5569,19 @@ async fn run_connections(shared: Arc<Shared>, config: &RuntimeConfig) {
         let ended = if let Err(refused) = crate::hosts::check_agent_socket(&config.socket) {
             Ended::Refused(refused)
         } else {
-            match AgentConnection::connect_with(&config.socket, config.deadlines).await {
+            let connected = match AgentConnection::greet(&config.socket, config.deadlines).await {
+                Ok(welcomed) => {
+                    let connected = welcomed.first_info().await;
+                    if connected.is_err() {
+                        // The host answered and then failed before `serve`
+                        // could record anything about its output.
+                        doubt_output(&shared);
+                    }
+                    connected
+                }
+                Err(error) => Err(error),
+            };
+            match connected {
                 Ok((connection, info)) => {
                     set_link(&shared, Link::Connecting);
                     let since = tokio::time::Instant::now();
@@ -5660,6 +5681,18 @@ async fn run_connections(shared: Arc<Shared>, config: &RuntimeConfig) {
         }
         backoff = (backoff * 2).min(RECONNECT_MAX);
     }
+}
+
+/// Record that a host may hold output nobody read, after it answered a
+/// connection that then failed before the end of its output was known
+/// (R-M429Y). If the host is gone by the next attempt, nothing else would
+/// say so.
+///
+/// Only a core that already read the exit can rule out missing a
+/// conversation. Output after the exit is ignored.
+fn doubt_output(shared: &Shared) {
+    let mut state = shared.state.lock().expect("direct agent state lock");
+    state.unread |= state.core.as_ref().is_none_or(|core| core.exit.is_none());
 }
 
 /// End the runtime's service of its core for good, for a host it will never
@@ -6307,19 +6340,26 @@ async fn serve(
     // connection is given up and the next one tries again, the link
     // unavailable meanwhile, as a terminal host's adoption does
     // (`Unavailability::ChildUnpinned`).
+    //
+    // Even a core caught up to the first answer can fall behind during
+    // the pin.
+    let failed_pin = |ended| {
+        doubt_output(shared);
+        ended
+    };
     let (child, newest) = match pin_child(&mut connection).await {
         Ok((Child::Running(root), newest)) => (Some(root), newest),
         Ok((Child::Reaped, newest)) => (None, newest),
         Ok((Child::Unpinned, info)) => {
-            return Ended::Lost(
+            return failed_pin(Ended::Lost(
                 format!(
                     "Farhelm could not check whether the agent (process {}) is still running",
                     info.child_pid
                 ),
                 "Farhelm couldn't verify whether the agent is still running.",
-            );
+            ));
         }
-        Err(error) => return Ended::request_failed(&error),
+        Err(error) => return failed_pin(Ended::request_failed(&error)),
     };
     // The pin asked again, still before `Read`, and only its newest answer
     // may settle the record (`Core::reconcile`): the connection counts the
@@ -6638,16 +6678,10 @@ async fn follow(
             _ = poll.tick(), if ask_info => {
                 let mut feed = Feed::new(shared, *last_seq);
                 let info = connection.info(&mut |event| feed.take(event)).await;
-                if let Err(ended) = feed.finish() {
+                if let Err(ended) = feed.finish_poll(info) {
                     return ended;
                 }
-                match info {
-                    Ok(info) => {
-                        with_core(shared, |core| core.settle_inherited(&info));
-                        refresh(shared);
-                    }
-                    Err(error) => return Ended::request_failed(&error),
-                }
+                refresh(shared);
             }
             () = tokio::time::sleep(config.checkpoint_interval) => {}
             // A silent agent may never produce another host event.
@@ -6713,6 +6747,33 @@ impl<'a> Feed<'a> {
             self.fed = true;
             self.ended = on_event(self.shared, event, self.last_seq);
         }
+    }
+
+    /// An acknowledgement can see a close before the poll's reply
+    /// reports more output. Preserve that evidence for bulk Replace
+    /// without settling inputs in a transcript Restart may have copied.
+    fn finish_poll(self, reply: Result<Info, ClientError>) -> Result<(), Ended> {
+        let shared = self.shared;
+        let events = self.finish();
+        let info = match reply {
+            Ok(info) => info,
+            Err(error) => {
+                events?;
+                return Err(Ended::request_failed(&error));
+            }
+        };
+        let mut state = shared.state.lock().expect("direct agent state lock");
+        if state.closed || events.is_err() {
+            state.unread |= state
+                .core
+                .as_ref()
+                .is_none_or(|core| core.offset() < info.end);
+            return events.and(Err(Ended::Closed));
+        }
+        if let Some(core) = &mut state.core {
+            core.settle_inherited(&info);
+        }
+        Ok(())
     }
 
     /// After the request: publish what the events changed, or say how the
