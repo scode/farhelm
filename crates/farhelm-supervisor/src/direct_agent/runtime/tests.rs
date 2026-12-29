@@ -13646,6 +13646,16 @@ enum OnRead {
     /// Go for good at a connection's second `Info`: a host that dies after
     /// its tag was read and before its child is pinned.
     DieAtSecondInfo,
+    /// Publish a caught-up checkpoint, then lose the connection. On
+    /// reconnect the host dies in place of its answer to `Info` number
+    /// `hang_up_at`. The connect itself asks once. The pin then asks twice
+    /// for a running child and once for a reaped one, and its answers
+    /// report one more byte.
+    LosePin {
+        checkpoint: Vec<u8>,
+        exit: Option<ChildExit>,
+        hang_up_at: usize,
+    },
 }
 
 impl StandInAgentHost {
@@ -13704,12 +13714,17 @@ impl StandInAgentHost {
         let muted = Arc::clone(&mute);
         let path = socket.to_path_buf();
         let end = match on_read {
-            OnRead::HangUp | OnRead::Follow(..) | OnRead::DieAtSecondInfo => 0,
+            OnRead::HangUp
+            | OnRead::Follow(..)
+            | OnRead::DieAtSecondInfo
+            | OnRead::LosePin { .. } => 0,
             OnRead::SendCheckpointAndDie(_) | OnRead::BrokenReplay(_) => 1,
         };
         let task = tokio::spawn(async move {
+            let mut first_connection = true;
             loop {
                 let (mut stream, _) = listener.accept().await.expect("accept");
+                let first = std::mem::take(&mut first_connection);
                 let tag = tag.clone();
                 let on_read = on_read.clone();
                 let path = path.clone();
@@ -13730,6 +13745,23 @@ impl StandInAgentHost {
                             (Some(ClientMessage::Read(_)), OnRead::BrokenReplay(records)) => {
                                 stream.write_all(records).await.unwrap();
                                 return;
+                            }
+                            (
+                                Some(ClientMessage::Info),
+                                OnRead::LosePin {
+                                    exit, hang_up_at, ..
+                                },
+                            ) => {
+                                if !first && asked == *hang_up_at {
+                                    std::fs::remove_file(&path).expect("take the socket away");
+                                    return;
+                                }
+                                HostMessage::InfoReply(Info {
+                                    host_pid: std::process::id(),
+                                    child_pid,
+                                    tag: tag.clone(),
+                                    ..adoption_info(u64::from(!first && asked > 1), *exit)
+                                })
                             }
                             (Some(ClientMessage::Info), OnRead::Follow(_, infos)) => {
                                 HostMessage::InfoReply(infos[usize::from(asked > 1)].clone())
@@ -13766,15 +13798,20 @@ impl StandInAgentHost {
                                 tag: tag.clone(),
                             }),
                             (Some(ClientMessage::Read(_)), _) => {
-                                if let OnRead::SendCheckpointAndDie(blob) = on_read {
-                                    std::fs::remove_file(&path).expect("take the socket away");
-                                    let record = HostMessage::CheckpointRecord {
-                                        seq: 1,
-                                        offset: 0,
-                                        blob,
-                                    };
-                                    let _ = stream.write_all(&encode_host(&record)).await;
-                                }
+                                let blob = match on_read {
+                                    OnRead::SendCheckpointAndDie(blob) => {
+                                        std::fs::remove_file(&path).expect("take the socket away");
+                                        blob
+                                    }
+                                    OnRead::LosePin { checkpoint, .. } => checkpoint,
+                                    _ => return,
+                                };
+                                let record = HostMessage::CheckpointRecord {
+                                    seq: 1,
+                                    offset: 0,
+                                    blob,
+                                };
+                                let _ = stream.write_all(&encode_host(&record)).await;
                                 return;
                             }
                             (Some(ClientMessage::Shutdown), _) => {
@@ -14643,6 +14680,67 @@ pub(crate) async fn nameless_run_lost_mid_read() -> DirectAgentHandle {
     lost_mid_read(core, KnownRun::default()).await
 }
 
+/// Publish a run with no conversation and lose its host on reconnect, in
+/// place of its answer to `Info` number `hang_up_at` ([`OnRead::LosePin`]):
+/// 1 is before the connection is up, later ones are while checking the
+/// child. A checkpoint that already holds the exit rules out any unseen
+/// reply, even if the host answers nothing.
+pub(crate) async fn nameless_run_lost_during_pin(
+    exit: Option<ChildExit>,
+    hang_up_at: usize,
+) -> DirectAgentHandle {
+    let dir = farhelm_teststate::tempdir().expect("state directory");
+    let agents = crate::hosts::ensure_agents_dir(dir.path()).expect("the agent directory");
+    let socket = crate::hosts::HostName::random()
+        .expect("a host name")
+        .socket_in(&agents);
+    let config = config_at(socket.clone(), KnownRun::default());
+    let mut run = core();
+    if let Some(exit) = exit {
+        run.on_exited(exit, 1);
+    }
+    let stand_in = StandInAgentHost::answering(
+        &socket,
+        config.tag.encode().expect("a tag"),
+        std::process::id(),
+        OnRead::LosePin {
+            checkpoint: checkpoint::encode(run.checkpoint_body()),
+            exit,
+            hang_up_at,
+        },
+    );
+    let handle = DirectAgentHandle::start(config);
+    until(&handle, "the host to go on reconnect", |status| {
+        status.link == Link::Gone
+    })
+    .await;
+    assert!(
+        handle.followed_a_run(),
+        "premise: the first replay finished"
+    );
+    let status = handle.status().core.expect("the retired core");
+    assert_eq!(status.exit.is_some(), exit.is_some());
+    assert_eq!(handle.reading().conversation, None, "premise: none known");
+    stand_in.task.abort();
+    handle
+}
+
+/// A pin can see new output and then fail before returning its last
+/// answer. A host can also die right after welcoming the connection,
+/// before it says where its output ends. Bulk Replace needs that
+/// uncertainty even after a reopen. An exit already read on the first
+/// connection settles it for good.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_host_lost_during_pinning_leaves_unread_unless_the_exit_was_read() {
+    let ended = Some(ChildExit::Code(0));
+    for (exit, hang_up_at) in [(None, 1), (None, 3), (ended, 1), (ended, 2)] {
+        let handle = nameless_run_lost_during_pin(exit, hang_up_at).await;
+        let case = format!("exit {exit:?}, Info {hang_up_at}");
+        assert_eq!(handle.reading().unread, exit.is_none(), "{case}");
+        assert_eq!(handle.known_run().unread, exit.is_none(), "{case}");
+    }
+}
+
 /// Why: bulk Replace deletes the session it replaces, and what a run still
 /// catching up with its host had named went with it unseen when that host
 /// died, so the session read as having named no conversation and was started
@@ -14703,6 +14801,70 @@ fn a_host_lost_while_its_output_waits_leaves_it_unread() {
         retire(&handle.shared, Link::Gone);
         assert_eq!(handle.reading().unread, unread);
         assert_eq!(handle.known_run().unread, unread);
+    }
+}
+
+/// A close during a poll freezes input settlement, even when the host
+/// confirms the write. Its reply still tells a later Replace about output
+/// nobody read, including when an earlier acknowledgement saw the close.
+#[test]
+fn a_closed_input_poll_keeps_unread_output_without_settling_input() {
+    for ack in [false, true] {
+        let mut core = guarded_codex_core();
+        assert!(core.begin(1));
+        assert!(core.assign(0));
+        let end = core.intents[0].end().unwrap();
+        core.reconcile(&info_with_output(end, 0, 0));
+        assert!(core.has_inherited());
+        let handle = serving(core);
+        let mut feed = Feed::new(&handle.shared, 0);
+        handle.close();
+        if ack {
+            feed.take(AgentEvent::InputAcknowledged {
+                end,
+                outcome: agent_host::protocol::InputOutcome::Written,
+            });
+        }
+        assert!(!handle.known_run().unread);
+        assert!(matches!(
+            feed.finish_poll(Ok(info_with_output(end, end, 1))),
+            Err(Ended::Closed)
+        ));
+        assert!(handle.known_run().unread);
+        with_core(&handle, |core| assert!(core.has_inherited()));
+    }
+}
+
+/// The host can answer an inherited-input poll before delivering output
+/// it reported (R-BEYC2). A lost host then leaves unread output. On a
+/// healthy connection those bytes are still live, and the original
+/// handshake timeout takes effect only after they have arrived.
+#[test]
+fn an_input_poll_can_report_output_ahead_of_the_stream() {
+    for catch_up in [false, true] {
+        let mut core = guarded_codex_core();
+        assert!(core.begin(1));
+        let deadline = core.driver_deadline_ms().expect("initialize is pending");
+        assert!(core.assign(0));
+        let end = core.intents[0].end().unwrap();
+        core.reconcile(&info_with_output(end, 0, 0));
+        assert!(core.has_inherited());
+        assert!(!core.leaves_unread());
+        core.settle_inherited(&info_with_output(end, end, 2));
+        assert!(!core.has_inherited());
+        core.on_output(0, Stream::Stderr, b"x", 2);
+        assert!(core.reads_live());
+        assert!(core.leaves_unread());
+        assert_eq!(core.driver_deadline_ms(), None);
+        if catch_up {
+            core.on_output(1, Stream::Stderr, b"\n", 3);
+            assert_eq!(core.driver_deadline_ms(), Some(deadline));
+        }
+        let handle = serving(core);
+        assert_eq!(handle.reading().unread, !catch_up);
+        retire(&handle.shared, Link::Gone);
+        assert_eq!(handle.reading().unread, !catch_up);
+        assert_eq!(handle.known_run().unread, !catch_up);
     }
 }
 

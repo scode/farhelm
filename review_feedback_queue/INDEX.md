@@ -28,9 +28,6 @@ consequences.
   replacement fails before you click Open launcher, the button can bring back that newer form. An untitled session can
   still leave it unclear which session will be deleted.
 
-- [`trailing-bulk-replace-unread-during-pinning.md`](trailing-bulk-replace-unread-during-pinning.md) — A marked session
-  can be deleted as having no conversation even after Farhelm learned it had more agent output to read.
-
 - [`trailing-retry-after-unsettled-restore.md`](trailing-retry-after-unsettled-restore.md) — Unverified after
   investigation. A retry after restoring a backup might lose a restarted session if the supervisor could not settle the
   original create request. Actual replacement has not been established.

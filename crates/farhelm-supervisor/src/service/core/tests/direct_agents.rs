@@ -7772,6 +7772,58 @@ async fn bulk_replace_refuses_a_run_whose_output_was_never_all_read() {
     );
 }
 
+/// A chat with no known conversation can look replaceable even though
+/// its host reported more output during a failed pin. Refuse the marked
+/// replacement at admission and leave both the session and its row alone.
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn bulk_replace_keeps_a_session_lost_during_pinning() {
+    use crate::service::status::entry_info;
+    use farhelm_proto::{BulkReplace, DeleteGuard};
+
+    let state = StateDir::new();
+    let sup = open_failed_start(&state).await;
+    let runtime = crate::direct_agent::runtime::tests::nameless_run_lost_during_pin(None, 3).await;
+    let row = confirmed_direct_row("s1", runtime.socket());
+    let mut entry = entry_with(None, LastOutcome::Running);
+    entry.info.launch = row.launch.clone();
+    entry.info.agent_kind = AgentKind::AntigravityAcp;
+    entry.snapshot.kind = entry.info.agent_kind;
+    entry.direct = Some(runtime);
+    let entry = Arc::new(entry);
+    sup.store.insert_session(row, None).await.unwrap();
+    sup.sessions
+        .lock()
+        .await
+        .insert("s1".into(), Arc::clone(&entry));
+
+    let shown = entry_info(&entry);
+    let guard = DeleteGuard::for_session(&shown);
+    assert_eq!(
+        shown.bulk_replace_refusal(Some(guard)),
+        None,
+        "premise: offered"
+    );
+    let failure = sup
+        .check_create_launch(Some(BulkReplace {
+            session_id: "s1".into(),
+            guard,
+        }))
+        .await
+        .expect_err("the missing output could have named a conversation");
+    let refused = failure.downcast_ref::<RequestError>().unwrap();
+    assert_eq!(refused.kind, ErrorKind::Conflict);
+    assert!(
+        refused
+            .message
+            .contains("before Farhelm had read all of its output")
+            && refused.message.contains("the session's own Replace"),
+        "{}",
+        refused.message
+    );
+    assert!(Arc::ptr_eq(&sup.sessions.lock().await["s1"], &entry));
+    assert!(sup.store.session("s1").await.unwrap().is_some());
+}
+
 /// Fail even the decision-time capture a Restart makes. The agent can
 /// then name a conversation the session's row does not have.
 #[cfg(target_os = "linux")]
@@ -14677,7 +14729,6 @@ fn unserved_agent_socket(state: &StateDir) -> PathBuf {
 /// [`direct_row`] at launch 0 as a confirmed launch at `socket`, recorded with
 /// no scope: these tests' supervisors have no scope manager, and a refusal must
 /// be about the agent rather than about a scope they cannot check.
-#[cfg(target_os = "linux")]
 fn confirmed_direct_row(id: &str, socket: &Path) -> crate::store::StoredSession {
     let mut row = direct_row(id, 0);
     row.terminal_address = socket.file_name().unwrap().to_str().unwrap().to_string();

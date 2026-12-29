@@ -85138,3 +85138,22 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   computer, so neither Quit nor a crash can leave one. Covered by a test.
 - Execution: change `mnunkrmrlrqwpzyrolvpnomutxtrktqr`, bookmark `plan/credential-copy-cleanup/03-upload-from-memory`,
   [#7228](https://github.com/scode/farhelm/pull/7228/changes).
+
+## trailing-bulk-replace-unread-during-pinning.md
+
+- Outcome: `fix code`
+- Assessment: Farhelm reconnects to a chat agent that has just started, the first reply arrives in a gap of
+  milliseconds, and the agent's host process dies right then. Bulk Replace should refuse a session with unread output,
+  but Farhelm has forgotten there was any and deletes the session with its attachments and unsent prompt. Confirmed.
+  Very rare, and no message sent through Farhelm had been answered yet. Checked on main (`18aa078e2`) by reading the
+  code (`crates/farhelm-supervisor/src/direct_agent/runtime.rs`, `serve` returns early after `pin_child`), not
+  reproduced. The detail of R-M429Y already requires the refusal. Bucket: `highest`.
+- Decision: One question settled 5 findings: "Which very rare failures that can cost a session, an agent or a recipe are
+  worth guarding against?" The maintainer chose "Fix items 22, 24, 26, accept 23 and 25" on 2026-12-28. For this finding
+  that means `fix code`.
+- Completion criteria: When Farhelm loses the agent before finishing its check of the process, bulk Replace leaves the
+  session alone unless all output is known to have been read. A test: the first answer is caught up, the second reports
+  more output, the check fails and the host dies.
+- Execution: change `pqvxkulpyrpuyvmmlymkqomroovzqruq`, bookmark
+  `plan/chat-sessions-after-failures/01-unread-after-lost-host`,
+  [#7214](https://github.com/scode/farhelm/pull/7214/changes).
