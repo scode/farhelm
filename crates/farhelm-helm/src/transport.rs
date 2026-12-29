@@ -934,7 +934,8 @@ impl SshDiagnostics {
         (failure, text)
     }
 
-    /// Only Hosts and Copy get this short lead ahead of the full invocation.
+    /// Only Hosts and Copy get this line between the diagnosis and command details.
+    /// Include its line break here so a silent host leaves no empty line.
     /// Cut before decoding so even malformed text has the same raw byte cap.
     pub(crate) fn stdout_lead(&self) -> String {
         if !self.observation.snapshot().process_route.runs_ssh() {
@@ -951,7 +952,7 @@ impl SshDiagnostics {
         } else {
             ""
         };
-        format!("The host printed {excerpt:?}{cut} · ")
+        format!("The host printed {excerpt:?}{cut}\n")
     }
 
     /// The manager already includes stderr in the diagnosis with the

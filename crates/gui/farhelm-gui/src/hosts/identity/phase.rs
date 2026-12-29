@@ -7,9 +7,8 @@
 //! decode breaks the channel instead of reaching a row.
 //!
 //! Everything a host or the helm reported (builds, identities, errors, the skew remedy, a twin's name) stays host text:
-//! a detail line is a [`HostSentence`], the app's words and host values each their own part, drawn each as its own
-//! text element so a host value's direction cannot reorder the words around it. Builds, a connected host's identity and
-//! the destination are its monospace parts, as the old app's `DetailPart::MonoPeer` runs were.
+//! a detail line is a [`HostSentence`], with each host value isolated so its direction cannot reorder the app's
+//! words around it. Builds, a connected host's identity and the destination use the monospace face.
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -279,10 +278,9 @@ fn pushed(value: &str) -> HostText {
     HostText::from_host(value)
 }
 
-/// The helm formats the whole diagnostic. Treat it as one host value because even a local SSH error
-/// can quote a remote message.
+/// Hosts and Copy get the full diagnostic, including the command that can name an aliased address.
 pub(crate) fn failure_line(line: HostSentence, failure: &ConnectionFailure) -> HostSentence {
-    line.host(&pushed(&failure.detail))
+    crate::hosts::diagnostic_lines(line, &failure.detail)
 }
 
 /// An install id the helm pushed for this host, in the identity spelling ([`HostText::identity`]): every space and

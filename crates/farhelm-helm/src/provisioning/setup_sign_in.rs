@@ -23,7 +23,7 @@ use super::plan::{ProvisioningOperation, ProvisioningTarget};
 use super::service::{ProvisioningMemory, ProvisioningService};
 use crate::AppState;
 use crate::access::RemoteRoute;
-use crate::diagnostic::CommandFailure;
+use crate::diagnostic::{CommandFailure, display_line};
 use crate::ssh::{SharedConnection, SshAccessKind};
 use crate::ssh_sign_in::{
     Attempt, BeforeQuestion, SignIn, SignInAccess, SignInCancelled, SignInNeeded,
@@ -730,7 +730,7 @@ impl SetupSignIn {
 }
 
 /// Hosts shows a separate status and remedy beside the sign-in card.
-/// Setup has just one line for both, including when SSH says nothing.
+/// Setup has one message for both, including when SSH says nothing.
 fn classification(error: &anyhow::Error) -> Option<&'static str> {
     if error.is::<SignInNeeded>() {
         Some("SSH sign-in stopped before the host was connected. Try again.")
@@ -764,19 +764,29 @@ fn log_reason(error: &anyhow::Error) -> String {
 
 /// Setup can appear outside Hosts. Use the same bounded, escaped text as
 /// the sign-in card so the command line can't reveal an aliased destination.
+/// Here the card sits inside a sentence, sometimes as a step's context.
 fn gui_reason(error: &anyhow::Error) -> String {
     let card = error
         .downcast_ref::<CommandFailure>()
-        .and_then(|failure| failure.clone().into_sign_in_view().sign_in);
+        .and_then(|failure| failure.clone().into_sign_in_view().sign_in)
+        .map(|text| text.replace('\n', " · "));
     match (classification(error), card) {
         (Some(_), Some(card)) if error.is::<SignInNeeded>() => {
             format!("SSH sign-in stopped before the host was connected ({card}). Try again.")
         }
-        // The timeout card already starts with the diagnosis.
-        (Some(summary), Some(card)) if !card.starts_with(summary) => format!("{summary} ({card})"),
+        // A timeout already names the diagnosis in the step itself. SSH
+        // output can precede it, so inspecting the prefix can't tell us.
+        (Some(_), Some(card))
+            if error
+                .downcast_ref::<BeforeQuestion>()
+                .is_some_and(|e| e.timed_out) =>
+        {
+            card
+        }
+        (Some(summary), Some(card)) => format!("{summary} ({card})"),
         (Some(summary), None) => summary.to_owned(),
-        (_, Some(card)) => card,
-        (None, None) => format!("{error:#}"),
+        (None, Some(card)) => card,
+        (None, None) => display_line(&format!("{error:#}")),
     }
 }
 
@@ -799,4 +809,41 @@ pub(crate) async fn cancel(
         setup.cancel_draft(&attempt);
     }
     StatusCode::NO_CONTENT
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Setup puts the sign-in evidence inside one sentence. A timeout
+    /// already supplies its own explanation, even after a line of stderr.
+    /// Neither form may disclose the command from behind an alias.
+    #[farhelm_testtrace::test]
+    fn setup_includes_the_diagnosis_once_with_or_without_a_question() {
+        let evidence = |step| {
+            CommandFailure::new(
+                step,
+                true,
+                std::ffi::OsStr::new("ssh"),
+                &["private.example".into()],
+                None,
+                b"closed\r\n",
+                &[],
+            )
+        };
+        let timed_out = anyhow::Error::new(BeforeQuestion {
+            snapshot: Default::default(),
+            timed_out: true,
+        })
+        .context(evidence("SSH sign-in timed out"));
+        assert_eq!(
+            gui_reason(&timed_out),
+            "stderr: \"closed\" · SSH sign-in timed out · SSH started: yes"
+        );
+        let stopped = anyhow::Error::new(SignInNeeded).context(evidence("SSH sign-in"));
+        assert_eq!(
+            gui_reason(&stopped),
+            "SSH sign-in stopped before the host was connected (stderr: \"closed\" · SSH sign-in · SSH started: yes). Try again."
+        );
+    }
 }

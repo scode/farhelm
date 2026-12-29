@@ -148,7 +148,8 @@ pub(super) fn host_add_mac_clock(state: &SceneState, window: &mut Window, cx: &m
 /// Tailscale uses its own socket. The probe's connection error stays visible on the Tailscale form.
 pub(super) fn host_add_tailscale_error(state: &SceneState, window: &mut Window, cx: &mut App) {
     let outcome = probe_refused(
-        r#"the supervisor probe closed before hello completion with exit status 255: host stderr "Permission denied""#,
+        "SSH could not connect or log in to the host (exit status 255) — host stderr: \
+         Warning: Identity file \"work key\" not accessible\nPermission denied (publickey).",
     );
     host_add(
         state,
@@ -161,7 +162,8 @@ pub(super) fn host_add_tailscale_error(state: &SceneState, window: &mut Window, 
 /// A locally interrupted probe cannot authorize setup, even when the remote wrapper reported an exit code.
 pub(super) fn host_add_stopped_probe(state: &SceneState, window: &mut Window, cx: &mut App) {
     let outcome = probe_refused(
-        r#"the supervisor probe closed before hello completion with signal: 15 (SIGTERM): host stderr "farhelm-probe-command-started-v1\n""#,
+        "the supervisor probe closed before hello completion with signal: 15 (SIGTERM) — \
+         host stderr: farhelm-probe-command-started-v1",
     );
     host_add(
         state,
@@ -396,8 +398,8 @@ pub(super) fn hosts_panel_ssh_tunnels_setup(state: &SceneState, _: &mut Window, 
     hosts_panel_scene(state, &hosts_with_tunnels(), true, cx);
 }
 
-/// Details on with `build-box` failing to connect (reference `hosts-panel-host-unreachable`): its grey
-/// "Connecting", and its attempt and the long SSH error wrapping under it.
+/// Details on during a retry. The error on stdout should appear above the exit status and command,
+/// even though the Tailscale command itself succeeded.
 pub(super) fn hosts_panel_host_unreachable_setup(state: &SceneState, _: &mut Window, cx: &mut App) {
     use crate::hosts::tests::{aliased, connecting, host, reference_hosts};
     let mut listed = reference_hosts();
@@ -405,17 +407,13 @@ pub(super) fn hosts_panel_host_unreachable_setup(state: &SceneState, _: &mut Win
         host(
             2,
             "ssh",
-            connecting(
-                2,
-                Some(
-                    "SSH could not connect or log in to the host; SSH stderr: \"ssh: Could not resolve hostname \
-                     reference-capture.invalid: Name or service not known\"; cause: connection closed before hello",
-                ),
-            ),
+            connecting(2, Some("Could not read the local Tailscale status")),
         ),
         "build-box",
-        "reference-capture.invalid",
+        "dev@mesh-box",
     );
+    listed[1].tailscale = true;
+    listed[1].connection_failure = Some(crate::hosts::tests::tailscale_failure());
     hosts_panel_scene(state, &listed, true, cx);
 }
 
@@ -773,8 +771,8 @@ pub(super) fn host_setup_failed_hosts_panel_setup(
         RunStatus::Failed,
         statuses,
         Some(
-            "step 8 (attach-supervisor) failed: injected attach-supervisor failure: host stderr \"Setup could not \
-             finish\"; rerun provisioning to continue",
+            "step 8 (attach-supervisor) failed: timed out waiting for the supervisor to connect. \
+             Run setup again to continue.",
         ),
         cx,
     );
@@ -980,8 +978,15 @@ pub(super) fn host_progress_card_setup(state: &SceneState, _: &mut Window, cx: &
 /// The same card in a 300-pixel window with a long connection error and a long run message (no reference picture):
 /// the list kept down to the running step, each diagnosis cut to its last whole lines, and "Full details in Hosts".
 pub(super) fn host_progress_card_preview_setup(state: &SceneState, _: &mut Window, cx: &mut App) {
-    let long = "SSH failed while reconnecting. ".repeat(12) + "Final diagnosis: permission denied.";
-    progress_card_scene(state, &long, Some(&long), cx);
+    let error = "SSH could not connect or log in to the host; SSH stderr: \"ssh: Could not resolve hostname new-box: \
+                 Temporary failure in name resolution\"; cause: connection closed before hello";
+    let message = "SSH could not connect or log in to the host (exit status 255) — host stderr: \
+                   @@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@\n\
+                   WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!\n\
+                   @@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@\n\
+                   IT IS POSSIBLE THAT SOMEONE IS DOING SOMETHING NASTY!\n\
+                   Host key verification failed.";
+    progress_card_scene(state, error, Some(message), cx);
 }
 
 /// The progress card of host 4 inside a stand-in of the chrome the layer manager's card form of hover help draws

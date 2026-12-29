@@ -8499,8 +8499,9 @@ mod tests {
         let _ = wait_finished(&service, retried.host_id).await;
     }
 
-    /// Failure names the exact action and retains control-escaped host stderr;
-    /// completed actions are not rolled back.
+    /// A failed run and its step both need the host's explanation so the
+    /// user can see where to resume. Keep its lines separate from retry
+    /// advice and escape terminal controls. Completed actions stay in place.
     #[farhelm_testtrace::test]
     async fn a_failing_step_is_reported_with_escaped_host_stderr() {
         let harness = harness().await;
@@ -8531,7 +8532,13 @@ mod tests {
         assert_eq!(view.status, RunStatus::Failed);
         let message = view.message.unwrap();
         assert!(message.contains("step 5 (daemon-reload) failed"));
-        assert!(message.contains("\\u{1b}[31mhost said no\\nnext"));
+        assert!(
+            message.ends_with(
+                "host stderr: \\u{1b}[31mhost said no\nnext\nRun setup again to continue."
+            ),
+            "{message}"
+        );
+        assert_eq!(view.steps[4].message.as_ref(), Some(&message));
         assert_eq!(
             backend.operations.lock().unwrap().as_slice(),
             [
@@ -12656,8 +12663,8 @@ if gate.exists():
     /// failed and every completed step recorded. A failed stop after reload
     /// must still be retryable, even though the loaded unit has lost its
     /// process-only policy: planning omits the already removed unit file,
-    /// repeats reload before stop, and running
-    /// that plan forgets the host.
+    /// repeats reload before stop, and running that plan forgets the host.
+    /// Keep the retry advice off the last line of the host's own output.
     #[farhelm_testtrace::test]
     async fn a_failed_uninstall_keeps_the_host_and_a_retry_finishes_it() {
         let (harness, host, root, backend, service) = uninstall_fixture(Vec::new(), false).await;
@@ -12706,10 +12713,9 @@ if gate.exists():
             ]
         );
         assert!(
-            failed
-                .message
-                .as_deref()
-                .is_some_and(|message| message.contains("choose uninstall again")),
+            failed.message.as_deref().is_some_and(
+                |message| message.ends_with("next\nChoose Uninstall again to continue.")
+            ),
             "{failed:?}"
         );
         assert!(
@@ -13892,7 +13898,7 @@ if gate.exists():
         for (startup, code) in [
             ("printf welcome; echo diagnostic >&2; exit 75", 75),
             ("printf welcome; echo diagnostic >&2; exit 3", 3),
-            ("printf welcome; echo diagnostic >&2; exit 255", 255),
+            ("printf welcome; echo diagnostic. >&2; exit 255", 255),
         ] {
             backend.launcher =
                 ScriptLauncher::with_startup(startup, ["exit 0".into(), "exit 0".into()]);
@@ -13908,6 +13914,7 @@ if gate.exists():
                 let public = error.to_string();
                 assert!(public.contains(&format!("exit status {code}")), "{public}");
                 assert!(!public.contains(".: host stderr"), "{public}");
+                assert!(!public.contains("diagnostic.."), "{public}");
                 assert!(
                     public.contains("diagnostic") && !public.contains("welcome"),
                     "{public}"

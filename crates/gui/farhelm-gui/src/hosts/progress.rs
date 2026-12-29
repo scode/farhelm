@@ -627,10 +627,10 @@ pub(crate) fn run_section(
             div()
                 .pt(px(2.))
                 .text_color(theme::color(palette.fg_dim))
-                .child(
-                    HostSentence::new(SharedString::from(format!("host-run-message-{id}")))
-                        .host(&HostText::from_host(message)),
-                )
+                .child(super::diagnostic_lines(
+                    HostSentence::new(SharedString::from(format!("host-run-message-{id}"))),
+                    message,
+                ))
         });
     div()
         .id(SharedString::from(format!("host-run-{id}")))
@@ -810,7 +810,10 @@ fn step_row(
             .pt(px(2.))
             .pl(px(MARKER_COLUMN + STEP_GAP))
             .text_color(theme::color(ink))
-            .child(HostSentence::new(SharedString::from(id)).host(&HostText::from_host(*line)))
+            .child(super::diagnostic_lines(
+                HostSentence::new(SharedString::from(id)),
+                line,
+            ))
     });
     let label = HostSentence::new("host-step-label")
         .host(&name)

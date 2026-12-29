@@ -151,9 +151,14 @@ impl AttemptState {
     }
 
     /// A failed setup connection leaves the ordinary Update badge as the manual retry surface.
+    /// Pass the public reason here because it goes into the log (R-9AFPY).
     fn sign_in_failed(host: &HostSnapshot, reason: &str) -> Self {
-        tracing::warn!(host = host.id, incarnation = host.incarnation, %reason,
-            "automatic remote-host update stopped at SSH sign-in");
+        tracing::warn!(
+            host = host.id,
+            incarnation = host.incarnation,
+            ?reason,
+            "automatic remote-host update stopped at SSH sign-in"
+        );
         Self::Attempted(host.incarnation)
     }
 }
@@ -421,7 +426,9 @@ fn refused(
     ) {
         None
     } else {
-        tracing::warn!(host = host.id, incarnation = host.incarnation, %error,
+        // Debug on the underlying failure can include app-only output.
+        // Quote the public Display text as a single log field.
+        tracing::warn!(host = host.id, incarnation = host.incarnation, error = ?error.to_string(),
             "automatic remote-host update refused before start");
         service
             .manager

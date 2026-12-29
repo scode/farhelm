@@ -1177,10 +1177,10 @@ impl HostsPanel {
                     .px(px(DETAIL_PAD_X))
                     .text_size(metrics::TEXT_SM)
                     .text_color(theme::color(ink))
-                    .child(
-                        HostSentence::new(SharedString::from(format!("{prefix}-{id}")))
-                            .host(&refusal.message),
-                    ),
+                    .child(diagnostic_lines(
+                        HostSentence::new(SharedString::from(format!("{prefix}-{id}"))),
+                        refusal.message.raw(),
+                    )),
             )
         });
         // Keep the failure first. Even when Details is on, lengthy provisioning or tunnel reports shouldn't
@@ -1404,13 +1404,10 @@ fn warning_block(
         },
     });
     // The status belongs to the same accessible label as the advice.
-    // Only the app supplies line breaks between the escaped messages.
     let mut advice = HostSentence::new(SharedString::from(format!("host-warning-{id}")))
         .text(label.unwrap_or("Dismissed warning"));
     for message in &warning.warnings {
-        advice = advice
-            .text("\n")
-            .host(&HostText::from_host(message.as_str()));
+        advice = diagnostic_lines(advice.text("\n"), message);
     }
     Some(
         block
@@ -1875,6 +1872,19 @@ fn detail_line(kind: Kind, line: HostSentence, palette: &Palette) -> AnyElement 
         .text_color(theme::color(ink))
         .child(line)
         .into_any_element()
+}
+
+/// Keep the helm's diagnostic in one accessible label so Copy can use exactly what Hosts shows.
+/// Only a line feed is layout. Each line is still untrusted, with its own direction isolate and
+/// all other control characters spelled out. Splitting on LF keeps blank and trailing lines too.
+pub(crate) fn diagnostic_lines(mut line: HostSentence, message: &str) -> HostSentence {
+    for (index, part) in message.split('\n').enumerate() {
+        if index > 0 {
+            line = line.text("\n");
+        }
+        line = line.host(&HostText::from_host(part));
+    }
+    line
 }
 
 /// A host dialog's error line (`.create-session-error`): `line`, which names the helm's or a host's words through the

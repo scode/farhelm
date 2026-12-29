@@ -4658,19 +4658,23 @@ impl ProvisioningService {
         error: BackendFailure,
         host_write: Option<ProvisionLockGuard>,
     ) {
-        // The way to continue depends on the operation: a failed setup or
-        // update reruns provisioning, a failed uninstall is chosen again.
+        // A command on the last line of stderr must stay copyable. Appending
+        // the remedy to that line would make it part of the command.
+        let detail = error.rendered_for_app();
+        let gap = if error.has_detail() {
+            "\n"
+        } else {
+            farhelm_proto::text::sentence_gap(&detail)
+        };
         let remedy = match operation {
-            ProvisioningOperation::Add | ProvisioningOperation::Update => {
-                "rerun provisioning to continue"
-            }
-            ProvisioningOperation::Uninstall => "choose uninstall again to continue",
+            ProvisioningOperation::Add => "Run setup again to continue.",
+            ProvisioningOperation::Update => "Try the update again.",
+            ProvisioningOperation::Uninstall => "Choose Uninstall again to continue.",
         };
         let message = format!(
-            "step {} ({}) failed: {}; {remedy}",
+            "step {} ({}) failed: {detail}{gap}{remedy}",
             index + 1,
             action.label(),
-            error.rendered_for_app()
         );
         self.set_step(host, index, StepStatus::Failed, Some(message.clone()))
             .await;

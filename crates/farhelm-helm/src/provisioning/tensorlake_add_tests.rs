@@ -2002,7 +2002,7 @@ async fn codex_none_enters_setup_without_an_endpoint() {
     assert_eq!(
         step.message.as_deref(),
         Some(
-            r#"could not remove the managed launch credentials — injected remove-agent-credentials failure: host stderr "permission denied""#
+            "could not remove the managed launch credentials — injected remove-agent-credentials failure — host stderr: permission denied"
         )
     );
     let events = std::fs::read_to_string(f.root.path().join("backend/events.jsonl")).unwrap();
