@@ -20,7 +20,7 @@
 //!   so under the row ([`MOVED_ON`]). It closes by itself if the host goes meanwhile.
 //! - **The run.** Uninstall sends the same route naming the plan, which the helm accepts (202) once the run has started;
 //!   its progress is the pushed host progress, which the row shows as it shows a setup's: the running row opens once,
-//!   the user may fold it, and a failure opens it on the failed step. Choosing Uninstall again continues a failed run
+//!   the user may fold it, and a failure opens it for the reason. Choosing Uninstall again continues a failed run
 //!   ([`super::offers`] keeps it available after a failure).
 //! - **Refusals.** A refused plan (sessions or tabs still on the host, not connected, a supervisor running from
 //!   elsewhere, a symlinked lib directory, or any other reason the helm gives) opens the host

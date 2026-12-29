@@ -89,9 +89,9 @@ itself in the session-list part.
 - R-VQBJT: Hosts has one header row with the host count, an unpersisted details switch, the secondary add action and
   Update all.
 - R-NBDPZ: Every expanded host row shows phase words (Connected included); actions open from the row or avatar menu;
-  details show per-row facts (list in detail). Hosts offers Copy for the connection failure and errors in host refusal
-  dialogs as displayed. A closed row with an undismissed setup or Update warning shows an indicator that opens that
-  warning.
+  details show per-row facts (list in detail). Hosts offers Copy for the connection failure, host refusal dialogs, and
+  failed setup, Update or uninstall errors as displayed. A closed row with an undismissed setup or Update warning shows
+  an indicator that opens that warning.
 - R-3YMM2: Hosts and sidebar attention show a session-owned environment's alias when set. Otherwise they show the
   recipe, kind of environment, container host if applicable and a short resource suffix. The editor uses the stored
   alias. Suspend keeps the full registry name. Surfaces identifying the resource keep its exact name (detail).
@@ -528,7 +528,7 @@ same menu on its rail avatar, with the older-host update button (R-B6TC1) also a
 reveals, under every row, the version, identity, session count, remedies, diagnostics and provisioning progress. On an
 ordinary SSH host, a changed identity's remedy is followed by a button that opens Host settings. Hosts offers Copy for
 the connection failure as displayed, including when opened from the attention list. Copy is also offered in host refusal
-dialogs.
+dialogs and for failed setup, Update or uninstall errors as displayed in the Hosts row.
 
 Pressing the warning indicator, or opening the host from the attention list (R-QSNZS), shows that row's warning with any
 administrator's command and **Dismiss**, even when the details switch is off. Once dismissed, the indicator goes and the

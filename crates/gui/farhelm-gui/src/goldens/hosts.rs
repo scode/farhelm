@@ -680,7 +680,7 @@ pub(super) fn host_add_tensorlake_creation_setup(
 
 /// The reference screens' setup of `dev@new-box` (`host-setup-running-hosts-panel` and `host-setup-failed-hosts-panel`)
 /// with Details on: the three reference hosts and `dev@new-box` failing to connect at `attempt`, its setup's eight steps
-/// in `statuses`, the run in `status`, and `reason` as the failed step's and the run's message. Motion is reduced, so
+/// in `statuses`, the run in `status`, and `reason` on the failed step alone. Motion is reduced, so
 /// the running step's ring and the status's dot hold still; the test clock does not move, so the elapsed time reads
 /// "0:00" where the reference caught "0:06".
 fn host_setup_scene(
@@ -730,7 +730,9 @@ fn host_setup_scene(
             step
         })
         .collect();
-    setup.message = reason.map(str::to_owned);
+    setup.message = reason.map(|_| {
+        "Connect to the supervisor failed. Choose Re-run in this host's menu to try again.".into()
+    });
     hosts_panel_scene_with(state, vec![hosts(&listed), progress(&[setup])], true, cx);
 }
 
@@ -772,10 +774,7 @@ pub(super) fn host_setup_failed_hosts_panel_setup(
         4,
         RunStatus::Failed,
         statuses,
-        Some(
-            "step 8 (attach-supervisor) failed: timed out waiting for the supervisor to connect. \
-             Run setup again to continue.",
-        ),
+        Some("timed out waiting for the supervisor to connect"),
         cx,
     );
 }
@@ -900,20 +899,17 @@ pub(super) fn host_mac_update_app_refusal_setup(state: &SceneState, _: &mut Wind
     let mut listed = reference_hosts();
     listed[1].state = connecting(1, None);
     let mut update = run(2, ProvisioningOperation::Update, RunStatus::Failed);
-    let mut first = crate::hosts::progress::tests::step("Create directories", StepStatus::Failed);
-    first.message = Some(reason.to_owned());
-    update.steps = std::iter::once(first)
-        .chain(
-            [
-                "Upload the farhelm binary",
-                "Install the farhelm binary",
-                "Write the per-user launchd job",
-                "Restart the supervisor",
-                "Connect to the supervisor",
-            ]
-            .map(|name| crate::hosts::progress::tests::step(name, StepStatus::Pending)),
-        )
-        .collect();
+    // Confirmation failed before any step could run.
+    update.steps = [
+        "Create directories",
+        "Upload the farhelm binary",
+        "Install the farhelm binary",
+        "Write the per-user launchd job",
+        "Restart the supervisor",
+        "Connect to the supervisor",
+    ]
+    .map(|name| crate::hosts::progress::tests::step(name, StepStatus::Pending))
+    .into();
     update.message = Some(reason.to_owned());
     hosts_panel_scene_with(state, vec![hosts(&listed), progress(&[update])], true, cx);
 }

@@ -568,11 +568,6 @@ impl BackendFailure {
             .unwrap_or(&self.stderr)
     }
 
-    /// A step's retry advice must leave the last line of output intact.
-    pub(super) fn has_detail(&self) -> bool {
-        !self.detail().is_empty()
-    }
-
     /// Keep the lines of a step's explanation in the setup dialog and Hosts.
     /// When startup advice accompanies an SSH failure, put it below SSH's
     /// diagnostic, with any quoted shell output on a line between them.

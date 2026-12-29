@@ -1191,7 +1191,7 @@ impl HostsPanel {
                     .provisioning_warning
                     .as_ref()
                     .map_or(&[][..], |warning| warning.warnings.as_slice());
-                progress::run_section(id, run, warnings, collapse, pulse, palette)
+                progress::run_section(id, &name, run, warnings, collapse, pulse, palette)
             });
         let refusals = [
             ("host-error", input.refusal),

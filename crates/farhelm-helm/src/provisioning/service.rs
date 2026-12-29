@@ -3556,7 +3556,7 @@ impl ProvisioningService {
                 }
             }
             if changed {
-                // Only a completed run summarizes warnings. On failure
+                // A completed summary can contain stale warnings. On failure
                 // this field explains what stopped the run.
                 if run.status == RunStatus::Completed {
                     run.message = None;
@@ -3666,7 +3666,12 @@ impl ProvisioningService {
                 match checked {
                     Ok(()) => self.finish_use_as_is(host, message, host_write).await,
                     Err(error) => {
-                        self.finish_preflight_failure(host, error.rendered_for_app(), host_write)
+                        let mut message = error.rendered_for_app();
+                        if attach_needs_rerun(&error) {
+                            message.push('\n');
+                            message.push_str(RERUN_ADVICE.trim_start());
+                        }
+                        self.finish_preflight_failure(host, message, host_write)
                             .await
                     }
                 }
@@ -3815,7 +3820,7 @@ impl ProvisioningService {
                             )
                         })?;
                         Ok(Revalidation::UseAsIs(format!(
-                            "a supervisor answered during confirmation (build {build_version}); ADD used it as-is"
+                            "Farhelm found a running supervisor (build {build_version}) and used it without reinstalling."
                         )))
                     }
                     // Same rule for a skewed one: something live owns that
@@ -3847,9 +3852,7 @@ impl ProvisioningService {
                             )
                         })?;
                         Ok(Revalidation::UseAsIs(format!(
-                            "a supervisor answered during confirmation but speaks another protocol \
-                             (build {peer_build}); ADD registered it — use the host's update action \
-                             to bring it to this helm's version"
+                            "Farhelm found an incompatible supervisor (build {peer_build}). Choose Update in this host's menu if it says Needs update. If it says Too new, update Farhelm on this computer."
                         )))
                     }
                     ProbeObservation::OwnedSupervisor { owner, .. } => {
@@ -4448,12 +4451,7 @@ impl ProvisioningService {
     ) {
         self.end_run(host, host_write, |memory| {
             if let Some(run) = memory.runs.get_mut(&host) {
-                run.status = RunStatus::Completed;
-                run.message = Some(message.clone());
-                for step in &mut run.steps {
-                    step.status = StepStatus::Skipped;
-                    step.message = Some(message.clone());
-                }
+                record_discovery(run, message);
             }
         })
         .await;
@@ -4477,7 +4475,7 @@ impl ProvisioningService {
     /// update be accepted beside that one.
     async fn resolve_failed_add_discovery(&self, host: HostId, build_version: &str) {
         let message = format!(
-            "a supervisor answered during recovery (build {build_version}); ADD used it as-is"
+            "Farhelm found a running supervisor (build {build_version}) and skipped installation."
         );
         let mut memory = self.memory.lock().await;
         let Some(run) = memory.runs.get_mut(&host) else {
@@ -4486,14 +4484,7 @@ impl ProvisioningService {
         if run.status != RunStatus::Failed || run.operation != Some(ProvisioningOperation::Add) {
             return;
         }
-        run.status = RunStatus::Completed;
-        run.message = Some(message.clone());
-        for step in &mut run.steps {
-            if step.status != StepStatus::Completed {
-                step.status = StepStatus::Skipped;
-                step.message = Some(message.clone());
-            }
-        }
+        record_discovery(run, message);
         drop(memory);
         self.manager.events().bump();
     }
@@ -4523,11 +4514,8 @@ impl ProvisioningService {
         self.end_run(host, host_write, |memory| {
             if let Some(run) = memory.runs.get_mut(&host) {
                 run.status = RunStatus::Failed;
-                run.message = Some(message.clone());
-                if let Some(step) = run.steps.first_mut() {
-                    step.status = StepStatus::Failed;
-                    step.message = Some(message);
-                }
+                // No action ran. A failed first step would blame a command we never issued.
+                run.message = Some(message);
             }
             self.remember_automatic_failure(memory, host);
         })
@@ -4543,8 +4531,7 @@ impl ProvisioningService {
     /// `prepared` comes from [`Self::prepare_payloads`], which the caller runs
     /// itself because an ordinary run does so before its last checks.
     /// `host_write` goes to [`Self::end_run`], `None` when the caller keeps
-    /// the host's provisioning lock past the plan (a session launch's setup,
-    /// whose launch ends the run).
+    /// the host's provisioning lock past the plan until its own work finishes.
     async fn execute_actions(
         &self,
         host: HostId,
@@ -4668,30 +4655,32 @@ impl ProvisioningService {
         error: BackendFailure,
         host_write: Option<ProvisionLockGuard>,
     ) {
-        // A command on the last line of stderr must stay copyable. Appending
-        // the remedy to that line would make it part of the command.
-        let detail = error.rendered_for_app();
-        let gap = if error.has_detail() {
-            "\n"
-        } else {
-            farhelm_proto::text::sentence_gap(&detail)
+        // A failed step and its headline describe one outcome. Publish them
+        // together so the row never has to infer the step from the error text.
+        let advice = match operation {
+            ProvisioningOperation::Uninstall => {
+                " Choose Uninstall in this host's menu to try again."
+            }
+            ProvisioningOperation::Add | ProvisioningOperation::Update
+                if matches!(action, ProvisioningAction::AttachSupervisor)
+                    && !attach_needs_rerun(&error) =>
+            {
+                ""
+            }
+            ProvisioningOperation::Add | ProvisioningOperation::Update => RERUN_ADVICE,
         };
-        let remedy = match operation {
-            ProvisioningOperation::Add => "Run setup again to continue.",
-            ProvisioningOperation::Update => "Try the update again.",
-            ProvisioningOperation::Uninstall => "Choose Uninstall again to continue.",
-        };
-        let message = format!(
-            "step {} ({}) failed: {detail}{gap}{remedy}",
-            index + 1,
-            action.label(),
-        );
-        self.set_step(host, index, StepStatus::Failed, Some(message.clone()))
-            .await;
         self.end_run(host, host_write, |memory| {
             if let Some(run) = memory.runs.get_mut(&host) {
                 run.status = RunStatus::Failed;
-                run.message = Some(message);
+                let detail = error.rendered_for_app();
+                if let Some(step) = run.steps.get_mut(index) {
+                    step.status = StepStatus::Failed;
+                    step.message = Some(detail);
+                    run.message = Some(format!("{} failed.{advice}", step.name));
+                } else {
+                    // Even an incomplete step list must leave a terminal result.
+                    run.message = Some(detail);
+                }
             }
             self.remember_automatic_failure(memory, host);
         })
@@ -4851,7 +4840,7 @@ impl ProvisioningService {
             format!(
                 "Farhelm {} was installed, but the supervisor answering on this host is still \
                  Farhelm {}. Another supervisor on this host (started by hand or by the Farhelm \
-                 app) is still running. Stop it first",
+                 app) is still running. Stop it, then choose Re-run in this host's menu to try again.",
                 peer_text(&installed),
                 peer_text(&build_version),
             )
@@ -5227,6 +5216,33 @@ fn on_checked_peer(
         }
         _ => true,
     }
+}
+
+/// Discovery can finish either a fresh confirmation or a retained failure.
+/// Preserve warnings and completed work, but retire any obsolete diagnosis
+/// with the step that no longer needs to run.
+fn record_discovery(run: &mut ProvisioningView, message: String) {
+    run.status = RunStatus::Completed;
+    run.message = Some(message);
+    for step in &mut run.steps {
+        if !matches!(step.status, StepStatus::Completed | StepStatus::Degraded) {
+            step.status = StepStatus::Skipped;
+            step.message = None;
+        }
+    }
+}
+
+const RERUN_ADVICE: &str = " Choose Re-run in this host's menu to try again.";
+
+/// Only these attach errors lack their own remedy. Match the fixed context,
+/// never host output. Callers without a Re-run action share the same wait.
+fn attach_needs_rerun(error: &BackendFailure) -> bool {
+    matches!(
+        error.context.as_str(),
+        "timed out waiting for the supervisor to connect" | "requesting supervisor attach"
+    ) || error
+        .context
+        .starts_with("Couldn't read your list of hosts: ")
 }
 
 /// Why a setup or Update fails although its own steps went through: the supervisor that answered, or refused, the

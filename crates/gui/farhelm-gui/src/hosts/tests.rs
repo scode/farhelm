@@ -1025,10 +1025,115 @@ fn a_running_setup_opens_its_row_once_and_collapse_folds_it(cx: &mut TestAppCont
     );
 }
 
-/// Why this matters: R-ZCG2R: "Failure opens the row for the step and its reason", whatever the user folded, and
+/// A refusal before installation has no failed step. Copy must still
+/// preserve the lines the user sees, including escaped controls.
+#[gpui::test]
+fn a_preflight_failure_copies_the_run_error(cx: &mut TestAppContext) {
+    let mut run = setup_run(
+        RunStatus::Failed,
+        [
+            StepStatus::Pending,
+            StepStatus::Pending,
+            StepStatus::Pending,
+        ],
+    );
+    run.message = Some("Check failed\ntry again".into());
+    let (_fake, _, cx) = open_panel(cx, vec![hosts(&reference_hosts()), progress(&[run])]);
+    let nodes = frame(cx);
+    assert!(node(&nodes, "host-step-3-0-message").is_none());
+    assert_eq!(
+        label(&nodes, "host-run-message-3"),
+        "Check failed\ntry again"
+    );
+    test_support::click(cx, "host-copy-run-3");
+    assert_eq!(
+        cx.read_from_clipboard()
+            .and_then(|item| item.text())
+            .as_deref(),
+        Some("Check failed\ntry again")
+    );
+}
+
+/// A prepared sandbox can repeat the step error on the run. Even then
+/// the panel shows the error once and keeps the step's Copy action.
+#[gpui::test]
+fn a_repeated_run_error_leaves_only_the_step(cx: &mut TestAppContext) {
+    let mut run = setup_run(
+        RunStatus::Failed,
+        [StepStatus::Failed, StepStatus::Pending, StepStatus::Pending],
+    );
+    run.message = Some("No space".into());
+    run.steps[0].message = run.message.clone();
+    let (_fake, _, cx) = open_panel(cx, vec![hosts(&reference_hosts()), progress(&[run])]);
+    let nodes = frame(cx);
+    assert_eq!(label(&nodes, "host-step-3-0-message"), "No space");
+    assert!(node(&nodes, "host-run-message-3").is_none());
+    assert!(node(&nodes, "host-copy-run-3").is_some());
+}
+
+/// Discovery skips the planned installation. Without the run's explanation
+/// the user would see a completed setup with no work done.
+#[gpui::test]
+fn discovery_explains_why_setup_was_skipped(cx: &mut TestAppContext) {
+    let mut run = setup_run(RunStatus::Completed, [const { StepStatus::Skipped }; 3]);
+    let reason = "Farhelm reconnected to the running supervisor (build 1.0) without reinstalling.";
+    run.message = Some(reason.into());
+    let (_fake, _, cx) = open_panel(cx, vec![hosts(&reference_hosts()), progress(&[run])]);
+    test_support::click(cx, "host-details-toggle");
+    assert_eq!(label(&frame(cx), "host-run-message-3"), reason);
+}
+
+/// Joined advice must not double the step warnings. With saved advice
+/// the host owns both messages even after dismissal. Without it the steps do.
+#[gpui::test]
+fn two_setup_warnings_each_appear_once(cx: &mut TestAppContext) {
+    let mut run = setup_run(
+        RunStatus::Completed,
+        [
+            StepStatus::Degraded,
+            StepStatus::Degraded,
+            StepStatus::Completed,
+        ],
+    );
+    let warnings = vec![
+        "Enable lingering".to_owned(),
+        "Check permissions".to_owned(),
+    ];
+    run.message = Some(warnings.join("; "));
+    for (step, text) in run.steps.iter_mut().zip(&warnings) {
+        step.message = Some(text.clone());
+    }
+    let mut row = host(3, "ssh", connected());
+    let (mut fake, _, cx) = open_panel(
+        cx,
+        vec![hosts(std::slice::from_ref(&row)), progress(&[run])],
+    );
+    test_support::click(cx, "host-details-toggle");
+    for dismissed in [None, Some(false), Some(true)] {
+        if let Some(dismissed) = dismissed {
+            row.provisioning_warning = Some(farhelm_proto::provisioning::ProvisioningWarning {
+                operation: ProvisioningOperation::Add,
+                warnings: warnings.clone(),
+                dismissed,
+            });
+            push(&mut fake, hosts(std::slice::from_ref(&row)), cx);
+        }
+        let nodes = frame(cx);
+        assert!(node(&nodes, "host-run-message-3").is_none());
+        for text in &warnings {
+            assert_eq!(
+                painted(&nodes).matches(text.as_str()).count(),
+                1,
+                "{text}, dismissed={dismissed:?}"
+            );
+        }
+    }
+}
+
+/// Why this matters: R-ZCG2R: "Failure opens the row for its reason", whatever the user folded, and
 /// the drive of the first Add host port found a failed setup's reason ("disk full") shown nowhere. Specified: a running
 /// setup the user folded, once pushed failed with its step's reason and the run's message, opens its row with
-/// "Host setup Failed" and no Collapse. Both messages keep line breaks, even blank lines, without
+/// "Host setup Failed" and no Collapse. Copy preserves line breaks, even blank lines, without
 /// letting host control characters change the direction of the next line.
 #[gpui::test]
 fn a_failed_setup_opens_its_row_with_the_step_and_the_reason(cx: &mut TestAppContext) {
@@ -1062,7 +1167,9 @@ fn a_failed_setup_opens_its_row_with_the_step_and_the_reason(cx: &mut TestAppCon
         ],
     );
     failed.steps[1].message = Some("disk full\n\nremove \"old\"\u{202e}".into());
-    failed.message = Some("step 2 (install-farhelm) failed: disk full\ntry again".into());
+    failed.message = Some(
+        "Install the farhelm binary failed. Choose Re-run in this host's menu to try again.".into(),
+    );
     push_run(&mut fake, &failed, cx);
     let nodes = frame(cx);
     assert_eq!(label(&nodes, "host-run-title-3"), "Host setup Failed");
@@ -1076,11 +1183,18 @@ fn a_failed_setup_opens_its_row_with_the_step_and_the_reason(cx: &mut TestAppCon
     );
     assert_eq!(
         label(&nodes, "host-run-message-3"),
-        "step 2 (install-farhelm) failed: disk full\ntry again"
+        "Install the farhelm binary failed. Choose Re-run in this host's menu to try again."
     );
     assert!(
         node(&nodes, "host-run-fold-3").is_none(),
         "a failure cannot be folded"
+    );
+    test_support::click(cx, "host-copy-run-3");
+    assert_eq!(
+        cx.read_from_clipboard()
+            .and_then(|item| item.text())
+            .as_deref(),
+        Some(label(&nodes, "host-step-3-1-message").as_str())
     );
     assert_eq!(label(&nodes, "host-status-3"), "Connected");
     assert!(!details(&nodes, 3).is_empty(), "the row's details show too");

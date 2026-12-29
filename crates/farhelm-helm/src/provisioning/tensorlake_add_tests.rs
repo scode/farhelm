@@ -5285,3 +5285,33 @@ async fn an_import_committed_while_an_add_is_probed_refuses_the_skipped_answer()
     assert!(skip_authorized, "premise: this offer may be skipped");
     assert_import_refuses_offer(&f, probe_id, SetupConsent::Skipped).await;
 }
+
+/// The connection check is shared with SSH setup. Neither a prepared
+/// Add nor a session launch should inherit that host menu's remedy.
+#[farhelm_testtrace::test]
+async fn sandbox_attach_timeout_has_no_ssh_rerun_advice() {
+    const TIMEOUT: &str = "timed out waiting for the supervisor to connect";
+    for launch in [false, true] {
+        let mut f = fixture(false).await;
+        f.seed_prepared().await;
+        if launch {
+            f.bind_session_launch().await;
+        }
+        f.backend_config(serde_json::json!({"default": {
+            "fail_action": "attach-supervisor", "message": TIMEOUT, "fail_with_diagnosis": true,
+        }}));
+        let view = if launch {
+            let (host, run) = f.admitted(true).await;
+            f.launch_outcome(host, &run).await
+        } else {
+            let accepted = f.add().await;
+            f.finish(accepted.host_id).await
+        };
+        assert_eq!(view.status, RunStatus::Failed, "{view:?}");
+        let message = view.message.as_deref().unwrap();
+        assert!(
+            message.contains(TIMEOUT) && !message.contains("Re-run"),
+            "{view:?}"
+        );
+    }
+}
