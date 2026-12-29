@@ -125,11 +125,12 @@ part.
 - R-XAP08: Cursor and OpenCode named starts do not gain a later plain Restart.
 - R-JY2D3: Unreliable heuristics such as correlating vendor files with a launch are not supported; checking the exact
   file a report names is verification, not identification.
-- R-S249S: A launch with no accepted report has no captured identity and refuses Restart (pointing to Replace / Replace
-  with, R-2RVX3), including after a fresh Claude start clears capture (R-XV9Y4, Grok/Antigravity notes and R-1DHJ0 in
-  detail). Before showing a new Codex (Farhelm) root, including after `/clear`, durably withdraw any previous capture
-  for that run. Keep Restart unavailable until Codex accepts or completes the first user turn or a cold read verifies
-  the root. Confirmation cannot guarantee that Codex has flushed the record.
+- R-S249S: A launch with no accepted report has no captured identity and refuses Restart (pointing to Restart with…
+  where the launch is known to offer it, then to Replace / Replace with, R-2RVX3), including after a fresh Claude start
+  clears capture (R-XV9Y4, Grok/Antigravity notes and R-1DHJ0 in detail). Before showing a new Codex (Farhelm) root,
+  including after `/clear`, durably withdraw any previous capture for that run. Keep Restart unavailable until Codex
+  accepts or completes the first user turn or a cold read verifies the root. Confirmation cannot guarantee that Codex
+  has flushed the record.
 - R-SMPC8: Identities stored by earlier versions remain usable under the same per-type Resume rules, whatever their
   source. Old Grok additionally requires proof that unified Grok can reopen that conversation using the unchanged stored
   command and permissions.
@@ -716,6 +717,11 @@ to Replace with instead. The setup explanation directs a session without setup t
 start, gives the reason for a failed setup, or explains the normal timing while the agent is still running. Antigravity
 (TUI) normally reports after the first prompt. Grok Build 2.x normally reports its ID at startup. Restart needs the
 saved records too, normally after the first reply for a new conversation or on load for a saved one.
+
+An agent launch with a stored resume command can still be restarted on a conversation the user names (R-0B625), so the
+refusal names Restart with… before Replace, whatever the reason for the missing report (R-1DHJ0, R-C34JG). Command and
+legacy launches and old Grok get no such pointer. The supervisor cannot see whether a custom agent's registration still
+supports resumption, so its own refusal leaves the pointer out there.
 
 The run a fresh Claude Restart started (R-KFY26) is such a launch until its own report arrives, because the fresh start
 clears the preceding run's capture (R-XV9Y4). A new run that never reports (its conversation hooks are off, say) but

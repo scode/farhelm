@@ -3,7 +3,7 @@
 [Effort brief](../user-experience-tweaks.md)
 
 - [Agent commands](#agent-commands) (4)
-- [Agent setup and restart](#agent-setup-and-restart) (9)
+- [Agent setup and restart](#agent-setup-and-restart) (8)
 - [Checkouts and trash](#checkouts-and-trash) (7)
 - [Containers and sandboxes](#containers-and-sandboxes) (18)
 - [Conversations and agent activity](#conversations-and-agent-activity) (22)
@@ -50,10 +50,6 @@
 - [`replace-with-setup-answers-say-launch.md`](replace-with-setup-answers-say-launch.md) — In Replace with, the Restart
   setup question offers Set up and launch and Launch without, although both start the new session and delete the old
   one.
-
-- [`uncaptured-restart-hides-restart-with.md`](uncaptured-restart-hides-restart-with.md) — When Farhelm did not capture
-  a terminal agent's conversation, every message offers only Replace, although Restart with can reopen the conversation
-  by its ID.
 
 - [`reporter-setup-failure-gives-no-cause.md`](reporter-setup-failure-gives-no-cause.md) — When Farhelm cannot set up
   tracking for a Pi or OMP session, the notification says Restart won't work but gives neither the cause, which Farhelm

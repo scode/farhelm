@@ -202,7 +202,7 @@ fn an_interrupted_session_opens_on_its_card_with_no_terminal(cx: &mut TestAppCon
 }
 
 /// An interruption explains the lost terminal. Keep that separate from the known launch
-/// decision that prevents resuming, even when the recovery card speaks both on focus.
+/// decision that prevents automatic resumption. The card must still point to a named conversation before Replace.
 #[gpui::test]
 fn an_interrupted_session_explains_the_tracking_skip(cx: &mut TestAppContext) {
     use farhelm_proto::ui_channel::Collection;
@@ -226,10 +226,15 @@ fn an_interrupted_session_explains_the_tracking_skip(cx: &mut TestAppContext) {
         "reboot",
         "Codex",
         "FARHELM_AGENT_HOOKS",
+        "choose Restart with… in the Restart menu and enter the conversation ID",
         "Replace starts the session over",
     ] {
         assert!(name.contains(words), "missing {words} in {name}");
     }
+    assert!(
+        name.find("Restart with…").unwrap() < name.find("Replace").unwrap(),
+        "{name}"
+    );
     assert!(
         !name.contains("feedback") && !name.contains("first prompt"),
         "{name}"
@@ -261,7 +266,8 @@ fn the_recovery_card_isolates_and_names_a_failed_hook_reason(cx: &mut TestAppCon
     let name = label_of(main.cx, CARD).expect("the card is named by its explanation");
     assert!(
         name.contains(
-            "Farhelm could not set up its Antigravity conversation hooks (تعذّر<U+202E>). Replace starts the session over."
+            "Farhelm could not set up its Antigravity conversation hooks (تعذّر<U+202E>). To reopen the conversation, \
+             choose Restart with… in the Restart menu and enter the conversation ID. Replace starts the session over."
         )
     );
     assert!(!name.contains(['\u{2066}', '\u{2069}', '\u{202e}']));
@@ -284,16 +290,8 @@ fn the_recovery_card_isolates_and_names_a_failed_hook_reason(cx: &mut TestAppCon
 /// captured", which is false for a session that kept an earlier run's capture), invites feedback, and names Restart
 /// with before Replace, since naming a conversation there can be the way back to one a failed Restart kept while
 /// Replace starts over. The card has no Restart with of its own, so the pointer names the Restart menu, and that is
-/// only honest while the header row holding that menu is drawn above the card. A terminal agent's card must keep its
-/// words.
-///
-/// Specified: with interrupted sessions `a` (Antigravity (Farhelm) launch, no resume command) and `b` (Claude), both
-/// offered `not_captured`, `a`'s card is named "A host reboot or a Farhelm update ended this session's agent. Farhelm
-/// will wait for you to choose Replace — Farhelm has no conversation it can resume for this Antigravity (Farhelm)
-/// session;" then the Restart with pointer (naming the Restart menu and the launch condition), ", and Replace starts
-/// the session over." and the "If you expected Restart here" invitation, and the Restart menu's caret is drawn above
-/// the card. Opening `b` shows Claude's "never captured … can't resume it; Replace starts the session over." with no
-/// pointer, and the same invitation.
+/// only honest while the header row holding that menu is drawn above the card. Claude also gets a pointer,
+/// with the ended-session explanation and without the direct agent's caveat about an earlier error.
 #[gpui::test]
 fn a_direct_agents_recovery_card_points_to_restart_with_before_replace(cx: &mut TestAppContext) {
     use farhelm_proto::ui_channel::Collection;
@@ -321,7 +319,7 @@ fn a_direct_agents_recovery_card_points_to_restart_with_before_replace(cx: &mut 
         row.value["restart_offer"] = json!("not_captured");
     }
     let main = open_main(cx, state);
-    let lead = "A host reboot or a Farhelm update ended this session's agent. Choose Replace to continue — ";
+    let lead = "A host reboot or a Farhelm update ended this session's agent. ";
     let invitation =
         " (If you expected Restart here, please send feedback from the Help (?) menu.)";
     assert_eq!(
@@ -332,7 +330,7 @@ fn a_direct_agents_recovery_card_points_to_restart_with_before_replace(cx: &mut 
     assert_eq!(
         label_of(main.cx, CARD),
         Some(format!(
-            "{lead}Farhelm doesn't have a conversation to resume for this Antigravity (Farhelm) session. Open the Restart \
+            "{lead}Choose Replace to continue — Farhelm doesn't have a conversation to resume for this Antigravity (Farhelm) session. Open the Restart \
              menu and choose Restart with… to enter a conversation ID with an agent that can continue it (if an \
              earlier start or restart failed, its error message includes the ID), or Replace starts the session \
              over.{invitation}"
@@ -352,7 +350,8 @@ fn a_direct_agents_recovery_card_points_to_restart_with_before_replace(cx: &mut 
     assert_eq!(
         label_of(main.cx, CARD),
         Some(format!(
-            "{lead}Farhelm never captured this Claude session's conversation, so Restart can't resume it; Replace \
+            "{lead}Farhelm never captured this Claude session's conversation, so Restart can't resume it. \
+             To reopen the conversation, choose Restart with… in the Restart menu and enter the conversation ID. Replace \
              starts the session over.{invitation}"
         ))
     );

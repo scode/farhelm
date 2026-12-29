@@ -130,18 +130,21 @@ filters in the session-list part, and the terminal's own behavior in the termina
 - R-C4V0D: Panes narrower than 650px may clip the top row, which never wraps.
 - R-46TP5: Restart and its menu's matching entries are greyed out when the session cannot resume its conversation, with
   tooltips and accessible descriptions giving the specific reason (an independently available Restart with stays
-  available: R-CTR2H).
+  available: R-CTR2H). For agents without conversation reporting, point to an available Restart with… before Replace.
 - R-1DHJ0: When missing capture blocks resume after a known tracking skip, Restart and Restart with… name the agent and
   the launch's cause even after reopening, without timing or a feedback invitation. A missing resume command takes
   precedence (R-46TP5). For other reporting terminal agents give normal timing while running or the ended-session
   reason, and invite feedback, subject to the persistent setup and old Grok exceptions in R-S249S and the Grok
-  saved-records case below. Direct agents point to Restart with… and include the listed unsaved ID when none was saved,
-  even across pending or failed starts. Incompatible old Grok sessions point to Replace with where available. Give no
-  timing for direct agents or incompatible old Grok sessions. Keep the feedback invitation for both as detailed below.
+  saved-records case below. Where Restart with… is offered without a captured conversation (R-0B625), a terminal agent's
+  explanation also points to it before Replace (detail). Direct agents point to Restart with… and include the listed
+  unsaved ID when none was saved, even across pending or failed starts. Incompatible old Grok sessions point to Replace
+  with where available. Give no timing for direct agents or incompatible old Grok sessions. Keep the feedback invitation
+  for both as detailed below.
 - R-C34JG: When missing capture blocks resume after a known tracking skip (R-1DHJ0), the supervisor gives the same cause
   as Restart, including to agents, without timing or feedback. General agent instructions keep the normal timing.
   Otherwise supervisor refusals and agent instructions match the UI's timing or old-Grok 2.x compatibility explanation
-  without the feedback invitation, and refusals also its reason for an ended Grok Build 2.x session. For a direct agent,
+  without the feedback invitation, and refusals also its reason for an ended Grok Build 2.x session. Refusals also give
+  a terminal agent's pointer to Restart with… (R-1DHJ0), except for a custom agent (detail). For a direct agent,
   refusals name the kept conversation (R-A6JEC) or a recordable unsaved one last seen before its agent host went (even
   across pending or failed starts) or read from an earlier launch's agent host, beside any saved one (R-BQ832, detail).
 - R-CTR2H: An unavailable plain Restart does not hide an independently available Restart with; the menu stays available
@@ -606,7 +609,8 @@ enforced_by: review
 
 R-3XDE5 says when Restart is unavailable. Its tooltips and accessible descriptions explain the specific reason, such as
 an agent type without conversation reporting, a command launch that declared no agent type or did not opt into Resume,
-or a conversation not captured yet.
+or a conversation not captured yet. Where Restart with… is still offered for an agent without conversation reporting
+(R-0B625), the explanation points to it before Replace.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::restart_says_why_it_is_unavailable_and_sends_nothing
@@ -631,6 +635,13 @@ prompt is submitted), and an ended session's explanation says its conversation w
 2.x session's says instead that Farhelm couldn't find a saved conversation to resume, because Grok can have reported the
 conversation while only the check of its saved records failed. These ordinary timing and ended-session explanations
 invite the user to send feedback if that is not what happened.
+
+Where Restart with… is offered for a terminal agent without a captured conversation (R-0B625), the explanation says,
+before Replace, that Restart with… in the Restart menu can reopen the conversation, using the agent's own name for its
+selector (R-QD59H). This also applies after a tracking skip or a setup reason. A Command, legacy, shell or old Grok
+launch gets no pointer, and neither does a custom agent whose registration is known to be deleted or to lack resumption.
+While that registration is unread the pointer stays, as Restart with… does. The pointer changes neither the timing nor
+whether feedback is invited.
 
 A directly integrated agent's explanation names the agent, says Farhelm has no conversation it can resume for the
 session, and says that Restart with… in the Restart menu can restart the session on a conversation named by ID, with a
@@ -667,6 +678,10 @@ Restart, including to agents, without timing or feedback. General agent instruct
 
 Otherwise, a conversation-reporting agent other than a directly integrated one uses the same timing as the UI
 explanation of R-1DHJ0. For an ended Grok Build 2.x session, the supervisor's refusal gives the same reason as the UI.
+
+Where the UI points a terminal agent to Restart with… (R-1DHJ0), the supervisor's refusal does too, before Replace,
+saying that it is in the app. A custom agent's refusal leaves the pointer out, because only the helm knows whether its
+registration still supports resumption. General agent instructions do not change.
 
 A directly integrated agent's refusal states no timing. When the session kept a conversation its current run cannot
 continue, the refusal names that conversation (`crates/farhelm-supervisor/src/direct_agent`, R-A6JEC). When an unnamed
