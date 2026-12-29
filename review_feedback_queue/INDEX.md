@@ -30,10 +30,6 @@ consequences.
 - [`trailing-guarded-desktop-stop-accept-turn.md`](trailing-guarded-desktop-stop-accept-turn.md) — Stopping an idle
   direct agent without confirming work can end a prompt the session accepts while Stop is pending.
 
-- [`trailing-clearing-blank-screen-evicts-resize.md`](trailing-clearing-blank-screen-evicts-resize.md) — After shrinking
-  a full terminal onto a blank last row, a program clearing the already blank screen can permanently discard older
-  output. Reconnecting can make lines disappear.
-
 - [`trailing-repeated-primary-screen-redraws-across.md`](trailing-repeated-primary-screen-redraws-across.md) — Older
   output kept during resizing can disappear on supervisor restart even when the entire checkpoint fits and no output
   scrolled.

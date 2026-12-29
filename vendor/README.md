@@ -548,7 +548,7 @@ records" after the records).
 - Why Farhelm needs it: the grid stream sends scrollback to viewers as appended ranges.
 - Upstream code: `alacritty_terminal/src/grid/mod.rs`, `Grid::scroll_up` and `Grid::clear_history`.
 - Patch hunks (`alacritty_terminal`): `grid/mod.rs` `@@ -135,6 +198,30 @@`, `@@ -147,9 +234,99 @@`,
-  `@@ -270,6 +447,11 @@`, `@@ -381,6 +574,15 @@`. The tests in `term/mod.rs` `@@ -3299,4 +3835,1087 @@`.
+  `@@ -270,6 +447,11 @@`, `@@ -381,6 +577,15 @@`. The tests in `term/mod.rs` `@@ -3299,4 +3835,1087 @@`.
 - Tests: `term::tests::history_counters`, `term::tests::history_counters_clear_and_reset` (vendored).
 - Upstream status: not yet reported. Upstreamable as is: additive. Checked against alacritty `aecf0f6` on 2026-11-03:
   still missing.
@@ -1157,7 +1157,7 @@ limit. Discarding all of them could force the very next scroll to allocate anoth
 The supervisor opts into this policy. See the emulator's `tests/history.rs`, `tests/snapshot.rs` and `tests/memory.rs`.
 The patch shares the counter fields, initialization and clear hunks above. Remaining hunks follow.
 
-- `grid/mod.rs` `@@ -19,6 +23,65 @@`, `@@ -293,6 +475,15 @@`, `@@ -302,6 +493,8 @@`.
+- `grid/mod.rs` `@@ -19,6 +23,65 @@`, `@@ -293,6 +475,18 @@`, `@@ -302,6 +496,8 @@`.
 - `grid/resize.rs` `@@ -19,6 +22,12 @@`, `@@ -26,13 +35,24 @@`, `@@ -98,7 +118,8 @@`, `@@ -128,6 +149,10 @@`,
   `@@ -206,6 +231,9 @@`, `@@ -232,6 +260,10 @@`, `@@ -242,7 +274,8 @@`, `@@ -256,6 +289,8 @@`, `@@ -280,12 +315,29 @@`
   (before the one-column fix).

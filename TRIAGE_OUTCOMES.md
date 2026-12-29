@@ -1,26 +1,5 @@
 # Triage outcomes
 
-## trailing-clearing-blank-screen-evicts-resize.md
-
-- Outcome: `fix code`
-- Assessment: Confirmed on main (`2f226eacb`) by reading `vendor/alacritty_terminal/src/grid/mod.rs:449-520`,
-  `crates/farhelm-supervisor/src/grid_output.rs:760-767, 1049-1064`, and `service/grid_stream.rs:849-850`, not
-  reproduced. After shrinking a full terminal onto a blank viewport, `clear_viewport` (`CSI 2 J`) calls
-  `scroll_up(&region, 0)`, which still calls `account_history(budget, 0, limit)` and evicts resize-kept scrollback
-  surplus without incrementing `lines_scrolled_into_history`, leaving attached viewers holding stale lines until
-  reattach. Contradicts `CONTRACT/session-view.md` R-KXZG3 ("If shrinking the screen pushes more into history than fits,
-  keep it until output scrolls again.") and `CONTRACT/terminal-core.md` R-1Q9ZE ("The viewer drops the same oldest rows
-  as the host when output displaces them."). Bucket: `highest`.
-- Decision: Recorded on 2026-12-28 without asking, under `review_feedback_queue/.agents/triage.md`, "Preparing each
-  item": R-KXZG3 and R-1Q9ZE state the required behavior directly with no `open-question:`, HEAD contradicts them, and
-  the fix follows directly.
-- Completion criteria: Skip history budget accounting in `vendor/alacritty_terminal/src/grid/mod.rs` (`Grid::scroll_up`)
-  when `positions == 0`, update its patch file under `vendor/`, and add regression tests covering a full-history height
-  shrink onto a blank screen followed by `CSI 2 J` on both an attached viewer and reattach. If this takes more than
-  about 100 lines of diff (code, tests, and docs, not counting `TRIAGE_OUTCOMES.md`, the queue removal, or the changelog
-  fragment), block and bring the item back to the user.
-- Execution: planned in `plans/queue/resize-scrollback-surplus.md`
-
 ## trailing-ctrl-cancel-turn-commands-blocking.md
 
 - Outcome: `fix code`

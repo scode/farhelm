@@ -19,7 +19,7 @@ index f0266e1..f3767be 100644
      "dep:serde",
      "bitflags/serde",
 diff --git a/alacritty_terminal/src/grid/mod.rs b/alacritty_terminal/src/grid/mod.rs
-index 4e394d9..7cfd8ca 100644
+index 4e394d9..8eb6bf0 100644
 --- a/alacritty_terminal/src/grid/mod.rs
 +++ b/alacritty_terminal/src/grid/mod.rs
 @@ -1,3 +1,7 @@
@@ -239,23 +239,26 @@ index 4e394d9..7cfd8ca 100644
              // Create scrollback for the new lines.
              self.increase_scroll_limit(positions);
  
-@@ -293,6 +475,15 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
+@@ -293,6 +475,18 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
              for i in (region.end.0..screen_lines).rev().map(Line::from) {
                  self.raw.swap(i, i - positions);
              }
-+            // Farhelm patch: account for actual output only. Resize takes the budget out.
-+            if let Some(budget) = self.budget.take() {
-+                let limit = budget.limit;
-+                self.account_history(budget, positions, limit);
-+            } else if self.compact_replay {
-+                for i in 1..=positions.min(self.history_size()) {
-+                    self.raw[Line(-(i as i32))].compact();
++            // Farhelm patch: resize takes the budget out. Clearing a blank screen
++            // scrolls no lines, so it must leave that resize surplus intact.
++            if positions > 0 {
++                if let Some(budget) = self.budget.take() {
++                    let limit = budget.limit;
++                    self.account_history(budget, positions, limit);
++                } else if self.compact_replay {
++                    for i in 1..=positions.min(self.history_size()) {
++                        self.raw[Line(-(i as i32))].compact();
++                    }
 +                }
 +            }
          } else {
              // Rotate lines without moving anything into history.
              for i in (region.start.0..region.end.0 - positions as i32).map(Line::from) {
-@@ -302,6 +493,8 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
+@@ -302,6 +496,8 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
  
          // Ensure all new lines are fully cleared.
          for i in (region.end.0 - positions as i32..region.end.0).map(Line::from) {
@@ -264,7 +267,7 @@ index 4e394d9..7cfd8ca 100644
              self.raw[i].reset(&self.cursor.template);
          }
      }
-@@ -381,6 +574,15 @@ impl<T> Grid<T> {
+@@ -381,6 +577,15 @@ impl<T> Grid<T> {
  
      #[inline]
      pub fn clear_history(&mut self) {
