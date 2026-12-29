@@ -85943,3 +85943,28 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: change `mvnyykyuwmtlzwlwomltnzovozytvvyx`, bookmark
   `plan/quit-tunnel-warning-timer/02-pre-paint-tunnel-expiry`,
   [#7266](https://github.com/scode/farhelm/pull/7266/changes).
+
+## trailing-first-uncovered-frame-leave-focus.md
+
+- Outcome: `fix code`
+- Assessment: Confirmed on main (`2f226eacb`) by reading `crates/gui/farhelm-gui/src/focus.rs:1346-1366, 2772-2799`,
+  `layers.rs:1954-1966`, `session_list/marking.rs:1098-1122`, and `session_list/bulk.rs:1308-1345`, not reproduced. When
+  a card warning closes back to a persistent focus handle (such as the marked-session bar's **Delete**) whose `discards`
+  flag flips from `false` to `true` on the first uncovered frame (e.g., an asking row drops out leaving only an unasked
+  stopped session with a draft), `settle_home` sees `is_drawn(&focused)` is still true and clears `card_return` without
+  rechecking `discards(&focused, window, cx)`. Contradicts `CONTRACT/keyboard-focus.md` R-DK175 and
+  `crates/gui/farhelm-gui/src/layers/CONTRACT.md` R-EN4P4 ("Use the same safe order when a warning opened from a card
+  would return to a control that discards unsaved work, withdraws unsent answers or deletes a kept recording, including
+  in an editor or on the page."). Bucket: `highest`.
+- Decision: Recorded on 2026-12-28 without asking, under `review_feedback_queue/.agents/triage.md`, "Preparing each
+  item": R-DK175 and R-EN4P4 state the required behavior directly with no `open-question:`, HEAD contradicts them, and
+  the fix follows directly.
+- Completion criteria: When `settle_home` settles a `CardReturn` with `check_discard == true` on a still-drawn focus
+  handle, recheck `discards(&focused, window, cx)` and move focus safely via `return_from_card` if it now discards work;
+  add a regression test covering a marked-session **Delete** button flipping `discards` to `true` on the first uncovered
+  frame after a tunnel warning closes. If this takes more than about 100 lines of diff (code, tests, and docs, not
+  counting `TRIAGE_OUTCOMES.md`, the queue removal, or the changelog fragment), block and bring the item back to the
+  user.
+- Execution: change `tptqxkyouurqxzqzlurtnovzmqzmznwy`, bookmark
+  `plan/quit-tunnel-warning-timer/03-first-uncovered-frame-discard-flip`,
+  [#7267](https://github.com/scode/farhelm/pull/7267/changes).

@@ -694,8 +694,8 @@ pub struct WindowFocus {
     /// The last page control, kept through a visit to the cards and layers opened from them. Remember
     /// it on the page because a screen reader can enter the region without going through [`apply`].
     pre_card_focus: Option<WeakFocusHandle>,
-    /// Until a frame draws the return to a card or the safe return from its dialog, losing that control
-    /// is still part of the close (R-EN4P4). Ordinary nearest-control recovery could pick Delete.
+    /// Keep the return policy through the first uncovered frame (R-EN4P4). Ordinary recovery could
+    /// pick Delete, and even the same button may now delete without asking.
     card_return: Option<CardReturn>,
     /// The [`scroll_region`]s around the element being prepared, innermost last. Filled and emptied within each region's
     /// own prepaint, so it is empty between frames; a control recorded while it is not empty sits in its last entry.
@@ -1323,7 +1323,8 @@ fn resting_place(window: &Window, cx: &App) -> Option<FocusHandle> {
 /// After every frame: a window whose focus rests on its root (or on nothing) while no layer that holds focus is open,
 /// and whose home that frame drew, sends focus home. This is how focus reaches a home that was not drawn when focus
 /// last needed a resting place ([`drawn_home`]). The interrupted card can take focus on its first frame, and Start a
-/// session can take it once enabled again. A control that still holds focus keeps it.
+/// session can take it once enabled again. A focused control keeps focus unless the first frame after a card
+/// dialog closes reveals a newly discarding action or a safer destination than the container (R-EN4P4).
 ///
 /// GPUI can miss a loss when a control takes focus and disappears between frames with empty focus paths.
 /// Recover if the handle we drew for is still current and the finished frame does not contain it.
@@ -1351,13 +1352,25 @@ fn settle_home(frame_focus: Option<FocusHandle>, window: &mut Window, cx: &mut A
         // prepaint observation in `root` still reads the frame before the layer closed.
         if let Some(focused) = frame_focus
             && let Some(state) = state(window, cx)
-            && state
+            && let Some(returned) = state
                 .read(cx)
                 .card_return
                 .as_ref()
-                .is_some_and(|returned| returned.target == focused.downgrade())
+                .filter(|returned| returned.target == focused.downgrade())
         {
+            // The marked Delete button can survive while the only row that needed
+            // confirmation disappears. Judge the action drawn for the next Enter.
+            let check_discard = returned.check_discard;
             state.update(cx, |state, _| state.card_return = None);
+            // A question under the warning may also be drawing for the first time.
+            // Only now can a safe return see its Cancel inside the container.
+            let retry = discards(&focused, window, cx)
+                || (!check_discard && layers::top_container(window, cx).as_ref() == Some(&focused));
+            if retry && let Some(target) = card_return_target(Some(focused), None, window, cx) {
+                apply(Move::Recover(&target), window, cx);
+                reveal_focused(window, cx);
+                return;
+            }
         }
         undo_stray_focus(window, cx);
     }
@@ -2428,10 +2441,16 @@ pub(crate) fn is_destructive(handle: &FocusHandle, window: &Window, cx: &App) ->
 
 /// A card warning over an ordinary editor preserves its normal return unless that
 /// destination would immediately lose work. Carry that distinction through the
-/// first frame, when an opener still drawn at close can disappear.
+/// first frame, when an opener still drawn at close can disappear or start discarding work.
 struct CardReturn {
     target: WeakFocusHandle,
     check_discard: bool,
+}
+
+/// Let tests distinguish a changed action on the same button from a replacement button.
+#[cfg(test)]
+pub(crate) fn discards_immediately(handle: &FocusHandle, window: &Window, cx: &App) -> bool {
+    discards(handle, window, cx)
 }
 
 /// A danger button that asks first still qualifies for ordinary warning return.
@@ -2955,7 +2974,7 @@ fn editor_return(
 
 /// Return from an approval card (R-EN4P4). Proximity alone could pick Delete even though the user left the
 /// question on Cancel. Never remember the container as a control either. Enter on it can confirm (R-JM7S7).
-/// R-BTVHC keeps the container fallback unreachable for a question, even while an answer is in flight.
+/// R-BTVHC keeps the container fallback unreachable for a drawn question, even while an answer is in flight.
 fn return_from_card(instead: Option<FocusHandle>, window: &mut Window, cx: &mut App) {
     if let Some(target) = card_return_target(None, instead, window, cx) {
         apply(Move::Recover(&target), window, cx);

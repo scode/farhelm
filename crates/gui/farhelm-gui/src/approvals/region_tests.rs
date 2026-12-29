@@ -3084,12 +3084,17 @@ fn tunnel_over_delete<'a>(
 
 /// Expire the request before GPUI can draw the warning's focus tree. Its start must return to
 /// Cancel, but a deliberate move away from that start must survive the close.
+/// If the question is new too, its first frame must put focus on Cancel.
 #[gpui::test]
 fn tunnel_expiry_before_paint_respects_new_focus(cx: &mut TestAppContext) {
     use farhelm_helm_client::collections::decode_changes;
-    for (moved, expected) in [(false, "prompt-cancel"), (true, "prompt-link")] {
+    for (moved, fresh, expected) in [
+        (false, false, "prompt-cancel"),
+        (true, false, "prompt-link"),
+        (false, true, "prompt-cancel"),
+    ] {
         let mut app = cx.new_app();
-        let (mut helm, cx, delete) =
+        let (mut helm, cx, mut delete) =
             ready_for_tunnel(&mut app, &[tunnel_link()], "prompt-link", false);
         let link = test_support::focused_handle(cx);
         keys(cx, "tab tab");
@@ -3103,6 +3108,17 @@ fn tunnel_expiry_before_paint_respects_new_focus(cx: &mut TestAppContext) {
         })
         .unwrap();
         cx.update(|window, cx| {
+            // A new question can open while the armed card is still on screen.
+            // Neither the question nor the warning has drawn its Cancel yet.
+            if fresh {
+                layers::close(delete, window, cx);
+                let mark = focus::Mark::take(cx);
+                let question = test_support::question("beta");
+                let confirm = |_, _: &mut Window, _: &mut gpui::App| panic!("deleted");
+                delete = crate::prompt::ask(question, None, &mark, confirm, window, cx).unwrap();
+                let question = layers::top_container(window, cx).unwrap();
+                assert!(!question.contains_focused(window, cx));
+            }
             test_support::click_before_redraw(at, window, cx);
             assert!(layers::top_is_above_approval_region(window, cx));
             let container = layers::top_container(window, cx).unwrap();
