@@ -385,7 +385,7 @@ impl Query {
         self.turns.validate(record)?;
         self.replies.validate()?;
         self.tools.validate()?;
-        self.tasks.validate()?;
+        self.tasks.validate(self.tools.last)?;
         Ok(())
     }
 }

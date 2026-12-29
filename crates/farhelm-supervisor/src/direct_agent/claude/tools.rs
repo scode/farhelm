@@ -24,9 +24,28 @@ struct Call {
     owner: String,
     number: u64,
     name: String,
+    /// Only a receipt from this root call establishes which task
+    /// can finish it. Child calls can have the same tool use ID.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    task: Option<Receipt>,
+}
+
+/// Once two receipts disagree, a replay of either can't resolve
+/// the ambiguity. Keep displaying the call until it ends otherwise.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Receipt {
+    Task(String),
+    Conflicting,
 }
 
 impl Call {
+    /// A child can name an unrelated root tool. Only keep a pending
+    /// match if that tool can actually return a task ID.
+    fn accepts_receipt(&self) -> bool {
+        matches!(self.name.as_str(), "Bash" | "Monitor" | "Agent" | "Task")
+    }
+
     /// A saved row can outlive this process and several later
     /// launches. Keep the run tag even when the SDK ID looks unique.
     fn id(&self, run: u64) -> String {
@@ -53,7 +72,7 @@ impl Call {
 #[derive(Debug, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Tools {
-    last: u64,
+    pub(super) last: u64,
     open: VecDeque<Call>,
     results: VecDeque<String>,
 }
@@ -80,6 +99,9 @@ impl Tools {
             if !valid(&c.sdk)
                 || !valid(&c.owner)
                 || !valid(&c.name)
+                || c.task.as_ref().is_some_and(|receipt| {
+                    matches!(receipt, Receipt::Task(s) if !valid(s)) || !c.accepts_receipt()
+                })
                 || !ids.insert(&c.sdk)
                 || c.number <= previous
                 || c.number > self.last
@@ -177,6 +199,7 @@ impl Tools {
             owner: owner.into(),
             number: self.last,
             name: name.into(),
+            task: None,
         };
         let input = &b["input"];
         let (kind, detail) = match name {
@@ -272,6 +295,24 @@ impl Tools {
         }
         let (body, diff_totals, omitted_parts) = fit_body(parts);
         if pending && !failed {
+            if !multiple {
+                let key = match c.name.as_str() {
+                    "Bash" if b["background"] == true => &b["background_task_id"],
+                    "Monitor" => &b["task_id"],
+                    "Agent" | "Task" if b["async_launched"] == true => &b["async_agent_id"],
+                    "Agent" | "Task" => &b["task_id"],
+                    _ => &Value::Null,
+                };
+                if let Some(task) = key.as_str().filter(|s| valid(s)) {
+                    match &c.task {
+                        None => self.open[index].task = Some(Receipt::Task(task.into())),
+                        Some(Receipt::Task(old)) if old != task => {
+                            self.open[index].task = Some(Receipt::Conflicting);
+                        }
+                        _ => {}
+                    }
+                }
+            }
             if !body.is_empty() {
                 out.event(Event::ToolCallUpdated {
                     id,
@@ -305,6 +346,49 @@ impl Tools {
         Ok(())
     }
 
+    /// Capture the local identity before an SDK tool ID can be reused.
+    pub(super) fn notified_call(&self, event: &Value) -> Option<u64> {
+        let sdk = event["tool_use_id"].as_str()?;
+        self.open
+            .iter()
+            .find(|c| c.sdk == sdk && c.accepts_receipt())
+            .map(|c| c.number)
+    }
+
+    /// Keep either half of an outstanding match through task eviction.
+    /// An unrelated notification can share the tool ID until the receipt
+    /// narrows it down to one task.
+    pub(super) fn needs_task(&self, id: &str, call: Option<u64>) -> bool {
+        self.open.iter().any(|c| match &c.task {
+            Some(Receipt::Task(task)) => task == id,
+            Some(Receipt::Conflicting) => false,
+            None => Some(c.number) == call,
+        })
+    }
+
+    /// The receipt and notification can arrive in either order.
+    /// Keep any earlier output and the notification's observation time.
+    pub(super) fn settle(&mut self, run: u64, tasks: &super::tasks::Tasks, out: &mut Effects) {
+        self.open.retain(|c| {
+            let Some(Receipt::Task(id)) = &c.task else {
+                return true;
+            };
+            let Some((outcome, finished_at_ms)) = tasks.outcome(id, c.number) else {
+                return true;
+            };
+            out.event(Event::ToolCallFinished {
+                id: c.id(run),
+                outcome,
+                finished_at_ms,
+                exit_code: None,
+                body: None,
+                diff_totals: None,
+                omitted_parts: 0,
+            });
+            false
+        });
+    }
+
     /// A turn can finish before a background call. Loss of the
     /// Query itself ends all observations, even between turns.
     pub(super) fn end(&mut self, run: u64, out: &mut Effects) {
@@ -318,6 +402,33 @@ impl Tools {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// Ambiguous receipts affect one display row. Repeating the
+    /// first receipt mustn't make it trustworthy again.
+    #[farhelm_testtrace::test]
+    fn conflicting_receipts_stay_unlinked() {
+        let mut tools = Tools::default();
+        let mut out = Effects::default();
+        tools
+            .start(1, "owner", &json!({"name":"Read","id":"read"}), &mut out)
+            .unwrap();
+        assert_eq!(tools.notified_call(&json!({"tool_use_id":"read"})), None);
+        tools
+            .start(1, "owner", &json!({"name":"Monitor","id":"tool"}), &mut out)
+            .unwrap();
+        for id in ["one", "two", "one"] {
+            tools
+                .result(
+                    1,
+                    &json!({"tool_use_id":"tool","task_id":id}),
+                    false,
+                    &mut out,
+                )
+                .unwrap();
+        }
+        assert!(matches!(tools.open[1].task, Some(Receipt::Conflicting)));
+        tools.validate().unwrap();
+    }
 
     /// A replay under a recycled ID mustn't end a later call. Keep
     /// the SDK's error flag even when the text looks like success.

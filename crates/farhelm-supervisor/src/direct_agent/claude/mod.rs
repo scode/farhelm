@@ -348,10 +348,13 @@ impl Query {
         self.confirmed |= self.turns.observe(&event, &self.session, out)?;
         if root {
             if system {
-                self.tasks.observe(&event, out)?;
+                self.tasks.observe_with_tools(&event, &self.tools, out)?;
             }
             self.replies.observe(self.run_tag, &event, out)?;
             self.tools.observe(self.run_tag, &event, out)?;
+            if kind == "user" || (system && event["subtype"] == "task_notification") {
+                self.tools.settle(self.run_tag, &self.tasks, out);
+            }
         }
         Ok(())
     }
@@ -1161,6 +1164,109 @@ pub(crate) mod tests {
                 Event::TurnFinished { .. }
             ]
         ));
+    }
+
+    /// A child can report the same tool use ID. Only a notification
+    /// for the task on the root receipt finishes the row, even when
+    /// the supervisor changes between those two observations.
+    #[farhelm_testtrace::test]
+    fn background_receipt_across_adoption() {
+        use farhelm_proto::direct_agent::{DirectAgentOutput as Event, ToolOutcome};
+        for (name, flags, status, expected) in [
+            (
+                "Bash",
+                json!({"background":true,"background_task_id":"work"}),
+                "failed",
+                ToolOutcome::Failed,
+            ),
+            (
+                "Agent",
+                json!({"async_launched":true,"async_agent_id":"work"}),
+                "completed",
+                ToolOutcome::Completed,
+            ),
+            (
+                "Monitor",
+                json!({"task_id":"work"}),
+                "stopped",
+                ToolOutcome::Cancelled,
+            ),
+        ] {
+            for early in [false, true] {
+                let (plan, mut q) = opening();
+                step(
+                    &mut q,
+                    &plan,
+                    json!({"type":"mode","mode":"auto","refused":false}),
+                );
+                let session = q.session.clone();
+                let start = step(
+                    &mut q,
+                    &plan,
+                    json!({"type":"event","event":{
+                    "type":"assistant","session_id":session,"uuid":"a","blocks":[
+                        {"type":"tool_use","id":"tool","name":name}
+                    ]}}),
+                );
+                let Some(Event::ToolCallStarted { id, .. }) = start.events.last() else {
+                    panic!("expected an open root call");
+                };
+                let mut block = flags.clone();
+                block["type"] = json!("tool_result");
+                block["tool_use_id"] = json!("tool");
+                let receipt = json!({"type":"user","session_id":session,"blocks":[block]});
+                let notice = json!({"type":"system","session_id":session,"subtype":"task_notification",
+                    "task_id":"work","run_id":"1","tool_use_id":"tool","status":status,"uuid":"n"});
+                let mut other = notice.clone();
+                other["task_id"] = json!("child");
+                other["uuid"] = json!("other");
+                let (first, second) = if early {
+                    (&notice, &receipt)
+                } else {
+                    (&receipt, &notice)
+                };
+                let mut before = Effects::observed(40);
+                q.observe(other, &plan, &mut before).unwrap();
+                q.observe(json!({"type":"system","session_id":session,"subtype":"background_tasks_changed",
+                    "tasks":[{"task_id":"work","run_id":"1","task_type":"local_agent"}]}), &plan, &mut before).unwrap();
+                q.observe(first.clone(), &plan, &mut before).unwrap();
+                q.observe(json!({"type":"system","session_id":session,"subtype":"background_tasks_changed",
+                    "tasks":[]}), &plan, &mut before).unwrap();
+                // The original notification may still be in transit
+                // when the next run starts on the same task.
+                q.observe(
+                    json!({"type":"system","session_id":session,"subtype":"task_started",
+                    "task_id":"work","run_id":"2","task_type":"local_agent"}),
+                    &plan,
+                    &mut before,
+                )
+                .unwrap();
+                assert!(
+                    !before
+                        .events
+                        .iter()
+                        .any(|e| matches!(e, Event::ToolCallFinished { .. }))
+                );
+                let mut adopted = restore(&q);
+                adopted.tasks.validate(adopted.tools.last).unwrap();
+                if early {
+                    assert!(adopted.tasks.validate(0).is_err());
+                }
+                adopted.tools.validate().unwrap();
+                let mut after = Effects::observed(50);
+                adopted.observe(second.clone(), &plan, &mut after).unwrap();
+                adopted.observe(notice, &plan, &mut after).unwrap();
+                assert_eq!(adopted.tasks.snapshot().background_count, 1);
+                let mut ends = after
+                    .events
+                    .iter()
+                    .filter(|e| matches!(e, Event::ToolCallFinished { .. }));
+                assert!(matches!(ends.next(), Some(Event::ToolCallFinished {
+                    id: finished, outcome, finished_at_ms: Some(at), exit_code: None, ..
+                }) if finished == id && *outcome == expected && *at == (if early {40} else {50})));
+                assert!(ends.next().is_none());
+            }
+        }
     }
 
     /// Neither a child's result nor a missing session can settle a
