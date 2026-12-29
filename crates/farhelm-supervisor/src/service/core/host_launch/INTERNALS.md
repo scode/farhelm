@@ -31,7 +31,8 @@ CONTRACT.
 - R-KBE93: The automatic tab reap is driven by the host's exit event through the liveness notifier, with no poll; the
   ordinary tick also runs it for closes a busy session put off.
 - R-7FHN1: Automatic tab cleanup is checked under the lifecycle claim before signalling; an old exit observation alone
-  never authorizes ending a shell that is live now. A hidden placeholder found live is listed again.
+  never authorizes ending a shell that is live now. A hidden placeholder found live is listed again. An adopted tab
+  whose socket was removed externally has no such protection (R-EQ4P1).
 
 **Restart's sequence**
 
@@ -230,6 +231,11 @@ process is found but the host cannot answer usefully, the tab returns to the str
 fails, the reap delays the next check on the same backoff (R-P4JPM) without marking the tab, since the mark would
 authorize ending a live shell. If settling confirms the host is gone, a failed sweep marks the tab for cleanup only
 (R-7KBNE).
+
+Removing a live tab's private socket externally is unsupported (R-EQ4P1). No shipped Farhelm code removes a live tab
+host's socket. If someone removes it after adoption, the runtime can report the host gone while its process still runs.
+The placeholder check above does not cover that adopted tab. Automatic cleanup can end its live shell. R-JGQCF describes
+the separate limit on a Stop that leaves `refuse_if_tabs_open` false.
 
 enforced_by: test:crates/farhelm/tests/e2e/host_tabs.rs::a_live_tabs_failed_first_close_is_not_taken_over_by_the_reap,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::closing_a_placeholder_rechecks_an_exit_after_a_failed_sweep,

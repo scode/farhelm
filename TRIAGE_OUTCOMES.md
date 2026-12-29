@@ -378,23 +378,6 @@
   form).
 - Execution: planned in `plans/queue/launcher-yolo-visible-before-enter.md`
 
-## trailing-automatic-cleanup-end-live-adopted.md
-
-- Outcome: `fix spec`
-- Assessment: Partly correct on main (`2f226eacb`): cleanup path confirmed in
-  `crates/farhelm-supervisor/src/service/core/host_tabs.rs:1487-1580, 1762-1820` and
-  `hosts/terminal.rs:2143-2150, 2321-2323`, not run live, but no shipped Farhelm code removes a live tab host's socket
-  file (`CONTRACT/terminal-core.md` R-EQ4P1). Bucket: `other` (listed in `highest`).
-- Decision: One question settled 2 findings: "Live shell tab whose private connection file disappears: should Farhelm
-  keep guarding against killing it, or treat a missing file as unsupported?" The maintainer chose "Treat missing private
-  connection files as unsupported in the specification" on 2026-12-28. For this finding that means `fix spec` (clarify
-  `R-7FHN1` / `R-JGQCF` under `R-EQ4P1`).
-- Completion criteria: Clarify `crates/farhelm-supervisor/src/service/core/host_launch/INTERNALS.md` R-7FHN1 and
-  `crates/farhelm-supervisor/src/service/sweep/CONTRACT.md` R-JGQCF that external removal of a live tab's private socket
-  file is unsupported under `R-EQ4P1` and that automatic cleanup of an already-adopted tab whose socket was externally
-  removed is outside Farhelm's guarantees.
-- Execution: planned in `plans/queue/highest-triage-spec-clarifications.md`
-
 ## trailing-repeated-primary-screen-redraws-across.md
 
 - Outcome: `fix spec+code`
