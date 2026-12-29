@@ -660,9 +660,9 @@ impl CloseRefusal {
     }
 }
 
-/// How a page shown for a close's refusal is scrolled once it is drawn: to its bottom, then, when the refused control
-/// has a focus handle, to that control by the least distance (`focus::reveal_control`, which moves no focus). Both
-/// transfer cards show their outcomes the same way ([`SettingsDialog::show_transfer_outcome`]).
+/// Save, close and a press on a marked section reveal refusals without moving focus. Start at the bottom, then
+/// reveal the control by the least distance (`focus::reveal_control`) if it has a focus handle. Both transfer cards
+/// show their outcomes the same way ([`SettingsDialog::show_transfer_outcome`]).
 ///
 /// Starting from the bottom leaves room for the failure line below the control. A control above the bottom view
 /// lands at the view's top. One already in the bottom view stays there, with everything below it. A transfer's
@@ -1244,6 +1244,7 @@ impl SettingsDialog {
         if let Some(page) = saving.page_press {
             if !asking && !focus::has_moved_on(&page, cx) {
                 self.reveal_edit_failure(edit, window, cx);
+                self.scroll_to_close_refusal(&CloseRefusal::edit(edit), cx);
             }
         } else if let Some(close) = saving.close {
             let edit = question.as_ref().unwrap_or(edit);
@@ -1378,9 +1379,15 @@ impl SettingsDialog {
 
     /// A retained edit already has a dot and a close question. Only a clean form needs the extra warning.
     pub(super) fn has_unseen_refusal(&self, section: &Section, cx: &App) -> bool {
+        self.unseen_refusal_for(section, cx).is_some()
+    }
+
+    /// The sidebar mark and a press on it must agree about which refusal still needs showing.
+    pub(super) fn unseen_refusal_for(&self, section: &Section, cx: &App) -> Option<CloseRefusal> {
         self.unseen_refusals
             .iter()
-            .any(|r| &r.section == section && self.needs_warning(r, cx))
+            .find(|r| &r.section == section && self.needs_warning(r, cx))
+            .cloned()
     }
 
     /// The reload can leave the draft clean. Discard or a later save can also do that without drawing
@@ -1493,14 +1500,14 @@ impl SettingsDialog {
         cx.notify();
     }
 
-    /// Bring the refusal that stopped a close into view on its page, the next time the page is drawn ([`CloseScroll`]).
+    /// Bring a failed Save, a marked section's refusal or the reason a close stopped into view without moving focus.
     /// The scroll waits for render, after the section is selected, so the layout it measures is the full page with the
     /// new failure line in it.
     ///
-    /// It goes by which refusal stopped the close, not by what the page shows: a refused Sounds switch at the top of
-    /// Notifications must not scroll the page to an older ntfy error at its bottom. A switch or choice that names no
-    /// control scrolls nothing; each form decides for itself ([`SettingsDialog::form_scroll`]).
-    fn scroll_to_close_refusal(&mut self, refusal: &CloseRefusal, cx: &App) {
+    /// Reveal only the requested refusal. A refused Sounds switch at the top of Notifications must not scroll
+    /// the page to an older ntfy error at its bottom. A switch or choice that names no control scrolls nothing.
+    /// Each form decides for itself ([`SettingsDialog::form_scroll`]).
+    pub(super) fn scroll_to_close_refusal(&mut self, refusal: &CloseRefusal, cx: &App) {
         self.close_scroll = match (refusal.edit, refusal.control) {
             (Some(id), _) => self
                 .loaded(cx)

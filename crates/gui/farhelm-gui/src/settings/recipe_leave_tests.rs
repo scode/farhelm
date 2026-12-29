@@ -892,8 +892,8 @@ fn listed_hosts(cx: &mut VisualTestContext, id: &str) -> Vec<String> {
 /// pressing Delete rather than from a refusal (R-M101V). The list only advises: it can lag, so it never takes Delete
 /// away.
 /// Specified: the editor lists exactly the pushed hosts made from its recipe, one a session owns included, and says to
-/// delete them in Hosts; Delete's question counts them and still offers Delete; the list follows the pushed hosts and
-/// goes with the last of them; a new recipe shows no list.
+/// delete them in the Hosts panel. Delete's question counts them and still offers Delete. The list follows the pushed
+/// hosts and goes with the last of them. A new recipe shows no list.
 #[gpui::test]
 fn the_editor_lists_the_hosts_using_its_recipe_before_delete(cx: &mut TestAppContext) {
     let own = made_from(4, "gpubox", "rust-dev", false);
@@ -916,7 +916,7 @@ fn the_editor_lists_the_hosts_using_its_recipe_before_delete(cx: &mut TestAppCon
     open_editor_with(&mut helm, cx, "recipe-edit-rust-dev", json!([]));
     assert_eq!(listed_hosts(cx, "recipe-users"), ["gpubox", "session box"]);
     assert!(
-        painted(cx).contains("Delete these hosts in Hosts first."),
+        painted(cx).contains("Delete these hosts in the Hosts panel first."),
         "{}",
         painted(cx)
     );
@@ -924,7 +924,8 @@ fn the_editor_lists_the_hosts_using_its_recipe_before_delete(cx: &mut TestAppCon
     let (title, answers) = question(cx).expect("Delete still asks");
     assert!(
         title.starts_with(
-            "Delete recipe rust-dev? 2 hosts use it. Delete them in Hosts first, or this will be refused. Any running"
+            "Delete recipe rust-dev? 2 hosts use it. Delete them in the Hosts panel first, or this will be refused. \
+             Any running"
         ),
         "{title}"
     );
@@ -937,7 +938,7 @@ fn the_editor_lists_the_hosts_using_its_recipe_before_delete(cx: &mut TestAppCon
     let (title, _) = question(cx).expect("Delete still asks");
     assert!(
         title.contains(
-            "? A host uses it. Delete that host in Hosts first, or this will be refused. Any"
+            "? A host uses it. Delete that host in the Hosts panel first, or this will be refused. Any"
         ),
         "{title}"
     );
@@ -950,7 +951,7 @@ fn the_editor_lists_the_hosts_using_its_recipe_before_delete(cx: &mut TestAppCon
 /// ones the app's own list missed (R-M101V). It is told from the route's other 409s by its marker, and the reply is the
 /// file the helm's own test produces.
 /// Specified: with no host known, a delete refused with the shared in-use reply keeps the editor open, says how many
-/// hosts use the recipe and to delete them in Hosts, and lists each one: by its row's name when the app has the host,
+/// hosts use the recipe and to delete them in the Hosts panel. It lists each host by its row's name if known,
 /// otherwise by the reply's. The recipe's key keeps no refusal, and an edit takes the refusal away.
 #[gpui::test]
 fn a_delete_refused_over_hosts_lists_every_one_of_them(cx: &mut TestAppContext) {
@@ -980,7 +981,7 @@ fn a_delete_refused_over_hosts_lists_every_one_of_them(cx: &mut TestAppContext) 
     assert_eq!(
         label_of(cx, "recipe-editor-error").as_deref(),
         Some(
-            "Recipe rust-dev can't be deleted because 2 hosts use it. Delete them in Hosts, then try again."
+            "Recipe rust-dev can't be deleted because 2 hosts use it. Delete them in the Hosts panel, then try again."
         )
     );
     assert_eq!(
@@ -1008,7 +1009,8 @@ fn a_delete_refused_over_one_host_or_an_unreadable_list(cx: &mut TestAppContext)
     for (body, shown, listed) in [
         (
             json!({ "hosts": [{ "id": 9, "name": "solo" }] }),
-            "Recipe rust-dev can't be deleted because a host uses it. Delete that host in Hosts, then try again.",
+            "Recipe rust-dev can't be deleted because a host uses it. Delete that host in the Hosts panel, \
+             then try again.",
             vec!["solo"],
         ),
         (json!("in use somehow"), "in use somehow", vec![]),
@@ -1127,8 +1129,8 @@ fn a_delete_refused_over_hosts_after_the_editor_closed_names_them_on_the_row(
     assert_eq!(
         line,
         format!(
-            "Recipe rust-dev wasn't deleted because hosts use it: {alias}, gpu box. Delete them in Hosts, then try \
-             again."
+            "Recipe rust-dev wasn't deleted because hosts use it: {alias}, gpu box. Delete them in the Hosts panel, \
+             then try again."
         )
     );
     // A narrow window may wrap the sentence, so each name is looked for on any painted line.

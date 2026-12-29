@@ -42,8 +42,10 @@ leftover-sandbox list (each read of that list is a round, R-KB023 in `tensorlake
 - R-2JC9M: A page's footer Save and Discard (custom agent pages included) act only on that page and the draft versions
   they were shown offering, with per-page element ids (Delete included) so a press held across a page change cannot hit
   the next page's buttons.
-- R-6EQWQ: A page Save refused after the user moved on leaves page, search and focus alone unless a close shows it. A
-  clean form's refusal marks its page until seen. A close shows it first (Discard and Save in detail).
+- R-6EQWQ: A page Save refused while the user stayed shows its page with the refusal in view and moves no focus. After
+  the user moved on it leaves page, search and focus alone unless a close shows it. A clean form's refusal marks its
+  page until seen, and choosing the marked section brings it into view. A close shows it first (Discard and Save in
+  detail).
 - R-JT9J7: Settings pages hold their own card bodies so rows, pending questions and outcomes stay with their controls;
   the recipe editor uses that layout only in Settings.
 
@@ -219,13 +221,14 @@ test:credential_tests.rs::deleting_a_credential_asks_first_even_with_confirmatio
 ### R-6EQWQ: A refused page Save does not pull the user back
 
 Beyond R-V4P1S: moving on is judged from the press of that Save (R-8E0C9). With no input since, the refused form's page
-is shown. For a page Save, which page a refusal that stops a close shows is in R-MBG7X and R-FCTN5, and a close that
-waited for the page Save shows its refusal too.
+is shown and scrolled to the refusal as in R-FCTN5, without moving focus. For a page Save, which page a refusal that
+stops a close shows is in R-MBG7X and R-FCTN5, and a close that waited for the page Save shows its refusal too.
 
 A form with unsaved changes has its dot. A refusal can still leave no unsaved change, for example when the reloaded
 checkout value matches the typed text (R-8YPQ2). Without a mark, Settings could close with that failure unseen
 (R-0GZCQ). When the form kept no unsaved edit and the page is not on screen, the page's row in the section list is
-therefore marked until the page is drawn, and a close asked before then shows the page instead of closing. The mark
+therefore marked until the page is drawn, and a close asked before then shows the page instead of closing. Choosing the
+marked section scrolls to the refusal the same way. A search result still reveals its own control (R-2KR14). The mark
 alone is not enough: a search lists only matching sections (R-JTDBW) and can hide it. The stopped close scrolls to the
 refusal like R-FCTN5, and comes before the question about unsaved edits. Discard and a closing Save check for it again,
 since a checkout reload can turn the form clean under the question (R-NS0X3, R-MBG7X). A page covered by search results
@@ -235,6 +238,8 @@ takes the refusal mark away.
 enforced_by: test:tests.rs::a_page_save_refused_after_moving_on_leaves_the_user_there_and_marks_its_row,
 test:tests.rs::a_refusal_covered_by_search_results_marks_its_row_until_the_page_is_drawn,
 test:tests.rs::a_page_save_refused_with_no_input_since_shows_its_page,
+test:tests.rs::a_refused_ntfy_page_save_scrolls_only_if_the_user_waited,
+test:tests.rs::a_marked_section_reveals_the_refusal_but_search_reveals_its_own_control,
 test:tests.rs::a_close_waiting_on_a_refused_page_save_still_shows_it,
 test:tests.rs::a_page_with_an_unsaved_edit_and_an_unseen_refusal_says_both,
 test:tests.rs::a_close_shows_an_unseen_refusal_before_it_closes_or_asks,

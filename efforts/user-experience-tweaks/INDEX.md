@@ -19,7 +19,7 @@
 - [Prompts and forms](#prompts-and-forms) (20)
 - [Requests and approvals](#requests-and-approvals) (5)
 - [Sessions and window controls](#sessions-and-window-controls) (43)
-- [Settings and configuration transfer](#settings-and-configuration-transfer) (7)
+- [Settings and configuration transfer](#settings-and-configuration-transfer) (4)
 - [Terminal and shell tabs](#terminal-and-shell-tabs) (20)
 - [Tunnels](#tunnels) (3)
 
@@ -1022,17 +1022,9 @@
 - [`settings-scrolls-past-refused-save.md`](settings-scrolls-past-refused-save.md) — When a switch fails to save on
   close, Settings can scroll the explanation out of view.
 
-- [`refused-settings-save-shows-no-reason.md`](refused-settings-save-shows-no-reason.md) — Turning on ntfy alerts
-  without a topic and pressing Save looks like nothing happened: the refusal is drawn at the bottom of the long
-  Notifications page and the page does not scroll to it. Other Settings pages do the same.
-
 - [`switch-save-hides-reason.md`](switch-save-hides-reason.md) — When a Settings switch, the color theme, the web link
   choice or the auto-suspend picker fails to save, the user reads only "Could not save ... Try again."; the reason
   Farhelm was given is dropped, so a lasting cause such as a full disk looks like a glitch.
-
-- [`settings-hosts-page-misdirects.md`](settings-hosts-page-misdirects.md) — Settings has a page called Hosts with no
-  hosts and no word about where they are; the recipe editor beside it says "Delete that host in Hosts first", so a user
-  opens that page and finds nothing to delete.
 
 - [`settings-fields-ignore-enter.md`](settings-fields-ignore-enter.md) — Pressing Enter after typing a checkout folder,
   pasting a token or key, or filling a custom agent's fields in Settings does nothing and says nothing, although Enter
@@ -1041,9 +1033,6 @@
 - [`search-result-opens-page-top.md`](search-result-opens-page-top.md) — Choosing "Grace period", "Priority" or "GitHub
   tokens" in Settings search opens its page at the top, with the setting further down and unmarked, while neighboring
   results jump to theirs; with a credential editor open, that editor covers the result.
-
-- [`added-form-rows-start-unfocused.md`](added-form-rows-start-unfocused.md) — Add tunnel now focuses the new port. New
-  recipe in Settings still needs checking.
 
 ## Terminal and shell tabs
 

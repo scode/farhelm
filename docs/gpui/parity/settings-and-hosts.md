@@ -1247,7 +1247,7 @@ with unsaved changes. Replacing tests, in `crates/gui/farhelm-gui/src/settings/r
   `container_hosts_are_checked_once_and_the_push_brings_the_checks_outcome`; the look, the golden
   `settings-recipes-places`.
 - "Settings keeps recipe answers sticky and isolated to Tensorlake in ${palette}": New recipe opens the editor in place
-  with focus on Back, Cancel and Save pinned in the same row as Close, and Back returning to the list,
+  with focus in Name, Cancel and Save pinned in the same row as Close, and Back returning to the list,
   `new_recipe_opens_the_editor_in_place_and_back_returns_to_the_list`; Tab from the editor's fields reaching the pinned
   Cancel, then Save, `tab_from_the_editors_fields_reaches_its_pinned_cancel_then_save`; switching sections hides the
   answers and keeps the editor, `switching_sections_hides_the_answers_and_keeps_the_open_editor`; the invalid name's and
@@ -1716,9 +1716,9 @@ Where the port does not match the old app, and why. Each stays until the work na
   note read "Save an API key above to build snapshots.", which was already inaccurate in the old app, whose key forms
   were in Tensorlake and Credentials, both listed below Recipes. The note now reads "Save a Tensorlake API key in
   Settings → Tensorlake", the section that also makes the SSH key a build needs.
-- **The editor opens with focus on Back, not its title.** The old editor focused its title, a heading made focusable;
-  headings are not controls here. Back sits beside the title, so moving focus there brings the editor's top into view as
-  the old focus did.
+- **A new recipe opens with focus in Name.** The old editor focused its title. A saved recipe has a fixed name, so focus
+  starts on Back. In both cases Settings scrolls to the top when the editor replaces the list, keeping Back and the
+  title in view.
 - **Size and port fields are text fields.** The old ones were number inputs with the browser's step arrows; here they
   are plain text fields, and Save refuses anything but a whole number in the old words ("CPUs must be a whole number",
   "Tunnel ports must be from 1 to 65535").

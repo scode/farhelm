@@ -113,7 +113,7 @@ const IMPORT_TOOLTIP: &str = "Choose an exported configuration file. Farhelm sho
 const IMPORT_HEADING: &str = "Import configuration";
 pub(super) const IMPORT_HELP: &str = "Importing replaces all configuration on this Farhelm. This machine's host \
      identity and any running local sessions stay as they are. Remote SSH hosts still managed by your old machine \
-     will show Take over in Hosts.";
+     will show Take over in the Hosts panel.";
 const IMPORT_HELP_ID: &str = "settings-transfer-import-help";
 
 pub(super) const EXPORT_CARD_ID: &str = "settings-transfer-export-card";
@@ -1080,13 +1080,13 @@ fn exported_line(destination: &Path, include_credentials: bool) -> HostSentence 
     }
 }
 
-/// The line after a successful import: what it brought, and what the user may still have to do in Hosts.
+/// After import the old machine may still own the remote hosts. Point to Take over only if we imported any.
 fn imported_line(imported: &ConfigImportResult) -> HostSentence {
     let mut line = HostSentence::new(IMPORT_OUTCOME_ID)
         .text(format!("Imported {}.", counts(&imported.imported)));
     if imported.imported.ssh_hosts > 0 {
         line = line
-            .text(" Remote SSH hosts that your old machine still manages show Take over in Hosts.");
+            .text(" Remote SSH hosts that your old machine still manages show Take over in the Hosts panel.");
     }
     if imported.removed_ssh_hosts > 0 {
         line = line.text(format!(
@@ -1146,7 +1146,7 @@ const REMOTE_LOSSES: &str = "Even if this file includes the same hosts, remote s
 /// What stays, and what the user may still have to do.
 const KEEPS: &str = "Remote sessions and files stay on their hosts. This machine's host identity doesn't change, \
      and local sessions keep running with their groups, pins, mutes and read marks intact. Remote SSH hosts \
-     still managed by your old machine will show Take over in Hosts.";
+     still managed by your old machine will show Take over in the Hosts panel.";
 const MISMATCH_LEAD: &str = "Version mismatch — importing is not supported.";
 
 /// Ask whether to replace this Farhelm's configuration with the inspected file, as the centered, fallible question
@@ -1180,9 +1180,8 @@ fn ask(
             "Replace this Farhelm's configuration with the contents of this file",
         )
     };
-    // Deleting something, or what this machine's own host needs in Hosts, cannot be done while the question is open, so
-    // offering the answer would only invite a refusal. A Busy blocker clears by itself, so that one keeps the answer,
-    // which the helm checks again (R-D49ES: the user can wait out a blocker).
+    // The user can't delete anything or open the Hosts panel while the question is open. A Busy blocker clears
+    // by itself, so that one keeps the answer, which the helm checks again (R-D49ES).
     let confirm_enabled = !blocks_answer(&inspection.blockers);
     let frozen = Inspected {
         file: file.clone(),
@@ -1419,10 +1418,9 @@ fn text_line(id: &'static str, text: String) -> Stateful<Div> {
         .child(text)
 }
 
-/// Whether `blockers` hold one the open question leaves no way to clear: a sandbox, a container or a recipe's builds to
-/// delete, or this machine's own host, which may need Take over or another step in Hosts. The question then offers no
-/// confirming answer. That host can also connect while the question is open, but the question would not see it
-/// (R-818J3). Busy blockers clear by themselves and leave the answer offered.
+/// Withhold confirmation for a sandbox, container or recipe build to delete, or a local host that may need
+/// Take over in the Hosts panel. That host could connect while the question is open, but the question would
+/// not see it (R-818J3). Busy blockers clear by themselves and leave the answer offered.
 fn blocks_answer(blockers: &[ConfigImportBlocker]) -> bool {
     blockers.iter().any(|blocker| match blocker {
         ConfigImportBlocker::EnvironmentHost { .. }
@@ -1461,8 +1459,8 @@ fn blocker_line(blocker: &ConfigImportBlocker) -> HostSentence {
         // The entry asks for nothing while it still connects, and for something other than Take over when it is a
         // duplicate, so neither step alone would do.
         ConfigImportBlocker::LocalHostUnidentified => line.text(
-            "Your local host isn't connected to this Farhelm. Wait for it to connect, or open Hosts to see what it needs \
-             (for example, Take over).",
+            "Your local host isn't connected to this Farhelm. Wait for it to connect, or open the Hosts panel to see \
+             what it needs (for example, Take over).",
         ),
     }
 }

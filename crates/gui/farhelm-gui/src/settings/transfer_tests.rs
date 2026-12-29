@@ -1063,7 +1063,7 @@ fn a_same_version_import_starts_on_cancel_and_sends_the_inspected_digest(cx: &mu
     assert_eq!(import_work(cx), None, "the key is released");
     let line = label_of(cx, IMPORT_OUTCOME_ID).expect("the import's line");
     assert!(line.starts_with("Imported 2 remote SSH hosts"), "{line}");
-    assert!(line.contains("show Take over in Hosts"), "{line}");
+    assert!(line.contains("show Take over in the Hosts panel"), "{line}");
 }
 
 /// R-5YFKT: the line after an import tells the user to take over the remote SSH hosts it brought; with none, that
@@ -2478,8 +2478,8 @@ fn a_blocker_the_user_must_clear_withholds_the_confirming_answer(cx: &mut TestAp
         ),
         (
             ConfigImportBlocker::LocalHostUnidentified,
-            "Your local host isn't connected to this Farhelm. Wait for it to connect, or open Hosts to see what it needs \
-             (for example, Take over).",
+            "Your local host isn't connected to this Farhelm. Wait for it to connect, or open the Hosts panel to see \
+             what it needs (for example, Take over).",
         ),
     ] {
         let mut blocked = inspection("1.2.3", "1.2.3");
