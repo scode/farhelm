@@ -43,7 +43,8 @@ container and sandbox specifics are in the environments parts.
 - R-6BT3F: After an older supervisor database is restored, a session whose agent still runs from a later Restart shows
   that agent and its real status, so Restart asks as usual. If something from a later Restart may still run but cannot
   be read, the session shows as unknown, not as ended. A directly integrated agent found this way shows as unknown until
-  it reports its status. Restored state alone proves neither current checks nor live authority.
+  it reports its status (accepted second-restart gap in detail). Restored state alone proves neither current checks nor
+  live authority.
 
 **After a reboot**
 
@@ -261,6 +262,9 @@ evidence of possible unrestricted access on a gap.
 
 Farhelm drops the backup's status as soon as it finds a later launch of a directly integrated agent and keeps trying to
 reach it without a supervisor restart (R-N0Z5E).
+
+Accepted gap: if the supervisor restarts again before that chat reports its first status, the session returns to
+ordinary provisional waiting for status until the host reports or is confirmed gone (R-A2A3P, R-N0Z5E).
 
 The session keeps the backup's launch settings, so the settings and permission mark shown may not be those of the
 running agent (R-B7Q33). It keeps the backup's conversation until the running agent reports a newer one, so a Restart

@@ -9,6 +9,11 @@ where a later entry describes one of those decisions at more length, it repeats 
 
 ## Maintainer-confirmed decisions
 
+- 2026-12-28 (R-A2A3P, R-6BT3F, R-N0Z5E, R-BDDCN, R-PR742) The maintainer accepted losing the first-report marker on a
+  second supervisor restart. Delete and Replace may then run without asking when Skip session confirmations is on, as
+  for a refused host after restart. Restoring an older database is unsupported and does not justify a schema migration.
+  See triage outcome `trailing-second-cold-supervisor-start-restored.md`.
+
 - 2026-12-28 (R-ZHVGQ, R-N0Z5E, R-SCEC9, R-AM9XZ, R-0QQ0X) The maintainer accepted that a child permission wait can hide
   an active main Codex turn. Tracking it independently across work checks would add disproportionate complexity. See
   triage outcome `trailing-child-permission-waits-hide-active.md`.
