@@ -809,34 +809,90 @@ scope reassessment, or unaffected runtime checks.
 
 No release note needed.
 
-## Blocked
+## Decisions
 
-Blocked on 2026-12-29 (claim 2ac309).
+### 2026-12-29: answer to a blocked question
 
-### When two Restarts time out, which reading position should win?
+The question, as the executor put it:
 
-Switching sessions used to lose your place in terminal history. The drafts restore it on return, with one exception for
-Restart. The plan asks Farhelm to show the new run at the live screen after Restart from this window, and keep your
-place in scrollback if the host refuses before you return. Restart carries the old scrollback into the new run.
-Restoring it by mistake can hide that the run changed. Shell tabs keep their own positions either way.
+> Blocked on 2026-12-29 (claim 2ac309).
+>
+> ### When two Restarts time out, which reading position should win?
+>
+> Switching sessions used to lose your place in terminal history. The drafts restore it on return, with one exception
+> for Restart. The plan asks Farhelm to show the new run at the live screen after Restart from this window, and keep
+> your place in scrollback if the host refuses before you return. Restart carries the old scrollback into the new run.
+> Restoring it by mistake can hide that the run changed. Shell tabs keep their own positions either way.
+>
+> Suppose the host is slow to answer Restart. You switch away and back while the old run is still there, scroll up, then
+> try Restart again. The helm stops waiting for each reply before it arrives. One refusal arrives in Notifications. It
+> identifies the session and action, but neither attempt has an identifier in that notice. A newer refusal can also
+> replace the earlier one before the window sees it. The draft checks for successful Restarts in the session list too,
+> but sometimes it still cannot tell whether the latest request failed or can still replace the run.
+>
+> **May the main terminal show live output once on the next reattach when the window cannot rule out a replacement?** I
+> recommend yes. That keeps the new run visible at the cost of sometimes losing your reading position after a refused
+> retry. You can still scroll back manually through retained history. A refusal the window can attribute before reattach
+> still preserves your place. This requires an explicit exception to the plan's refusal guarantee. In the new
+> reading-place rule (R-SA04J), keep “After this window's Restart the main terminal starts at the live screen and shell
+> tabs keep their places (R-RS0C3).” and add “Keep the main terminal's place on a known refusal before reattach. If the
+> window cannot tell whether the run changed, show the live screen once on reattach.”
+>
+> Treating the refusal as final would instead restore the old position. If Restart succeeded, you might miss the new run
+> until you scroll down to the bottom.
+>
+> To avoid either tradeoff, extend the plan so the helm and window can identify individual outcomes and which run a
+> terminal belongs to. That preserves both guarantees but needs changes to the messages exchanged between components,
+> beyond the approved GUI work.
 
-Suppose the host is slow to answer Restart. You switch away and back while the old run is still there, scroll up, then
-try Restart again. The helm stops waiting for each reply before it arrives. One refusal arrives in Notifications. It
-identifies the session and action, but neither attempt has an identifier in that notice. A newer refusal can also
-replace the earlier one before the window sees it. The draft checks for successful Restarts in the session list too, but
-sometimes it still cannot tell whether the latest request failed or can still replace the run.
+The maintainer's answer:
 
-**May the main terminal show live output once on the next reattach when the window cannot rule out a replacement?** I
-recommend yes. That keeps the new run visible at the cost of sometimes losing your reading position after a refused
-retry. You can still scroll back manually through retained history. A refusal the window can attribute before reattach
-still preserves your place. This requires an explicit exception to the plan's refusal guarantee. In the new
-reading-place rule (R-SA04J), keep “After this window's Restart the main terminal starts at the live screen and shell
-tabs keep their places (R-RS0C3).” and add “Keep the main terminal's place on a known refusal before reattach. If the
-window cannot tell whether the run changed, show the live screen once on reattach.”
+Answered by the landing monitor on the maintainer's behalf, under the standing delegation for blocked plans. The product
+council decided it. All three members agreed and were confident:
+`product-council/decisions/2026-12-29-reading-place-after-restart.md` (#7334).
 
-Treating the refusal as final would instead restore the old position. If Restart succeeded, you might miss the new run
-until you scroll down to the bottom.
+**Decision: neither option in the question. The terminal says which run of the agent it shows, and the window compares
+that with the run you were reading.**
 
-To avoid either tradeoff, extend the plan so the helm and window can identify individual outcomes and which run a
-terminal belongs to. That preserves both guarantees but needs changes to the messages exchanged between components,
-beyond the approved GUI work.
+- Same run as when the place was saved: open at that place. This covers a refused Restart, however many you tried and
+  whenever the refusal arrives.
+- A new run: open the agent's terminal at the bottom. This covers a slow Restart that happens after you have come back
+  and scrolled up again, and a Restart started from another window or by an agent.
+- The saved place or the terminal doesn't name a run (an older host): open at the bottom, as today. Add no fallback for
+  this case.
+- Shell tabs keep their places. Restart doesn't touch them.
+
+**How.** The supervisor already keeps the number of the agent's run with each agent terminal, for as long as the
+terminal lives. Send it as an optional field in the first message of an attachment (`GridOutput::Hello`), leave it out
+for shell tabs, and save it with the reading place. Then remove what the draft added to work out whether a Restart
+happened: the record of sent Restarts, the counting of unanswered ones, the matching of late notices and successes, and
+their tests. If something there turns out to serve another purpose, keep only that part. If the supervisor can't give
+the number for a terminal that was already running before an update, treat it as an older host.
+
+**No protocol version of its own.** The field is optional and a missing one is harmless, which is what the rule for
+optional fields asks for (R-GHG95). Main's version 129 hasn't been released, so if this lands before it ships, every
+released host will send the number.
+
+**What this changes in the plan.** It goes past the window now, into the message format, the supervisor and what relays
+the message. It replaces the plan's "Session Restart from this window" step, the matching must-honor text and its
+Restart tests.
+
+- In the new reading-place rule, replace the planned sentence about this window's Restart with: "A place in the agent's
+  terminal is kept only while the terminal shows the same run of the agent. With a new run, or when the host doesn't say
+  which run it is, a terminal attached again starts at the live screen. Shell tabs keep their places (R-RS0C3)."
+- In that rule's detail, drop the sentence saying that a Restart this window did not start may keep the place.
+- Add the new field to the contracts of the modules that own the message and send it, with whatever manifest entries
+  that needs. These are routine edits that follow from this decision. Adjust the wording where the code calls for it, as
+  long as the behavior above stays.
+- Test the same run, a new run, a missing number on either side, a slow Restart after returning, a Restart from
+  elsewhere, and shell tabs. Test on the supervisor's side that the number is sent and that a Restart changes it.
+
+Review all of it again as usual, including the whole-stack specification review before delivery.
+
+**Tradeoff.** The work reaches further than planned for a rare case. In return the right place is found every time the
+run is known, and the part that reviews kept finding faults in goes away. What remains is that a host with an older
+Farhelm that doesn't name the run forgets your place in the agent's terminal when you switch sessions or reconnect,
+until it is updated. No output is lost, and that is no worse than today.
+
+In the report, under "things you should know" or "open questions and possible follow-ups", describe the original block
+and this choice, say that the outcome was confident, and link the decision, so the maintainer can revisit it.
