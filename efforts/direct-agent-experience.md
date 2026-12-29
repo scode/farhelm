@@ -96,6 +96,12 @@ that a question still needs an answer. Never restore that authority from saved c
    privacy and disk cost, quotas and expiration after using the preceding milestones. Fetch on expansion. Keep summaries
    and distinguish unloaded, expired and never saved details.
 
+10. **Revisit reading-place and fold retention beyond five conversations (follow-up after SQLite history).** Added
+    2026-12-29 while planning `chat-transcript-ergonomics`: keeping reading position and expanded work only for the 5
+    most recent conversations is acceptable for now, not long-term. Once the SQLite conversation-history milestones
+    above land, revisit retaining scroll position and fold state across more sessions so switching back to older
+    conversations does not reset them.
+
 Leave separate prompt recall, browsing without Restart, helm replication, moving hosts, workspace recovery and
 reconstructing agent context outside this sequence. Keep ordinary terminals unchanged.
 
