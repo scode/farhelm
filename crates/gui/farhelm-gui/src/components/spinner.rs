@@ -1,7 +1,8 @@
 //! The stepped spinner: the old stylesheet's `.delete-spinner`, a ring that jumps 45 degrees per animation tick, eight
 //! steps per 0.8-second turn (`farhelm-delete-spin 0.8s steps(8) infinite`).
 //!
-//! Five areas draw it: the session row's pending Delete, Stop and long Replace or Restart (`session_list::delete`,
+//! Examples include a question waiting for an answer to finish (`prompt`), the session row's pending Delete, Stop
+//! and long Replace or Restart (`session_list::delete`,
 //! `session_list::stop`, and the wait line in `session_list::outcome`), the session pane's Delete scrim and its
 //! header's same waits (`session_pane`), the version readout's check glyph and its ring (`update_readout::view`), the
 //! launcher's launch pill (`launcher::pill`), and the reconnect card over a terminal or a direct agent

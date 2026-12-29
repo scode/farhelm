@@ -10,7 +10,7 @@
 - [Credentials and sign-in](#credentials-and-sign-in) (11)
 - [Dictation](#dictation) (6)
 - [Files and attachments](#files-and-attachments) (7)
-- [Host setup and connections](#host-setup-and-connections) (40)
+- [Host setup and connections](#host-setup-and-connections) (39)
 - [Installation and updates](#installation-and-updates) (20)
 - [Keyboard and accessibility](#keyboard-and-accessibility) (10)
 - [Launch templates](#launch-templates) (16)
@@ -639,10 +639,6 @@
 - [`host-settings-close-dead-during-save.md`](host-settings-close-dead-during-save.md) — While Host settings is saving,
   which can take 20 seconds, Close, the x and Escape do nothing and nothing says why; for a destination or alias the
   dialog does not even say that it is saving.
-
-- [`confirmed-question-freezes-without-progress.md`](confirmed-question-freezes-without-progress.md) — After confirming
-  a slow action such as Delete sandbox, the question only greys its buttons for up to 20 seconds, with no progress
-  words, and Escape and Cancel do nothing.
 
 - [`unreachable-host-row-cannot-be-dismissed.md`](unreachable-host-row-cannot-be-dismissed.md) — A host that the user
   has switched off on purpose keeps a "1 host needs attention: Unreachable, retrying" panel above the sessions for as

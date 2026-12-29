@@ -972,6 +972,8 @@ impl Render for TensorlakeKey {
         let working = self.account.read(cx).key_busy() || checking;
         let busy = working || self.waits_for_key(cx);
         let question = self.question(cx).cloned();
+        // During Clear the inline question shows progress. The other form still needs its own line.
+        let show_progress = working && !question.as_ref().is_some_and(|q| q.in_flight(cx));
         let elsewhere = self
             .account
             .read(cx)
@@ -1091,7 +1093,7 @@ impl Render for TensorlakeKey {
                     .child(clear),
             )
             .children(
-                working
+                show_progress
                     .then_some(if checking {
                         tensorlake_unconfirmed::CHECKING
                     } else {

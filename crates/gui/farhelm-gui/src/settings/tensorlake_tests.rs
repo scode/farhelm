@@ -664,7 +664,8 @@ fn a_key_clear_blocks_the_closing_save_without_interrupting_search(cx: &mut Test
 
 /// Clear beside Test could silently delete the only saved copy. A replacement in the field
 /// must neither identify the saved key nor be sent in its place. Cancel keeps the draft,
-/// and a refusal leaves the user in the same question with the option to try again.
+/// and a refusal leaves the user in the same question with the option to try again. While
+/// the request is out, only the question reports progress, so the form doesn't repeat it.
 #[gpui::test]
 fn clear_asks_about_the_saved_key_and_keeps_the_draft_on_cancel_or_refusal(
     cx: &mut TestAppContext,
@@ -688,6 +689,8 @@ fn clear_asks_about_the_saved_key_and_keeps_the_draft_on_cancel_or_refusal(
     let (clear, body) = one_account_save(&mut helm);
     assert_eq!(body, json!({ "clear_api_key": true }));
     assert!(drawn(cx, "prompt"));
+    assert!(drawn(cx, "prompt-progress-text-0"));
+    assert_eq!(painted(cx).matches("Working…").count(), 1);
     keys(cx, "space");
     assert_eq!(
         sent(&mut helm),
