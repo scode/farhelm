@@ -25,7 +25,8 @@
 //!   handling until it settles. Where an area says that a start was refused because its key already has work in
 //!   flight, it gives the shared reason ([`NotStarted::BUSY_REASON`]) after a lead-in of its own ("Not saved:",
 //!   "Not started:") rather than a reason of its own, unless the line ports the old app's words, which it keeps.
-//! - A key can be held before its request is sent ([`Operations::hold`]): a bulk Stop, Delete, Restart or Replace row
+//! - A key can be held before its request is sent. A bulk Stop, Delete, Restart or Replace row
+//!   ([`Operations::hold_queued`])
 //!   queued behind the other rows of its host reads as that work in flight, so it is drawn pending and refuses every
 //!   other start, with nothing on the wire until its holder releases it and starts the request
 //!   ([`Operations::release`]). A reset drops holds with everything else.
@@ -1199,6 +1200,15 @@ struct InFlight {
     _task: Option<Task<()>>,
     /// The detached setup check keeps its hold while Remove is on the wire. A refusal can leave the check asking.
     setup_sign_in: Option<Work>,
+    /// A goal check holds the same key for the same work as a queued Restart. Only the batch is waiting its turn.
+    bulk_queued: bool,
+}
+
+/// Holds share admission and release. Their owners differ in what the UI can offer or show while the key is busy.
+enum Hold {
+    Ordinary,
+    Bulk,
+    SetupSignIn,
 }
 
 impl InFlight {
@@ -1326,6 +1336,14 @@ impl Operations {
         self.in_flight.get(key).map(|running| running.work)
     }
 
+    /// The bulk Restart or Replace still waiting its turn (R-E517W). Other bulk actions have their own
+    /// pending indicators, and an individual Restart can already be checking a goal while it holds the key.
+    pub fn queued(&self, key: &OpKey) -> Option<Work> {
+        let entry = self.in_flight.get(key)?;
+        (entry.bulk_queued && matches!(entry.work, Work::Restart | Work::Replace))
+            .then_some(entry.work)
+    }
+
     /// A Remove on the host's key can pass its detached SSH sign-in hold, and so can the Forget that follows a refused
     /// one: a host that never answers may be the very one whose sign-in is waiting. A command on the wire still owns
     /// the key.
@@ -1355,7 +1373,7 @@ impl Operations {
     /// moved-on mark is taken.
     ///
     /// Starting supersedes the key's previous command result, including any notice that survived a
-    /// queued row's hold ([`Operations::hold`]). A removal that the helm is still reporting
+    /// queued row's hold ([`Operations::hold_queued`]). A removal that the helm is still reporting
     /// has its own row message. Only another removal can supersede that attempt.
     ///
     /// Sample the row and notices before sending so a result pushed ahead of the timeout reply still counts.
@@ -1419,6 +1437,7 @@ impl Operations {
                 baseline,
                 _task: Some(task),
                 setup_sign_in,
+                bulk_queued: false,
             },
         );
         cx.notify();
@@ -1464,6 +1483,7 @@ impl Operations {
                     baseline: None,
                     _task: None,
                     setup_sign_in: Some(work),
+                    bulk_queued: false,
                 },
             );
         }
@@ -1882,9 +1902,8 @@ impl Operations {
         }
     }
 
-    /// Hold `key` for `work` that the user accepted but that is not sent yet: a bulk Stop, Delete, Restart or Replace
-    /// row queued behind the other rows of its host (`session_list::bulk`). R-7VQSH: "Accepted queued rows
-    /// stay pending until done", and the old app reserved every admitted row at acceptance.
+    /// Reserve `key` before sending `work`, for instance while checking whether a Restart needs consent.
+    /// For rows waiting their turn in a batch use [`Operations::hold_queued`].
     /// While held, the key reads as `work` in flight ([`Operations::in_flight`], [`Operations::any_in_flight`]), so
     /// every view draws it pending and every other start on it is refused, but nothing is sent and nothing settles.
     /// Holding clears ordinary failures. Leave waiting lines, host notices and recovery offers in place so a push
@@ -1902,7 +1921,18 @@ impl Operations {
         work: Work,
         cx: &mut Context<Operations>,
     ) -> Result<(), NotStarted> {
-        self.hold_work(key, work, None, cx)
+        self.hold_work(key, work, Hold::Ordinary, cx)
+    }
+
+    /// Reserve a row at batch acceptance (R-7VQSH). Releasing the hold at dispatch ends its queued
+    /// indication even if the same work immediately takes over the key.
+    pub(crate) fn hold_queued(
+        &mut self,
+        key: &OpKey,
+        work: Work,
+        cx: &mut Context<Operations>,
+    ) -> Result<(), NotStarted> {
+        self.hold_work(key, work, Hold::Bulk, cx)
     }
 
     /// Keep a setup continuation busy after the pending reply, with Remove's exception for the host's own hold.
@@ -1912,7 +1942,7 @@ impl Operations {
         work: Work,
         cx: &mut Context<Operations>,
     ) -> Result<(), NotStarted> {
-        self.hold_work(key, work, Some(work), cx)
+        self.hold_work(key, work, Hold::SetupSignIn, cx)
     }
 
     /// A reservation may end in a skip. Keep outcomes that follow pushes visible to the session list
@@ -1921,7 +1951,7 @@ impl Operations {
         &mut self,
         key: &OpKey,
         work: Work,
-        setup_sign_in: Option<Work>,
+        hold: Hold,
         cx: &mut Context<Operations>,
     ) -> Result<(), NotStarted> {
         self.check_admission(key)?;
@@ -1938,17 +1968,18 @@ impl Operations {
                 work,
                 baseline: None,
                 _task: None,
-                setup_sign_in,
+                setup_sign_in: matches!(hold, Hold::SetupSignIn).then_some(work),
+                bulk_queued: matches!(hold, Hold::Bulk),
             },
         );
         cx.notify();
         Ok(())
     }
 
-    /// End the hold [`Operations::hold`] put on `key`. Only a hold is ever released: a request started on `key` (once
-    /// the hold has given way to it, or any other) stays in flight with its completion, so a late or repeated release
-    /// cannot drop live work. When Remove is on the wire, release can end the SSH sign-in hold it is carrying while
-    /// the Remove task remains responsible for its own reply.
+    /// End the hold [`Operations::hold`] or `Operations::hold_queued` put on `key`. Only a hold is ever released: a
+    /// request started on `key` (once the hold has given way to it, or any other) stays in flight with its completion,
+    /// so a late or repeated release cannot drop live work. When Remove is on the wire, release can end the SSH sign-in
+    /// hold it is carrying while the Remove task remains responsible for its own reply.
     pub fn release(&mut self, key: &OpKey, cx: &mut Context<Operations>) {
         let Some(entry) = self.in_flight.get_mut(key) else {
             return;
@@ -2000,6 +2031,7 @@ impl Operations {
                 baseline: None,
                 _task: Some(task),
                 setup_sign_in: None,
+                bulk_queued: false,
             },
         );
         cx.notify();

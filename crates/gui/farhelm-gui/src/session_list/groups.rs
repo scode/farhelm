@@ -27,7 +27,7 @@ use crate::assets::Icon;
 use crate::components::{Button, HoverHelp, MenuItem, Role, StatusMark, Tier, submenu};
 use crate::focus;
 use crate::host_text::{self, HostSentence, HostText};
-use crate::operations::{Command, NotStarted, OpKey, Operations, Work};
+use crate::operations::{Command, NotStarted, OpKey, Operations, Outcome, Settled, Work};
 use crate::session;
 use crate::theme::{self, metrics};
 
@@ -489,12 +489,24 @@ pub(super) fn move_menu(
     MenuEntry { face, element }
 }
 
+/// Discard the snapshot on each successful menu reply, including each member of a batch, so the next frame
+/// can draw the pushed layout (R-6XCCZ, R-4WMYZ). A refusal leaves the user’s place under the pointer alone.
+pub(super) fn after_menu_change(list: &WeakEntity<SessionList>, settled: &Settled, cx: &mut App) {
+    if matches!(settled.outcome, Outcome::Done(_)) {
+        let _ = list.update(cx, |list, cx| {
+            list.current.current(cx).hold.clear();
+            cx.notify();
+        });
+    }
+}
+
 /// Recheck membership at acceptance so a stale menu never sends a
 /// duplicate move. A destination can become empty and disappear meanwhile.
-pub(super) fn move_member(key: &str, target: SessionGroupTarget, cx: &mut App) {
+pub(super) fn move_member(key: &str, target: SessionGroupTarget, cx: &mut Context<SessionList>) {
     if eligible_member(key, Some(target), cx) {
-        super::menu::send(
-            key,
+        let list = cx.weak_entity();
+        menu::send_with(
+            &OpKey::session(key),
             membership(
                 key,
                 SessionGroupMembership {
@@ -503,17 +515,24 @@ pub(super) fn move_member(key: &str, target: SessionGroupTarget, cx: &mut App) {
                 },
             ),
             cx,
+            move |settled, cx| after_menu_change(&list, settled, cx),
         );
     }
 }
 
+/// Only a drop requires pins to be in their original area (R-C4JFM) and moves slots within the hold (R-F23P4).
+#[derive(Clone)]
+pub(super) enum MoveOrigin {
+    Menu(WeakEntity<SessionList>),
+    Drop(WeakEntity<SessionList>),
+}
+
 /// Admit marked targets in display order for both the menu and a drop. An existing destination holds each eligible
 /// row for a reply-paced membership write. A new group returns the admitted keys to name together in a single write.
-/// Only a drop supplies its list, so only a drop carries expected pin areas and moves that window's held slots.
 pub(super) fn move_marked<'a>(
     keys: impl IntoIterator<Item = &'a str>,
     destination: Destination,
-    dropped_in: Option<WeakEntity<SessionList>>,
+    origin: MoveOrigin,
     cx: &mut App,
 ) -> Vec<String> {
     let target = match destination {
@@ -540,11 +559,13 @@ pub(super) fn move_marked<'a>(
                 super::bulk::not_started(key, Work::SessionGroup, "Move to group", cx);
                 continue;
             }
-            let pin_source = dropped_in.as_ref().and_then(|_| {
-                let store = session::current_store(cx)?;
-                let row = store.read(cx).collections().get::<SessionRow>(key)?;
-                row.pinned.then(|| row.group.into())
-            });
+            let pin_source = match &origin {
+                MoveOrigin::Menu(_) => None,
+                MoveOrigin::Drop(_) => session::current_store(cx).and_then(|store| {
+                    let row = store.read(cx).collections().get::<SessionRow>(key)?;
+                    row.pinned.then(|| row.group.into())
+                }),
+            };
             pending.push((
                 key.to_owned(),
                 SessionGroupMembership { target, pin_source },
@@ -557,7 +578,7 @@ pub(super) fn move_marked<'a>(
         MarkedMoves {
             pending: Rc::new(RefCell::new(pending.into_iter())),
             operations: operations.downgrade(),
-            dropped_in,
+            origin,
         }
         .advance(cx);
     }
@@ -570,7 +591,7 @@ pub(super) fn move_marked<'a>(
 struct MarkedMoves {
     pending: Rc<RefCell<std::vec::IntoIter<(String, SessionGroupMembership)>>>,
     operations: WeakEntity<Operations>,
-    dropped_in: Option<WeakEntity<SessionList>>,
+    origin: MoveOrigin,
 }
 
 impl MarkedMoves {
@@ -601,8 +622,9 @@ impl MarkedMoves {
             let moved = key.clone();
             let started = operations.update(cx, |ops, cx| {
                 ops.start(&op, command, cx, move |settled, cx| {
-                    if let Some(list) = &batch.dropped_in {
-                        pin_drag::crossed_after(
+                    match &batch.origin {
+                        MoveOrigin::Menu(list) => after_menu_change(list, settled, cx),
+                        MoveOrigin::Drop(list) => pin_drag::crossed_after(
                             list,
                             &moved,
                             request.target,
@@ -610,7 +632,7 @@ impl MarkedMoves {
                             None,
                             settled,
                             cx,
-                        );
+                        ),
                     }
                     batch.advance(cx);
                 })

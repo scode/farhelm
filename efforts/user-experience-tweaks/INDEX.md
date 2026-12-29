@@ -18,7 +18,7 @@
 - [Notifications and feedback](#notifications-and-feedback) (8)
 - [Prompts and forms](#prompts-and-forms) (21)
 - [Requests and approvals](#requests-and-approvals) (6)
-- [Sessions and window controls](#sessions-and-window-controls) (52)
+- [Sessions and window controls](#sessions-and-window-controls) (50)
 - [Settings and configuration transfer](#settings-and-configuration-transfer) (9)
 - [Terminal and shell tabs](#terminal-and-shell-tabs) (21)
 - [Tunnels](#tunnels) (3)
@@ -1168,10 +1168,6 @@
   a session on an offline host fails with "host 3 is unreachable-reprobing, so this operation is refused and nothing was
   queued", an internal number and state the app shows nowhere else.
 
-- [`queued-restarts-look-ignored.md`](queued-restarts-look-ignored.md) — After Restart/Replace on many sessions of one
-  host, only the one being restarted shows progress. The others look untouched, their actions are greyed out, and a
-  second press does nothing.
-
 - [`unavailable-card-lowercases-farhelm.md`](unavailable-card-lowercases-farhelm.md) — `Notice::heading`
   (`session_pane/unavailable.rs:205`) lowers the whole cause, so the card says "host managed by another farhelm".
 
@@ -1253,10 +1249,6 @@
 - [`pin-to-top-stays-inside-group.md`](pin-to-top-stays-inside-group.md) — Pin to top says it keeps the session above
   unpinned ones, but a session in a group moves only to the top of that group, below other groups' unpinned sessions and
   out of sight when the group is collapsed.
-
-- [`menu-group-changes-look-ignored.md`](menu-group-changes-look-ignored.md) — When Move to group or Ungroup is chosen
-  with the pointer over the list, the rows stay in their old place for 5 seconds or until the pointer leaves, with no
-  message, so the command looks failed. An ungrouped heading stays but ignores clicks.
 
 - [`drag-handle-without-any-destination.md`](drag-handle-without-any-destination.md) — With no groups, every session
   still has a handle that says it moves the session into or out of a group. The row lifts, no destination appears and

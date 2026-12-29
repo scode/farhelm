@@ -111,9 +111,11 @@ sessions-lifecycle, and the main pane in session-view.
   change. A row reached while the host change is in flight is not sent, and a row that by then shows another run or
   would get a different action is skipped with a line saying why. If the row of a failed session isn't listed by then,
   its Restart goes ahead without that check (accepted, R-4B1FS).
-- R-E517W: Restart/Replace rows show the ordinary progress and refusals, a Replace's YOLO question asks on its row (the
-  open session's moves as R-1QBY8 says while that row is not listed), and a keyboard press that asks nothing moves focus
-  to the marked count (focus after a question: R-0Q647, R-WDCMN).
+- R-E517W: A Restart/Replace row queued behind its host's other rows says **Waiting to restart** or **Waiting to
+  replace**, as do the open session's header and recovery card, until its request is sent; from then on it shows the
+  ordinary progress and refusals. The waiting line has no spinner or elapsed time. A Replace's YOLO question asks on its
+  row (the open session's moves as R-1QBY8 says while that row is not listed), and a keyboard press that asks nothing
+  moves focus to the marked count (focus after a question: R-0Q647, R-WDCMN).
 
 **Row and group menus**
 
@@ -265,8 +267,9 @@ sessions-lifecycle, and the main pane in session-view.
 
 - R-N3XYY: A client holds back reordering while the pointer is over the list; the hold is display-only and the shared
   orders stay authoritative.
-- R-4WMYZ: The hold ends when the pointer leaves the list or stays completely still over it for 5 seconds; any movement,
-  scrolling included, restarts the 5 seconds (exceptions in R-PC5WR).
+- R-4WMYZ: Leaving the list or holding the pointer still over it for five seconds ends the hold (exceptions in R-PC5WR).
+  Movement, including scrolling, restarts the clock. A successful menu group move (including Remove from group and
+  Global pins), New group or Ungroup in this window also ends the hold.
 - R-691HH: During a hold rows update in place, a vanished session is removed at once, and a new session appears at the
   bottom until the hold ends.
 - R-3E27M: Changing the list's host, filter or order applies at once, even during a hold. Scroll to the top before
@@ -738,7 +741,12 @@ test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::a_waiting_rest
 
 ### R-E517W: Restart/Replace progress and focus
 
-enforced_by:
+The waiting line has no spinner or elapsed time. Progress starts at dispatch.
+
+enforced_by: test:crates/gui/farhelm-gui/src/operations_tests.rs::only_bulk_starts_report_a_queued_hold,
+test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::an_open_queued_session_shows_one_status_until_dispatch,
+test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::a_second_press_leaves_the_rows_already_starting_alone,
+test:crates/gui/farhelm-gui/src/session_pane/card_tests.rs::an_inactive_goal_keeps_plain_restart_progress,
 test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::a_batch_restarts_one_session_per_host_at_a_time_and_each_row_shows_its_wait,
 test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::a_yolo_refusal_asks_on_its_row_and_the_queue_moves_on,
 test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::a_rows_yolo_question_shows_at_the_open_session_while_its_row_is_not_drawn,
@@ -1279,9 +1287,18 @@ test:crates/gui/farhelm-gui/src/session_list/pins_tests.rs::the_pointer_holds_th
 
 ### R-4WMYZ: When the hold ends
 
-When the hold ends the client shows the authoritative order again.
+When the hold ends the client shows the authoritative order again. A successful menu group move, New group or Ungroup in
+this window ends the hold on the helm's reply, after the pushed update (R-6XCCZ). This applies even while a menu, naming
+dialog or sweep is open. R-PC5WR covers only the pointer leaving or staying still. The next pointer activity starts a
+fresh hold.
 
 enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/groups_tests.rs::row_menu_can_move_to_a_group_with_no_displayed_members,
+test:crates/gui/farhelm-gui/src/session_list/groups_tests.rs::a_menu_move_and_global_pins_end_the_hold,
+test:crates/gui/farhelm-gui/src/session_list/groups_tests.rs::each_marked_menu_move_ends_its_own_hold,
+test:crates/gui/farhelm-gui/src/session_list/groups_tests.rs::new_group_shows_its_header_when_the_dialog_closes_over_the_rows,
+test:crates/gui/farhelm-gui/src/session_list/groups_tests.rs::keyboard_ungroup_returns_focus_home_and_releases_the_header,
+test:crates/gui/farhelm-gui/src/session_list/groups_tests.rs::a_refused_menu_move_keeps_the_hold,
 test:crates/gui/farhelm-gui/src/session_list/pins_tests.rs::five_seconds_of_stillness_release_the_hold_and_movement_restarts_them,
 test:crates/gui/farhelm-gui/src/session_list/pins_tests.rs::a_scroll_over_the_rows_counts_as_movement
 
@@ -1326,10 +1343,11 @@ test:crates/gui/farhelm-gui/src/session_list/pin_drag_tests.rs::an_unpinned_drop
 
 ### R-4M6RN: Other changes during a hold
 
-These are membership and pin or unpin changes other than this window's own cross-area drag; when the hold ends the rows
-take their proper places.
+These are membership and pin or unpin changes apart from this window's own cross-area drag (R-3ZX81) and the group
+actions that end the hold (R-4WMYZ). When the hold ends the rows take their proper places.
 
-enforced_by: review
+enforced_by: test:crates/gui/farhelm-gui/src/session_list/groups_tests.rs::a_menu_move_and_global_pins_end_the_hold,
+test:crates/gui/farhelm-gui/src/session_list/groups_tests.rs::each_marked_menu_move_ends_its_own_hold, review
 
 ### R-BBVS2: New pins are not Move neighbors
 

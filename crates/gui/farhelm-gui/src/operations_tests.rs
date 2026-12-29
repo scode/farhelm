@@ -1954,6 +1954,34 @@ fn in_flight(
     cx.update(|cx| operations.read(cx).in_flight(key))
 }
 
+/// An individual goal check and a batch can reserve the same work. Only a batch's Restart and Replace
+/// get the queued line, and releasing a row must leave no indication for the next owner of the key.
+#[gpui::test]
+fn only_bulk_starts_report_a_queued_hold(cx: &mut TestAppContext) {
+    let (_fake, _connection) = connected(&["a"], cx);
+    let operations = operations(cx);
+    let key = OpKey::session("a");
+    cx.update(|cx| {
+        operations.update(cx, |ops, cx| {
+            for work in [Work::Restart, Work::Replace] {
+                ops.hold_queued(&key, work, cx).unwrap();
+                assert_eq!(ops.in_flight(&key), Some(work));
+                assert_eq!(ops.queued(&key), Some(work));
+                ops.release(&key, cx);
+                assert_eq!(ops.queued(&key), None);
+
+                ops.hold(&key, work, cx).unwrap();
+                assert_eq!(ops.in_flight(&key), Some(work));
+                assert_eq!(ops.queued(&key), None);
+                ops.release(&key, cx);
+            }
+            ops.hold_queued(&key, Work::Stop, cx).unwrap();
+            assert_eq!(ops.in_flight(&key), Some(Work::Stop));
+            assert_eq!(ops.queued(&key), None);
+        });
+    });
+}
+
 /// Why this matters: a bulk Stop or Delete row queued behind its host's other rows must read as pending everywhere the
 /// store is read (R-7VQSH: "Accepted queued rows stay pending until done"), or another action
 /// could start on it before its turn. Specified: a held Delete is reported by `in_flight` and `any_in_flight` as that

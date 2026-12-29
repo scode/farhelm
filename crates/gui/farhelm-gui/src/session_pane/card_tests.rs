@@ -6,7 +6,7 @@
 //! Everything runs in the real main view over the helm client's fake, whose connection hands out fake terminal streams
 //! and records them (`test_support::open_main`), and reads what the window sent from the fake and what it drew from
 //! GPUI's driver record of the frame. The card is `session-interrupted-card`; its buttons are `session-card-restart`
-//! and `session-card-replace` (`session-card-replace-with` for a legacy launch or retired agent). Its wait line is
+//! and `session-card-replace` (`session-card-replace-with` for a legacy launch or retired agent). Its slow request label is
 //! `session-card-<restart|replace>-progress-label-<key>`, and the refusal it draws is the header's line,
 //! `session-header-outcome-<key>`, whose Suspend, when it offers one, is `session-card-recover-suspend-<key>`. The
 //! first session of every snapshot is the open one.
@@ -784,7 +784,8 @@ fn only_a_verified_inactive_goal_resumes_immediately(cx: &mut TestAppContext) {
 
 /// The user waits once when no goal question intervenes. A short inspection must count toward the
 /// two-second threshold. A longer one must leave the same status on screen when Restart takes over,
-/// preserving the node a screen reader sees. Only the pane's copy has the status role.
+/// preserving the node a screen reader sees. Only the pane's copy has the status role. The inspection
+/// holds the key, but neither surface should mistake it for a queued bulk Restart (R-E517W).
 #[gpui::test]
 fn an_inactive_goal_keeps_plain_restart_progress(cx: &mut TestAppContext) {
     use std::time::Duration;
@@ -806,6 +807,10 @@ fn an_inactive_goal_keeps_plain_restart_progress(cx: &mut TestAppContext) {
             main.cx.simulate_accessibility_activation();
             test_support::redraw(main.cx);
             let id = preview_restart(&mut main, button);
+            test_support::redraw(main.cx);
+            assert!(!drawn(main.cx, "session-restart-queued"));
+            assert!(!drawn(main.cx, "session-header-restart-queued"));
+            assert!(!drawn(main.cx, "session-card-restart-queued"));
             test_support::advance(main.cx, Duration::from_millis(millis));
             let before = test_support::accessible_node(main.cx, status);
             assert_eq!(before.is_some(), millis > 2000, "{button}, {millis} ms");

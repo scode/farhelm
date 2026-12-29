@@ -1,6 +1,6 @@
 //! What a session says about its own operations beyond "in flight": the refusal of the last one, the notice a
-//! successful one left, and how long a Restart or a Replace has been waiting, on its row and in the open session's
-//! header.
+//! successful one left, and whether a Restart or Replace is queued or waiting on the host. The row, header
+//! and recovery card share the same lines.
 //!
 //! R-FYHV7: "a failure or partial result shows on the source row", and R-4WWSV, R-N3XXK: after a Replace or Restart
 //! request "has waited about two seconds, the sidebar row, session header and interrupted-session card share a spinner,
@@ -379,7 +379,7 @@ fn sentence(id: SharedString, line: &Failure) -> HostSentence {
     sentence
 }
 
-// ---- The long wait's line --------------------------------------------------------------------------------------------
+// ---- Queued and running requests ------------------------------------------------------------------------------------
 
 /// How a long wait's line names `work` ("Replacing on buildbox…"), and the noun its element ids carry; `None` for work
 /// that shows no wait. Exhaustive, so a new kind of work decides.
@@ -424,17 +424,12 @@ fn waiting(work: Work) -> Option<(&'static str, &'static str)> {
     }
 }
 
-/// The line a Restart or Replace (`work`) of `row`, filed under `key`, shows once it has waited two seconds: the
-/// spinner at `step`, "<Restarting|Replacing> on <host>…" ("in" for a session's own sandbox or container) with the host
-/// by the name [`environment::host_name`] gives it (escaped, as its own element; "this host" when it has none, as in
-/// the old app), then the whole seconds, all in `ink`. The old `.launch-progress`, at 12 pixels, the spinner in the
-/// text's color. `surface` prefixes its element ids (`<surface>-<replace|restart>-progress-<key>`, and
-/// `…-progress-label-<key>` for the label), so the row's line and the header's can be told apart while both show one
-/// wait. No padding: the surface places it. `None` while there is nothing to show.
+/// Show a queued bulk start immediately (R-E517W). Once its turn comes the request has its own
+/// threshold and clock (R-N3XXK, R-4WWSV). A goal inspection on an individual Restart uses that clock too.
+/// The caller supplies padding and ink. Each surface gives its copy a distinct id.
 ///
-/// `announce` makes the line a status that assistive technology announces, named by its label. Only one copy of a wait
-/// may be: while the open session's Restart or Replace waits, its row and the header both show it, and the old row
-/// stayed silent then (`announce: !selected`), leaving the header to say it ([`row_wait_line`]).
+/// Give only one copy the status role. The selected row leaves that to the header or recovery card
+/// ([`row_wait_line`]). Other rows have no such copy.
 #[allow(
     clippy::too_many_arguments,
     reason = "one line's inputs: where it is drawn, what it waits on, and how it is drawn"
@@ -450,6 +445,26 @@ pub(crate) fn wait_line(
     cx: &App,
 ) -> Option<Stateful<Div>> {
     let (verb, noun) = waiting(work)?;
+    // The pane asks about both operations. Draw only the one this batch reserved.
+    if session::current_operations(cx)?
+        .read(cx)
+        .queued(&OpKey::session(key))
+        == Some(work)
+    {
+        let label = format!("Waiting to {noun}");
+        let selector = format!("{surface}-{noun}-queued");
+        return Some(
+            div()
+                .id(ElementId::Name(format!("{selector}-{key}").into()))
+                .debug_selector(move || selector.clone())
+                .when(announce, |line| {
+                    line.role(Role::Status).aria_label(label.clone())
+                })
+                .text_size(metrics::TEXT_SM)
+                .text_color(ink)
+                .child(label),
+        );
+    }
     let seconds = waited_seconds(key, work, cx)?;
     let store = session::current_store(cx);
     let collections = store.as_ref().map(|store| store.read(cx).collections());
@@ -488,10 +503,8 @@ pub(crate) fn wait_line(
     )
 }
 
-/// The line under `row`'s lines while its Restart or Replace has waited two seconds or more: [`wait_line`]'s
-/// "Restarting on <host>… <n> s" or "Replacing on <host>… <n> s" with the spinner at `step`, in `--fg-0`, or in the
-/// fill's ink on the selected row, inset as the row's other lines are. `None` while neither is in flight on `key` or
-/// its wait has not reached the threshold. A session has at most one request in flight, so the row needs one slot.
+/// Draw [`wait_line`] below the row in its own ink. A session has one operation key, so a queued
+/// start (R-E517W) and a slow request (R-N3XXK, R-4WWSV) share one slot.
 ///
 /// The row shows a Restart's wait as it shows a Replace's, whichever surface sent it (the open session's header, its
 /// interrupted card, or the launcher's Restart with, whose request runs as the same work on the same key), so a row

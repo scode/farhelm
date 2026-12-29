@@ -769,7 +769,7 @@ pub(super) fn timed_out(cx: &mut App) -> HashSet<String> {
 // ---- What the row shows ----------------------------------------------------------------------------------------------
 
 /// Whether `key` has any request in flight, whatever its kind, or is held for a bulk action not sent yet
-/// ([`crate::operations::Operations::hold`]): then every lifecycle command of the session (Rename, Replace, Stop and
+/// ([`crate::operations::Operations::hold_queued`]): then every lifecycle command of the session (Rename, Replace, Stop and
 /// Delete) is refused ([`super::menu::actionable`]) and its menu draws them unavailable, as R-DEXZZ (a pending
 /// request refuses another lifecycle action) asks.
 pub(crate) fn busy(key: &str, cx: &App) -> bool {

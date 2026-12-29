@@ -170,11 +170,9 @@ test:pins.rs::the_separator_follows_the_leading_pinned_run_only_before_an_unpinn
 
 ### R-DJ60X: The display hold projects from the captured layout
 
-Beyond R-4M6RN: The hold captures the uncollapsed layout, then the frame projects collapse, visible marks, controls and
-neighbors from it. Held rows keep their bands as membership changes. Original groups and original pins still eligible in
-their bands follow the manual order within their existing slots; the same slot reconciliation orders both. New rows
-append at the bottom until the hold ends, and disappeared rows go at once. A group whose metadata disappeared while held
-keeps its header as long as held members are still visible.
+Beyond R-4M6RN, project collapse, visible marks, controls and neighbors from the snapshot. Membership changes preserve
+held bands. Original groups and pins still eligible in their bands follow manual order within existing slots using the
+same reconciliation. If group metadata disappears during a hold, keep its header as long as any held member is visible.
 
 enforced_by: test:pins_tests.rs::a_pin_made_during_the_hold_waits_in_place_with_no_moves
 
@@ -215,18 +213,21 @@ enforced_by: test:pin_drag_tests.rs::a_marked_drag_moves_a_mixed_set_without_reo
 
 ### R-C4JFM: A batch drop is operation-store work
 
-A batch holds accepted rows in the operation store and sends one membership request per reply, within the channel's
-command bound. Drops include the expected source area for pins.
-
 enforced_by: review
 
 ### R-F23P4: Where a cross-area drop lands under the hold
 
-The helm pushes order and membership before replying. A successful cross-area drop moves the held slot on that reply. An
-unpinned arrival goes after the leading pins, and a pin append goes after the last pinned slot, even across a held gap
-left by an unpin. Other membership changes keep their held slots.
+Unpinned arrivals follow leading pins. Pin appends follow the last pinned slot even across a gap left by an unpin. Other
+membership changes keep their slots until release, including release on this window's successful menu group move, New
+group or Ungroup (R-4WMYZ).
 
-enforced_by: test:pin_drag_tests.rs::an_unpinned_drop_joins_the_group_after_its_pins_while_held,
+enforced_by: test:groups_tests.rs::row_menu_can_move_to_a_group_with_no_displayed_members,
+test:groups_tests.rs::a_menu_move_and_global_pins_end_the_hold,
+test:groups_tests.rs::each_marked_menu_move_ends_its_own_hold,
+test:groups_tests.rs::new_group_shows_its_header_when_the_dialog_closes_over_the_rows,
+test:groups_tests.rs::keyboard_ungroup_returns_focus_home_and_releases_the_header,
+test:groups_tests.rs::a_refused_menu_move_keeps_the_hold,
+test:pin_drag_tests.rs::an_unpinned_drop_joins_the_group_after_its_pins_while_held,
 test:hold.rs::a_pin_appends_below_the_last_held_pin_even_after_a_gap
 
 ### R-1S0AG: Edge scrolling and cancellation

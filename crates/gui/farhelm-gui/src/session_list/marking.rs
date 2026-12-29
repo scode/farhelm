@@ -1458,7 +1458,12 @@ impl SessionList {
             let keys = targets.iter().filter_map(|target| {
                 matches!(target.write, Write::Group).then_some(target.key.as_str())
             });
-            let naming = groups::move_marked(keys, destination, None, cx);
+            let naming = groups::move_marked(
+                keys,
+                destination,
+                groups::MoveOrigin::Menu(cx.weak_entity()),
+                cx,
+            );
             if matches!(destination, Destination::New) {
                 // Backing out returns focus where the menu that offered New group… sent it, which is where it was
                 // before that menu opened, so the editor returns to its opener. From the bar's menu it also names the
@@ -1474,7 +1479,10 @@ impl SessionList {
                     && let Some(layer) = super::rename::group(
                         None,
                         naming,
-                        Some(cx.weak_entity()),
+                        Some(super::rename::GroupMenu {
+                            list: cx.weak_entity(),
+                            clear_marks: true,
+                        }),
                         returns_to,
                         &mark,
                         window,

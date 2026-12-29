@@ -9,9 +9,8 @@
 //! button is `session-menu-<key>`, the pin item `session-menu-pin`, the move items `session-menu-move-up` and
 //! `session-menu-move-down`, a row's glyph `session-row-<key>-pin`, and the separator `session-pin-separator`.
 //!
-//! The pointer matters here as nowhere else in the list's tests: a click on a row's control leaves the pointer over the
-//! rows, which takes the hold, so every test says where the pointer is before it pushes a new order ([`away`],
-//! [`over`]).
+//! A click on a row's control leaves the pointer over the rows, which takes the hold. The tests place the pointer
+//! before pushing a new order ([`away`], [`over`]).
 
 use std::time::Duration;
 
@@ -78,7 +77,7 @@ pub(super) fn away(cx: &mut VisualTestContext) {
 }
 
 /// Move the pointer onto the middle of what is drawn under `selector`, a row's control, and let the window settle.
-fn over(cx: &mut VisualTestContext, selector: &'static str) {
+pub(super) fn over(cx: &mut VisualTestContext, selector: &'static str) {
     let at = test_support::center(cx, selector);
     cx.simulate_mouse_move(at, None, Modifiers::none());
     test_support::settle(cx);

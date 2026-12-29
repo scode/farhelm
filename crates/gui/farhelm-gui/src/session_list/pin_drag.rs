@@ -1358,7 +1358,7 @@ impl SessionList {
         groups::move_marked(
             keys,
             groups::Destination::Existing(target),
-            Some(cx.weak_entity()),
+            groups::MoveOrigin::Drop(cx.weak_entity()),
             cx,
         );
     }
