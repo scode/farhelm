@@ -7,7 +7,7 @@
 - [Checkouts and trash](#checkouts-and-trash) (6)
 - [Containers and sandboxes](#containers-and-sandboxes) (18)
 - [Conversations and agent activity](#conversations-and-agent-activity) (22)
-- [Credentials and sign-in](#credentials-and-sign-in) (6)
+- [Credentials and sign-in](#credentials-and-sign-in) (4)
 - [Dictation](#dictation) (3)
 - [Files and attachments](#files-and-attachments) (3)
 - [Host setup and connections](#host-setup-and-connections) (28)
@@ -267,10 +267,6 @@
   host's recipe form list only saved tokens and offer no way to add one from there, so the first token means closing the
   dialog and starting its form over.
 
-- [`offline-credential-save-reads-as-fault.md`](offline-credential-save-reads-as-fault.md) — Saving credentials for an
-  offline SSH host says only that delivery 'couldn't be confirmed', never that the host is offline or that Farhelm sends
-  them when it reconnects.
-
 - [`private-repo-recipe-without-token-unflagged.md`](private-repo-recipe-without-token-unflagged.md) — Launching a
   private repository in a new sandbox or container whose recipe has no GitHub token stops at a bare Git username prompt;
   nothing before or after names the token setting.
@@ -278,10 +274,6 @@
 - [`ssh-agent-forwarding-off-unsaid.md`](ssh-agent-forwarding-off-unsaid.md) — Users whose SSH config forwards their key
   agent find git over SSH refused in every Farhelm session on that host; neither the app nor the docs says that
   forwarding is off or what to do.
-
-- [`endpoint-address-refusal-names-wrong-fault.md`](endpoint-address-refusal-names-wrong-fault.md) — An endpoint URL
-  with an underscore in its host name or a mistyped port is refused with 'use an http or https base URL without
-  credentials, query or fragment', which it already satisfies.
 
 - [`second-sign-in-question-unexplained.md`](second-sign-in-question-unexplained.md) — A host that needs a password or
   code asks once "For setup and updates" and soon again "For sessions"; the app does not say that these are two

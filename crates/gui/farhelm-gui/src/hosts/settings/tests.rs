@@ -2509,6 +2509,17 @@ fn credentials_discard_waits_for_presentation_after_an_identity_refusal(cx: &mut
     assert!(!drawn(cx, "host-credentials-discard"));
 }
 
+/// The footer can't retract a promise the page still makes. Check the rendered introduction while the form is
+/// editable and again after first contact or replacement freezes it.
+fn assert_offline_advice(cx: &mut VisualTestContext, expected: bool) {
+    let intro = label(cx, "host-credentials-intro").expect("the introduction stays on the page");
+    assert_eq!(
+        intro.contains("If this host is offline, Farhelm sends the saved credentials the next time it connects."),
+        expected,
+        "{intro}"
+    );
+}
+
 /// The save committed with no identity on record. First contact then records one, and the channel flushes that
 /// change before the reply. Even a stale form must report the result of this save (R-97RYH), and it must call the first
 /// contact what it is, not a replacement.
@@ -2518,6 +2529,7 @@ fn save_report_after_first_contact(
     delivery: HostCredentialDelivery,
 ) -> String {
     let (mut helm, cx) = open_build_box_with_catalog(cx);
+    assert_offline_advice(cx, true);
     make_chosen(cx);
     let (id, body) = save_credentials(&mut helm, cx);
     assert_eq!(body.get("expected_identity"), Some(&Value::Null));
@@ -2532,6 +2544,7 @@ fn save_report_after_first_contact(
     helm.reply(id, 200, Some(json!({ "host": host, "delivery": delivery })));
     settle(cx);
     assert_eq!(host_work(cx), None);
+    assert_offline_advice(cx, false);
     assert_eq!(
         label(cx, "host-credentials-error").as_deref(),
         Some(
@@ -2557,14 +2570,12 @@ fn first_contact_before_a_save_reply_keeps_the_confirmation(cx: &mut TestAppCont
     );
 }
 
-/// The counterpart for a host that already had an ID: the same confirmation and instruction must say that the host was
-/// replaced, or the user would take the delivery for one to the installation that is on record now.
-///
-/// Specified: `build-box` opens its settings under one ID, saves its credentials, and reports another ID before the
-/// reply confirms the delivery. The page says that the choices were delivered before the host changed, and that the
-/// host was replaced or reinstalled.
-#[gpui::test]
-fn a_replacement_before_a_save_reply_keeps_the_confirmation_apart(cx: &mut TestAppContext) {
+/// A replacement can reach the dialog before the result of a save for the original installation. Keep the
+/// instruction to review the new installation visible alongside the result for the old one.
+fn save_report_after_replacement(
+    cx: &mut TestAppContext,
+    delivery: HostCredentialDelivery,
+) -> String {
     let mut listed = reference_hosts();
     listed[1].identity = Some("original".into());
     let (mut helm, _, cx) = open_panel(cx, vec![hosts(&listed)]);
@@ -2572,22 +2583,16 @@ fn a_replacement_before_a_save_reply_keeps_the_confirmation_apart(cx: &mut TestA
     settle(cx);
     open_with_catalog(&mut helm, cx, "host-menu-toggle-2", no_folder(), catalog());
     show(cx, Page::Credentials);
+    assert_offline_advice(cx, true);
     make_chosen(cx);
     let (id, body) = save_credentials(&mut helm, cx);
     assert_eq!(body["expected_identity"], "original");
-    let mut host = build_box_with(chosen(), true);
+    let mut host = build_box_with(HostCredentialsView::default(), true);
     host.identity = Some("replacement".into());
     push_build_box(&mut helm, |view| *view = host.clone(), cx);
-    helm.reply(
-        id,
-        200,
-        Some(json!({ "host": host, "delivery": HostCredentialDelivery::Confirmed })),
-    );
+    helm.reply(id, 200, Some(json!({ "host": host, "delivery": delivery })));
     settle(cx);
-    assert_eq!(
-        label(cx, "host-credentials-saved").as_deref(),
-        Some("Saved and delivered before the host changed.")
-    );
+    assert_offline_advice(cx, false);
     assert_eq!(
         label(cx, "host-credentials-error").as_deref(),
         Some(
@@ -2595,11 +2600,42 @@ fn a_replacement_before_a_save_reply_keeps_the_confirmation_apart(cx: &mut TestA
              current credentials."
         )
     );
+    label(cx, "host-credentials-saved")
+        .expect("the save result alongside the instruction to reopen")
 }
 
-/// An offline reply still confirms the save, without promising a later delivery to a replacement installation.
+/// The user must be able to tell which installation received the credentials when a replacement beats the reply.
+#[gpui::test]
+fn a_replacement_before_a_save_reply_keeps_the_confirmation_apart(cx: &mut TestAppContext) {
+    assert_eq!(
+        save_report_after_replacement(cx, HostCredentialDelivery::Confirmed),
+        "Saved and delivered before the host changed."
+    );
+}
+
+/// A replacement resets the old choices. Saying the next connection will deliver them would be misleading.
+#[gpui::test]
+fn a_replacement_before_an_offline_save_reply_keeps_the_confirmation_apart(
+    cx: &mut TestAppContext,
+) {
+    assert_eq!(
+        save_report_after_replacement(cx, HostCredentialDelivery::Offline),
+        "Credentials saved. The host was offline, so this save sent nothing."
+    );
+}
+
+/// The first connection may already have happened. Report what the offline save sent without predicting delivery.
 #[gpui::test]
 fn first_contact_before_an_offline_save_reply_keeps_the_confirmation(cx: &mut TestAppContext) {
+    assert_eq!(
+        save_report_after_first_contact(cx, false, HostCredentialDelivery::Offline),
+        "Credentials saved. The host was offline, so this save sent nothing."
+    );
+}
+
+/// Losing the connection after delivery started doesn't make this an offline save, even on first contact.
+#[gpui::test]
+fn first_contact_before_a_save_reply_keeps_unconfirmed_delivery_explicit(cx: &mut TestAppContext) {
     assert_eq!(
         save_report_after_first_contact(cx, false, HostCredentialDelivery::Unconfirmed),
         "Credentials saved, but delivery to the host couldn't be confirmed."
@@ -2657,7 +2693,8 @@ fn save_credentials_waits_for_a_pushed_choice_to_be_shown(cx: &mut TestAppContex
 }
 
 /// A host may disconnect or reconnect between the delivery and the reply. Only confirmation for this save
-/// warrants "sent" (R-KRECB). A connected host with or without a warning can't confirm an interrupted delivery.
+/// warrants "sent" (R-KRECB). Only a save made offline can promise delivery on connection. A connected host
+/// with or without a warning can't confirm an interrupted delivery.
 /// Keep a failed attempt's escaped reason beside the successful save, and a refused save's drafts for correction.
 #[gpui::test]
 fn a_done_save_says_whether_the_host_received_it(cx: &mut TestAppContext) {
@@ -2676,6 +2713,13 @@ fn a_done_save_says_whether_the_host_received_it(cx: &mut TestAppContext) {
             HostCredentialDelivery::Confirmed,
             "host-credentials-saved",
             "Credentials saved and sent to this host",
+        ),
+        (
+            false,
+            None,
+            HostCredentialDelivery::Offline,
+            "host-credentials-saved",
+            "Credentials saved. Farhelm will send them when this host connects.",
         ),
         (
             true,

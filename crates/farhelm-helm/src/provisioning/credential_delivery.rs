@@ -1645,7 +1645,10 @@ impl CredentialDelivery {
         let (this, events) = (Arc::clone(self), Arc::clone(events));
         async move {
             let Some((entry, generation)) = target else {
-                return HostCredentialDelivery::Unconfirmed;
+                // No live supervisor route when we published the save, so there was
+                // no attempt to confirm. The next connection reads the stored choices
+                // itself (R-HK5RP). Losing a route after this snapshot is different.
+                return HostCredentialDelivery::Offline;
             };
             let deadline = Instant::now() + this.budget;
             let mut work = {

@@ -787,22 +787,29 @@ pub fn check_tunnel_host(host: &str) -> bool {
     })
 }
 
-/// Refuse an agent endpoint base URL Farhelm will not write into a sandbox.
+/// Check an agent endpoint base URL for both recipes and ordinary SSH hosts.
 ///
 /// Accepted: `http` or `https`, a host (as [`check_tunnel_host`] defines it),
-/// an optional port from 1 to 65535 and an optional path; visible ASCII only,
-/// at most [`BASE_URL_CAP`] bytes. Refused: credentials, a query, a fragment,
-/// and anything else (ntfy's server URL rule). The messages are fixed so a
-/// refusal cannot echo what was typed.
+/// an optional port (1 to 65535, at most five digits) and an optional path.
+/// The URL must fit in [`BASE_URL_CAP`] bytes of visible ASCII and contain no
+/// credentials, query or fragment. Point out whitespace, a bad host or a bad
+/// port without quoting any part of a URL that might contain credentials.
 ///
 /// This is a structural check without a URL library; the helm also parses
 /// the URL properly before storing it.
 pub fn check_base_url(url: &str) -> Result<(), &'static str> {
     const SHAPE: &str = "use an http or https base URL without credentials, query or fragment";
+    const HOST: &str = "use a valid host name (letters, digits, dots and hyphens), IPv4 address or bracketed IPv6 address";
     if url.is_empty() {
         return Err("enter a base URL");
     }
-    if url.len() > BASE_URL_CAP || !url.bytes().all(|b| (0x21..=0x7e).contains(&b)) {
+    if url.len() > BASE_URL_CAP {
+        return Err(SHAPE);
+    }
+    if url.contains(char::is_whitespace) {
+        return Err("base URL can't contain spaces, tabs or line breaks");
+    }
+    if !url.bytes().all(|b| (0x21..=0x7e).contains(&b)) {
         return Err(SHAPE);
     }
     let lower = url.to_ascii_lowercase();
@@ -830,10 +837,10 @@ pub fn check_base_url(url: &str) -> Result<(), &'static str> {
                 match after.strip_prefix(':') {
                     Some(port) => (host, Some(port)),
                     None if after.is_empty() => (host, None),
-                    None => return Err(SHAPE),
+                    None => return Err(HOST),
                 }
             }
-            None => return Err(SHAPE),
+            None => return Err(HOST),
         }
     } else {
         match authority.rsplit_once(':') {
@@ -842,7 +849,7 @@ pub fn check_base_url(url: &str) -> Result<(), &'static str> {
         }
     };
     if !check_tunnel_host(host) {
-        return Err(SHAPE);
+        return Err(HOST);
     }
     if let Some(port) = port
         && !(port.len() <= 5
@@ -851,7 +858,7 @@ pub fn check_base_url(url: &str) -> Result<(), &'static str> {
                 .parse::<u32>()
                 .is_ok_and(|port| (1..=65535).contains(&port)))
     {
-        return Err(SHAPE);
+        return Err("port must be a whole number from 1 to 65535");
     }
     Ok(())
 }
