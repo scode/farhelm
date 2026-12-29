@@ -458,6 +458,9 @@ pub enum Placement {
     /// capped to the room above ([`Anchor::capped_to_room_above`]); then it never flips, and where even its least
     /// useful height does not fit above it is not drawn.
     Above,
+    /// Use the prompt area's top edge for clearance, but the setting's
+    /// left edge for alignment. Both move independently during reflow.
+    AboveSetting(Rc<Anchor>, gpui::ScrollHandle, Pixels),
     /// Prefer the right of the parent item, with the left side available
     /// when it has more room and the right would cover part of the menu.
     Submenu,
@@ -690,7 +693,7 @@ impl Anchor {
     /// the layer's own placement it is the last frame's.
     pub(crate) fn room_above(&self, window: &Window) -> Option<Pixels> {
         let anchor = self.drawn_bounds()?;
-        Some(room_above_in(
+        Some(self.placement.available_above(
             anchor,
             crate::desktop::linux_title_bar::content_area(window),
         ))
@@ -780,6 +783,19 @@ impl Anchor {
         Anchor {
             placement: Placement::Above,
             cap_above: Some(least),
+            ..self
+        }
+    }
+
+    /// Keep the whole panel inside the pane even for its rightmost setting.
+    pub(crate) fn aligned_over(
+        self,
+        setting: Anchor,
+        transcript: gpui::ScrollHandle,
+        width: Pixels,
+    ) -> Self {
+        Self {
+            placement: Placement::AboveSetting(Rc::new(setting), transcript, width),
             ..self
         }
     }
@@ -1271,14 +1287,22 @@ impl Anchor {
         Kind::Popover {
             dialog,
             anchor: self.bounds.clone(),
-            anchor_visible: self.visible.clone(),
+            // The whole prompt is reserved for placement, but only the setting
+            // toggles the menu. A press in the editor is an outside press.
+            anchor_visible: match &self.placement {
+                Placement::AboveSetting(field, ..) => field.visible.clone(),
+                _ => self.visible.clone(),
+            },
             consumes_outside_press: self.consumes_outside_press,
             surface: Rc::new(Cell::new(None)),
             placement: self.placement.clone(),
             matches_width: self.matches_width,
-            cap_above: self
-                .cap_above
-                .filter(|_| matches!(self.placement, Placement::Above)),
+            cap_above: self.cap_above.filter(|_| {
+                matches!(
+                    self.placement,
+                    Placement::Above | Placement::AboveSetting(..)
+                )
+            }),
             passes_pointer,
             guards_auto_close,
         }
@@ -3359,6 +3383,20 @@ pub(crate) fn room_above_in(anchor: Bounds<Pixels>, area: Bounds<Pixels>) -> Pix
     (anchor.top() - POPOVER_GAP - area.top()).max(px(0.))
 }
 
+impl Placement {
+    /// A prompt menu belongs inside the transcript. The scroll viewport
+    /// follows the pane header and tabs in the same prepaint that moves
+    /// the prompt. Opening and layout must use the same clearance.
+    fn available_above(&self, anchor: Bounds<Pixels>, area: Bounds<Pixels>) -> Pixels {
+        let room = room_above_in(anchor, area);
+        if let Self::AboveSetting(_, transcript, _) = self {
+            room.min((anchor.top() - POPOVER_GAP - transcript.bounds().top() - px(8.)).max(px(0.)))
+        } else {
+            room
+        }
+    }
+}
+
 /// The top-left corner, in window coordinates, of a popover `size` big placed by `placement` against `anchor` (this
 /// frame's bounds, `None` while the anchor has never been drawn) and kept inside `area`, the window's content area
 /// ([`crate::desktop::linux_title_bar::content_area`]).
@@ -3407,6 +3445,13 @@ pub(crate) fn popover_origin(
                 below
             };
             point(anchor.left(), y)
+        }
+        (Some(anchor), Placement::AboveSetting(field, ..)) => {
+            let left = field.drawn_bounds().unwrap_or(anchor).left();
+            let x = left
+                .min(anchor.right() - px(8.) - size.width)
+                .max(anchor.left() + px(8.));
+            point(x, anchor.top() - POPOVER_GAP - size.height)
         }
         (Some(anchor), Placement::Above) => {
             let below = anchor.bottom() + POPOVER_GAP;
@@ -3525,7 +3570,7 @@ impl Element for PlacedPopover {
                 // than squeezed or flipped below over what the owner keeps clear. Decided here, against this frame's
                 // anchor, so the layer appears and disappears in the very frame the anchor moves.
                 if let (Some(least), Some(anchor)) = (self.cap_above, anchor)
-                    && room_above_in(anchor, area) < least
+                    && self.placement.available_above(anchor, area) < least
                 {
                     self.hidden = true;
                     self.surface.set(None);
@@ -3542,7 +3587,17 @@ impl Element for PlacedPopover {
                 if self.cap_above.is_some()
                     && let Some(anchor) = anchor
                 {
-                    wrapper = wrapper.flex().flex_col().max_h(room_above_in(anchor, area));
+                    // Recompute width here too. An open menu follows a split
+                    // resize in either direction without replacing its rows.
+                    if let Placement::AboveSetting(_, _, preferred) = &self.placement {
+                        let fitted = (*preferred).min((anchor.size.width - px(16.)).max(px(0.)));
+                        wrapper = wrapper.w(fitted);
+                        width = AvailableSpace::Definite(fitted);
+                    }
+                    wrapper = wrapper
+                        .flex()
+                        .flex_col()
+                        .max_h(self.placement.available_above(anchor, area));
                 }
                 self.child = wrapper.child(content).into_any_element();
                 let space = gpui::size(width, AvailableSpace::MinContent);

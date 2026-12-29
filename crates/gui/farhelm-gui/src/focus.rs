@@ -1716,27 +1716,33 @@ pub fn stop_after_contents<E: InteractiveElement + ParentElement>(
     // Whether a handle is a stop is kept once for all its clones, and a clone takes over what is true as it is made. So
     // the element's own clone is made while the handle is no stop, and stays one that isn't.
     let element = track_raw(element, &handle.clone().tab_stop(false));
+    element.child(tab_position(handle))
+}
+
+/// Give a control a place in the Tab order apart from its visual position.
+/// The settings ribbon sits below the transcript, but belongs just before
+/// its scroll stop so Shift+Tab from the editor still reaches Transcript.
+/// Track the actual control without a stop to avoid visiting it twice.
+pub(crate) fn tab_position(handle: &FocusHandle) -> impl IntoElement + use<> {
     let handle = handle.clone().tab_stop(true);
-    element.child(
-        canvas(
-            |_, _, _| {},
-            move |bounds, (), window, cx| {
-                // Painted without the prepaint that would also make it the element that keys go to and that assistive
-                // technology has as focused.
-                track_raw(gpui::div(), &handle).interactivity().paint(
-                    None,
-                    None,
-                    bounds,
-                    None,
-                    window,
-                    cx,
-                    |_, _, _| {},
-                );
-            },
-        )
-        .absolute()
-        .size_0(),
+    canvas(
+        |_, _, _| {},
+        move |bounds, (), window, cx| {
+            // Painted without the prepaint that would also make it the element that keys go to and that assistive
+            // technology has as focused.
+            track_raw(gpui::div(), &handle).interactivity().paint(
+                None,
+                None,
+                bounds,
+                None,
+                window,
+                cx,
+                |_, _, _| {},
+            );
+        },
     )
+    .absolute()
+    .size_0()
 }
 
 /// Record where `control` (of `kind`) was drawn this frame, and whether it held focus there.

@@ -85,8 +85,8 @@ host text (`crates/gui/farhelm-gui/src/host_text.rs`), and the ticker with local
   register as destructive for focus return from an approval card (R-EN4P4), regardless of label or style.
 - R-1A6DV: Options driven by their owning field (`OptionRow`) never take focus.
 - R-EC8PY: Launcher and quick switcher option rows keep focus on their field as the selection moves.
-- R-0X2W3: A pointer control whose action its owner offers by keyboard may take no focus (today `MarkToggle` and
-  `Scrollbar`).
+- R-0X2W3: A pointer control whose action its owner offers by keyboard may take no focus (today `MarkToggle`,
+  `Scrollbar` and prompt setting previews).
 - R-KNSJK: A region with nothing focusable gets its named tab stop from the component layer's one scroll stop; a
   dialog's stop that has focus stays until focus leaves it.
 - R-2ZY9Q: Scroll stops take the region role (the status role for an upload strip, a terminal's or a direct agent's),
@@ -378,10 +378,10 @@ test:crates/gui/farhelm-gui/src/components/tests/option_row.rs::an_option_row_ac
 
 ### R-0X2W3: Pointer controls the owner covers by keyboard
 
-A second exception: a pointer control whose action its owner offers by keyboard may take no focus. Two controls use it:
-`MarkToggle`, a session row's status dot that marks it read or unread, which the row's menu item does by keyboard, and
-`Scrollbar`, whose owner offers keyboard scrolling through the terminal's Shift+PageUp/PageDown or a reply table's Left
-and Right.
+A second exception: a pointer control whose action its owner offers by keyboard may take no focus. A prompt setting
+preview offers every action through its keyboard menu. Two other controls use it: `MarkToggle`, a session row's status
+dot that marks it read or unread, which the row's menu item does by keyboard, and `Scrollbar`, whose owner offers
+keyboard scrolling through the terminal's Shift+PageUp/PageDown or a reply table's Left and Right.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/components/tests/mark_toggle.rs::a_mark_toggle_takes_its_click_from_the_control_around_it_and_no_focus,
@@ -390,12 +390,13 @@ review
 
 ### R-KNSJK: One scroll stop
 
-The named tab stop R-A06TZ requires comes from the component layer's one scroll stop. A region can use
-`components::scroll_stop` directly, as the permission details in a direct agent's ask bar do. A `ScrollBox` around a
-card's bounded text gets the same stop whenever drawn. `DialogFrame::scroll_stop` gives a dialog body the stop whenever
-the body holds no tab stop (a button counts as one). The focus coordinator detects that during layout, so the stop
-follows one frame behind with one redraw, without each dialog having to declare whether its body holds a tab stop. A
-dialog's stop that has focus stays until focus leaves it, also when the body holds a tab stop again (R-1AA63).
+A prompt setting preview leaves keyboard scrolling to its focused menu (R-W4PPP). The named tab stop R-A06TZ requires
+comes from the component layer's one scroll stop. A region can use `components::scroll_stop` directly, as the permission
+details in a direct agent's ask bar do. A `ScrollBox` around a card's bounded text gets the same stop whenever drawn.
+`DialogFrame::scroll_stop` gives a dialog body the stop whenever the body holds no tab stop (a button counts as one).
+The focus coordinator detects that during layout, so the stop follows one frame behind with one redraw, without each
+dialog having to declare whether its body holds a tab stop. A dialog's stop that has focus stays until focus leaves it,
+also when the body holds a tab stop again (R-1AA63).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/components/tests/dialog.rs::a_dialog_body_has_its_own_stop_whenever_it_holds_nothing_to_focus,
@@ -745,7 +746,7 @@ enforced_by: review
 ### R-3Z621: One owner of one-shot transitions
 
 One-shot transitions are the exception to R-YHQG8 and do not go through the ticker. One owner in the component layer
-draws them (`components::entrance`, `slide_down` and `outline_fade`, in
+draws them (`components::entrance`, `setting_entrance`, `slide_down` and `outline_fade`, in
 `crates/gui/farhelm-gui/src/components/transition.rs`), the only caller of GPUI's `with_animation` in the GUI crates'
 own code. GPUI Kit's internals animate inside the dependency, where the bans do not reach. An entrance asks for no frame
 once it ends.

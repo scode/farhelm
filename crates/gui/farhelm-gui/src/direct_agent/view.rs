@@ -412,6 +412,7 @@
 
 pub(crate) mod prompt_strip;
 pub(crate) mod question_dock;
+mod settings_menu;
 mod subagents;
 mod web_menu;
 
@@ -2866,6 +2867,7 @@ pub struct DirectAgentView {
     attachment_refusal: Option<AttachmentRefusal>,
     /// The slash-command menu's state besides the draft ([`slash`]).
     slash: Slash,
+    settings_menu: settings_menu::Controls,
     /// The permission request this view answered and the supervisor has not resolved yet, by ID. Cleared by that
     /// request's resolution as it is applied, so a new request under the same ID in the same delivery starts
     /// answerable, and at the end of each delivery when the request waiting first has another ID.
@@ -3089,6 +3091,7 @@ impl DirectAgentView {
             refusal: None,
             attachment_refusal: None,
             slash: Slash::default(),
+            settings_menu: settings_menu::Controls::new(cx),
             answering: None,
             dock: None,
             docks: 0,
@@ -6682,6 +6685,36 @@ impl DirectAgentView {
             }
         };
         let clear = input == Some(DirectAgentInput::NewConversation);
+        if !self.dispatch_command(input, cx) {
+            return;
+        }
+        if !clear {
+            // Only a slash choice consumes the editor. A strip pick leaves even an
+            // upload in progress and a partially recalled command alone.
+            self.invalidate_voice_steer();
+        }
+        state.set_text("", window, cx);
+        self.end_history_walk(
+            if clear {
+                HistoryExit::Clear
+            } else {
+                HistoryExit::Setting
+            },
+            cx,
+        );
+        self.follow_slash(false, window, cx);
+        cx.notify();
+    }
+
+    /// The strip and slash menu share readiness, refusal and reconnect accounting.
+    /// Success means only that the attachment took the input. The host supplies
+    /// every change to the displayed setting, including the first pending mark.
+    fn dispatch_command(
+        &mut self,
+        input: Option<DirectAgentInput>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let clear = input == Some(DirectAgentInput::NewConversation);
         let refuse = |view: &mut Self, reason: &'static str, cx: &mut Context<Self>| {
             if clear {
                 view.clear_refusal = Some(ClearRefusal::Static(reason));
@@ -6689,6 +6722,7 @@ impl DirectAgentView {
                 view.refusal = Some(ViewRefusal::Static(reason));
             }
             cx.notify();
+            false
         };
         if let Some(closed) = self.closed() {
             return refuse(self, closed.line(), cx);
@@ -6713,11 +6747,11 @@ impl DirectAgentView {
                 request: self.clear_request(obstacle).map(str::to_owned),
             });
             cx.notify();
-            return;
+            return false;
         }
         // A refusal on a ready, open agent was said above.
         let Some(input) = input else {
-            return;
+            return false;
         };
         if let DirectAgentInput::SetConfigOption { option_id, value } = &input {
             self.actions
@@ -6746,22 +6780,8 @@ impl DirectAgentView {
         }
         self.clear_refusal = None;
         handle.input(attachment, vec![input]);
-        if !clear {
-            // Executing a setting clears its text without an edit callback,
-            // just like Ctrl+C. A pending WAV now needs a manual send.
-            self.invalidate_voice_steer();
-        }
-        state.set_text("", window, cx);
-        self.end_history_walk(
-            if clear {
-                HistoryExit::Clear
-            } else {
-                HistoryExit::Setting
-            },
-            cx,
-        );
-        self.follow_slash(false, window, cx);
         cx.notify();
+        true
     }
 
     /// Several requests can wait at once. The first one that blocks the command owns the
@@ -12520,6 +12540,7 @@ impl Render for DirectAgentView {
         tally::begin_pass();
         let was_hidden = self.hidden;
         self.hidden = false;
+        self.sync_settings_menu(window, cx);
         if self.focus_in.is_none() {
             self.focus_in = Some(cx.on_focus(&self.focus, window, Self::forward_focus));
         }
@@ -12972,6 +12993,7 @@ impl Render for DirectAgentView {
                 window,
                 cx,
             );
+            let transcript = transcript.children(self.settings_menu.tab_position());
             focus::stop_after_contents(transcript, &self.transcript_stop)
         };
         // The pill is a button, so drawn under the veil it would be a Tab stop behind the unavailable card (R-40VYY).
@@ -13101,6 +13123,7 @@ impl Render for DirectAgentView {
         self.strip_fit.replace(fit, window, cx);
         let has_settings = settings.has_leading_item();
         let settings = settings.draw(
+            self.settings_menu.targets(cx),
             &self.strip_fit,
             self.strip_fit.height(padded),
             self.gutter(),
@@ -13218,6 +13241,7 @@ impl Render for DirectAgentView {
                 .debug_selector(|| slash::ANCHOR_ID.into())
                 .relative()
                 .child(self.slash.track_anchor(window, cx))
+                .child(self.settings_menu.track(window, cx))
                 .child(self.attach_strip(composer, attached, window, cx))
                 .children(steering)
                 .children(spelling)

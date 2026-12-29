@@ -689,13 +689,14 @@ test:tests.rs::a_closed_surfaces_chips_are_hidden_while_it_is_inert, review
 ### R-7Q1B1: Keyboard scrolling
 
 Permission details have no focusable content. The upload strip keeps its named stop beside its Dismiss button and the
-Copy button of an uploaded path, and Page Up, Page Down, Home and End scroll it from those (R-4QMTF). Keep the named
-Transcript stop even with controls inside. In forward Tab order put table controls in reading order before Transcript,
-with a named stop for each overflowing table (R-2ZY9Q) and a Copy table button for each complete table. Reveal keyboard
-focus clear of sticky content. Return to Transcript if the focused table control disappears and the surface still owns
-focus. Omit these stops and controls while inert. "Permission details" scrolls the title and details together, leaving
-the answers in place. That way the user can read the whole request before answering, even when the editor and its
-warnings leave room for only part of it.
+Copy button of an uploaded path, and Page Up, Page Down, Home and End scroll it from those (R-4QMTF). Put the prompt
+settings' shared stop immediately before Transcript when available (R-QHC43). Keep the named Transcript stop even with
+controls inside. In forward Tab order put table controls in reading order before Transcript, with a named stop for each
+overflowing table (R-2ZY9Q) and a Copy table button for each complete table. Reveal keyboard focus clear of sticky
+content. Return to Transcript if the focused table control disappears and the surface still owns focus. Omit these stops
+and controls while inert. "Permission details" scrolls the title and details together, leaving the answers in place.
+That way the user can read the whole request before answering, even when the editor and its warnings leave room for only
+part of it.
 
 When shrinking the details still leaves too many answers to fit, the buttons scroll in their own region
 (`focus::scroll_region` with `scroll_from_controls`). Start a new request at the top. Tab and Shift+Tab reveal the
@@ -765,7 +766,7 @@ test:tests/questions.rs::a_held_space_leaves_the_options_where_they_are,
 test:tests/questions.rs::the_page_keys_scroll_the_form_from_its_controls,
 test:tests.rs::tab_reaches_the_transcript_and_the_scroll_keys_scroll_it,
 test:tests.rs::tab_to_answers_enables_shortcuts_and_escape_returns_to_chat,
-test:tests/strip.rs::the_strip_adds_no_tab_stops,
+test:tests/strip.rs::the_strip_keeps_transcript_next_to_the_editor,
 test:tests.rs::ask_arrows_reveal_the_pick_and_enter_checks_it_after_reconnect_and_resize,
 test:tests.rs::focused_ask_buttons_reveal_before_answering_and_stay_scrollable_while_busy,
 test:tests.rs::an_overflowing_upload_strip_is_a_named_tab_stop_the_scroll_keys_scroll,

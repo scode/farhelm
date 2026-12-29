@@ -127,6 +127,19 @@ pub(super) enum Frame {
     PromptWorking,
     /// A steer would still go to the running turn. The strip shows the next turn's model.
     PromptSwitch,
+    /// The real setting previews at the two baseline pane widths.
+    ModelPreview,
+    /// Focus on a different row must leave the reported check in place.
+    ModelKeyboard,
+    /// An agent can report a model without advertising any choices.
+    ModelUnavailable,
+    /// Only the changed half of a confirmed pair gets a timing note.
+    ModelDuringWork,
+    EffortPreview,
+    CodexEffort,
+    AntigravityModel,
+    /// A real wheel movement in a list longer than the available room.
+    ScrolledModels,
     /// The same selection after the host failed to verify it.
     PromptUnconfirmed,
     /// The turn is over and its answer is longer than the pane. The follow-up is still there.
@@ -164,6 +177,14 @@ impl Frame {
     fn draft(self) -> Option<&'static str> {
         match self {
             Self::PromptOpening => Some(""),
+            Self::ModelPreview
+            | Self::ModelKeyboard
+            | Self::ModelUnavailable
+            | Self::ModelDuringWork
+            | Self::EffortPreview
+            | Self::CodexEffort
+            | Self::AntigravityModel
+            | Self::ScrolledModels => Some("Check the tests too."),
             Self::PromptWorking
             | Self::PromptSwitch
             | Self::PromptUnconfirmed
@@ -194,6 +215,9 @@ struct Fixture {
     staged: Cell<bool>,
     /// Whether the request or form has been shown and its guard waited out ([`present_request`]).
     presented: Cell<bool>,
+    /// Advance past the entrance before inspecting or scrolling its rows.
+    settled: Cell<bool>,
+    scrolled: Cell<bool>,
 }
 
 /// Open against the same fake helm as the input tests. The fake transfer service leaves the recording in flight
@@ -204,6 +228,14 @@ pub(super) fn setup(state: &SceneState, frame: Frame, cx: &mut App) {
     let (transfers, served) = FakeTransfers::new();
     connection.update(cx, |connection, _| connection.serve_transfers(served));
     let sessions = match frame {
+        Frame::ModelPreview
+        | Frame::ModelKeyboard
+        | Frame::ModelUnavailable
+        | Frame::ModelDuringWork
+        | Frame::CodexEffort => direct_sessions_for(farhelm_proto::LaunchHarness::CodexDirect),
+        Frame::EffortPreview | Frame::AntigravityModel | Frame::ScrolledModels => {
+            direct_sessions_for(farhelm_proto::LaunchHarness::AntigravityAcp)
+        }
         Frame::PromptSwitch | Frame::PromptUnconfirmed => {
             direct_sessions_for(farhelm_proto::LaunchHarness::CodexDirect)
         }
@@ -218,6 +250,8 @@ pub(super) fn setup(state: &SceneState, frame: Frame, cx: &mut App) {
         view: view.clone(),
         staged: Cell::new(false),
         presented: Cell::new(false),
+        settled: Cell::new(false),
+        scrolled: Cell::new(false),
     }));
     let source = connection.clone();
     once_ui_session(state, (helm, transfers), connection, cx, move |cx| {
@@ -310,6 +344,109 @@ pub(super) fn advance(state: &SceneState, window: &mut Window, cx: &mut App) -> 
         return true;
     };
     if fixture.staged.replace(true) {
+        if matches!(
+            frame,
+            Frame::ModelPreview
+                | Frame::ModelKeyboard
+                | Frame::ModelUnavailable
+                | Frame::ModelDuringWork
+                | Frame::EffortPreview
+                | Frame::CodexEffort
+                | Frame::AntigravityModel
+                | Frame::ScrolledModels
+        ) {
+            // Headless draws alone never announce presentation. Give the
+            // conversation one visible frame before moving the pointer.
+            if !fixture.presented.replace(true) {
+                window.simulate_next_frame(cx);
+                let id = if matches!(
+                    frame,
+                    Frame::ModelPreview
+                        | Frame::ModelKeyboard
+                        | Frame::ModelUnavailable
+                        | Frame::ModelDuringWork
+                        | Frame::AntigravityModel
+                        | Frame::ScrolledModels
+                ) {
+                    "direct-agent-setting-Model"
+                } else {
+                    "direct-agent-setting-Effort"
+                };
+                let at = window
+                    .driver_nodes()
+                    .iter()
+                    .find(|n| n.element_id.as_deref() == Some(id))
+                    .expect("setting visible")
+                    .visible_bounds
+                    .center();
+                window.dispatch_event(
+                    gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
+                        position: at,
+                        pressed_button: None,
+                        modifiers: gpui::Modifiers::default(),
+                    }),
+                    cx,
+                );
+                if frame == Frame::ModelKeyboard {
+                    for event in crate::test_support::click_at(at) {
+                        window.dispatch_event(event, cx);
+                    }
+                } else {
+                    state.advance_clock.set(Some(Duration::from_millis(300)));
+                }
+                return true;
+            }
+            if window
+                .driver_nodes()
+                .iter()
+                .any(|n| n.element_id.as_deref() == Some("prompt-setting-menu"))
+            {
+                // Capture settled pixels, not the first transparent frame.
+                if !fixture.settled.replace(true) {
+                    state.advance_clock.set(Some(Duration::from_millis(100)));
+                    return true;
+                }
+                if frame == Frame::ModelKeyboard && !fixture.scrolled.replace(true) {
+                    window.simulate_next_frame(cx);
+                    window.dispatch_event(
+                        gpui::PlatformInput::KeyDown(gpui::KeyDownEvent {
+                            native_key: None,
+                            keystroke: gpui::Keystroke::parse("down").expect("valid key"),
+                            is_held: false,
+                            prefer_character_input: false,
+                        }),
+                        cx,
+                    );
+                    return true;
+                }
+                if frame == Frame::ScrolledModels && !fixture.scrolled.replace(true) {
+                    let position = window
+                        .driver_nodes()
+                        .iter()
+                        .find(|n| n.element_id.as_deref() == Some("prompt-setting-menu"))
+                        .unwrap()
+                        .visible_bounds;
+                    // The pane is inset twelve pixels on every side. A
+                    // window-relative cap would cover its top margin.
+                    assert!(position.top() >= gpui::px(12.), "{position:?}");
+                    let position = position.center();
+                    window.dispatch_event(
+                        gpui::PlatformInput::Scroll(gpui::ScrollEvent {
+                            position,
+                            delta: gpui::ScrollDelta::Pixels(gpui::point(
+                                gpui::px(0.),
+                                gpui::px(-500.),
+                            )),
+                            ..Default::default()
+                        }),
+                        cx,
+                    );
+                    return true;
+                }
+                return false;
+            }
+            return true;
+        }
         if frame == Frame::Upload {
             // The bar under the transcript says it, not the strip.
             assert!(view.read(cx).attachment_lines(cx).is_empty());
@@ -420,6 +557,92 @@ fn conversation(frame: Frame, cx: &App) -> Event {
         return trace.snapshot(at);
     }
     match frame {
+        Frame::ModelPreview
+        | Frame::ModelKeyboard
+        | Frame::ModelUnavailable
+        | Frame::ModelDuringWork
+        | Frame::EffortPreview
+        | Frame::CodexEffort
+        | Frame::AntigravityModel
+        | Frame::ScrolledModels => {
+            let codex = matches!(
+                frame,
+                Frame::ModelPreview
+                    | Frame::ModelKeyboard
+                    | Frame::ModelUnavailable
+                    | Frame::ModelDuringWork
+                    | Frame::CodexEffort
+            );
+            let mut meta = reported(
+                if codex {
+                    ["GPT-6.3-Astra", "medium", "Workspace write"]
+                } else {
+                    ["Gemini Carbon", "High", "Default"]
+                }
+                .map(Some),
+            );
+            if codex {
+                meta.mid_turn_behavior = MidTurnBehavior::Steer
+            }
+            // The reference visits Effort after selecting the second model.
+            // Codex still reports the old pair while Antigravity has applied it.
+            let catalogs = if codex {
+                [
+                    (0, vec!["GPT-6.3-Astra", "GPT-6.2-Sol", "GPT-6.1-Sol"]),
+                    (1, vec!["low", "medium", "high", "xhigh"]),
+                ]
+            } else {
+                [
+                    (
+                        usize::from(frame == Frame::EffortPreview),
+                        vec!["Gemini Neon", "Gemini Carbon"],
+                    ),
+                    (2, vec!["Low", "Medium", "High"]),
+                ]
+            };
+            for (option, (current, names)) in meta.config_options.iter_mut().zip(catalogs) {
+                option.current = names[current].to_owned();
+                option.choices = names
+                    .into_iter()
+                    .map(|name| farhelm_proto::direct_agent::ConfigChoice {
+                        id: name.into(),
+                        name: name.into(),
+                    })
+                    .collect();
+            }
+            if frame == Frame::ModelUnavailable {
+                // With no other setting this highlight must also fit the
+                // pointed end of the ribbon.
+                meta.config_options.truncate(1);
+                meta.config_options[0].choices.clear();
+                meta.modes.clear();
+                meta.current_mode = None;
+            }
+            if matches!(frame, Frame::CodexEffort | Frame::ModelDuringWork) {
+                meta.config_options[0].pending = Some("GPT-6.2-Sol".into());
+                meta.config_options[1].pending = Some("medium".into());
+                meta.config_options[1].choices.pop();
+                meta.selection_phase = Some(SelectionPhase::NextStart);
+            }
+            if frame == Frame::ScrolledModels {
+                meta.config_options[0].choices.extend((0..25).map(|i| {
+                    farhelm_proto::direct_agent::ConfigChoice {
+                        id: format!("fixture-{i}"),
+                        name: format!("Fixture {i}"),
+                    }
+                }));
+            }
+            let base = if frame == Frame::ModelDuringWork {
+                checks(Frame::PromptWorking, now)
+            } else {
+                snapshot(previous_exchange(), None, vec![])
+            };
+            let Event::Snapshot(mut snap) = base else {
+                unreachable!()
+            };
+            snap.meta = meta;
+            Event::Snapshot(snap)
+        }
         Frame::Idle => snapshot(vec![], None, vec![]),
         Frame::Listening | Frame::Upload | Frame::Sending => {
             snapshot(previous_exchange(), None, vec![])

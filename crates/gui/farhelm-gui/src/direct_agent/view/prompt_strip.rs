@@ -155,8 +155,10 @@ pub(in crate::direct_agent) fn choice_label(option: Option<&ConfigOption>, id: &
 
 /// Farhelm's word for a setting and the agent's own name for its value.
 struct Setting {
+    command: Option<slash::Builtin>,
     label: &'static str,
     value: HostText,
+    timed: bool,
 }
 
 impl Setting {
@@ -774,9 +776,10 @@ impl Strip {
             };
         let with_status = |spacing: Spacing| {
             around(spacing)
-                + self
-                    .qualifier
-                    .map_or(px(0.), |_| qualifier + px(spacing.before + spacing.after))
+                + self.qualifier.map_or(px(0.), |_| {
+                    (qualifier + px(LABEL_GAP))
+                        * self.settings.iter().filter(|s| s.timed).count() as f32
+                })
         };
         let sum = |widths: &[Pixels]| widths.iter().fold(px(0.), |sum, width| sum + *width);
 
@@ -940,7 +943,7 @@ impl Strip {
                             bounds.size.width += px(2.);
                         }
                         let tip = if alone { spacing.tip } else { spacing.chevron };
-                        paint_ground(bounds, tip, theme::PROMPT_AGENT, window);
+                        paint_ground(bounds, tip, None, theme::PROMPT_AGENT, window);
                     },
                 )
                 .absolute()
@@ -982,6 +985,7 @@ impl Strip {
     /// hint so that the elbow has something to come from.
     pub(super) fn draw(
         self,
+        targets: settings_menu::Targets,
         fit: &StripFit,
         height: Pixels,
         gutter: Pixels,
@@ -993,7 +997,15 @@ impl Strip {
             let identity = fit
                 .agent
                 .map(|agent| self.identity(agent, fit, spacing, window, cx));
-            ribbon(identity, &self.settings, fit, spacing, height)
+            ribbon(
+                identity,
+                &self.settings,
+                fit,
+                spacing,
+                height,
+                targets,
+                window,
+            )
         });
         let queued = self.queued.map(|words| {
             div()
@@ -1078,24 +1090,22 @@ impl Strip {
     }
 }
 
-/// The agent and settings share a pointed ribbon, with a chevron at each join. A qualifier follows
-/// the whole pick, whether it ends with the model or the effort. Permissions stand on their own.
+/// Timing belongs to the setting's hit area. Keep each label and value together
+/// when they stack, with no chevron between them and their timing cue.
 fn ribbon(
     identity: Option<AnyElement>,
     settings: &[Setting],
     fit: &StripFit,
     spacing: Spacing,
     height: Pixels,
+    targets: settings_menu::Targets,
+    window: &mut Window,
 ) -> gpui::Div {
     let mut pairs = Vec::with_capacity(settings.len() + 1);
     let last = settings.len().saturating_sub(1);
     for (index, setting) in settings.iter().enumerate() {
-        let qualifier = fit.qualifier.filter(|_| {
-            setting.label != PERMISSIONS
-                && settings
-                    .get(index + 1)
-                    .is_none_or(|next| next.label == PERMISSIONS)
-        });
+        let qualifier = fit.qualifier.filter(|_| setting.timed);
+        let another = settings[index + 1..].iter().any(|s| s.timed);
         let label = div()
             .flex_none()
             .whitespace_nowrap()
@@ -1114,8 +1124,6 @@ fn ribbon(
         let pair = div()
             .id(ElementId::Name(id.clone()))
             .debug_selector(move || id.to_string())
-            .role(Role::Label)
-            .aria_label(setting.accessible_name())
             .relative()
             .flex_none()
             .h_full()
@@ -1148,31 +1156,87 @@ fn ribbon(
             .when(index > 0 || identity.is_some(), |pair| {
                 pair.child(chevron(spacing.chevron, index == 0))
             });
-        pairs.push(pair.into_any_element());
-        if let Some(words) = qualifier {
-            pairs.push(
-                div()
-                    .id("direct-agent-selection")
-                    .relative()
-                    .flex_none()
-                    .h_full()
-                    .flex()
-                    .items_center()
-                    .pl(px(spacing.before))
-                    .pr(px(
-                        spacing.after + if index == last { spacing.tail } else { 0. }
-                    ))
-                    .whitespace_nowrap()
-                    .font_family(UI_FONT)
-                    .font_weight(gpui::FontWeight::MEDIUM)
-                    .text_size(SMALL_SIZE)
-                    .line_height(px(SMALL_LINE))
-                    .text_color(theme::color(theme::DARK.fg_dim))
-                    .child(words)
-                    .child(chevron(spacing.chevron, false))
-                    .into_any_element(),
-            );
-        }
+        let joined = index > 0 || identity.is_some();
+        let target = div()
+            .id(ElementId::Name(
+                format!("prompt-control-{}", setting.label).into(),
+            ))
+            .role(Role::Label)
+            .aria_label(setting.accessible_name())
+            .flex()
+            .flex_none()
+            .relative()
+            .h_full()
+            .items_center()
+            .when_some(
+                targets.highlight(setting.command, window),
+                |target, edge| {
+                    let tip = if index == last {
+                        spacing.tip
+                    } else {
+                        spacing.chevron
+                    };
+                    let notch = joined.then_some(spacing.chevron);
+                    target
+                        .child(
+                            canvas(
+                                |_, _, _| (),
+                                move |mut bounds, (), window, _| {
+                                    // The inner join stands two pixels into the next field.
+                                    // The final tip ends exactly at the ribbon boundary.
+                                    if index != last {
+                                        bounds.size.width += px(2.);
+                                    }
+                                    paint_ground(
+                                        bounds,
+                                        tip,
+                                        notch,
+                                        theme::DARK.control_hover,
+                                        window,
+                                    );
+                                },
+                            )
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .size_full(),
+                        )
+                        .child(
+                            div()
+                                .absolute()
+                                .top_0()
+                                .left(theme::metrics::RADIUS_SM)
+                                .right(px(tip))
+                                .h(edge)
+                                .bg(theme::color(theme::PROMPT_ACCENT)),
+                        )
+                },
+            )
+            .child(pair)
+            .when_some(qualifier, |target, words| {
+                target.child(
+                    div()
+                        .id(if another {
+                            "direct-agent-model-timing"
+                        } else {
+                            "direct-agent-selection"
+                        })
+                        .relative()
+                        .flex_none()
+                        .h_full()
+                        .flex()
+                        .items_center()
+                        .pr(px(LABEL_GAP + if index == last { spacing.tail } else { 0. }))
+                        .whitespace_nowrap()
+                        .font_family(UI_FONT)
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_size(SMALL_SIZE)
+                        .line_height(px(SMALL_LINE))
+                        .text_color(theme::color(theme::DARK.fg_dim))
+                        .child(words),
+                )
+            });
+        pairs.push(targets.bind(target, setting.command));
     }
     div()
         .debug_selector(|| RIBBON_ID.into())
@@ -1185,7 +1249,7 @@ fn ribbon(
             canvas(
                 |_, _, _| (),
                 move |bounds, (), window, _| {
-                    paint_ground(bounds, spacing.tip, theme::DARK.bg_0, window)
+                    paint_ground(bounds, spacing.tip, None, theme::DARK.bg_0, window)
                 },
             )
             .absolute()
@@ -1197,20 +1261,32 @@ fn ribbon(
         .children(pairs)
 }
 
-/// Fill the ribbon's shape: round at the left, tapering to a point at the right.
-fn paint_ground(bounds: Bounds<Pixels>, tip: f32, color: theme::Token, window: &mut Window) {
+/// Every segment ends in a point. The first has a round leading edge,
+/// and each subsequent highlight fits around the previous segment's point.
+fn paint_ground(
+    bounds: Bounds<Pixels>,
+    tip: f32,
+    notch: Option<f32>,
+    color: theme::Token,
+    window: &mut Window,
+) {
     let round = theme::metrics::RADIUS_SM;
     let (left, top, right, bottom) = (bounds.left(), bounds.top(), bounds.right(), bounds.bottom());
     let shoulder = right - px(tip);
     let mut path = PathBuilder::fill();
-    path.move_to(point(left + round, top));
+    let start = notch.map_or(left + round, |reach| left + px(2.) - px(reach));
+    path.move_to(point(start, top));
     path.line_to(point(shoulder, top));
     path.line_to(point(right, bounds.center().y));
     path.line_to(point(shoulder, bottom));
-    path.line_to(point(left + round, bottom));
-    path.curve_to(point(left, bottom - round), point(left, bottom));
-    path.line_to(point(left, top + round));
-    path.curve_to(point(left + round, top), point(left, top));
+    path.line_to(point(start, bottom));
+    if notch.is_some() {
+        path.line_to(point(left + px(2.), bounds.center().y));
+    } else {
+        path.curve_to(point(left, bottom - round), point(left, bottom));
+        path.line_to(point(left, top + round));
+        path.curve_to(point(left + round, top), point(left, top));
+    }
     path.close();
     if let Ok(path) = path.build() {
         window.paint_path(path, theme::color(color));
@@ -1266,16 +1342,39 @@ impl DirectAgentView {
             Some(pick) => (pick.model.or(current_model), pick.effort),
             None => (current_model, current_effort),
         };
+        // A phase describes the whole pair, even when only one ID changed.
+        // Split a known next pick only if this snapshot proves which IDs
+        // differ. An earlier unverified attempt removes that evidence.
+        let split = selection.is_some_and(|p| p.qualifier == Some("Next turn"))
+            && meta.unverified.is_none()
+            && current_model.is_some()
+            && (effort_id.is_none() || current_effort.is_some())
+            && (model_id != current_model || (effort_id.is_some() && effort_id != current_effort));
         let settings: Vec<Setting> = [
-            (MODEL, model_id.map(|id| choice_label(model, id))),
-            (EFFORT, effort_id.map(|id| choice_label(effort, id))),
-            (PERMISSIONS, self.current_mode()),
+            (
+                MODEL,
+                Some(slash::Builtin::Model),
+                model_id.map(|id| choice_label(model, id)),
+            ),
+            (
+                EFFORT,
+                Some(slash::Builtin::Effort),
+                effort_id.map(|id| choice_label(effort, id)),
+            ),
+            (PERMISSIONS, None, self.current_mode()),
         ]
         .into_iter()
-        .filter_map(|(label, value)| {
+        .filter_map(|(label, command, value)| {
             Some(Setting {
+                command,
                 label,
                 value: value?,
+                timed: if split {
+                    (label == MODEL && model_id != current_model)
+                        || (label == EFFORT && effort_id != current_effort)
+                } else {
+                    label == EFFORT || (label == MODEL && effort_id.is_none())
+                },
             })
         })
         .collect();

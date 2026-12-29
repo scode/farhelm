@@ -270,9 +270,10 @@ Offer the models Codex lists for this provider and the efforts available for the
 or `/effort` waits for the next message that starts a turn. Neither steering nor taking back a queued message uses it. A
 rejected start or a successful `/clear` discards the unconfirmed selection. A later choice survives an earlier start's
 rejection. A model switch by Codex for one turn affects only that turn. Show the host-accepted choice directly in the
-prompt strip (R-QHC43). Use muted `Next turn` while another turn runs, `Checking` once sent and `Unconfirmed` if
-verification fails or another turn overtakes the check. A pending choice from an older host shows `Pending`. Otherwise
-an idle pick and confirmed settings need no qualifier.
+prompt strip (R-QHC43). While another turn runs, put muted `Next turn` beside each changed value, once for the pair if
+the changed values are uncertain. Show `Checking` once sent and `Unconfirmed` if verification fails or another turn
+overtakes the check. A pending choice from an older host shows `Pending`. Otherwise an idle pick and confirmed settings
+need no qualifier.
 
 Only an accepted start and matching conversation settings establish a new pair for plain Restart. If Codex hasn't
 reported the settings by acceptance, check the conversation with a metadata-only `thread/read`. Retry once at turn

@@ -2,7 +2,7 @@
 //! GPUI Kit's internals animate too, inside the dependency, where the GUI crates' lint bans do not reach.
 //!
 //! NOTE: This is not an animation framework. It holds the transitions areas need, each one the product spec asks for:
-//! the fade the quick-launch pill makes as it appears ([`entrance`]), the launcher's permission-escalation banner
+//! the quick-launch pill and prompt setting fades ([`entrance`], [`setting_entrance`]), the permission banner
 //! sliding down ([`slide_down`]) with the permission control's red outline fading ([`outline_fade`]), and the attention
 //! cue's flight and landing flash ([`cue_progress`]). A new one is added here only when the product spec asks for it.
 //!
@@ -68,10 +68,29 @@ pub fn entrance<E: IntoElement + Styled + 'static>(
     id: impl Into<ElementId>,
     element: E,
 ) -> AnyElement {
-    one_shot(
-        id.into(),
+    fade(id.into(), element, ENTRANCE)
+}
+
+/// Keep the short preview entrance on the same reduced-motion timeline as
+/// the pill. Its hit targets stay still while the panel appears.
+pub(crate) fn setting_entrance<E: IntoElement + Styled + 'static>(element: E) -> AnyElement {
+    fade(
+        "setting-entrance".into(),
         element,
-        ENTRANCE,
+        Duration::from_millis(100),
+    )
+}
+
+/// Both entrances finish at the caller's opacity, including muted content.
+fn fade<E: IntoElement + Styled + 'static>(
+    id: ElementId,
+    element: E,
+    duration: Duration,
+) -> AnyElement {
+    one_shot(
+        id,
+        element,
+        duration,
         css_ease_out,
         |mut element, progress| {
             let own = element.style().opacity.unwrap_or(1.);
