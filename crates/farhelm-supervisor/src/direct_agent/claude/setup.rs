@@ -9,9 +9,10 @@ use semver::Version;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-const SDK: &str =
+pub(super) const SDK: &str =
     "Install Claude Agent SDK 0.3.354 or later globally with npm on the session host.";
-const CLI: &str = "Update Claude Code to 2.1.354 or later on the session host.";
+pub(super) const CLI: &str =
+    "Install or update Claude Code to 2.1.354 or later on the session host.";
 /// Opening the Query and checking auto share this budget.
 const OPEN_MS: u64 = 60_000;
 const OPEN: &str = "Claude couldn't start the conversation. Check that Claude Code 2.1.354 or later runs on the session host and the Claude Agent SDK is up to date.";
@@ -22,7 +23,7 @@ const LOAD: &str =
 const AUTO: &str = "Claude couldn't confirm auto mode for Guarded. Choose a model that supports auto mode in the session launcher.";
 const MODEL: &str =
     "Farhelm couldn't verify Claude's model. Choose an available model in the session launcher.";
-const HISTORY: &str = "Claude couldn't verify the saved conversation in this folder. Check the session host and folder or start a new session.";
+pub(super) const HISTORY: &str = "Claude couldn't verify the saved conversation in this folder. Check the session host and folder or start a new session.";
 const INVALID: &str = "Claude sent an unexpected setup reply.";
 const TOO_LARGE: &str = "Claude's launch settings are too large.";
 
@@ -59,11 +60,11 @@ pub(super) enum Setup {
 
 /// The feature checks below still apply to newer versions. Don't infer
 /// compatibility from an unreleased build or an unreadable version.
-fn supported(version: &str, minimum: Version) -> bool {
+pub(super) fn supported(version: &str, minimum: Version) -> bool {
     Version::parse(version).is_ok_and(|v| v.pre.is_empty() && v >= minimum)
 }
 
-/// Check this before a resume-only probe returns and again before opening
+/// Check this at readiness and again before opening
 /// the live Query. An SDK lookup can find a session in another worktree.
 pub(super) fn loaded(plan: &LaunchPlan, frame: &Frame) -> Result<(), &'static str> {
     match frame {
@@ -163,19 +164,26 @@ pub(super) fn open<'a>(
     })
 }
 
+/// Named starts aren't supported. Even a well-formed ID needs to
+/// come from the session's own capture on Restart.
+pub(super) fn check_target(plan: &LaunchPlan) -> Result<(), &'static str> {
+    if plan.restart != plan.conversation.is_some()
+        || plan.conversation.as_ref().is_some_and(|id| !valid_uuid(id))
+    {
+        return Err(HISTORY);
+    }
+    Ok(())
+}
+
 impl Setup {
-    /// Resolve the SDK only at the global root supplied by the launch shim.
+    /// Resolve the SDK only at the global root found during readiness.
     pub(super) fn begin(
         plan: &LaunchPlan,
         root: &str,
         now_ms: u64,
         out: &mut Effects,
     ) -> Result<Self, &'static str> {
-        if plan.restart != plan.conversation.is_some()
-            || plan.conversation.as_ref().is_some_and(|id| !valid_uuid(id))
-        {
-            return Err(HISTORY);
-        }
+        check_target(plan)?;
         Command::Load {
             root,
             cwd: &plan.cwd,

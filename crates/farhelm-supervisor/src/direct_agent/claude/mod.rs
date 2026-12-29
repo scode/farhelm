@@ -1,5 +1,6 @@
 //! The supervisor end of the host's Claude SDK adapter.
 mod input;
+mod probe;
 mod queue;
 mod runtime;
 mod setup;
