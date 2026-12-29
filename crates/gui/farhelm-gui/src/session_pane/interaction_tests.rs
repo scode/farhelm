@@ -110,6 +110,65 @@ fn acting_inside_a_waiting_open_session_tells_the_helm(cx: &mut TestAppContext) 
     assert_eq!(interactions(&mut fake), ["/api/sessions/a/attention"]);
 }
 
+/// Both the grid and an opening tab must report a fresh Copy press exactly once. Only the grid consumes the
+/// key before the pane sees it, even with nothing selected. Running the action alone or holding the key on the
+/// grid must leave no second signal queued.
+#[gpui::test]
+fn terminal_copy_reports_one_fresh_press_in_a_waiting_pane(cx: &mut TestAppContext) {
+    use farhelm_input_mapping::Platform;
+
+    let mut main = test_support::open_main(cx, snapshot(&[(session("a").blocked(), 0)], false));
+    main.cx
+        .update(|_, cx| ticker::set_active_override(Some(true), cx));
+    main.terminal_live();
+    acknowledge_commands(&mut main.helm);
+    assert_eq!(selected(main.cx).as_deref(), Some("a"));
+    assert!(main.cx.update(|_, cx| super::reads_waiting("a", cx)));
+    main.cx
+        .dispatch_action(crate::actions::CopyTerminalSelection);
+    test_support::advance(main.cx, INTERACTION_GAP);
+    assert!(interactions(&mut main.helm).is_empty());
+    assert!(main.cx.update(|_, cx| super::reads_waiting("a", cx)));
+    assert!(test_support::terminal_focused(main.cx));
+
+    let chord = match crate::actions::THIS_PLATFORM {
+        Platform::Mac => "cmd-c",
+        Platform::Linux => "ctrl-shift-c",
+    };
+    test_support::press(main.cx, chord, false);
+    assert_eq!(interactions(&mut main.helm), ["/api/sessions/a/attention"]);
+    test_support::press(main.cx, chord, true);
+    test_support::release(main.cx, chord);
+    test_support::advance(main.cx, INTERACTION_GAP);
+    assert!(aged(&mut main.helm).is_empty());
+    assert_eq!(main.program_input(), 0);
+
+    // Leave New terminal unanswered so the placeholder still owns the keyboard when the throttle clears.
+    test_support::keys(main.cx, crate::actions::NEW_TERMINAL_TAB_CHORD);
+    assert!(
+        main.helm
+            .commands()
+            .iter()
+            .any(|command| command.path == "/api/sessions/a/tabs")
+    );
+    test_support::advance(main.cx, INTERACTION_GAP);
+    assert!(aged(&mut main.helm).is_empty());
+    assert!(test_support::drawn(main.cx, "terminal-opening"));
+    assert!(test_support::terminal_focused(main.cx));
+    assert!(!main.cx.update(|window, cx| {
+        window.is_action_available(&crate::actions::CopyTerminalSelection, cx)
+    }));
+    assert!(main.cx.update(|_, cx| super::reads_waiting("a", cx)));
+
+    test_support::press(main.cx, chord, false);
+    test_support::release(main.cx, chord);
+    assert_eq!(interactions(&mut main.helm), ["/api/sessions/a/attention"]);
+    test_support::advance(main.cx, INTERACTION_GAP);
+    assert!(main.cx.update(|_, cx| super::reads_waiting("a", cx)));
+    assert!(aged(&mut main.helm).is_empty());
+    assert_eq!(main.program_input(), 0);
+}
+
 /// A key aimed at a vanished menu still counts as attention inside the waiting pane, even though it must never
 /// reach the program. A second signal after the throttle gap would mean a held repeat counted too, or one press
 /// went through both the interceptor and the pane listener.

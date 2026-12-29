@@ -9,7 +9,7 @@
 - [Conversations and agent activity](#conversations-and-agent-activity) (22)
 - [Credentials and sign-in](#credentials-and-sign-in) (6)
 - [Dictation](#dictation) (3)
-- [Files and attachments](#files-and-attachments) (4)
+- [Files and attachments](#files-and-attachments) (3)
 - [Host setup and connections](#host-setup-and-connections) (33)
 - [Installation and updates](#installation-and-updates) (8)
 - [Keyboard and accessibility](#keyboard-and-accessibility) (6)
@@ -20,7 +20,7 @@
 - [Requests and approvals](#requests-and-approvals) (4)
 - [Sessions and window controls](#sessions-and-window-controls) (43)
 - [Settings and configuration transfer](#settings-and-configuration-transfer) (4)
-- [Terminal and shell tabs](#terminal-and-shell-tabs) (20)
+- [Terminal and shell tabs](#terminal-and-shell-tabs) (18)
 - [Tunnels](#tunnels) (3)
 
 ## Agent commands
@@ -307,10 +307,6 @@
 
 - [`dragged-file-shows-no-target.md`](dragged-file-shows-no-target.md) — Nothing marks the terminal while a file is
   dragged over it, and a file dropped elsewhere in the window, such as on a session's row, is ignored without a word.
-
-- [`finished-upload-moves-the-view.md`](finished-upload-moves-the-view.md) — When an upload finishes while the user is
-  reading history or selecting text, the terminal jumps to the bottom and the selection is lost, although the user did
-  nothing.
 
 - [`local-save-error-omits-computer.md`](local-save-error-omits-computer.md) — When a download fails because the user's
   own disk is full or Downloads is not writable, the message is a bare system error that reads as a problem on the
@@ -998,10 +994,6 @@
   terminal removes the red notice at once. The old screen then looks connected, but everything typed is dropped until
   the reattach finishes, and nothing says it is still connecting.
 
-- [`linux-terminal-lacks-copy-key.md`](linux-terminal-lacks-copy-key.md) — On Linux, Ctrl+Shift+C over selected terminal
-  text does nothing, so text whose automatic copy was since replaced cannot be copied again by key, though the same key
-  copies in a directly integrated agent (`actions.rs:1382`).
-
 - [`bracketed-file-paths-never-link.md`](bracketed-file-paths-never-link.md) — Printed paths containing brackets or
   parentheses, such as app/[id]/page.tsx in web projects or report(1).pdf, are split at them, so the file never becomes
   a link and nothing says why.
@@ -1032,10 +1024,6 @@
 - [`wheel-crawls-in-pagers.md`](wheel-crawls-in-pagers.md) — In full-screen programs without mouse support, such as
   less, man and git log, each wheel event moves one line however far it scrolled, so getting through a long page takes
   far too many turns.
-
-- [`new-terminal-wait-unexplained.md`](new-terminal-wait-unexplained.md) — New terminal turns grey while anything on the
-  session is pending, its help still says it opens a tab, and a tab that takes up to 20 seconds to open shows no
-  progress.
 
 - [`failed-tab-close-names-internal-id.md`](failed-tab-close-names-internal-id.md) — The error line after a failed
   terminal tab close has no Dismiss button.

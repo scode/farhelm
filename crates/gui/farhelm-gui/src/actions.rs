@@ -475,8 +475,7 @@ actions!(
         /// terminal key). The terminal handles it; selecting does not copy. The Mac Edit menu's Select All dispatches
         /// it too, and a focused text field handles it as its own select all (`components::EditCommand`).
         SelectAllInTerminal,
-        /// Copy the focused terminal's selection to the clipboard (Cmd+C on a Mac, WebKit's copy in the old app's
-        /// terminal). The terminal handles it; with nothing selected it does nothing. The Mac Edit menu's Copy
+        /// Copy the focused terminal's selection to the clipboard (R-8NRAE). The Mac Edit menu's Copy
         /// dispatches it too. A focused text field handles it as its own copy (`components::EditCommand`), and Settings
         /// and Host settings copy selected help text.
         CopyTerminalSelection,
@@ -723,7 +722,7 @@ fn intercept(event: &KeystrokeEvent, window: &mut Window, cx: &mut App) {
         return;
     }
     if !cancelled && let Some(row) = physical_on(THIS_PLATFORM, down) {
-        if !(down.is_held && once_per_press(row.action)) {
+        if !(down.is_held && once_per_press(row.action.name())) {
             window.dispatch_action(row.action.boxed_clone(), cx);
         }
         cx.stop_propagation();
@@ -735,17 +734,24 @@ fn intercept(event: &KeystrokeEvent, window: &mut Window, cx: &mut App) {
         }
         cx.stop_propagation();
     } else if down.is_held
-        && (once_per_press_binding(&down.keystroke, &event.context_stack, cx).is_some()
+        && (first_binding_name(&down.keystroke, &event.context_stack, cx)
+            .is_some_and(once_per_press)
             || stray_repeat(&down.keystroke, &event.context_stack, window, cx))
     {
         cx.stop_propagation();
     } else if !down.is_held
         && (down.keystroke.modifiers.platform || down.keystroke.modifiers.control)
-        && let Some(name) = once_per_press_binding(&down.keystroke, &event.context_stack, cx)
-        && (name == ToggleSessionListFocus.name() || name == OpenSettings.name())
+        && let Some(name) = first_binding_name(&down.keystroke, &event.context_stack, cx)
+        && (name == ToggleSessionListFocus.name()
+            || name == OpenSettings.name()
+            // The opening tab shares the grid's key context but has no Copy handler. GPUI still delivers
+            // that press to the pane, so counting it here too would queue a second signal (R-11XY6).
+            || (name == CopyTerminalSelection.name()
+                && window.is_action_available(&CopyTerminalSelection, cx)))
     {
         // The binding consumes the press before the pane's key listener sees it. Count it here, where we still
-        // know which pane had focus and can distinguish a key from the gear or the Mac menu.
+        // know which pane had focus and can distinguish a key from the gear or the Mac menu. Copy counts even
+        // with nothing selected (R-0Y33Y).
         intercepted_interaction(&event.context_stack, window, cx);
         // Only the shortcut yields to composition. An accessibility click on the gear can
         // leave marked text in the terminal until Settings takes focus.
@@ -1347,11 +1353,9 @@ const ONCE_PER_PRESS: &[&dyn Action] = &[
     &Quit,
 ];
 
-/// Whether `action` is one a held key runs only once: its name is listed in [`ONCE_PER_PRESS`].
-fn once_per_press(action: &dyn Action) -> bool {
-    ONCE_PER_PRESS
-        .iter()
-        .any(|listed| listed.name() == action.name())
+/// Whether a held key runs the named action only once, wherever its binding wins (R-17VXP).
+fn once_per_press(name: &str) -> bool {
+    ONCE_PER_PRESS.iter().any(|listed| listed.name() == name)
 }
 
 /// Keeps the keystroke interceptor ([`intercept`]) subscribed for the app's lifetime.
@@ -1361,14 +1365,14 @@ struct KeyInterceptor {
 
 impl Global for KeyInterceptor {}
 
-/// The name of the action GPUI tries first for this key, if listed in [`ONCE_PER_PRESS`]. A deeper context's binding
+/// The name of the action GPUI tries first for this key, whether or not it ignores repeats. A deeper context's binding
 /// for the same chord wins, as it does in GPUI's dispatch, and a `NoAction` row hides the bindings it suppresses.
 ///
-/// Matches the key alone, as GPUI does when no chord is pending. The listed shortcuts are single keys bound in
+/// Matches the key alone, as GPUI does when no chord is pending. The shortcuts we check are single keys bound in
 /// [`CONTEXT`] or [`TERMINAL_CONTEXT`], neither of which holds a chord prefix (R-834EB forbids one in any context
 /// that contains a terminal), so there the press settles any pending chord before its repeats arrive. A deeper context
 /// that started a chord with one of them would have its repeats judged as if the chord were not there.
-fn once_per_press_binding(
+fn first_binding_name(
     keystroke: &Keystroke,
     context_stack: &[KeyContext],
     cx: &App,
@@ -1376,8 +1380,7 @@ fn once_per_press_binding(
     let keymap = cx.key_bindings();
     let keymap = keymap.borrow();
     let (bindings, _) = keymap.bindings_for_input(std::slice::from_ref(keystroke), context_stack);
-    let action = bindings.first()?.action();
-    once_per_press(action).then(|| action.name())
+    Some(bindings.first()?.action().name())
 }
 
 // ---- The terminal's key table ----------------------------------------------------------------------------------------
@@ -1433,10 +1436,8 @@ impl TerminalKey {
 ///
 /// The app shortcuts are the ones whose rules say they work from a focused terminal or never reach its program, with
 /// the old app's modifiers at the reference commit: Command on a Mac, Ctrl+Shift on Linux. The terminal's own keys are
-/// the old grid terminal's (Shift+PageUp/PageDown, and Cmd+A on a Mac), plus the Mac's Cmd+C and Cmd+V, which were
-/// WebKit's copy and paste in the old app's terminal, Linux's paste chords (the paste rows below), and Paste via file
-/// upload's chords (R-MV5XQ). Linux has no copy chord: neither the product's rules nor the old app's terminal settles
-/// one, and every completed selection is copied as it is made.
+/// the old grid terminal's (Shift+PageUp/PageDown, and Cmd+A on a Mac), plus Copy (R-8NRAE), Paste (the paste rows
+/// below), and Paste via file upload (R-MV5XQ).
 ///
 /// NOTE: Not in this table, because a key binding cannot express them: the number keys (Cmd or Ctrl+Shift with 0-9),
 /// the Keyboard shortcuts dialog (with `/`) and terminal text size (with `=` and `-`), which their rules match by the
@@ -1538,7 +1539,7 @@ pub const TERMINAL_KEYS: &[TerminalKey] = &[
     },
     TerminalKey {
         mac: Some("cmd-c"),
-        linux: None,
+        linux: Some("ctrl-shift-c"),
         owner: KeyOwner::Terminal,
         what: "copy the terminal's selection (outranking GPUI Kit's root binding of Copy)",
         bind: Some(bind_copy),
@@ -1653,7 +1654,7 @@ fn bind_select_all(chord: &'static str) -> KeyBinding {
     KeyBinding::new(chord, SelectAllInTerminal, Some(TERMINAL_CONTEXT))
 }
 
-/// Cmd+C's binding, for its row of [`TERMINAL_KEYS`].
+/// Keep Copy in the terminal context so text fields retain their own bindings (R-8NRAE).
 fn bind_copy(chord: &'static str) -> KeyBinding {
     KeyBinding::new(chord, CopyTerminalSelection, Some(TERMINAL_CONTEXT))
 }

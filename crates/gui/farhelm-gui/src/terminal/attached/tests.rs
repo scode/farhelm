@@ -4691,6 +4691,29 @@ fn a_drag_held_past_the_top_scrolls_and_selects_history(cx: &mut TestAppContext)
     );
 }
 
+/// A completed selection copies once already. After another app replaces
+/// the clipboard, the Linux chord must copy it again without sending a
+/// control character to the program, even when there is nothing to copy.
+#[cfg(target_os = "linux")]
+#[gpui::test]
+fn linux_copy_stays_local_with_or_without_a_selection(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach_showing("screen");
+    let owner = h.owner.clone();
+    h.choose(&owner);
+    h.set_clipboard("other");
+    keys(h.cx, "ctrl-shift-c");
+    assert_eq!(h.clipboard().as_deref(), Some("other"));
+    assert_eq!(h.sent(), []);
+
+    h.cx.dispatch_action(actions::SelectAllInTerminal);
+    settle(h.cx);
+    h.set_clipboard("replaced");
+    keys(h.cx, "ctrl-shift-c");
+    assert_eq!(h.clipboard().as_deref().map(first_line), Some("screen"));
+    assert_eq!(h.sent(), []);
+}
+
 /// Select all and Copy, the terminal's own commands (Cmd+A and Cmd+C on a Mac), select everything the terminal can
 /// show and copy it; Copy with nothing selected leaves the clipboard alone. Selecting all does not copy by itself.
 #[gpui::test]

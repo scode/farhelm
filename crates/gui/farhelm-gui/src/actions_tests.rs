@@ -40,6 +40,19 @@ use farhelm_input_mapping::Platform;
 
 actions!(keymap_tests, [Probe]);
 
+/// Copy must stop at the terminal on both platforms, but plain Ctrl+C
+/// still belongs to the program so it can interrupt a running command.
+#[test]
+fn terminal_copy_leaves_interrupt_to_the_program() {
+    for (platform, chord) in [(Platform::Linux, "ctrl-shift-c"), (Platform::Mac, "cmd-c")] {
+        assert_eq!(owner_on(platform, &down(parse(chord))), KeyOwner::Terminal);
+        assert_eq!(
+            owner_on(platform, &down(parse("ctrl-c"))),
+            KeyOwner::Program
+        );
+    }
+}
+
 /// A binding can travel between platforms. Reserve both sets of shortcuts
 /// at the helm, including the physical rows GPUI's keymap never sees.
 /// Using the real US key-downs also exercises Shift folded into a symbol.
@@ -57,7 +70,6 @@ fn voice_reservations_cover_fixed_shortcuts_on_both_platforms() {
         "ctrl-f",
         "shift-enter",
         "shift-f10",
-        "ctrl-shift-c",
         "ctrl-enter",
         "cmd-enter",
         "ctrl-v",

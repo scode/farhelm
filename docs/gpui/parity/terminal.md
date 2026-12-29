@@ -1072,10 +1072,9 @@ stay.
 - Remote-localhost tunnels (the Cmd-click offer, the tunnel pill and the consent switch) are the Mac app's only for now
   (the maintainer's decision, 2026-11-15). Porting them to the Linux app is the TODO.md "Near term" entry "Tunnels from
   remote sessions on Linux".
-- Linux has no copy chord in the terminal (the old app had no Linux window, and the product spec names none); every
-  completed selection is copied as it is made, as on every platform. A right click selects nothing: the old app's
-  right-click word selection fed its browser context menu's Copy, which the desktop app does not have, and the migration
-  does not port it.
+- The terminal copy key (R-8NRAE) complements copying on selection (R-TASG4). A right click selects nothing: the old
+  app's right-click word selection fed its browser context menu's Copy, which the desktop app does not have, and the
+  migration does not port it.
 - The scrollbar shows hover help ("Drag to scroll back through the terminal's history"), which the old one did not: the
   GPUI component layer gives every control a label, hover help and a role. Meant to stay.
 - The drag-copy notice does not open while its terminal's link destination display is open as the grace window ends

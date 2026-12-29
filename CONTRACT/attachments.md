@@ -61,9 +61,10 @@ cut off. It also covers when the desktop asks before quitting and what happens t
 
 - R-FSQB0: An upload must not block typing in the terminal or prompt editor. When it finishes, the path goes at the
   current cursor position or becomes a chip on the receiving draft, even if set aside during recall or while the chat
-  isn't shown. If the terminal's agent reads waiting, its program has ended, it is unavailable or disconnected, or the
-  user is on another session or tab, the path is shown instead of typed and stays until dismissed, with a Copy button
-  except while the terminal is dimmed as unavailable.
+  isn't shown. Typing an ordinary upload's path into a terminal neither scrolls a view the user has scrolled back nor
+  clears a selection or ends a drag. If the terminal's agent reads waiting, its program has ended, it is unavailable or
+  disconnected, or the user is on another session or tab, the path is shown instead of typed and stays until dismissed,
+  with a Copy button except while the terminal is dimmed as unavailable.
 - R-EDBS2: Upload failures must be visible and an attachment must never disappear silently. The strip announces each
   failure, refusal or shown path politely, leaving upload progress silent. Dismiss clears the messages without hiding or
   cancelling an upload in progress. In a terminal or chat, later clicks in the same sequence on Dismiss reach nothing
@@ -274,6 +275,9 @@ the usual checks apply when it finishes.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::typing_goes_on_during_an_upload_and_the_path_lands_after_it,
+test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::a_file_upload_keeps_the_selection_and_scroll_position,
+test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::a_file_upload_during_a_drag_still_copies_on_release,
+test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::a_file_path_suppresses_enter_for_a_queued_recording,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_returning_terminal_takes_only_the_path_that_arrives_after_return,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_returned_shell_that_has_never_been_shown_keeps_its_path,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_background_upload_joins_the_kept_draft_once,
