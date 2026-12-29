@@ -67,3 +67,40 @@ wording issues, corrected and verified locally. Shells are no longer called agen
 the accepted spelling for an incompatible session type. The Gemini Neon High review led to six wording fixes, including
 pointing to an existing host without naming an editor-only control and avoiding a claim that loading failed while the
 recipe list might still be loading.
+
+### Landing
+
+Since this work started, main gained the command-line guidance the plan was waiting for. I checked that applying a
+template still uses the same validation for the app and command line. Settings can change whether quick launches ask for
+a name. The dialog reads the saved preference, so a refused change doesn't switch the behavior. Dictation uses separate
+focus and message handling.
+
+The three-part independent review found that the shared text field rules left out a case. Pressing Enter to save a
+template can leave less room for the name when the progress line appears. I documented the existing one-time scroll to
+show the name. Clicking Save or receiving the reply doesn't do that. Independent review of the change confirmed the
+correction.
+
+I reused the 337 protocol and helm tests in the report from the delivered stack at `3e230f7b`
+(a057980c-f42a-4b76-81ed-e12737213962). The intervening changes and landing repairs leave template application and CLI
+remedies intact. The missing rule references reported at delivery are resolved on main.
+
+I checked templates, Settings and dictation against one another and intervening changes on main. A separate review
+reached the same conclusions. All three stacks had full independent spec reviews followed by reviews of the landing
+fixes. I kept the other plans' changes in the task list, effort index and spec history.
+
+The SSH worker was unreachable. The recorder ran these checks on x86-64 Ubuntu boats with no runtime skips.
+
+- `cargo nextest run --locked -p farhelm-gui --lib` passed 8,022 tests on 4ad530ed
+  (2645a623-9754-46eb-84de-fc97d0da1b72). Nextest skipped 28. I reused that run outside the Settings and voice changes.
+  Adding `-E 'test(settings::) | test(voice::) | test(voice_final_minute_fits_above_the_draft)'` passed 878 tests twice
+  (974688bb-5c79-4308-a485-685b526b653d and 351f430d-4ff8-42b2-a5bd-1c44177aa634) and 879 with the extra Delete case on
+  ececf3c4 (53727183-24d3-44c3-bba0-314bd02b9317).
+- `python3 scripts/check-gui-goldens.py --update` produced the same four altered approval scenes on both runs
+  (4dadbe2e-fa36-4f03-9e18-db5ce046eed7 and 3fb7bb16-287d-4d8f-b84a-8d0930c327f2). I inspected them, published the
+  second set and ran the full comparison without `--update`. All 892 matched on ececf3c4
+  (bab78dc4-137e-4090-a752-a9190d33fb72).
+
+Rust and Markdown formatting, test delay rationales, changelog, task assignments and instruction links passed with two
+unrelated missing heading warnings in earlier plans. `python3 -B scripts/spec-for check` passed on the rebased stack. I
+skipped workspace-wide tests and manual CI because the selected checks cover the interactions and fixes. The earlier
+strict Clippy failures were in unchanged code.
