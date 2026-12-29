@@ -73,10 +73,16 @@ export function query({ prompt, options }) {
           const completed = {status:"completed",agentId:"child",prompt:"private",content:[
             {type:"text",text:"one",citations:["private"]},{type:"text",text:"two"}]};
           for (const output of [completed,{...completed,content:[null]},{...completed,content:undefined},
-            {...completed,status:"async_launched"}]) {
+            {...completed,status:"async_launched"},{...completed,agentId:"bad"+String.fromCharCode(0)}]) {
             yield {type:"user",message:{content:[result]},tool_use_result:output};
           }
-          yield {type:"user",message:{content:[result,{...result,tool_use_id:"u"}]},tool_use_result:{...completed,interrupted:true}};
+          for (const output of [{taskId:"monitor",timeoutMs:0},{taskId:"remote",status:"remote_launched"},
+            {backgroundTaskId:"é".repeat(128)},{backgroundTaskId:"é".repeat(129)},
+            {taskId:"bad"+String.fromCharCode(0)},{agentId:String.fromCharCode(0xd800),status:"async_launched"}]) {
+            yield {type:"user",message:{content:[result]},tool_use_result:{...output,outputFile:"private"}};
+          }
+          yield {type:"user",message:{content:[result,{...result,tool_use_id:"u"}]},
+            tool_use_result:{...completed,interrupted:true,backgroundTaskId:"bg",taskId:"monitor"}};
           yield {type:"user",message:{content:[{...result,content:"x".repeat(100*1024)}]},
             tool_use_result:{...completed,content:[{type:"text",text:"y".repeat(50*1024)}]}};
           continue;
@@ -466,11 +472,17 @@ test("separate progress and single-result tool evidence", { timeout: 5000 }, asy
   });
   const block = { type: "tool_result", tool_use_id: "t", content: "output", omitted: false };
   for (const flags of [
-    { interrupted: true }, { interrupted: false, background: true }, { detached: true },
+    { interrupted: true }, { interrupted: false, background: true, background_task_id: "bg" }, { detached: true },
     { staged: true }, { async_launched: true }, {},
     { agent_report: { agent_id: "child", content: "one\ntwo", omitted: false } },
     { agent_report: { agent_id: "child", omitted: true } },
-    { agent_report: { agent_id: "child", omitted: true } }, { async_launched: true },
+    { agent_report: { agent_id: "child", omitted: true } }, { async_launched: true, async_agent_id: "child" },
+    {}, // A completed report needs an intact agent ID.
+    // Background commands and async launches keep their flags even
+    // when the ID is unusable. A bare taskId carries no such flag.
+    { task_id: "monitor" }, { task_id: "remote" },
+    { background: true, background_task_id: "é".repeat(128) }, { background: true },
+    {}, { async_launched: true },
   ]) {
     assert.deepEqual((await f.next()).event, { type: "user", blocks: [{ ...block, ...flags }] });
   }
