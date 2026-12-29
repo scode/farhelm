@@ -514,12 +514,16 @@ impl Render for MainView {
             .on_action(move |_: &TemplateList, window, cx| {
                 session_list::quick_switcher::open(list.clone(), Mode::Templates, window, cx)
             })
-            // Taken whatever New does with it, as a once-per-press shortcut's handler must be (`actions.rs`). New
-            // itself refuses while a dialog or menu is open, a launch is pending or a host change is in flight
-            // (R-VM3S6: "unless a modal is open or New is disabled"); through the list, so that an accepted New
-            // leaves the Hosts panel for Sessions, as the heading's New and the switcher's row do.
+            // R-VM3S6. A modal owns its keys. Outside it a refused shortcut
+            // explains the wait without switching away from the current panel.
             .on_action(move |_: &NewSession, window, cx| {
-                session_list::open_new(&new_list, None, window, cx);
+                if !layers::focus_layer_open(window, cx) {
+                    if let Some(reason) = session_list::menu::launcher_wait(cx) {
+                        launcher::launch::report_wait(reason, window, cx);
+                    } else {
+                        session_list::open_new(&new_list, None, window, cx);
+                    }
+                }
             })
             // Taken whatever the overview does with it, as a once-per-press shortcut's handler must be (`actions.rs`).
             // Check the focused terminal's marked text at dispatch. Native input handling may already have processed

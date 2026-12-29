@@ -105,7 +105,7 @@
 //! - **Display-only pill slots** ([`show_pill`], [`show_launch_pill`], [`show_terminal_refusal`]). They let a feature
 //!   draw over the dialogs without opening one. The pill is R-CST41's quick-launch sequence pill, which stays in view
 //!   above the launcher's veil; it sits centered over an [`Anchor`] element or at its bottom edge ([`PillPlacement`])
-//!   and goes when that element is no longer drawn. The launch pill is R-E733N's launch progress pill and R-KYPFG's
+//!   and goes when that element is no longer drawn. The launch slot holds progress, a shortcut refusal or the
 //!   "Started" report, centered 20 pixels above the window's bottom edge, where the old `.launch-progress-pill` was
 //!   fixed. The z-order ladder below gives each its place. A refused link's explanation uses an anchored slot above the
 //!   approval cards. Each slot holds one pill, and the slots can show together. Each is hidden through the id its show
@@ -2688,9 +2688,8 @@ struct ShownLaunchPill {
 /// `bottom: 20px` and `max-width: calc(100vw - 40px)`, centered by `left: 50%; transform: translateX(-50%)`.
 const LAUNCH_PILL_INSET: Pixels = px(20.);
 
-/// Show `view` as `window`'s launch pill, replacing any launch pill showing there: R-E733N's launch progress pill
-/// ("Launching", "Restarting" or "Replacing", the host, the session name and the elapsed seconds) and the "Started"
-/// report that follows it when nothing navigates. Returns the id that hides it ([`hide_pill`]), or `None` when the
+/// Replace the launch slot with progress, a wake, a shortcut refusal or a success report (R-8WQ97).
+/// Returns the id that hides it ([`hide_pill`]), or `None` when the
 /// window has no layer stack.
 ///
 /// The second pill slot. It shows beside the sequence pill ([`show_pill`]) without replacing it or being replaced by

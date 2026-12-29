@@ -153,10 +153,12 @@ launcher-composer part, launch templates and quick launch in the templates-quick
 
 **Progress and completion**
 
-- R-E733N: After about two seconds pending, a non-interactive pill shows Launching/Restarting/Replacing, host, elapsed
-  seconds and session name. For a new environment with live provisioning progress, show its step, elapsed seconds and
-  any waiting explanation instead, including places without a host. Announce the status, each new step and each new
-  explanation once, never the seconds or a step's message.
+- R-E733N: After about two seconds pending (from the press for a hidden quick launch unless it woke a host), a
+  non-interactive pill shows status and elapsed seconds. Choose the preparation step and any resolved ordinary host once
+  when the pill appears. After dispatch show Launching, Restarting or Replacing with the captured host and any session
+  name. For a new environment with live provisioning progress, show its step, elapsed seconds and any waiting
+  explanation instead, including places without a host. Announce the status, each new step and each new explanation
+  once, never the seconds or a step's message.
 - R-C6E1B: A successful New or Clone opens its session only if its launcher opening is current and the user has not
   moved on (R-8E0C9) since their last answer.
 - R-W38DZ: A quick-launch naming dialog waiting behind another dialog checks the moved-on rule again before opening.
@@ -759,9 +761,18 @@ test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::a_late_checkout_conn
 
 Once the launch request has waited about two seconds, a small pill at the bottom of the window shows a spinner and a
 status: Launching, Restarting or Replacing, the captured host's name and elapsed seconds (updated about once a second),
-plus the session name when supplied. The pill takes neither focus nor pointer input. It disappears when the launcher
-returns or closes; replies handled within the threshold show no pill. Assistive technology gets one polite announcement
-when the status appears, not one for each elapsed second.
+plus the session name when supplied.
+
+A quick launch prepared out of sight counts both the delay and elapsed time from the press that started it while it
+stays hidden. Once New has been shown, or after a host wake (R-EZK2T), count from sending the create. Choose the
+preparation text once when the pill appears. Show **Preparing checkout** for a pending checkout preview and **Preparing
+launch** otherwise. Include the host only if templates have resolved by then and the draft has no environment target.
+Leave the session name for dispatch. Switch to Launching without restarting the clock. Announce each status once. A host
+wake shows its own pill instead.
+
+The pill takes neither focus nor pointer input. It disappears when the launcher returns or closes; replies handled
+within the threshold show no pill. Assistive technology gets one polite announcement when the status appears, not one
+for each elapsed second.
 
 For a new environment, use the accepted run's progress (R-XVXMX, R-778KG). Expose the escaped step and explanation to
 assistive technology without announcing every tick. Each step is announced once, and so is an explanation when it
@@ -770,6 +781,7 @@ change it many times a minute.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/launcher/launch_tests.rs::a_slow_launch_shows_its_progress_pill_after_two_seconds,
+test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::a_slow_checkout_counts_from_the_quick_launch_press,
 test:crates/gui/farhelm-gui/src/launcher/launch_tests.rs::a_quick_reply_shows_no_progress_pill,
 test:crates/gui/farhelm-gui/src/launcher/environment_launch_tests.rs::the_progress_pill_names_the_runs_step,
 test:crates/gui/farhelm-gui/src/launcher/sandbox_view_tests.rs::the_pill_explains_a_sandboxs_preparation, review

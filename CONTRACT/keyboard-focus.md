@@ -94,7 +94,7 @@ the test in R-8E0C9.
   field open, the notice stays in place until explicitly dismissed. Typing there never reaches the terminal.
 - R-QTNR6: The terminal never takes focus from a control that holds it, such as the session filter or a header button.
 - R-R9CNH: With no terminal on screen and an empty fleet, focus rests on Welcome's Start a session in the main pane;
-  while it is disabled the window has no home control.
+  while unavailable it explains the wait and ignores Enter.
 - R-7MQW1: When the first session appears, a terminal can take focus only once the focused Welcome control has left the
   pane.
 - R-KE5VJ: When the selected session has stopped, focus rests on its card while the main tab is shown; Enter there does
@@ -607,12 +607,12 @@ test:crates/gui/farhelm-gui/src/focus_tests.rs::a_chosen_terminal_that_arrives_a
 ### R-R9CNH: Home over an empty fleet
 
 With no terminal on screen and an empty fleet, focus rests on **Start a session** in the main pane. Enter there opens
-the launcher and Tab reaches the three links below it. While Start a session is disabled, the window has no home
-control.
+the launcher and Tab reaches the three links below it. While Start a session is unavailable (R-07QD0), it stays home and
+keeps its place in the Tab order. Its help explains the wait. Enter and Space do nothing.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::with_no_sessions_enter_opens_the_launcher_from_welcome,
-test:crates/gui/farhelm-gui/src/session_pane/tests.rs::while_start_is_disabled_focus_rests_on_the_root_and_returns_to_welcome,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::busy_start_stays_home_over_an_empty_fleet,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::removing_the_last_session_sends_focus_to_welcome
 
 ### R-7MQW1: The first session's terminal waits for Welcome to leave

@@ -857,24 +857,33 @@ fn new_opens_the_launcher_and_closing_returns_focus_to_the_button(cx: &mut TestA
     }
 }
 
-/// New is unavailable while a launch is pending or a host change is in flight (R-0762X: "Launches and host-registry
-/// changes exclude each other"), and the old button said so by being disabled; a button that looked ready and did
-/// nothing would read as broken. A host probe stands in for both, since it is the cheaper to stage and the button reads
-/// the one answer for either (`launcher::entry::new_available`). Specified: with Add host's probe in flight the button
-/// takes neither focus nor clicks, and a click on it opens nothing; once the probe is answered the button takes both
-/// again.
+/// R-VM3S6. Busy New must explain the wait to keyboard users without
+/// allowing a second launch. A probe also exercises the shortcut's report.
 #[gpui::test]
-fn new_is_disabled_while_a_host_change_is_in_flight(cx: &mut TestAppContext) {
+fn busy_new_explains_a_host_change(cx: &mut TestAppContext) {
     let (mut fake, _main, cx) = open(cx);
+    cx.update(|_, cx| focus::set_click_focuses_controls(true, cx));
+    click(cx, "templates-button");
+    keys(cx, "escape");
     let probe = probe_in_flight(&mut fake, cx);
     let new = node(&frame(cx), NEW_ID).cloned().expect("New is drawn");
-    assert!(!new.flags.focusable && !new.flags.click, "disabled");
+    assert!(new.flags.focusable && !new.flags.click);
+    let wait = "New session: wait for the host change to finish";
+    assert_eq!(label(&frame(cx), NEW_ID), wait);
+    assert_eq!(hover_help(cx, NEW_ID).as_deref(), Some(wait));
+    keys(cx, "tab");
+    assert_eq!(focused_id(cx).as_deref(), Some(NEW_ID));
+    keys(cx, "enter space");
     click(cx, NEW_ID);
-    assert!(
-        !launcher_drawn(cx),
-        "a click on the disabled button opens nothing"
+    assert!(!launcher_drawn(cx));
+    cx.dispatch_action(NewSession);
+    test_support::settle(cx);
+    assert_eq!(
+        label(&frame(cx), "launch-started-report"),
+        "Wait for the host change to finish"
     );
-
+    test_support::advance(cx, std::time::Duration::from_millis(4100));
+    assert!(node(&frame(cx), "launch-started-report").is_none());
     fake.reply(probe, 200, Some(json!({})));
     test_support::settle(cx);
     let new = node(&frame(cx), NEW_ID).cloned().expect("New is drawn");

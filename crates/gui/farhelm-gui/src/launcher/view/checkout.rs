@@ -679,7 +679,7 @@ impl Launcher {
     }
 
     /// Whether a launch still waits for its checkout folder.
-    pub(super) fn checkout_launch_waits(&self) -> bool {
+    pub(in crate::launcher) fn checkout_launch_waits(&self) -> bool {
         self.checkout.armed.is_some()
     }
 

@@ -269,7 +269,7 @@ fn the_new_session_action_opens_new_unless_a_dialog_is_open(cx: &mut TestAppCont
 }
 
 /// R-S5F31: while a launch is pending the launcher stays busy and "cannot accept a second launch or be replaced with
-/// another draft", and R-VM3S6: Cmd+N works "unless ... New is disabled". Specified: after a press of Launch sends a
+/// another draft", and R-VM3S6 keeps Cmd+N from starting a second launch. Specified: after a press of Launch sends a
 /// create, New is unavailable and opens nothing; once the helm refuses the create after the user moved on, New is
 /// available again and brings back that launcher with its refusal instead of a fresh one.
 #[gpui::test]

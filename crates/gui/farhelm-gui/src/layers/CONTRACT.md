@@ -151,7 +151,8 @@ bell, the host rail's notices and downloads panels, status sounds).
 - R-TP5EW: A pill opens no layer and is not counted by `any_open`, Tab's trap, focus recovery or Escape.
 - R-JF74J: The sequence pill sits on an anchor element and goes when hidden, on a reset, or when its anchor is not
   drawn.
-- R-8WQ97: Sequence pill and launch pill have separate slots, each hidden only through the id its show returned.
+- R-8WQ97: Sequence pill and launch pill have separate slots, each hidden only through the id its show returned. A Cmd+N
+  refusal can replace "Started" but never launch progress or a host wake.
 - R-T05PQ: The launch pill is unanchored, centered 20 px above the window's bottom and 20 px from its sides.
 - R-FV5SS: A third slot raises a terminal's or direct-agent transcript's refused-link explanation above the approval
   cards.
@@ -642,10 +643,11 @@ test:crates/gui/farhelm-gui/src/layers_tests.rs::hiding_the_pill_or_a_reset_take
 
 ### R-8WQ97: Two pill slots
 
-The sequence pill has its own slot. The launch pill (`layers::show_launch_pill`) is for the product's launch progress
-pill and the "Started" report after it (one slot for both; the launcher decides which shows), which can show while a
-sequence is armed. Each slot's show replaces only that slot's pill, and hiding takes down only the pill that show
-returned.
+The sequence pill has its own slot. The launch pill (`layers::show_launch_pill`) holds launch progress, a host wake, the
+"Started" report or the brief reason Cmd+N cannot open New (R-VM3S6). The launcher chooses which to show. A shortcut
+refusal can replace a "Started" report but never progress or a wake. Its timer hides only its own pill. It can show
+while a sequence is armed. Each slot's show replaces only that slot's pill, and hiding takes down only the pill that
+show returned.
 
 enforced_by: test:crates/gui/farhelm-gui/src/layers_tests.rs::the_launch_pill_shows_beside_the_pill_and_each_hides_alone
 

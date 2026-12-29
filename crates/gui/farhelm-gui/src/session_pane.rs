@@ -83,7 +83,7 @@
 //! With no session open, the pane shows Welcome only once the helm has shown that there are no sessions
 //! ([`crate::session_list::empty_fleet`]). Before the session list has been read it says "Loading sessions…". It stays
 //! blank if the list cannot prove the fleet empty or if a session still needs to open. The same proof makes Welcome's
-//! Start a session button home (R-R9CNH); while that button is disabled, the window has no home control.
+//! Start a session button home (R-R9CNH), including while busy.
 //!
 //! - **The recovery card.** A session whose agent a host reboot or a Farhelm update ended, or whose terminal is gone,
 //!   has no agent terminal to attach to, so the pane draws the recovery card ([`card`]) in its place, with the card as
@@ -313,12 +313,10 @@ pub struct SessionPane {
     /// Tells the pane when the open session's recovery card changes or its host comes into or out of reach,
     /// when the fleet becomes empty or stops being so, and when a parked set's session is over ([`card::Follow`]).
     _card: Entity<card::Follow>,
-    /// Start a session is home over a proven empty fleet. When that button is disabled, its handle is absent from the
-    /// frame and the focus coordinator counts home as none (`focus::drawn_home`).
+    /// Start a session stays home while busy over a proven empty fleet (R-R9CNH).
     ///
-    /// NOTE: A first launch over an empty fleet ends on the new session's terminal only because the helm pushes a
-    /// create's new session before its reply. Start a session is therefore never a drawn home between launch and
-    /// selection. An accepted environment create keeps the button disabled until its run ends for the same reason.
+    /// Under R-6XCCZ, drop Welcome on the listing so the terminal can
+    /// take focus at selection (R-7MQW1).
     welcome: WelcomeContent,
     /// The trust hint band's state ([`trust_band`]), drawn above the open session's terminal while it applies.
     trust_band: Entity<trust_band::TrustBand>,

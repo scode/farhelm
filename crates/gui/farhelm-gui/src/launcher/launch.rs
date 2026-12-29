@@ -56,7 +56,7 @@
 //!   ([`busy`]): New, Clone and, on the page, the template shortcuts and the sequence prefix wait (R-2TKVM). Then it is
 //!   started through [`start`] like any other, or shown ([`reveal_prepared`]) under the same moved-on rule as a
 //!   refusal, behind the notice if the user moved on; one that would create a billed sandbox is shown that way to ask
-//!   about it first. Its progress pill only arms once it is started.
+//!   about it first. Its progress clock starts at the press and carries through to the create (R-E733N).
 //!
 //! The slot's "waiting for the reply" is the hidden launcher's own lifetime, not a copy of the operation store's busy
 //! state: the store still says whether the create is in flight. The refusal the launcher shows is its own copy
@@ -68,7 +68,7 @@
 //! **Reports while hidden.** A launch that waits two seconds shows the progress pill (`super::pill`) until it settles
 //! or returns to the user. The held launcher keeps the deadline across a goal check that needs no answer. A success
 //! that does not open its session shows the "Started" report for four seconds instead; its expiry is kept in the slot,
-//! and a later report replacing it in the layer manager's one launch pill makes that expiry a no-op.
+//! and a later success or shortcut refusal replacing it in the layer manager's one launch pill makes that expiry a no-op.
 
 use farhelm_helm_client::{ApiPath, Method};
 use farhelm_proto::provisioning::{ProvisioningView, RunStatus};
@@ -86,13 +86,14 @@ use super::draft::{Install, Mode, TextOrigin};
 use super::pill::{self, ProgressPill, StartedReport};
 use super::view::{Launcher, Shown, show};
 use crate::focus::{self, Mark};
-use crate::host_text::HostText;
+use crate::host_text::{HostSentence, HostText};
 use crate::layers::{self, PillId};
 use crate::notices::{self, LaunchAction, LaunchNotice, Notice, WaitingLaunch, WaitingReason};
 use crate::operations::{self, Command, HelmMarker, OpKey, Outcome, Settled, Work};
 use crate::session::{self, ObservingCurrent, PerSession};
 use crate::session_list::{self, outcome, replace, selection};
 use crate::ticker;
+use std::time::SystemTime;
 
 pub(super) mod wake;
 mod wake_state;
@@ -113,7 +114,7 @@ pub(crate) struct LaunchSlot {
     unidentified: PerSession<Vec<Unidentified>>,
     /// Button identities stay distinct even across a reset or repeated launches from the same form.
     next_copy: u64,
-    /// The "Started" report's expiry, which takes it down four seconds after it shows. Kept apart from `held`, since
+    /// Expiry for the most recent "Started" or shortcut wait report (R-8WQ97). Kept apart from `held`, since
     /// the report outlives the launcher that launched it.
     started: Option<ticker::Deadline>,
     /// Follows source renames and withdraws the notices when their UI session is gone.
@@ -176,7 +177,7 @@ impl Returned {
 struct Held {
     launcher: Entity<Launcher>,
     waiting: Waiting,
-    /// The progress pill of the create it waits on: `None` while a quick launch is being prepared, before any create.
+    /// Tracks both hidden preparation and the create. A wake owns its own immediate pill.
     progress: Option<Progress>,
     /// The run an accepted environment create's outcome lands on, from its 202 until that run ends; `None` for every
     /// other wait. While it is set the launcher still waits for its "reply" ([`Waiting::Reply`]): the launch is not
@@ -188,7 +189,9 @@ struct Held {
 
 /// One deadline and one pill per press. A goal check and the launch it lets through share both.
 struct Progress {
-    _shows: ticker::Deadline,
+    /// The start of the uninterrupted hidden wait, including a slow checkout.
+    since: SystemTime,
+    _shows: Option<ticker::Deadline>,
     shown: Option<PillId>,
 }
 
@@ -536,14 +539,14 @@ pub(super) fn blocks_quick_launch(cx: &App) -> bool {
 }
 
 /// Hold `launcher`, a quick launch's that is not drawn, in the slot while it is prepared (`view::prepare_unseen`).
-pub(super) fn preparing(launcher: Entity<Launcher>, cx: &mut App) {
+pub(super) fn preparing(launcher: Entity<Launcher>, window: AnyWindowHandle, cx: &mut App) {
+    let since = ticker::wall_now(cx);
+    let progress = arm_progress(&launcher, window, since, None, None, cx);
     hold(
         Some(Held {
             launcher,
             waiting: Waiting::Preparing,
-            // No create is out yet, so no progress pill: the preparation is the catalog read, and then at most the
-            // host's history or a checkout preview.
-            progress: None,
+            progress: Some(progress),
             run: None,
             wake: None,
         }),
@@ -558,8 +561,9 @@ pub(super) fn still_preparing(launcher: &Entity<Launcher>, cx: &mut App) -> bool
 
 /// Let go of `launcher`, a quick launch's prepared out of sight whose catalog read could not be sent at all, if the slot
 /// still holds it so: nothing follows to finish it, and the slot must not stay busy (New refused) until a reset.
-pub(super) fn abandon_prepared(launcher: &Entity<Launcher>, cx: &mut App) {
+pub(super) fn abandon_prepared(launcher: &Entity<Launcher>, window: AnyWindowHandle, cx: &mut App) {
     if still_preparing(launcher, cx) {
+        hide_progress(window, cx);
         hold(None, cx);
     }
 }
@@ -577,6 +581,7 @@ pub(super) fn reveal_prepared(
     if !still_preparing(&launcher, cx) {
         return;
     }
+    hide_progress(window, cx);
     let user_moved_on = focus::has_moved_on(&mark, cx);
     come_back(
         launcher,
@@ -919,30 +924,51 @@ pub(super) fn start(
     if let Some(source) = request.source() {
         outcome::start_clock(&source, request.work(), cx);
     }
-    let shown = slot(cx).update(cx, |slot, cx| {
-        slot.held
+    // A wake starts a fresh create clock. A quick launch that stayed hidden
+    // owns the whole wait, even if the deadline landed just before dispatch.
+    let (since, shown) = slot(cx).update(cx, |slot, cx| {
+        let now = ticker::wall_now(cx);
+        let Some(held) = slot
+            .held
             .current(cx)
             .as_mut()
             .filter(|held| held.launcher == launcher)
-            .and_then(|held| held.wake.as_mut())
-            .and_then(wake::Wake::take_pill)
+        else {
+            return (now, None);
+        };
+        if let Some(wake) = &mut held.wake {
+            return (now, wake.take_pill());
+        }
+        if form.quick_launch_unseen
+            && held.waiting == Waiting::Preparing
+            && let Some(progress) = held.progress.take()
+        {
+            return (progress.since, progress.shown);
+        }
+        (now, None)
     });
-    let shows = arm_progress(
-        &launcher,
-        handle,
-        request.verb(),
-        submission.host,
-        request.title(),
-        cx,
-    );
+    let create = (request.verb(), submission.host, request.title());
+    let progress = if ticker::wall_now(cx)
+        .duration_since(since)
+        .unwrap_or_default()
+        >= pill::PROGRESS_SHOWS_AFTER
+    {
+        // We already have the window borrowed. Replace the pill in this frame.
+        let (verb, host, title) = create;
+        let view = cx.new(|cx| ProgressPill::new(verb, Some(host), title, since, cx));
+        Progress {
+            since,
+            _shows: None,
+            shown: layers::show_launch_pill(view.into(), window, cx),
+        }
+    } else {
+        arm_progress(&launcher, handle, since, Some(create), shown, cx)
+    };
     hold(
         Some(Held {
             launcher,
             waiting: Waiting::Reply,
-            progress: Some(Progress {
-                _shows: shows,
-                shown,
-            }),
+            progress: Some(progress),
             run: None,
             wake: None,
         }),
@@ -1009,29 +1035,48 @@ fn inspected(
     );
 }
 
-/// The deadline that shows `launcher`'s progress pill in `window` two seconds from now, opening with `verb` and naming
-/// `host` and `title` as the request carries them, counting from now, if the slot still holds `launcher` waiting for
-/// its reply then. The pill finds an accepted environment create's run itself ([`followed_run`]).
+/// Preparation has no reliable host until the templates have resolved. Sample
+/// its step once at the deadline, so each status is announced just once.
 fn arm_progress(
     launcher: &Entity<Launcher>,
     window: AnyWindowHandle,
-    verb: &'static str,
-    host: HostText,
-    title: Option<String>,
+    since: SystemTime,
+    create: Option<(&'static str, HostText, Option<String>)>,
+    previous: Option<PillId>,
     cx: &mut App,
-) -> ticker::Deadline {
-    let sent = ticker::wall_now(cx);
+) -> Progress {
+    let delay = pill::PROGRESS_SHOWS_AFTER.saturating_sub(
+        ticker::wall_now(cx)
+            .duration_since(since)
+            .unwrap_or_default(),
+    );
     let launcher = launcher.downgrade();
-    ticker::after(pill::PROGRESS_SHOWS_AFTER, cx, move |cx| {
+    let shows = ticker::after(delay, cx, move |cx| {
         let Some(launcher) = launcher.upgrade() else {
             return;
         };
-        if waiting(&launcher, cx) != Some(Waiting::Reply) {
-            return;
-        }
+        let (verb, host, title) = match (waiting(&launcher, cx), create) {
+            (Some(Waiting::Reply), Some((verb, host, title))) => (verb, Some(host), title),
+            (Some(Waiting::Preparing), None) => {
+                let form = launcher.read(cx);
+                let verb = if form.checkout_launch_waits() {
+                    "Preparing checkout"
+                } else {
+                    "Preparing launch"
+                };
+                let host = if form.after_reads.is_none() && form.draft.target.is_none() {
+                    form.chosen_host(cx)
+                        .map(crate::hosts::identity::display_name)
+                } else {
+                    None
+                };
+                (verb, host, None)
+            }
+            _ => return,
+        };
         let shown = cx
             .update_window(window, |_, window, cx| {
-                let view = cx.new(|cx| ProgressPill::new(verb, host, title, sent, cx));
+                let view = cx.new(|cx| ProgressPill::new(verb, host, title, since, cx));
                 layers::show_launch_pill(view.into(), window, cx)
             })
             .ok()
@@ -1046,7 +1091,12 @@ fn arm_progress(
                 progress.shown = shown;
             }
         });
-    })
+    });
+    Progress {
+        since,
+        _shows: Some(shows),
+        shown: previous,
+    }
 }
 
 /// Take down the progress pill of the create the slot waits on, if it shows in `window`: its reply has come, whatever
@@ -1699,14 +1749,44 @@ fn opened(
         }
         return;
     }
-    let shown = cx
-        .update_window(window, |_, window, cx| {
-            let hidden = session_list::launched_hidden(host, &status, blocked, window, cx);
-            let view = cx.new(|_| StartedReport::new(&session.title, hidden));
-            layers::show_launch_pill(view.into(), window, cx)
-        })
-        .ok()
-        .flatten();
+    let _ = cx.update_window(window, move |_, window, cx| {
+        // The report keeps what was true as the launch completed. Later filter changes don't rewrite it (R-KYPFG).
+        let hidden = session_list::launched_hidden(host, &status, blocked, window, cx);
+        let words = HostSentence::new("launch-started-label")
+            .text("Started “")
+            .host(&HostText::from_host(session.title.as_str()))
+            .text(if hidden {
+                "” (hidden by current filter)"
+            } else {
+                "”"
+            });
+        report(words, window, cx);
+    });
+}
+
+/// A shortcut may replace an earlier report, but progress and wake own the
+/// slot until the corresponding operation hands it off (R-8WQ97).
+pub(crate) fn report_wait(reason: &'static str, window: &mut Window, cx: &mut App) {
+    if current_held(cx).is_some_and(|held| {
+        held.progress
+            .as_ref()
+            .is_some_and(|progress| progress.shown.is_some())
+            || held.wake.as_ref().is_some_and(wake::Wake::showing)
+    }) {
+        return;
+    }
+    report(
+        HostSentence::new("launch-wait-label").text(reason),
+        window,
+        cx,
+    );
+}
+
+/// Expire only this report. A progress deadline can reuse the slot first.
+fn report(words: HostSentence, window: &mut Window, cx: &mut App) {
+    let view = cx.new(|_| StartedReport { words });
+    let shown = layers::show_launch_pill(view.into(), window, cx);
+    let window = window.window_handle();
     let Some(id) = shown else {
         return;
     };

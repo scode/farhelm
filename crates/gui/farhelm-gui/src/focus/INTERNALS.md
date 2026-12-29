@@ -49,8 +49,8 @@ Focus rules, dismissal guards, keystroke order and GPUI traps.
 A home counts only while the frame on screen draws it. The coordinator gives an undrawn home no focus, leaves focus on
 the window's root (a dialog that returns focus home included), and after every frame sends a window resting on its root
 home once that frame draws it. Homes go undrawn in ordinary use when the interrupted card is made home before its first
-frame, or when Welcome's Start a session is disabled during a launch or a host change. GPUI's own focus-lost report does
-not catch an undrawn focused handle when the frame before drew nothing focused either.
+frame. GPUI's own focus-lost report does not catch an undrawn focused handle when the frame before drew nothing focused
+either.
 
 Why: GPUI gives focus to a handle whether or not anything draws it, and key dispatch for a focused handle missing from
 the frame starts above the root's key context, so Tab, Escape and every binding stop working.
