@@ -3,7 +3,8 @@
 //! between the dispatch of a prompt and the first reply naming it.
 
 use super::super::driver::{Effects, OutboundKind};
-use super::super::prompts::QueuedPrompt;
+use super::super::prompts::{PromptRecord, PromptState, QueuedPrompt};
+use super::super::transcript::fits_stream_id;
 use super::input::Inputs;
 use super::wire::Command;
 use farhelm_proto::direct_agent::{ActiveTurn, DirectAgentOutput as Event, NoticeKind, StopReason};
@@ -13,7 +14,8 @@ use serde_json::Value;
 /// A submit hook can swallow a prompt. Don't wait silently forever,
 /// and don't infer failure from a slow first reply either.
 const PICKUP_MS: u64 = 60_000;
-const INVALID: &str = "Claude didn't report how the turn ended.";
+const INVALID: &str =
+    "Claude didn't report how the turn ended. Work may continue. Use Stop to end the session.";
 
 /// Keep the SDK identity after pickup so a repeated stamp on the result
 /// still closes the right turn. A turn Claude started has no submission.
@@ -50,6 +52,67 @@ pub(super) struct Turns {
 }
 
 impl Turns {
+    /// The record can trim a read prompt while its turn is still
+    /// running. An unread one must retain both halves of its identity.
+    pub(super) fn validate(&self, record: &PromptRecord) -> Result<(), &'static str> {
+        self.inputs.validate(record)?;
+        let Some(turn) = &self.open else {
+            return Ok(());
+        };
+        if self.last == 0 || self.last != turn.active.turn {
+            return Err(INVALID);
+        }
+        if let Some(s) = &turn.submission {
+            if !fits_stream_id(&s.prompt) || !super::setup::valid_uuid(&s.sdk) {
+                return Err(INVALID);
+            }
+            let entry = record.get(&s.prompt);
+            let unread = entry.is_some_and(|e| !e.read);
+            if entry.is_some_and(|e| e.state != PromptState::Sent)
+                || (unread && !self.inputs.matches(&s.prompt, &s.sdk))
+                || (!unread && s.pickup_deadline.is_some())
+            {
+                return Err(INVALID);
+            }
+        }
+        Ok(())
+    }
+
+    /// Output can continue after stdin closes. Retire only the
+    /// discarded submission and keep the process-wide result index.
+    pub(super) fn discarded(&mut self, out: &mut Effects) {
+        if self.open.as_ref().is_some_and(|t| t.submission.is_some()) {
+            self.finish(StopReason::Error, None, out);
+        }
+    }
+
+    /// Release the receipt hold without inferring that the turn ended.
+    pub(super) fn interrupt_discarded(&mut self) {
+        self.interrupt_pending = false;
+    }
+
+    /// A mode conflict can precede the first visible turn. Interrupt
+    /// even then, unless Escape already requested it.
+    pub(super) fn fail(&mut self, mode_conflict: bool, out: &mut Effects) {
+        // A pending receipt can belong to an earlier turn. No new
+        // turn will follow this failure, so we needn't wait for it.
+        if mode_conflict && !self.open.as_ref().is_some_and(|turn| turn.interrupted) {
+            let _ = Command::Interrupt.send(out, OutboundKind::Cancel);
+        } else {
+            let _ = self.interrupt(out);
+        }
+        self.end(StopReason::Error, out);
+    }
+
+    /// Close the visible clock without inventing a completion time
+    /// or inferring that Claude read the prompt.
+    pub(super) fn end(&mut self, reason: StopReason, out: &mut Effects) {
+        self.finish(reason, None, out);
+        self.inputs = Inputs::default();
+        self.interrupt_pending = false;
+        self.sdk_queued = false;
+    }
+
     /// The runtime uses this same identity for the live stop button
     /// and the one shown after adoption.
     pub(super) fn active(&self) -> Option<ActiveTurn> {
@@ -181,7 +244,9 @@ impl Turns {
         out: &mut Effects,
     ) -> Result<(), &'static str> {
         if !std::mem::take(&mut self.interrupt_pending) {
-            return Err("Claude sent an unexpected interrupt response.");
+            return Err(
+                "Claude sent an unexpected interrupt response. Work may continue. Use Stop to end the session.",
+            );
         }
         if failed || queued.is_none() {
             out.notice(
@@ -353,6 +418,20 @@ mod tests {
             "is_error":false,"queued_turn_count":0,"terminal_reason":"completed","stop_reason":"end_turn"})
     }
 
+    /// Host refusal of a write doesn't restart Claude. A subsequent
+    /// autonomous result must still follow the previous one.
+    #[farhelm_testtrace::test]
+    fn discard_preserves_result_sequence() {
+        let (mut turns, _) = started();
+        let mut out = Effects::observed(20);
+        turns.observe(&result(0), SESSION, &mut out).unwrap();
+        assert_eq!(turns.prompt_turn("one"), Some(1));
+        turns.inputs.forget("one");
+        turns.discarded(&mut out);
+        assert!(turns.active().is_none());
+        turns.observe(&result(1), SESSION, &mut out).unwrap();
+    }
+
     /// Idle can arrive after the next dispatch. Even an unrelated result
     /// followed by a timeout mustn't release the next waiting prompt.
     #[farhelm_testtrace::test]
@@ -487,6 +566,14 @@ mod tests {
         assert_eq!(turns.active().unwrap().turn, 2);
         assert!(turns.interrupt(&mut out).unwrap_err().contains("previous"));
         assert_eq!(out.outbound.len(), 1);
+        // A mandatory containment interrupt on that second turn
+        // cannot wait for the older receipt.
+        let mut conflict: Turns =
+            serde_json::from_value(serde_json::to_value(&turns).unwrap()).unwrap();
+        let mut stop = Effects::default();
+        conflict.fail(true, &mut stop);
+        assert_eq!(stop.outbound.len(), 1);
+        assert_eq!(stop.outbound[0].kind, OutboundKind::Cancel);
         turns.receipt(false, Some(&[]), &mut out).unwrap();
         turns.interrupt(&mut out).unwrap();
         assert_eq!(out.outbound.len(), 2);

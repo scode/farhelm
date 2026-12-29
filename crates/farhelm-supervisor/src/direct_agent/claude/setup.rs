@@ -45,9 +45,10 @@ const EXCLUDE: &[&str] = &[
 
 /// A replacement supervisor inherits the original deadline and the
 /// operation already in the host's input journal. Never reopen the Query.
-#[derive(Debug, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub(super) enum Setup {
+    NotStarted,
     Loading { deadline_ms: u64 },
     Opening { deadline_ms: u64 },
     CheckingAuto { deadline_ms: u64, model: String },
