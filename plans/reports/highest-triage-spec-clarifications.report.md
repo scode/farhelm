@@ -75,3 +75,42 @@ No checks were reused from other work. This is prose only, so I skipped runtime 
 Each draft had a separate Opus high review. I addressed the findings, including which tabs Stop protects, when a cached
 status survives and when Restart last checks for work. No in-app text changed, so I skipped the user-facing text review.
 The four-part spec review found no required changes at this revision.
+
+### Landing
+
+All ten PRs merged. This was the only plan in its round. Nothing but planning records had reached main since the work
+was based, and moving it onto the latest main changed none of its text.
+
+#### Fix made while landing
+
+The PR about restarting a recovered chat (#7249) had put its new paragraph in the middle of the internal specification
+of how Restart carries the old transcript over. Farhelm reads the surviving agent's transcript once and puts it in the
+restarted session. The instruction to do that, "Carry that transcript", now followed the new paragraph and no longer
+clearly said which transcript it meant. I started a new paragraph there and reworded the instruction to name the
+transcript from that one reading. The meaning is the same as before the plan, so I checked it myself and did not ask for
+another review.
+
+#### Review
+
+I skipped the separate landing reviews. The executor's full specification review had passed on the text as delivered,
+which is what I landed apart from the fix above. No other plan was landing, and main had gained nothing that could
+interact with it. I still read the whole change and compared it with the wording set out in the plan. The changes match
+it in substance. Some sentences are shorter or more specific than the planned text.
+
+#### Follow-up
+
+The executor's note about two website guides still stands. The Tensorlake sandboxes guide says a rebuild keeps a
+snapshot that another recipe uses as its base, which is not always true for one copied while it was still being built.
+The Restart guide says Farhelm asks only when the agent is running, but it also asks about confirmed background work
+while the agent waits. That guide also promises a check at the moment of restart, which comes earlier for a recovered
+chat. I left them alone because ordinary plans may not edit those pages. They need a docs refresh.
+
+#### Checks
+
+- Run on the final stack, fix included: `python3 -B scripts/spec-for check` (0 errors, 365 warnings),
+  `python3 scripts/check-agents-md.py` (0 errors, and the same two warnings about other plans' files that the executor
+  reported) and `git diff --check <base> <tip>` (clean).
+- `dprint check` passes for every file this plan changes except the triage archive. Its failure is in older entries that
+  are frozen. The executor checked the added entries separately and I reused that result, since they have not changed.
+- Reused: the executor's specification review of the delivered text.
+- Skipped: all builds and runtime tests. The change contains only specification text and triage records.
