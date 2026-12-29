@@ -2,36 +2,28 @@
 
 [Effort brief](../user-experience-tweaks.md)
 
-- [Agent commands](#agent-commands) (9)
-- [Agent setup and restart](#agent-setup-and-restart) (12)
-- [Checkouts and trash](#checkouts-and-trash) (10)
-- [Containers and sandboxes](#containers-and-sandboxes) (22)
-- [Conversations and agent activity](#conversations-and-agent-activity) (24)
-- [Credentials and sign-in](#credentials-and-sign-in) (10)
+- [Agent commands](#agent-commands) (4)
+- [Agent setup and restart](#agent-setup-and-restart) (11)
+- [Checkouts and trash](#checkouts-and-trash) (8)
+- [Containers and sandboxes](#containers-and-sandboxes) (18)
+- [Conversations and agent activity](#conversations-and-agent-activity) (22)
+- [Credentials and sign-in](#credentials-and-sign-in) (6)
 - [Dictation](#dictation) (6)
-- [Files and attachments](#files-and-attachments) (7)
-- [Host setup and connections](#host-setup-and-connections) (34)
-- [Installation and updates](#installation-and-updates) (20)
-- [Keyboard and accessibility](#keyboard-and-accessibility) (8)
-- [Launch templates](#launch-templates) (16)
-- [Launcher](#launcher) (37)
-- [Notifications and feedback](#notifications-and-feedback) (7)
-- [Prompts and forms](#prompts-and-forms) (21)
-- [Requests and approvals](#requests-and-approvals) (6)
-- [Sessions and window controls](#sessions-and-window-controls) (48)
-- [Settings and configuration transfer](#settings-and-configuration-transfer) (9)
-- [Terminal and shell tabs](#terminal-and-shell-tabs) (21)
+- [Files and attachments](#files-and-attachments) (4)
+- [Host setup and connections](#host-setup-and-connections) (33)
+- [Installation and updates](#installation-and-updates) (12)
+- [Keyboard and accessibility](#keyboard-and-accessibility) (7)
+- [Launch templates](#launch-templates) (14)
+- [Launcher](#launcher) (34)
+- [Notifications and feedback](#notifications-and-feedback) (5)
+- [Prompts and forms](#prompts-and-forms) (20)
+- [Requests and approvals](#requests-and-approvals) (5)
+- [Sessions and window controls](#sessions-and-window-controls) (43)
+- [Settings and configuration transfer](#settings-and-configuration-transfer) (7)
+- [Terminal and shell tabs](#terminal-and-shell-tabs) (20)
 - [Tunnels](#tunnels) (3)
 
 ## Agent commands
-
-- [`agent-help-prints-developer-notes.md`](agent-help-prints-developer-notes.md) — `farhelm agent --help` and
-  `farhelm agent create --help` print source-code notes (a Rust attribute, "a plain `String`, not a `PathBuf`"), and the
-  one fact a user needs about `--cwd` is buried in them.
-
-- [`agent-command-outside-session-unexplained.md`](agent-command-outside-session-unexplained.md) — Typing
-  `farhelm agent sessions` or `farhelm spawn` in an ordinary terminal answers "FARHELM_SUPERVISOR_SOCK is required; …
-  will not guess which supervisor to dial" and never says the command works only inside a session.
 
 - [`crlf-prompt-file-refused-misleadingly.md`](crlf-prompt-file-refused-misleadingly.md) — A prompt file saved with
   Windows line endings is refused because it contains "control characters other than newline and tab", which does not
@@ -44,18 +36,6 @@
 - [`second-supervisor-refusal-cites-spec-file.md`](second-supervisor-refusal-cites-spec-file.md) — Running
   `farhelm supervisor run` where Farhelm's service already runs warns about "starting read-only" and fails by citing a
   specification file that users do not have, instead of saying that nothing needs doing.
-
-- [`template-host-refusal-omits-host-option.md`](template-host-refusal-omits-host-option.md) — After a host is set up
-  afresh, an agent using a template pinned to it gets "its host names an install no host here has", without learning
-  that `--host` makes the template work or how to re-pin it.
-
-- [`deleted-session-refusal-says-host-entry.md`](deleted-session-refusal-says-host-entry.md) — Acting on a session that
-  was deleted, or whose host was removed, answers only "no such session on this host entry", which names an unknown term
-  and says neither what happened nor where to find current sessions.
-
-- [`agent-template-name-taken-refusal-unclear.md`](agent-template-name-taken-refusal-unclear.md) — An agent saving an
-  ordinary template under a name that a sandbox or container template already uses is told to "Manage recipe templates
-  in Farhelm's GUI", never that the name is taken.
 
 - [`listing-timeout-warns-against-harmless-retry.md`](listing-timeout-warns-against-harmless-retry.md) — A read-only
   agent command that times out, for example because the laptop running Farhelm is asleep, warns that "a retry may or may
@@ -71,11 +51,6 @@
 - [`missing-codex-blamed-on-config-folder.md`](missing-codex-blamed-on-config-folder.md) — Starting Codex on a host
   without it says Farhelm could not ask Codex where its configuration folder is and to check
   `app-server --listen stdio://` pass-through (`supervisor/src/launch.rs:2035`), never that Codex was not found.
-
-- [`trailing-hook-band-copy-misstates-opt-in-and-suppression.md`](trailing-hook-band-copy-misstates-opt-in-and-suppression.md)
-  — The conversation-tracking hint and its switch don't say that setup helps only sessions started afterwards, and the
-  hint's × says it hides the hint "for this session", though it returns once Farhelm is reopened (what is left of a
-  finding fixed otherwise).
 
 - [`restart-setup-question-hides-benefit.md`](restart-setup-question-hides-benefit.md) — The Restart setup question for
   Grok and Antigravity explains the lasting configuration change but never what declining costs, and Settings calls the
@@ -122,14 +97,6 @@
 - [`stuck-trash-names-no-real-location.md`](stuck-trash-names-no-real-location.md) — A failed trash removal says to
   check permissions (`trash_remover.rs:243`) but not of which file, and the folder was renamed to a hidden `.rm:` name
   that Trash and the bell do not show, so the user cannot fix it.
-
-- [`global-post-clone-clear-says-this-host.md`](global-post-clone-clear-says-this-host.md) —
-  `farhelm helm checkout-config` names its settings differently from the app and does not say that checkouts are refused
-  while no folder is set.
-
-- [`checkout-errors-use-unknown-names.md`](checkout-errors-use-unknown-names.md) — A refused Default checkout folder is
-  called a 'checkout root' (`checkout_config.rs:1681`) and a failed ready-checkout switch 'the cached checkout setting'
-  (`settings/checkouts.rs:98`), names that appear nowhere on the page.
 
 - [`trash-retry-now-shows-no-progress.md`](trash-retry-now-shows-no-progress.md) — After Retry now in the notifications
   panel the button only greys, its help says it 'can't retry right now' (`rail_notices.rs:963`), and the old failure
@@ -189,10 +156,6 @@
   container host cannot be used end in "press Refresh". In the launcher there is no such button, and nothing says that
   it is in Settings under Containers.
 
-- [`container-host-reason-cut-off.md`](container-host-reason-cut-off.md) — In New container's host list, an unusable
-  host's reason is clipped to one line and hovering shows only a general sentence about Podman, so the user cannot read
-  why the host is unavailable.
-
 - [`missing-recipe-shown-without-name.md`](missing-recipe-shown-without-name.md) — When a template uses a deleted
   recipe, the Recipe control says only "Unavailable recipe", so the user cannot tell which recipe to recreate or
   replace.
@@ -204,10 +167,6 @@
 - [`recipe-cannot-be-duplicated.md`](recipe-cannot-be-duplicated.md) — Recipe names are permanent and there is no
   Duplicate, so fixing a mistyped name or making a variant means retyping every package, tunnel, endpoint and credential
   choice (`settings/recipes/editor.rs:327`).
-
-- [`recipe-delete-shows-no-progress.md`](recipe-delete-shows-no-progress.md) — After the user confirms Delete on a
-  recipe, the editor only greys out for up to 20 seconds; the button still reads 'Delete' and no line says that a
-  deletion is running (`settings/recipes/editor.rs:745`).
 
 - [`tensorlake-setup-omits-tl-instructions.md`](tensorlake-setup-omits-tl-instructions.md) — Setting up Tensorlake
   requires a command from its separate `tl` tool, but neither Settings nor the docs link to it or say how to install it
@@ -237,14 +196,6 @@
   minutes finishes or fails, nothing outside the recipe screens says so, so an early failure can go unnoticed until the
   sandbox is wanted (`tensorlake/build.rs:655`).
 
-- [`resume-help-says-already-starting.md`](resume-help-says-already-starting.md) — Pointing at Resume for a stopped
-  container or sandbox shows "Starting the container again…", though nothing starts until the user presses it. A user
-  can take it for progress and wait.
-
-- [`refused-resume-looks-like-diagnostics.md`](refused-resume-looks-like-diagnostics.md) — When Resume on a suspended
-  session's card is refused, the reason appears in small grey text like the diagnostics around it, without the red ink
-  or the "Resume:" that other refusals have. It can look as if the press did nothing.
-
 ## Conversations and agent activity
 
 - [`chat-sign-in-failure-lacks-remedy.md`](chat-sign-in-failure-lacks-remedy.md) — Starting Antigravity (Farhelm) on a
@@ -270,10 +221,6 @@
 - [`edits-shown-without-line-numbers.md`](edits-shown-without-line-numbers.md) — An edit is shown, and put up for
   approval, as bare changed lines with no line number or surrounding line, so the user can't see which part of the file
   it changes.
-
-- [`enter-promises-reconnect-that-needs-button.md`](enter-promises-reconnect-that-needs-button.md) — When a chat
-  session's connection has stopped for good and waits for the Reconnect button, pressing Enter still says 'Try again
-  once it reconnects', so the user waits for something that will not happen by itself.
 
 - [`closed-chat-line-lacks-next-step.md`](closed-chat-line-lacks-next-step.md) — When a chat agent failed to start or
   its session was lost, the line in the editor's place names no next step, and 'Lost connection to the agent' reads like
@@ -301,10 +248,6 @@
 - [`following-moves-text-during-drag.md`](following-moves-text-during-drag.md) — While the user drags a selection at the
   end of an agent's conversation, new output keeps scrolling the text under the pointer, so the release copies other
   lines than intended.
-
-- [`named-link-needs-two-clicks.md`](named-link-needs-two-clicks.md) — Clicking a named link such as `PR 123` in an
-  agent's reply does not open it: the line grows to show the address, and the user must then aim at that and click
-  again.
 
 - [`table-arrows-ignore-clicks.md`](table-arrows-ignore-clicks.md) — The arrows at the ends of a wide reply table's
   scrollbar look like scroll buttons and explain themselves on hover, but clicking them does nothing.
@@ -341,9 +284,6 @@
 
 ## Credentials and sign-in
 
-- [`replaced-token-needs-restart-unsaid.md`](replaced-token-needs-restart-unsaid.md) — After replacing an expired token,
-  running agents and open tabs keep failing with the old one; the app reports success and never says to restart.
-
 - [`missing-token-forces-abandoning-host-form.md`](missing-token-forces-abandoning-host-form.md) — Host settings and Add
   host's recipe form list only saved tokens and offer no way to add one from there, so the first token means closing the
   dialog and starting its form over.
@@ -351,14 +291,6 @@
 - [`offline-credential-save-reads-as-fault.md`](offline-credential-save-reads-as-fault.md) — Saving credentials for an
   offline SSH host says only that delivery 'couldn't be confirmed', never that the host is offline or that Farhelm sends
   them when it reconnects.
-
-- [`subscription-sign-in-option-unexplained.md`](subscription-sign-in-option-unexplained.md) — The recipe editor offers
-  only None or API endpoint for agent sign-in and never says that a Claude or ChatGPT subscriber picks None and signs in
-  inside each new sandbox.
-
-- [`token-with-space-called-too-long.md`](token-with-space-called-too-long.md) — A GitHub or endpoint token pasted with
-  a space or line break inside is refused with 'a token can contain at most 4096 visible ASCII characters', which reads
-  as a length limit.
 
 - [`private-repo-recipe-without-token-unflagged.md`](private-repo-recipe-without-token-unflagged.md) — Launching a
   private repository in a new sandbox or container whose recipe has no GitHub token stops at a bare Git username prompt;
@@ -371,10 +303,6 @@
 - [`endpoint-address-refusal-names-wrong-fault.md`](endpoint-address-refusal-names-wrong-fault.md) — An endpoint URL
   with an underscore in its host name or a mistyped port is refused with 'use an http or https base URL without
   credentials, query or fragment', which it already satisfies.
-
-- [`security-key-notice-lacks-touch-instruction.md`](security-key-notice-lacks-touch-instruction.md) — When SSH waits
-  for a tap on a hardware security key, the box shows only "Confirm user presence for key ..." with a fingerprint and a
-  Cancel button, and nothing says to touch the key.
 
 - [`second-sign-in-question-unexplained.md`](second-sign-in-question-unexplained.md) — A host that needs a password or
   code asks once "For setup and updates" and soon again "For sessions"; the app does not say that these are two
@@ -415,21 +343,9 @@
   reading history or selecting text, the terminal jumps to the bottom and the selection is lost, although the user did
   nothing.
 
-- [`unlisted-file-type-hides-setting.md`](unlisted-file-type-hides-setting.md) — Cmd-clicking a file such as a PDF says
-  "this file type can't be opened automatically", although the user can add the type in Settings; the message never
-  mentions that.
-
 - [`local-save-error-omits-computer.md`](local-save-error-omits-computer.md) — When a download fails because the user's
   own disk is full or Downloads is not writable, the message is a bare system error that reads as a problem on the
   remote host.
-
-- [`text-encoding-called-not-text.md`](text-encoding-called-not-text.md) — Copying the contents of a text file that is
-  not UTF-8, such as a spreadsheet export or a Windows log, fails with "the file is not text", which is untrue and does
-  not suggest downloading it.
-
-- [`mac-open-failure-shows-status.md`](mac-open-failure-shows-status.md) — On a Mac, Cmd-clicking a file whose type has
-  no app says "not opened: the default-app opener exited with exit status: 1", which does not tell the user to choose an
-  app.
 
 ## Host setup and connections
 
@@ -528,10 +444,6 @@
   failed setup step can hold paths and remote errors that the user needs in a terminal or a search, but the text cannot
   be selected and has no Copy button.
 
-- [`host-update-omits-sessions-survive.md`](host-update-omits-sessions-survive.md) — Update starts on one click, and
-  neither its help nor the automatic update setting says that sessions on the host keep running, so a user with agents
-  working there puts it off or stops them for nothing.
-
 - [`old-host-cleanup-names-no-command.md`](old-host-cleanup-names-no-command.md) — For a host too old to update, Farhelm
   tells the user to stop 'its Farhelm supervisor service' and delete files by hand, but gives neither the service's name
   nor a command, in one dense paragraph.
@@ -570,9 +482,6 @@
 
 ## Installation and updates
 
-- [`linux-uninstall-names-missing-menu.md`](linux-uninstall-names-missing-menu.md) — Linux uninstall sends sandbox users
-  to a menu item that does not exist.
-
 - [`reinstall-command-only-in-hover.md`](reinstall-command-only-in-hover.md) — When the app can no longer update itself,
   the steps and the terminal command are shown only while hovering the version. They can't be selected or copied, and
   one variant says to quit Farhelm first, which removes them.
@@ -585,14 +494,6 @@
   reachable but not connected says only to try again once it is connected, not that Update starts its stopped service,
   or that Remove drops the host.
 
-- [`uninstall-plan-says-agent-hosts.md`](uninstall-plan-says-agent-hosts.md) — The uninstall question says that it will
-  "Stop the supervisor and its terminal and agent hosts", where "hosts" means background processes, although everywhere
-  else a host is a machine.
-
-- [`uninstall-refusal-doubles-title-quotes.md`](uninstall-refusal-doubles-title-quotes.md) — When Uninstall is refused
-  because sessions are running, each session's title appears as ""fix login"", and quotes inside a title are escaped
-  with backslashes.
-
 - [`settings-update-check-shows-no-result.md`](settings-update-check-shows-no-result.md) — Settings, App, Check for
   updates goes back to its old label whatever happened. Up to date, Check failed and an installed update show only
   beside the version behind the dimmed dialog, and the failure's reason can't be read until Settings closes.
@@ -604,18 +505,6 @@
 - [`uninstall-hides-spare-repository-copies.md`](uninstall-hides-spare-repository-copies.md) — Farhelm keeps a ready
   clone of each repository in a hidden folder inside the checkout folder. Both uninstalls name only the data folder as
   kept, so these copies, possibly gigabytes, stay unnoticed with nothing left to clean them up.
-
-- [`uninstall-silent-while-stopping-supervisor.md`](uninstall-silent-while-stopping-supervisor.md) — After answering y,
-  nothing is printed until everything is over. Waiting for the background supervisor to stop can take up to 15 seconds,
-  so the terminal looks hung in the middle of a deletion.
-
-- [`uninstall-dry-run-reads-like-removal.md`](uninstall-dry-run-reads-like-removal.md) — 'farhelm uninstall --dry-run'
-  prints 'remove the app ...' and 'stop the desktop app's supervisor ...' and exits without a heading or a closing line,
-  so its output reads like a log of what was done.
-
-- [`open-app-uninstall-refusal-unclear.md`](open-app-uninstall-refusal-unclear.md) — Running uninstall with Farhelm
-  open, the likeliest mistake, fails after the confirmation with a sentence about a held lock file. It doesn't say that
-  nothing was removed or that sessions should be stopped before quitting.
 
 - [`same-version-reinstall-called-update.md`](same-version-reinstall-called-update.md) — A user who runs the installer
   to make sure they have the latest version is told that Farhelm is ready and to quit and reopen it to finish updating,
@@ -633,14 +522,6 @@
   reach its site, it says 'could not determine the latest release (HTTP 000)' and to set FARHELM_VERSION, which fails
   the same way. It hides the real reason and doesn't say that it ignores proxy settings in ~/.curlrc.
 
-- [`installer-intel-mac-refusal-unclear.md`](installer-intel-mac-refusal-unclear.md) — On an Intel Mac the installer
-  says 'farhelm has no release build for Darwin x86_64' and links to the releases page. It never says that Intel Macs
-  aren't supported, and the only x86_64 file there is for Linux.
-
-- [`startup-alert-advises-developer-setting.md`](startup-alert-advises-developer-setting.md) — If a program is missing
-  from Farhelm.app, the alert says to reinstall or set FARHELM_DESKTOP_FARHELM, a developer variable that an app opened
-  from the Dock never sees. It doesn't give the install command.
-
 - [`slow-startup-shows-nothing.md`](slow-startup-shows-nothing.md) — Farhelm waits up to 30 seconds for the login shell,
   and longer for its background service, before any window opens. With slow shell startup files it looks at every launch
   as if it had not started.
@@ -654,9 +535,6 @@
 - [`folded-agent-work-mouse-only.md`](folded-agent-work-mouse-only.md) — Everything a directly shown agent does is
   folded by default, and only a mouse unfolds it. A keyboard user sees that a command failed but cannot read its output
   or the error.
-
-- [`notices-window-not-keyboard-scrollable.md`](notices-window-not-keyboard-scrollable.md) — On a Mac, Escape and Cmd+W
-  do nothing in the Open-Source Notices window, and Cmd+Q quits all of Farhelm (`R-W8J6F`).
 
 - [`settings-section-leaves-focus-far-away.md`](settings-section-leaves-focus-far-away.md) — A keyboard user who picks a
   section in Settings stays on its button and has to tab past every section below it, 22 presses from Appearance, to
@@ -691,9 +569,6 @@
 - [`refused-template-save-reason-hidden.md`](refused-template-save-reason-hidden.md) — When the Templates dialog is tall
   enough to scroll, the reason a save was refused appears below the visible area, so Save looks as if it did nothing.
 
-- [`new-template-told-to-click-bolt.md`](new-template-told-to-click-bolt.md) — An unsaved new template tells the user to
-  click the bolt in the list to mark it for quick launch, but it has no row in the list until it is saved.
-
 - [`added-template-field-not-focused.md`](added-template-field-not-focused.md) — After choosing a field in "+ Add
   field", the new box does not get the keyboard, so what the user types is lost or presses a nearby button.
 
@@ -716,10 +591,6 @@
 - [`template-row-shows-bare-digit-key.md`](template-row-shows-bare-digit-key.md) — In New's side list, a template with
   the shortcut Cmd+1 (Ctrl+Shift+1 on Linux) shows a key cap reading only `1`; pressing 1 there types into the search
   box.
-
-- [`template-list-has-three-names.md`](template-list-has-three-names.md) — Keyboard shortcuts calls the Cmd+J list
-  "Templates", which is also the template manager's name; the list is titled "Template launcher" and its Close help says
-  "Close the quick switcher".
 
 - [`unassigned-template-key-not-named.md`](unassigned-template-key-not-named.md) — Pressing a number key with no
   template opens Templates with a line that reads like a tip, and a sequence with an unassigned key is refused, neither
@@ -778,10 +649,6 @@
   row in the launcher's folder, host and repository lists, closes the host list and reopens the other two even after
   Escape (`launcher/view.rs:891`, `:930`, `launcher/view/checkout.rs:223`; R-NE0C2 may accept part of it).
 
-- [`switcher-field-says-name-starts-session.md`](switcher-field-says-name-starts-session.md) — The hover help of the
-  quick switcher's New row calls the session's name a "title" (`NEW_ROW_HELP`), unlike the row itself and the session
-  launcher.
-
 - [`wake-pill-shows-no-elapsed-time.md`](wake-pill-shows-no-elapsed-time.md) — A launch that first resumes a suspended
   sandbox or container shows one fixed line for a wait that can pass two minutes, with no elapsed time, no session name
   and no cancel, so a slow resume looks the same as a stuck one.
@@ -818,10 +685,6 @@
   in the launcher, the YOLO question's answers say 'Start YOLO session anyway' and 'Start guarded session instead', as
   if a second session would start (`launcher/view/yolo_question.rs:301`).
 
-- [`launcher-mixes-harness-and-agent.md`](launcher-mixes-harness-and-agent.md) — New says 'Harness default', 'Choose a
-  harness' and 'Choose a harness first' beside an Agent tab and messages that say 'Choose an agent', so a new user is
-  told to pick something nothing on screen is called (`launcher/view/model_field.rs:52`).
-
 - [`templates-dead-while-saving-template.md`](templates-dead-while-saving-template.md) — While Save as template is open,
   templates in the launcher's side list and search still look available, but a click or Enter on one does nothing and
   gives no reason (`launcher/view/search.rs:443`, `search/start.rs:122`).
@@ -833,10 +696,6 @@
 - [`saved-choice-refusal-names-neither.md`](saved-choice-refusal-names-neither.md) — Cloning a session whose effort its
   model no longer offers says 'The saved model or effort is no longer supported' and marks neither, while the form shows
   the old effort as an ordinary button (`launcher/request.rs:446`).
-
-- [`yolo-stop-asking-hides-the-undo.md`](yolo-stop-asking-hides-the-undo.md) — 'Start, and don't ask again on this host'
-  turns the YOLO question off for a host for good and doesn't say that this can be undone or where, unlike the app's
-  other such answers (`launcher/view/yolo_question.rs:646`).
 
 - [`folder-field-never-completes-paths.md`](folder-field-never-completes-paths.md) — The Folder field opens a list that
   filters as the user types, but it knows only folders used before, so a new folder's whole path has to be typed from
@@ -888,10 +747,6 @@
 
 ## Notifications and feedback
 
-- [`mute-does-not-mention-waiting-alerts.md`](mute-does-not-mention-waiting-alerts.md) — A session muted 'Until tomorrow
-  morning' still plays its waiting sound and sends a phone alert when its agent asks something, and the menu does not
-  say so.
-
 - [`ntfy-setup-refusals-miss-the-slip.md`](ntfy-setup-refusals-miss-the-slip.md) — Small ntfy setup slips get unhelpful
   answers: a topic pasted with a trailing space is refused as if it had bad letters, and a server typed without https://
   gets "enter a valid server URL" with no mention of what is missing.
@@ -907,10 +762,6 @@
 - [`ntfy-setup-omits-subscribing.md`](ntfy-setup-omits-subscribing.md) — A first-time ntfy user fills in the form, sees
   "Test alert sent" and gets nothing on the phone: that the ntfy app must be installed and subscribed to the topic is
   said only in a hover tooltip.
-
-- [`feedback-length-limit-hides-count.md`](feedback-length-limit-hides-count.md) — Pasting a log into Send feedback
-  disables Send and says only that the message is longer than 4000 characters, so the user cuts text by guesswork until
-  the line goes away.
 
 - [`feedback-dialog-ignores-enter-to-send.md`](feedback-dialog-ignores-enter-to-send.md) — In Send feedback, Cmd+Enter
   (Ctrl+Enter on Linux) in the message and Enter in the contact line do nothing, with no hint, and on a Mac plain Tab
@@ -944,10 +795,6 @@
 - [`agent-command-descriptions-unreadable.md`](agent-command-descriptions-unreadable.md) — The slash menu cuts an agent
   command's name and description to about 40 characters, and hovering shows only "Send this command to the agent as a
   prompt", so users can't read what the command does.
-
-- [`prompt-strip-explains-nothing-on-hover.md`](prompt-strip-explains-nothing-on-hover.md) — On an Antigravity (Farhelm)
-  session's prompt strip, nothing explains "exp", shows a cut model name in full or says that `/model` and `/effort`
-  change the settings; hovering and clicking do nothing.
 
 - [`refused-setting-reported-out-of-sight.md`](refused-setting-reported-out-of-sight.md) — Choosing a model or effort
   empties the editor as if it worked; if the host or agent refuses, the reason appears only at the end of the
@@ -1015,10 +862,6 @@
   agents 'antigravity-acp', 'grok' or 'custom' plus a registration ID, where the app says 'Antigravity (Farhelm)', 'Grok
   (old)' or the user's own name. The user can't be sure which agent they are allowing.
 
-- [`take-over-advice-names-open-dialog.md`](take-over-advice-names-open-dialog.md) — If another Farhelm manages the host
-  an agent asked to add, the dialog titled Add host says 'Add it yourself with Add host to take it over'. Pressing Add
-  again only repeats that; nothing says to close it and start again.
-
 - [`waiting-request-headers-look-identical.md`](waiting-request-headers-look-identical.md) — The list of other waiting
   requests shows only the kind of action and the host. Three requests from one machine read word for word the same, and
   the user must open each to learn which session asks and about what.
@@ -1032,9 +875,6 @@
 - [`new-group-refusal-loses-marks.md`](new-group-refusal-loses-marks.md) — A refused New group loses the marked sessions
   even though none moved.
 
-- [`unavailable-card-lowercases-farhelm.md`](unavailable-card-lowercases-farhelm.md) — `Notice::heading`
-  (`session_pane/unavailable.rs:205`) lowers the whole cause, so the card says "host managed by another farhelm".
-
 - [`waiting-limits-named-only-under-ntfy.md`](waiting-limits-named-only-under-ntfy.md) — The Session waiting sound
   promises a bell when a session waits, and the Waiting filter says 'No waiting sessions', but for Grok, OMP, Goose, Pi
   and custom agents Farhelm cannot tell; only the ntfy form says so.
@@ -1045,10 +885,6 @@
 
 - [`title-double-click-ignores-mac-setting.md`](title-double-click-ignores-mac-setting.md) — A Mac user who set title
   bar double-clicks to minimize or do nothing still gets Farhelm's window zoomed.
-
-- [`cmd-w-listed-twice-unexplained.md`](cmd-w-listed-twice-unexplained.md) — On a Mac, Keyboard shortcuts shows Cmd+W
-  beside both Delete session and Close terminal tab without saying when it does which, so a user can press it for a tab
-  and hit Delete.
 
 - [`shortcut-list-omits-paste-and-scroll.md`](shortcut-list-omits-paste-and-scroll.md) — The in-app shortcut list omits
   the only keys that scroll a terminal's history, and on Linux ordinary paste too, without saying the list is
@@ -1065,10 +901,6 @@
 - [`row-menu-lacks-restart.md`](row-menu-lacks-restart.md) — The row menu of an ended or interrupted session offers
   Clone, Replace with, Replace, Stop and Delete but no Restart, so a user who wants the conversation back is led to
   Replace, which discards it.
-
-- [`replace-question-omits-folder-stays.md`](replace-question-omits-folder-stays.md) — Replace's question lists what is
-  killed and discarded but never says that the new session opens in the same folder with uncommitted work in place,
-  which Delete's question on the same session gives reason to doubt.
 
 - [`command-sessions-called-agents.md`](command-sessions-called-agents.md) — For a session that runs a plain command
   such as a dev server, Stop, Replace and Restart speak of "the agent" and of discarding a conversation, neither of
@@ -1097,14 +929,6 @@
 - [`suspend-skip-reason-hides-already-suspended.md`](suspend-skip-reason-hides-already-suspended.md) — When a marked
   sandbox is already suspended, bulk Suspend lists it as skipped because the action "is unavailable in the host's
   current state", without saying that the sandbox is already suspended.
-
-- [`marked-menu-mixes-marked-and-selected.md`](marked-menu-mixes-marked-and-selected.md) — In the menu for marked
-  sessions, one item says "selected sessions" where all others say "marked", so it may seem to mean the open session.
-  The heading, "Session metadata", is an internal term.
-
-- [`replace-refusal-uses-unexplained-terms.md`](replace-refusal-uses-unexplained-terms.md) — When Restart/Replace on
-  marked sessions can't tell whether one can resume, the error speaks of "conversation reports" and a "Resume link",
-  terms the app never explains, and doesn't say what to do.
 
 - [`pin-to-top-stays-inside-group.md`](pin-to-top-stays-inside-group.md) — Pin to top says it keeps the session above
   unpinned ones, but a session in a group moves only to the top of that group, below other groups' unpinned sessions and
@@ -1239,17 +1063,9 @@
   pasting a token or key, or filling a custom agent's fields in Settings does nothing and says nothing, although Enter
   saves a host's name in Host settings and submits Add host.
 
-- [`custom-command-refusal-misleads.md`](custom-command-refusal-misleads.md) — Registering a custom agent as "my-agent
-  --fast", or by an absolute path with a space in it, is refused with "use a program name on PATH, an absolute path, or
-  a path beginning with ~/"; nothing says that arguments and spaces are not allowed.
-
 - [`search-result-opens-page-top.md`](search-result-opens-page-top.md) — Choosing "Grace period", "Priority" or "GitHub
   tokens" in Settings search opens its page at the top, with the setting further down and unmarked, while neighboring
   results jump to theirs; with a credential editor open, that editor covers the result.
-
-- [`file-types-error-names-field.md`](file-types-error-names-field.md) — A mistake in "File types to open with
-  Cmd-click", such as tar.gz or spaces instead of commas, is answered with "open_extensions entry ... must use letters,
-  digits, +, - or _ and no inner dot": an unknown name, and no hint to use commas.
 
 - [`added-form-rows-start-unfocused.md`](added-form-rows-start-unfocused.md) — Add tunnel now focuses the new port. New
   recipe in Settings still needs checking.
@@ -1271,10 +1087,6 @@
 - [`cursor-invisible-on-light-background.md`](cursor-invisible-on-light-background.md) — The terminal cursor is always
   white, so in a program that paints a light background a bar, underline or unfocused cursor cannot be seen, and the
   user cannot tell where typing will land.
-
-- [`stall-notice-blames-terminal.md`](stall-notice-blames-terminal.md) — When Farhelm's own view falls too far behind,
-  the red line says `Detached: terminal stopped consuming output (stalled)`. It reads as a hung agent and never says
-  that the session is still running.
 
 - [`terminal-history-has-no-search.md`](terminal-history-has-no-search.md) — A terminal keeps at least 10,000 lines, but
   there is no way to search them. The usual Find shortcut does nothing, so finding an earlier error means scrolling and
