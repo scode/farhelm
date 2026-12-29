@@ -923,21 +923,40 @@ spec corrections do not restart ordinary code review, scope reassessment, or una
 
 No release note needed.
 
-## Blocked
+## Decisions
 
-Blocked on 2026-12-29 (claim b6bfa3).
+### 2026-12-29: answer to a blocked question
 
-Should the template dialog work wait for the command-line changes as planned? I recommend adding the missing queue
-dependency on `agent-cli-ergonomics.md` before returning `template-dialog-polish.md` to pending.
+The question, as the executor put it:
 
-For example, when a command template conflicts with a Bash session, the command line can tell the user to choose Bash on
-the Agent tab. There is no tab in the terminal. The command-line plan will point them to the conflicting command
-template or `--command` instead. Building the template changes first risks keeping that unusable advice or losing the
-fix when both plans change the same refusal. The template plan’s Dependencies section requires the command-line plan to
-land first. The queue currently allows the reverse order. The command-line plan is still pending, and its remedies and
-tests are absent from main. The template plan’s third PR expects to preserve those remedies while changing how both
-surfaces identify the reason for a refusal.
+> Blocked on 2026-12-29 (claim b6bfa3).
+>
+> Should the template dialog work wait for the command-line changes as planned? I recommend adding the missing queue
+> dependency on `agent-cli-ergonomics.md` before returning `template-dialog-polish.md` to pending.
+>
+> For example, when a command template conflicts with a Bash session, the command line can tell the user to choose Bash
+> on the Agent tab. There is no tab in the terminal. The command-line plan will point them to the conflicting command
+> template or `--command` instead. Building the template changes first risks keeping that unusable advice or losing the
+> fix when both plans change the same refusal. The template plan’s Dependencies section requires the command-line plan
+> to land first. The queue currently allows the reverse order. The command-line plan is still pending, and its remedies
+> and tests are absent from main. The template plan’s third PR expects to preserve those remedies while changing how
+> both surfaces identify the reason for a refusal.
+>
+> Waiting delays the unrelated dialog fixes but lets us check that the command-line advice survives. To ship the dialog
+> fixes sooner, split the refusal work into a later plan that waits for the command-line changes. That would require
+> revising the agreed three-PR scope. No draft has been pushed.
 
-Waiting delays the unrelated dialog fixes but lets us check that the command-line advice survives. To ship the dialog
-fixes sooner, split the refusal work into a later plan that waits for the command-line changes. That would require
-revising the agreed three-PR scope. No draft has been pushed.
+The maintainer's answer:
+
+Answered by the landing monitor on the maintainer's behalf, under the standing delegation for blocked plans. This isn't
+a new product choice. The plan's own Dependencies section already says that `agent-cli-ergonomics` lands first.
+
+**Go ahead now.** `agent-cli-ergonomics` has landed (#7321, #7326, #7329), so nothing is left to wait for. Build all
+three PRs as planned, on the latest main.
+
+The third PR must keep the advice that plan added. A command-line refusal about launch options or templates names the
+conflicting option or template, and never sends the reader to a tab or button in the app. Check the refusals on main
+before changing them, and keep their tests passing unless this plan's own wording changes them.
+
+No dependency line needs adding to the queue, and the scope stays as agreed. Mention this block in the report in a
+sentence. It needs no follow-up.
