@@ -418,6 +418,8 @@ fn web_place(ready: bool) -> RecipePlaceView {
         )],
         details: farhelm_proto::RecipePlaceDetails::Podman {
             changed_since_built: false,
+            claude_version: None,
+            codex_version: None,
         },
         recipe: "web".into(),
         place: Place::PodmanHost(1),
@@ -624,6 +626,8 @@ fn the_current_base_takes_precedence_over_container_history(cx: &mut TestAppCont
     let changed = RecipePlaceView {
         details: farhelm_proto::RecipePlaceDetails::Podman {
             changed_since_built: true,
+            claude_version: None,
+            codex_version: None,
         },
         ..web_place(true)
     };
@@ -933,6 +937,8 @@ fn the_note_says_when_the_recipe_changed_since_its_image_was_built(cx: &mut Test
     let changed = || RecipePlaceView {
         details: farhelm_proto::RecipePlaceDetails::Podman {
             changed_since_built: true,
+            claude_version: None,
+            codex_version: None,
         },
         ..web_place(true)
     };

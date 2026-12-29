@@ -2379,7 +2379,9 @@ async fn a_place_reports_unfinished_work_without_losing_the_previous_image() {
         assert_eq!(
             kept.details,
             farhelm_proto::RecipePlaceDetails::Podman {
-                changed_since_built: true
+                changed_since_built: true,
+                claude_version: None,
+                codex_version: None,
             }
         );
         for blocked in [
@@ -2436,6 +2438,56 @@ async fn a_place_reports_unfinished_work_without_losing_the_previous_image() {
     }
 }
 
+/// A preparation can be newer than the installed agents or still refer
+/// to a previous build. In either case the versions and build time must
+/// identify the software image the next preparation will use (R-Y8CT1).
+#[farhelm_testtrace::test]
+async fn a_place_reports_the_software_images_build_time_and_agent_versions() {
+    let (_directory, provider, _commands, place) = fixture().await;
+    let (recipe, mut saved) = provider
+        .0
+        .store
+        .tensorlake_recipe_row("dev")
+        .await
+        .unwrap()
+        .unwrap();
+    let (mut image, prepared) = image_pair();
+    image.built_at = prepared.prepared_at - 30 * 86_400;
+    image.claude_version = Some("2.0.1 (Claude Code)".into());
+    image.codex_version = Some("codex-cli 0.40.0".into());
+    for previous in [false, true] {
+        let mut prepared = prepared.clone();
+        if previous {
+            prepared.source_image = "previous".into();
+            prepared.prepared_at = image.built_at - 60;
+        }
+        saved.podman.insert(
+            place,
+            recipes::PodmanRecipeState {
+                image: Some(image.clone()),
+                prepared: Some(prepared.clone()),
+                ..Default::default()
+            },
+        );
+        let view =
+            provider
+                .0
+                .builds
+                .place_view("dev", &recipe, &saved, Place::PodmanHost(place), None);
+        assert_eq!(view.ready, !previous);
+        assert_eq!(view.built_at, Some(image.built_at));
+        assert_eq!(view.prepared_at, Some(prepared.prepared_at));
+        assert_eq!(
+            view.details,
+            farhelm_proto::RecipePlaceDetails::Podman {
+                changed_since_built: false,
+                claude_version: image.claude_version.clone(),
+                codex_version: image.codex_version.clone(),
+            }
+        );
+    }
+}
+
 /// Saving a recipe rebuilds nothing, so a host's image can lack the packages
 /// the user just added while new containers still start from it. Nothing else
 /// tells the user that a rebuild is what their edit is waiting for.
@@ -2480,6 +2532,8 @@ async fn a_place_says_when_its_recipe_changed_since_the_image_was_built() {
     };
     let details = |changed_since_built| farhelm_proto::RecipePlaceDetails::Podman {
         changed_since_built,
+        claude_version: None,
+        codex_version: None,
     };
     let with_packages = |packages: &[&str]| Recipe {
         packages: packages.iter().map(|word| (*word).to_owned()).collect(),

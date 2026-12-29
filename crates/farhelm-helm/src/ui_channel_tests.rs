@@ -2958,7 +2958,9 @@ async fn recipe_places_keep_usable_history_and_single_provider_places() {
     assert_eq!(
         single.details,
         farhelm_proto::RecipePlaceDetails::Podman {
-            changed_since_built: false
+            changed_since_built: false,
+            claude_version: None,
+            codex_version: None,
         }
     );
 

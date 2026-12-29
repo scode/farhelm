@@ -5,7 +5,7 @@
 - [Agent commands](#agent-commands) (14)
 - [Agent setup and restart](#agent-setup-and-restart) (12)
 - [Checkouts and trash](#checkouts-and-trash) (10)
-- [Containers and sandboxes](#containers-and-sandboxes) (24)
+- [Containers and sandboxes](#containers-and-sandboxes) (23)
 - [Conversations and agent activity](#conversations-and-agent-activity) (24)
 - [Credentials and sign-in](#credentials-and-sign-in) (10)
 - [Dictation](#dictation) (6)
@@ -188,10 +188,6 @@
 - [`unsuitable-base-image-fails-unclearly.md`](unsuitable-base-image-fails-unclearly.md) — A recipe on an ordinary
   container image, which usually has no systemd, fails with a raw Podman start error, and other missing requirements are
   described as 'the sandbox's'.
-
-- [`old-agent-versions-hidden-in-images.md`](old-agent-versions-hidden-in-images.md) — A container recipe's line shows
-  only when the image was last prepared, not when its agents were installed, so it can say 'Prepared' today while Claude
-  Code and Codex in it are months old.
 
 - [`container-host-check-omits-fix.md`](container-host-check-omits-fix.md) — Reasons such as 'Podman is not rootless'
   and 'Podman requires cgroup v2' state a fact and give no next step, and 'could not find Podman' appears even when
