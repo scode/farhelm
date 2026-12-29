@@ -18,7 +18,7 @@
 - [Notifications and feedback](#notifications-and-feedback) (8)
 - [Prompts and forms](#prompts-and-forms) (21)
 - [Requests and approvals](#requests-and-approvals) (6)
-- [Sessions and window controls](#sessions-and-window-controls) (56)
+- [Sessions and window controls](#sessions-and-window-controls) (54)
 - [Settings and configuration transfer](#settings-and-configuration-transfer) (9)
 - [Terminal and shell tabs](#terminal-and-shell-tabs) (21)
 - [Tunnels](#tunnels) (3)
@@ -1262,10 +1262,6 @@
   still has a handle that says it moves the session into or out of a group. The row lifts, no destination appears and
   the drop does nothing, with no word on how to make a group.
 
-- [`launch-under-filter-hides-new-session.md`](launch-under-filter-hides-new-session.md) — With the list filtered to
-  Waiting or to one host, a newly launched or cloned session is missing from the sidebar and nothing says the filter
-  hides it. If it did not open, only a four-second pill mentions it.
-
 - [`status-filter-drops-row-under-pointer.md`](status-filter-drops-row-under-pointer.md) — Under a status filter, a
   session whose status changes vanishes at once, so rows jump under the pointer, a clicked Waiting session loses its own
   row, and an open menu or Delete question closes unanswered with no word why.
@@ -1273,10 +1269,6 @@
 - [`opened-session-row-stays-off-screen.md`](opened-session-row-stays-off-screen.md) — In a list longer than the window,
   a session opened from the quick switcher or just launched can have its row out of view. The list stays where it was,
   with no highlighted row to show where the open session is.
-
-- [`new-order-opens-list-midway.md`](new-order-opens-list-midway.md) — After scrolling down and choosing another order,
-  host or status, the list shows the middle of the new list, not its top, with no scrollbar or other sign that rows are
-  above. The first visible row looks like the newest one.
 
 - [`title-order-puts-ten-before-two.md`](title-order-puts-ten-before-two.md) — Title A-Z compares numbers character by
   character, so repo-10 comes before repo-2. Farhelm names unnamed checkouts with such numbers itself, so a user

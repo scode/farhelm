@@ -350,6 +350,36 @@ fn a_refused_launch_leaves_the_keyboard_in_rename(cx: &mut TestAppContext) {
     assert_eq!(draft(cx).command.command, "true");
 }
 
+/// Choosing a status while the launch waits is moving on. The report must explain the missing row without
+/// undoing that choice or switching away from the open session (R-PZA4M, R-KYPFG).
+#[gpui::test]
+fn started_explains_a_filter_chosen_while_launching(cx: &mut TestAppContext) {
+    use crate::session_list::host_rail::tests::{filtered, one_query, pressed, sent_queries};
+    use crate::session_list::tests::carrying;
+
+    let state = fleet(&[session("a")], &["a"]);
+    let (mut helm, cx, create) = launched_over(cx, state, command_draft());
+    test_support::click(cx, "session-status-Waiting");
+    let (query, body) = one_query(&mut helm);
+    assert_eq!(body, json!({"status": "waiting", "selected": "a"}));
+    helm.push(change(carrying(filtered(&[], 1, 0), "a"), &[], &[]));
+    helm.reply(query.id, 204, None);
+    settle(cx);
+    assert!(pressed(&test_support::frame(cx), "session-status-Waiting"));
+    assert_eq!(selected(cx).as_deref(), Some("a"));
+
+    helm.push(change(carrying(filtered(&[], 2, 0), "a"), &[], &[]));
+    helm.reply(create.id, 200, Some(session("d").host(1).entry().value));
+    settle(cx);
+    assert_eq!(
+        name_of(cx, "launch-started-report").as_deref(),
+        Some("Started “d” (hidden by current filter)")
+    );
+    assert!(pressed(&test_support::frame(cx), "session-status-Waiting"));
+    assert_eq!(selected(cx).as_deref(), Some("a"));
+    assert!(sent_queries(&mut helm).is_empty());
+}
+
 /// After the user goes to Hosts, the accepted launch leaves the selected session and the helm's remembered
 /// selection alone. Its Started report is a status with no action to take while the session list is hidden.
 #[gpui::test]

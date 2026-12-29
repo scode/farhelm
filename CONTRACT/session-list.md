@@ -269,7 +269,8 @@ sessions-lifecycle, and the main pane in session-view.
   scrolling included, restarts the 5 seconds (exceptions in R-PC5WR).
 - R-691HH: During a hold rows update in place, a vanished session is removed at once, and a new session appears at the
   bottom until the hold ends.
-- R-3E27M: Changing the list's host, filter or order is not held: it applies at once.
+- R-3E27M: Changing the list's host, filter or order applies at once, even during a hold. Scroll to the top before
+  revealing any focused YOLO answer (R-1QBY8). Ordinary updates to the same list keep the scroll position.
 - R-PC5WR: An open row or group menu, its naming dialog, or an active marking sweep keeps the hold even if the pointer
   leaves or stays still.
 - R-AFZW1: During a hold, original groups and still-pinned original pins follow the shared manual order within their
@@ -1294,9 +1295,15 @@ enforced_by: review
 
 ### R-3E27M: A different list is not held
 
-Why: changing host, filter or order is asking for a different list.
+Asking for a different host, filter or order opens a different list, even when it contains the same rows in the same
+order. Reset the scroll position before revealing a focused YOLO answer (R-1QBY8). Ordinary pushes to the same list keep
+the scroll position.
 
-enforced_by: test:crates/gui/farhelm-gui/src/session_list/hold.rs::a_different_list_ends_the_hold
+enforced_by: test:crates/gui/farhelm-gui/src/session_list/hold.rs::a_different_list_ends_the_hold,
+test:crates/gui/farhelm-gui/src/session_list/list_tests.rs::a_different_query_starts_at_the_top_even_with_identical_rows,
+test:crates/gui/farhelm-gui/src/session_list/list_tests.rs::a_change_to_the_listing_keeps_the_scroll_position,
+test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::a_late_filter_reply_keeps_the_focused_answer_in_view,
+test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::tab_shows_every_control_of_a_row_with_a_tall_question_asked_at_the_top
 
 ### R-PC5WR: What keeps the hold
 

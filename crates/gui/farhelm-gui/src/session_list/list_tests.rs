@@ -129,6 +129,36 @@ fn a_change_to_the_listing_keeps_the_scroll_position(cx: &mut TestAppContext) {
     );
 }
 
+/// All rows here are idle. Accepting Idle changes the query without changing a single key, so a reset tied to
+/// rebuilding the rows would leave the top of the new list out of sight (R-3E27M).
+#[gpui::test]
+fn a_different_query_starts_at_the_top_even_with_identical_rows(cx: &mut TestAppContext) {
+    let rows = fleet(200);
+    let order = keys(&rows);
+    let (mut fake, cx) = open_main(
+        cx,
+        vec![listing(&order, &rows), preferences(&["s000"], None)],
+    );
+    super::host_rail::tests::sent_queries(&mut fake);
+    let top = test_support::bounds(cx, "session-row-s000").top();
+    scroll_list(cx, px(3_017.));
+    assert!(!drawn_rows(cx).iter().any(|key| key == "s000"));
+    test_support::click(cx, "session-status-Idle");
+    let (query, _) = super::host_rail::tests::one_query(&mut fake);
+    fake.push(change(listing_meta(&order, 200, false), &[], &[]));
+    test_support::settle(cx);
+    assert!(!drawn_rows(cx).iter().any(|key| key == "s000"));
+    fake.reply(query.id, 204, None);
+    test_support::settle(cx);
+    assert_eq!(test_support::bounds(cx, "session-row-s000").top(), top);
+
+    // A stored sort change takes a separate path through preferences, without a query reply.
+    scroll_list(cx, px(3_017.));
+    assert!(!drawn_rows(cx).iter().any(|key| key == "s000"));
+    super::order::tests::stored_order(&mut fake, Some("title"), cx);
+    assert_eq!(test_support::bounds(cx, "session-row-s000").top(), top);
+}
+
 /// GPUI's list draws a row only while it is near its view, and a control's focus handle kept in its element state ends
 /// with the row's last frame (a trap recorded as R-DQE7Y), which would throw
 /// focus home to the terminal while the user's focus was on the row. Each row's item carries a handle of the list's

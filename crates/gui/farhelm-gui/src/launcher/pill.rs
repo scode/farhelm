@@ -1,11 +1,11 @@
 //! The display-only reports a hidden launcher leaves at the bottom of the window. Preparation starts as the user
 //! presses Launch on a resumable host. The ordinary progress pill takes over once the create has waited two seconds.
-//! A launch that succeeded without opening its session leaves a brief "Started" report.
+//! A launch that succeeded without opening its session leaves a brief "Started" report, including whether the
+//! sidebar's filters hid the new session at completion (R-KYPFG).
 //!
 //! R-E733N: after about two seconds, a small pill at the bottom of the window shows a spinner, Launching (Restarting or
 //! Replacing for those modes), the captured host's name, the session name when supplied, and elapsed seconds, announced
-//! once rather than every second; and a launch that does not open its session shows a display-only "Started “name”"
-//! pill for about four seconds (R-KYPFG). Ported from the old app's `LaunchProgress` (`launch_progress.rs`) and its
+//! once rather than every second. Ported from the old app's `LaunchProgress` (`launch_progress.rs`) and its
 //! `started_report` (`list/view.rs`) at reference commit `24bc0580`, with their `.launch-progress-pill` styles
 //! (`app.css` around line 6548). Here's the TLDR:
 //!
@@ -284,16 +284,17 @@ impl Report {
     }
 }
 
-/// The "Started “name”" report for a launch that succeeded while the user was elsewhere, `title` being the new
-/// session's title as the helm listed it.
+/// A report of the launch as it completed. Later filter changes don't rewrite it.
 pub(super) struct StartedReport {
     title: HostText,
+    hidden: bool,
 }
 
 impl StartedReport {
-    pub(super) fn new(title: &str) -> StartedReport {
+    pub(super) fn new(title: &str, hidden: bool) -> StartedReport {
         StartedReport {
             title: HostText::from_host(title),
+            hidden,
         }
     }
 }
@@ -304,7 +305,11 @@ impl Render for StartedReport {
         let words = HostSentence::new("launch-started-label")
             .text("Started “")
             .host(&self.title)
-            .text("”");
+            .text(if self.hidden {
+                "” (hidden by current filter)"
+            } else {
+                "”"
+            });
         capsule("launch-started-report", palette)
             .role(Role::Status)
             .aria_label(words.accessible_name())

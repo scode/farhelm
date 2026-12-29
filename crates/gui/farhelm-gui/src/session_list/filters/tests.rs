@@ -78,6 +78,37 @@ fn row(key: &'static str, host: i64, state: &str) -> SessionRow {
         .row()
 }
 
+/// New and Clone keep either matching filter independently (R-9DXX9). A blocked Running row is a Waiting match,
+/// and an unknown status in a create reply matches none of the three live segments.
+#[test]
+fn a_launch_keeps_each_filter_that_shows_it() {
+    use farhelm_proto::SessionStatus::{Running, Unknown};
+
+    let query = Query {
+        host: Some(2),
+        status: Status::Waiting,
+    };
+    assert_eq!(query.including_launch(Some(2), &Running, true), query);
+    assert_eq!(
+        query.including_launch(Some(3), &Running, true),
+        Query {
+            host: None,
+            ..query
+        }
+    );
+    assert_eq!(
+        query.including_launch(Some(2), &Running, false),
+        Query {
+            status: Status::All,
+            ..query
+        }
+    );
+    assert_eq!(
+        query.including_launch(Some(3), &Unknown, false),
+        Query::default()
+    );
+}
+
 // ---- The segments --------------------------------------------------------------------------------------------------
 
 /// The segments are a native radio group in the old app (`role="radiogroup"`, "Session status"), and their words and

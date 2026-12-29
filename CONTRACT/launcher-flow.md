@@ -152,13 +152,14 @@ launcher-composer part, launch templates and quick launch in the templates-quick
 - R-C6E1B: A successful New or Clone opens its session only if its launcher opening is current and the user has not
   moved on (R-8E0C9) since their last answer.
 - R-W38DZ: A quick-launch naming dialog waiting behind another dialog checks the moved-on rule again before opening.
-- R-9DXX9: A launch that opens its session uses ordinary sidebar selection (closing Hosts) and terminal reveal decides
-  focus.
-- R-PZA4M: When New (including quick launch) or Clone identifies the session without opening it, the session only
-  appears in the sidebar. Selection, focus, panels, menus and dialogs stay as they were, except an open session, group,
-  marked-session or host menu whose items it changes (R-2805S).
+- R-9DXX9: A launch that opens its session uses ordinary sidebar selection (closing Hosts), and terminal reveal decides
+  focus. New (including quick launch) and Clone also clear each sidebar filter that hides the opened session.
+- R-PZA4M: When New (including quick launch) or Clone identifies the session without opening it, the session only joins
+  the session list, where a filter or Hosts can hide it (R-KYPFG). Selection, focus, panels, menus and dialogs stay as
+  they were, except an open session, group, marked-session or host menu whose items it changes (R-2805S).
 - R-KYPFG: When New (including quick launch) or Clone identifies the session without opening it, a display-only "Started
-  “name”" pill shows for about four seconds and keeps nothing busy.
+  “name”" pill shows for about four seconds and keeps nothing busy. It adds "(hidden by current filter)" when the
+  sidebar host or status filter hides the new row.
 - R-T99SW: Replace and Replace with open the replacement only while their source remains selected; Restart with never
   navigates.
 
@@ -759,7 +760,12 @@ enforced_by: review
 
 ### R-9DXX9: A navigating launch
 
-enforced_by:
+New (including quick launch) and Clone clear only the filters that exclude the session they open. The host choice, the
+status filter or both can change. Filters that already show the session stay.
+
+enforced_by: test:crates/gui/farhelm-gui/src/session_list/filters/tests.rs::a_launch_keeps_each_filter_that_shows_it,
+test:crates/gui/farhelm-gui/src/launcher/launch_tests.rs::a_launch_on_another_host_keeps_the_status_filter,
+test:crates/gui/farhelm-gui/src/launcher/launch_tests.rs::a_launch_keeps_waiting_when_the_pushed_row_is_blocked,
 test:crates/gui/farhelm-gui/src/launcher/pending_tests.rs::a_launchs_success_leaves_the_keyboard_in_the_session_switched_to,
 review
 
@@ -768,8 +774,9 @@ review
 This applies to New (including quick launch) and Clone when the launch identifies the session. If it can't,
 first-message recovery can reopen the launcher (R-1ZYR9).
 
-The session appears in the sidebar; the selected session and its remembered selection stay as they were, and focus,
-panels, menus and dialogs stay as the user left them. Any quick-launch naming dialog is skipped.
+The session joins the session list, where a filter or the Hosts panel can hide its row (R-KYPFG). The selected session
+and its remembered selection stay as they were, and focus, panels, menus and dialogs stay as the user left them. Any
+quick-launch naming dialog is skipped.
 
 The exception is a session's sidebar menu opened while the launch was pending whose Clone or Replace with… gives that
 launch as the reason it is unavailable. The text goes when the launch ends, so the menu closes (R-2805S) and returns
@@ -778,7 +785,9 @@ another group into view, which adds a Move item. So does the menu of a host that
 commands change when the host's setup ends or it resumes, before the launch itself ends. The marked-session menu closes
 too when the launch adds or removes one of its actions, such as Suspend on a host the launch held (R-ETMN8) or woke.
 
-enforced_by: test:crates/gui/farhelm-gui/src/launcher/launch_tests.rs::a_launch_the_user_moved_on_from_moves_nothing,
+enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/pending_tests.rs::started_explains_a_filter_chosen_while_launching,
+test:crates/gui/farhelm-gui/src/launcher/launch_tests.rs::a_launch_the_user_moved_on_from_moves_nothing,
 test:crates/gui/farhelm-gui/src/launcher/pending_tests.rs::the_window_keeps_working_while_a_create_is_out,
 test:crates/gui/farhelm-gui/src/launcher/pending_tests.rs::a_session_menu_closes_when_the_launch_it_waits_for_ends,
 test:crates/gui/farhelm-gui/src/session_list/context_menu_tests.rs::suspend_returning_after_a_launch_closes_the_marked_menu,
@@ -786,11 +795,14 @@ review
 
 ### R-KYPFG: The Started pill
 
-The pill says **Started “name”** when New (including quick launch) or Clone identifies the session without opening it,
-including when a filter or Hosts hides the new row. It does not keep the launcher or its draft busy; New and shortcuts
-can start a fresh launch immediately.
+When New (including quick launch) or Clone identifies the session without opening it, the pill says **Started “name”
+(hidden by current filter)** if the host or status filter excludes the session. Otherwise it says **Started “name”**,
+even when Hosts covers the list. The report does not keep the launcher or its draft busy. New and shortcuts can start a
+fresh launch immediately.
 
-enforced_by: test:crates/gui/farhelm-gui/src/launcher/launch_tests.rs::a_launch_that_does_not_open_reports_started,
+enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/pending_tests.rs::started_explains_a_filter_chosen_while_launching,
+test:crates/gui/farhelm-gui/src/launcher/launch_tests.rs::a_launch_that_does_not_open_reports_started,
 test:crates/gui/farhelm-gui/src/launcher/pending_tests.rs::started_in_hosts_leaves_the_source_remembered_and_offers_no_action
 
 ### R-T99SW: Replace and Restart with navigation

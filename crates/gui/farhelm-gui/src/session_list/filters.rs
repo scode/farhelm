@@ -49,6 +49,9 @@
 //! what they opened ([`SessionList::picked_from_switcher`]); one they show leaves them alone. Whether the filters hide
 //! it is decided as the old `switcher_pick_hidden` decided it ([`pick_hidden`]).
 //!
+//! **New and Clone.** A launch keeps each filter that already admits the new session. The same comparison tells the
+//! launcher why a row is missing when the user moved on and the choice must stay put (R-9DXX9, R-KYPFG).
+//!
 //! The choice belongs to the UI session (`super::Current`): a reset forgets it, as the helm's new channel starts
 //! unfiltered (R-XC6EG).
 //!
@@ -165,12 +168,17 @@ impl Status {
     /// blocked counts as waiting, never as running or idle ([`SessionRow::effectively_waiting`]), as the helm's own
     /// `?status=` filter counts it, so the local answer and the helm's agree.
     fn shows(self, row: &SessionRow) -> bool {
-        let waiting = row.effectively_waiting();
+        self.shows_status(&row.info.status, row.effectively_waiting())
+    }
+
+    /// A create reply can supply the status before we have a row. In both cases `waiting` includes any known
+    /// blocked mark, which takes precedence over the supervisor's Running or Idle.
+    fn shows_status(self, status: &SessionStatus, waiting: bool) -> bool {
         match self {
             Status::All => true,
-            Status::Running => !waiting && matches!(row.info.status, SessionStatus::Running),
+            Status::Running => !waiting && matches!(status, SessionStatus::Running),
             Status::Waiting => waiting,
-            Status::Idle => !waiting && matches!(row.info.status, SessionStatus::Idle),
+            Status::Idle => !waiting && matches!(status, SessionStatus::Idle),
         }
     }
 }
@@ -184,6 +192,25 @@ pub(crate) struct Query {
 }
 
 impl Query {
+    /// The narrowest widening that admits this launch. An unknown host alone is no evidence against a host choice.
+    fn including_launch(
+        mut self,
+        host: Option<i64>,
+        status: &SessionStatus,
+        blocked: bool,
+    ) -> Self {
+        if host.is_some() && self.host != host {
+            self.host = None;
+        }
+        if !self
+            .status
+            .shows_status(status, status.effectively_waiting(blocked))
+        {
+            self.status = Status::All;
+        }
+        self
+    }
+
     /// Whether the query leaves any session out.
     fn narrows(self) -> bool {
         self.host.is_some() || self.status != Status::All
@@ -473,6 +500,42 @@ impl SessionList {
         }
         focus::focus_control(&self.all_focus, mark, window, cx);
     }
+}
+
+/// Call just after selecting the new session, before the list observes the selection. This way the one query
+/// names the session and carries every filter that still applies. The observer's identical send is a no-op.
+pub(crate) fn reveal_launched(
+    host: Option<i64>,
+    status: &SessionStatus,
+    blocked: bool,
+    window: &Window,
+    cx: &mut App,
+) {
+    if let Some(list) = super::window_list(window, cx) {
+        list.update(cx, |list, cx| {
+            let chosen = list.current.current(cx).filters.chosen();
+            let query = chosen.including_launch(host, status, blocked);
+            if query != chosen {
+                list.send_query(query, cx);
+            }
+        });
+    }
+}
+
+/// Would a navigating launch have had to widen this window's filters? Hosts covering the list doesn't count.
+pub(crate) fn launched_hidden(
+    host: Option<i64>,
+    status: &SessionStatus,
+    blocked: bool,
+    window: &Window,
+    cx: &App,
+) -> bool {
+    super::window_list(window, cx).is_some_and(|list| {
+        list.read(cx).current.read(cx).is_some_and(|current| {
+            let chosen = current.filters.chosen();
+            chosen.including_launch(host, status, blocked) != chosen
+        })
+    })
 }
 
 /// The two dimensions of a [`Query`], for the controls that clear one.

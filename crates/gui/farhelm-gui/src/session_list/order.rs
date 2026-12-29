@@ -57,7 +57,7 @@
 //! item closed the menu (a parity deviation).
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
 
 use farhelm_helm_client::{Collections, PathError};
 use farhelm_proto::ui_channel::Preferences;
