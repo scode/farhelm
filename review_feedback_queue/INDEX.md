@@ -13,9 +13,6 @@ consequences.
 
 ## Highest priority: security or data loss
 
-- [`cross-project-pending-host-name.md`](cross-project-pending-host-name.md) — A rare name collision after forgetting a
-  host can delete that old sandbox and its sessions while leaving the intended sandbox untracked.
-
 - [`trailing-guarded-desktop-stop-accept-turn.md`](trailing-guarded-desktop-stop-accept-turn.md) — Stopping an idle
   direct agent without confirming work can end a prompt the session accepts while Stop is pending.
 

@@ -943,6 +943,29 @@ async fn the_choice_to_forget_holds_for_one_tensorlake_host() {
     assert_eq!(left, [kept, container]);
 }
 
+/// After key rotation a positive lookup by name still identifies an unanswered create.
+/// Requiring the sending key here would strand the sandbox and its billable snapshot (R-2GEDF).
+#[farhelm_testtrace::test]
+async fn delete_recovers_a_pending_create_after_key_rotation() {
+    let two = Two::new();
+    let (_dir, store, tensorlake, host) = two.service().await;
+    record(&store, host, None, Some(now_secs()), Some(KEY)).await;
+    save_key(&store, Some(SECOND)).await;
+
+    let pending = row(&store, host).await;
+    let binding = pending.tensorlake.as_ref().unwrap();
+    assert!(binding.sandbox_id.is_none() && binding.pending_create_at.is_some());
+    assert_eq!(binding.key, Some(fingerprint_of(KEY)));
+    tensorlake.delete_sandbox(&pending).await.unwrap();
+    assert_eq!(two.own.calls()[0], format!("get {SANDBOX}"));
+    let binding = row(&store, host).await.tensorlake.unwrap();
+    assert_eq!(binding.sandbox_id.as_deref(), Some("sbx-1"));
+    assert_eq!(binding.key, Some(fingerprint_of(SECOND)));
+    assert_eq!(Two::status_of(&two.own), Some(SandboxStatus::Terminated));
+    assert!(two.own.snapshot_ids().is_empty());
+    assert_eq!(Two::status_of(&two.other), Some(SandboxStatus::Running));
+}
+
 /// Spec: a Suspend that finds the sandbox of an unanswered create by name
 /// records the key it asked with, not the key that sent the create.
 ///

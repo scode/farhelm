@@ -733,7 +733,8 @@ enforced_by: review
 Beyond R-DBW0W (the reserved ownership labels are this helm's `farhelm.helm=<tag>` with a `farhelm.role` of `session`,
 `build` or `prepare`): session and helper container names and every owned image tag carry the helm tag.
 
-enforced_by: test:podman/tests.rs::interrupted_helper_send_retains_name_and_revalidates_collision_labels, review
+enforced_by: test:podman/tests.rs::interrupted_helper_send_retains_name_and_revalidates_collision_labels,
+test:crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::names_fit_tensorlake_grammar, review
 
 ### R-DPNHH: No shared names between helms
 

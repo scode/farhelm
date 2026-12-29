@@ -86015,3 +86015,22 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: change `kzmkllnmouqtnsrwrznvmytlzrunwsqz`, bookmark
   `plan/trash-delete-all-snapshot/01-bind-bulk-trash-batches`,
   [#7271](https://github.com/scode/farhelm/pull/7271/changes).
+
+## cross-project-pending-host-name.md
+
+- Outcome: `fix spec+code`
+- Assessment: Confirmed on main (`2f226eacb`) by reading
+  `crates/farhelm-helm/src/provisioning/tensorlake_add.rs:159-180, 530, 895`,
+  `tensorlake/hosts.rs:679, 724-741, 954-1071`, and `tensorlake/reach.rs:143-199`, not reproduced live. Generated
+  Tensorlake sandbox names use only a 4-hex-character random suffix (1-in-65,536 collision per same-named forgotten
+  sandbox), and name-only recovery accepts `Ok(info)` under a switched API key without checking `binding.key`. Bucket:
+  `highest`.
+- Decision: Maintainer chose "Lengthen the random suffix (4 → 12 hex chars)" (`fix spec+code`) on 2026-12-28, keeping
+  same-project key rotation working. Update the Tensorlake naming spec rule(s) if they specify suffix/slug length.
+- Completion criteria: Widen the random suffix in `sandbox_name` (`tensorlake_add.rs`, shared by host and session
+  sandboxes) from 4 to 12 hex characters while trimming the readable slug cap to stay within Tensorlake's 63-byte name
+  limit, keep same-project key rotation working on name-based recovery, update any spec rule citing the suffix/slug
+  length, and update/add tests.
+- Execution: change `okortzytwsorotkolrxvzmznlxkkzzxw`, bookmark
+  `plan/cross-project-sandbox-name/01-longer-sandbox-suffix`,
+  [#7277](https://github.com/scode/farhelm/pull/7277/changes).
