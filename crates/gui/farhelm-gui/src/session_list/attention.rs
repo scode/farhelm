@@ -321,7 +321,9 @@ pub(super) fn classify<'a>(
 /// joined by "; ". Connecting, a connected host (also one on a newer build, which is usable), a skew whose required
 /// Update is on offer (an update row says it), and an environment suspended, changing or being deleted without a
 /// failure are not problems in themselves. Confirmed absence replaces retry advice on
-/// an existing problem row without changing its priority or dismissal behavior.
+/// an existing problem row without changing its priority or dismissal behavior. A remote host
+/// where Farhelm needs starting points to Update here and still offers Details. Only a version
+/// difference warrants an Update row.
 fn problem(host: &HostView, status: &HostStatus) -> Option<(String, Option<CueReason>)> {
     let (phase, reason) = phase_problem(host, status);
     // Delivery and forwarding fail independently of the phase, so they are added to its words rather than replacing
@@ -378,6 +380,10 @@ fn phase_problem(
         | HostStateView::Duplicate { .. } => {
             (Some(phase::words(&host.state)), Some(CueReason::Identity))
         }
+        HostStateView::Unreachable { .. } if phase::remote_supervisor_stopped(&host.state) => (
+            Some("Farhelm not running — choose Update from this host's menu in Hosts"),
+            None,
+        ),
         HostStateView::Unreachable { .. }
         | HostStateView::Retired { .. }
         | HostStateView::Stopped { .. }
@@ -1123,7 +1129,9 @@ fn identity_line(row: &Row, current: Option<&HostText>, palette: &Palette) -> An
             .child(div().flex_none().child(format!("{} · ", row.words)))
             .child(host_text::element(step).min_w_0().truncate()),
         // Keep the reason readable alongside its button even in the narrow sidebar.
-        None if row.kind == Kind::Problem && phase::missing_environment(&row.host).is_some()
+        None if row.kind == Kind::Problem
+            && (phase::missing_environment(&row.host).is_some()
+                || phase::remote_supervisor_stopped(&row.host.state))
             || row.kind == Kind::SignIn(sign_in::Status::Needed)
                 && sign_in::outcome_words(&row.host).is_some() =>
         {

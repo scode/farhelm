@@ -184,8 +184,11 @@ starts "Beyond R-..." adds only what the client does past that product rule.
   live Connecting detail never shows the attempt's stderr, whose only part shown while SSH runs is Tailscale's
   browser-check link, in the sign-in notice (R-REZPK).
 - R-V5KSH: Before hello, natural ssh exit 255 means a connection or login failure, 126 and 127 a remote Farhelm that
-  could not be executed or found, 75 no supervisor running (with the start command when it can be shown exactly,
-  otherwise a description), and any other status a failed remote command (known gap in detail). Over SSH, statuses other
+  could not be executed or found, 75 no supervisor running, and any other status a failed remote command (known gap in
+  detail). On a direct SSH connection whose entry Update accepts, 75, 126 and 127 say what is wrong without a start
+  command, and the user is pointed to **Update** once the host reads Unreachable (R-NH767). On other direct SSH entries
+  75 gives the start command when it can be shown exactly, otherwise a description, and 126 and 127 say only what
+  failed. For a container these statuses report only that running the command in it failed. Over SSH, statuses other
   than 255 mean this only when the start marker was seen or the host printed nothing (R-18MN3).
 - R-18MN3: A missing status, a signal or a failed wait never invents a numeric exit code. Malformed or partial binary
   protocol data keeps its diagnosis. Before hello, SSH exit 255 takes precedence over startup noise, an unmarked reply
@@ -625,9 +628,12 @@ test:/crates/farhelm-helm/src/manager.rs::ssh_failure_tail_is_bounded_escaped_an
 ### R-V5KSH: Exit statuses before hello
 
 Before hello, natural SSH exit 255 identifies an SSH connection or login failure, 126 and 127 a remote Farhelm that
-could not be executed or found, and 75 Farhelm with no supervisor running: the diagnosis supplies the start command, or
-describes it when the shown command would not be exact (too long, or altered by the diagnostic's escaping). Other
-numeric statuses, including zero before hello, report a failed remote command.
+could not be executed or found, and 75 Farhelm with no supervisor running. On a direct SSH connection whose entry Update
+accepts, the diagnosis names the problem and gives no start command. Hosts, the session card and refusals point to
+Update once the host reads Unreachable (R-NH767). On other direct SSH entries 75 supplies the start command, or
+describes it when the shown command would not be exact (too long, or altered by the diagnostic's escaping), and 126 and
+127 say only what failed. For a container, whether local or behind a container host, these statuses report only that
+running the command in it failed. Other numeric statuses, including zero before hello, report a failed remote command.
 
 Over SSH a status other than 255 has these meanings only when the start marker was seen or nothing was printed.
 Otherwise the status may be a startup file's own (R-18MN3), including status 2, so R-6E396's second dial doesn't apply.

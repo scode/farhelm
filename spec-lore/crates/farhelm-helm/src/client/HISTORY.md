@@ -54,3 +54,5 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 - 2026-12-24 (R-4B4CD): the maintainer accepted that `Match host` blocks that name a host do not apply while Tailscale
   is on for it, since OpenSSH compares them with the address Farhelm passes. `Host` and `Match originalhost` blocks
   still apply; source: triage outcome `tailscale-mode-skips-match-host-blocks.md`, plan `rules-hosts-and-app`.
+- 2026-12-29 (R-V5KSH): Update replaced the start command where available because a hand-started supervisor occupies a
+  terminal and blocks Uninstall. Update starts the installed service. Source: plan `host-ssh-error-clarity`.

@@ -161,7 +161,9 @@ itself in the session-list part.
   and environment hosts, setup and Update warnings, and failed or unknown-outcome uninstalls (list in detail). A
   protocol skew with a required Update stays an Update row even alongside a credential, setup, Update or uninstall
   warning, and an environment being destroyed is a working Deleting row. When the provider confirms absence (R-08DR0),
-  an existing problem row names the missing sandbox or container and points to Delete in Hosts even while Connecting.
+  an existing problem row names the missing sandbox or container and points to Delete in Hosts even while Connecting. An
+  Unreachable remote host where Farhelm is stopped or missing, and whose entry Update accepts (R-NH767), reads **Farhelm
+  not running** and points to **Update** in its menu in Hosts. Confirmed absence takes precedence.
 - R-9Z36J: Connecting, connected current, usable newer-build and ordinarily suspended environment hosts need no row
   absent other warnings; a host leaves when it clears.
 - R-QSNZS: Details, or a press on a row outside its button, shows Hosts with that host's row in view and its menu toggle
@@ -825,10 +827,14 @@ or **Uninstall status unknown**), an unacknowledged setup or Update failure or u
 needs attention**), and an undismissed setup or Update warning (**Set up with a warning** or **Updated with a
 warning**).
 
-Unreachable reads **Unreachable, retrying** except when the provider confirms absence (R-08DR0). Then name the missing
-sandbox or container and point to deleting the host in **Hosts**. While Connecting, include the same cause and advice on
-an otherwise applicable problem row. Keep the other warning, **Details** and the priority of live progress. Connecting
-alone still gets no row (R-9Z36J).
+Unreachable reads **Unreachable, retrying** with two exceptions. When the provider confirms absence (R-08DR0), name the
+missing sandbox or container and point to deleting the host in **Hosts**. While Connecting, include the same cause and
+advice on an otherwise applicable problem row. Keep the other warning, **Details** and the priority of live progress.
+Connecting alone still gets no row (R-9Z36J).
+
+When Farhelm is stopped or missing on an Unreachable remote host whose entry Update accepts (R-NH767), the row reads
+**Farhelm not running** and points to **Update** in the host's menu in **Hosts**. Confirmed absence takes precedence. It
+stays a problem row with **Details** (R-CCWQD) and has no amber edge of its own (R-XJVWX).
 
 A protocol skew whose required Update is on offer is an Update row (R-X9NQB) even if **Credentials not delivered** or
 any of these setup, Update or uninstall conditions is also present. Those stay visible in Hosts details, and each setup,
@@ -840,6 +846,8 @@ own trouble shows. An ordinary SSH host can also stay connected while its sessio
 need.
 
 enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/attention/tests.rs::a_stopped_remote_supervisor_points_to_update_without_an_update_row,
+test:crates/gui/farhelm-gui/src/session_list/attention/tests.rs::stopped_host_advice_wraps_beside_details,
 test:crates/gui/farhelm-gui/src/session_list/attention/tests.rs::missing_evidence_changes_problem_words_without_adding_rows,
 test:crates/gui/farhelm-gui/src/session_list/attention/tests.rs::each_problem_has_its_words_and_healthy_hosts_have_none,
 test:crates/gui/farhelm-gui/src/session_list/attention/tests.rs::environment_phases_have_their_rows_and_routine_ones_none,

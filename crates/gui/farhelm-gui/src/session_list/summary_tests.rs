@@ -612,17 +612,11 @@ fn row_controls_show_help_beside_the_sidebar_with_a_ring(cx: &mut TestAppContext
 /// in the row's hover summary card"; the Compact item says the folder is "shown on hover"); the old app showed the same
 /// card in either density. The card's words stay what the compact row's description said, so a screen reader still
 /// hears the hidden ended wording and cause. Specified, in compact mode, over a row `x` that exited with code 17 on the
-/// unreachable host 3: its title shows the same card a noncompact row shows, beside the sidebar, its Directory
-/// `/home/user/src/x` in full and its status `Exited`, reporting `Exited (code 17) · Waiting for supervisor ·
-/// /home/user/src/x — open this session`; its ended mark (`Exited (code 17)`) and its stale clock (`Waiting for
-/// supervisor: …`) show their own help beside the sidebar with a notch and no ring.
+/// host 3 where Farhelm isn't running, the card reports both the last exit and the host problem
+/// beside the sidebar and shows the full folder. Each mark keeps its own help with a notch and no ring.
 #[gpui::test]
 fn a_compact_row_shows_the_same_card_with_its_hidden_folder(cx: &mut TestAppContext) {
-    let unreachable = json!({
-        "phase": "unreachable-reprobing",
-        "cause": "transport-failure",
-        "last_error": "timed out",
-    });
+    let unreachable = serde_json::to_value(crate::hosts::tests::remote_down()).unwrap();
     let rows = [
         local_session("a"),
         local_session("x")
@@ -652,7 +646,7 @@ fn a_compact_row_shows_the_same_card_with_its_hidden_folder(cx: &mut TestAppCont
     assert_eq!(shown.side(), TooltipSide::Beside);
     assert_eq!(
         shown.text,
-        "Exited (code 17) · Waiting for supervisor · /home/user/src/x — open this session"
+        "Exited (code 17) · Host isn't running Farhelm · /home/user/src/x — open this session"
     );
     let words = card_words(cx, "x");
     assert_eq!(&words[..2], ["Exited one", "Exited"]);
@@ -666,7 +660,7 @@ fn a_compact_row_shows_the_same_card_with_its_hidden_folder(cx: &mut TestAppCont
         ("session-row-x-ended", "Exited (code 17)"),
         (
             "session-row-x-cause",
-            "Waiting for supervisor: this is the session's last-known state",
+            "Host isn't running Farhelm: this is the session's last-known state",
         ),
     ] {
         assert_status_help(cx, "session-row-x", target, words);

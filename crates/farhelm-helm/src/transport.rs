@@ -955,8 +955,9 @@ impl SshDiagnostics {
         format!("The host printed {excerpt:?}{cut}\n")
     }
 
-    /// The manager already includes stderr in the diagnosis with the
-    /// applicable remote remedy. Add only the private command evidence.
+    /// The manager adds stderr to the diagnosis or, when Update can
+    /// restart Farhelm, to Hosts and Copy alone. Add only the private
+    /// command evidence here so neither path repeats stderr.
     pub(crate) fn command_failure(&self) -> Option<CommandFailure> {
         let command = self.command.as_ref()?;
         let snapshot = self.snapshot();

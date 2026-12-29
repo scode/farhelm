@@ -3200,9 +3200,9 @@ async fn stdio_proxy(
             });
             // The dial names no remedy, so this path adds how to start a
             // supervisor by hand. It is read in the helm's log and by someone
-            // running `internal stdio` by hand; a remote host's row shows the
-            // helm's own start command for exit 75, written from the host
-            // entry. `--state-dir` is always spelled out: `internal stdio` is
+            // running `internal stdio` by hand. What a remote host's row shows
+            // for exit 75 is the helm's own text (R-NH767).
+            // `--state-dir` is always spelled out: `internal stdio` is
             // normally reached over ssh with a state dir the remote's default
             // would not match, and a remedy that silently drops it starts a
             // supervisor in the wrong place. The quoting is for spaces, so the

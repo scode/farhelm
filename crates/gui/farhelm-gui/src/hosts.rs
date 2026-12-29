@@ -1079,6 +1079,13 @@ impl HostsPanel {
         let mut lines: Vec<AnyElement> = if open {
             phase::detail_lines(host, twin, input.zone)
                 .into_iter()
+                // A first setup can still be installing Farhelm when the dial finds it missing.
+                // Don't point at Update until the menu offers it. Keep the dial evidence either way.
+                .filter(|(kind, _)| {
+                    *kind != Kind::Remedy
+                        || input.updatable
+                        || !phase::remote_supervisor_stopped(&host.state)
+                })
                 .map(|(kind, line)| detail_line(kind, line, palette))
                 .collect()
         } else if chosen

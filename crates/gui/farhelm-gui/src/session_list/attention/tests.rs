@@ -1898,6 +1898,81 @@ fn many_rows_scroll_inside_a_bounded_list(cx: &mut TestAppContext) {
     assert_eq!(test_support::bounds(cx, "host-attention-list"), list);
 }
 
+/// A reboot can leave a remote Mac waiting for someone to choose Update. That's a
+/// problem with Details, even with reminders dismissed. It doesn't warrant a version badge
+/// or an amber edge. Confirmed absence still wins if the two signals occur together.
+#[test]
+fn a_stopped_remote_supervisor_points_to_update_without_an_update_row() {
+    let state = crate::hosts::tests::remote_down();
+    let host = remote(2, "build", state.clone());
+    let status = idle();
+    assert_eq!(crate::hosts::status::update_badge(&host, None, false), None);
+    let rows = classify([(&host, &status)], true);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].kind, Kind::Problem);
+    assert!(rows[0].cue.is_none() && !rows[0].warnings.any());
+    assert_eq!(
+        rows[0].words,
+        "Farhelm not running — choose Update from this host's menu in Hosts"
+    );
+    let retrying = remote(
+        2,
+        "build",
+        crate::hosts::tests::connecting(2, Some("Farhelm is not running")),
+    );
+    assert!(classify([(&retrying, &status)], false).is_empty());
+
+    let mut gone = environment(2, "build", Provider::Container, state);
+    gone.environment.as_mut().unwrap().confirmed_missing = true;
+    let words = problem_words(&gone, &status).unwrap();
+    assert!(
+        words.contains("Delete container") && !words.contains("Update"),
+        "{words}"
+    );
+}
+
+/// The menu location comes last. Check the whole phrase fits beside Details at
+/// minimum width, where a single truncated line would hide how to recover.
+#[test]
+fn stopped_host_advice_wraps_beside_details() {
+    use farhelm_proto::ui_channel::SIDEBAR_WIDTH_RANGE;
+
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let host = remote(2, "build", crate::hosts::tests::remote_down());
+        let (mut fake, cx) = open_main(
+            cx,
+            vec![
+                listing(&[], &[]),
+                preferences_state(Preferences {
+                    sidebar_width: Some(*SIDEBAR_WIDTH_RANGE.start()),
+                    welcome_seen: Some(true),
+                    ..Preferences::default()
+                }),
+                hosts(&[host]),
+            ],
+        );
+        cx.simulate_resize(size(px(900.), px(700.)));
+        answer_everything(&mut fake);
+        test_support::settle(cx);
+        let nodes = frame(cx);
+        let bounds = |id| node(&nodes, id).unwrap().bounds;
+        assert_eq!(
+            bounds("sidebar").size.width,
+            px(*SIDEBAR_WIDTH_RANGE.start() as f32)
+        );
+        let words = "Farhelm not running — choose Update from this host's menu in Hosts";
+        let advice = texts_within(&nodes, "host-attention-open-2")
+            .into_iter()
+            .find(|line| line.text.as_ref() == words)
+            .expect("the full advice");
+        assert!(advice.bounds.size.height > px(24.));
+        assert_eq!(advice.visible_bounds, advice.bounds);
+        assert!(advice.bounds.right() <= bounds("host-attention-details-2").left());
+        assert!(node(&nodes, "host-attention-update-2").is_none());
+        assert!(node(&nodes, "host-attention-always-update").is_none());
+    });
+}
+
 // ---- Sandbox and container hosts in the window ----------------------------------------------------------------------
 
 /// A long provider error can exceed the whole attention list. At minimum sidebar width

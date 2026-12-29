@@ -506,9 +506,21 @@ impl Update {
     /// `platform` (the build's own, [`crate::actions::THIS_PLATFORM`], which tests vary). macOS has a desktop installer
     /// to run again; Linux has none, so there the line says to install a newer Farhelm, as the migration's orchestrator
     /// decided on 2026-11-17 (R-TSR6T).
-    pub(crate) fn description(self, platform: Platform) -> &'static str {
+    ///
+    /// A connection tells us Farhelm is installed. Its build may have no comparable version,
+    /// so say reinstall without promising a particular version difference unless the helm knows.
+    pub(crate) fn description(self, platform: Platform, state: &HostStateView) -> &'static str {
         match (self, platform) {
-            (Update::Available, _) => "Install the newer Farhelm version",
+            (Update::Available, _) if super::identity::phase::remote_supervisor_stopped(state) => {
+                "Install and start Farhelm"
+            }
+            (Update::Available, _) if super::update::urgency(state).is_some() => {
+                "Install the newer Farhelm version"
+            }
+            (Update::Available, _) if matches!(state, HostStateView::Connected { .. }) => {
+                "Reinstall Farhelm on this host"
+            }
+            (Update::Available, _) => "Install this version of Farhelm",
             (Update::Greyed, Platform::Mac) => "Run the installer again to update this machine",
             (Update::Greyed, Platform::Linux) => {
                 "Install a newer Farhelm on this machine to update it"
@@ -522,7 +534,7 @@ impl Update {
     pub(crate) fn help(self, platform: Platform) -> &'static str {
         match (self, platform) {
             (Update::Available, _) => {
-                "Update Farhelm on this host to match this version. Sessions keep running."
+                "Install or reinstall this app's version of Farhelm and start it on this host. The supervisor may restart. Sessions keep running."
             }
             (Update::Greyed, Platform::Mac) => {
                 "Update: run the installer again to update this machine"

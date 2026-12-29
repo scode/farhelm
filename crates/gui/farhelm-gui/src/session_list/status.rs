@@ -556,6 +556,12 @@ pub(crate) fn cause(lookup: HostLookup<'_>) -> &'static str {
             ..
         } => "Waiting for sign-in",
         HostStateView::SignInNeeded => "Sign-in needed",
+        // The card lowercases the first letter of the row's cause. Keep Farhelm inside the phrase.
+        HostStateView::Unreachable { .. }
+            if crate::hosts::identity::phase::remote_supervisor_stopped(&host.state) =>
+        {
+            "Host isn't running Farhelm"
+        }
         HostStateView::Connecting { .. } | HostStateView::Unreachable { .. } => {
             "Waiting for supervisor"
         }

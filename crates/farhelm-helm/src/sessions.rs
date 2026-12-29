@@ -953,6 +953,9 @@ fn refusal_text(
             None => format!("Farhelm is still connecting to {host}. Try again once it connects."),
         },
         HostState::Unreachable { cause, last_error } => match cause {
+            UnreachableCause::RemoteSupervisorStopped => format!(
+                "Farhelm isn't running on {host}. Choose Update from its menu in Hosts to start it."
+            ),
             UnreachableCause::TransportFailure => {
                 format!(
                     "{host} is unreachable. Check the connection in Hosts. Last error — {last_error}"

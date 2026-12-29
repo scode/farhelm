@@ -29,13 +29,13 @@
 //! supervisor. They use private paths and start no remote supervisor.
 //!
 //! The missing-socket half of the local row's story (nothing listening →
-//! unreachable with the manual-start hint) is pinned in `farhelm-helm`'s
+//! unreachable with a distinct local cause) is pinned in `farhelm-helm`'s
 //! own tests, where it needs no supervisor at all and therefore no slot
 //! and no skip.
 
 use crate::harness::*;
 use farhelm_helm::manager::{
-    Cadence, ConnectionManager, HostState, RefreshHealth, SystemTransport,
+    Cadence, ConnectionManager, HostState, RefreshHealth, SystemTransport, UnreachableCause,
 };
 use farhelm_helm::store::{HelmStore, HostId};
 
@@ -315,9 +315,10 @@ async fn await_refreshed(manager: &ConnectionManager, host: HostId) -> HostState
 }
 
 /// Observe the first completed failure rather than inferring it from elapsed
-/// time. The caller keeps the manager and its private paths alive while this
-/// wait reports the last state and checks the expected-absent fixture path if
-/// an SSH attempt never settles.
+/// time. Both fixtures have absolute program paths, so Update applies even
+/// though the failure text differs. The caller keeps the manager and its
+/// private paths alive so a timeout can report both the last state and
+/// whether the fixture path is still absent.
 async fn await_unreachable(
     manager: &ConnectionManager,
     host: HostId,
@@ -338,9 +339,18 @@ async fn await_unreachable(
         )
     })
     .expect("actor is running");
-    let HostState::Unreachable { last_error, .. } = state else {
+    let HostState::Unreachable { last_error, cause } = state else {
         unreachable!("filtered on an Unreachable state");
     };
+    assert_eq!(
+        cause,
+        UnreachableCause::RemoteSupervisorStopped,
+        "{last_error}"
+    );
+    assert!(
+        !last_error.contains("supervisor run") && !last_error.contains("Update"),
+        "{last_error}"
+    );
     last_error
 }
 
@@ -452,13 +462,13 @@ async fn an_ssh_row_reaches_a_real_supervisor_and_caches_its_sessions() {
 }
 
 /// A real remote helper's exit 75 must establish that Farhelm ran but no
-/// supervisor was listening. The start hint must name the state directory the
-/// helper actually dialed, including shell quoting for a path with spaces.
+/// supervisor was listening. Update starts the service, so the helper's
+/// manual-start advice must stay out of the host's diagnosis.
 #[farhelm_testtrace::test]
-async fn an_ssh_row_without_a_supervisor_reports_the_remote_start_command() {
+async fn an_ssh_row_without_a_supervisor_reports_stopped_farhelm() {
     if !self_ssh_available().await {
         eprintln!(
-            "SKIPPED an_ssh_row_without_a_supervisor_reports_the_remote_start_command: passwordless \
+            "SKIPPED an_ssh_row_without_a_supervisor_reports_stopped_farhelm: passwordless \
              `ssh localhost` is unavailable on this host"
         );
         return;
@@ -501,8 +511,6 @@ async fn an_ssh_row_without_a_supervisor_reports_the_remote_start_command() {
         !error.contains("either no supervisor"),
         "exit 75 must establish absence, not retain the old SSH-or-supervisor hedge: {error}"
     );
-    let remedy = format!("supervisor run --state-dir '{remote_state_text}'");
-    assert!(error.contains(&remedy), "{error}");
     assert!(
         !socket
             .try_exists()

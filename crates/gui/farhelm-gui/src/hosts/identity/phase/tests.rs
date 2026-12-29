@@ -53,7 +53,7 @@ fn lines_on<'a>(
 /// Why this matters: the phase words and their color are the row's whole status at a glance, and R-A3JGM, R-15A3P fix
 /// the words that matter most (`Connected`, `Old version`, `Too new`, `Needs update`); the color groups phases by what
 /// the user should do, so a phase drawn in the wrong group reads as the wrong urgency. Specified: every phase the helm
-/// reports, with the old app's words and color group, including the environment phases the later pieces bring.
+/// reports, including the difference between ordinary retries and a stopped remote Farhelm that needs attention.
 #[test]
 fn every_phase_has_its_words_and_tone() {
     let connected_with = |old_version, newer_version| HostStateView::Connected {
@@ -96,6 +96,11 @@ fn every_phase_has_its_words_and_tone() {
             Tone::Advisory,
         ),
         (local_down(""), "Unreachable, retrying", Tone::Advisory),
+        (
+            crate::hosts::tests::remote_down(),
+            "Farhelm not running",
+            Tone::Attention,
+        ),
         (skew(1, 2), "Needs update", Tone::Attention),
         (skew(3, 2), "Too new", Tone::Attention),
         (

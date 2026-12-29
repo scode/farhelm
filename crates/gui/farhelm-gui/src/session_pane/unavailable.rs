@@ -27,7 +27,9 @@
 //!   suspended, starting or being deleted: the card then uses the provider's words (`environment_ui`). After a failed
 //!   deletion they send the reader to Hosts, where Retry is (R-4S0RT). If the provider confirms a machine is gone,
 //!   only the band speaks of the session's last status. The card points to Delete in Hosts, even while the helm
-//!   checks again. Its evidence can change without the connection phase changing.
+//!   checks again. Its evidence can change without the connection phase changing. If SSH reaches the machine but
+//!   Farhelm isn't running there, the card names the menu in Hosts that offers Update. Keep the card's advice
+//!   during Update (R-08DR0), independently of the Hosts row (R-NH767).
 //! - **It claims nothing about the session beyond its last status.** Nobody can ask the host whether the session still
 //!   runs there, and the row may have been listed long after its session ended. So the card says that the session was
 //!   running when last seen, or that it will continue, only where that last status was a live one
@@ -164,8 +166,8 @@ pub(crate) struct Notice {
     pub(crate) host_settings: Option<i64>,
 }
 
-/// Drawing and the pane's animation subscription must agree. Absence has no progress
-/// to show, even though the helm keeps checking in the background.
+/// Drawing and the pane's animation subscription must agree. A missing machine or stopped
+/// remote Farhelm has no progress to show, even though the helm keeps checking in the background.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Indicator {
     Spinner,
@@ -302,6 +304,7 @@ pub(crate) fn notice<'a>(
         }
         phase::evidence(evidence_line(), &host.state, &twin, zone)
     };
+    let mut indicator = Indicator::Spinner;
     let (explanation, detail) = match lookup {
         HostLookup::Pending => (named(explanation.text("Checking "), true).text("…"), None),
         HostLookup::Failed => (
@@ -354,8 +357,15 @@ pub(crate) fn notice<'a>(
                     .text(" is being deleted, so this session is unavailable."),
                 Some(evidence(host)),
             ),
-            // Without a remedy, the card says that the attempts go on. A sign-in question and this computer without a
-            // supervisor have one, and no attempts to wait for.
+            // Waiting alone won't answer a sign-in question or start a missing supervisor.
+            // Remote probes continue, but Update can bring Farhelm back now (R-08DR0).
+            HostStateView::Unreachable { .. } if phase::remote_supervisor_stopped(&host.state) => {
+                indicator = Indicator::Missing;
+                (
+                    explanation.text("Farhelm isn't running on this host. Choose Update from its menu in Hosts to start it."),
+                    Some(evidence(host)),
+                )
+            }
             HostStateView::Connecting { .. } | HostStateView::Unreachable { .. } => (
                 phase::remedy(explanation.clone(), host, &twin).unwrap_or_else(|| {
                     named(explanation, false).text(if live {
@@ -387,7 +397,7 @@ pub(crate) fn notice<'a>(
         cause,
         explanation,
         detail,
-        indicator: Indicator::Spinner,
+        indicator,
         resume: None,
         host_settings: match lookup {
             HostLookup::Known(host) if phase::fixed_in_settings(host) => Some(host.id),

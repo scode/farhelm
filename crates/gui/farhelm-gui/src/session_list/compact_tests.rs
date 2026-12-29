@@ -322,6 +322,29 @@ fn a_compact_stale_row_draws_a_clock_named_and_helped_by_its_cause(cx: &mut Test
     );
 }
 
+/// A stopped supervisor needs action even in compact mode. Neither the clock
+/// nor the row should suggest waiting for another attempt.
+#[gpui::test]
+fn a_compact_clock_names_a_stopped_remote_supervisor(cx: &mut TestAppContext) {
+    let mut hosts = registry();
+    hosts.entries[1].value["state"] =
+        serde_json::to_value(crate::hosts::tests::remote_down()).unwrap();
+    let rows = [quiet("a"), quiet("s").host(3).stale()];
+    let (_fake, cx) = open_rows_on(cx, &rows, Some(true), hosts);
+    assert_eq!(
+        node(&frame(cx), "session-row-s-cause")
+            .unwrap()
+            .label
+            .as_deref(),
+        Some("Host isn't running Farhelm")
+    );
+    assert!(
+        row_help(cx, "s")
+            .unwrap()
+            .contains("Host isn't running Farhelm")
+    );
+}
+
 /// The compact row has no room to print the cause. Both its clock and its
 /// help must distinguish a missing container from a slow connection.
 #[gpui::test]

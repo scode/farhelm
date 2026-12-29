@@ -352,8 +352,8 @@ linux/host-filter-empty--dark.png 8e10ac4c78c1be230f29f076ef516ad8044dc586
 linux/host-filter-empty--light.png d922587bdcfd480f0c26736e73533f8c830670f1
 linux/host-mac-update-app-refusal--dark.png 71fc4df39f1e162d4b66b8b591995e4370f84e43
 linux/host-mac-update-app-refusal--light.png b7f4768c0814e3a50a64ece990dee830bc3c1589
-linux/host-menu--dark.png c0580a63321857521670b299a114e7dbf40b5f6b
-linux/host-menu--light.png f92f1918684a78c8f94e442055dfece7bf3e0cca
+linux/host-menu--dark.png add11f7494d67abec934f0217aaec9e13e4e6d1c
+linux/host-menu--light.png fc4264e150edbdfb00a72e7bffdd00974686d804
 linux/host-progress-card--dark.png 9263ed4b44e1fcacf8a0c0365ac523519a3ac3fb
 linux/host-progress-card--light.png 391671d3618fc6832fe64319e6df54a51f9a4870
 linux/host-progress-card-preview--dark.png 5c1cb7d0d069a5ccec0e2b48da08fcac18f338ec

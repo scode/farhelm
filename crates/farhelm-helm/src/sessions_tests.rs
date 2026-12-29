@@ -13517,6 +13517,29 @@ async fn refusal_text_names_every_non_connected_state() {
     }
 }
 
+/// A stopped remote supervisor needs action. The refusal must send the user
+/// to the host's Update command even though background probes continue.
+#[farhelm_testtrace::test]
+async fn stopped_remote_refusal_points_to_update_in_hosts() {
+    use crate::manager;
+
+    let state = manager::HostState::Unreachable {
+        cause: manager::UnreachableCause::RemoteSupervisorStopped,
+        last_error: "no supervisor is running".into(),
+    };
+    let h = rest_harness::idle_helm().await;
+    let text = super::refusal_text(&h.manager, "Build box", crate::store::HostKind::Ssh, &state);
+    for part in [
+        "Farhelm isn't running",
+        "Update",
+        "menu in Hosts",
+        "nothing was queued",
+    ] {
+        assert!(text.contains(part), "{text}");
+    }
+    assert!(!text.contains("wait"), "{text}");
+}
+
 /// A suspended host's refusal names what its provider made, since a paused
 /// container is not a Tensorlake sandbox and the GUI shows this detail as it
 /// is (a real container run read "Tensorlake sandbox" for a paused container).

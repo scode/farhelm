@@ -50,6 +50,8 @@ nothing here is a current rule.
 
 ## Diagnostics
 
+- 2026-12-29 (R-NH767): Update replaced the start command where available because a hand-started supervisor occupies a
+  terminal and blocks Uninstall. Update starts the installed service. Source: plan `host-ssh-error-clarity`.
 - undated (R-2PEHE, R-57E84, R-AXV8P, R-BZN5Z, R-MTDDE): build-order attribution: milestone M1 introduced the structured
   lifecycle and failure events, and M6's connection manager added the host spans; the session half and resume's own
   trail were scheduled for later milestones (the PLAN_M* documents, archived under lore/); source: I0699.6.

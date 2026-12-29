@@ -476,10 +476,6 @@
   leftover-container request fails with several lines of output, Settings joins them into one block with the literal
   text '<U+000A>' between the lines.
 
-- [`stopped-host-advice-omits-update.md`](stopped-host-advice-omits-update.md) — After every reboot of a remote Mac, or
-  when Farhelm is stopped or missing on a host, the app says it is retrying and suggests a command to run by hand,
-  although choosing Update in the host's menu is the fix.
-
 - [`unreachable-host-reads-connecting-for-minutes.md`](unreachable-host-reads-connecting-for-minutes.md) — After Farhelm
   starts or a host drops, a machine that does not answer keeps the neutral "Connecting" for about three minutes and 20
   seconds, although each try has already failed; only then does it appear in the attention list.

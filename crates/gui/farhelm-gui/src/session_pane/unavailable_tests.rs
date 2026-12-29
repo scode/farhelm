@@ -734,6 +734,55 @@ fn a_stale_row_that_goes_away_leaves_no_inert_terminal_under_nothing(cx: &mut Te
     assert_eq!(inert(&mut main, &pane), Some((false, vec![false])));
 }
 
+/// Background probes can't start a missing service. Wait through the initial attempts,
+/// then explain Update without a spinner, even while the menu gives way to Update progress.
+#[gpui::test]
+fn a_stopped_remote_supervisor_keeps_update_advice_during_update(cx: &mut TestAppContext) {
+    use crate::hosts::tests::{connecting, progress, remote_down, run};
+    use farhelm_proto::provisioning::{ProvisioningOperation, RunStatus};
+
+    let error = "Farhelm is not running on the remote host";
+    let mut initial = fleet(&[a(true), session("b")], connecting(2, Some(error)));
+    initial.push(progress(&[]));
+    let (mut main, pane) = open(cx, initial);
+    assert_eq!(label_of(main.cx, HEADING_ID).as_deref(), Some(WAITING));
+    assert!(
+        !label_of(main.cx, EXPLANATION_ID)
+            .unwrap()
+            .contains("Update")
+    );
+    let detail = label_of(main.cx, DETAIL_ID).unwrap();
+    assert!(detail.contains(error) && !detail.contains("Update"));
+    assert!(main.cx.update(|_, cx| pane.read(cx).spinner.is_some()));
+
+    push_a(&mut main, a(true), remote_down());
+    let check = |main: &mut MainWindow| {
+        assert_eq!(
+            label_of(main.cx, HEADING_ID).as_deref(),
+            Some("Session unavailable — host isn't running Farhelm")
+        );
+        assert_eq!(
+            label_of(main.cx, EXPLANATION_ID).as_deref(),
+            Some(
+                "Farhelm isn't running on this host. Choose Update from its menu in Hosts to start it."
+            )
+        );
+        assert!(label_of(main.cx, DETAIL_ID).unwrap().contains(error));
+        assert!(!main.cx.update(|_, cx| pane.read(cx).spinner.is_some()));
+    };
+    check(&mut main);
+    let running = progress(&[run(2, ProvisioningOperation::Update, RunStatus::Running)]);
+    main.helm.push(CollectionChanges {
+        collection: running.collection,
+        meta: running.meta,
+        upsert: running.entries,
+        remove: Vec::new(),
+    });
+    test_support::settle(main.cx);
+    assert!(drawn(main.cx, "host-attention-progress-2"));
+    check(&mut main);
+}
+
 /// A provider answer can change without any change in connection progress or the
 /// session listing. The card must stop its animation immediately, keep the diagnostic
 /// and last-known status, and resume ordinary advice when the answer is withdrawn.
