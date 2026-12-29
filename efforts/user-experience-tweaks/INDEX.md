@@ -2,7 +2,7 @@
 
 [Effort brief](../user-experience-tweaks.md)
 
-- [Agent commands](#agent-commands) (10)
+- [Agent commands](#agent-commands) (9)
 - [Agent setup and restart](#agent-setup-and-restart) (12)
 - [Checkouts and trash](#checkouts-and-trash) (10)
 - [Containers and sandboxes](#containers-and-sandboxes) (22)
@@ -44,10 +44,6 @@
 - [`second-supervisor-refusal-cites-spec-file.md`](second-supervisor-refusal-cites-spec-file.md) — Running
   `farhelm supervisor run` where Farhelm's service already runs warns about "starting read-only" and fails by citing a
   specification file that users do not have, instead of saying that nothing needs doing.
-
-- [`command-refusals-use-launcher-words.md`](command-refusals-use-launcher-words.md) — `--agent claude --yolo` is
-  refused with "the launcher is on the agent launch kind", and `--command … --agent bash` with "Choose one on the Agent
-  tab", without naming the option that would work.
 
 - [`template-host-refusal-omits-host-option.md`](template-host-refusal-omits-host-option.md) — After a host is set up
   afresh, an agent using a template pinned to it gets "its host names an install no host here has", without learning

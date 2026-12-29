@@ -25,8 +25,9 @@ parts; the GUI launcher's own rules are the launcher parts.
 - R-3R2PJ: For a command launch, a custom agent declaration supplies the YOLO answer; otherwise `--yolo`, `--no-yolo` or
   a template does.
 - R-HVVWM: Templates apply first, in order, then the other flags act as further edits.
-- R-64YSH: CLI launches are validated exactly like GUI launches with the same field-naming refusals; remembered GUI
-  defaults never fill a gap.
+- R-64YSH: CLI launches are validated by the same rules as GUI launches. A refused flag or template is named in
+  command-line terms, a template together with its field. Checks on the assembled launch keep the shared field names.
+  Remembered GUI defaults never fill a gap.
 - R-RWJSJ: A verb-required flag (`--cwd`, target host) may be omitted when an applied template sets it; an explicit flag
   wins except that a separate `--host` is refused when the templates in order end on a sandbox or container. Tell the
   agent to check `farhelm agent sessions` if an earlier attempt might have succeeded, then omit `--host` and

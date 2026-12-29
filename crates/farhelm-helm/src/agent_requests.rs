@@ -3850,6 +3850,7 @@ async fn write_template_for_agent(
             return Err(crate::custom_agents::unknown_agent(id, &registered));
         }
     }
+    let agent_given = fields.agent.is_some();
     let before = find_template(state, &name).await?;
     let mut template = match (&before, create) {
         (Some(_), true) => {
@@ -3976,6 +3977,43 @@ async fn write_template_for_agent(
             .map(|issue| template_save_remedy(issue, create, &template.fields, &catalog))
             .collect::<Vec<_>>();
         return Err(crate::sessions::invalid_request(remedies.join(". ")));
+    }
+    // Reword just the shape check's command declaration error. Keep it
+    // after the combined save remedies (R-D3VJ6), even on a shortcut edit.
+    if (template.fields.kind == Some(farhelm_proto::launcher::LauncherKind::Command)
+        || template.fields.sets_command_fields())
+        && let Some(problem) = template
+            .fields
+            .agent
+            .and_then(crate::agent_launch::command_agent_problem)
+    {
+        let remedy = match &before {
+            None => {
+                "To create a shell or agent template, leave out the command options. \
+                 To create a command template instead, choose a supported --agent, or omit --agent and remove \
+                 {farhelm_args} and any resume command."
+            }
+            // Omitting --agent preserves the old declaration, including a
+            // retired or undeclarable one that would fail on the next try.
+            Some(old)
+                if agent_given
+                    && old.fields.agent.is_none_or(|a| {
+                        a.unoffered_reason().is_none() && a.declarable_by_command()
+                    }) =>
+            {
+                "Choose a supported --agent or edit the template in Templates. \
+                 For other edits, leave out --agent to keep the saved choice."
+            }
+            Some(_) => "Choose a supported --agent or edit the template in Templates.",
+        };
+        let declaration = if agent_given {
+            "A command template cannot declare it with --agent."
+        } else {
+            "The saved agent type cannot be used in a command template."
+        };
+        return Err(crate::sessions::invalid_request(format!(
+            "{problem}. {declaration} {remedy}"
+        )));
     }
     farhelm_proto::launcher::check_template_shape(&template)
         .map_err(crate::sessions::invalid_request)?;
@@ -17449,7 +17487,8 @@ mod tests {
     /// approval card in front of the user and store a template that application refuses on every use (R-MDN9D,
     /// R-YHNGN). Specified: with approval required and the desktop app attached, a create declaring
     /// Antigravity (Farhelm) or Bash beside a command, and an edit adding Antigravity (Farhelm) to a stored command
-    /// template, are refused as invalid requests in application's words, with no card shown and the store unchanged.
+    /// template, are refused with CLI remedies, no card and no store change. A bad folder still gets its own
+    /// remedy first, since the declaration belongs to the later shape check (R-D3VJ6).
     #[farhelm_testtrace::test]
     async fn agent_template_writes_refuse_an_undeclarable_command_agent_before_any_card() {
         use farhelm_proto::LaunchHarness;
@@ -17480,7 +17519,9 @@ mod tests {
                     fields: command(LaunchHarness::AntigravityAcp),
                     host: None,
                 },
-                "Antigravity (Farhelm) runs only as an agent launch. Choose it on the Agent tab.",
+                "Antigravity (Farhelm) runs only as an agent launch. A command template cannot declare it with --agent. \
+                 To create a shell or agent template, leave out the command options. To create a command template instead, choose a supported --agent, or omit --agent and remove \
+                 {farhelm_args} and any resume command.",
             ),
             (
                 AgentVerb::TemplateCreate {
@@ -17489,7 +17530,9 @@ mod tests {
                     fields: command(LaunchHarness::Bash),
                     host: None,
                 },
-                "Bash and Zsh are shell session types. Choose one on the Agent tab.",
+                "Bash is a shell. A command template cannot declare it with --agent. \
+                 To create a shell or agent template, leave out the command options. To create a command template instead, choose a supported --agent, or omit --agent and remove \
+                 {farhelm_args} and any resume command.",
             ),
             (
                 AgentVerb::TemplateEdit {
@@ -17502,11 +17545,69 @@ mod tests {
                         ..Default::default()
                     },
                 },
-                "Antigravity (Farhelm) runs only as an agent launch. Choose it on the Agent tab.",
+                "Antigravity (Farhelm) runs only as an agent launch. A command template cannot declare it with --agent. \
+                 Choose a supported --agent or edit the template in Templates. \
+                 For other edits, leave out --agent to keep the saved choice.",
             ),
         ];
         for (verb, reason) in writes {
             refused_template_write(&h, origin, verb, &[reason]).await;
+        }
+        let bad_folder = AgentVerb::TemplateCreate {
+            name: "relative".into(),
+            fields: TemplateFields {
+                destination: Some(farhelm_proto::launcher::TemplateDestination::Folder(
+                    "./api".into(),
+                )),
+                ..command(LaunchHarness::Bash)
+            },
+            host: None,
+            shortcuts: Default::default(),
+        };
+        let refusal = refused_template_write(&h, origin, bad_folder, &["--cwd"]).await;
+        assert!(!refusal.contains("--agent"), "{refusal}");
+    }
+
+    /// Omitting --agent cannot repair an old, invalid declaration. Even
+    /// changing only the title rechecks it. Point both edits to a supported
+    /// agent or the Templates dialog, where the command is visible.
+    #[farhelm_testtrace::test]
+    async fn an_invalid_saved_command_agent_needs_repair_even_on_a_title_edit() {
+        use farhelm_proto::LaunchHarness;
+        use farhelm_proto::launcher::{LaunchTemplate, LauncherKind, TemplateFields};
+        let (h, origin) = template_fleet().await;
+        let legacy = LaunchTemplate {
+            name: "legacy".into(),
+            fields: TemplateFields {
+                kind: Some(LauncherKind::Command),
+                agent: Some(LaunchHarness::Bash),
+                command: Some("tool".into()),
+                ..Default::default()
+            },
+        };
+        h.store.put_launch_template(legacy.clone()).await.unwrap();
+        assert_eq!(h.store.launch_templates().await.unwrap(), [legacy]);
+        for agent in [None, Some(LaunchHarness::AntigravityAcp)] {
+            let fields = TemplateFields {
+                name: Some("Review".into()),
+                agent,
+                ..Default::default()
+            };
+            let refusal = refused_template_write(
+                &h,
+                origin,
+                edit_template("legacy", fields, Default::default()),
+                &[
+                    if agent.is_some() {
+                        "A command template cannot declare"
+                    } else {
+                        "The saved agent type cannot be used"
+                    },
+                    "Choose a supported --agent or edit the template in Templates.",
+                ],
+            )
+            .await;
+            assert!(!refusal.contains("leave out --agent"), "{refusal}");
         }
     }
 

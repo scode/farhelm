@@ -1188,15 +1188,18 @@ struct LaunchEditFlags {
     /// Use --yolo if either the start or resume command bypasses safety checks.
     #[arg(long, value_name = "CMD")]
     command: Option<String>,
+    /// For --command launches only. For an agent launch, use
+    /// --permissions yolo if the agent supports it.
     /// The start or resume command bypasses approval, classifier, AI reviewer and sandbox
     /// safety checks. Farhelm takes your word for it. On launch, this overrides
     /// the templates' answer for both commands, including any from a template.
     /// On template create and edit, it sets the template's answer for both commands.
     #[arg(long, conflicts_with = "no_yolo")]
     yolo: bool,
-    /// Every command retains a safety check that can refuse or ask. On launch,
-    /// this overrides the templates' answer for both start and resume, including
-    /// any command from a template. On template create and edit, it sets the
+    /// For --command launches only. Every command retains a safety check that
+    /// can refuse or ask. On launch, this overrides the templates' answer for
+    /// both start and resume, including any command from a template.
+    /// On template create and edit, it sets the
     /// template's answer for its own commands. A custom agent rules out --no-yolo.
     #[arg(long)]
     no_yolo: bool,

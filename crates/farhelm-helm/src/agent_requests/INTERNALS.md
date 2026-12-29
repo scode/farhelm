@@ -17,7 +17,8 @@ verbs write, and the dormant running-agent prompt path. What callers and agents 
 **Resolving creates**
 
 - R-WKNSN: The helm applies the templates, then the flags, to an empty launcher using the same `apply_template` as the
-  GUI, so the CLI and `tl:` agree. A flag refusal names the flag.
+  GUI, so the CLI and `tl:` agree. A refused flag or template is named in command-line terms, not the GUI's launcher or
+  tab terms.
 - R-4DWBD: A CLI-resolved launch is validated by the same `sessions::resolve_launch_request` as a REST create.
 - R-WGTQK: A managed-checkout agent create completes keyed recovery, then previews a Base name; only a supervisor-reply
   Conflict advances the name (exceptions in detail).
@@ -120,8 +121,9 @@ test:crates/farhelm-helm/src/agent_requests.rs::agent_intent_keys_are_scoped_to_
 ### R-WKNSN: One template application
 
 The helm uses `apply_templates` for the named templates and `apply_template` for the flags (R-RWJSJ). The former calls
-the latter for each template, as the GUI does. A flag refusal reads like `--model applies to an agent launch ...` rather
-than naming an unnamed template.
+the latter for each template, as the GUI does. A flag refusal names the flag rather than an unnamed template. For wrong
+launch kind or an undeclarable command agent, the CLI uses the shared refusal constants and `command_agent_refusal` to
+phrase the refusal in command-line terms rather than GUI launcher or tab terms.
 
 Why: so the CLI and `tl:` cannot disagree about what a template means.
 

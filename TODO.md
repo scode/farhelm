@@ -229,13 +229,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   double-escaped Send test refusals with actionable advice. Effort: `efforts/user-experience-tweaks.md`. Plan:
   `plans/queue/settings-and-ntfy-ux.md`.
 
-- **Agent CLI pre-approval validation and spawn manual.** Include `farhelm spawn` in the agent manual's generated
-  command list, note the 30-minute post-approval build wait and `farhelm agent sessions` on stderr when creating a new
-  sandbox or container, refuse relative or `~user` folders and known-working restarts before showing an approval card
-  (naming `--stop-if-running` on both early and late restart refusals), and replace app-launcher wording in command-line
-  launch and template refusals with CLI flag remedies. Effort: `efforts/user-experience-tweaks.md`. Plan:
-  `plans/queue/agent-cli-ergonomics.md`.
-
 - **Improve voice dictation pill feedback and withheld-send notices.** Keep the microphone menu open while choosing a
   replacement device (and keep actionable microphone/permission errors readable), avoid showing an empty level bar under
   Reduce Motion or in an inactive window, and tell the user whenever a dictated prompt is inserted without being sent.
