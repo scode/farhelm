@@ -110,6 +110,145 @@ consequences.
 - [`cross-project-pending-host-name.md`](cross-project-pending-host-name.md) — A rare name collision after forgetting a
   host can delete that old sandbox and its sessions while leaving the intended sandbox untracked.
 
+- [`trailing-click-begun-restart-authorize-stop.md`](trailing-click-begun-restart-authorize-stop.md) — Work that starts
+  while the user holds Restart can be stopped when the button is released. The user began the click before the stop
+  warning appeared.
+
+- [`trailing-clear-cache-promises-sessions-trash.md`](trailing-clear-cache-promises-sessions-trash.md) — Settings
+  assures users that clearing a host's cache leaves sessions and Trash alone. On upgrades a working checkout made by an
+  earlier Farhelm inside a ready checkout can still be removed with it.
+
+- [`trailing-trash-delete-all-rebuilds-checkout.md`](trailing-trash-delete-all-rebuilds-checkout.md) — If Trash
+  refreshes before Delete all opens its question, different checkouts could be deleted under identical totals. The
+  timing of that substitution remains unverified.
+
+- [`trailing-ctrl-cancel-turn-commands-blocking.md`](trailing-ctrl-cancel-turn-commands-blocking.md) — With a blocking
+  question put away, Ctrl+C in the empty editor should leave work alone. If the agent withdraws that question before the
+  screen updates, the press can stop its turn and end running commands.
+
+- [`trailing-guarded-desktop-stop-accept-turn.md`](trailing-guarded-desktop-stop-accept-turn.md) — Stopping an idle
+  direct agent without confirming work can end a prompt the session accepts while Stop is pending.
+
+- [`trailing-stop-card-drop-zero-tab.md`](trailing-stop-card-drop-zero-tab.md) — A user can read that Stop will refuse
+  to close tabs, scroll down to read about permissions, and approve after a tab opens. The changed warning can stay
+  offscreen while Allow becomes active and closes the new tab.
+
+- [`trailing-save-remove-newly-recreated-template.md`](trailing-save-remove-newly-recreated-template.md) — A user saving
+  edits under a free name after the original disappeared can unknowingly replace and remove a new template recreated
+  under the original name.
+
+- [`trailing-enter-launch-agent-higher-permissions.md`](trailing-enter-launch-agent-higher-permissions.md) — A quick
+  keyboard selection and launch can start an agent before the user sees its higher permission level.
+
+- [`trailing-first-enter-leave-higher-mode.md`](trailing-first-enter-leave-higher-mode.md) — On a scrolled launcher,
+  choosing the first agent can leave its higher permissions below the visible area. Pressing Enter again can launch
+  without the user seeing the new mode.
+
+- [`trailing-following-agent-advice-deletes-legacy.md`](trailing-following-agent-advice-deletes-legacy.md) — An agent
+  following the edit refusal can delete a template whose original name cannot be re-entered through the CLI or editor,
+  breaking references to it.
+
+- [`trailing-restart-discard-recoverable-scrollback-restored.md`](trailing-restart-discard-recoverable-scrollback-restored.md)
+  — After restoring a backup, restarting an agent before restarting the supervisor can permanently lose terminal output
+  that a supervisor restart would recover.
+
+- [`trailing-wayland-attach-different-file-first.md`](trailing-wayland-attach-different-file-first.md) — Copying a file
+  from a root-level folder named with a letter followed by a vertical bar can attach the corresponding file under a
+  colon spelling instead, or fail to find the file.
+
+- [`trailing-manual-uninstall-says-delete-preview.md`](trailing-manual-uninstall-says-delete-preview.md) — If another
+  folder now occupies the selected app's old location, the new instructions tell the user to delete that folder after
+  restarting.
+
+- [`trailing-later-rebuild-delete-snapshot-already.md`](trailing-later-rebuild-delete-snapshot-already.md) — A user can
+  save a snapshot as a recipe’s base while another recipe’s build is finishing. Rebuilding that other recipe later can
+  permanently delete the saved base.
+
+- [`trailing-held-cancel-discards-resumed-speech.md`](trailing-held-cancel-discards-resumed-speech.md) — Holding Cancel
+  while a microphone change reopens a recording could discard speech added after the switch. This requires the button to
+  stay visible throughout the hold.
+
+- [`trailing-stop-end-older-live-shell.md`](trailing-stop-end-older-live-shell.md) — Stop can warn about one open tab
+  and kill two, including work in a previously used tab that temporarily vanished from the list.
+
+- [`trailing-automatic-cleanup-end-live-adopted.md`](trailing-automatic-cleanup-end-live-adopted.md) — A temporary
+  disconnect followed by a missing socket can cause Farhelm to terminate a shell and its work on its own while the
+  original host is still alive.
+
+- [`trailing-clearing-blank-screen-evicts-resize.md`](trailing-clearing-blank-screen-evicts-resize.md) — After shrinking
+  a full terminal onto a blank last row, a program clearing the already blank screen can permanently discard older
+  output. Reconnecting can make lines disappear.
+
+- [`trailing-repeated-primary-screen-redraws-across.md`](trailing-repeated-primary-screen-redraws-across.md) — Older
+  output kept during resizing can disappear on supervisor restart even when the entire checkpoint fits and no output
+  scrolled.
+
+- [`trailing-quit-lose-saved-queued-prompt.md`](trailing-quit-lose-saved-queued-prompt.md) — A user can lose an entire
+  queued message without a quit warning. Codex has refused it, the host saved only its ID and the app still treats it as
+  safely queued.
+
+- [`trailing-child-permission-waits-hide-active.md`](trailing-child-permission-waits-hide-active.md) — When the only
+  child waits for approval, the main agent can still take a new task and work on it. Restart can kill that work without
+  asking. A sandbox can also suspend mid-task.
+
+- [`trailing-cancelling-quit-tunnel-warning-expires.md`](trailing-cancelling-quit-tunnel-warning-expires.md) — When an
+  approval expires behind the Quit question, cancelling Quit can leave the next Enter on Discard for a kept recording.
+
+- [`trailing-early-tunnel-expiry-leave-enter.md`](trailing-early-tunnel-expiry-leave-enter.md) — If a tunnel request
+  disappears right after its warning opens, a fresh Enter can confirm the underlying destructive question instead of
+  cancelling it.
+
+- [`trailing-first-uncovered-frame-leave-focus.md`](trailing-first-uncovered-frame-leave-focus.md) — A change while
+  dismissing an approval warning can leave Enter on an action that now drops unfinished work.
+
+- [`trailing-held-stop-acquire-consent-close.md`](trailing-held-stop-acquire-consent-close.md) — With confirmations
+  skipped, pressing Stop when no shell tab is listed and releasing after a late tab appears can stop that shell too.
+
+- [`trailing-queued-focus-request-whose-target.md`](trailing-queued-focus-request-whose-target.md) — If the control a
+  screen reader asked for disappears before the app handles the request, a racing Enter can still confirm the question
+  that kept focus.
+
+- [`trailing-held-save-again-overwrite-newly.md`](trailing-held-save-again-overwrite-newly.md) — Someone pressing Save
+  again to restore a deleted custom agent can overwrite a different registration that arrived while the button was down,
+  losing its command and options.
+
+- [`trailing-completed-replacement-clear-receive-held.md`](trailing-completed-replacement-clear-receive-held.md) — A
+  message typed during a clear that fails can be sent automatically into a different viewer's new conversation.
+
+- [`trailing-reboot-during-catch-up-loses.md`](trailing-reboot-during-catch-up-loses.md) — If a host reboots after
+  sending the queue but before finishing reconnect, the interruption card can omit the latest messages and offer stale
+  ones instead.
+
+- [`trailing-recording-delivered-history-loses-local.md`](trailing-recording-delivered-history-loses-local.md) — Edit a
+  recalled prompt while a voice upload finishes and Farhelm can delete the saved recording even though the audio never
+  reached the current draft. Quitting then loses the in-app way back to it.
+
+- [`trailing-cancelling-composition-upload-turn-returned.md`](trailing-cancelling-composition-upload-turn-returned.md) —
+  A file upload finishing while the user composes text after a returned /clear message can make Enter start a new
+  conversation after the user cancels composition. That can erase other undelivered prompts.
+
+- [`trailing-replace-silently-strand-writing-added.md`](trailing-replace-silently-strand-writing-added.md) — Start
+  Replace on a live agent with an empty editor. While the new session starts, the old one still accepts writing. On
+  success that new draft becomes inaccessible without a warning.
+
+- [`trailing-earlier-draft-consent-covers-completely.md`](trailing-earlier-draft-consent-covers-completely.md) — After
+  confirming loss of a draft, the user can clear it and compose another before answering the permission question. That
+  answer can discard the new writing without a fresh loss warning.
+
+- [`trailing-quit-warns-waiting-clone-message.md`](trailing-quit-warns-waiting-clone-message.md) — A user who cancels
+  Quit to save an edited first message can be unable to find the launcher it refers to.
+
+- [`trailing-replace-accept-held-click-began.md`](trailing-replace-accept-held-click-began.md) — If Restart becomes
+  available while the mouse is down, releasing Replace can delete the session and its new resume link without a fresh
+  press.
+
+- [`trailing-second-cold-supervisor-start-restored.md`](trailing-second-cold-supervisor-start-restored.md) — With Skip
+  session confirmations enabled, a second supervisor start can let Delete end a restored chat without the promised
+  warning before that chat has reported its first status.
+
+- [`trailing-recovered-chat-restart-stop-newly.md`](trailing-recovered-chat-restart-stop-newly.md) — A chat that starts
+  background work while Restart is checking its saved conversation can have that work stopped without permission.
+
 ## High priority: material UX degradation
 
 - [`cjk-punctuation-joins-printed-links.md`](cjk-punctuation-joins-printed-links.md) — `URLS` and `SENTENCE_END`
@@ -799,6 +938,64 @@ consequences.
 - [`key-warning-misses-new-build.md`](key-warning-misses-new-build.md) — A user can leave a key warning open, build
   another recipe with the old key, then save the replacement without hearing that the new snapshot too may keep costing
   money and be beyond Farhelm's reach.
+
+- [`trailing-restart-replace-wake-billed-sandbox-one.md`](trailing-restart-replace-wake-billed-sandbox-one.md) — A
+  sandbox can start billing again when a user answers the launch question before the screen shows that it fell asleep.
+
+- [`trailing-held-launch-press-send-changed.md`](trailing-held-launch-press-send-changed.md) — Editing a command while
+  holding down Launch without can start the edited command on release without a fresh press.
+
+- [`trailing-held-cancel-browsing-press-discard.md`](trailing-held-cancel-browsing-press-discard.md) — Releasing Cancel
+  browsing can discard an unsent prompt and the rest of the setup.
+
+- [`trailing-silent-early-ssh-exit-falsely.md`](trailing-silent-early-ssh-exit-falsely.md) — Delete can forget an older
+  container while leaving it and its processes on the host if the login shell exits silently with status 1 before
+  running the check.
+
+- [`trailing-releasing-original-hold-ten-minutes.md`](trailing-releasing-original-hold-ten-minutes.md) — A recording
+  that has already filled its ten minutes can still go to the agent when the user lets go, instead of waiting for a new
+  Send.
+
+- [`trailing-delayed-microphone-preference-reply-start.md`](trailing-delayed-microphone-preference-reply-start.md) —
+  Choose a microphone on an interrupted recording, then Continue and cancel before that choice finishes saving. Farhelm
+  can turn the microphone back on hands-free after cancellation.
+
+- [`trailing-queue-include-file-finished-uploading.md`](trailing-queue-include-file-finished-uploading.md) — Pressing
+  Queue while an upload is pending can send a different message when the mouse comes up, including files or dictated
+  text added after the press.
+
+- [`trailing-ctrl-silently-misses-running-turn.md`](trailing-ctrl-silently-misses-running-turn.md) — During a running
+  Codex turn, pressing Ctrl+C just after sending a message can leave work running while the app acts as though it asked
+  the turn to stop.
+
+- [`trailing-retained-named-create-open-conversation.md`](trailing-retained-named-create-open-conversation.md) — After a
+  failed launch leaves a Codex host behind, another session can resume the same chat. Recovering the first launch can
+  then put two agents on that conversation.
+
+- [`trailing-replay-let-older-command-progress.md`](trailing-replay-let-older-command-progress.md) — After reconnecting,
+  a background command can make Farhelm think the agent read a new message. If the agent then exits, the user misses the
+  delivery warning and the separate recoverable copy.
+
+- [`trailing-quit-directs-users-deleted-source.md`](trailing-quit-directs-users-deleted-source.md) — After dismissing a
+  failed launch notice and deleting the original session, users can keep getting an exit warning whose recovery
+  instructions cannot retrieve their writing.
+
+- [`trailing-pasting-prompt-panic-added-caret.md`](trailing-pasting-prompt-panic-added-caret.md) — The desktop can quit
+  during an ordinary paste in a launcher or template prompt with multiple cursors.
+
+- [`trailing-deferred-replay-abandons-clear-hide.md`](trailing-deferred-replay-abandons-clear-hide.md) — A later host
+  loss might suppress the last chat ID after an interrupted clear.
+
+- [`trailing-earlier-host-displace-newer-unsaved.md`](trailing-earlier-host-displace-newer-unsaved.md) — After
+  overlapping recovery failures a plain restart might resume an older chat without offering a choice.
+
+- [`trailing-failed-named-restart-let-plain.md`](trailing-failed-named-restart-let-plain.md) — If a chat reports its new
+  conversation while a named restart is starting, and that restart fails to open a conversation, plain Restart can
+  silently resume the older saved one.
+
+- [`save-as-template-ignores-later-edits.md`](save-as-template-ignores-later-edits.md) — With Save as template open the
+  launcher can still be edited, but the panel keeps the old values: choosing the recipe it asks for changes nothing, and
+  Save stores the earlier choices (`templates/save.rs:36`).
 
 ## Other: correctness, diagnostics, cleanup, or convenience
 
@@ -2205,10 +2402,6 @@ consequences.
 - [`save-as-template-discards-launch.md`](save-as-template-discards-launch.md) — Save as template sits beside Launch,
   but a successful save closes the launcher, drops the form with any unticked values and opens Templates, so the user
   has to build the launch again (`launcher/view/save.rs:117`).
-
-- [`save-as-template-ignores-later-edits.md`](save-as-template-ignores-later-edits.md) — With Save as template open the
-  launcher can still be edited, but the panel keeps the old values: choosing the recipe it asks for changes nothing, and
-  Save stores the earlier choices (`templates/save.rs:36`).
 
 - [`save-as-template-misreports-broken-flags.md`](save-as-template-misreports-broken-flags.md) — With an unclosed quote
   in the custom permission flags, Save as template lists just 'Custom' and then refuses with 'Custom permissions need
@@ -4936,3 +5129,1268 @@ consequences.
 
 - [`upload-prefix-ack-test.md`](upload-prefix-ack-test.md) — The upload test can miss a failure to handle excess bytes
   after a successful write. Current production code checks the cumulative size.
+
+- [`trailing-cancellation-test-miss-late-data.md`](trailing-cancellation-test-miss-late-data.md) — A broken cancellation
+  can pass the new test if the second download runs first.
+
+- [`trailing-held-ssh-re-run-skip.md`](trailing-held-ssh-re-run-skip.md) — A Re-run press begun while setup still asks
+  can install without a question if the previous setup’s preference save lands during that press.
+
+- [`trailing-restart-replace-wake-billed-sandbox.md`](trailing-restart-replace-wake-billed-sandbox.md) — A sandbox can
+  suspend while the user edits lower fields. Restart or Replace can then restart billing without showing the change
+  beside the button.
+
+- [`trailing-held-ssh-remove-click-inherit.md`](trailing-held-ssh-remove-click-inherit.md) — A press begun while removal
+  still asks could forget an SSH host without a question if an earlier permanent choice takes effect before release.
+
+- [`trailing-trash-hides-last-deleting-hosts.md`](trailing-trash-hides-last-deleting-hosts.md) — Delete all can still
+  leave some machines out of the help a sighted user sees, especially when a previous failure also needs attention.
+
+- [`trailing-snapshot-contract-promises-typed-error.md`](trailing-snapshot-contract-promises-typed-error.md) — The rules
+  give conflicting answers about whether an unusual saved screen should reopen or show as unavailable.
+
+- [`trailing-update-rules-miss-supervisor-starts.md`](trailing-update-rules-miss-supervisor-starts.md) — A host silent
+  when Update is chosen can still have its update stopped before installation if its supervisor starts answering. The
+  new text says only the end of the run can catch the mismatch.
+
+- [`trailing-agent-approval-rules-promise-detect.md`](trailing-agent-approval-rules-promise-detect.md) — If someone
+  changes a host address and then puts it back while an agent waits for approval, the approved removal can still
+  proceed. The revised rules say a retarget during that wait will cause a refusal.
+
+- [`trailing-sandbox-progress-test-misses-repeated.md`](trailing-sandbox-progress-test-misses-repeated.md) — A screen
+  reader could repeat the current step on each progress update without the test noticing.
+
+- [`trailing-sign-replaces-host-busy-explanation.md`](trailing-sign-replaces-host-busy-explanation.md) — During a
+  pending retry, starting a session elsewhere can make Sign in say to wait for that launch even though the host itself
+  is still busy.
+
+- [`trailing-disconnect-erase-proof-deletion-tunnel.md`](trailing-disconnect-erase-proof-deletion-tunnel.md) — After a
+  lost deletion reply, the host can confirm the session is gone and then disconnect, leaving its local port listening
+  until another complete list or shutdown.
+
+- [`trailing-shutdown-skip-awaiting-listeners-already.md`](trailing-shutdown-skip-awaiting-listeners-already.md) — If
+  Farhelm quits during automatic cleanup, host connections can shut down before local tunnel tasks finish.
+
+- [`trailing-review-host-refusal-persists-add.md`](trailing-review-host-refusal-persists-add.md) — After Review host
+  asks the user to close an unrelated dialog, its message can stay over a new dialog without a new press.
+
+- [`trailing-lost-delete-test-check-port.md`](trailing-lost-delete-test-check-port.md) — The new test can report a
+  failure even if the tunnel shuts down correctly.
+
+- [`trailing-stale-answer-press-start-ssh.md`](trailing-stale-answer-press-start-ssh.md) — Someone trying to open a
+  waiting sign-in question can instead start a new connection attempt.
+
+- [`trailing-shared-cargo-targets-make-provisioning.md`](trailing-shared-cargo-targets-make-provisioning.md) — A local
+  test can pass against another checkout’s build, or fail because the two builds differ, when workspaces share build
+  output.
+
+- [`trailing-moved-update-tests-pass-restarting.md`](trailing-moved-update-tests-pass-restarting.md) — A broken update
+  that leaves the old supervisor running could pass the checks intended to prove that a session survives a restart.
+
+- [`trailing-direct-local-test-stops-checking.md`](trailing-direct-local-test-stops-checking.md) — On a runner with
+  working SSH to localhost, an accidental SSH call during a local update can go unnoticed.
+
+- [`trailing-late-setup-update-refusal-dismiss.md`](trailing-late-setup-update-refusal-dismiss.md) — Hosts can briefly
+  offer a remedy, then reconnect on its own and make that choice unavailable or refuse a press.
+
+- [`trailing-remove-omits-loss-pending-blocked.md`](trailing-remove-omits-loss-pending-blocked.md) — Removing and
+  re-adding a host brings back its sessions without the indication that an agent was waiting for help. Neither removal
+  question mentions that loss.
+
+- [`trailing-unmarked-binary-ssh-overflow-follows.md`](trailing-unmarked-binary-ssh-overflow-follows.md) — A login that
+  runs a fixed command and sends more than 64 KiB of binary output can send the user looking for text in shell startup
+  files.
+
+- [`trailing-repeated-lingering-warning-appears-twice.md`](trailing-repeated-lingering-warning-appears-twice.md) — If an
+  Update encounters the same logout problem as an earlier successful setup and then fails to connect, Hosts shows the
+  same advice and administrator command twice.
+
+- [`trailing-attention-test-passes-warning-never.md`](trailing-attention-test-passes-warning-never.md) — A regression
+  that silently drops the flash when setup finishes with a warning can pass the test named for that cue.
+
+- [`trailing-import-pass-live-check-conflict.md`](trailing-import-pass-live-check-conflict.md) — Unverified after
+  investigation. If a host reports an identity conflict while an import is already in progress, the configuration can
+  still be replaced. The rules leave unclear which operation wins.
+
+- [`trailing-first-contact-duplicate-leaves-no.md`](trailing-first-contact-duplicate-leaves-no.md) — If the local host
+  was first seen under an SSH entry, removing that entry and unsuccessfully retrying the local connection can let an
+  import through before the host reconnects.
+
+- [`trailing-dismiss-erase-newly-arrived-upload.md`](trailing-dismiss-erase-newly-arrived-upload.md) — When a second
+  upload finishes just as the user dismisses an older message, the only displayed location of the second file can
+  disappear before it reaches the screen.
+
+- [`trailing-confirmed-shell-close-leave-copy.md`](trailing-confirmed-shell-close-leave-copy.md) — After a successful
+  shell close with a missing or stale session listing, a pending file copy can still replace the clipboard without a
+  cancellation notice.
+
+- [`trailing-switching-sessions-let-departing-terminal.md`](trailing-switching-sessions-let-departing-terminal.md) —
+  Switch away from a normal terminal just as its file copy completes and the clipboard can still change after the
+  switch, without a cancellation notice.
+
+- [`trailing-end-clear-tall-download-result.md`](trailing-end-clear-tall-download-result.md) — Jumping to the end of
+  Downloads and closing can discard a result when only the tail of its message was ever visible.
+
+- [`trailing-import-warns-about-recent-remote.md`](trailing-import-warns-about-recent-remote.md) — Even importing the
+  same machine's own export removes reusable remote launch choices. The new warning only mentions recent folders and
+  session organization.
+
+- [`trailing-clear-cache-show-two-identical.md`](trailing-clear-cache-show-two-identical.md) — A remote host can have
+  the same visible name as the local computer. Settings gives no way to tell their Clear cache buttons or results apart,
+  so someone can clear the wrong host and slow its next checkout.
+
+- [`trailing-confirmed-shell-closure-leave-background.md`](trailing-confirmed-shell-closure-leave-background.md) — Files
+  can keep uploading after their shell tab has closed, including files still queued. The interruption report may never
+  appear.
+
+- [`trailing-hidden-main-terminal-retains-animation.md`](trailing-hidden-main-terminal-retains-animation.md) — Switching
+  to a shell while the main terminal is reconnecting can leave Farhelm running an animation timer for an invisible
+  spinner even after the host says the session needs repair.
+
+- [`trailing-successful-session-delete-replace-leave.md`](trailing-successful-session-delete-replace-leave.md) — If
+  Farhelm deletes a session but cannot update its cached list, remaining files can still be sent and reported as
+  ordinary failures instead of being stopped and identified as unsent.
+
+- [`trailing-explicitly-chosen-unattached-tab-defers.md`](trailing-explicitly-chosen-unattached-tab-defers.md) — If the
+  user selects a shell beyond the 32 attached tabs and another shell with an upload closes, Farhelm gives no
+  interruption report until the user changes tabs or sessions.
+
+- [`trailing-direct-agent-startup-refusals-blame.md`](trailing-direct-agent-startup-refusals-blame.md) — A direct agent
+  that fails to start can still send the user looking for a terminal problem.
+
+- [`trailing-linux-desktop-startup-lost-applicable.md`](trailing-linux-desktop-startup-lost-applicable.md) — A Linux
+  user starting a standalone desktop build without its companion binary gets only a Mac reinstall command as a remedy.
+
+- [`trailing-listed-host-take-over-promises.md`](trailing-listed-host-take-over-promises.md) — The confirmation says any
+  credential set to None is removed, although a failed delivery can leave the previous copy in place.
+
+- [`trailing-setup-failure-remove-inline-ssh.md`](trailing-setup-failure-remove-inline-ssh.md) — In Add host or an
+  address change, a timed-out question can disappear while the user is still typing instead of waiting for dismissal.
+
+- [`trailing-reconnect-now-invite-retry-disabled.md`](trailing-reconnect-now-invite-retry-disabled.md) — Keeping the
+  pointer or keyboard focus on Reconnect now across a state change can leave the user reading the opposite advice from
+  what the button actually does.
+
+- [`trailing-deadline-window-treat-answer-accepted.md`](trailing-deadline-window-treat-answer-accepted.md) — An answer
+  submitted just in time can close the question normally even though the host times out and requires signing in again.
+
+- [`trailing-reconnection-delete-button-say-destroy.md`](trailing-reconnection-delete-button-say-destroy.md) — A user
+  reviewing a deletion can see the new session-only confirmation alongside help that still says the whole environment
+  will be deleted.
+
+- [`trailing-holding-dismiss-across-removal-failure.md`](trailing-holding-dismiss-across-removal-failure.md) — Pressing
+  Dismiss on progress and releasing after the host reports failure can remove the new alert without a separate press.
+
+- [`trailing-disconnect-test-checks-container-actor.md`](trailing-disconnect-test-checks-container-actor.md) — The test
+  can pass even if disconnecting during Forget leaves the container connection running.
+
+- [`trailing-shell-tab-awaiting-cleanup-unconfirmed.md`](trailing-shell-tab-awaiting-cleanup-unconfirmed.md) — After
+  Farhelm fails to confirm a shell tab closed, reopening it can suggest trying Reconnect shortly even though Farhelm
+  will only keep trying to close it.
+
+- [`trailing-shell-tabs-discard-lasting-refusal.md`](trailing-shell-tabs-discard-lasting-refusal.md) — A shell tab
+  needing repair looks like any other stopped connection. Its reason and manual Reconnect remain available, but the
+  promised Session unavailable heading never appears.
+
+- [`trailing-main-terminal-keep-telling-user.md`](trailing-main-terminal-keep-telling-user.md) — After the folder is
+  fixed, reconnecting can keep showing the old folder problem and repair instructions if the terminal is still running
+  without its original socket.
+
+- [`trailing-shared-uninstall-cancellation-test-miss.md`](trailing-shared-uninstall-cancellation-test-miss.md) — The new
+  test can pass even when the next automatic update has already started another sign-in after the user cancelled.
+
+- [`trailing-host-close-regain-focus-during.md`](trailing-host-close-regain-focus-during.md) — After an approval card,
+  Enter can close Host settings and erase a draft endpoint without asking.
+
+- [`trailing-host-tunnel-remove-treats-edited.md`](trailing-host-tunnel-remove-treats-edited.md) — Returning from an
+  approval can put focus on Remove and let Enter erase a tunnel the user just edited.
+
+- [`trailing-saving-credential-card-return-erase.md`](trailing-saving-credential-card-return-erase.md) — Enter after
+  leaving an approval can save a changed credential choice and erase the endpoint address kept behind None.
+
+- [`trailing-mac-loopback-approval-omits-promised.md`](trailing-mac-loopback-approval-omits-promised.md) — On a Mac, a
+  user who already allowed public links gets no explanation of why Farhelm asks again for a remote localhost link.
+
+- [`trailing-restart-enable-restart-untouched-wrapper.md`](trailing-restart-enable-restart-untouched-wrapper.md) —
+  Restart with can offer to stop and restart an agent before the user changes anything.
+
+- [`trailing-protocol-cites-crash-exception-not.md`](trailing-protocol-cites-crash-exception-not.md) — The spec says a
+  chat can be treated as replaceable if it opened and ended unseen while the supervisor was away, but attributes this to
+  a narrower failure policy.
+
+- [`trailing-remote-update-test-cannot-tell.md`](trailing-remote-update-test-cannot-tell.md) — A remote Update that
+  reports installation but keeps running the old build could pass the test.
+
+- [`trailing-shared-whole-environment-delete-timeout.md`](trailing-shared-whole-environment-delete-timeout.md) — After a
+  slow bulk sandbox deletion fails, automatic selection can open one of the marked sessions but skips another solely
+  because of their order.
+
+- [`trailing-take-over-disconnect-previous-helm.md`](trailing-take-over-disconnect-previous-helm.md) — While one host
+  entry connects for Take over, adopting the same machine on another entry can leave the old helm disconnected and the
+  approved entry frozen as a duplicate.
+
+- [`trailing-parked-session-escape-test-accepts.md`](trailing-parked-session-escape-test-accepts.md) — A regression that
+  sends Escape to the wrong message after switching away and back could pass the test intended to check that behavior.
+
+- [`trailing-pending-change-ordering-test-passes.md`](trailing-pending-change-ordering-test-passes.md) — The regression
+  test can miss a missing turn end that would leave the app showing work as still running.
+
+- [`trailing-antigravity-drift-check-never-reads.md`](trailing-antigravity-drift-check-never-reads.md) — The real-agent
+  check can report a failure before even requesting cancellation of the carried command.
+
+- [`trailing-partial-settings-stop-test-cannot.md`](trailing-partial-settings-stop-test-cannot.md) — A test could miss a
+  stop that warns but leaves an older settings change blocking a fresh conversation.
+
+- [`trailing-ten-second-stop-test-sends.md`](trailing-ten-second-stop-test-sends.md) — The test could miss a regression
+  where a rejected stop makes recovery advice disappear.
+
+- [`trailing-stuck-turn-advice-names-plain.md`](trailing-stuck-turn-advice-names-plain.md) — A user trying to end a
+  stuck turn can be directed to a missing action. On a session-owned sandbox the available action also freezes sibling
+  sessions.
+
+- [`trailing-restart-reports-invalid-custom-agent.md`](trailing-restart-reports-invalid-custom-agent.md) — A client that
+  submits a malformed custom agent ID is told “the custom agent is no longer registered” even though no registration
+  could ever have that ID.
+
+- [`trailing-holding-dismiss-across-delete-reply.md`](trailing-holding-dismiss-across-delete-reply.md) — Start
+  dismissing a cleanup warning, and a second warning arriving during the same click can lose both its inline copy and
+  its unread status without a fresh press.
+
+- [`trailing-layer-test-passes-even-opening.md`](trailing-layer-test-passes-even-opening.md) — The regression test could
+  miss Enter being blocked after a dialog opens and disappears without another key or click.
+
+- [`trailing-replaying-open-automatic-codex-turn.md`](trailing-replaying-open-automatic-codex-turn.md) — Reconnecting to
+  Codex can make an old ongoing turn look newly active when no new output has arrived.
+
+- [`trailing-key-queued-startup-screen-was.md`](trailing-key-queued-startup-screen-was.md) — Typing during Restart can
+  make old startup output look like fresh work even when the key produces no output.
+
+- [`trailing-restart-baseline-exposes-conflicting-rules.md`](trailing-restart-baseline-exposes-conflicting-rules.md) —
+  The row can still show an old activity time after Farhelm recognizes new work on consecutive samples.
+
+- [`trailing-stop-approval-exited-session-omits.md`](trailing-stop-approval-exited-session-omits.md) — Approving an
+  agent's request to stop an already exited session can end background jobs without the card saying so.
+
+- [`trailing-resumed-codex-session-fails-becoming.md`](trailing-resumed-codex-session-fails-becoming.md) — After a later
+  connection failure in a working resumed chat, old warnings can appear as warnings from the next restart.
+
+- [`trailing-retry-answered-erases-recent-local.md`](trailing-retry-answered-erases-recent-local.md) — With
+  confirmations skipped, closing tabs in succession can still ask if the first close times out and a retry finds the tab
+  already gone.
+
+- [`trailing-interrupted-session-delete-warning-absent.md`](trailing-interrupted-session-delete-warning-absent.md) —
+  When approving another agent's request to delete an interrupted session, the user gets no warning about losing the
+  chance to resume it in Farhelm.
+
+- [`trailing-acp-clear-racing-restart-leave.md`](trailing-acp-clear-racing-restart-leave.md) — A restart during a
+  conversation switch can restore a message under Up without showing the warning that the agent never received it.
+
+- [`trailing-restart-failed-sweep-omits-total.md`](trailing-restart-failed-sweep-omits-total.md) — Two messages lost
+  together can get separate warnings without the promised combined count of messages and files.
+
+- [`trailing-delete-question-shell-exit-already.md`](trailing-delete-question-shell-exit-already.md) — If a shell exits
+  after opening a tab, then its helper stops answering before cleanup finishes, Delete can say it doesn't know whether
+  that shell exited.
+
+- [`trailing-neither-cited-test-checks-failed.md`](trailing-neither-cited-test-checks-failed.md) — The new rule promises
+  that the asking agent gets container recovery instructions on failure without a duplicate in the notices bell. Its
+  cited checks can pass if the helm drops that warning or saves an extra notice.
+
+- [`trailing-stop-cards-show-definite-zero.md`](trailing-stop-cards-show-definite-zero.md) — After a supervisor restart,
+  a Stop request can show zero open tabs while earlier shells are still running and Farhelm cannot count them. Approval
+  can then immediately fail.
+
+- [`trailing-former-symlink-hides-recent-setups.md`](trailing-former-symlink-hides-recent-setups.md) — After a symlink
+  is replaced by a directory and the user launches there, New can still offer the old folder's setups while hiding the
+  new one.
+
+- [`trailing-switcher-ties-leave-visible-matching.md`](trailing-switcher-ties-leave-visible-matching.md) — Searching for
+  a folder with the same name as the account can show the matching folder without highlighting any letters.
+
+- [`trailing-agent-change-reversal-within-sequence.md`](trailing-agent-change-reversal-within-sequence.md) — A stale
+  taken-name reply can skip a free checkout name.
+
+- [`trailing-launch-close-setup-question-ever.md`](trailing-launch-close-setup-question-ever.md) — If a checkout preview
+  finishes just after Launch without, the question can disappear without starting a session or saying to press Launch
+  again.
+
+- [`trailing-name-help-says-free-number.md`](trailing-name-help-says-free-number.md) — The launcher says the numbered
+  folder is available while showing that the same folder is taken.
+
+- [`trailing-session-named-open-template-query.md`](trailing-session-named-open-template-query.md) — Finishing a
+  template search during a click can open New with the search syntax as its name. Debug builds can instead hit an
+  assertion.
+
+- [`trailing-checkbox-release-change-save-template.md`](trailing-checkbox-release-change-save-template.md) — During a
+  save the disabled Approvals checkbox can show a choice different from the template being saved.
+
+- [`trailing-typing-clearing-model-let-pending.md`](trailing-typing-clearing-model-let-pending.md) — With Restart setup
+  still loading, typing in Model and clearing the text can leave the earlier Launch active. Leaving text there gives a
+  refusal instead of the edit cancellation.
+
+- [`trailing-launch-during-restart-setup-use.md`](trailing-launch-during-restart-setup-use.md) — New or Clone can launch
+  a managed checkout without first showing its exact folder if the preview arrives just before Launch while Restart
+  setup is being checked.
+
+- [`trailing-stale-label-test-passes-even.md`](trailing-stale-label-test-passes-even.md) — The test verifies the Undo
+  notice but would pass if Undo sent a template the helm cannot save.
+
+- [`trailing-permanent-delete-refusal-assertion-pass.md`](trailing-permanent-delete-refusal-assertion-pass.md) — A
+  regression that hides the helm's reason in the confirmation can pass the new retry test.
+
+- [`trailing-refused-shortcut-edit-test-never.md`](trailing-refused-shortcut-edit-test-never.md) — The test could pass
+  if Farhelm reassigned a shortcut while telling the agent the edit failed.
+
+- [`trailing-failure-go-unreported-asking-connection.md`](trailing-failure-go-unreported-asking-connection.md) — An
+  agent can lose its connection before its launch fails and leave the user with neither an answer nor a bell notice
+  explaining the failure.
+
+- [`trailing-panic-test-cited-abandoned-agent.md`](trailing-panic-test-cited-abandoned-agent.md) — The test cited for a
+  crashed agent launch leaving no notice can pass even if a crash posts one for an agent whose wait ended.
+
+- [`trailing-enter-already-selected-launch-tab.md`](trailing-enter-already-selected-launch-tab.md) — A user returning to
+  a launch while another starts can lose the confirmation by pressing Enter on the already selected agent. They must
+  request it again.
+
+- [`trailing-undo-pinned-footer-restore-different.md`](trailing-undo-pinned-footer-restore-different.md) — If a second
+  deletion completes before the screen updates, Undo can bring back the second template while the first is still named.
+
+- [`trailing-entering-fullscreen-first-save-loses.md`](trailing-entering-fullscreen-first-save-loses.md) — If Farhelm
+  opens maximized on first use and enters fullscreen immediately, it can reopen unmaximized next time.
+
+- [`trailing-model-retry-applying-template-hide.md`](trailing-model-retry-applying-template-hide.md) — Changing agents
+  with a template can silently drop custom permissions if the model previously typed also forces a change of effort.
+  Only the effort message survives.
+
+- [`trailing-unreadable-launch-directory-recovers-startup.md`](trailing-unreadable-launch-directory-recovers-startup.md)
+  — If the supervisor regains access to launch records after startup, a damaged tab record from a previous boot can
+  leave an unclosable tab until another supervisor restart.
+
+- [`trailing-recovered-boot-id-clears-previous.md`](trailing-recovered-boot-id-clears-previous.md) — After reboot, if
+  the first check for a boot ID fails and the next succeeds, a damaged old tab can stay listed until another supervisor
+  restart. Close reports that the record is missing.
+
+- [`trailing-late-tab-loss-prompt-checking.md`](trailing-late-tab-loss-prompt-checking.md) — If a terminal tab loses
+  contact late in Delete, the app can ask for broader consent even though the supervisor cannot check the main agent
+  process. Confirming then fails again.
+
+- [`trailing-moving-directory-aside-instructed-leaves.md`](trailing-moving-directory-aside-instructed-leaves.md) — After
+  startup with a folder in place of an unconfirmed launch record, following Delete’s advice to move the folder aside and
+  retry leaves the session stuck. Even restoring the file does not clear the refusal until reload.
+
+- [`trailing-damaged-record-recovery-wrongly-rules.md`](trailing-damaged-record-recovery-wrongly-rules.md) — The refusal
+  can leave someone thinking they must delete the whole container when an outer machine reboot could clear the damaged
+  record.
+
+- [`trailing-saved-folder-search-test-cannot.md`](trailing-saved-folder-search-test-cannot.md) — The test would pass
+  even if choosing the folder erased the command the user had entered.
+
+- [`trailing-failed-removal-replacement-record-blocks.md`](trailing-failed-removal-replacement-record-blocks.md) — After
+  restoring an older database and a failed Restart, the promised surviving terminal can stay inaccessible across
+  supervisor restarts if cleanup failed to remove the new launch record.
+
+- [`trailing-directory-recovery-settle-pending-create.md`](trailing-directory-recovery-settle-pending-create.md) — The
+  new recovery rule promises that no pending create will be marked accepted during repair, but repair can do exactly
+  that to preserve proof of a failed launch. Following the rule literally risks losing that proof.
+
+- [`trailing-keyed-create-replay-expose-backup.md`](trailing-keyed-create-replay-expose-backup.md) — During recovery a
+  retry can blame an old launch for missing tracking even though a later launch was found.
+
+- [`trailing-hint-test-models-missing-ownership.md`](trailing-hint-test-models-missing-ownership.md) — The test can pass
+  without exercising the unverified conversation it claims to cover.
+
+- [`trailing-template-effort-removal-preset-choices.md`](trailing-template-effort-removal-preset-choices.md) — After
+  switching a template from a custom agent to a built-in agent, returning from an approval can leave Enter on a control
+  that silently erases the effort text the user typed.
+
+- [`trailing-search-browse-path-press-read.md`](trailing-search-browse-path-press-read.md) — A search Browse this path
+  press can read from a replacement connection unseen by the user
+
+- [`trailing-reconnect-test-pass-browse-blocks.md`](trailing-reconnect-test-pass-browse-blocks.md) — The test promises
+  that a reconnect immediately frees the launcher, but it only checks that the old list disappears.
+
+- [`trailing-selected-host-absent-browse-path.md`](trailing-selected-host-absent-browse-path.md) — When the selected
+  host is missing, search still offers to browse. Taking the offer silently acts like Use this path, even replacing a
+  managed checkout choice.
+
+- [`trailing-saving-restart-preference-clears-text.md`](trailing-saving-restart-preference-clears-text.md) — After
+  choosing Don't ask again, the launcher stays open but Undo no longer restores earlier edits to the initial prompt or
+  other text. Even a refusal before the setting is sent erases that history.
+
+- [`trailing-template-hold-test-misses-setup.md`](trailing-template-hold-test-misses-setup.md) — The test would still
+  pass if a Restart setup answer became actionable before the launcher showed that saving was available again.
+
+- [`trailing-permission-banner-hovered-during-setup.md`](trailing-permission-banner-hovered-during-setup.md) — The
+  permission warning and its whole-draft Undo can remain available long after the eight seconds expire, even while
+  editing away from the banner.
+
+- [`trailing-fresh-escape-close-dismiss-settings.md`](trailing-fresh-escape-close-dismiss-settings.md) — After a failed
+  checkout save leaves no edit, pressing Close and then Escape quickly can close Settings without ever showing why the
+  save failed.
+
+- [`trailing-suspended-update-test-checks-path.md`](trailing-suspended-update-test-checks-path.md) — The test can miss
+  Update writing its planned installation paths before it refuses a suspended sandbox.
+
+- [`trailing-settings-admit-paid-build-newly.md`](trailing-settings-admit-paid-build-newly.md) — A click aimed at other
+  content can start a paid snapshot build after the rows shift.
+
+- [`trailing-terminal-tests-accept-focusable-busy.md`](trailing-terminal-tests-accept-focusable-busy.md) — The new test
+  can miss a keyboard stop on New terminal while it should be disabled.
+
+- [`trailing-grok-setup-error-test-rejects.md`](trailing-grok-setup-error-test-rejects.md) — The Grok test can fail
+  solely because of the name of the folder used for test files.
+
+- [`trailing-short-command-sampled-intermediate-drag.md`](trailing-short-command-sampled-intermediate-drag.md) — Typing
+  immediately after resizing can still leave a shell marked idle and in its old list position.
+
+- [`trailing-cancelled-drag-hides-activity-even.md`](trailing-cancelled-drag-hides-activity-even.md) — A shell can print
+  background job results yet stay idle with its old activity time after a window drag that never changed the terminal.
+
+- [`trailing-opening-extensionless-download-sends-users.md`](trailing-opening-extensionless-download-sends-users.md) — A
+  modifier-click on a file like ./README saves it but directs the user to an extension list that cannot open it.
+
+- [`trailing-input-arriving-redraw-was-sampled.md`](trailing-input-arriving-redraw-was-sampled.md) — A resized idle
+  shell can move up the list and show Running on a key that produced no output.
+
+- [`trailing-screenshot-test-cannot-distinguish-tree.md`](trailing-screenshot-test-cannot-distinguish-tree.md) —
+  Screenshot annotations can silently move to a different recent setup without the regression test noticing.
+
+- [`trailing-checkout-already-cloning-during-clear.md`](trailing-checkout-already-cloning-during-clear.md) — Clearing a
+  host or switching off ready checkouts while a new checkout starts can still leave an extra copy on disk.
+
+- [`trailing-settings-recipe-footer-save-lacks.md`](trailing-settings-recipe-footer-save-lacks.md) — Save in Settings
+  can write recipe values that have not yet appeared on screen.
+
+- [`trailing-following-save-failed-see-recipes.md`](trailing-following-save-failed-see-recipes.md) — If you search
+  during a closing save and then follow the failure notice back to Recipes, you still have to hunt for the bad tunnel.
+
+- [`trailing-held-host-settings-save-discard.md`](trailing-held-host-settings-save-discard.md) — Holding Save while
+  editing a tunnel by keyboard can save the later values and reconnect the host on release. Discard can similarly throw
+  away the later edits.
+
+- [`trailing-saving-below-filled-invalid-tunnel.md`](trailing-saving-below-filled-invalid-tunnel.md) — If an earlier
+  filled tunnel has an invalid value and you save from farther down the list, Farhelm shows its inputs but cuts off the
+  field labels and tunnel number. The next row's number is the first one visible.
+
+- [`trailing-local-tunnel-error-appear-beside.md`](trailing-local-tunnel-error-appear-beside.md) — If Save was blocked
+  by a build, a later Save with an invalid tunnel can still blame another save and say to try again. That advice
+  persists even after correcting the port.
+
+- [`trailing-failed-tunnel-save-bring-back.md`](trailing-failed-tunnel-save-bring-back.md) — On Wayland, leaving an
+  empty tunnel port and saving can put delayed clipboard text into that port and clear the error without a new edit by
+  the user.
+
+- [`trailing-hosts-bulk-suspend-promise-processes.md`](trailing-hosts-bulk-suspend-promise-processes.md) — A user
+  pausing containers from Hosts or the marked sessions list can still be told the processes will continue on Resume
+  without seeing that rebooting the machine ends them.
+
+- [`trailing-successful-credential-refresh-leave-stale.md`](trailing-successful-credential-refresh-leave-stale.md) —
+  Returning to Recipes while an earlier read is pending can leave an error beside a freshly loaded list.
+
+- [`trailing-clearing-settings-search-returns-recipes.md`](trailing-clearing-settings-search-returns-recipes.md) —
+  Credentials changed elsewhere while search covers a recipe can stay missing or still look available when the editor
+  comes back.
+
+- [`trailing-spec-ambiguity-over-whether-secondary.md`](trailing-spec-ambiguity-over-whether-secondary.md) — A check can
+  reach two accounts and deliberately retain an earlier logout warning, despite wording that appears to promise it will
+  disappear.
+
+- [`trailing-helm-reports-changed-machine-account.md`](trailing-helm-reports-changed-machine-account.md) — Retrying a
+  saved logout-warning request after the helm restarts can falsely report that the host now reaches another machine or
+  account. The request is correctly refused.
+
+- [`trailing-quick-switcher-test-checks-computed.md`](trailing-quick-switcher-test-checks-computed.md) — Removing the
+  highlighting from the sandbox host label would leave the test that claims to check the drawn marks passing.
+
+- [`trailing-rename-test-accepts-missing-directory.md`](trailing-rename-test-accepts-missing-directory.md) — Rename
+  could drop the directory for every named host, making similar sessions harder to distinguish, without failing the new
+  context test.
+
+- [`trailing-setup-reruns-already-recorded-sandbox.md`](trailing-setup-reruns-already-recorded-sandbox.md) — A user
+  cannot finish setup of an existing sandbox if the recipe’s build record cannot be decoded, even though setup skips the
+  build.
+
+- [`trailing-retry-leave-discarded-checkout-showing.md`](trailing-retry-leave-discarded-checkout-showing.md) — If Retry
+  cannot read the session folders, Trash still shows the last attempt’s time and possibly an outdated reason.
+
+- [`trailing-leftover-delete-times-out-import.md`](trailing-leftover-delete-times-out-import.md) — Settings can accept a
+  configuration that depends on a snapshot while Farhelm is deleting that snapshot. The imported recipe can then be
+  unusable.
+
+- [`trailing-failed-checkout-discards-connected-sandbox.md`](trailing-failed-checkout-discards-connected-sandbox.md) —
+  When another session keeps the sandbox alive, deleting a session can leave its checkout stuck without updating the
+  Trash count or offering Retry in the bell. Opening Trash or reconnecting reveals it.
+
+- [`trailing-delayed-seal-reported-during-podman.md`](trailing-delayed-seal-reported-during-podman.md) — A pending
+  Suspend can freeze a container after Farhelm has learned it must delete it, delaying deletion until the operation
+  finishes.
+
+- [`trailing-first-launch-interrupted-during-cleanup.md`](trailing-first-launch-interrupted-during-cleanup.md) — If
+  Farhelm stops after preparing a new image on first launch, Settings and New session can claim a rebuild was
+  interrupted and new sessions use the previous image. There was no previous image.
+
+- [`trailing-refusing-replace-draft-appears-clears.md`](trailing-refusing-replace-draft-appears-clears.md) — If new
+  draft or recovery text prevents a confirmed Replace, the session stops warning that a previous Delete may still remove
+  it.
+
+- [`trailing-empty-podman-lookup-made-inside.md`](trailing-empty-podman-lookup-made-inside.md) — Delete can remove a
+  pending container from Hosts even if it appeared within the promised 15 minutes. The user may have to find and remove
+  it as a leftover.
+
+- [`trailing-launcher-host-searches-spanning-name.md`](trailing-launcher-host-searches-spanning-name.md) — Searching for
+  part of a host name together with its connection status still finds the host but no longer underlines the matching
+  text.
+
+- [`trailing-bulk-delete-tells-skipped-siblings.md`](trailing-bulk-delete-tells-skipped-siblings.md) — When a bulk
+  Delete takes too long and the provider confirms the sandbox or container is gone, Farhelm clears the first session’s
+  progress but can still tell the user that deletion is running and to wait before retrying on the other sessions.
+
+- [`trailing-window-banner-announces-previous-failure.md`](trailing-window-banner-announces-previous-failure.md) —
+  Starting to dictate again can announce an older microphone failure alongside the new readiness message.
+
+- [`trailing-failed-cancellation-restore-discarded-speech.md`](trailing-failed-cancellation-restore-discarded-speech.md)
+  — If removing a continuation from disk fails, restarting can bring back the part the user cancelled, with no warning
+  that it survived.
+
+- [`trailing-late-recovery-test-forces-repaint.md`](trailing-late-recovery-test-forces-repaint.md) — The tests can miss
+  a regression where recovered speech or a save warning stays invisible until something else redraws the window.
+
+- [`trailing-german-dvorak-ctrl-sends-ctrl.md`](trailing-german-dvorak-ctrl-sends-ctrl.md) — On German Dvorak, Ctrl+?
+  can now undo input in a shell or editor that uses Ctrl+/ for Undo.
+
+- [`trailing-selection-made-between-scrollback-reset.md`](trailing-selection-made-between-scrollback-reset.md) —
+  Clearing scrollback can still move a new selection to different text if the connection pauses between two updates. No
+  further scrolling is required.
+
+- [`trailing-all-tabs-delete-contract-contradicts.md`](trailing-all-tabs-delete-contract-contradicts.md) — The product
+  spec promises refusal if another terminal answers at a tab’s socket. A confirmed Delete can instead finish by ending
+  just the original tab and leaving the other terminal alone.
+
+- [`trailing-frozen-tab-stays-listed-host.md`](trailing-frozen-tab-stays-listed-host.md) — Farhelm can keep showing an
+  already ended tab and count it in session warnings while checking for leftover jobs.
+
+- [`trailing-unconfirmed-shutdown-pinned-host-process.md`](trailing-unconfirmed-shutdown-pinned-host-process.md) — A
+  rare failed Close can leave an unusable tab that Farhelm promises to keep closing but cannot clear even after the
+  terminal exits. Stop hits the same failure.
+
+- [`trailing-replacement-stop-test-loses-coverage.md`](trailing-replacement-stop-test-loses-coverage.md) — The tests
+  could miss a regression where one tab that cannot close leaves other tabs running after Stop.
+
+- [`trailing-delete-start-last-process-check.md`](trailing-delete-start-last-process-check.md) — When a process survives
+  terminal shutdown, Delete can keep waiting for process checks beyond the five seconds allowed for confirming cleanup.
+
+- [`trailing-clearing-empty-scrollback-fails-dismiss.md`](trailing-clearing-empty-scrollback-fails-dismiss.md) — An
+  explicit scrollback clear can leave a recovery warning above fresh output.
+
+- [`trailing-rtl-test-lacks-glyphs-scripts.md`](trailing-rtl-test-lacks-glyphs-scripts.md) — The table test can catch
+  changes to line breaks, but cannot check wrapping with actual Hebrew or Arabic letters.
+
+- [`trailing-repeated-redraws-during-resizing-make.md`](trailing-repeated-redraws-during-resizing-make.md) — After
+  enough width changes with in-place redraws, the oldest retained output can be missing even on a fresh attachment.
+
+- [`trailing-backward-clock-step-give-newer.md`](trailing-backward-clock-step-give-newer.md) — After a supervisor
+  restart with a temporarily unavailable shell and a backward clock adjustment, a newly opened tab can keep the original
+  tab’s name when the older shell returns.
+
+- [`trailing-malformed-tag-test-claims-versions.md`](trailing-malformed-tag-test-claims-versions.md) — A future change
+  that accepts invalid fields only in the newer numbered-tab format could pass the test that claims to catch it.
+
+- [`trailing-stop-attribute-cleanup-failures-two.md`](trailing-stop-attribute-cleanup-failures-two.md) — When two tabs
+  shared a stored number but showed different names, Stop can blame the older tab for the newer tab's failed cleanup
+  after both disappear.
+
+- [`trailing-stream-ending-mid-paste-drops.md`](trailing-stream-ending-mid-paste-drops.md) — When the terminal fails
+  during a large paste, none of the paste may arrive and the reconnect can hide that fact.
+
+- [`trailing-switching-sessions-discard-terminal-input.md`](trailing-switching-sessions-discard-terminal-input.md) —
+  Switching away while terminal output is catching up can leave no warning when the user returns, even though Farhelm
+  already received a report that input may be missing.
+
+- [`trailing-warning-direct-user-check-different.md`](trailing-warning-direct-user-check-different.md) — After an
+  earlier shell closes, the warning can name another open shell instead of the one where input may be missing.
+
+- [`trailing-receipt-settlement-tests-would-pass.md`](trailing-receipt-settlement-tests-would-pass.md) — Tests meant to
+  protect against unnecessary warnings would pass even if Farhelm stopped waiting for confirmation.
+
+- [`trailing-repeated-notice-test-passes-gui.md`](trailing-repeated-notice-test-passes-gui.md) — The test can miss a
+  regression that leaves a screen reader silent when the same failure happens again.
+
+- [`trailing-group-submit-fewer-sessions-omission.md`](trailing-group-submit-fewer-sessions-omission.md) — Pressing
+  Enter as another session disappears can create a smaller group and clear the marks before the user sees that the
+  selection changed.
+
+- [`trailing-late-replace-test-pass-notification.md`](trailing-late-replace-test-pass-notification.md) — A regression
+  posting a false failure after a successful late Replace could pass this test on a busy machine.
+
+- [`trailing-replacement-created-mute-expired-sort.md`](trailing-replacement-created-mute-expired-sort.md) — When the
+  original disappears during a slow Replace, a new running session can stay among idle sessions even though its mute
+  ended before it started.
+
+- [`trailing-successful-automatic-read-turn-quick.md`](trailing-successful-automatic-read-turn-quick.md) — While the
+  switcher stays open, its status can change from read to new output when saving the read mark succeeds, even though
+  nothing new arrived.
+
+- [`trailing-separate-click-first-sweep-redraw.md`](trailing-separate-click-first-sweep-redraw.md) — A fast follow-up
+  Delete can run on only the sessions common to the old and new selections before the released selection has appeared.
+  The bar promises to ignore that click.
+
+- [`trailing-focused-bar-test-cannot-detect.md`](trailing-focused-bar-test-cannot-detect.md) — The test can pass even if
+  pressing a focused button runs the previous selection’s handler during dragging.
+
+- [`trailing-late-stop-restart-rename-terminal.md`](trailing-late-stop-restart-rename-terminal.md) — A slow Stop can
+  leave a completion attached to a removed host or make a session on a replacement installation appear to have finished
+  an earlier action.
+
+- [`trailing-late-lost-reply-keyed-checkout.md`](trailing-late-lost-reply-keyed-checkout.md) — When a managed checkout
+  retry can resume a launch and its answer is lost, Notifications says the result is uncertain but omits the instruction
+  to check the session list before launching again.
+
+- [`trailing-late-failure-test-check-false.md`](trailing-late-failure-test-check-false.md) — The test can miss a
+  regression where a lost answer also signals success and clears the waiting message.
+
+- [`trailing-retry-now-discards-displayed-connection.md`](trailing-retry-now-discards-displayed-connection.md) — A
+  refresh between displaying and pressing Retry now can silently close the panel without a question, or ask about a new
+  connection instead.
+
+- [`trailing-named-archives-one-host-get.md`](trailing-named-archives-one-host-get.md) — Two checkouts from different
+  folders can have the same archive name on one host. The confirmation gives no way to distinguish them, especially
+  after Retry now closes the notice.
+
+- [`trailing-retry-now-disappearance-test-stops.md`](trailing-retry-now-disappearance-test-stops.md) — The test could
+  pass if receiving the empty list caused the question to send a delete as it closed.
+
+- [`trailing-local-refusal-closes-row-retry.md`](trailing-local-refusal-closes-row-retry.md) — If the checkout becomes
+  unavailable while the user reads the question, confirming in Trash discards the question and moves focus back. Retry
+  now keeps the question open with a reason.
+
+- [`trailing-bell-retry-leave-loss-warning.md`](trailing-bell-retry-leave-loss-warning.md) — Unverified after
+  investigation. With a long host name and a short window, a keyboard user can reach Delete permanently but cannot
+  scroll to read the warning about losing work.
+
+- [`trailing-removing-staging-alias-row-question.md`](trailing-removing-staging-alias-row-question.md) — In a screenshot
+  run, a confirmed Delete can send a request for a fictional checkout to the helm if the host loses its staging alias
+  before confirmation.
+
+- [`trailing-failed-read-during-row-confirmation.md`](trailing-failed-read-during-row-confirmation.md) — Trash can stop
+  checking a host that accepted deletion and miss a subsequent failure until reopened. The row question now permits
+  confirming while the host is being read.
+
+- [`trailing-failed-delete-leave-restart-offered.md`](trailing-failed-delete-leave-restart-offered.md) — If Delete stops
+  the agent host but fails to finish, the session can keep offering Restart even though no saved conversation remains.
+  Restart then refuses.
+
+- [`trailing-plain-restart-skip-saved-endpoint.md`](trailing-plain-restart-skip-saved-endpoint.md) — On a full host, an
+  unrelated new session can push an older one out of the helm's listing mid-Restart. If a Codex endpoint was saved after
+  the goal check but has not reached the host, Farhelm can restart Codex using the host's own account despite the new
+  setting.
+
+- [`trailing-keyed-retry-promise-omits-refusal.md`](trailing-keyed-retry-promise-omits-refusal.md) — If the original
+  reply is lost and a host gains a Codex API endpoint, retrying an ordinary Codex (Farhelm) create with the same key
+  reports an endpoint refusal even though the original session exists.
+
+- [`trailing-checkpoint-wait-let-expired-codex.md`](trailing-checkpoint-wait-let-expired-codex.md) — After the machine
+  sleeps during a save, Farhelm can send a message and immediately fail the session for taking too long, even though it
+  still had the message when the wait expired.
+
+- [`trailing-stopping-codex-strands-held-steers.md`](trailing-stopping-codex-strands-held-steers.md) — A follow-up
+  waiting to join the current turn stays queued after Stop even though it can never be sent. If stopping fails the user
+  may wait indefinitely or need to take it back manually.
+
+- [`trailing-resumed-goal-steers-use-thread.md`](trailing-resumed-goal-steers-use-thread.md) — A recording or image sent
+  into work already running at resume can be sent as native media to a model whose support Farhelm has never confirmed.
+
+- [`trailing-goal-already-running-resume-gets.md`](trailing-goal-already-running-resume-gets.md) — Elapsed work on a
+  goal can appear shorter than it was, including after the supervisor reconnects.
+
+- [`trailing-pending-queue-makes-composer-count.md`](trailing-pending-queue-makes-composer-count.md) — On a slow
+  connection the editor can refuse another message as too large or too many even though the host has room.
+
+- [`trailing-older-saved-choice-make-clear.md`](trailing-older-saved-choice-make-clear.md) — Clearing a conversation can
+  unexpectedly switch models when the current model is outside the picker and the session has a previous saved
+  selection.
+
+- [`trailing-wav-published-generated-collision-name.md`](trailing-wav-published-generated-collision-name.md) — When the
+  host runs out of numbered filenames for a recording, a voice prompt can send the transcription instructions without
+  the audio, even on an audio-capable model.
+
+- [`trailing-queued-prompts-lose-row-codex.md`](trailing-queued-prompts-lose-row-codex.md) — A queued message disappears
+  while Codex decides whether to take it. The same happens to a pending submission on reconnect.
+
+- [`trailing-conflicting-turn-test-never-holds.md`](trailing-conflicting-turn-test-never-holds.md) — A regression
+  sending a waiting message to the wrong turn could pass the test intended to prevent it.
+
+- [`trailing-runtime-test-claiming-orders-completion.md`](trailing-runtime-test-claiming-orders-completion.md) — The
+  test cannot detect a queued message getting stuck when the steer answer comes before the turn finishes.
+
+- [`trailing-refused-steer-erases-reconnect-warning.md`](trailing-refused-steer-erases-reconnect-warning.md) — After
+  asking Codex to stop, a user whose steering message is returned can reconnect to the same still-running turn without
+  any warning that stopping is unresolved.
+
+- [`trailing-one-turn-reroute-suppress-reconnect.md`](trailing-one-turn-reroute-suppress-reconnect.md) — If Codex
+  temporarily switches from model A to B and the user chooses B for future work, a dropped command can go unreported.
+  The next prompt still starts on A.
+
+- [`trailing-promised-saved-refusal-absent-very.md`](trailing-promised-saved-refusal-absent-very.md) — A rejected queued
+  message can be reported as possibly delivered after reconnect, even though Codex conclusively refused it. Its text
+  remains available under Up.
+
+- [`trailing-codex-commands-classified-reads-searches.md`](trailing-codex-commands-classified-reads-searches.md) — Codex
+  commands classified as reads or searches omit reported exit codes and lack the unknown-exit label
+
+- [`trailing-codex-silently-omits-streamed-reasoning.md`](trailing-codex-silently-omits-streamed-reasoning.md) — Codex
+  silently omits streamed reasoning summaries beyond 64 if the item never completes
+
+- [`trailing-lost-output-codex-join-unrelated.md`](trailing-lost-output-codex-join-unrelated.md) — After lost output,
+  Codex can join unrelated reply fragments into one paragraph or table
+
+- [`trailing-long-reply-backpressure-test-cannot.md`](trailing-long-reply-backpressure-test-cannot.md) — The long-reply
+  backpressure test cannot detect reordered deltas
+
+- [`trailing-adoption-test-misses-reuse-id.md`](trailing-adoption-test-misses-reuse-id.md) — The adoption test misses
+  reuse of the same ID range for both saved histories
+
+- [`trailing-interleaved-reply-test-accepts-correction.md`](trailing-interleaved-reply-test-accepts-correction.md) — The
+  interleaved-reply test accepts a correction that creates a third reply after adoption
+
+- [`trailing-plan-test-claims-reattachment-coverage.md`](trailing-plan-test-claims-reattachment-coverage.md) — The plan
+  test claims reattachment coverage but never checks what a returning viewer receives
+
+- [`trailing-interleaved-codex-reply-appends-reset.md`](trailing-interleaved-codex-reply-appends-reset.md) — A wide
+  table jumps back to the first column while someone is reading later columns if the answer continues after another item
+  arrives.
+
+- [`trailing-evicted-optional-form-reopen-over.md`](trailing-evicted-optional-form-reopen-over.md) — An older optional
+  form can take over the editor without another press on Answer when a blocking question goes away.
+
+- [`trailing-child-elapsed-time-test-forces.md`](trailing-child-elapsed-time-test-forces.md) — The test can stay green
+  if a child’s elapsed time stops updating on its own once the main turn ends.
+
+- [`trailing-codex-accepts-whitespace-alone-required.md`](trailing-codex-accepts-whitespace-alone-required.md) — A user
+  can submit a required Codex text question with only spaces. Farhelm treats the question as answered.
+
+- [`trailing-spec-conflict-lets-sandbox-suspension.md`](trailing-spec-conflict-lets-sandbox-suspension.md) — When Codex
+  loses its protocol connection while still running, the sandbox can freeze without warning even though Farhelm lost
+  track of background jobs.
+
+- [`trailing-finishing-background-work-codex-turn.md`](trailing-finishing-background-work-codex-turn.md) — If a command
+  continues after the main turn and the user leaves the session, its later completion can change Running to Idle with no
+  new activity time or unread indication.
+
+- [`trailing-unrelated-unkeyable-item-withdraws-every.md`](trailing-unrelated-unkeyable-item-withdraws-every.md) —
+  Questions and approvals can disappear while Codex still waits, leaving the user unable to answer even after
+  reconnecting.
+
+- [`trailing-restart-test-cannot-catch-stale.md`](trailing-restart-test-cannot-catch-stale.md) — The test would still
+  pass if the final Restart check used a stale background flag.
+
+- [`trailing-declining-codex-edit-leaves-drawer.md`](trailing-declining-codex-edit-leaves-drawer.md) — An edit the user
+  rejected can stay folded or count as a failure.
+
+- [`trailing-child-limit-test-cannot-detect.md`](trailing-child-limit-test-cannot-detect.md) — A regression dropping a
+  known worker under a flood of early notifications could pass the test meant to catch it.
+
+- [`trailing-positional-array-presented-labelled-codex.md`](trailing-positional-array-presented-labelled-codex.md) — A
+  malformed question can ask the user to choose between labels that Farhelm inferred from the order of strings.
+
+- [`trailing-clearing-conversation-discards-outstanding-checks.md`](trailing-clearing-conversation-discards-outstanding-checks.md)
+  — An environment can begin counting down to automatic suspension after /clear even though Farhelm never established
+  whether an earlier worker is still running.
+
+- [`trailing-choosing-cancel-turn-codex-edit.md`](trailing-choosing-cancel-turn-codex-edit.md) — Farhelm can send a held
+  message to the turn the user just cancelled, or keep asking for decisions on that turn.
+
+- [`trailing-deferred-child-lookup-stays-unsent.md`](trailing-deferred-child-lookup-stays-unsent.md) — After rapid
+  conversation clears, a worker can remain absent from the list and automatic suspension can stay blocked even once the
+  agent is idle.
+
+- [`trailing-unsaved-escape-refusal-child-permission.md`](trailing-unsaved-escape-refusal-child-permission.md) — After
+  the user refuses a subagent request with Escape, the request can reappear on reconnect without the transcript warning
+  that the refusal might not have reached Codex.
+
+- [`trailing-keyed-named-codex-retries-lose.md`](trailing-keyed-named-codex-retries-lose.md) — An agent retrying a
+  successful create after losing the reply can get a missing conversation error instead of the original session ID.
+
+- [`trailing-goal-inspection-expiry-returns-relay.md`](trailing-goal-inspection-expiry-returns-relay.md) — When only the
+  preliminary goal check times out, the relay classifies it as a possibly completed change. The CLI names the goal check
+  and omits the classification.
+
+- [`trailing-history-completed-goal-turns-consume.md`](trailing-history-completed-goal-turns-consume.md) — A later small
+  gap can end an otherwise recoverable chat because Farhelm fetches turns it already repaired.
+
+- [`trailing-clear-named-resume-block-restart.md`](trailing-clear-named-resume-block-restart.md) — An idle session can
+  be told to stop a different session that has already left its conversation.
+
+- [`trailing-bq832-acp-summary-conflicts-pre.md`](trailing-bq832-acp-summary-conflicts-pre.md) — A Restart already in
+  progress can keep the old conversation if the clear has not committed. The supervisor summary implies otherwise.
+
+- [`trailing-recovery-adoption-test-accepts-malformed.md`](trailing-recovery-adoption-test-accepts-malformed.md) — A
+  regression allowing history recovery to run past its time limit could escape the adoption test.
+
+- [`trailing-delta-start-lost-gap-prevents.md`](trailing-delta-start-lost-gap-prevents.md) — A reply already available
+  from Codex can stay blank during recovery and while the agent keeps streaming. It can remain absent if no final
+  snapshot arrives.
+
+- [`trailing-later-queued-prompts-displace-launch.md`](trailing-later-queued-prompts-displace-launch.md) — A follow-up
+  can run without the original instructions. Farhelm marks those instructions undelivered even though it accepted them
+  first.
+
+- [`trailing-goal-held-behind-unanswered-prompt.md`](trailing-goal-held-behind-unanswered-prompt.md) — A running goal
+  can show a misleading elapsed time and a dated finish even though Farhelm lost output during that turn.
+
+- [`trailing-oversized-codex-output-loses-continuity.md`](trailing-oversized-codex-output-loses-continuity.md) — After a
+  message is too large to read, a returning viewer sees warnings but lacks the signal identifying where activity became
+  unreliable.
+
+- [`trailing-recovery-drops-independent-running-goal.md`](trailing-recovery-drops-independent-running-goal.md) — A
+  refused first message can leave a resumed session unusable even when Codex identifies the goal still running and
+  confirms its settings.
+
+- [`trailing-unanswered-cleanup-calls-prevent-stopping.md`](trailing-unanswered-cleanup-calls-prevent-stopping.md) —
+  After many rapid conversation clears, Farhelm can refuse to stop current work until an unrelated request finishes.
+
+- [`trailing-temporary-launch-directory-read-failure.md`](trailing-temporary-launch-directory-read-failure.md) — An
+  exited session with unread shell tab records can block resuming its conversation elsewhere and prompt the user to stop
+  an agent already gone.
+
+- [`trailing-restart-contract-promises-untouched-agent.md`](trailing-restart-contract-promises-untouched-agent.md) — A
+  user can be left with a stopped agent and no replacement after a goal changes, despite the general promise that a late
+  consent refusal leaves it running.
+
+- [`trailing-codex-drift-pass-reply-was.md`](trailing-codex-drift-pass-reply-was.md) — The live check can report
+  successful steering and recall when the final answer no longer contains the label.
+
+- [`trailing-blocked-agent-help-test-no.md`](trailing-blocked-agent-help-test-no.md) — The Settings test can pass if
+  only the experimental Codex is named.
+
+- [`trailing-notifications-says-codex-gets-blocked.md`](trailing-notifications-says-codex-gets-blocked.md) — Users
+  relying on a notification can leave a session unattended without knowing the agent was never asked to report a wait.
+
+- [`trailing-bare-older-codex-model-id.md`](trailing-bare-older-codex-model-id.md) — Typing a known older model into New
+  and pressing Enter can select Codex (Farhelm) instead of terminal Codex based on a past launch.
+
+- [`trailing-unsolicited-settings-update-prompt-handoff.md`](trailing-unsolicited-settings-update-prompt-handoff.md) —
+  Farhelm can warn that a switch failed and keep the wrong model for Restart even when Codex applied it.
+
+- [`trailing-ended-format-session-restore-unsent.md`](trailing-ended-format-session-restore-unsent.md) — After an
+  upgrade a closed Codex chat can show a model selection that never took effect and cannot be sent.
+
+- [`trailing-snapshot-size-test-omits-pending.md`](trailing-snapshot-size-test-omits-pending.md) — The snapshot test can
+  pass without testing the space needed for a newer model and effort alongside an unconfirmed attempt. No runtime
+  failure established.
+
+- [`trailing-codex-drops-next-active-goal.md`](trailing-codex-drops-next-active-goal.md) — The meter can keep showing
+  the previous turn’s percentage after Codex has reported a newer one and gone idle.
+
+- [`trailing-deferred-codex-replay-expose-checkpoint.md`](trailing-deferred-codex-replay-expose-checkpoint.md) — After a
+  supervisor update under heavy backlog, reconnecting can show an old percentage even when Codex has already sent a
+  newer reading or changed models.
+
+- [`trailing-upgrading-during-pending-first-start.md`](trailing-upgrading-during-pending-first-start.md) — After a
+  supervisor upgrade the first turn in a resumed chat can show no context meter even after Codex confirms the user's
+  prompt and supplies fresh counts.
+
+- [`trailing-goal-starting-codex-confirms-idle.md`](trailing-goal-starting-codex-confirms-idle.md) — When Codex starts
+  new work while Farhelm is finishing reconnect checks, even fresh counts after those checks can leave the context meter
+  blank for that turn.
+
+- [`trailing-codex-ignores-usage-explicitly-rerouted.md`](trailing-codex-ignores-usage-explicitly-rerouted.md) — A turn
+  can show its actual model but no context reading if Codex reports usage before answering a separate settings check. If
+  that is its last report the meter stays blank.
+
+- [`trailing-shift-tab-row-menu-hides.md`](trailing-shift-tab-row-menu-hides.md) — In a small window with two adjacent
+  Replace questions, tabbing through one can show only its neighbor, hiding the control the keyboard will operate.
+
+- [`trailing-add-host-dialog-accepts-later.md`](trailing-add-host-dialog-accepts-later.md) — The second click of a
+  double-click can still answer a waiting agent request through Add host. The card and the dialog use different click
+  rules.
+
+- [`trailing-replace-answer-scrolled-out-list.md`](trailing-replace-answer-scrolled-out-list.md) — Unverified after
+  investigation. When another client collapses a group, Enter meant to bring a hidden Replace answer back into view can
+  instead confirm the replacement immediately.
+
+- [`trailing-frame-capability-click-edit-custom.md`](trailing-frame-capability-click-edit-custom.md) — Clicking a
+  reporting or resumption checkbox just after Save can change what the form shows without changing what gets saved.
+  Adding an agent clears that edit on success. Editing an existing agent leaves an unexpected unsaved change.
+
+- [`trailing-replace-busy-session-test-claims.md`](trailing-replace-busy-session-test-claims.md) — The test checks what
+  the app says when another operation blocks Replace, but gives a false account of how a user can reach that state.
+
+- [`trailing-update-refusal-test-stopped-checking.md`](trailing-update-refusal-test-stopped-checking.md) — The test
+  could pass if a failed host update still named its destination to a screen reader but stopped showing it to sighted
+  users.
+
+- [`trailing-escape-during-shift-drag-cancels.md`](trailing-escape-during-shift-drag-cancels.md) — While dragging across
+  sessions with Shift held, use the approval shortcut, release the modifiers while keeping the mouse down, then press
+  Escape. The old marks return but the keyboard stays on the card until another Escape.
+
+- [`trailing-approval-shortcut-inside-waiting-session.md`](trailing-approval-shortcut-inside-waiting-session.md) — An
+  alert can still arrive after the user presses the approval shortcut in the active terminal while it shows as waiting,
+  even if there is no approval to focus.
+
+- [`trailing-delayed-records-push-publish-edits.md`](trailing-delayed-records-push-publish-edits.md) — A retry can
+  include newer unfinished edits in the earlier push, even if that push already arrived.
+
+- [`trailing-retry-diversity-test-assumes-six.md`](trailing-retry-diversity-test-assumes-six.md) — The records tests can
+  fail on a coarse clock even if the command samples the clock afresh every time.
+
+- [`trailing-repeating-settings-change-lost-answer.md`](trailing-repeating-settings-change-lost-answer.md) — The new
+  advice says repeating a settings command will find out whether it succeeded. It can instead undo another operator's
+  more recent change.
+
+- [`trailing-lock-release-test-wait-out.md`](trailing-lock-release-test-wait-out.md) — A regression that blocks other
+  records commands for several minutes could just make the test slow and still show green.
+
+- [`trailing-one-records-push-pay-two.md`](trailing-one-records-push-pay-two.md) — A delayed push can lose the machine
+  name it already found, leaving status tooling without the location of that executor. A hung lookup also costs up to
+  six seconds instead of three.
+
+- [`trailing-releasing-permission-button-moving-focus.md`](trailing-releasing-permission-button-moving-focus.md) — If
+  you move to Sessions with the keyboard while holding a permission button down, releasing it can send your next
+  keystrokes back into the form.
+
+- [`trailing-records-diagnostic-test-passes-even.md`](trailing-records-diagnostic-test-passes-even.md) — A regression
+  dropping the IDs needed to investigate earlier attempts would pass the test meant to protect them.
+
+- [`trailing-fetch-lock-test-fail-uncontended.md`](trailing-fetch-lock-test-fail-uncontended.md) — A busy worker can
+  report a locking regression even when the first attempt acquired a free lock.
+
+- [`trailing-backup-retry-ending-refused-ref.md`](trailing-backup-retry-ending-refused-ref.md) — When a backup recovers
+  from a server error but cannot update a local branch, the failure report hides the earlier service failure.
+
+- [`trailing-backup-treats-rejected-branch-transfer.md`](trailing-backup-treats-rejected-branch-transfer.md) — If the
+  backup cannot create a branch after fetching it, the maintainer loses the update line showing which commit failed to
+  install.
+
+- [`trailing-recovery-card-test-never-checks.md`](trailing-recovery-card-test-never-checks.md) — The test could pass
+  even if dismissing the warning dropped the file from the unsent prompt.
+
+- [`trailing-scrolling-sidebar-control-fully-out.md`](trailing-scrolling-sidebar-control-fully-out.md) — Unverified
+  after investigation. Help may briefly obscure an open menu as a sidebar row scrolls away.
+
+- [`trailing-group-move-commands-no-longer.md`](trailing-group-move-commands-no-longer.md) — On a session group, a
+  screen reader repeats the direction of the move and loses the explanation of where the group will land.
+
+- [`trailing-clicking-copy-session-notification-moves.md`](trailing-clicking-copy-session-notification-moves.md) —
+  Clicking a conversation or container ID copy button can move the keyboard user's place in the bell list. The next Tab
+  starts from the entries instead of the previous control.
+
+- [`trailing-managed-mac-window-check-accepts.md`](trailing-managed-mac-window-check-accepts.md) — A release test can
+  report success without checking whether dragging a tab or Delete moves the window, or whether the window stays put
+  when Settings closes.
+
+- [`trailing-closing-covering-question-queued-switch.md`](trailing-closing-covering-question-queued-switch.md) — When
+  Keep sessions running disappears under a dialog, closing it during a template update can leave the next Enter on an
+  unintended launcher control.
+
+- [`trailing-staging-cleanup-test-passes-sweep.md`](trailing-staging-cleanup-test-passes-sweep.md) — The regression test
+  can stay green if cache cleanup starts removing links to older files.
+
+- [`trailing-staging-test-cannot-catch-losing.md`](trailing-staging-test-cannot-catch-losing.md) — A cleanup change that
+  starts deleting unrelated temporary files could pass the revised regression test.
+
+- [`trailing-artifact-id-test-never-checks.md`](trailing-artifact-id-test-never-checks.md) — The release test can pass
+  even if assembly starts downloading archives before noticing a later builder supplied no ID.
+
+- [`trailing-citation-self-test-passes-prose.md`](trailing-citation-self-test-passes-prose.md) — The checker’s test does
+  not catch a change that would bring back spurious warnings for an unambiguous section label.
+
+- [`trailing-release-gate-tests-debug-cli.md`](trailing-release-gate-tests-debug-cli.md) — Passing the CentOS check does
+  not show that the program users receive can provision and run on CentOS. A failure specific to the optimized release
+  can escape that check.
+
+- [`trailing-annotated-tag-test-passes-even.md`](trailing-annotated-tag-test-passes-even.md) — A regression blocking
+  valid annotated release tags would still pass the test meant to check their target.
+
+- [`trailing-writer-gate-test-accepts-optional.md`](trailing-writer-gate-test-accepts-optional.md) — The release test
+  can stay green if the publication job stops requiring approval.
+
+- [`trailing-writer-test-checks-final-four.md`](trailing-writer-test-checks-final-four.md) — A release could include an
+  extra file and still pass the offline test for uploading exactly four files.
+
+- [`trailing-stale-builder-retry-test-stale.md`](trailing-stale-builder-retry-test-stale.md) — The retry test can pass
+  when the release gate no longer checks that rebuilt files match the builder’s result.
+
+- [`trailing-configured-dictation-test-passes-sequence.md`](trailing-configured-dictation-test-passes-sequence.md) — The
+  test can miss a regression where the dictation shortcut dismisses template entry but never triggers dictation.
+
+- [`trailing-quick-switcher-template-picks-default.md`](trailing-quick-switcher-template-picks-default.md) — Picking a
+  template without placement for editing beside a disposable session shows this machine and potentially a local recent
+  folder instead of a fresh environment with the same recipe and place.
+
+- [`trailing-closing-settings-hide-missed-credential.md`](trailing-closing-settings-hide-missed-credential.md) — A
+  credential can be saved but fail to reach hosts while Settings closes without showing the warning.
+
+- [`trailing-closing-save-resend-editor-save.md`](trailing-closing-save-resend-editor-save.md) — A rejected credential
+  replacement can be sent again and succeed without another press after the error.
+
+- [`trailing-credential-editor-save-reads-live.md`](trailing-credential-editor-save-reads-live.md) — Saving a credential
+  can submit a name or value that hasn't appeared on screen yet.
+
+- [`trailing-changed-host-settings-escape-test.md`](trailing-changed-host-settings-escape-test.md) — The test no longer
+  catches a save that takes focus back after the user moved on.
+
+- [`trailing-later-custom-agent-refusal-hides.md`](trailing-later-custom-agent-refusal-hides.md) — When Settings saves a
+  credential but cannot deliver it to some hosts, a subsequent failed custom agent registration can leave the user
+  unaware of those hosts even through the next close.
+
+- [`trailing-pointer-movement-over-help-clear.md`](trailing-pointer-movement-over-help-clear.md) — A click with slight
+  movement on a switch explanation can cancel the selected text in a still-focused field. Typing then inserts at the
+  caret instead of replacing the selection.
+
+- [`trailing-closing-scrolled-credentials-page-leave.md`](trailing-closing-scrolled-credentials-page-leave.md) — With
+  different Tensorlake keys entered on two pages, Save on closing can leave Settings open with no visible explanation
+  and nothing saved.
+
+- [`trailing-mac-settings-close-beneath-own.md`](trailing-mac-settings-close-beneath-own.md) — A successful closing save
+  can remove Settings from under the tunnel warning opened there. Cancel then leaves no Settings dialog to return to.
+
+- [`trailing-cancelling-quit-export-completes-clip.md`](trailing-cancelling-quit-export-completes-clip.md) — If export
+  finishes behind the unfinished-messages warning, cancelling Quit can scroll the end of the destination out of view.
+
+- [`trailing-old-panel-notice-test-lost.md`](trailing-old-panel-notice-test-lost.md) — A stale notice could say nothing
+  was exported or imported throughout the new transfer without this test catching it.
+
+- [`trailing-import-test-checks-covered-text.md`](trailing-import-test-checks-covered-text.md) — Users see the
+  confirmation buttons dim while replacement runs. The test could still pass if the question stopped showing that
+  change.
+
+- [`trailing-resumed-reviews-missing-final-usage.md`](trailing-resumed-reviews-missing-final-usage.md) — A resumed
+  reviewer can count as fully measured even when the final assignment’s token count is missing.
+
+- [`trailing-edited-ordinary-plan-bypass-expedited.md`](trailing-edited-ordinary-plan-bypass-expedited.md) — An executor
+  can start work that now conflicts with the maintainer’s expedited plan, delaying that plan.
+
+- [`trailing-replaying-pre-diagnostics-pass-prints.md`](trailing-replaying-pre-diagnostics-pass-prints.md) — When a
+  maintainer resumes an older round, the recorder can report that it measured rereading for a pass whose saved summary
+  still says it did not.
+
+- [`trailing-golden-publish-advice-test-bypasses.md`](trailing-golden-publish-advice-test-bypasses.md) — The tests can
+  pass even if a failed, partial, or differently rendered run starts recommending publication.
+
+- [`trailing-summary-skips-execution-reviews-given.md`](trailing-summary-skips-execution-reviews-given.md) — A combined
+  plan and round cost report can silently exclude all the execution reviewers and still report zero missing
+  measurements.
+
+- [`trailing-golden-publication-instructions-fail-output.md`](trailing-golden-publication-instructions-fail-output.md) —
+  A successful boat update can print a publication command that fails when copied as directed.
+
+- [`trailing-evicting-hidden-chat-loses-refused.md`](trailing-evicting-hidden-chat-loses-refused.md) — If the host
+  refuses a new conversation while the user is away, visiting five other chats can erase both the command and the reason
+  it failed.
+
+- [`trailing-parking-test-pass-escape-never.md`](trailing-parking-test-pass-escape-never.md) — The changed regression
+  test can miss a failure to exercise switching chats after a clear. No user-visible failure follows from the test
+  itself.
+
+- [`trailing-format-split-adoption-checks-consistency.md`](trailing-format-split-adoption-checks-consistency.md) — A
+  regression that forgets an older session's undelivered message could pass the upgrade tests.
+
+- [`trailing-busy-clear-end-end-test.md`](trailing-busy-clear-end-end-test.md) — The test would miss a viewer receiving
+  two refusals for one clear command.
+
+- [`trailing-valid-first-form-racing-escape.md`](trailing-valid-first-form-racing-escape.md) — If a user stops a turn
+  just as the agent asks its first question and the agent then exits without answering the prompt request, Farhelm can
+  warn that a message might not have reached the agent even though the question supplied delivery evidence.
+
+- [`trailing-longest-context-hover-lose-digits.md`](trailing-longest-context-hover-lose-digits.md) — The test checks the
+  counts requested for the tooltip but would miss digits cut off inside the card.
+
+- [`trailing-escape-immediately-ctrl-take-back.md`](trailing-escape-immediately-ctrl-take-back.md) — Pressing Ctrl+C and
+  then Escape before the next message is acknowledged can remove that message from the queue when the user meant to stop
+  the visible turn.
+
+- [`trailing-prompt-strip-promise-cancel-running.md`](trailing-prompt-strip-promise-cancel-running.md) — Following the
+  on-screen Escape hint while a message is sending can bring the message back and leave the visible turn running.
+
+- [`trailing-upgrade-trims-prompt-during-restore.md`](trailing-upgrade-trims-prompt-during-restore.md) — After an
+  upgrade, a delivery warning can omit files the user needs to reattach and undercount the total.
+
+- [`trailing-exit-racing-prompt-write-leaves.md`](trailing-exit-racing-prompt-write-leaves.md) — A user can be told a
+  message might have reached the agent and hesitate to resend even when Farhelm learns it never arrived.
+
+- [`trailing-upgraded-queue-reuse-older-echo.md`](trailing-upgraded-queue-reuse-older-echo.md) — After an upgrade, a
+  waiting message that never gets sent can be missing from recall because a different earlier message appears in the
+  chat under the same ID.
+
+- [`trailing-up-show-message-twice-migration.md`](trailing-up-show-message-twice-migration.md) — After an upgrade with
+  more than 64 messages still awaiting writes, the first message can appear again as the newest recall choice if the
+  agent exits without answering.
+
+- [`trailing-escape-cancel-newly-released-prompt.md`](trailing-escape-cancel-newly-released-prompt.md) — If a message
+  starts between joining the queue and the host receiving Escape, the agent can continue working without the promised
+  stop warning.
+
+- [`trailing-per-send-window-test-passes.md`](trailing-per-send-window-test-passes.md) — A regression could tell a user
+  that an older message definitely never arrived when it may have arrived. The test named for each send’s individual
+  window would miss it.
+
+- [`trailing-message-refused-user-fills-form.md`](trailing-message-refused-user-fills-form.md) — While answering an
+  agent question, the user can miss that a message came back, especially with the transcript scrolled away.
+
+- [`trailing-two-escapes-erase-stop-warning.md`](trailing-two-escapes-erase-stop-warning.md) — A turn can keep running
+  after Stop without showing the reminder that Restart or Stop can end it.
+
+- [`trailing-voice-test-fresh-conversation-reconnects.md`](trailing-voice-test-fresh-conversation-reconnects.md) — The
+  recording test could pass if sending kept audio broke only after a successful conversation change.
+
+- [`trailing-reconnect-discovers-two-discarded-messages.md`](trailing-reconnect-discovers-two-discarded-messages.md) —
+  After a lost connection, several messages discarded together can get individual warnings without the promised total
+  number of messages and files to check.
+
+- [`trailing-acp-exit-test-fixes-warning.md`](trailing-acp-exit-test-fixes-warning.md) — The check that users see why
+  messages disappeared before the queue empties cannot catch a reversal of those events.
+
+- [`trailing-second-disconnect-recovery-saves-put.md`](trailing-second-disconnect-recovery-saves-put.md) — When the
+  agent connection drops twice, a message sent between reconnects can appear older than messages already reported lost.
+  This reverses recall order and can make the newest message age out first.
+
+- [`trailing-second-adoption-during-clear-erase.md`](trailing-second-adoption-during-clear-erase.md) — A message sent by
+  another agent during /clear can disappear without the promised warning even after Farhelm saved the loss. The new
+  conversation leaves no reminder to check it.
+
+- [`trailing-filtered-bulk-stop-becomes-visible.md`](trailing-filtered-bulk-stop-becomes-visible.md) — If the user
+  clears a filter during a bulk Stop, a completed Stop can still say it is waiting until another operation or window
+  reset.
+
+- [`trailing-late-rename-test-cannot-detect.md`](trailing-late-rename-test-cannot-detect.md) — The test would miss a
+  regression that closes Rename on a disconnected host’s cached title.
+
+- [`trailing-recovering-notifications-hide-pending-stop.md`](trailing-recovering-notifications-hide-pending-stop.md) —
+  If Notifications cannot load when the window opens, an old failure can make a new Stop look finished while the host is
+  still working.
+
+- [`trailing-late-rename-success-close-editor.md`](trailing-late-rename-success-close-editor.md) — After a slow Save,
+  starting another title with an input method can lose the text being composed when the previous Save succeeds.
+
+- [`trailing-promptless-environment-launches-open-offer.md`](trailing-promptless-environment-launches-open-offer.md) — A
+  launch without a first message can open a different session or report the wrong session as started.
+
+- [`trailing-launcher-contract-says-failed-first.md`](trailing-launcher-contract-says-failed-first.md) — The launcher's
+  retention promise contradicts the recovery that lets users retrieve a failed direct-agent first message after
+  reopening Farhelm.
+
+- [`trailing-take-back-regression-test-misses.md`](trailing-take-back-regression-test-misses.md) — The test would pass
+  even if quitting stopped warning about a message being taken back from a saved queue.
+
+- [`trailing-delayed-file-paste-commit-different.md`](trailing-delayed-file-paste-commit-different.md) — Paste a file
+  into a draft and press Up while Farhelm reads the clipboard. The file can land on the older message and Down no longer
+  restores the draft.
+
+- [`trailing-history-restoration-audio-append-move.md`](trailing-history-restoration-audio-append-move.md) — After
+  clicking the end of the first wrapped row, browsing back to the draft or receiving audio can move the cursor to the
+  next row. Up then moves within the draft instead of recalling history.
+
+- [`trailing-replacement-agent-assertion-redraws-checking.md`](trailing-replacement-agent-assertion-redraws-checking.md)
+  — The test could miss a brief display of the previous agent immediately after replacement. No product failure
+  observed.
+
+- [`trailing-reopening-recalled-fragment-lets-model.md`](trailing-reopening-recalled-fragment-lets-model.md) — A model
+  command filled from a recalled partial name shows choices during a history walk. Down changes the highlighted model
+  instead of returning to the user's draft.
+
+- [`trailing-exit-warning-tells-users-wait.md`](trailing-exit-warning-tells-users-wait.md) — After switching to Command
+  and launching, Cancel and wait can leave the user without any way to get the hidden Agent message back.
+
+- [`trailing-save-template-close-launcher-quit.md`](trailing-save-template-close-launcher-quit.md) — If a template
+  finishes saving while the exit warning is open, Cancel may return to a page with no launcher even though the warning
+  directs the user there.
+
+- [`trailing-replaced-no-room-draw-make.md`](trailing-replaced-no-room-draw-make.md) — An open model menu can stay
+  visible while Enter uses the agent’s replacement setting instead of refusing the withdrawn one.
+
+- [`trailing-tab-closes-model-effort-menu.md`](trailing-tab-closes-model-effort-menu.md) — If settings arrive while
+  typing, Tab completes the command but closes the list, so the next arrow goes to prompt history instead of the
+  available choices.
+
+- [`trailing-unseen-command-arrow-test-never.md`](trailing-unseen-command-arrow-test-never.md) — The test for skipping
+  new commands before they appear would still pass if Down picked an unseen command.
+
+- [`trailing-undo-pasting-over-numbered-checkout.md`](trailing-undo-pasting-over-numbered-checkout.md) — A template name
+  already numbered because it was taken looks restored after Undo, but Save as template can now save the numbered text
+  instead of the original base.
+
+- [`trailing-editor-undo-bring-back-discarded.md`](trailing-editor-undo-bring-back-discarded.md) — After undoing an
+  agent switch, Undo inside the restored prompt can replace it with the other agent’s template text.
+
+- [`trailing-identical-value-launcher-tests-infer.md`](trailing-identical-value-launcher-tests-infer.md) — Tests can
+  pass with a prompt or wrapper that looks unlocked but still rejects typing, or the reverse.
+
+- [`trailing-undoing-first-prefix-edit-silently.md`](trailing-undoing-first-prefix-edit-silently.md) — After pasting in
+  the wrapper and undoing, saving a template with the default checklist can pin a remembered prefix or explicitly clear
+  one on later use.
+
+- [`trailing-skip-single-replace-send-screen.md`](trailing-skip-single-replace-send-screen.md) — With Skip enabled, a
+  press can replace immediately even though the session still showed an at-risk message when the user clicked.
+
+- [`trailing-recovery-card-test-cannot-detect.md`](trailing-recovery-card-test-cannot-detect.md) — The test could pass
+  if recovering text unnecessarily opened a chat connection.
+
+- [`trailing-whole-environment-delete-leaves-sibling.md`](trailing-whole-environment-delete-leaves-sibling.md) —
+  Deleting a sandbox or container through one session can leave other chats from that environment held by the app in the
+  background after they are gone.
+
+- [`trailing-retrying-keyed-create-erase-last.md`](trailing-retrying-keyed-create-erase-last.md) — Retrying the original
+  creation request can temporarily remove the only conversation ID shown for manual recovery, even though the same
+  supervisor still knows it.
+
+- [`trailing-supervisor-advises-entering-unsaved-codex.md`](trailing-supervisor-advises-entering-unsaved-codex.md) —
+  After losing the host of a newly confirmed Codex conversation before it is recorded, a restart refusal tells the user
+  to enter that ID manually. The suggested recovery fails if no session saved that root.
+
+- [`trailing-restoring-current-checkpoints-turns-literal.md`](trailing-restoring-current-checkpoints-turns-literal.md) —
+  After a supervisor restart, a tool's actual final line can disappear and the chat can claim the output was partial.
+
+- [`trailing-refitting-paired-edit-excerpts-replace.md`](trailing-refitting-paired-edit-excerpts-replace.md) — Chat can
+  label a difference thousands of bytes into a line as only tens of bytes from the start.
+
+- [`trailing-long-second-line-strand-half.md`](trailing-long-second-line-strand-half.md) — Chat can omit thousands of
+  lines that would fit in an edit preview when another file has a long line.
+
+- [`trailing-raw-cut-codex-patch-leaves.md`](trailing-raw-cut-codex-patch-leaves.md) — Opening a shortened edit can
+  offer a link to a different page or file because the end of the name was omitted.
+
+- [`trailing-visible-control-beside-tilde-fence.md`](trailing-visible-control-beside-tilde-fence.md) — A line of code
+  containing tildes and a control character can disappear from the reply and its copy. Later code can be formatted as
+  prose instead.
+
+- [`trailing-pending-effort-change-erase-warning.md`](trailing-pending-effort-change-erase-warning.md) — After
+  reconnecting during a turn, the user may lose the warning that their model switch never arrived just because a
+  different setting is still waiting for a reply.
+
+- [`trailing-long-chat-burst-probe-cannot.md`](trailing-long-chat-burst-probe-cannot.md) — The long-chat benchmark can
+  pass when the app processes a permission question after text that was supposed to follow it.
+
+- [`trailing-restart-recommend-unavailable-restart-form.md`](trailing-restart-recommend-unavailable-restart-form.md) —
+  While retrying a conversation check, Farhelm can tell users to enter an ID now in a form they cannot open.
+
+- [`trailing-helm-offline-recovery-reuse-older.md`](trailing-helm-offline-recovery-reuse-older.md) — The session list
+  can still show a running chat as ended if Farhelm missed the brief period when its new status was available.
+
+- [`trailing-appending-interleaved-reply-dismisses-menu.md`](trailing-appending-interleaved-reply-dismisses-menu.md) —
+  When the agent continues an earlier reply after another one, a menu on a completed line of that reply disappears and
+  the user's choice is lost.
+
+- [`trailing-early-enter-test-cannot-detect.md`](trailing-early-enter-test-cannot-detect.md) — A regression opening the
+  same browser tab twice on held Enter could pass the test for a single open.
+
+- [`trailing-copy-table-include-newly-revealed.md`](trailing-copy-table-include-newly-revealed.md) — A quick Copy table
+  after an early label click can copy a URL still hidden in the visible table.
+
+- [`trailing-identical-replacement-inherit-previous-chat.md`](trailing-identical-replacement-inherit-previous-chat.md) —
+  After an early click reveals an address, a corrected reply that puts the same label back in the same spot can ignore
+  hover and clicks until the pointer moves.
+
+- [`trailing-appending-earlier-reply-hides-already.md`](trailing-appending-earlier-reply-hides-already.md) — An address
+  revealed in chat can disappear when the agent adds more text to that reply after other output. Copying the unchanged
+  line then omits the address.
+
+- [`trailing-known-local-mac-loopback-labels.md`](trailing-known-local-mac-loopback-labels.md) — Once the Mac knows a
+  session is local, an early click can show the loopback address without the explanation promised for Mac loopback
+  links.
+
+- [`trailing-printed-url-directly-beside-live.md`](trailing-printed-url-directly-beside-live.md) — When a Markdown link
+  includes its trailing space inside the label and a printed web address follows immediately, the reader sees two
+  separate destinations but only the label responds.
+
+- [`trailing-refusal-matrix-would-accept-update.md`](trailing-refusal-matrix-would-accept-update.md) — A test meant to
+  catch misleading update recommendations would pass if the runtime classified an unknown older format as newer.

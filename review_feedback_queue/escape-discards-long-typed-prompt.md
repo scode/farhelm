@@ -31,3 +31,27 @@ Its fix ignores repeats and leaves a deliberate or habitual single press as it i
 
 Confidence: confirmed from source, not run. Suggested bucket: `high`. This came from the whole-product user-experience
 review at the reviewed commit. The problem is still in the source on main as of 2026-12-24.
+
+## Further evidence through 6551db14
+
+Escape pressed while the failure is still being drawn appears blocked, but keeping that key down can discard the whole
+draft without a fresh press.
+
+Review launch-14/l6 at 56d651cc75a8eed944f2a566468d53fbadfb136d extends the dismissal hold through refusal presentation.
+The busy return predates it.
+
+Source only. Under crates/gui/farhelm-gui/src, take an ordinary launcher without any subpanel, focus still on the
+answer. launcher/view.rs:260-283,2531 and view/hook_question.rs:522-528 return Stay before presentation.
+layers.rs:2042-2069 leaves no closing-key guard on Stay. Inline refusal retains focus (prompt.rs:995-1019), so the
+repeat is neither from elsewhere nor a closing repeat (focus.rs:489-512, actions.rs:737-741). Dismiss is bound at
+actions.rs:578 and absent from ONCE_PER_PRESS at 1309. After presentation prompt.rs:1233-1253, focus.rs:1500-1504
+dispatches the same key to the now unlocked hook, which closes. Trace the two dispatches across presentation. Arm the
+held-only closing guard on a blocked Escape as for the adjacent search branch.
+
+Suggested bucket: other, rare loss of unsent form input. Confidence: confirmed from source. The same handle stays on the
+confirm button in prompt.rs:1283-1295. Busy retains focus at components/button.rs:1223-1228 and the existing
+launcher/view_tests.rs:636-654 assertions check that identity through refusal. focus.rs:643-654 and actions.rs:779-785
+therefore allow that repeat. No runtime observation.
+
+Possible coverage: R-X7RG1 says Escape closes nothing while the hook keeps the layer open. The repeat occurs once that
+hold ends. Separate from the neighboring held pointer findings.

@@ -44,3 +44,25 @@ out by a screen reader?" with "Fix them all" for 20 other recorded findings. Thi
 
 This comes from the whole-product user-experience review at the reviewed commit. It was read from source and not run.
 The defect was still on main on 2026-12-24.
+
+## Further evidence through 6551db14
+
+A screen reader user cannot discover how to reach a waiting request from the card or the Keyboard shortcuts dialog. The
+shortcut itself works if known.
+
+Review agent-3/l7 at e534f39ac5d74f08ca438145ba6a9daa364e93b5
+
+Relative to crates/gui/farhelm-gui/src, approvals/card.rs:208-210,300-325 labels the group and heading with the action
+alone (approvals/model.rs:191), drawing the chord with components/key_chip.rs:9-19. shortcuts.rs:236,451-472 draws the
+new action and chord as plain strings in anonymous containers too. vendor/gpui/src/elements/text.rs:298-321 gives these
+strings no ID, and vendor/gpui/src/element.rs:461-464 needs both ID and role. The chip and the dialog row supply
+neither. approvals/region_tests.rs:1540-1546 checks drawn text only. Give the chip or its parent a stable ID and label
+naming the action and platform chord, and expose the shortcut row likewise. Check both accessibility trees for the
+action and chord alongside the existing visual assertions.
+
+Suggested bucket: other, a discoverability gap with a functioning binding. Confidence: confirmed from source only.
+
+Possible coverage: CONTRACT/keyboard-focus.md R-R42A3 lists the preexisting inaccessible badge and waiting count, not
+the new shortcut or overview row. R-R6TZG covers consent, warning and status text. Reporting the missing keyboard
+guidance as a functional accessibility issue independent of whether it is status text. CONTRACT/agent-cli-approvals.md
+R-8H1WV specifies showing the shortcut.

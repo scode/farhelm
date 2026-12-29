@@ -39,3 +39,25 @@ This came from the whole-product user-experience review. It was read from source
 
 R-DBKX9 (`crates/gui/farhelm-gui/src/layers/CONTRACT.md`) says that an editor that would leave an unsaved draft asks
 first, which this dialog does not do. R-KD04V covers only connection resets.
+
+## Further evidence through 6551db14
+
+Unverified after investigation. Cancel closes feedback immediately and loses unsent writing. The changed test requires
+that behavior even though the general editor rule calls for asking first.
+
+Review agent-6/f1 at a98cf36c86a36d077c90ee0153e77d07f750ccee
+
+Retained after independent review. CONTRACT/feedback-announcements-help.md:99-100 (R-CASHR) calls feedback content a
+draft. Under crates/gui/farhelm-gui/src, layers/CONTRACT.md:334-339 (R-DBKX9) requires an editor leaving an unsaved
+draft to ask first and explicitly exempts naming editors. The earlier contrary interpretation relied on
+feedback.rs:12-19 distinguishing plain inputs from the draft binding. That implementation distinction cannot establish a
+contract exemption. feedback.rs:154-161,505-510,676-680,785-788 recognizes discarded edits but permits idle dismissal.
+feedback/tests.rs:366-384 codifies existing immediate closure after deliberate Cancel. Compare the dismissal hook and
+test with R-DBKX9. The missing premise is whether the feedback dialog counts as an editor under that rule. An explicit
+scope decision would settle it. If covered, ask before discarding and update the assertion. If immediate dismissal is
+intended, specify that exception.
+
+Suggested bucket: other, conflicting expectations on deliberate dismissal of form input. Confidence: likely for the
+contract mismatch, pending the editor scope decision. Immediate dismissal is supported by static source inspection only.
+
+Possible coverage: R-XY93X describes marking an immediate discard but does not determine which dialogs must ask first.

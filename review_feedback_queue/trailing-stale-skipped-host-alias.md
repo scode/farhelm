@@ -44,3 +44,24 @@ Possible cover: R-SD8RV and R-DNXMR. Distinct from l2 because coverage stays cor
 reply.
 
 Proposed drop: none
+
+## Further evidence through 6551db14
+
+Settings can show a host under its new name and identify it as unchecked only by a name no longer on the page.
+
+Review messages-1/l5 at 26e985cf44a03a017a85e9708ef7f06c655e093d
+
+Synthesis narrows attribution. In crates/gui/farhelm-gui/src/settings/containers.rs:399-415 the listing supplies old
+names. For an unaliased SSH host a destination change also changes display name
+(crates/farhelm-helm/src/aggregate.rs:124-140). The new ID comparison suppresses the updated name even on a move that
+changes address at containers.rs:803-805. A move during Settings is assumed in containers_tests.rs:275-313,406-458, but
+the ordinary GUI destination editor is separate. An alias change alone is reachable via an approved host edit over
+Settings (CONTRACT/keyboard-focus.md:140, crates/farhelm-helm/src/agent_requests.rs:4140-4210), although that case
+predates this patch. Check a skipped host followed by a push updating its name. Resolve skipped IDs against live rows,
+falling back to snapshot names.
+
+Suggested bucket: other, stale label only. Confidence: confirmed for alias-only changes, likely for the changed branch,
+which needs an address change reaching open Settings.
+
+Possible coverage: CONTRACT/destructive-consent.md R-C8Q6V allows labels to lag behind agent changes but gives no
+rationale in its detail. R-DNXMR requires naming unchecked hosts.
