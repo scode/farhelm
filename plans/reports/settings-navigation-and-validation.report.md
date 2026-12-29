@@ -74,3 +74,37 @@ the keyboard user's previous place. The fix and its regression test passed. The 
 delivery failures could push **Resume** out of sight. A follow-up review verified the fix. I corrected remaining
 comments locally after review. Gemini 4 Neon reviewed the wording at high effort. I aligned the hook error with **Offer
 hook setup reminders** and kept the two prescribed messages above.
+
+### Landing
+
+Main changed host delivery warnings. They concern a host's credential selection, separate from the credential editor's
+list of missed deliveries. I checked that the template naming switch still feeds quick launches and that search still
+finds the expanded dictation help.
+
+The two-part independent review and follow-up reviews caught cases where clicking Edit on one row lost the keyboard's
+place on another and where Search hid the reason a credential Save or Delete failed. I fixed both lists' focus handling.
+A failed Save with no unsaved changes now marks Credentials while hidden. A failed Delete doesn't claim a Save failed.
+Close shows either unseen failure first, even if there is no draft to ask about. The overview can show the reason
+without reopening the editor. I also corrected the description of the priority shown after a successful ntfy test. The
+exception for missed deliveries and the wording tradeoffs in the report still apply.
+
+I checked templates, Settings and dictation against one another and intervening changes on main. A separate review
+reached the same conclusions. All three stacks had full independent spec reviews followed by reviews of the landing
+fixes. I kept the other plans' changes in the task list, effort index and spec history.
+
+The SSH worker was unreachable. The recorder ran these checks on x86-64 Ubuntu boats with no runtime skips.
+
+- `cargo nextest run --locked -p farhelm-gui --lib` passed 8,022 tests on 4ad530ed
+  (2645a623-9754-46eb-84de-fc97d0da1b72). Nextest skipped 28. I reused that run outside the Settings and voice changes.
+  Adding `-E 'test(settings::) | test(voice::) | test(voice_final_minute_fits_above_the_draft)'` passed 878 tests twice
+  (974688bb-5c79-4308-a485-685b526b653d and 351f430d-4ff8-42b2-a5bd-1c44177aa634) and 879 with the extra Delete case on
+  ececf3c4 (53727183-24d3-44c3-bba0-314bd02b9317).
+- `python3 scripts/check-gui-goldens.py --update` produced the same four altered approval scenes on both runs
+  (4dadbe2e-fa36-4f03-9e18-db5ce046eed7 and 3fb7bb16-287d-4d8f-b84a-8d0930c327f2). I inspected them, published the
+  second set and ran the full comparison without `--update`. All 892 matched on ececf3c4
+  (bab78dc4-137e-4090-a752-a9190d33fb72).
+
+Rust and Markdown formatting, test delay rationales, changelog, task assignments and instruction links passed with two
+unrelated missing heading warnings in earlier plans. `python3 -B scripts/spec-for check` passed on the rebased stack. I
+skipped workspace-wide tests and manual CI because the selected checks cover the interactions and fixes. The earlier
+strict Clippy failures were in unchanged code.
