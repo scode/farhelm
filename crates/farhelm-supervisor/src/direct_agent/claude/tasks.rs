@@ -51,6 +51,10 @@ struct Task {
     started: Option<u64>,
     role: Option<String>,
     description: Option<String>,
+    /// A background membership list can repeat the assignment long
+    /// after the last progress report. Keep the two independent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    progress: Option<String>,
     /// The notification may arrive before the tool's launch receipt.
     /// Tie it to the local call number while the SDK ID still names
     /// that call. A later call can reuse the SDK ID.
@@ -128,8 +132,36 @@ impl Task {
             started: None,
             role: None,
             description: None,
+            progress: None,
             finish: None,
         }
+    }
+
+    /// Only a progress report describes recent activity. The last
+    /// tool may have finished, and the assignment may still be ahead.
+    fn progress_line(&self, e: &Value) -> Option<String> {
+        let mut parts = Vec::new();
+        if let Some(n) = e["tool_uses"].as_u64() {
+            parts.push(if n == 1 {
+                "1 tool call".to_owned()
+            } else {
+                format!("{n} tool calls")
+            });
+        }
+        if let Some(name) = e["last_tool_name"].as_str().filter(|s| !s.is_empty()) {
+            parts.push(format!("Last tool: {name}"));
+        }
+        if let Some(text) = e["description"].as_str().filter(|s| !s.is_empty())
+            && self.description.as_deref() != Some(text)
+        {
+            parts.push(text.to_owned());
+        }
+        if let Some(summary) = e["summary"].as_str().filter(|s| !s.is_empty())
+            && e["description"].as_str() != Some(summary)
+        {
+            parts.push(summary.to_owned());
+        }
+        (!parts.is_empty()).then(|| clamp_text(&parts.join(" · "), LABEL))
     }
 
     /// A late start can fill in the label after the task has already
@@ -143,7 +175,10 @@ impl Task {
         if let Some(role) = e["subagent_type"].as_str() {
             self.role = Some(clamp_text(role, LABEL));
         }
-        if let Some(text) = e["description"].as_str()
+        // A progress report has its own description. It can describe
+        // one step of the work, even when the assignment hasn't changed.
+        if kind != "task_progress"
+            && let Some(text) = e["description"].as_str()
             && (!start || self.description.is_none())
         {
             self.description = Some(clamp_text(text, LABEL));
@@ -191,6 +226,9 @@ impl Task {
         if first && self.state == State::Running {
             self.started = now;
         }
+        if kind == "task_progress" && self.state == State::Running {
+            self.progress = self.progress_line(e);
+        }
     }
 }
 
@@ -228,7 +266,7 @@ impl Tasks {
                 || t.finish
                     .as_ref()
                     .is_some_and(|f| f.call == 0 || f.call > last_call)
-                || [&t.role, &t.description]
+                || [&t.role, &t.description, &t.progress]
                     .into_iter()
                     .flatten()
                     .any(|s| s.len() > LABEL)
@@ -458,7 +496,17 @@ impl Tasks {
                     .clone()
                     .filter(|s| !s.is_empty())
                     .unwrap_or_else(|| "Agent".into()),
-                assignment: t.description.clone().filter(|s| !s.is_empty()),
+                assignment: match (
+                    t.progress
+                        .as_ref()
+                        .filter(|_| state == SubagentState::Running),
+                    t.description.as_ref().filter(|s| !s.is_empty()),
+                ) {
+                    // A narrow row cuts off the right end. Keep the
+                    // assignment visible when two agents share a role.
+                    (Some(progress), Some(task)) => Some(format!("{task} · {progress}")),
+                    (progress, task) => progress.or(task).cloned(),
+                },
                 state,
                 started_at_ms: t.started,
             })
@@ -724,6 +772,86 @@ mod tests {
             assert_eq!(tasks.snapshot().background_count, u32::from(!ambient));
             assert!(tasks.snapshot().rows.is_empty());
         }
+    }
+
+    /// The last reported tool isn't necessarily still running. Keep
+    /// its attribution through adoption, but never across a new run.
+    #[farhelm_testtrace::test]
+    fn progress_belongs_to_one_run() {
+        let mut tasks = Tasks::default();
+        let mut out = Effects::observed(10);
+        let mut start = json!({"subtype":"task_started","task_id":"a","run_id":"1",
+            "task_type":"local_agent","description":"review"});
+        tasks.observe(&start, &mut out).unwrap();
+        let mut progress = json!({"subtype":"task_progress","task_id":"a","run_id":"1",
+            "tool_uses":1,"last_tool_name":"Read","description":"Reading guide","summary":"Checking docs"});
+        let mut out = Effects::observed(20);
+        tasks.observe(&progress, &mut out).unwrap();
+        let view = tasks.snapshot();
+        assert_eq!(
+            view.rows[0].assignment.as_deref(),
+            Some("review · 1 tool call · Last tool: Read · Reading guide · Checking docs")
+        );
+        assert_eq!(view.rows[0].started_at_ms, Some(10));
+        assert!(
+            matches!(out.events.last(), Some(DirectAgentOutput::SubagentsUpdated(v)) if *v == view)
+        );
+        let mut tasks: Tasks =
+            serde_json::from_value(serde_json::to_value(tasks).unwrap()).unwrap();
+        tasks.validate(0).unwrap();
+        tasks
+            .observe(
+                &json!({"subtype":"task_updated","task_id":"a","run_id":"1",
+            "is_backgrounded":true}),
+                &mut out,
+            )
+            .unwrap();
+        assert_eq!(tasks.snapshot(), view);
+        tasks
+            .observe(
+                &json!({"subtype":"background_tasks_changed","tasks":[
+                    {"task_id":"a","run_id":"1","task_type":"local_agent","description":"review"}
+                ]}),
+                &mut out,
+            )
+            .unwrap();
+        assert_eq!(tasks.snapshot(), view);
+        progress["tool_uses"] = json!(2);
+        progress["description"] = json!("review");
+        progress["summary"] = json!("🌲".repeat(LABEL));
+        tasks.observe(&progress, &mut out).unwrap();
+        let cut = tasks.snapshot();
+        let detail = cut.rows[0].assignment.as_deref().unwrap();
+        assert!(detail.starts_with("review · 2 tool calls · Last tool: Read · 🌲"));
+        assert!(detail.ends_with("bytes cut]"));
+        tasks.validate(0).unwrap();
+        start["run_id"] = json!("2");
+        tasks.observe(&start, &mut out).unwrap();
+        tasks.observe(&progress, &mut out).unwrap();
+        assert_eq!(
+            tasks.snapshot().rows[0].assignment.as_deref(),
+            Some("review")
+        );
+        progress["run_id"] = json!("2");
+        progress["description"] = json!("Checking links");
+        tasks.observe(&progress, &mut out).unwrap();
+        assert!(
+            tasks.snapshot().rows[0]
+                .assignment
+                .as_deref()
+                .unwrap()
+                .contains("Checking links")
+        );
+        tasks
+            .observe(
+                &json!({"subtype":"task_notification","task_id":"a","run_id":"2",
+            "status":"failed"}),
+                &mut out,
+            )
+            .unwrap();
+        let failed = tasks.snapshot();
+        assert_eq!(failed.rows[0].state, SubagentState::Failed);
+        assert_eq!(failed.rows[0].assignment.as_deref(), Some("review"));
     }
 
     /// Reusing a task ID preserves its viewer identity. The old

@@ -1325,9 +1325,9 @@ Keep up to 256 open Claude root calls and 256 recent result envelope IDs. Bound 
 and tool names to 256 bytes. On overflow retire the oldest open call without a finish time and warn that the work may
 continue.
 
-Keep at most 256 Claude tasks and 256 recent task event IDs for duplicate detection. Bound each ID, role and description
-to 256 bytes. Evict settled entries unless an open call still needs them to match a receipt and notification. If ongoing
-work and pending matches fill the table, keep them and report incomplete coverage on overflow.
+Keep at most 256 Claude tasks and 256 recent task event IDs for duplicate detection. Bound each ID, role, description
+and progress line to 256 bytes. Evict settled entries unless an open call still needs them to match a receipt and
+notification. If ongoing work and pending matches fill the table, keep them and report incomplete coverage on overflow.
 
 The host refuses a checkpoint over 16 MiB, and a refused checkpoint would stall write-ahead delivery (R-650Q4), so the
 budget (12 MiB) stays well below that. Trimming the transcript past its 2 MiB / 8192-event bound always drops the oldest
@@ -2833,7 +2833,9 @@ cannot be read in full, warn and clear the old proposal.
 
 **Claude children.** Pin only local agents. Keep one key per tracked task and a clock for the current activity interval.
 An undated observation stays undated on replay. Show up to three rows with failures ahead of running children,
-preserving the order of the selected tasks. Count the rest as overflow. Omit completed and paused children.
+preserving the order of the selected tasks. Count the rest as overflow. Omit completed and paused children. For a
+running child, show the latest progress reported for that run after its assignment. A progress description doesn't
+replace the assignment. A last tool name says nothing about whether the tool is still running.
 
 **Codex children.** Keep their activity outside the transcript. Link a child by a `collabAgentToolCall` spawning it from
 the root or a verified parent, or by matching `parentThreadId` and `source.subAgent.thread_spawn.parent_thread_id` under
@@ -2934,15 +2936,15 @@ still name them. If cutting the tail of `config_options` drops a selection, clea
 unverified display pair with it.
 
 enforced_by: test:transcript.rs::subagents_give_way_before_pending_decisions,
-test:claude/tasks.rs::bounded_task_activity, test:claude/replies.rs::completions_follow_text_openings,
-test:claude/replies.rs::fallback_withdraws_only_named_replies, test:claude/mod.rs::unfinished_reply_precedes_turn_end,
-test:claude/tools.rs::reused_call_after_adoption, test:claude/tools.rs::background_flags_belong_to_the_tool,
-test:claude/tools.rs::foreground_agent_report, test:claude/tools.rs::agent_completion_without_text,
-test:claude/tools.rs::edit_results_keep_their_status_and_counts, test:claude/tools.rs::unavailable_edit_preview,
-test:claude-v1.test.mjs::file changes stay with one result and retain counts across cuts,
-test:claude/mod.rs::background_receipt_across_adoption, test:claude/tasks.rs::task_links_are_run_scoped,
-test:claude/tools.rs::withdraw_open_calls_by_message, test:claude/tools.rs::ambiguous_results_and_refused_agent,
-test:claude/mod.rs::root_tool_survives_until_gap_or_exit,
+test:claude/tasks.rs::bounded_task_activity, test:claude/tasks.rs::progress_belongs_to_one_run,
+test:claude/replies.rs::completions_follow_text_openings, test:claude/replies.rs::fallback_withdraws_only_named_replies,
+test:claude/mod.rs::unfinished_reply_precedes_turn_end, test:claude/tools.rs::reused_call_after_adoption,
+test:claude/tools.rs::background_flags_belong_to_the_tool, test:claude/tools.rs::foreground_agent_report,
+test:claude/tools.rs::agent_completion_without_text, test:claude/tools.rs::edit_results_keep_their_status_and_counts,
+test:claude/tools.rs::unavailable_edit_preview, test:claude-v1.test.mjs::file changes stay with one result and retain
+counts across cuts, test:claude/mod.rs::background_receipt_across_adoption,
+test:claude/tasks.rs::task_links_are_run_scoped, test:claude/tools.rs::withdraw_open_calls_by_message,
+test:claude/tools.rs::ambiguous_results_and_refused_agent, test:claude/mod.rs::root_tool_survives_until_gap_or_exit,
 test:transcript.rs::fitting_keeps_selection_ids_until_their_options_are_cut,
 test:codex/children.rs::early_activity_requires_ancestry_and_keeps_the_first_clock,
 test:codex/children.rs::only_linked_children_compete_for_pins,
