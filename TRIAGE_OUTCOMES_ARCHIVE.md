@@ -85692,3 +85692,22 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: change `xuyzlrmrxurqpqsszmwxtoznpkxrlxuw`, bookmark
   `plan/launcher-yolo-visible-before-enter/02-footer-permission-label`,
   [#7259](https://github.com/scode/farhelm/pull/7259/changes).
+
+## trailing-stop-card-drop-zero-tab.md
+
+- Outcome: `fix spec+code`
+- Assessment: Confirmed on main (`2f226eacb`) by reading
+  `crates/gui/farhelm-gui/src/approvals/model.rs:200-205, 331-334, 961-989`, `approvals/card.rs:146-195, 220-231`,
+  `approvals/region.rs:479-481, 584-628`, and `approvals/answers.rs:188-195`, not reproduced visually. On an agent Stop
+  approval card, `open terminal tabs: 0` and the zero-tab refusal promise sit at the top of the scrollable body; if the
+  user scrolls down to read Always-allow notes and a tab opens, the safeguard disappears above the fold while **Allow**
+  re-enables after 700 ms and closes the new tab. Bucket: `highest`.
+- Decision: Maintainer chose "Pin a live tab-closing summary beside the answer buttons" (`fix spec+code`) on 2026-12-28.
+  Update `CONTRACT/agent-cli-approvals.md` R-ZGZWJ and `CONTRACT/agent-cli-core.md` R-1K60C.
+- Completion criteria: Pin a compact live tab-closing summary directly above the **Deny / Allow / Always allow** answer
+  bar on Stop approval cards showing the current tab status (current, last-known, or unavailable) and whether Stop will
+  close all open tabs or refuse if any tab is open, scrolling it into view if the window is too short to pin. Update
+  R-ZGZWJ / R-1K60C and add tests covering a scrolled Stop card when a tab opens from 0 to 1.
+- Execution: change `pozqplymstovvtmvnkkpyswwqzprumqm`, bookmark
+  `plan/stop-card-pinned-tab-summary/01-stop-card-pinned-tab-summary`,
+  [#7256](https://github.com/scode/farhelm/pull/7256/changes).

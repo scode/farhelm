@@ -1380,6 +1380,64 @@ fn a_restart_that_may_start_fresh_shows_both_commands() {
     assert_eq!(boxes(agent(serde_json::Value::Null)), []);
 }
 
+/// Only a displayed zero triggers the tab check, even if stale. An unavailable count or a missing
+/// reading must warn that Stop can close tabs. Check the wording and the flag that chooses the color (R-1K60C).
+#[test]
+fn stop_tab_summary_warns_unless_the_card_shows_zero() {
+    let reading = |open_tabs, stale| {
+        Some(StopFacts {
+            status: None,
+            open_tabs,
+            stale,
+        })
+    };
+    let unavailable = "Open terminal tabs unavailable — Stop will close all open tabs.";
+    for (facts, text, closes_tabs) in [
+        (
+            reading(Some(0), false),
+            "0 open terminal tabs — Stop will refuse if any tab is open.",
+            false,
+        ),
+        (
+            reading(Some(0), true),
+            "0 open terminal tabs (last known) — Stop will refuse if any tab is open.",
+            false,
+        ),
+        (
+            reading(Some(1), false),
+            "1 open terminal tab — Stop will close all open tabs.",
+            true,
+        ),
+        (
+            reading(Some(1), true),
+            "1 open terminal tab (last known) — Stop will close all open tabs.",
+            true,
+        ),
+        (
+            reading(Some(2), false),
+            "2 open terminal tabs — Stop will close all open tabs.",
+            true,
+        ),
+        (
+            reading(Some(2), true),
+            "2 open terminal tabs (last known) — Stop will close all open tabs.",
+            true,
+        ),
+        (reading(None, false), unavailable, true),
+        (reading(None, true), unavailable, true),
+        (None, unavailable, true),
+    ] {
+        let action = ApprovalAction::Stop {
+            target: unknown("target"),
+            facts,
+        };
+        let card = Card::of(&request("r", "host", action), TunnelOffer::NotOffered);
+        let summary = card.stop_tab_summary.expect("every Stop carries a summary");
+        assert_eq!(summary.text, text);
+        assert_eq!(summary.closes_tabs, closes_tabs, "{text}");
+    }
+}
+
 /// Stop names the program in the heading and explains that a new run is covered, even when the
 /// helm supplied no readings. Delete must distinguish permission to stop the main program
 /// from permission to close tabs, even when the helm couldn't identify the program.
@@ -2394,8 +2452,8 @@ type WholeCard = (
 /// moves are pinned whole by their own test. Named launches have their own test because they add a new card kind.
 /// Two headings deliberately differ from the old app. A launch that carries a first message says that it sends one
 /// (R-2Q33Z), and Restart qualifies the promise to resume when it can start fresh or lacks launch details (R-6CE4M).
-/// Stop also adds the live readings and their consequences. This fixture exercises an older payload
-/// with both readings absent (R-1K60C).
+/// Only Stop adds the summary beside the answers. Even an older Stop payload with both readings
+/// absent must say what can happen to open tabs (R-1K60C).
 #[test]
 fn every_kind_shows_exactly_the_old_cards_content() {
     let target = ApprovalSession {
@@ -2791,7 +2849,9 @@ fn every_kind_shows_exactly_the_old_cards_content() {
     ];
     let mut kinds = std::collections::BTreeSet::new();
     for (action, heading, facts, boxes, answers) in cases {
+        let stop = matches!(action, ApprovalAction::Stop { .. });
         let card = Card::of(&request("r", "host", action), TunnelOffer::Offered);
+        assert_eq!(card.stop_tab_summary.is_some(), stop, "{heading}");
         assert_eq!(card.heading, heading, "{}", card.kind);
         assert_eq!(card.facts, facts, "{}", card.kind);
         assert_eq!(card.boxes, boxes, "{}", card.kind);

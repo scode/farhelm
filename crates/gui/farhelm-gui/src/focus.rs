@@ -2140,7 +2140,10 @@ pub(crate) const REVEAL_MARGIN: Pixels = px(3.);
 /// taller than the region shows from its top, as in a browser, unless it already fills the region: a table the reader
 /// is halfway down stays where it is when Tab reaches it. Every region opted in today scrolls vertically only, and the
 /// handle does not say which axes its container scrolls, so the horizontal offset is left alone.
-fn scroll_into_view(
+///
+/// A caller revealing a label (the Stop card's tab summary) can use its drawn bounds directly. This only changes
+/// the offset. The caller must refresh the window if anything moved.
+pub(crate) fn scroll_into_view(
     region: &ScrollHandle,
     view: Bounds<Pixels>,
     control: Bounds<Pixels>,

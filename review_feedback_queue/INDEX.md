@@ -34,10 +34,6 @@ consequences.
 - [`trailing-guarded-desktop-stop-accept-turn.md`](trailing-guarded-desktop-stop-accept-turn.md) — Stopping an idle
   direct agent without confirming work can end a prompt the session accepts while Stop is pending.
 
-- [`trailing-stop-card-drop-zero-tab.md`](trailing-stop-card-drop-zero-tab.md) — A user can read that Stop will refuse
-  to close tabs, scroll down to read about permissions, and approve after a tab opens. The changed warning can stay
-  offscreen while Allow becomes active and closes the new tab.
-
 - [`trailing-clearing-blank-screen-evicts-resize.md`](trailing-clearing-blank-screen-evicts-resize.md) — After shrinking
   a full terminal onto a blank last row, a program clearing the already blank screen can permanently discard older
   output. Reconnecting can make lines disappear.

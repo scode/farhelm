@@ -9,6 +9,11 @@ where a later entry describes one of those decisions at more length, it repeats 
 
 ## Maintainer-confirmed decisions
 
+- 2026-12-29 (R-ZGZWJ, R-1K60C) A tab could open while the user read the Always allow notes, leaving the change from
+  refusing Stop to closing tabs out of sight. On December 28 the maintainer chose to pin a live tab summary above the
+  answers (`trailing-stop-card-drop-zero-tab.md`). On December 29 the maintainer confirmed Option A1 for windows too
+  short to pin it. Each change in tab status scrolls the summary into view once without moving focus.
+
 - 2026-12-28 (R-YPHS5, R-A646P) The maintainer chose to show higher permissions before a quick second action can launch
   an agent, even on hosts that skip YOLO confirmation (`trailing-enter-launch-agent-higher-permissions.md`). The
   2026-12-29 plan covers Space, clicks and model picks as well as Enter, and keeps a direct Enter on YOLO a single

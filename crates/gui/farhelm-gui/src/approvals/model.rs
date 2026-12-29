@@ -77,8 +77,52 @@ pub struct Card {
     pub notes: Vec<&'static str>,
     /// The consequence specific to this action, shared by all the lasting permissions on offer.
     grant_warning: &'static str,
+    /// Repeat the live tab check beside the answers. The user can scroll past the count to read a grant.
+    pub stop_tab_summary: Option<StopTabSummary>,
     /// The answer buttons in the order the answer bar draws them; Deny (or Dismiss) is always last, drawn apart.
     pub answers: Vec<Answer>,
+}
+
+/// What allowing this Stop does to terminal tabs (R-1K60C). Only a displayed zero gets the
+/// no-open-tabs guard in `answers::send`, even when that zero is the last known count.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StopTabSummary {
+    /// The count and consequence together, also the label a screen reader reads before Allow.
+    pub text: String,
+    /// Warn whenever Stop can close tabs, including when the helm supplied no reading.
+    pub closes_tabs: bool,
+}
+
+impl StopTabSummary {
+    /// A missing reading on a Stop card still needs a warning. Other requests have no tab check.
+    fn for_action(action: &ApprovalAction) -> Option<Self> {
+        let ApprovalAction::Stop { facts, .. } = action else {
+            return None;
+        };
+        let tabs = facts.as_ref().and_then(|facts| facts.open_tabs);
+        let reading = match tabs {
+            Some(count) => {
+                let noun = if count == 1 { "tab" } else { "tabs" };
+                let age = if facts.as_ref().is_some_and(|facts| facts.stale) {
+                    " (last known)"
+                } else {
+                    ""
+                };
+                format!("{count} open terminal {noun}{age}")
+            }
+            None => "Open terminal tabs unavailable".into(),
+        };
+        let closes_tabs = tabs != Some(0);
+        let effect = if closes_tabs {
+            "Stop will close all open tabs."
+        } else {
+            "Stop will refuse if any tab is open."
+        };
+        Some(Self {
+            text: format!("{reading} — {effect}"),
+            closes_tabs,
+        })
+    }
 }
 
 /// The From line's parts, each kept apart so a session title cannot pose as the host or the ID.
@@ -205,6 +249,7 @@ impl Card {
                 }
                 _ => "",
             },
+            stop_tab_summary: StopTabSummary::for_action(action),
             answers: answers(approval, remote_port.map(|_| tunnel)),
         }
     }

@@ -94,10 +94,13 @@ inside a sandbox or container in agent-cli-environments.
   more there is.
 - R-J2DEK: The request region takes at most about three quarters of the main pane and the space below its anchor; the
   card's header and answer bar stay visible (short-viewport exception in R-AVDHZ).
-- R-ZGZWJ: Text boxes shrink to about two lines before the fact list scrolls, and a card with more below its visible
-  part says about how many lines directly above the answers (not when the region scrolls as a whole, R-AVDHZ); other
-  requests scroll in their own list of about three headers below the card; a late-answer notice stays above it. When an
-  answer is refused, as much of the reason as fits comes into view on the card.
+- R-ZGZWJ: Text boxes shrink to about two lines before the fact list scrolls. A line above the answers says about how
+  many lines remain below the visible part of the card, except when the region scrolls as a whole (R-AVDHZ). Stop cards
+  pin the live tab count or its unavailability directly above the answers and say whether Stop will close all open tabs
+  or refuse if any are open. When the region scrolls as a whole, each change in count, availability or freshness brings
+  the summary into view once without moving focus. Other requests scroll in their own list of about three headers below
+  the card. A late-answer notice stays above it. When an answer is refused, as much of the reason as fits comes into
+  view on the card.
 - R-ZT5HP: Deny sits apart at the right of the answer bar, and the buttons wrap in narrow panes without scrolling out of
   reach.
 - R-AVDHZ: When session chrome leaves too little room, the region uses the whole viewport; when even that is too short,
@@ -522,15 +525,26 @@ The line that says how much more there is is pinned with the answers. Every card
 hidden, so it never moves the answers or the region. When the region scrolls as a whole (R-AVDHZ) it is blank too: the
 answers then come after all of the card's text.
 
-The reason stands at the end of the card's text, directly above what is pinned with the answers. The card scrolls to it
-once, when it appears; after that the user can scroll away. When the pinned parts leave the text almost no room, little
-or none of the reason fits, and the line above the answers says that there is more. When the region scrolls as a whole
-(R-AVDHZ), nothing is scrolled; the reason appears directly above the answers.
+A Stop card pins a compact live summary between that line and the answer bar. Even after scrolling down to read the
+Always allow notes, the user can see whether Stop will close all open terminal tabs or refuse if any tab is open
+(R-1K60C). The summary counts toward the pinned height (R-AVDHZ, R-83KZX). When the region scrolls as a whole, the
+summary stays directly above the answers. Each change in the tab count, its availability or its freshness brings the
+summary into view once without moving focus. The user can then scroll away. Resizing the window or a change in session
+status alone doesn't bring it back.
+
+The reason for a refused answer ends the card's text, directly above the parts pinned with the answers. The card scrolls
+to it once, when it appears. After that the user can scroll away. When the pinned parts leave the text almost no room,
+little or none of the reason fits, and the line above the answers says that there is more. When the region scrolls as a
+whole (R-AVDHZ), the refusal itself causes no scrolling. The reason still ends the card's text.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::long_boxes_give_way_before_the_body_scrolls_and_then_the_answers_stay,
 test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::scroll_keys_reach_the_stop_grants_from_copy_id,
 test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::a_card_with_more_below_says_so_directly_above_its_answers,
+test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::a_scrolled_stop_card_shows_an_opened_tab_before_allow_rearms,
+test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::a_tiny_stop_card_reveals_each_new_tab_reading_once,
+test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::a_wrapped_stop_summary_reveals_when_the_region_starts_scrolling,
+test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::a_narrow_stop_card_wraps_the_summary_and_rearms_allow,
 test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::the_line_above_the_answers_never_moves_the_region_back_and_forth,
 test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::a_long_queue_scrolls_in_its_own_list_below_the_card_and_the_notice,
 test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::the_late_notice_shows_in_the_region_until_dismissed,
@@ -546,9 +560,9 @@ review
 
 ### R-AVDHZ: When the pane is too short
 
-Too little room means less than the pinned header, the line above the answers (R-ZGZWJ) and the answer bar need; the
-region may then cover the session chrome. A viewport shorter than those pinned parts is the one exception to keeping
-them pinned: the region then scrolls as a whole so every control stays reachable.
+Too little room means less than the pinned header, the line above the answers (R-ZGZWJ), the tab summary on Stop cards
+and the answer bar need. The region may then cover the session chrome. If the viewport itself is shorter than those
+pinned parts, the region scrolls as a whole so every control stays reachable.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::a_short_pane_gives_the_region_the_window_and_a_tiny_one_scrolls_it,

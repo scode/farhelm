@@ -153,6 +153,7 @@ pub(super) fn approval_more_below(_: &SceneState, window: &mut Window, cx: &mut 
         refusal: None,
         measure: None,
         bar_watch: None,
+        stop_summary_bounds: None,
         copy_id: None,
         reveal_refusal: false,
         body_scroll: Some(crate::components::scroll_handle(
@@ -242,6 +243,7 @@ fn approval_scene(
         refusal: None,
         measure: None,
         bar_watch: None,
+        stop_summary_bounds: None,
         copy_id: None,
         reveal_refusal: false,
         body_scroll: None,

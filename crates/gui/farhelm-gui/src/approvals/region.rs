@@ -24,13 +24,14 @@
 //! open session's terminal area, below its tabs and top lines. The region is as wide as the card and centered in the
 //! pane; it starts 12 pixels below the terminal area's top (the pane's top with no session open) and takes at most
 //! three quarters of the pane and the space left below it ([`place`]). Inside that cap the card's body gives way first,
-//! its boxes shrinking toward two lines and then its fact list scrolling, so the header, From line and answer bar, with
-//! the line above it that says how much more of the body there is, stay. If even those, with the late notice and the
-//! waiting list, do not fit, the region takes the whole window, and below that it scrolls as a whole. What those fixed
+//! its boxes shrinking toward two lines and then its fact list scrolling, so the header, From line and footer (overflow
+//! cue, Stop tab summary and answer bar) stay. If even those, with the late notice and the waiting list, do not fit,
+//! the region takes the whole window, and below that it scrolls as a whole. What those fixed
 //! parts need depends on wrapping, so it is measured as they are drawn ([`Pinned`]), and a change draws the region once
 //! more.
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use farhelm_proto::approvals::{ApprovalAction, ApprovalAnswer, PendingApproval, StopFacts};
@@ -244,8 +245,8 @@ const SAME_PLACE: Pixels = px(0.5);
 
 /// A tracker that starts the answers' pause again when the answer bar of the request `id` is drawn at another place or
 /// size than before (R-4VRJV). The first drawing of a request's bar only records it: the change that opened the card
-/// has started a pause already. The element must be `relative()`, and holds the buttons only. The line above them keeps
-/// its height whatever it says, so it moves nothing.
+/// has started a pause already. Track only the buttons in their `relative()` bar. The overflow cue keeps its height,
+/// but the Stop tab summary can wrap. What matters for the pause is whether that moved a button.
 ///
 /// The pause starts after this frame, for the reason [`height_tracker`] gives. No press can come in between.
 pub(super) fn bar_tracker(watch: BarWatch, id: String) -> impl IntoElement {
@@ -406,6 +407,10 @@ pub struct Region {
     pinned: Pinned,
     /// Where the expanded card's answer bar was last drawn ([`BarWatch::last`]).
     bar: Rc<RefCell<Option<BarPlace>>>,
+    /// The region's scroll offset survives a card switch. Remember what the user saw on each Stop card
+    /// until it leaves the queue, so returning to changed terms reveals them even at that old offset.
+    /// These readings govern scrolling only. The card and the answer always use the live request.
+    last_stop_tabs: HashMap<String, (Option<u32>, bool)>,
     /// What belongs to the expanded card, cleared when the region draws none ([`Self::opened`]).
     open: Option<OpenCard>,
     /// Restarts the pause whenever what the region shows changes, and redraws.
@@ -433,6 +438,7 @@ impl Region {
             region_scroll: gpui::ScrollHandle::new(),
             pinned: Pinned::default(),
             bar: Rc::default(),
+            last_stop_tabs: HashMap::new(),
             open: None,
             _store: store,
             _observed: observed,
@@ -458,6 +464,7 @@ impl Region {
     /// request disarms the answers for 700 ms.
     fn observe(&mut self, cx: &mut Context<Self>) {
         let waiting = Self::waiting(cx);
+        self.last_stop_tabs.retain(|id, _| super::waiting(id, cx));
         if self
             .chosen
             .as_ref()
@@ -543,7 +550,8 @@ impl Region {
         approval: &PendingApproval,
         waiting: usize,
         place: Place,
-        window: &Window,
+        occupants: usize,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let model = Card::of(approval, self.tunnel);
@@ -573,6 +581,20 @@ impl Region {
         let arming = self.arming.read(cx);
         let busy = answering || !arming.armed();
         let revision = arming.revision();
+        // The pause also tracks session status. Only a changed tab reading should disturb scrolling.
+        let reading = match &approval.action {
+            ApprovalAction::Stop { facts, .. } => {
+                let tabs = facts
+                    .as_ref()
+                    .map_or((None, false), |f| (f.open_tabs, f.stale));
+                let last = self
+                    .last_stop_tabs
+                    .entry(approval.id.clone())
+                    .or_insert(tabs);
+                (*last != tabs).then_some(tabs)
+            }
+            _ => None,
+        };
         let opened = self.opened(&approval.id, cx);
         let pressed = opened
             .answers
@@ -584,12 +606,18 @@ impl Region {
         let refusal_was_revealed =
             std::mem::replace(&mut opened.refusal_revealed, refusal.is_some());
         let reveal_refusal = refusal.is_some() && !refusal_was_revealed;
+        let stop_summary_bounds = if let Some(tabs) = reading {
+            self.reveal_stop_summary(approval.id.clone(), tabs, place, occupants, window, cx)
+        } else {
+            None
+        };
         let state = CardState {
             width: place.width,
             waiting,
             busy,
             refusal,
             reveal_refusal,
+            stop_summary_bounds,
             measure: Some(self.pinned.card.clone()),
             bar_watch: Some(BarWatch {
                 arming: self.arming.clone(),
@@ -628,6 +656,66 @@ impl Region {
             self.open = None;
         }
         self.open.get_or_insert_with(|| OpenCard::new(id, cx))
+    }
+
+    /// Bring a changed Stop summary into view once, leaving focus where it was. The strip is nested in the card,
+    /// so it needs its own drawn bounds even though the whole region scrolls.
+    fn reveal_stop_summary(
+        &mut self,
+        id: String,
+        tabs: (Option<u32>, bool),
+        place: Place,
+        occupants: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<card::SummaryBounds> {
+        // A focused waiting header also needs to land on Copy ID (R-613A0). Let the warning
+        // draw before that scroll, otherwise both deferred offsets run before the same frame.
+        let open = self.open.as_mut()?;
+        let focus_after = std::mem::take(&mut open.reveal_copy_id);
+        let had_focus = open.copy_id.is_focused(window);
+        let bounds = place.scrolls.then(|| Rc::new(Cell::new(None)));
+        let drawn = bounds.clone();
+        let region = cx.weak_entity();
+        window.defer(cx, move |window, cx| {
+            let _ = region.update(cx, |region, _| {
+                let Some(open) = region.open.as_mut().filter(|open| open.id == id) else {
+                    return;
+                };
+                let recovered = !had_focus && open.copy_id.is_focused(window);
+                open.reveal_copy_id |= focus_after;
+                if let Some(drawn) = drawn {
+                    // When another request disappears, keyboard recovery can scroll to this
+                    // card's Copy ID after paint. The strip's bounds then belong to the old
+                    // offset. Use the recovery redraw to stage both reveals with fresh bounds.
+                    // An ordinary update while Copy ID already holds focus needs only the strip.
+                    if recovered {
+                        open.reveal_copy_id = true;
+                        return;
+                    }
+                    let scroll = &region.region_scroll;
+                    if let Some(strip) = drawn.get()
+                        && focus::scroll_into_view(scroll, scroll.bounds(), strip) != px(0.)
+                    {
+                        window.refresh();
+                    }
+                } else if window.viewport_size().height < region.pinned.total(occupants).ceil() {
+                    // Placement used the previous heights. This frame's prepaint found that the new footer won't
+                    // fit. Leave the reveal for the redraw already requested by height_tracker. Once the footer
+                    // fits, forget the change so a later resize alone can't pull the reader back to the summary.
+                    // Recovery can happen on this first draw even when the previous card fit.
+                    open.reveal_copy_id |= recovered;
+                    return;
+                }
+                // Commit the reading only after placement settles. Switching away before this point
+                // must not consume a reveal that hasn't happened.
+                region.last_stop_tabs.insert(id, tabs);
+                if focus_after {
+                    window.refresh();
+                }
+            });
+        });
+        bounds
     }
 
     /// Bring the opened card's Copy ID into view once this frame is drawn, if focus moved there before any frame had
@@ -872,7 +960,8 @@ impl Render for Region {
             self.region_scroll.set_offset(gpui::Point::default());
         }
         let notice = late.map(|notice| late_notice(notice, self.pinned.notice.clone(), cx));
-        let card = expanded.map(|approval| self.card(&approval, waiting.len(), place, window, cx));
+        let card = expanded
+            .map(|approval| self.card(&approval, waiting.len(), place, occupants, window, cx));
         layers::set_approval_landing(self.open.as_ref().map(|open| &open.copy_id), window, cx);
         self.reveal_copy_id(window, cx);
         let list = (!others.is_empty()).then(|| self.waiting_list(&others, window, cx));
