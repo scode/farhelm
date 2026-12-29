@@ -234,6 +234,23 @@ pub(in crate::hosts) fn interrupt_exit(
 
 // ---- Before the probe is sent --------------------------------------------------------------------------------------
 
+/// Before adding a host, screen reader users need to know why their forwarded key won't work
+/// and where to set up either form of Git access.
+#[gpui::test]
+fn ssh_add_exposes_the_alternatives_to_agent_forwarding(cx: &mut TestAppContext) {
+    let (_helm, cx, _) = open_rail(cx);
+    open_dialog(cx);
+    let help = label(cx, "add-host-forwarding-help").expect("SSH forwarding guidance");
+    for phrase in [
+        "disables SSH agent forwarding",
+        "SSH key on the remote host",
+        "GitHub token",
+        "Host settings → Credentials",
+    ] {
+        assert!(help.contains(phrase), "{help}");
+    }
+}
+
 /// Both SSH fields submit on Enter. Neither one is a safe substitute for
 /// Cancel or Close once there is a draft. Deliberate cancellation still works.
 #[gpui::test]

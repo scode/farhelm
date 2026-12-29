@@ -166,7 +166,8 @@ The spec also calls an agent type a harness, after the vendor program behind it.
 **The session environment**
 
 - R-06JRG: A session process behaves as if the user had SSHed in and typed the command in their interactive shell (PATH,
-  rc-file variables, locale); that test settles sourcing disputes.
+  rc-file variables, locale). That test settles sourcing disputes apart from the deliberate exceptions in the detail,
+  such as no forwarded SSH agent on a remote host.
 - R-T38X6: A bare `claude` in a command launch works exactly as from the user's own shell; "command not found because a
   daemon launched it" is a bug.
 - R-HV33S: The directory of the Farhelm binary that launched the session comes first on its PATH, so `farhelm` reaches
@@ -707,10 +708,10 @@ test:crates/farhelm/tests/e2e/command_shell.rs::command_bash_honors_configured_s
 This holds even though the supervisor starts at boot. The test settles disputes such as login vs. non-login, or
 `.profile` vs. `.bashrc`.
 
-Deliberate exceptions: Farhelm's own directory on PATH (R-HV33S), the credentials chosen for the host in Farhelm
-(R-MQEMM, R-865TB) with the Git settings that go with a GitHub token (R-AJ5AV), and, on a Mac, the raised open-file
-limit (R-HS9EM) and a UTF-8 language when nothing has set one, which the user's startup files can still change
-(R-C1KZ2).
+Deliberate exceptions: Farhelm's own directory on PATH (R-HV33S), no forwarded SSH agent on a remote host (R-R70J7), the
+credentials chosen for the host in Farhelm (R-MQEMM, R-865TB) with the Git settings that go with a GitHub token
+(R-AJ5AV), and, on a Mac, the raised open-file limit (R-HS9EM) and a UTF-8 language when nothing has set one, which the
+user's startup files can still change (R-C1KZ2).
 
 enforced_by: review
 

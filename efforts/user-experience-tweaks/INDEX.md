@@ -7,7 +7,7 @@
 - [Checkouts and trash](#checkouts-and-trash) (6)
 - [Containers and sandboxes](#containers-and-sandboxes) (18)
 - [Conversations and agent activity](#conversations-and-agent-activity) (22)
-- [Credentials and sign-in](#credentials-and-sign-in) (4)
+- [Credentials and sign-in](#credentials-and-sign-in) (2)
 - [Dictation](#dictation) (3)
 - [Files and attachments](#files-and-attachments) (3)
 - [Host setup and connections](#host-setup-and-connections) (28)
@@ -270,14 +270,6 @@
 - [`private-repo-recipe-without-token-unflagged.md`](private-repo-recipe-without-token-unflagged.md) — Launching a
   private repository in a new sandbox or container whose recipe has no GitHub token stops at a bare Git username prompt;
   nothing before or after names the token setting.
-
-- [`ssh-agent-forwarding-off-unsaid.md`](ssh-agent-forwarding-off-unsaid.md) — Users whose SSH config forwards their key
-  agent find git over SSH refused in every Farhelm session on that host; neither the app nor the docs says that
-  forwarding is off or what to do.
-
-- [`second-sign-in-question-unexplained.md`](second-sign-in-question-unexplained.md) — A host that needs a password or
-  code asks once "For setup and updates" and soon again "For sessions"; the app does not say that these are two
-  connections, so the first answer looks rejected.
 
 ## Dictation
 

@@ -2509,6 +2509,22 @@ fn credentials_discard_waits_for_presentation_after_an_identity_refusal(cx: &mut
     assert!(!drawn(cx, "host-credentials-discard"));
 }
 
+/// The token picker must expose both the limits of SSH forwarding and the warning that removing
+/// a token leaves it available to running programs. Plain text alone can leave both out of the accessibility tree.
+#[gpui::test]
+fn github_help_exposes_the_forwarding_and_token_warnings(cx: &mut TestAppContext) {
+    let (_helm, cx) = open_build_box_with_catalog(cx);
+    let help = label(cx, "host-credentials-github-help").expect("GitHub token guidance");
+    for phrase in [
+        "disables SSH agent forwarding",
+        "SSH key on this host",
+        "GitHub token",
+        "Running programs keep the old token",
+    ] {
+        assert!(help.contains(phrase), "{help}");
+    }
+}
+
 /// The footer can't retract a promise the page still makes. Check the rendered introduction while the form is
 /// editable and again after first contact or replacement freezes it.
 fn assert_offline_advice(cx: &mut VisualTestContext, expected: bool) {

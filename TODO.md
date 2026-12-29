@@ -342,14 +342,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
     ntfy app subscription guidance and Send test wording. Effort: `efforts/user-experience-tweaks.md`. Plan:
     `plans/queue/settings-navigation-and-validation.md`.
 
-- - **Clarify offline credential saves, endpoint URL errors, SSH agent forwarding, and second sign-ins.** Report offline
-    SSH host credential saves distinctly from unconfirmed deliveries (while avoiding any future-delivery promise after
-    an identity change), name the actual host, port, or whitespace fault in endpoint base URL validation refusals
-    without relaxing accepted URLs, explain in Add host and Host settings → Credentials that Farhelm disables SSH agent
-    forwarding and how to authenticate Git, and clarify in the SSH sign-in popover that Farhelm signs in separately for
-    setup/updates and sessions. Effort: `efforts/user-experience-tweaks.md`. Plan:
-    `plans/queue/credentials-and-signin-clarity.md`.
-
 - **Uninstall retained-spares note, clearer Mac installer outcomes/failures, and update-check failure causes:** Mention
   hidden .farhelm-spares checkout folders in local and remote uninstall output without deleting them, distinguish
   same-version Mac reinstalls from real updates, make failed Mac installer runs say honestly whether Farhelm still opens
