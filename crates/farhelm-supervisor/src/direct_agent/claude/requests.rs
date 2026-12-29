@@ -42,6 +42,11 @@ struct Wait {
 pub(super) struct Requests {
     pending: Vec<Wait>,
     grants: Vec<String>,
+    /// Callback UUIDs of form answers awaiting a receipt. The adapter
+    /// reports "allow" for approvals and form answers alike, so the
+    /// distinction has to survive supervisor replacement here.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    answers: Vec<String>,
 }
 
 impl Requests {
@@ -61,7 +66,7 @@ impl Requests {
     }
 
     pub(super) fn is_empty(&self) -> bool {
-        self.pending.is_empty() && self.grants.is_empty()
+        self.pending.is_empty() && self.grants.is_empty() && self.answers.is_empty()
     }
 
     pub(super) fn len(&self) -> usize {
@@ -75,7 +80,7 @@ impl Requests {
     /// Reserve room for a receipt for every choice still offered.
     /// Answering must work even when the pending list is full.
     fn fit(&mut self) -> bool {
-        self.pending.len() + self.grants.len() <= MAX_PENDING_PERMISSIONS
+        self.pending.len() + self.grants.len() + self.answers.len() <= MAX_PENDING_PERMISSIONS
             && fit_permission_times(
                 self.pending
                     .iter_mut()
@@ -93,6 +98,7 @@ impl Requests {
             || self
                 .grants
                 .iter()
+                .chain(&self.answers)
                 .any(|id| !setup::valid_uuid(id) || !callbacks.insert(id))
         {
             return Err(INVALID);
@@ -166,8 +172,8 @@ impl Requests {
         }
     }
 
-    /// An Allow receipt confirms the callback only. The tool result
-    /// can still be a failure, or never arrive.
+    /// An Allow receipt confirms the callback only. A tool can
+    /// still fail and Claude might never act on the user's answers.
     pub(super) fn receipt(
         &mut self,
         id: &str,
@@ -179,13 +185,19 @@ impl Requests {
             return Err(INVALID);
         }
         let grant = self.grants.iter().position(|c| c == id);
+        let answer = self.answers.iter().position(|c| c == id);
         match (found, behavior) {
-            (true, Some("allow")) if grant.is_some() => {}
+            (true, Some("allow")) if grant.is_some() || answer.is_some() => {}
             (true, Some("deny")) | (false, None) => {
                 if grant.is_some() {
                     out.notice(
                         NoticeKind::Warning,
                         "Claude didn't accept the approval. The request changed or ended.".into(),
+                    );
+                } else if answer.is_some() {
+                    out.notice(
+                        NoticeKind::Warning,
+                        "Claude didn't accept the answers. The question changed or ended.".into(),
                     );
                 }
             }
@@ -194,24 +206,33 @@ impl Requests {
         if let Some(i) = grant {
             self.grants.swap_remove(i);
         }
+        if let Some(i) = answer {
+            self.answers.swap_remove(i);
+        }
         Ok(())
     }
 
     /// Never offer actions after a gap, mode conflict or exit.
     /// The runtime reports unsent answers separately. It tells us
-    /// only the kind of write it lost, so we can't tell which grant
+    /// only the kind of write it lost, so we can't tell which reply
     /// to exclude from the warning about missing receipts.
     pub(super) fn end(&mut self, out: &mut Effects) {
         for w in self.pending.drain(..) {
             resolve(w.request.request_id, None, out);
         }
-        if !self.grants.is_empty() {
-            self.grants.clear();
-            out.notice(
-                NoticeKind::Warning,
-                "Farhelm couldn't confirm whether Claude received an approval.".into(),
-            );
-        }
+        // Keep the same one-notice bound even on a mixed batch.
+        let missing = match (self.grants.is_empty(), self.answers.is_empty()) {
+            (true, true) => return,
+            (false, true) => "an approval",
+            (true, false) => "the answers",
+            (false, false) => "all approvals and answers",
+        };
+        self.grants.clear();
+        self.answers.clear();
+        out.notice(
+            NoticeKind::Warning,
+            format!("Farhelm couldn't confirm whether Claude received {missing}."),
+        );
     }
 }
 
@@ -685,6 +706,7 @@ impl Query {
         if !setup::valid_uuid(&callback)
             || self.requests.pending.iter().any(|w| w.callback == callback)
             || self.requests.grants.contains(&callback)
+            || self.requests.answers.contains(&callback)
         {
             return Err(INVALID);
         }
@@ -1293,6 +1315,73 @@ Input: {"file_path":"日本語.txt"}"#
         assert_eq!(request.title.as_deref(), Some("Look up?"));
         assert_eq!(request.display_name.as_deref(), Some("Lookup"));
         assert_eq!(request.description.as_deref(), Some("Look up a value"));
+    }
+
+    /// A delayed receipt after adoption must settle just its own
+    /// callback. Otherwise a lost answer can look like a lost grant.
+    #[farhelm_testtrace::test]
+    fn claude_form_receipts_survive_adoption() {
+        let grant = uuid::Uuid::new_v4().to_string();
+        let answer = uuid::Uuid::new_v4().to_string();
+        let mut requests = Requests::default();
+        requests.grants.push(grant.clone());
+        let old = serde_json::to_value(&requests).unwrap();
+        assert!(old.get("answers").is_none());
+        let mut requests: Requests = serde_json::from_value(old).unwrap();
+        requests.answers.push(grant.clone());
+        assert!(requests.validate(1).is_err());
+        requests.answers[0] = answer.clone();
+        let saved = serde_json::to_value(&requests).unwrap();
+        for (found, behavior) in [(true, Some("deny")), (false, None)] {
+            let mut restored: Requests = serde_json::from_value(saved.clone()).unwrap();
+            restored.validate(1).unwrap();
+            let mut out = Effects::observed(40);
+            restored
+                .receipt(&answer, found, behavior, &mut out)
+                .unwrap();
+            assert!(
+                matches!(out.events.as_slice(), [Event::Notice { kind: NoticeKind::Warning, text }] if text.contains("answers"))
+            );
+            assert!(restored.answers.is_empty());
+            assert_eq!(restored.grants, std::slice::from_ref(&grant));
+        }
+        let mut out = Effects::observed(40);
+        requests
+            .receipt(&answer, true, Some("allow"), &mut out)
+            .unwrap();
+        assert!(out.events.is_empty() && requests.answers.is_empty());
+        assert!(
+            requests
+                .receipt(&answer, true, Some("allow"), &mut out)
+                .is_err()
+        );
+        // Query omits an empty request table from its checkpoint.
+        // A lone answer still needs a place to receive its receipt.
+        let mut lone: Requests = serde_json::from_value(saved.clone()).unwrap();
+        let mut notices = Effects::observed(40);
+        lone.receipt(&grant, true, Some("allow"), &mut notices)
+            .unwrap();
+        assert!(!lone.is_empty());
+        assert!(lone.grants.is_empty());
+        assert_eq!(lone.answers, std::slice::from_ref(&answer));
+        lone.end(&mut notices);
+        assert!(matches!(notices.events.as_slice(),
+            [Event::Notice { kind: NoticeKind::Warning, text }] if text.contains("the answers") && !text.contains("approval")));
+
+        let mut restored: Requests = serde_json::from_value(saved).unwrap();
+        // One grant and seven answers fill the shared budget.
+        for _ in 0..6 {
+            restored.answers.push(uuid::Uuid::new_v4().to_string());
+        }
+        restored.validate(1).unwrap();
+        restored.answers.push(uuid::Uuid::new_v4().to_string());
+        assert!(restored.validate(1).is_err());
+        restored.answers.pop();
+        restored.end(&mut out);
+        assert!(restored.is_empty());
+        assert!(
+            matches!(out.events.as_slice(), [Event::Notice { kind: NoticeKind::Warning, text }] if text.contains("approvals and answers"))
+        );
     }
 
     /// The spaces distinguish preserving the original key and label

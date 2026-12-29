@@ -2418,7 +2418,9 @@ labeled choices with descriptions each. Reject blank text and apparent credentia
 after trimming but preserve the originals. Recognize only single choices with explicit `multiSelect: false`, no
 prefilled answers, previews or other fields. The form blocks input and requires explicit submission with a choice or
 custom text for each question. Use ordinary question controls (R-YC4WY). Keep declining with a warning until answers can
-be delivered.
+be delivered. An Allow receipt for an answer confirms only that the adapter accepted it. Keep outstanding answers within
+the same eight slots as approvals (R-2G0T3). Warn if the adapter declines an answer or the exchange ends without
+confirmation.
 
 **Codex (Farhelm).** Handle `item/tool/requestUserInput` only for an open, uncancelled root turn. Never enable the
 experimental API to solicit forms. Require explicit `isBlocking`. Put blocking forms first. A nonblocking one neither
@@ -2502,6 +2504,7 @@ An answered question is kept in the transcript with its answers.
 
 enforced_by: test:claude/requests.rs::claude_form_keeps_keys_and_labels,
 test:claude/requests.rs::claude_form_answers_follow_handles,
+test:claude/requests.rs::claude_form_receipts_survive_adoption,
 test:claude/requests.rs::claude_form_rejects_ambiguous_or_incomplete_input,
 test:codex/requests/tests.rs::explicit_submit_maps_choices_and_custom_answers,
 test:codex/requests/tests.rs::secret_ambiguous_and_oversized_forms_are_refused_whole,
