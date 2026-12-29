@@ -24,8 +24,8 @@
 //!    key).
 //!
 //! Which driver and adapter a session gets is the per-kind decision
-//! `crate::agent_kind::direct_driver`. [`restore_driver`], [`new_driver`]
-//! and [`requires_session_uploads`] must agree on that choice.
+//! `crate::agent_kind::direct_driver`. [`restore_driver`], [`new_driver`],
+//! [`uses_canonical_cwd`] and [`requires_session_uploads`] must agree on that choice.
 //!
 //! This module is the agent's side. The session's side lives in
 //! `crate::service`: the stream served to viewers (`direct_stream`), and the
@@ -62,6 +62,16 @@ pub(crate) const PROTOCOL_CLAUDE: &str = "claude";
 
 /// Antigravity (Farhelm)'s adapter.
 static ANTIGRAVITY_ACP: antigravity::AntigravityAcp = antigravity::AntigravityAcp;
+
+/// Codex checks the thread's folder verbatim on resume. Claude needs the
+/// same resolved path for the readiness probe and the subsequent Query.
+#[warn(clippy::wildcard_enum_match_arm)]
+pub(crate) fn uses_canonical_cwd(kind: AgentKind) -> bool {
+    match direct_driver(kind) {
+        Some(DirectDriver::CodexDirect | DirectDriver::ClaudeDirect) => true,
+        Some(DirectDriver::AntigravityAcp) | None => false,
+    }
+}
 
 /// Codex local image and audio inputs let the agent open a path
 /// supplied by the viewer. Check every attachment in the prompt so

@@ -837,3 +837,6 @@ cited rule; nothing here is a current rule.
 - 2026-12-29 (R-A6JEC) The maintainer chose native auto for Guarded Claude (Farhelm). The model must advertise support
   and the SDK must accept the switch before any prompt. Neither proves that Claude reviews every action. See the settled
   choices in plan `claude-conversation`.
+- 2026-12-29 (R-A6JEC) The maintainer requires the resolved folder and current trust before Claude (Farhelm) runs
+  project code, even for a folder already trusted by terminal Claude. Home and its ancestors are excluded. See the
+  settled choices in plan `claude-conversation`.

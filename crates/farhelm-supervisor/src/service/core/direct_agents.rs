@@ -1924,6 +1924,50 @@ pub(super) fn run_initial_checkpoint(
 }
 
 impl Supervisor {
+    /// Check the approved path itself before entering it for shell startup.
+    /// The caller must supply this start's trust decision. A terminal Claude
+    /// trust entry, even one for the exact home folder, has no bearing here.
+    #[cfg(test)]
+    async fn check_claude_folder(
+        &self,
+        cwd: &str,
+        trusted: Option<bool>,
+    ) -> Result<(), &'static str> {
+        const HOME: &str = "Farhelm couldn't verify your home folder on the session host.";
+        const FOLDER: &str = "Farhelm couldn't verify the approved Claude (Farhelm) folder.";
+        match trusted {
+            Some(true) => {}
+            Some(false) => {
+                return Err(
+                    "Claude (Farhelm) requires folder trust in Settings → Agents → Claude Code.",
+                );
+            }
+            None => return Err("Farhelm couldn't verify folder trust for Claude (Farhelm)."),
+        }
+        let home = self
+            .user_home
+            .as_deref()
+            .filter(|p| p.is_absolute())
+            .ok_or(HOME)?;
+        let home = tokio::fs::canonicalize(home).await.map_err(|_| HOME)?;
+        if !tokio::fs::metadata(&home).await.map_err(|_| HOME)?.is_dir() {
+            return Err(HOME);
+        }
+        let folder = tokio::fs::canonicalize(cwd).await.map_err(|_| FOLDER)?;
+        if folder.to_str() != Some(cwd)
+            || !tokio::fs::metadata(&folder)
+                .await
+                .map_err(|_| FOLDER)?
+                .is_dir()
+        {
+            return Err(FOLDER);
+        }
+        if home.starts_with(&folder) {
+            return Err("Claude (Farhelm) can't start in your home folder or a folder above it.");
+        }
+        Ok(())
+    }
+
     /// Resolve the host-owned slot once, after authorization and folder
     /// trust. The caller passes the pinned directory in the plan and the
     /// wrapper from the authorized selection. Never infer the boundary
@@ -1935,6 +1979,7 @@ impl Supervisor {
     pub(super) async fn prepare_claude(
         &self,
         plan: &LaunchPlan,
+        trusted: Option<bool>,
         prefix: Option<&[String]>,
         mut argv: Vec<String>,
         deadline: tokio::time::Instant,
@@ -1952,6 +1997,9 @@ impl Supervisor {
         if argv != farhelm_proto::launch::claude_adapter_command(prefix).map_err(|_| COMMAND)? {
             return Err(COMMAND);
         }
+        tokio::time::timeout_at(deadline, self.check_claude_folder(&plan.cwd, trusted))
+            .await
+            .map_err(|_| "Checking the Claude (Farhelm) folder timed out.")??;
         let path = materialize_asset(&self.state_dir, &CLAUDE_ADAPTER)
             .await
             .map_err(|error| {
