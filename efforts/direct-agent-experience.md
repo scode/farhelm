@@ -40,6 +40,23 @@ For the rest of the pane use [the animated turn](https://snippets.scode.org/s/ag
 decisions here take precedence over the demo. Keep pinned children deferred on Antigravity and omit child history. The
 recording, example agents and timings are illustrative.
 
+## Restart after losing the transcript
+
+**2026-12-29.** After a host reboot on 0.48.2, Antigravity reopened the original conversation and answered new prompts.
+Farhelm showed only the new messages. The stored ID survived, but the running host that held Farhelm's transcript did
+not. Farhelm asked to continue without replay even though Antigravity offered to load history. A correct answer about
+yesterday's work doesn't demonstrate that the user can still read yesterday's messages.
+
+Recover what Antigravity can replay when Restart has no transcript to show. Keep the fast path when Farhelm still has
+the conversation on screen or in memory. Use the same saved ID and the existing replay handling. Never resend a prompt
+to reconstruct history. Treat replayed requests as historical. Keep genuine delivery warnings and pending input
+separate. A successful load does not prove every earlier message survived.
+
+This is a targeted repair ahead of the shared history milestones. It does not depend on Claude delivery or move the
+start of SQLite work. Keep the existing view limits and separate prompt recall policy. At plan review, record what
+Antigravity actually returned, what was missing and how failures appeared. When saved history arrives, reconcile it with
+agent replay before displaying either twice.
+
 ## Conversation history milestones
 
 **2026-12-28.** The maintainer chose SQLite on the supervisor. Wait for working direct Claude support to land. Then

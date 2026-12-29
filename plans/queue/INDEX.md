@@ -19,3 +19,4 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [in-flight df81f5] `dictation-pill-feedback.md` — Keep the dictation microphone picker open while choosing, avoid an empty level bar under Reduce Motion or inactive windows, and say when a dictated prompt is added without sending.
 - [in-flight 0a2d53] `approval-card-safety.md` — Show product and custom agent display names on approval cards (pausing answers on live renames) and give overflowing approval card bodies with no focusable controls a keyboard scroll stop.
 - [in-flight 6967d2] `installer-startup-guidance.md` — Warn on unsupported login shells, show the real network error and ~/.curlrc hint when the Mac installer cannot reach get.farhelm.io, and give plain-English Mac startup failure alerts with recovery steps.
+- [pending] `antigravity-restart-history.md` — Recover earlier Antigravity messages on Restart when Farhelm has no conversation to carry.
