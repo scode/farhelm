@@ -85403,3 +85403,22 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: change `qmxwkrnolomqmzvkppyvpzlpumxvlvol`, bookmark
   `plan/highest-triage-spec-clarifications/01-moved-state-wrong-supervisor`,
   [#7243](https://github.com/scode/farhelm/pull/7243/changes).
+
+## trailing-later-rebuild-delete-snapshot-already.md
+
+- Outcome: `fix spec`
+- Assessment: Confirmed on main (`2f226eacb`) by reading
+  `crates/gui/farhelm-gui/src/settings/recipes/editor.rs:1166-1180`,
+  `crates/farhelm-helm/src/environment/recipes.rs:953-982`, and `tensorlake/build.rs:888-901, 1599-1640, 2506-2520`, not
+  reproduced live. `CONTRACT/environments-recipes.md` R-9ANMT describes the mid-build snapshot-copy gap without stating
+  that it is accepted or why, even though the maintainer already agreed to accept it on 2026-12-28. Bucket: `highest`.
+- Decision: Maintainer chose "Explicitly accept this gap in the specification with its billing rationale" (`fix spec`)
+  on 2026-12-28, noting also that copying an unfinished snapshot out from under the hood via Tensorlake directly is an
+  unsupported user path. Update `CONTRACT/environments-recipes.md` R-9ANMT (and align neighboring recipe cleanup rules).
+- Completion criteria: Explicitly mark the mid-build snapshot-copy gap in `CONTRACT/environments-recipes.md` R-9ANMT as
+  accepted with its reasons (pulling an unfinished internal build snapshot directly from Tensorlake is unsupported, and
+  sparing it would leave untracked Tensorlake billing charges), and cross-reference the exception from neighboring
+  recipe cleanup rules (`R-0JKHE` / `R-G6YCY` if applicable).
+- Execution: change `ttstmkkpwswysppokqturprsvvpvoors`, bookmark
+  `plan/highest-triage-spec-clarifications/02-mid-build-snapshot-base-gap`,
+  [#7244](https://github.com/scode/farhelm/pull/7244/changes).
