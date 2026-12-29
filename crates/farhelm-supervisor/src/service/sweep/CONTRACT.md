@@ -590,8 +590,14 @@ This holds also when that supervisor carries the session's markers or was starte
 the desktop app was opened from inside one. Processes below the supervisor are swept when they carry the session's
 markers or descend from one of the session's recorded roots without the supervisor in between.
 
-Why: a sweep that signals its own supervisor stops or freezes the service that manages every other session. On Linux a
-supervisor started from inside a session is in that session's scope, and there this does not help (R-FF6BP).
+Accepted: on Linux, stopping the systemd scope of the enclosing session's agent or shell tab (R-CEY1Z) ends a desktop
+app and local supervisor started manually in it, along with any terminal or agent hosts the nested supervisor started in
+that scope (R-SCDAF). Sessions with hosts outside that scope survive in their own scopes and reconnect when Farhelm
+reopens (R-FF6BP).
+
+Why: a sweep that signals its own supervisor stops or freezes the service managing every other session. Excluding it
+from the portable sweep is cheap. Starting the Farhelm desktop app or any other Farhelm component manually inside a
+Farhelm session is unsupported (R-EF0DR). Farhelm does not attempt to isolate nested scopes.
 
 enforced_by: test:/crates/farhelm-supervisor/src/service/sweep.rs::a_sweep_passes_over_the_supervisor_running_it
 

@@ -104,8 +104,8 @@ The user-facing promises are in the product parts this module implements; the bu
 - R-S96Z9: Decide about, stop, and start the supervisor under helm-token.lock before reading its record; every
   writer/remover (including uninstall) takes the same lock.
 - R-XRXV5: Strip `FARHELM_DESKTOP_REOPENED` from the started supervisor's environment and any Restart-to-update child.
-  Strip a Farhelm session's marker, token, socket and agent-reporter variables from the started supervisor's
-  environment.
+  Strip a Farhelm session's marker, token, socket and agent-reporter variables from the started supervisor's environment
+  (a cheap safeguard for unsupported manual launches inside a Farhelm session, detail).
 
 **Versions inside Farhelm.app**
 
@@ -174,6 +174,14 @@ enforced_by: test:src/lib.rs::the_launch_lock_refuses_beside_an_open_app_and_wai
 The reopen marker is the one R-QN65Y sets on a reopen. The app has a session's variables when it is opened from inside
 one: `FARHELM_SESSION_ID`, `FARHELM_AGENT_ID`, `FARHELM_TAB_ID`, `FARHELM_SESSION_TOKEN`, `FARHELM_SUPERVISOR_SOCK` and
 those of the Goose, Pi and OMP reporters. R-FF6BP says what removing the markers protects.
+
+Accepted: on Linux, stopping the systemd scope of the enclosing session's agent or shell tab (R-CEY1Z) ends a desktop
+app and local supervisor started manually in it, along with any terminal or agent hosts the nested supervisor started in
+that scope (R-SCDAF). Sessions with hosts outside that scope survive in their own scopes and reconnect when Farhelm
+reopens (R-FF6BP).
+
+Why: Starting the Farhelm desktop app or any other Farhelm component manually inside a Farhelm session is unsupported
+(R-EF0DR). Stripping these variables is a cheap safeguard. It provides no scope isolation for nested runs.
 
 enforced_by: test:src/updater.rs::the_relaunch_command_removes_launch_only_settings,
 test:src/lib.rs::the_started_supervisor_inherits_no_session_or_launch_variables, review
