@@ -19,9 +19,9 @@ From the whole-product user-experience review at `a81241ccde7526f6b3020e5624c9e9
 nothing was run.
 
 The driver turns an error answer into 'the agent refused to start its protocol: …' or 'the agent could not open a
-session: …' (`crates/farhelm-supervisor/src/direct_agent/acp.rs:3628-3646`). It keeps only the error's message; the
-code, which is how the protocol marks a request that needs sign-in, is dropped (`acp.rs:5104-5113`, see
-`agent-error-details-dropped.md`). The sign-in methods an agent can advertise when it starts are not read. The app's
+session: …' (`crates/farhelm-supervisor/src/direct_agent/acp.rs:3628-3646`). It shows the error's message and any
+readable details. The code, which is how the protocol marks a request that needs sign-in, only goes to the debug log
+(`response_error` in `acp.rs`). The sign-in methods an agent can advertise when it starts are not read. The app's
 closing line names no remedy on purpose, since it cannot know the cause
 (`crates/gui/farhelm-gui/src/direct_agent/view.rs:500-505`).
 

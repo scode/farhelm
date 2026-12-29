@@ -12632,6 +12632,55 @@ fn after_a_gap_only_a_call_started_since_can_be_asked_about() {
     );
 }
 
+/// Startup failures also appear in the session list, which spells out
+/// control characters. Joining the details must introduce no newlines.
+#[test]
+fn a_failed_start_keeps_the_reason_inline() {
+    let mut agent = Agent::new(plan());
+    agent.begin();
+    agent.answer("initialize", json!({ "agentCapabilities": {} }));
+    let id = agent.expect_request("session/new");
+    agent.line(
+        json!({"jsonrpc":"2.0","id":id,"error":{"code":-32000,"message":"Failed","data":"retry"}}),
+    );
+    let DriverPhase::Failed(detail) = agent.driver.view().phase else {
+        panic!("expected a failed start")
+    };
+    assert!(detail.contains("Failed — retry"), "{detail}");
+}
+
+/// A generic failure can leave the user guessing whether to retry or
+/// sign in. Keep the explanation in the turn notice, in wire order even
+/// with unfamiliar names, without repeating the message or dumping JSON.
+#[test]
+fn turn_errors_include_readable_details_within_the_notice_bound() {
+    let long = "界".repeat(4096);
+    for (data, expected) in [
+        (r#""sign in""#, "Internal error — sign in".to_string()),
+        (
+            r#"{"zone":"west","more":[4],"a":"retry","nested":{"why":"hidden"},"empty":"","again":"error"}"#,
+            "Internal error — zone: west — a: retry".to_string(),
+        ),
+        ("42", "Internal error".to_string()),
+        (r#"["hidden"]"#, "Internal error".to_string()),
+        (r#""Internal error""#, "Internal error".to_string()),
+        (
+            &format!(r#""{long}""#),
+            clamp_text(&format!("Internal error — {long}"), 4096),
+        ),
+    ] {
+        let mut agent = resumable();
+        agent.input(prompt("go")).expect("prompt");
+        let id = agent.expect_request("session/prompt");
+        agent.raw(format!(r#"{{"jsonrpc":"2.0","id":{id},"error":{{"code":-32000,"message":"Internal error","data":{data}}}}}"#).as_bytes());
+        assert!(
+            agent
+                .notices()
+                .contains(&(NoticeKind::Error, format!("the turn failed: {expected}")))
+        );
+    }
+}
+
 /// Why: the agent's answer to the turn is what makes a request naming an
 /// unseen call one about a new call again (R-2G0T3). An error ends the turn
 /// at the agent just as much. Keeping the guard past it would refuse
