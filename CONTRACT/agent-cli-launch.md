@@ -99,7 +99,8 @@ parts; the GUI launcher's own rules are the launcher parts.
 - R-CJ1T5: `agent create` and ordinary `spawn` accept `--prompt` or `--prompt-file` (mutually exclusive, `-` is stdin);
   templates carry the same prompt field.
 - R-HTJXG: An initial prompt shares the 64 KiB launch budget, allows newline and tab, and refuses other control
-  characters.
+  characters; a `--prompt-file` must fit that budget as read, and its Windows (`\r\n`) and bare `\r` line endings then
+  become `\n` before the control-character check.
 - R-EA1D2: An initial prompt is sent once at creation and kept out of the stored launch: Restart, Clone, Replace and
   recent setups never resend it; templates supply theirs each create. The desktop can keep a failed start's first
   message in memory for copying only (R-P62NG).
@@ -418,9 +419,13 @@ test:crates/farhelm-proto/src/launcher.rs::initial_prompt_templates_roundtrip_an
 
 ### R-HTJXG: The prompt's limits
 
-The CLI reads at most one launch budget of UTF-8 text.
+The CLI reads at most one launch budget of UTF-8 text, counted in the bytes read. For `--prompt-file` (including `-` for
+stdin), it then converts `\r\n` and bare `\r` line endings to `\n` before checking control characters, so files saved
+with Windows line endings work. Inline `--prompt` values and wire validation keep refusing `\r` as a control character.
 
-enforced_by: test:crates/farhelm/tests/agent_cli.rs::initial_prompt_flags_refuse_controls_conflicts_and_oversized_files
+enforced_by: test:crates/farhelm/tests/agent_cli.rs::initial_prompt_flags_refuse_controls_conflicts_and_oversized_files,
+test:crates/farhelm/tests/agent_cli.rs::create_initial_prompt_reads_literal_file_and_stdin_text,
+test:crates/farhelm/src/main.rs::prompt_files_are_read_after_the_command_line_parses
 
 ### R-EA1D2: A prompt is sent once
 

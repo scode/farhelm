@@ -1295,8 +1295,8 @@ fn parse_agent_prompt(text: &str) -> Result<String, String> {
 }
 
 /// Materialize one bounded UTF-8 message for initial or running-agent prompts.
-/// Reading the cap plus one byte also bounds stdin. Approval and any create
-/// retry digest see these contents, never a path that could change while waiting.
+/// Convert file and stdin line endings to LF (R-HTJXG). Approval and any create
+/// retry digest see the converted text, never a path that could change while waiting.
 ///
 /// The size is judged before the text is decoded. A read that stops at the cap can end inside a multi-byte character,
 /// and decoding first would call a message that is only too long invalid UTF-8.
@@ -1318,6 +1318,8 @@ fn read_initial_prompt(path: &Path) -> Result<String, String> {
     }
     let text =
         String::from_utf8(bytes).map_err(|e| format!("the prompt is not valid UTF-8: {e}"))?;
+    // Keep R-HTJXG's line ending conversion on the file side of the shared parser.
+    let text = text.replace("\r\n", "\n").replace('\r', "\n");
     parse_initial_prompt(&text)
 }
 
@@ -4928,6 +4930,7 @@ mod tests {
     /// Spec: parsing a command line reads no `--prompt-file`: a path that names no file parses, on every verb that
     /// takes one, and the file's contents reach `--prompt` only through `resolve_prompt_files`, which `main` runs once
     /// the whole line has parsed. A usage error later on the line is reported by the parse itself.
+    /// On all five verbs, CRLF and bare CR each become one LF, while Escape is still refused (R-HTJXG).
     ///
     /// Why: the file used to be read by clap's value parser as clap reached the flag, so `--prompt-file -` waited for
     /// stdin before a later unknown flag or conflict could be reported, and a caller waiting for that error waited
@@ -4936,7 +4939,9 @@ mod tests {
     fn prompt_files_are_read_after_the_command_line_parses() {
         let temp = farhelm_teststate::tempdir().unwrap();
         let file = temp.path().join("message.txt");
-        std::fs::write(&file, "- first bullet\n").unwrap();
+        std::fs::write(&file, "- first bullet\r\n- second bullet\r").unwrap();
+        let invalid = temp.path().join("escape.txt");
+        std::fs::write(&invalid, "before\x1bafter").unwrap();
         let missing = temp.path().join("missing.txt");
         let missing = missing.to_str().unwrap();
         let verbs: [&[&str]; 5] = [
@@ -5001,7 +5006,15 @@ mod tests {
                 }
                 _ => panic!("{verb:?} parsed as another command"),
             };
-            assert_eq!(prompt.as_deref(), Some("- first bullet\n"), "{verb:?}");
+            assert_eq!(
+                prompt.as_deref(),
+                Some("- first bullet\n- second bullet\n"),
+                "{verb:?}"
+            );
+
+            let mut cli = Cli::try_parse_from(argv(invalid.to_str().unwrap())).unwrap();
+            let error = resolve_prompt_files(&mut cli.command).expect_err("Escape must be refused");
+            assert!(error.to_string().contains("control"), "{verb:?}: {error}");
 
             let mut cli = Cli::try_parse_from(argv(missing)).unwrap();
             let error = resolve_prompt_files(&mut cli.command)
