@@ -10,6 +10,6 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [complete] `trash-delete-all-snapshot.md` — Bind Trash Delete all controls to their presented checkout batches.
 - [complete] `cross-project-sandbox-name.md` — Lengthen generated Tensorlake sandbox name suffixes from 4 to 12 hex characters.
 - [complete] `reboot-during-chat-catch-up.md` — Save queued chat messages for reboot recovery as soon as a reconnecting session receives them.
-- [in-flight 868a05] `voice-upload-in-prompt-history.md` — Keep a voice recording on the saved-recording bar when its owning draft moved into prompt history before upload finished.
+- [complete] `voice-upload-in-prompt-history.md` — Keep a voice recording on the saved-recording bar when its owning draft moved into prompt history before upload finished.
 - [in-flight c935d5] `ime-cancel-upload-returned-clear.md` — Keep returned /clear messages literal when an upload finishes during IME composition.
 - [pending] `host-takeover-mid-clear-hold.md` — Return /clear-held chat prompts as unsent drafts when another Farhelm installation takes over a host.
