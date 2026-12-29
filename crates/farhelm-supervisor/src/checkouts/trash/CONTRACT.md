@@ -53,7 +53,8 @@ user-visible trash is the checkouts-trash part; the rules below add what the sup
 - R-W8JGC: A passive read prunes only archives missing under a verified root; a trash Delete drops records with unusable
   identity without touching the folder and keeps uncertain failures for retry.
 - R-2CTJ5: Listings show reserved (journaled) destinations as accepted cleanup, distinct from archives; a stale
-  missing-folder prune rechecks the destination before forgetting a record.
+  missing-folder prune rechecks the destination before forgetting a record. Display the hidden path if present,
+  otherwise the original if present. If neither can be confirmed, display the recorded hidden path.
 - R-KVBZ1: A failed removal warns and keeps its record; the listing shows the row with its reason and UTC failure time
   as an entry state, not as a listing issue.
 - R-VPEZJ: Retry reuses `DeleteCheckoutTrash`, rechecks under directory admission and queues one attempt; there is no
@@ -164,9 +165,13 @@ test:crates/farhelm-supervisor/src/checkout_trash.rs::listing_retains_a_missing_
 ### R-2CTJ5: Accepted cleanup in listings
 
 Listings include reserved (journaled) destinations as accepted cleanup, distinct from ordinary archives. A stale passive
-missing-folder prune compares its observed destination before forgetting a record.
+missing-folder prune compares its observed destination before forgetting a record. Such an entry's path is for display:
+it names whichever of the two journaled names is on disk (preferring the hidden name), or the recorded hidden name when
+neither can be confirmed.
 
-enforced_by: review
+enforced_by:
+test:crates/farhelm-supervisor/src/service/trash_remover.rs::startup_rename_failure_keeps_the_journal_for_the_next_start,
+review
 
 ### R-KVBZ1: Failed removals stay listed
 

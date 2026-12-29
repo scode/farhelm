@@ -31,10 +31,10 @@
 //!   failed best-effort mark may leave it loud until another close).
 //! - **Clear resolved removes only the resolved notices the panel showed**, as a keyless send whose refusal the panel
 //!   shows (R-0GZCQ: a failed clear surfaces like any other operation). The helm pushes the change before it answers.
-//! - **The trash cleanup notice's actions belong to the Trash.** Retry now closes the panel and asks the
-//!   Trash row's Retry question ([`TrashButton::ask_retry`], R-8P5AM); confirming it makes one attempt through the
-//!   dialog's own command and guards. It is drawn unavailable whenever those guards refuse
-//!   ([`listing::Snapshot::retry_target`]); a refusal the Trash keeps for that checkout shows on the notice too. Open Trash
+//! - **The trash cleanup notice reads the live Trash listing.** Copy path stays in the panel.
+//!   Retry now closes the panel and asks the Trash row's Retry question ([`TrashButton::ask_retry`], R-8P5AM).
+//!   Confirming makes one attempt through the dialog's own command and guards. Retry now is unavailable when they refuse
+//!   ([`listing::Snapshot::retry_target`]). Refusals naming a folder follow the live path (R-20W3N). Open Trash
 //!   closes the panel and opens the Trash dialog through its entry point ([`TrashButton::open`]) naming the bell, so
 //!   closing it returns focus to where it was before the panel opened (R-J7ZH8, R-DK175): the bell only if it held
 //!   focus then.
@@ -44,7 +44,7 @@
 //! - **Late session problems and cleanup notices** share [`late_entry`] (R-068V0, R-BBMQG). A whole-environment
 //!   Delete has no session line, even when the request came from one session's menu.
 //!
-//! Host names, session titles, checkout names, repositories and reasons are host text, drawn through the host-text
+//! Host names, session titles, checkout names, paths, repositories and reasons are host text, drawn through the host-text
 //! element.
 //!
 //! [`Expansion`]: crate::session_list::host_rail::expansion::Expansion
@@ -644,8 +644,10 @@ impl Render for NoticesPanel {
     }
 }
 
-/// What a trash cleanup notice's two actions can do now, from the Trash's state at this frame.
+/// What the live Trash listing adds to a stored cleanup notice this frame.
 struct Actions {
+    /// A resolved notice is history, even if the host lists the same checkout again.
+    path: Option<HostText>,
     /// Retry now would go ahead ([`listing::Snapshot::retry_target`]).
     retry: bool,
     /// The refusal the Trash keeps for this checkout, from its last delete or retry, if any.
@@ -658,10 +660,18 @@ impl Actions {
     fn of(notice: &Notice, checkout_id: &str, trash: Option<&listing::Snapshot>) -> Actions {
         let Some((trash, host)) = trash.zip(notice.host) else {
             return Actions {
+                path: None,
                 retry: false,
                 refused: None,
             };
         };
+        let path = if notice.resolved {
+            None
+        } else {
+            trash.checkout_path(host, checkout_id)
+        };
+        // The dialog keeps the original refusal across reconnects. Its message can repeat the path,
+        // so hiding just the Copy row would still leave a stale location in the bell (R-20W3N).
         let refused = trash
             .hosts
             .iter()
@@ -671,8 +681,10 @@ impl Actions {
                     .iter()
                     .find(|kept| kept.ids.iter().any(|id| id == checkout_id))
             })
+            .filter(|kept| kept.path.is_none() || kept.path == path)
             .map(|kept| kept.message.clone());
         Actions {
+            path,
             retry: !notice.resolved && trash.retry_target(host, checkout_id).is_some(),
             refused,
         }
@@ -765,10 +777,32 @@ fn late_title(problem: Option<&LateProblem>) -> &'static str {
     }
 }
 
+/// Older supervisors included an absolute path in these saved errors. A notice can outlive
+/// both the folder and the upgrade, and even a live listing can have a different path.
+/// Keep the failure but don't try to split a possibly truncated path at punctuation that
+/// could be part of the name (R-20W3N). New relative entry names pass through unchanged.
+fn trash_reason(reason: &str) -> &str {
+    if reason.starts_with(
+        "could not move this archive aside for background removal; its record is retained at ",
+    ) {
+        // The old message also covered verification after a successful rename.
+        "Farhelm couldn’t finish setting the folder aside for cleanup."
+    } else if reason.starts_with("identity mismatch at /") {
+        "Farhelm stopped cleanup because an item it checked no longer matches the folder it expected."
+    } else if reason.starts_with('/') {
+        "Farhelm couldn’t confirm this was the folder it created."
+    } else if reason.starts_with("the device number of /") {
+        "The checkout folder’s device number changed. Without a creation time, Farhelm couldn’t verify the folder."
+    } else {
+        reason
+    }
+}
+
 /// Draw one record and the actions appropriate to its condition. A trash cleanup notice (`.rail-notice`) shows the host
 /// and what happened, the checkout's repository and last measured size, the reason in red (greyed with the rest once
-/// resolved), when it last failed (to the minute, in the viewer's local time), and for an unresolved notice the promise
-/// of a retry at the host's supervisor restart with Retry now beside Open Trash. Session limits and historical login
+/// resolved) and when it last failed (to the minute, in the viewer's local time). An unresolved notice adds
+/// the current path when known, the promise of a retry at the host's supervisor restart and Retry now
+/// beside Open Trash. Session limits and historical login
 /// PATH notices offer Send feedback. Only a session problem passes a title for the optional session line in
 /// `late_entry` (R-068V0). A failed agent environment launch names its recipe and destination.
 /// A host the registry does not list is named "Unknown host", as the old panel said;
@@ -896,8 +930,11 @@ fn entry(
         .child(
             div()
                 .text_color(theme::color(reason_ink))
-                .child(host_text::element(&HostText::from_host(reason.as_str()))),
+                .child(host_text::element(&HostText::from_host(trash_reason(reason.as_str())))),
         )
+        .children(actions.path.as_ref().map(|path| {
+            crate::trash::dialog::folder_path(format!("{ENTRY_ID_PREFIX}{id}"), path, HoverHelp::beside_menu)
+        }))
         .child(quiet(div()).child(
             HostSentence::new(format!("{ENTRY_ID_PREFIX}{id}-time"))
                 .text("Last failed ")
@@ -1060,8 +1097,7 @@ fn feedback_notice_entry(
     )
 }
 
-/// A notice's actions (`.rail-notice-actions`): Retry now, while the notice is unresolved, and Open Trash. Each closes
-/// the panel for the dialog it opens.
+/// The two actions that close the panel for a dialog. Copy path stays with the path itself.
 fn actions_row(
     notice: &Notice,
     checkout_id: &str,

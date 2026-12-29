@@ -109,6 +109,8 @@ fn answer_trash(fake: &mut FakeHelm, cx: &mut VisualTestContext, stuck: bool) ->
         }
         let reply = if command.path == "/api/checkout-trash/list" {
             let mut entry = checkout("c1", Some(4096));
+            // The display name in the notice cannot tell us the hidden removal path.
+            entry["path"] = json!("/work/.farhelm-trash/.rm:c1");
             if stuck {
                 entry["stuck"] = json!({ "reason": "Permission denied", "at": 1_794_591_900 });
             }
@@ -242,12 +244,10 @@ fn the_bell_reports_its_unread_count_in_its_name_and_beside_the_glyph(cx: &mut T
 
 // ---- The panel -------------------------------------------------------------------------------------------------------
 
-/// R-HN20X, R-T8NVH: "Clicking the rail bell opens newest-first notice history beside the bell", and the trash cleanup
-/// notice "names the host and checkout, shows how much space was last measured when known and a short reason, and
-/// explains that Farhelm tries again when that host's supervisor restarts"; resolved items "stay greyed in the panel"
-/// (R-91YA1). Specified: a click on the bell opens the panel named "Notifications" beside it (its left edge past the
+/// A resolved failure stays in the history so the user can see what went wrong even after cleanup
+/// finishes (R-HN20X, R-T8NVH, R-91YA1). Clicking the bell opens "Notifications" beside it (its left edge past the
 /// bell's right), headed "Notifications" over "About your hosts and Farhelm"; the newer notice comes first; an
-/// unresolved notice paints its host's name with ": trash could not be freed", the checkout's name, its repository and
+/// unresolved notice paints its host's name with ": couldn't clean up trash", the checkout's name, its repository and
 /// "4.0 KiB last measured", the reason, "Last failed" with the failure's minute in the viewer's local time (the app's
 /// zone pinned three hours west of UTC here, with no zone named) and the promise of a retry, with Retry now and Open
 /// Trash; the resolved one paints "Resolved" and offers Open Trash but no Retry now.
@@ -875,9 +875,9 @@ fn every_close_path_marks_only_the_unread_notices_shown(cx: &mut TestAppContext)
             "Tab out",
             |cx| {
                 // From the panel: the entries' own stop, Open Trash on 3 (its Retry now is drawn but unavailable, since
-                // the host does not list c3 stuck, so it is no Tab stop), Open Trash on 2, Retry now and Open Trash on
-                // 1, Clear resolved, Close; the eighth Tab goes on out to Hosts.
-                for _ in 0..8 {
+                // the host does not list c3 stuck, so it is no Tab stop), Open Trash on 2, Copy path, Retry now and
+                // Open Trash on 1, Clear resolved, Close. The ninth Tab goes on out to Hosts.
+                for _ in 0..9 {
                     test_support::keys(cx, "tab");
                 }
             },
@@ -1024,6 +1024,138 @@ fn clear_resolved_is_unavailable_with_nothing_resolved(cx: &mut TestAppContext) 
 }
 
 // ---- The trash cleanup notice's actions ------------------------------------------------------------------------------
+
+/// The path comes from the live listing, so a disconnect must remove it even while
+/// the failure stays in the bell. Copying it keeps the panel open and the notice unread.
+#[gpui::test]
+fn copy_path_in_the_bell_follows_the_hosts_connection(cx: &mut TestAppContext) {
+    let (mut fake, cx) = open(cx, &[notice(1, 2, "c1", 10, false, false)]);
+    open_panel(cx);
+    let copy = "rail-notice-1-copy-path";
+    let path = "rail-notice-1-path";
+    assert_eq!(
+        test_support::label(cx, path).as_deref(),
+        Some("/work/.farhelm-trash/.rm:c1")
+    );
+    assert_eq!(test_support::label(cx, copy).as_deref(), Some("Copy path"));
+    test_support::keys(cx, "tab tab");
+    assert_eq!(focused_id(cx).as_deref(), Some(copy));
+    assert_eq!(cx.read_from_clipboard(), None);
+    test_support::click(cx, copy);
+    assert_eq!(
+        cx.read_from_clipboard()
+            .and_then(|item| item.text())
+            .as_deref(),
+        Some("/work/.farhelm-trash/.rm:c1")
+    );
+    assert_eq!(focused_id(cx).as_deref(), Some(copy));
+    assert!(node(&frame(cx), PANEL_ID).is_some());
+    assert!(fake.commands().is_empty(), "copy sends no mark or cleanup");
+
+    let mut disconnected = remote();
+    disconnected.state = crate::hosts::tests::connecting(1, None);
+    push_hosts(&mut fake, &[local(), disconnected]);
+    test_support::settle(cx);
+    let nodes = frame(cx);
+    assert!(node(&nodes, "rail-notice-1").is_some());
+    assert!(node(&nodes, copy).is_none());
+    assert!(node(&nodes, path).is_none());
+}
+
+/// Saved cleanup notices survive an upgrade. Their old absolute paths can contradict the
+/// live listing or remain visible after resolution, unlike a relative entry in a new error.
+#[gpui::test]
+fn old_cleanup_reasons_cannot_supply_a_folder_path(cx: &mut TestAppContext) {
+    let mut moved = notice(1, 2, "c1", 10, true, true);
+    moved["content"]["reason"] = json!(
+        "could not move this archive aside for background removal; its record is retained at /old/.farhelm-trash/.rm:c1: Permission denied"
+    );
+    let mut replaced = notice(2, 2, "c2", 11, true, true);
+    replaced["content"]["reason"] = json!("identity mismatch at /old/.farhelm-trash/.rm:c2");
+    let (_fake, cx) = open(cx, &[moved, replaced]);
+    open_panel(cx);
+    let text = painted(&frame(cx)).join(" ");
+    assert!(
+        text.contains("finish setting the folder aside for cleanup"),
+        "{text}"
+    );
+    assert!(
+        text.contains("an item it checked no longer matches"),
+        "{text}"
+    );
+    assert!(!text.contains("/old/"), "{text}");
+    let relative = "Permission denied for build/tmp. Check ownership and folder permissions.";
+    assert_eq!(super::trash_reason(relative), relative);
+    // A directory name can end in a space, putting a slash right after the old prefix.
+    let ambiguous = "Couldn’t remove identity mismatch at /output: Directory not empty";
+    assert_eq!(super::trash_reason(ambiguous), ambiguous);
+}
+
+/// A Retry refusal can repeat the folder path in its message. Once the notice resolves or the host
+/// disconnects, even that copy must disappear from the bell while the failure stays visible (R-20W3N).
+#[gpui::test]
+fn a_retry_refusal_cannot_keep_a_stale_path_in_the_bell(cx: &mut TestAppContext) {
+    for resolve in [false, true] {
+        let (mut fake, cx) = open(cx, &[notice(1, 2, "c1", 10, true, false)]);
+        open_panel(cx);
+        test_support::click(cx, "rail-notice-retry-1");
+        assert!(node(&frame(cx), "prompt-confirm").is_some());
+        test_support::click(cx, "prompt-confirm");
+        let commands = fake.commands();
+        assert_eq!(commands.len(), 1);
+        assert_eq!(commands[0].path, "/api/checkout-trash/delete");
+        let path = "/work/.farhelm-trash/.rm:c1";
+        let message = format!("Trash lists it at {path}.");
+        fake.reply(
+            commands[0].id,
+            200,
+            Some(json!({ "removed": [], "issues": [{"id": "c1", "path": path, "message": message}] })),
+        );
+        test_support::settle(cx);
+        answer_trash(&mut fake, cx, true);
+        open_panel(cx);
+        assert!(painted(&frame(cx)).join(" ").contains("Trash lists it at"));
+        if resolve {
+            let resolved = notices(&[notice(1, 2, "c1", 10, true, true)]);
+            fake.push(CollectionChanges {
+                collection: Collection::Notices,
+                meta: resolved.meta,
+                upsert: resolved.entries,
+                remove: Vec::new(),
+            });
+        } else {
+            let mut disconnected = remote();
+            disconnected.state = crate::hosts::tests::connecting(1, None);
+            push_hosts(&mut fake, &[local(), disconnected]);
+        }
+        test_support::settle(cx);
+        let text = painted(&frame(cx)).join(" ");
+        assert!(text.contains("Permission denied"), "{text}");
+        assert!(
+            !text.contains(".rm:c1") && !text.contains("Trash lists it at"),
+            "{text}"
+        );
+    }
+}
+
+/// A listing alone doesn't make a path current for a notice. Even with c1 listed
+/// on host 2, omit both the row and its button for a resolved notice, a matching
+/// ID on another host, or a different checkout on the same host.
+#[gpui::test]
+fn only_an_unresolved_notice_for_the_listed_checkout_shows_a_path(cx: &mut TestAppContext) {
+    for held in [
+        notice(1, 2, "c1", 10, true, true),
+        notice(1, 1, "c1", 10, false, false),
+        notice(1, 2, "c2", 10, false, false),
+    ] {
+        let (_fake, cx) = open(cx, &[held]);
+        open_panel(cx);
+        let nodes = frame(cx);
+        assert!(node(&nodes, "rail-notice-1").is_some());
+        assert!(node(&nodes, "rail-notice-1-copy-path").is_none());
+        assert!(node(&nodes, "rail-notice-1-path").is_none());
+    }
+}
 
 /// R-8P5AM: Retry now asks the Trash row's question, then makes one attempt through the existing checks. It is
 /// unavailable without a current connected listing showing that checkout stuck, or while a guarded operation blocks it. A Retry

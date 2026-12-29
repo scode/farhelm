@@ -109,7 +109,7 @@ notifications-alerts part; Delete's own notices are in the sessions-delete part.
 **Trash cleanup notices**
 
 - R-T8NVH: Trash cleanup notices report trashed checkouts whose background cleanup failed, naming host and checkout,
-  space when known, a reason, and retry on restart.
+  space when known, a reason, the folder's current path when unresolved and known (R-20W3N), and retry on restart.
 - R-8P5AM: **Retry now** asks the same question as a Trash row's Retry (R-HVZFM), then makes one cleanup attempt through
   existing checks; unavailable without a current connected listing showing that checkout stuck, or while a guarded
   operation blocks it.
@@ -514,8 +514,9 @@ review
 
 ### R-T8NVH: Trash cleanup notices
 
-A notice names the host and checkout, shows how much space was last measured when known and a short reason, and explains
-that Farhelm tries again when that host's supervisor restarts.
+A notice names the host and checkout, shows how much space was last measured when known, a short reason and the folder's
+current path when unresolved and known (R-20W3N), and explains that Farhelm tries again when that host's supervisor
+restarts.
 
 enforced_by: review
 

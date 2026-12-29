@@ -6643,13 +6643,15 @@ impl Supervisor {
             let failed_before = remover.failed_ids();
             let mut batch = crate::checkout_trash::delete_timed(&db, &eligible, &live, timing)?;
             let removed: HashSet<_> = batch.reply.removed.iter().map(String::as_str).collect();
-            // A refused Retry is still a newly observed failure. Preserve
-            // ordinary first-time Delete diagnostics as diagnostics only. Use
-            // the batch's disposition rather than another fallible registry
-            // read: postprocessing must not lose its already accepted queue.
+            // Only a refused Retry updates a failure. Use the batch result
+            // because another registry read could fail and lose queued work.
             for issue in &batch.reply.issues {
                 if failed_before.contains(&issue.id) && !removed.contains(issue.id.as_str()) {
-                    remover.failed(&issue.id, &anyhow::anyhow!(issue.message.clone()));
+                    if let Some(cause) = batch.retirement_errors.get(&issue.id) {
+                        remover.failed(&issue.id, cause);
+                    } else {
+                        remover.failed(&issue.id, &anyhow::anyhow!(issue.message.clone()));
+                    }
                 }
             }
             let queued: HashSet<_> = batch.queued.iter().map(String::as_str).collect();

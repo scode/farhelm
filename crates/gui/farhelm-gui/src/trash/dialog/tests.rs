@@ -953,6 +953,51 @@ fn a_failed_removal_offers_retry_through_the_same_delete(cx: &mut TestAppContext
     assert_eq!(body["ids"], json!(["a"]));
 }
 
+/// A failed removal can leave a hidden folder whose name differs from the row's. Show the
+/// escaped path but copy its original spelling. Copying leaves focus in place and must neither
+/// shift the next row nor start the pause that protects its Delete when rows move.
+#[gpui::test]
+fn copying_a_stuck_folders_path_neither_moves_rows_nor_pauses_deletes(cx: &mut TestAppContext) {
+    let copy = "trash-entry-1-a-copy-path";
+    let next = "trash-entry-delete-1-b";
+    let path = "/work/.farhelm-trash/.rm:a\u{202e}b";
+    let (mut helm, _, cx) = open_button(cx, vec![crate::hosts::tests::hosts(&[local()])]);
+    let mut stuck = checkout("a", None);
+    stuck["path"] = json!(path);
+    stuck["stuck"] = json!({ "reason": "Permission denied", "at": 1_794_591_715_i64 });
+    let listed = listing(&[stuck, checkout("b", None)], false);
+    answer_reads(&mut helm, |_| listed.clone());
+    test_support::settle(cx);
+    test_support::click(cx, BUTTON_ID);
+    answer_reads(&mut helm, |_| listed.clone());
+    test_support::advance(cx, SETTLE);
+    tab_to(cx, copy);
+    let before = frame(cx);
+    assert_eq!(
+        label(&before, "trash-entry-1-a-path"),
+        "/work/.farhelm-trash/.rm:a<U+202E>b"
+    );
+    assert_eq!(label(&before, copy), "Copy path");
+    assert!(node(&before, "trash-entry-1-b-copy-path").is_none());
+    assert!(pressable(&before, next));
+    assert_eq!(cx.read_from_clipboard(), None);
+    test_support::keys(cx, "enter");
+    assert_eq!(
+        cx.read_from_clipboard()
+            .and_then(|item| item.text())
+            .as_deref(),
+        Some(path)
+    );
+    assert_eq!(focused_id(cx).as_deref(), Some(copy));
+    let after = frame(cx);
+    assert_eq!(
+        node(&before, next).unwrap().bounds,
+        node(&after, next).unwrap().bounds
+    );
+    assert!(pressable(&after, next));
+    assert!(take(&mut helm).is_empty());
+}
+
 /// Why this matters: a click aimed at one row must not open a question about a row a re-read
 /// moved under the pointer (the old "trash entry deletes pause after rows move under the pointer"). Specified: when a
 /// re-read inserts a row, every entry's Delete is unavailable until the pause ends, still just before it, and
@@ -1381,10 +1426,10 @@ fn sizes_and_totals_move_no_row_beside_names_that_wrap() {
 /// Why this matters: the settle pause is only as good as what its fingerprint covers (R-3N7MJ): anything drawn above or
 /// between the rows that is left out lets a press land on the wrong row. This covers what no re-read can show alone
 /// in the dialog (a kept notice changes only with a delete, which pauses by itself) and every other word there is.
-/// Specified: each of these changes the fingerprint: the registry's error, a host's name, an entry's name, repository
-/// or archive time, its removal starting, an issue's path, a kept notice's path, words or doubt, the note about the
-/// notices panel, and the paragraph of a host over the bulk limit. These do not: a read being out, a size, whether
-/// the host reports removal, and an unread host turning out to hold nothing beside a kept notice.
+/// The fingerprint covers the registry's error, a host's name, an entry's name, repository or archive time,
+/// its removal starting, a stuck folder's path, an issue's path, a kept notice's path, words or doubt, the note
+/// about the notices panel and the paragraph of a host over the bulk limit. It ignores pending reads, sizes,
+/// whether the host reports removal and an unread host turning out to hold nothing beside a kept notice.
 #[test]
 fn the_fingerprint_covers_everything_drawn_but_sizes_and_reads() {
     let notice = Notice {
@@ -1460,6 +1505,16 @@ fn the_fingerprint_covers_everything_drawn_but_sizes_and_reads() {
         change(&mut changed);
         assert_ne!(of(&changed, None), base, "{what}");
     }
+
+    // Only the last component changes. A change of parent would also change the host's folder list.
+    let mut stuck = host.clone();
+    listed(&mut stuck).checkouts[0].stuck = Some(farhelm_proto::CheckoutTrashStuck {
+        reason: "Permission denied".into(),
+        at: 1_794_591_715,
+    });
+    let previous = of(&stuck, None);
+    listed(&mut stuck).checkouts[0].path.push('x');
+    assert_ne!(of(&stuck, None), previous, "stuck folder path");
 
     // The same number of issues, drawn alike: only the paragraph that a host over the bulk limit gets is new.
     let mut full = host.clone();
