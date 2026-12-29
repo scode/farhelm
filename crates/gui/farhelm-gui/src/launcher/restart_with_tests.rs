@@ -2,7 +2,7 @@
 //! main action says and sends, how its reply settles, alike with plain Restart's, and what each answer to the YOLO
 //! question sends; that a press never stops the agent for a launch not yet on screen; how it shows and compares a
 //! stored launch (escaped stored values, older or omitted permissions, the changed markers); a directly integrated
-//! agent's Restart with, which has no resume command to go by; and a held Enter in its model field.
+//! agent's Restart with, which has no resume command to go by; and how clicks and keys settle a typed model.
 //!
 //! The fleet is the entry tests' (`entry_tests::window_with`): session `a` runs on host9, launched as the helm
 //! fixture's Codex launch (gpt-5, high effort, YOLO, and workspace trust on, which no restart may send back) with its
@@ -18,7 +18,7 @@ use farhelm_proto::ui_channel::{
 use farhelm_proto::{
     LaunchEffort, LaunchEffortValue, LaunchHarness, LaunchPermission, SessionInfo,
 };
-use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext, point, px};
+use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px};
 use serde_json::{Value, json};
 
 use super::draft::{LaunchDraft, Mode};
@@ -49,11 +49,16 @@ fn restart_with(cx: &mut VisualTestContext, key: &str) -> bool {
 }
 
 /// The restarts (`POST /api/sessions/{id}/restart`) the window sent since the last call. Every other command is
-/// answered at once; the catalog read fails, since an unread catalog refuses no stored choice.
+/// answered at once except a standalone Stop, which would bypass the restart's own consent check and fails the
+/// test. The catalog read fails, since an unread catalog refuses no stored choice.
 fn restarts(helm: &mut FakeHelm, cx: &mut VisualTestContext) -> Vec<FakeCommand> {
     cx.run_until_parked();
     let mut sent = Vec::new();
     for command in helm.commands() {
+        assert!(
+            !command.path.ends_with("/stop"),
+            "unexpected standalone Stop"
+        );
         if command.path.ends_with("/restart") {
             sent.push(command);
         } else if command.path.ends_with("launch-catalog") {
@@ -1604,13 +1609,26 @@ fn restart_with_names_the_local_host_as_the_other_modes_do(cx: &mut TestAppConte
     }
 }
 
-/// A child starting while the question stays open changes what the
-/// next click consents to. The action and its request must agree.
+/// Start a click on plain Restart, leaving the button down so the test can present a frame
+/// before release. The ordinary click helper sends both events together.
+fn hold_restart(cx: &mut VisualTestContext) -> gpui::Point<gpui::Pixels> {
+    let action = name_of(cx, "launcher-launch").unwrap_or_default();
+    assert!(action.starts_with("Restart "), "{action}");
+    test_support::show_next_frame(cx);
+    let at = test_support::center(cx, "launcher-launch");
+    cx.simulate_mouse_move(at, None, Modifiers::none());
+    cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+    at
+}
+
+/// A child can start working while the parent waits for the same answer. Even if the new
+/// warning appears before release, only a fresh click can authorize stopping that work.
 #[gpui::test]
 fn restart_with_warns_when_work_starts_behind_a_question(cx: &mut TestAppContext) {
     let (mut helm, cx) = ready_to_restart(cx);
     a_becomes(&mut helm, cx, "waiting");
     assert_eq!(name_of(cx, "launcher-source-warning"), None);
+    hold_restart(cx);
     let mut update = change(
         listing_meta(&["a", "b", "c", "d"], 5, false),
         &[session("a").host(9).status(json!({"state": "waiting"}))],
@@ -1618,10 +1636,17 @@ fn restart_with_warns_when_work_starts_behind_a_question(cx: &mut TestAppContext
     );
     update.upsert[0].value["has_background_work"] = json!(true);
     helm.push(update);
-    settle(cx);
-    assert_eq!(launch_help(cx).as_deref(), Some(WORKING_RESTART_HELP));
+    test_support::show_next_frame(cx);
     let action = name_of(cx, "launcher-launch").unwrap_or_default();
     assert!(action.starts_with("Stop and restart"), "{action}");
+    // The longer label can move the center. Release over the new button so a miss can't explain the no-op.
+    let at = test_support::center(cx, "launcher-launch");
+    cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+    settle(cx);
+    assert!(restarts(&mut helm, cx).is_empty());
+    assert!(any_open(cx));
+    cx.simulate_mouse_move(point(px(0.), px(0.)), None, Modifiers::none());
+    assert_eq!(launch_help(cx).as_deref(), Some(WORKING_RESTART_HELP));
     let request = pressed(&mut helm, cx);
     assert_eq!(request.body.unwrap()["stop_if_running"], json!(true));
 }
@@ -1798,6 +1823,27 @@ fn with_held_source(
     test_support::show_next_frame(cx);
     assert_eq!(focused_id(cx).as_deref(), Some("launcher-launch"));
     (helm, cx, operations, key)
+}
+
+/// A click on a refused button can ask why Restart is unavailable. Even if the same warning
+/// stays visible, freeing the session during that click must not turn it into a restart.
+#[gpui::test]
+fn a_held_restart_cannot_outlast_a_source_refusal(cx: &mut TestAppContext) {
+    let (mut helm, cx, operations, key) = with_held_source(cx);
+    a_idles(&mut helm, cx);
+    assert!(shown_refusal(cx).is_some());
+    hold_restart(cx);
+    cx.update(|_, cx| operations.update(cx, |store, cx| store.release(&key, cx)));
+    test_support::show_next_frame(cx);
+    assert_eq!(shown_refusal(cx), None);
+    let at = test_support::center(cx, "launcher-launch");
+    cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+    settle(cx);
+    assert!(restarts(&mut helm, cx).is_empty());
+    let body = pressed(&mut helm, cx)
+        .body
+        .expect("a restart carries a body");
+    assert_eq!(body["with"]["effort"], json!("medium"));
 }
 
 /// Another operation on the session can end at any moment, with no edit to the launch and no change to the warning.
@@ -3216,6 +3262,37 @@ fn leaving_the_model_field_restarts_with_the_typed_model(cx: &mut TestAppContext
         .body
         .expect("a restart carries a body");
     assert_eq!(body["with"]["model"], json!("other"), "{body}");
+}
+
+/// Mouse-down applies the typed model, the only edit that enables Restart here. That same
+/// click must restart with the new model once it has appeared, without a Tab or a second click.
+#[gpui::test]
+fn restart_with_uses_the_model_typed_in_the_field(cx: &mut TestAppContext) {
+    let (mut helm, cx) = window_with(cx, Some("a"));
+    assert!(restart_with(cx, "a"));
+    a_idles(&mut helm, cx);
+    assert!(restarts(&mut helm, cx).is_empty());
+    click_in_body(cx, "launcher-model");
+    cx.simulate_input("other");
+    settle(cx);
+    assert_eq!(draft(cx).agent.model.as_deref(), Some("gpt-5"));
+    assert_eq!(
+        launch_help(cx).as_deref(),
+        Some("Choose a model before restarting"),
+        "the typed model has not enabled Restart yet"
+    );
+    let at = hold_restart(cx);
+    test_support::show_next_frame(cx);
+    assert_eq!(draft(cx).agent.model.as_deref(), Some("other"));
+    assert!(restarts(&mut helm, cx).is_empty());
+    assert_eq!(test_support::center(cx, "launcher-launch"), at);
+    cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+    let [request] = &restarts(&mut helm, cx)[..] else {
+        panic!("one restart")
+    };
+    let body = request.body.as_ref().expect("a restart carries a body");
+    assert_eq!(body["with"]["model"], json!("other"), "{body}");
+    assert_eq!(body["stop_if_running"], json!(false));
 }
 
 /// Restart must not stay refused for a model the user has already settled another way. Either way of settling it here
