@@ -171,11 +171,15 @@ credentials in the environments-credentials part.
 **Settings → Containers and leftovers**
 
 - R-DNXMR: Settings → Containers shows probe status per host and a refreshable **Containers not on this helm** list with
-  confirmed Delete and retryable failure; an error reading the list names a container host that failed. The list names
-  the container hosts it did not ask. A failed Delete's reason stays until a successful listing sent after it no longer
-  has the container and does not name the container's host as not asked (other ends in detail). When a refresh or a
-  finished Delete drops the container whose Delete has focus, or a host's **Keep sessions running** button disappears
-  while holding focus (or either would get focus back when a dialog or Delete question closes), focus goes to Refresh.
+  confirmed Delete and retryable failure. Each listed container shows its container host, recipe, purpose, last known
+  state and creation time where known. Its Delete question repeats them and starts on Cancel. For an image build or
+  preparation helper without a host row and with Farhelm's reserved helper name, the question describes a temporary
+  helper instead of warning about sessions and unpushed changes. An error reading the list names a container host that
+  failed. The list names the container hosts it did not ask. A failed Delete's reason stays until a successful listing
+  sent after it no longer has the container and does not name the container's host as not asked (other ends in detail).
+  When a refresh or a finished Delete drops the container whose Delete has focus, or a host's **Keep sessions running**
+  button disappears while holding focus (or either would get focus back when a dialog or Delete question closes), focus
+  goes to Refresh.
 - R-TV9YX: The leftovers list asks at once every container host whose latest Podman check since Farhelm started found it
   working, or that a container, recipe image or helper on record refers to (R-DNXMR covers the rest); a listing waiting
   over 20 seconds names the hosts that did not answer, and a Delete waiting that long says its host did not answer and
@@ -809,6 +813,13 @@ with confirmed Delete and retryable failure, following the sandbox-leftovers pat
 refresh or a finished Delete drops a container (R-F17SX). Focus also goes to Refresh when a host's focused **Keep
 sessions running** button disappears (R-8A4M7).
 
+Each listed container shows the name of its container host, its recipe when labelled, what it was for in plain words
+(session container, image build helper, image preparation helper, or container), its last known state and its creation
+time when available. The Delete question repeats what the row showed and calls the state last known, since the container
+can have changed since the listing. It starts on Cancel. A build or preparation helper without a host row and with
+Farhelm's reserved helper name holds no sessions or checkouts, so its question says that instead of warning about
+sessions and unpushed changes. Every other container keeps the full warning.
+
 The list says that none were found only when it asked every container host. A host is not asked, and so is named, if no
 Podman check has found it working since Farhelm started or its latest check failed, and no container, recipe image or
 helper on record refers to it. When a container host cannot be listed, the error names it; when several cannot, it names
@@ -820,6 +831,9 @@ next Delete is asked, or when Settings closes. Hosts keeps its own reason and Re
 The sandbox counterpart, in Settings → Tensorlake, is in the environments-recipes part.
 
 enforced_by:
+test:crates/gui/farhelm-gui/src/settings/containers_tests.rs::a_leftover_delete_repeats_the_rows_escaped_details_and_keeps_them,
+test:crates/gui/farhelm-gui/src/settings/containers_tests.rs::only_rowless_helpers_with_matching_names_omit_the_unpushed_work_warning,
+test:crates/farhelm-helm/src/environment/podman/tests.rs::a_leftover_keeps_its_inspected_recipe_state_and_creation_time,
 test:crates/gui/farhelm-gui/src/settings/containers_tests.rs::containers_lists_the_pushed_container_hosts_reads_the_leftovers_once_and_checks_each_host,
 test:crates/gui/farhelm-gui/src/settings/containers_tests.rs::a_leftover_delete_asks_sends_its_place_and_id_and_shows_a_refusal,
 test:crates/gui/farhelm-gui/src/settings/containers_tests.rs::a_failed_deletes_reason_stays_until_a_later_listing_shows_the_container_gone,

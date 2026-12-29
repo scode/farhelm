@@ -670,8 +670,8 @@ linux/settings-containers--dark.png bbd45c6c98bce49b4202eb373e87689f368ba056
 linux/settings-containers--light.png c28d65edb5308539e3e825be045953e5855200f9
 linux/settings-containers-lingering--dark.png 3ee38a753fd94450f99a7f99a411ed81ab6d884c
 linux/settings-containers-lingering--light.png 865b0e6b3fdd0b0822db882213380910fed3de40
-linux/settings-containers-question--dark.png 9e6c16e0791f551270d2fd76a3d1dd714c5e9c85
-linux/settings-containers-question--light.png f0cd6e757ba1a2c99a6332d970367db1dcf1453b
+linux/settings-containers-question--dark.png be008d805a31a2d18cb8a6aaa25af1ce33fe54dc
+linux/settings-containers-question--light.png baef90288924ec5c2e6e3549e14721d0a1dbbd69
 linux/settings-credential-editor--dark.png 769517281a42c36abfc165205680e1ba9b500aad
 linux/settings-credential-editor--light.png 1494460cbfd9f65a2674af59388d4c165f0fcd19
 linux/settings-credentials--dark.png 5f975806bbcb255805e51136891376c1345507a3

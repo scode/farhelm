@@ -167,7 +167,8 @@ apply to that provider. Holding a host's actor during removal and the in-memory 
 - R-2CNX9: Podman runs by absolute path with every `FARHELM_*` variable and `TMUX`, `TMUX_PANE` and `TMUX_TMPDIR`
   stripped from its environment.
 - R-6CG5G: Container names and owned image tags carry the helm tag, and labels include `farhelm.helm=<tag>` and
-  `farhelm.role=session|build|prepare`.
+  `farhelm.role=session|build|prepare`. Image helper names start with `farhelm-build-` or `farhelm-prepare-` to match
+  their role.
 - R-DPNHH: Two helms or test runs never reuse each other's builder, preparer or image names, because Podman storage is
   per Unix account.
 
@@ -733,7 +734,9 @@ enforced_by: review
 ### R-6CG5G: Names, tags and labels
 
 Beyond R-DBW0W (the reserved ownership labels are this helm's `farhelm.helm=<tag>` with a `farhelm.role` of `session`,
-`build` or `prepare`): session and helper container names and every owned image tag carry the helm tag.
+`build` or `prepare`): session and helper container names and every owned image tag carry the helm tag. Image helper
+container names start with `farhelm-build-` or `farhelm-prepare-`, matching their role. Settings → Containers uses the
+name with the role to recognize a temporary helper (R-DNXMR), so changing the format changes that check too.
 
 enforced_by: test:podman/tests.rs::interrupted_helper_send_retains_name_and_revalidates_collision_labels,
 test:crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::names_fit_tensorlake_grammar, review

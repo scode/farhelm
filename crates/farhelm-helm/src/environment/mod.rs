@@ -799,11 +799,17 @@ pub(crate) struct CreatedEnvironment {
 }
 
 /// Provider discovery retains canonical identity separately from its name.
+/// The optional fields describe a leftover at listing time. None of them
+/// establishes ownership or authorizes cleanup.
 pub(crate) struct OwnedEnvironment {
     pub(crate) id: String,
     pub(crate) name: String,
     pub(crate) place: Place,
     pub(crate) role: String,
+    pub(crate) recipe: Option<String>,
+    pub(crate) status: Option<String>,
+    /// Unix seconds.
+    pub(crate) created_at: Option<i64>,
 }
 
 /// The I/O seam used by actors, lifecycle operations and confirmed removal.

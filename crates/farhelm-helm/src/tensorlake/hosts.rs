@@ -577,6 +577,9 @@ impl EnvironmentProvider for Tensorlake {
                     name,
                     place,
                     role: role.into(),
+                    recipe: None,
+                    status: None,
+                    created_at: None,
                 })
             })
             .collect())

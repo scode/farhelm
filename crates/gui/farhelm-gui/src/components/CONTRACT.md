@@ -865,9 +865,10 @@ enforced_by: review
 
 ### R-SAQ39: Clock times are local
 
-The surfaces: a session's last activity and start, when a credential was saved, when a snapshot was built or prepared,
-an archived checkout's times, a host's suspension, a directly integrated agent's reply timestamp hover and "None found ·
-checked HH:MM". Local time (`crates/gui/farhelm-gui/src/local_time.rs`) is the one place an instant becomes clock text.
+The surfaces: a session's last activity and start, when a credential was saved, when a snapshot or container image was
+built or prepared, when a sandbox or container was created, an archived checkout's times, a host's suspension, a
+directly integrated agent's reply timestamp hover and "None found · checked HH:MM". Local time
+(`crates/gui/farhelm-gui/src/local_time.rs`) is the one place an instant becomes clock text.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/local_time_tests.rs::an_offset_moves_the_time_and_the_date_across_midnight_both_ways,

@@ -210,12 +210,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   unmanaged-service Uninstall refusals with working remedies and Remove guidance. Effort:
   `efforts/user-experience-tweaks.md`. Plan: `plans/queue/hosts-panel-provisioning.md`.
 
-- **Container recipe errors, agent versions, and leftovers.** Report missing custom container login users and failing
-  build steps clearly, show image build dates and installed Claude Code and Codex versions on container recipe rows with
-  updated Rebuild help, and show each leftover container's host, recipe, role, state, and creation time in Settings →
-  Containers and its Delete confirmation. Effort: `efforts/user-experience-tweaks.md`. Plan:
-  `plans/queue/container-recipe-diagnostics.md`.
-
 - **Sandbox and container build errors.** Show multi-line recipe build and Podman errors as separate lines instead of
   `<U+000A>` codes, display plain step labels and counts for snapshot builds and failures, name the container host
   machine when a container status check times out, and include the last connection error when a new sandbox or container
