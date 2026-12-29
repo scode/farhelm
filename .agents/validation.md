@@ -1380,6 +1380,8 @@ systemd or SSH substrate ran.
   command validation, the `{conversation}` slot and private configuration paths. Run them with
   `cargo nextest run -p farhelm --test e2e -E 'test(/^real_agent_capture::drift::/)'` when the drift test or persistent
   hook setup changes.
+- `node --test crates/farhelm-supervisor/src/direct_agent/claude-v1.test.mjs` checks the Claude adapter with a fake SDK.
+  Run it when the adapter changes. No Claude installation, SDK download or sign-in is needed.
 - `python3 -B scripts/run-harness-drift.py --claude-host-proof` exercises one pending Write across host client
   replacement. It checks trust and executable refusals before loading the SDK. Direct controls check a policy denial
   without a callback. Opt in separately. Requires Linux x86_64, rootless Podman, Python 3.11+, Rust and setup access to

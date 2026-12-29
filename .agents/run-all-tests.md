@@ -171,6 +171,8 @@ second clippy run on floating stable is needed.
 - `deno test -A scripts/serve-page.ts` (legacy standalone server; agent pages use the `interactive-artifact` skill)
 - `deno check scripts/plans-landing/cross-review.ts` and `deno test -A scripts/plans-landing/cross-review.ts`
   (cross-plan hunk inventory, shared paths and rules, stale and partial coverage). Run when the script changes.
+- `node --test crates/farhelm-supervisor/src/direct_agent/claude-v1.test.mjs` (Claude adapter with a fake SDK, no vendor
+  turns)
 - `deno check --no-config --no-lock --no-npm --cached-only scripts/claude-host-proof/*.ts` (types of the isolated Claude
   host fixture, without running it. The experiment itself stays out of this sweep.)
 - `deno check scripts/spec-review-cost.ts` and `deno test -A scripts/spec-review-cost.ts` (review accounting, cache

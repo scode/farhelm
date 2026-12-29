@@ -1,0 +1,575 @@
+// One process owns one streaming Query for the lifetime of the agent host.
+// Only the supervisor knows which turn owns a result or whether a tool may
+// run. Keep the SDK objects (in particular live callbacks) here.
+import { randomUUID } from "node:crypto";
+import { accessSync, constants, readFileSync, realpathSync, statSync } from "node:fs";
+import { delimiter, dirname, isAbsolute, join } from "node:path";
+import { execFileSync } from "node:child_process";
+import { pathToFileURL } from "node:url";
+import { once } from "node:events";
+
+const limit = 1024 * 1024;
+const callbacks = new Map();
+let live;
+let opening = false;
+let stopping = false;
+let clear;
+
+// SDK warnings can quote the command, settings or account. Only the
+// adapter writes diagnostics. This process runs no other application.
+process.removeAllListeners("warning");
+for (const method of ["log", "info", "debug", "warn", "error"]) console[method] = () => {};
+
+/** Once shutdown starts even buffered commands have lost their authority. */
+function stop(code) {
+  if (stopping) return;
+  stopping = true;
+  process.exitCode = code;
+  process.stdin.destroy();
+  for (const cancel of callbacks.values()) cancel("deny");
+  live?.close();
+}
+
+function fail() {
+  if (stopping) return;
+  // The event stream and initialization can fail together. Whichever
+  // reports first owns the single failure reply and closes the Query.
+  if (opening && process.stdout.writable) {
+    try {
+      write({ type: "open_failed" });
+    } catch {
+      // A full or broken pipe leaves only the exit as evidence.
+    }
+  }
+  process.stderr.write("Claude adapter failed.\n");
+  stop(1);
+}
+process.stdout.on("error", fail);
+process.on("uncaughtException", fail);
+process.on("unhandledRejection", fail);
+process.on("SIGTERM", () => stop(0));
+process.on("SIGHUP", () => stop(0));
+
+/** Rust cannot decode unpaired surrogates, even escaped in JSON. Never
+ * silently change a key or value on its way to an approval dialog. */
+function encode(frame) {
+  return JSON.stringify({ v: 1, ...frame }, (key, value) => {
+    if (!key.isWellFormed() || (typeof value === "string" && !value.isWellFormed())) throw Error();
+    return value;
+  }) + "\n";
+}
+
+/** Bound the backlog even when an SDK callback fires outside the message loop. */
+function writeLine(line) {
+  if (Buffer.byteLength(line) > limit || process.stdout.writableLength > limit) {
+    throw Error();
+  }
+  return process.stdout.write(line);
+}
+
+function write(frame) {
+  return writeLine(encode(frame));
+}
+
+/** A split UTF-8 sequence is valid. A truncated command is never actionable. */
+async function* commands() {
+  const buffer = Buffer.alloc(limit);
+  const decoder = new TextDecoder("utf-8", { fatal: true });
+  let length = 0;
+  for await (const chunk of process.stdin) {
+    let start = 0;
+    while (start < chunk.length) {
+      const end = chunk.indexOf(10, start);
+      const part = chunk.subarray(start, end < 0 ? chunk.length : end);
+      if (length + part.length >= limit) throw Error();
+      length += part.copy(buffer, length);
+      if (end < 0) break;
+      const command = JSON.parse(decoder.decode(buffer.subarray(0, length)));
+      if (command.v !== 1) throw Error();
+      yield command;
+      length = 0;
+      start = end + 1;
+    }
+  }
+  if (length) throw Error();
+}
+
+/** Never resolve a bare import relative to the project or the adapter.
+ * The supervisor passes back the canonical global npm root found during
+ * readiness, after the wrapper has set up the environment. */
+async function load(root) {
+  if (!isAbsolute(root) || realpathSync(root) !== root) throw Error();
+  const name = "@anthropic-ai/claude-agent-sdk";
+  const dir = join(root, name);
+  const metadata = join(dir, "package.json");
+  if (realpathSync(metadata) !== metadata) throw Error();
+  const manifest = JSON.parse(readFileSync(metadata, "utf8"));
+  if (manifest.name !== name) throw Error();
+  const entry = join(dir, manifest.exports["."].default);
+  if (!entry.startsWith(dir + "/") || realpathSync(entry) !== entry) throw Error();
+  const sdk = await import(pathToFileURL(entry).href);
+  if (typeof sdk.query !== "function" || typeof sdk.getSessionInfo !== "function") throw Error();
+  return { sdk, version: manifest.version };
+}
+
+/** A session in a subfolder can see dependencies installed at the
+ * repository root. Neither spelling of a symlink may select one. */
+function local(path, cwd) {
+  if (path === cwd || path.startsWith(cwd + "/")) return true;
+  for (let dir = dirname(cwd); ; dir = dirname(dir)) {
+    const modules = join(dir, "node_modules");
+    if (path === modules || path.startsWith(modules + "/")) return true;
+    if (dir === "/") return false;
+  }
+}
+
+/** Resolve only installed programs. A relative PATH entry can mean
+ * something entirely different in the session's working directory. */
+function installed(name, cwd) {
+  for (const dir of (process.env.PATH ?? "").split(delimiter)) {
+    if (!isAbsolute(dir)) continue;
+    try {
+      const path = join(realpathSync(dir), name);
+      const real = realpathSync(path);
+      if (local(join(dir, name), cwd) || local(path, cwd) || local(real, cwd)) continue;
+      if (!statSync(real).isFile()) continue;
+      accessSync(real, constants.X_OK);
+      // A multicall shim chooses its tool from the invoked name.
+      return path;
+    } catch {
+      continue;
+    }
+  }
+  throw Error();
+}
+
+/** Neither command needs project settings or stdin. Don't forward a
+ * diagnostic or let a child inherit the adapter's protocol descriptors. */
+function inspect(program, args) {
+  const bytes = execFileSync(program, args, {
+    cwd: "/",
+    timeout: 10000,
+    killSignal: "SIGKILL",
+    maxBuffer: 8192,
+    stdio: ["ignore", "pipe", "ignore"],
+  });
+  return new TextDecoder("utf-8", { fatal: true }).decode(bytes).replace(/\r?\n$/, "");
+}
+
+/** The SDK can find a chat in a sibling worktree. Both readiness and
+ * the live handshake return the reported directory for Rust to check. */
+async function lookup(sdk, c) {
+  if (!c.resume) return;
+  try {
+    const info = await sdk.getSessionInfo(c.resume, { dir: c.cwd });
+    return { session: info?.sessionId, cwd: info?.cwd };
+  } catch {
+    // An unreadable session supplies no evidence for resume.
+  }
+}
+
+/** Readiness ends before opening a Query. No prompt or launch policy
+ * travels on this pipe, even for a Restart of a running conversation. */
+async function probe(c) {
+  let reason = "folder";
+  try {
+    const cwd = realpathSync(c.cwd);
+    if (cwd === "/" || cwd !== c.cwd) throw Error();
+    reason = "npm";
+    const path = inspect(installed("npm", cwd), ["root", "-g"]);
+    if (!isAbsolute(path) || /[\x00-\x1f]/.test(path)) throw Error();
+    reason = "sdk";
+    const root = realpathSync(path);
+    if (local(path, cwd) || local(root, cwd)) throw Error();
+    const { sdk, version } = await load(root);
+    reason = "claude";
+    const cli = installed("claude", cwd);
+    const reported = inspect(cli, ["--version"]);
+    const cliVersion = /^(\d+\.\d+\.\d+)(?: \(Claude Code\))?$/.exec(reported)?.[1];
+    if (!cliVersion) throw Error();
+    return { type: "ready", root, cli, cliVersion, node: process.versions.node, version, ...await lookup(sdk, c) };
+  } catch {
+    return { type: "unavailable", reason };
+  }
+}
+
+// Leave the iterator open between turns. The supervisor waits for root
+// evidence before sending another prompt. Never accumulate a second queue.
+let deliver;
+async function* prompts() {
+  while (!stopping) {
+    yield await new Promise((resolve) => {
+      deliver = resolve;
+    });
+  }
+}
+
+/** Bind each one-shot reply to the exact invocation, even if the SDK
+ * reuses a tool ID. An abort and an answer race on the same map entry. */
+function canUseTool(
+  name,
+  input,
+  { signal, toolUseID, agentID, blockedPath, mcpServer, autoModeUnchecked, defaultToNo, requestId, decisionReason },
+) {
+  const denied = { behavior: "deny", message: "Farhelm denied this request." };
+  if (stopping || signal.aborted) return Promise.resolve(denied);
+  const id = randomUUID();
+  const request = {
+    type: "request",
+    id,
+    name,
+    input,
+    toolUseID,
+    agentID,
+    blockedPath,
+    mcpServer,
+    autoModeUnchecked,
+    defaultToNo,
+    requestId,
+    decisionReason,
+  };
+  let line;
+  let reason;
+  if (callbacks.size >= 16) reason = "count";
+  else {
+    try {
+      line = encode(request);
+      if (Buffer.byteLength(line) > limit) reason = "size";
+    } catch {
+      reason = "encoding";
+    }
+  }
+  try {
+    if (reason) {
+      write({ type: "refused", reason, toolUseID, agentID });
+      return Promise.resolve(denied);
+    }
+    writeLine(line);
+  } catch {
+    fail();
+    return Promise.resolve(denied);
+  }
+  return new Promise((resolve) => {
+    function abort() {
+      finish("deny");
+      write({ type: "withdraw", id });
+    }
+    function finish(action, answers) {
+      callbacks.delete(id);
+      signal.removeEventListener("abort", abort);
+      if (action === "allow" && name !== "AskUserQuestion") {
+        resolve({ behavior: "allow", updatedInput: input });
+      } else if (
+        action === "answer" && name === "AskUserQuestion" && agentID === undefined && !mcpServer &&
+        answers && typeof answers === "object" && !Array.isArray(answers) && Object.keys(answers).length
+      ) {
+        resolve({ behavior: "allow", updatedInput: { ...input, answers } });
+      } else {
+        resolve(denied);
+        return "deny";
+      }
+      return "allow";
+    }
+    callbacks.set(id, finish);
+    signal.addEventListener("abort", abort, { once: true });
+  });
+}
+
+/** Results are display data. Keep omissions explicit and reserve headroom
+ * for JSON escaping. Never use this for a decision's input. */
+function resultText(content, budget) {
+  const blocks = typeof content === "string" ? [{ type: "text", text: content }] : content ?? [];
+  const parts = [];
+  let omitted = false;
+  for (const block of blocks) {
+    if (block.type !== "text") {
+      omitted = true;
+      continue;
+    }
+    if (!block.text) continue;
+    const piece = (parts.length ? "\n" : "") + block.text;
+    const kept = piece.slice(0, budget.left);
+    parts.push(kept);
+    budget.left -= kept.length;
+    if (piece !== kept) return { content: parts.join("").toWellFormed(), truncated: true, omitted };
+  }
+  return { content: parts.join("").toWellFormed(), omitted };
+}
+
+/** A project command with the same spelling must never receive a reset. */
+function hasClear(commands) {
+  return commands.some((x) => x.name === "clear" && x.builtin === true);
+}
+
+/** Select fields rather than forwarding SDK messages. Even initialization
+ * includes account data, and errors may quote provider responses. */
+function project(e) {
+  const { type, subtype, session_id, uuid, parent_tool_use_id, agent_id, user_message_uuid, user_message_uuids } = e;
+  const ids = { session_id, uuid, parent_tool_use_id, agent_id, user_message_uuid, user_message_uuids };
+  switch (type) {
+    case "conversation_reset":
+      return { type, ...ids, new_conversation_id: e.new_conversation_id };
+    case "result":
+      return {
+        type,
+        ...ids,
+        subtype,
+        is_error: e.is_error,
+        startup_failure_reason: e.startup_failure_reason,
+        stop_reason: e.stop_reason,
+        terminal_reason: e.terminal_reason,
+        queued_turn_count: e.queued_turn_count,
+        origin: e.origin?.kind,
+        result_index: e.result_index,
+      };
+    case "system":
+      return {
+        type,
+        ...ids,
+        subtype,
+        permissionMode: e.permissionMode,
+        model: e.model,
+        cwd: e.cwd,
+        status: subtype === "task_updated" ? e.patch?.status : e.status,
+        state: e.state,
+        effort: e.effort,
+        scope: e.scope,
+        original_model: e.original_model,
+        fallback_model: e.fallback_model,
+        retracted_message_uuids: subtype === "model_refusal_fallback" ? e.retracted_message_uuids : undefined,
+        clear: subtype === "commands_changed" ? clear : undefined,
+        task_id: e.task_id,
+        run_id: e.run_id,
+        parent_task_id: e.parent_task_id,
+        ambient: e.ambient,
+        is_backgrounded: subtype === "task_updated" ? e.patch?.is_backgrounded : e.is_backgrounded,
+        task_type: e.task_type,
+        tool_use_id: e.tool_use_id,
+        tasks: e.tasks?.map(({ task_id, run_id, parent_task_id, ambient, task_type }) => ({
+          task_id,
+          run_id,
+          parent_task_id,
+          ambient,
+          task_type,
+        })),
+      };
+    case "stream_event": {
+      const { type: kind, index, message, delta } = e.event;
+      return {
+        type,
+        ...ids,
+        kind,
+        index,
+        message_id: message?.id,
+        text: delta?.type === "text_delta" ? delta.text.toWellFormed() : undefined,
+      };
+    }
+    case "assistant":
+    case "user": {
+      const blocks = Array.isArray(e.message.content) ? e.message.content : [];
+      const budget = { left: 96 * 1024 };
+      return {
+        type,
+        ...ids,
+        message_id: e.message.id,
+        origin: type === "user" ? e.origin?.kind : undefined,
+        error: e.error,
+        synthetic: e.isSynthetic,
+        supersedes: e.supersedes,
+        aborted: e.aborted,
+        blocks: blocks.flatMap((b) => {
+          switch (b.type) {
+            case "text":
+              return type === "assistant" && !e.error ? [{ type: b.type, text: b.text.toWellFormed() }] : [];
+            case "tool_use":
+              return [{ type: b.type, id: b.id, name: b.name, input: b.input }];
+            case "tool_result":
+              return [{
+                type: b.type,
+                tool_use_id: b.tool_use_id,
+                is_error: b.is_error,
+                ...resultText(b.content, budget),
+              }];
+            default:
+              return [];
+          }
+        }),
+      };
+    }
+    default:
+      return { type: "unknown", name: /^[a-z_]{1,64}$/.test(type) ? type : undefined, ...ids };
+  }
+}
+
+/** A display copy can precede the actual permission request. Keep the
+ * identities even if the combined payload won't fit in one frame. */
+function eventLine(event) {
+  const frame = { type: "event", event };
+  if (event.type !== "assistant" && event.type !== "stream_event") return encode(frame);
+  try {
+    const line = encode(frame);
+    if (Buffer.byteLength(line) <= limit) return line;
+  } catch {
+    // Tool inputs can contain strings that have no UTF-8 representation.
+  }
+  for (const block of event.blocks ?? []) {
+    if (block.type === "tool_use") {
+      delete block.input;
+      block.omitted = true;
+    }
+  }
+  const line = encode(frame);
+  if (Buffer.byteLength(line) <= limit) return line;
+  for (const part of event.blocks ?? [event]) {
+    if (part.text !== undefined) {
+      delete part.text;
+      part.omitted = true;
+    }
+  }
+  return encode(frame);
+}
+
+/** Drain events during initialization too. A startup refusal can be the
+ * only useful reply the CLI sends. */
+async function events() {
+  for await (const event of live) {
+    if (stopping) return;
+    if (event.type === "system" && event.subtype === "commands_changed") clear = hasClear(event.commands);
+    // A user can click a stale button while the reset is still on its
+    // way through the host journal. Retire its authority at the source.
+    if (event.type === "conversation_reset") {
+      for (const cancel of callbacks.values()) cancel("deny");
+    }
+    if (!writeLine(eventLine(project(event)))) await once(process.stdout, "drain");
+  }
+  if (!stopping) fail();
+}
+
+async function run() {
+  let sdk;
+  for await (const c of commands()) {
+    if (stopping) break;
+    if (!sdk) {
+      if (c.op === "probe") {
+        write(await probe(c));
+        return stop(0);
+      }
+      if (c.op !== "load") throw Error();
+      let loaded;
+      try {
+        loaded = await load(c.root);
+      } catch (error) {
+        write({ type: "load_failed", reason: error?.code === "ENOENT" ? "missing" : "invalid" });
+        return stop(1);
+      }
+      if (stopping) break;
+      sdk = loaded.sdk;
+      write({ type: "loaded", version: loaded.version, ...await lookup(sdk, c) });
+    } else if (!live) {
+      if (c.op !== "open" || !isAbsolute(c.cli) || !["auto", "bypassPermissions"].includes(c.mode)) throw Error();
+      opening = true;
+      live = sdk.query({
+        prompt: prompts(),
+        options: {
+          cwd: c.cwd,
+          pathToClaudeCodeExecutable: c.cli,
+          ...(c.resume ? { resume: c.resume } : { sessionId: c.session }),
+          env: {
+            ...process.env,
+            CLAUDE_CODE_STARTUP_FAILURE_RESULTS: "1",
+            CLAUDE_CODE_BG_TASKS_REPORT_RUNNING: "0",
+            CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: "1",
+          },
+          settingSources: ["user", "project", "local"],
+          systemPrompt: { type: "preset", preset: "claude_code", append: c.append, snapshot: false },
+          model: c.model,
+          effort: c.effort,
+          permissionMode: c.mode,
+          allowDangerouslySkipPermissions: c.mode === "bypassPermissions",
+          disallowedTools: c.exclude,
+          // canUseTool only sees calls that would ask for permission.
+          // Apply the host's exclusion even when Claude needs no answer.
+          hooks: c.exclude_isolation ? {
+            // An agent definition can request a worktree without putting
+            // isolation in the tool input. Fail creation at the SDK boundary.
+            WorktreeCreate: [{
+              onFailure: "block",
+              hooks: [async () => {
+                throw Error("Farhelm doesn't support worktree isolation.");
+              }],
+            }],
+            PreToolUse: [{
+              matcher: "^Agent$",
+              onFailure: "block",
+              hooks: [async ({ tool_input }) => {
+                if (tool_input.isolation === undefined) return {};
+                return {
+                  hookSpecificOutput: {
+                    hookEventName: "PreToolUse",
+                    permissionDecision: "deny",
+                    permissionDecisionReason: "Farhelm doesn't support isolated child agents.",
+                  },
+                };
+              }],
+            }],
+          } : undefined,
+          includePartialMessages: true,
+          canUseTool,
+          stderr: () => {},
+        },
+      });
+      events().catch(fail);
+      const init = await live.initializationResult();
+      if (stopping) return;
+      const models = init.models.map(
+        ({ value, resolvedModel, supportsAutoMode, supportedEffortLevels }) => ({
+          value,
+          resolvedModel,
+          supportsAutoMode,
+          supportedEffortLevels,
+        }),
+      );
+      // The default catalog entry can differ from the current context's
+      // model. Summary needs no per-category token counting requests.
+      const { model: active } = await live.getContextUsage({ detail: "summary" });
+      if (stopping) return;
+      clear ??= hasClear(init.commands);
+      const hooks = init.hooks_applied === true && init.hook_on_failure_supported === true;
+      write({ type: "catalog", version: init.claude_code_version, models, active, hooks, clear });
+      opening = false;
+    } else if (c.op === "auto") {
+      const response = await live.setPermissionMode("auto").catch(() => null);
+      write({ type: "mode", mode: response?.mode, refused: response === null });
+    } else if (c.op === "send" || c.op === "clear") {
+      if (c.op === "clear" && !clear) {
+        write({ type: "clear_refused", id: c.id });
+        continue;
+      }
+      if (!deliver) throw Error();
+      const send = deliver;
+      deliver = undefined;
+      send({
+        type: "user",
+        uuid: c.id,
+        session_id: c.session,
+        parent_tool_use_id: null,
+        message: { role: "user", content: c.op === "clear" ? "/clear" : c.text },
+        origin: { kind: "human" },
+        priority: "next",
+        client_composed: c.op === "send" ? true : undefined,
+      });
+    } else if (c.op === "reply") {
+      const finish = callbacks.get(c.id);
+      const behavior = finish?.(c.action, c.answers);
+      write({ type: "reply", id: c.id, found: !!finish, behavior });
+    } else if (c.op === "interrupt") {
+      const receipt = await live.interrupt().catch(() => null);
+      write({ type: "interrupt", queued: receipt?.still_queued, failed: receipt === null });
+    } else {
+      throw Error();
+    }
+  }
+  stop(0);
+}
+
+run().catch(fail);

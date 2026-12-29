@@ -44,8 +44,9 @@ are the qualities Farhelm is built around.
 
 **Standard operation and errors**
 
-- R-AXJCJ: Standard operation never requires SSH or a separate command line, except three v1 carve-outs: transport,
-  bringing up the helm's own machine, and recovery from a release below the upgrade floor.
+- R-AXJCJ: Standard operation never requires SSH or a separate command line except for transport, bringing up the helm's
+  machine, recovery from below the upgrade floor and installing Node.js and the global npm Claude Agent SDK for
+  experimental Claude (Farhelm). Farhelm names missing prerequisites, the host and how to install them.
 - R-KJ5VF: Controls that perform exactly the same operation on the same target behave identically and share its state,
   including a pending confirmation, differing only where the GUI strictly requires it.
 - R-0GZCQ: Every failed operation surfaces a concrete, actionable error in the client, and a dialog never closes as
@@ -217,7 +218,8 @@ otherwise remains an escape hatch, never a requirement.
 Bringing up the helm's own machine means installing the desktop app there (on Linux, running it from a build); the helm
 never installs a supervisor on its own machine. On provisionable hosts, install and updates are the helm's job, over the
 user's SSH access; what may legitimately need manual host-side work is that same transport, on hosts provisioning does
-not cover.
+not cover. For experimental Claude (Farhelm), the user installs Node.js and the Claude Agent SDK globally with npm on
+the session host. Farhelm installs neither.
 
 enforced_by: review
 

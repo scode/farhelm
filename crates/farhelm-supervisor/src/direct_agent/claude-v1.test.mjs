@@ -1,0 +1,418 @@
+// Run the shipped file as a child. A mock Query in this process would skip
+// the framing, module lookup and lifetime of the callbacks under test.
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createInterface } from "node:readline";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+
+const adapter = fileURLToPath(new URL("./claude-v1.mjs", import.meta.url));
+
+/** The fake issues two identical tool calls from different children.
+ * Report what it actually received, independently of adapter receipts. */
+const peer = `
+export async function getSessionInfo() { throw Error("private"); }
+export function query({ prompt, options }) {
+  return {
+    async initializationResult() {
+      process.emitWarning("private");
+      if (options.sessionId === "reject") throw Error("private");
+      const worktree = options.hooks.WorktreeCreate[0];
+      if (worktree.onFailure !== "block") throw Error();
+      if (await worktree.hooks[0]().then(() => true, () => false)) throw Error();
+      if (options.allowDangerouslySkipPermissions !== (options.permissionMode === "bypassPermissions")) throw Error();
+      const guard = options.hooks.PreToolUse[0];
+      if (guard.matcher !== "^Agent$" || guard.onFailure !== "block") throw Error();
+      for (const isolation of ["remote","worktree",undefined]) {
+        const decision = await guard.hooks[0]({tool_input:{isolation}});
+        if (isolation === undefined ? Object.keys(decision).length :
+          decision.hookSpecificOutput?.permissionDecision !== "deny" ||
+          decision.hookSpecificOutput?.hookEventName !== "PreToolUse") throw Error();
+      }
+      return { claude_code_version:"2.1.354", account:"private", models:[], commands:[{name:"clear"}],
+        hooks_applied:true, hook_on_failure_supported:true };
+    },
+    async getContextUsage({detail}) {
+      if (detail !== "summary") throw Error();
+      return {model:"active-model",memoryFiles:["private"]};
+    },
+    async setPermissionMode() { throw Error("private"); },
+    async interrupt() { throw Error("private"); },
+    close() {},
+    async *[Symbol.asyncIterator]() {
+      if (options.sessionId === "stream-error") throw Error("private");
+      if (options.permissionMode === "bypassPermissions") {
+        yield { type:"system", subtype:"commands_changed", commands:[{name:"clear",builtin:true}] };
+      }
+      for await (const message of prompt) {
+        if (message.message.content === "events") {
+          yield {type:"system",subtype:"task_updated",task_id:"t",patch:{status:"paused",is_backgrounded:false,error:"private"}};
+          yield {type:"system",subtype:"model_refusal_fallback",retracted_message_uuids:["old"]};
+          yield {type:"user",origin:{kind:"human",sender:"private"},message:{content:[
+            {type:"tool_result",content:[{type:"text",text:"a"},{type:"image"},{type:"text",text:"b\\ud800"}]},
+            {type:"tool_result",content:"x".repeat(100000)}
+          ]}};
+          yield {type:"result",origin:{kind:"task-notification"},result_index:3};
+          continue;
+        }
+        if (message.message.content === "limits") {
+          const control = new AbortController();
+          const ask = (toolUseID,input) => options.canUseTool("Write",input,{signal:control.signal,toolUseID});
+          for (const input of [{data:"x".repeat(1048576)},{"\\ud800":1},{data:"\\ud800"}]) {
+            yield {type:"assistant",message:{content:[{type:"tool_use",name:"Write",id:"w",input}]}};
+            yield {type:"result",subtype:(await ask("w",input)).behavior};
+          }
+          const pending = Array.from({length:17},(_,i)=>ask(String(i),{}));
+          yield {type:"result",subtype:(await pending[16]).behavior};
+          control.abort();
+          await Promise.all(pending);
+          continue;
+        }
+        if (message.message.content === "questions") {
+          for (const agentID of [undefined,undefined,undefined,"child"]) {
+            const result = await options.canUseTool("AskUserQuestion",{questions:[{question:"Which?"}]},
+              {signal:new AbortController().signal,toolUseID:"q",agentID});
+            yield {type:"result",subtype:result.behavior,is_error:result.behavior==="allow" &&
+              (result.updatedInput.answers["Which?"]!=="A" || result.updatedInput.questions[0].question!=="Which?")};
+          }
+          continue;
+        }
+        if (options.permissionMode === "bypassPermissions") {
+          if (message.message.content !== "/clear" || "client_composed" in JSON.parse(JSON.stringify(message))) throw Error();
+          const pending = options.canUseTool("Write", {}, {signal:new AbortController().signal,toolUseID:"old"});
+          yield {type:"conversation_reset", new_conversation_id:"new", user_message_uuid:message.uuid};
+          yield {type:"result",subtype:(await pending).behavior};
+          continue;
+        }
+        if (message.message.content !== "/clear" || !message.client_composed) throw Error("private");
+        yield {type:"system", subtype:"init", account:"private"};
+        yield {type:"assistant", error:"api_error", message:{content:[{type:"text",text:"private"}]}};
+        yield {type:"future_event", content:"private"};
+        const control = new AbortController();
+        const ask = (agentID) => options.canUseTool("Write", { file_path: "λ" }, {
+          agentID, toolUseID: "same", signal: control.signal
+        });
+        const a = ask("first");
+        const b = ask("second");
+        const result = await b;
+        control.abort();
+        yield { type: "result", subtype: result.behavior, session_id: (await a).behavior,
+          is_error: result.updatedInput?.file_path !== "λ" || !!result.updatedPermissions };
+      }
+    }
+  };
+}`;
+
+/** Put the global package outside the project and leave a broken package
+ * in the project. A fallback to local module resolution must fail. */
+async function fixture(t, prepare) {
+  const base = await mkdtemp(join(tmpdir(), "adapter-"));
+  let child, closed;
+  t.after(async () => {
+    try {
+      if (child?.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+      await closed;
+    } finally {
+      await rm(base, { recursive: true, force: true });
+    }
+  });
+  const root = join(base, "global");
+  const cwd = join(base, "project");
+  const name = "@anthropic-ai/claude-agent-sdk";
+  for (const prefix of [root, join(cwd, "node_modules")]) {
+    const dir = join(prefix, name);
+    await mkdir(dir, { recursive: true });
+    await writeFile(
+      join(dir, "package.json"),
+      JSON.stringify({
+        name,
+        version: "0.3.354",
+        exports: { ".": { default: "./sdk.mjs" } },
+      }),
+    );
+    await writeFile(join(dir, "sdk.mjs"), prefix === root ? peer : 'throw Error("local")');
+  }
+  const env = prepare ? await prepare(root, cwd) : process.env;
+  child = spawn(process.execPath, [adapter], { cwd, env });
+  closed = new Promise((resolve, reject) => {
+    child.on("error", reject);
+    child.on("close", resolve);
+  });
+  const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
+  let stderr = "";
+  child.stderr.on("data", (chunk) => {
+    stderr = (stderr + chunk).slice(-512);
+  });
+  return {
+    child,
+    closed,
+    root: await realpath(root),
+    cwd,
+    stderr: () => stderr,
+    lines,
+    send(op, data) {
+      assert.equal(child.exitCode, null);
+      child.stdin.write(JSON.stringify({ v: 1, op, ...data }) + "\n");
+    },
+    async next() {
+      const line = await lines.next();
+      assert.equal(line.done, false, stderr);
+      const frame = JSON.parse(line.value);
+      assert.equal(frame.v, 1);
+      return frame;
+    },
+  };
+}
+
+// A wrapper can pick different tools from the supervisor's. Use only the
+// child's PATH and make both stubs reject a probe run in the project.
+for (const target of ["global", "project", "broken", "resume"]) {
+  test(`readiness with ${target} installation or lookup`, { timeout: 5000 }, async (t) => {
+    const f = await fixture(t, async (root, cwd) => {
+      const bin = join(root, "bin");
+      await mkdir(bin);
+      await writeFile(
+        join(bin, "shim"),
+        `#!/bin/sh
+test "$PWD" = / || exit 1
+echo private >&2
+case "$0 $*" in
+  */"npm root -g") echo "$GLOBAL" ;;
+  */"claude --version") ${target === "broken" ? "echo private" : "echo '2.1.354 (Claude Code)'"} ;;
+  *) exit 1 ;;
+esac
+`,
+        { mode: 0o700 },
+      );
+      const parent = join(cwd, "../node_modules/.bin");
+      const project = join(cwd, "bin");
+      for (const dir of [parent, project]) await mkdir(dir, { recursive: true });
+      for (const name of ["npm", "claude"]) {
+        await symlink("shim", join(bin, name));
+        for (const dir of [parent, project]) {
+          await writeFile(join(dir, name), "#!/bin/sh\nexit 44\n", { mode: 0o700 });
+        }
+      }
+      // A throwing module would give the same refusal as rejecting
+      // the directory before import. Make that distinction observable.
+      await writeFile(join(cwd, "node_modules/@anthropic-ai/claude-agent-sdk/sdk.mjs"), "process.exit(43)");
+      await writeFile(
+        join(root, "@anthropic-ai/claude-agent-sdk/sdk.mjs"),
+        `export function query() { process.exit(42); }
+         export function getSessionInfo(sessionId, {dir}) { return {sessionId,cwd:process.cwd(),secret:"private"}; }`,
+      );
+      return { PATH: ["bin",project,parent,bin].join(":"), GLOBAL: target === "project" ? join(cwd, "node_modules") : root };
+    });
+    const cwd = await realpath(f.cwd);
+    const resume = target === "resume" ? "saved" : undefined;
+    f.send("probe", { cwd, resume });
+    const frame = await f.next();
+    assert.equal(await f.closed, 0);
+    assert.equal(f.stderr(), "");
+    assert.equal((await f.lines.next()).done, true);
+    if (target === "broken" || target === "project") {
+      assert.deepEqual(frame, { v: 1, type: "unavailable", reason: target === "broken" ? "claude" : "sdk" });
+    } else {
+      assert.deepEqual(frame, {
+        v: 1, type: "ready", root: f.root, cli: join(f.root, "bin/claude"), cliVersion: "2.1.354",
+        node: process.versions.node, version: "0.3.354", ...(resume ? { session: resume, cwd } : {}),
+      });
+    }
+  });
+}
+
+/** Start each scenario only after the global package has opened its Query. */
+async function scenario(t, text) {
+  const f = await fixture(t);
+  f.send("load", { root: f.root });
+  assert.equal((await f.next()).type, "loaded");
+  f.send("open", { exclude_isolation: true, cwd: f.cwd, cli: process.execPath, session: "test", mode: "auto" });
+  assert.equal((await f.next()).type, "catalog");
+  f.send("send", { text });
+  return f;
+}
+
+// A missing global SDK must be distinguishable from a broken installation
+// even with a package of the same name in the project.
+test("missing global SDK", { timeout: 5000 }, async (t) => {
+  const f = await fixture(t);
+  f.send("load", { root: join(f.root, "missing") });
+  assert.deepEqual(await f.next(), { v: 1, type: "load_failed", reason: "missing" });
+  assert.equal(await f.closed, 1);
+});
+
+// The SDK can reject initialization or close the stream first. Both
+// must give the same single setup failure without quoting diagnostics.
+for (const session of ["reject", "stream-error"]) {
+  test(`open failure: ${session}`, { timeout: 5000 }, async (t) => {
+    const f = await fixture(t);
+    f.send("load", { root: f.root });
+    assert.equal((await f.next()).type, "loaded");
+    f.send("open", { exclude_isolation: true, cwd: f.cwd, cli: process.execPath, session, mode: "auto" });
+    assert.deepEqual(await f.next(), { v: 1, type: "open_failed" });
+    assert.equal(await f.closed, 1);
+    assert.equal((await f.lines.next()).done, true);
+    assert.equal(f.stderr(), "Claude adapter failed.\n");
+  });
+}
+
+// An SDK lookup error leaves the resume target unverified, even when the
+// global package loaded successfully.
+test("unreadable saved conversation", { timeout: 5000 }, async (t) => {
+  const f = await fixture(t);
+  f.send("load", { root: f.root, resume: "saved", cwd: f.cwd });
+  assert.deepEqual(await f.next(), { v: 1, type: "loaded", version: "0.3.354" });
+  f.child.stdin.end();
+  assert.equal(await f.closed, 0);
+  assert.equal(f.stderr(), "");
+});
+
+// A task patch can clear a bit. Keep that evidence and the fields needed
+// to retract a message or detect a missing result, without leaking errors.
+test("task updates, replacement and bounded tool output", { timeout: 5000 }, async (t) => {
+  const f = await scenario(t, "events");
+  assert.deepEqual((await f.next()).event, {
+    type: "system",
+    subtype: "task_updated",
+    task_id: "t",
+    status: "paused",
+    is_backgrounded: false,
+  });
+  assert.deepEqual((await f.next()).event, {
+    type: "system",
+    subtype: "model_refusal_fallback",
+    retracted_message_uuids: ["old"],
+  });
+  const user = (await f.next()).event;
+  assert.equal(user.origin, "human");
+  assert.deepEqual(user.blocks[0], { type: "tool_result", content: "a\nb�", omitted: true });
+  assert.equal(user.blocks[1].content.length, 96 * 1024 - 4);
+  assert.equal(user.blocks[1].truncated, true);
+  assert.deepEqual((await f.next()).event, { type: "result", origin: "task-notification", result_index: 3 });
+});
+
+// The assistant announces a tool before asking permission. A display
+// omission must neither end the Query nor authorize a partial input.
+test("reject unrepresentable and excess requests", { timeout: 5000 }, async (t) => {
+  const f = await scenario(t, "limits");
+  for (const reason of ["size", "encoding", "encoding"]) {
+    assert.deepEqual((await f.next()).event.blocks, [{ type: "tool_use", id: "w", name: "Write", omitted: true }]);
+    assert.deepEqual(await f.next(), { v: 1, type: "refused", reason, toolUseID: "w" });
+    assert.equal((await f.next()).event.subtype, "deny");
+  }
+  for (let i = 0; i < 16; i++) {
+    const request = await f.next();
+    assert.equal(request.type, "request");
+    assert.equal(request.toolUseID, String(i));
+  }
+  assert.deepEqual(await f.next(), { v: 1, type: "refused", reason: "count", toolUseID: "16" });
+  assert.equal((await f.next()).event.subtype, "deny");
+  for (let i = 0; i < 16; i++) assert.equal((await f.next()).type, "withdraw");
+});
+
+// A generic permission grant carries no answer. Even a real answer is
+// valid only for a root question. Check what reached the SDK too.
+test("only a root question takes an answer", { timeout: 5000 }, async (t) => {
+  const f = await scenario(t, "questions");
+  const answers = { "Which?": "A" };
+  for (
+    const [action, value, behavior, agent] of [["allow", undefined, "deny"], ["answer", {}, "deny"], [
+      "answer",
+      answers,
+      "allow",
+    ], ["answer", answers, "deny", "child"]]
+  ) {
+    const request = await f.next();
+    assert.equal(request.name, "AskUserQuestion");
+    assert.equal(request.agentID, agent);
+    f.send("reply", { id: request.id, action, answers: value });
+    assert.equal((await f.next()).behavior, behavior);
+    assert.deepEqual((await f.next()).event, { type: "result", subtype: behavior, is_error: false });
+  }
+});
+
+// A refusal has to leave the same Query usable. A later Allow on a
+// sibling request must not answer the first one or change what runs.
+test("only the live callback can approve its original input once", { timeout: 5000 }, async (t) => {
+  const f = await fixture(t);
+  f.send("load", { root: f.root });
+  assert.deepEqual(await f.next(), { v: 1, type: "loaded", version: "0.3.354" });
+  f.send("open", { exclude_isolation: true, cwd: f.cwd, cli: process.execPath, session: "test", mode: "auto" });
+  assert.deepEqual(await f.next(), {
+    v: 1, type: "catalog", version: "2.1.354", models: [], active: "active-model", hooks: true, clear: false,
+  });
+  f.send("auto");
+  assert.deepEqual(await f.next(), { v: 1, type: "mode", refused: true });
+  f.send("interrupt");
+  assert.deepEqual(await f.next(), { v: 1, type: "interrupt", failed: true });
+  f.send("clear", { id: "c" });
+  assert.deepEqual(await f.next(), { v: 1, type: "clear_refused", id: "c" });
+  f.send("send", { text: "/clear" });
+  assert.deepEqual((await f.next()).event, { type: "system", subtype: "init" });
+  assert.deepEqual((await f.next()).event, { type: "assistant", error: "api_error", blocks: [] });
+  assert.deepEqual((await f.next()).event, { type: "unknown", name: "future_event" });
+  const a = await f.next(), b = await f.next();
+  assert.equal(a.agentID, "first");
+  assert.equal(b.agentID, "second");
+  assert.equal(a.input.file_path, "λ");
+  assert.notEqual(a.id, b.id);
+  f.send("reply", { id: b.id, action: "allow", input: { file_path: "wrong" } });
+  assert.deepEqual(await f.next(), { v: 1, type: "reply", id: b.id, found: true, behavior: "allow" });
+  assert.deepEqual(await f.next(), { v: 1, type: "withdraw", id: a.id });
+  assert.deepEqual((await f.next()).event, { type: "result", subtype: "allow", session_id: "deny", is_error: false });
+  for (const id of [a.id, b.id]) {
+    f.send("reply", { id, action: "allow" });
+    assert.deepEqual(await f.next(), { v: 1, type: "reply", id, found: false });
+  }
+  f.child.stdin.end();
+  assert.equal(await f.closed, 0);
+  assert.equal(f.stderr(), "");
+});
+
+// The host can still be replaying the old conversation to a replacement
+// supervisor. The reset has to invalidate replies here, before it arrives.
+test("a newly available built-in clear retires the old request locally", { timeout: 5000 }, async (t) => {
+  const f = await fixture(t);
+  f.send("load", { root: f.root });
+  assert.equal((await f.next()).type, "loaded");
+  f.send("open", { exclude_isolation: true, cwd: f.cwd, cli: process.execPath, session: "old", mode: "bypassPermissions" });
+  const setup = [await f.next(), await f.next()];
+  assert.ok(setup.some((x) => x.type === "catalog"));
+  assert.ok(setup.some((x) => x.event?.subtype === "commands_changed" && x.event.clear));
+  f.send("clear", { id: "clear" });
+  const request = await f.next();
+  assert.equal(request.type, "request");
+  assert.deepEqual((await f.next()).event, {
+    type: "conversation_reset",
+    new_conversation_id: "new",
+    user_message_uuid: "clear",
+  });
+  assert.equal((await f.next()).event.subtype, "deny");
+  f.send("reply", { id: request.id, action: "allow" });
+  assert.equal((await f.next()).found, false);
+  f.child.stdin.end();
+  assert.equal(await f.closed, 0);
+});
+
+// A partial write must never become an operation, even at EOF. A protocol
+// error must not echo arbitrary user text from the input in diagnostics.
+for (const name of ["wrong version", "truncated", "over limit"]) {
+  test(name, { timeout: 5000 }, async (t) => {
+    const f = await fixture(t);
+    const command = JSON.stringify({
+      v: name === "wrong version" ? 2 : 1,
+      op: "load",
+      root: f.root,
+      padding: "private".repeat(name === "over limit" ? 150000 : 1),
+    });
+    f.child.stdin.on("error", (error) => assert.ok(["EPIPE", "ECONNRESET"].includes(error.code)));
+    assert.equal(f.child.exitCode, null);
+    f.child.stdin.end(command + (name === "truncated" ? "" : "\n"));
+    assert.equal(await f.closed, 1);
+    assert.equal((await f.lines.next()).done, true);
+    assert.equal(f.stderr(), "Claude adapter failed.\n");
+  });
+}
