@@ -31,7 +31,9 @@ use super::launch_artifacts::{
 };
 use super::listing::list_all;
 use super::status::entry_info;
-use super::sweep::{Reaped, ScopeUnits, SweepTarget, reap_process_tree, stop_live_agent};
+use super::sweep::{
+    Reaped, ScopeUnits, StopFailure, SweepTarget, reap_process_tree, stop_live_agent,
+};
 use super::teardown::TeardownError;
 use super::terminals::{
     ActiveAttach, AttachInput, AttachmentKey, DETACH_REASON_REPLACED, DETACH_REASON_TAKEOVER,
@@ -921,25 +923,31 @@ async fn handle_stop_session(
         // A runtime that stopped retrying its host will not recover by
         // waiting, so its refusal names the cause's way out instead of
         // "try again".
-        let (direct_running, needs_consent) = match entry.direct.as_ref() {
+        // Checking a failed run takes the runtime lock itself. Resolve it
+        // before begin_stop, but still report an unreadable host first.
+        let failed_run_err = guard
+            .failed_run
+            .and_then(|run| super::core::check_failed_run(&entry, run).err());
+        let (direct_running, needs_consent, stop_guard) = match entry.direct.as_ref() {
             Some(direct) => {
-                // A child may have started work while the parent still reads Waiting.
-                // Use a single observation of the core for liveness and both work signals.
-                let status = if guard.refuse_if_working {
-                    direct.status_for_stop()
-                } else {
-                    direct.status()
+                // A child may be working while the parent reads Waiting.
+                // Use the same reading for admission and refusal, even on
+                // a retry that cannot acquire a second reservation.
+                let needs_consent = |status: &crate::direct_agent::DirectStatus| {
+                    super::core::stop_needs_consent(
+                        status.agent_running() == Some(true),
+                        !guard.refuse_if_working,
+                        &status.session_status(),
+                        status.has_background_work(),
+                    )
                 };
+                let (status, reservation) = direct.begin_stop(|status| {
+                    !needs_consent(status)
+                        && !guard.refuse_if_agent_running
+                        && failed_run_err.is_none()
+                });
                 match status.agent_running() {
-                    Some(running) => (
-                        running,
-                        super::core::stop_needs_consent(
-                            running,
-                            !guard.refuse_if_working,
-                            &status.session_status(),
-                            status.has_background_work(),
-                        ),
-                    ),
+                    Some(running) => (running, needs_consent(&status), reservation),
                     None => {
                         let message =
                             super::core::unreadable_direct_stop_refusal(&status, direct.socket());
@@ -958,13 +966,12 @@ async fn handle_stop_session(
                         &super::status::live_status(&entry),
                         false,
                     ),
+                None,
             ),
         };
         // An unreadable host can leave the failed run unidentified.
         // Give its specific refusal above priority over a generic one.
-        if let Some(run) = guard.failed_run
-            && let Err(reason) = super::core::check_failed_run(&entry, run)
-        {
+        if let Some(reason) = failed_run_err {
             reply_error(
                 &tx,
                 req_id,
@@ -1022,6 +1029,7 @@ async fn handle_stop_session(
                 // rather than sweep without its root (see
                 // `capture_process_identity`).
                 Err(error) => {
+                    drop(stop_guard);
                     reply_error(&tx, req_id, ErrorKind::Internal, format!("{error:#}")).await;
                     return;
                 }
@@ -1038,6 +1046,7 @@ async fn handle_stop_session(
             (None, Some(terminal)) => match terminal.leftover_child_root() {
                 Ok(identity) => identity,
                 Err(error) => {
+                    drop(stop_guard);
                     let message = format!("nothing was stopped: {error:#}");
                     reply_error(&tx, req_id, ErrorKind::Internal, message).await;
                     return;
@@ -1064,6 +1073,9 @@ async fn handle_stop_session(
         {
             Some(Ok(root)) => root.map(|root| (root.pid, root.start)),
             Some(Err(why)) => {
+                // The connection writer can block. Restore input before
+                // awaiting any refusal after reserving it (R-JGQCF).
+                drop(stop_guard);
                 let message = format!(
                     "Nothing was stopped. Farhelm couldn't check whether the agent is still \
                      running ({why}), so it can't confirm that all the agent's processes stopped. \
@@ -1081,6 +1093,7 @@ async fn handle_stop_session(
         let kept_identity = match entry.run.leftover_child_root() {
             Ok(root) => root.map(|root| (root.pid, root.start)),
             Err(why) => {
+                drop(stop_guard);
                 let message = format!(
                     "nothing was stopped — could not check whether the failed session's agent is \
                      still running ({why}). Try again."
@@ -1125,15 +1138,24 @@ async fn handle_stop_session(
             // The original terminal stays viewable as long as its host
             // keeps it. A program killed in full-screen mode can leave
             // that frame showing there (R-7BF1B).
-            stop_live_agent(
+            let result = stop_live_agent(
                 &sup,
                 &session_id,
                 &entry,
                 alive_identity.into_iter().chain(direct_identity),
             )
-            .await
-            .err()
-            .map(|failure| failure.message())
+            .await;
+            // Only a confirmed reap makes the reservation permanent.
+            // Recording its outcome can fail after the tree is gone.
+            match &result {
+                Ok(()) | Err(StopFailure::UnrecordedOutcome(_)) => {
+                    if let Some(reservation) = stop_guard {
+                        reservation.commit();
+                    }
+                }
+                Err(StopFailure::Unrecorded(_) | StopFailure::Sweep(_)) => drop(stop_guard),
+            }
+            result.err().map(|failure| failure.message())
         } else {
             let current = entry
                 .run

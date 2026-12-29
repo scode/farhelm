@@ -1,22 +1,5 @@
 # Triage outcomes
 
-## trailing-guarded-desktop-stop-accept-turn.md
-
-- Outcome: `fix spec+code`
-- Assessment: Confirmed on main (`2f226eacb`) by reading `crates/gui/farhelm-gui/src/session_list/stop.rs:108-114`,
-  `crates/farhelm-supervisor/src/service/handlers.rs:800-824, 924-937, 997-1131`, `direct_agent/runtime.rs:4980-5088`,
-  and `service/sweep.rs:2572-2590`, not reproduced. Unlike Restart's `close_if`, Stop releases `shared.state` after
-  `status_for_stop()` and leaves incoming chat messages unblocked during the durable stop write and up to 5-second exit
-  grace, so a racing message can start a turn and be killed immediately without consent. Bucket: `highest`.
-- Decision: Maintainer chose "Reject new chat messages once Stop passes its idle check" (`fix spec+code`) on 2026-12-28.
-  Update `crates/farhelm-supervisor/src/service/sweep/CONTRACT.md` R-JGQCF and
-  `crates/farhelm-supervisor/src/direct_agent/INTERNALS.md` R-BYFGV.
-- Completion criteria: Take a scoped input-blocking reservation on `DirectAgentHandle` atomically with the work check
-  when Stop commits (keeping the transcript readable, and releasing automatically via drop guard if Stop refuses or
-  fails), so racing chat messages are refused and remain recoverable instead of starting a turn that Stop immediately
-  kills. Update R-JGQCF / R-BYFGV and add tests for both successful and failed Stops.
-- Execution: planned in `plans/queue/idle-chat-stop-reject-message.md`
-
 ## trailing-recording-delivered-history-loses-local.md
 
 - Outcome: `fix spec+code`

@@ -134,10 +134,12 @@ behind these promises are in this module's INTERNALS.
 
 - R-JGQCF: Before recording intent or signalling, Stop checks every requested guard (verified no-tabs, authoritative
   exit for ended-agent including direct Error with `agent_ended`, same failed run for non-ended direct Error, and the
-  independent check for a working agent when requested). With `refuse_if_tabs_open`, uncertainty about even a hidden tab
-  refuses (R-EQ4P1 limit in detail). A matched failed run still requires Delete's guarded host checks under the
-  request's tab coverage (R-FECXS, R-JTD92). Only the app's single-session override can bypass a failed run the
-  supervisor cannot identify (R-9BG71).
+  independent check for a working agent when requested). For a live directly integrated agent, Stop blocks new input
+  except queue-only stops (R-HCKBW) atomically with the liveness and work check. Release the block on refusal or failure
+  before the reap completes. After the reap keep it until the exit is observed. With `refuse_if_tabs_open`, uncertainty
+  about even a hidden tab refuses (R-EQ4P1 limit in detail). A matched failed run still requires Delete's guarded host
+  checks under the request's tab coverage (R-FECXS, R-JTD92). Only the app's single-session override can bypass a failed
+  run the supervisor cannot identify (R-9BG71).
 - R-2ABHP: Agent-approved Stop is otherwise unrestricted, but every Stop refuses an unconfirmed launch with no main
   terminal (`terminal_less_launch_may_be_live`).
 - R-EY962: Stop guards require compatible peers. Protocol 70 gates the tab and ended-agent flags, protocol 104 gates
@@ -616,8 +618,13 @@ removed (R-7FHN1).
 `refuse_if_agent_running` requires authoritative evidence that the agent has ended, including for an entry without a
 terminal. `refuse_if_working` independently refuses to stop a live agent reporting work under Restart's rule (R-ZHVGQ).
 Use the supervisor's current reading, including work in the background while a directly integrated agent waits for an
-answer. Read that agent's foreground and background activity together from its core while there is one. A refusal leaves
-the agent and all its tabs alone. All three flags default to false on the wire and are omitted when false.
+answer. Read that agent's foreground and background activity together from its core while there is one. When Stop
+proceeds against a live directly integrated agent, block new input on that runtime (except stops confined to the queue,
+R-HCKBW) under the same lock, without releasing it between the check and the block
+(`crates/farhelm-supervisor/src/direct_agent/INTERNALS.md`, R-BYFGV). This refuses a racing prompt before it can start
+work that Stop would immediately end. Release the block if Stop refuses or fails before the reap completes, including a
+failed intent write or an unconfirmed sweep. Once reaped, keep it until the exit is observed. A refusal leaves the agent
+and all its tabs alone. All three flags default to false on the wire and are omitted when false.
 
 A direct agent can keep running after its protocol fails. The app sends `failed_run` for a direct-agent Error whose
 listing does not show `agent_ended`; one listed with it takes the ended-agent guard like any ended agent. `failed_run`,
@@ -647,6 +654,11 @@ the ended-agent check.
 enforced_by: test:crates/farhelm-proto/src/lib.rs::stop_and_delete_json_shapes_are_pinned,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::unconfirmed_stop_rechecks_terminal_work,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::unconfirmed_stop_rechecks_direct_background_work,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::guarded_stop_refuses_a_racing_prompt,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::failed_stop_reopens_input_before_its_error_reply,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::failed_outcome_write_keeps_the_stop_committed,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::stale_stop_leaves_live_input_open,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::unreadable_stop_precedes_stale_run,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::stop_sees_a_turn_before_the_runtime_publishes_it,
 test:crates/farhelm/tests/e2e/terminal_tabs.rs::stop_tab_consent_is_checked_for_host_tabs_and_for_an_ended_agent,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::closing_a_gone_placeholder_needs_tab_consent_before_stop,

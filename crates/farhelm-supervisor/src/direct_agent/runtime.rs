@@ -2174,6 +2174,25 @@ impl Core {
 
     // ---- Input -------------------------------------------------------------
 
+    /// A retraction that cannot reach the agent is safe even while Stop
+    /// holds input back (R-HCKBW, R-MG4R6). Judge the queue under the same
+    /// lock as delivery. A waiting prompt can become a turn after the keypress.
+    fn is_queue_only_stop(&self, input: &DirectAgentInput) -> bool {
+        match input {
+            DirectAgentInput::Stop {
+                target: StopTarget::Queued { .. },
+            } => true,
+            DirectAgentInput::Stop {
+                target:
+                    StopTarget::Prompt {
+                        prompt_id,
+                        if_waiting: None | Some(IfWaiting::TakeBack),
+                    },
+            } => self.driver.queued(prompt_id),
+            _ => false,
+        }
+    }
+
     /// What a viewer (or a prompt delivered for another agent) asks of the
     /// agent. An `Err` is a refusal with nothing sent or changed.
     ///
@@ -2187,23 +2206,7 @@ impl Core {
     /// a prompt back is still a real removal. Only a retraction that removed
     /// something asks for a checkpoint, through `apply`.
     pub(crate) fn on_input(&mut self, input: DirectAgentInput, now_ms: u64) -> Result<(), String> {
-        // A prompt can leave the queue between the keypress and this
-        // step. Only bypass admission if the stop cannot cancel a turn
-        // *now*. Nothing can release it before the driver handles it.
-        let queue_only = match &input {
-            DirectAgentInput::Stop {
-                target: StopTarget::Queued { .. },
-            } => true,
-            DirectAgentInput::Stop {
-                target:
-                    StopTarget::Prompt {
-                        prompt_id,
-                        if_waiting: None | Some(IfWaiting::TakeBack),
-                    },
-            } => self.driver.queued(prompt_id),
-            _ => false,
-        };
-        if queue_only {
+        if self.is_queue_only_stop(&input) {
             let mut out = Effects::observed(now_ms);
             self.driver.on_input(input, &self.plan, now_ms, &mut out)?;
             debug_assert!(
@@ -4364,6 +4367,9 @@ pub(crate) struct CoreInstall(pub(crate) u64);
 const SENT_BEFORE_READOPTION: &str = "The session changed before your view updated, so \
      nothing was sent. Check what the session shows now and try again.";
 
+/// Both stream input and a permission change can reach the agent.
+const STOPPING: &str = "The session is stopping, so nothing was sent.";
+
 /// A conversation an agent's run named, with how far into its host's output
 /// that run had read. Two cores can follow the same host at once (a
 /// reconnect catches up beside the one it replaces), so the position, not
@@ -4430,6 +4436,32 @@ impl LastConversation {
     }
 }
 
+/// Only the Stop that reserved input can release it. Dropping the guard
+/// covers cancellation as well as a failed intent write or process sweep.
+pub(crate) struct StopInputGuard {
+    shared: Option<Arc<Shared>>,
+}
+
+impl StopInputGuard {
+    /// The process tree is gone. Do not reopen input while its exit is
+    /// still in flight, even if writing the outcome failed.
+    pub(crate) fn commit(mut self) {
+        self.shared = None;
+    }
+}
+
+impl Drop for StopInputGuard {
+    fn drop(&mut self) {
+        if let Some(shared) = &self.shared {
+            shared
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .stopping = false;
+        }
+    }
+}
+
 struct SharedState {
     core: Option<Core>,
     /// Advance under the lock that installs a core or switches the
@@ -4437,6 +4469,10 @@ struct SharedState {
     install: CoreInstall,
     viewers: broadcast::Sender<DirectEventBatch>,
     closed: bool,
+    /// Stop reserves input without detaching viewers. After a confirmed
+    /// reap this stays set, but the ended core handles input once it sees
+    /// the exit, including its ordinary refusal (R-BYFGV, R-0HQSX).
+    stopping: bool,
     /// Whether the host has accepted a checkpoint this runtime took. Every
     /// such checkpoint was taken from a core this runtime adopted, so once
     /// one is stored, what a starting supervisor's first adoption cleared
@@ -4768,6 +4804,7 @@ impl DirectAgentHandle {
                 install: CoreInstall::default(),
                 viewers,
                 closed: false,
+                stopping: false,
                 checkpoint_stored: false,
                 child: known.pinned_child,
                 continues_none: known.continues_none,
@@ -4813,6 +4850,7 @@ impl DirectAgentHandle {
                 install: CoreInstall::default(),
                 viewers,
                 closed: false,
+                stopping: false,
                 checkpoint_stored: false,
                 child: None,
                 continues_none: false,
@@ -5218,6 +5256,12 @@ impl DirectAgentHandle {
         {
             return Err(SENT_BEFORE_READOPTION.into());
         }
+        // Stop can win between permission preflight and submission. A
+        // change that restores permissions on /clear can itself start a
+        // new conversation, so it needs the same protection as stream input.
+        if state.stopping && !state.core.as_ref().is_some_and(Core::ended) {
+            return Err(STOPPING.into());
+        }
         let core = state.core.as_mut().ok_or(SENT_BEFORE_READOPTION)?;
         if core.opening_unsaved()
             || core.queue_change_unsaved()
@@ -5317,7 +5361,9 @@ impl DirectAgentHandle {
         self.deliver(None, input, None)
     }
 
-    /// The one way in for input: judge it and hand it to the core under one
+    /// Viewer stream input and relayed prompts arrive here. Typed
+    /// permission changes go through [`Self::with_offer`]. Both paths
+    /// judge input and hand it to the core under one
     /// hold of the state lock. `seen` is the core a viewer's input was made
     /// over. The adoption that replaces a core takes the same lock, so a
     /// viewer's input either reaches the core it was made over or is refused.
@@ -5369,6 +5415,16 @@ impl DirectAgentHandle {
                     "The agent process isn't connected right now. Try again shortly.".to_string(),
                 );
             }
+            // Keep stale attachments and link failures ahead of Stop. The
+            // core still owns retractions and the final ended-run refusal.
+            if state.stopping
+                && !state
+                    .core
+                    .as_ref()
+                    .is_some_and(|core| core.ended() || core.is_queue_only_stop(&input))
+            {
+                return Err(STOPPING.into());
+            }
             // Refuse the whole prompt while its sender can still recover
             // it by ID. No file content is read under the lock.
             if let Some(session) = &self.shared.upload_session
@@ -5411,11 +5467,30 @@ impl DirectAgentHandle {
         result
     }
 
-    /// Stop needs Restart's view of work already accepted by the core, even if its status
-    /// hasn't been published yet. It leaves the runtime in place to serve the final transcript.
-    pub(crate) fn status_for_stop(&self) -> DirectStatus {
-        let state = self.shared.state.lock().expect("direct agent state lock");
-        self.status_under_lock(&state)
+    /// Check consent and reserve input together (R-JGQCF). The reading
+    /// includes any turn a racing prompt started first, and delivery refuses
+    /// a prompt that arrives later. A prompt already queued while the session
+    /// reads Idle, during a clear's setup for example, is neither. Its release
+    /// isn't held back here. The caller holds the lifecycle claim. A retry after a successful reap
+    /// sees the old reservation but must never acquire the right to undo it.
+    ///
+    /// `may_stop` runs under the input lock and must not reenter the runtime.
+    pub(crate) fn begin_stop(
+        &self,
+        may_stop: impl FnOnce(&DirectStatus) -> bool,
+    ) -> (DirectStatus, Option<StopInputGuard>) {
+        let mut state = self.shared.state.lock().expect("direct agent state lock");
+        let status = self.status_under_lock(&state);
+        let reservation =
+            if status.agent_running() == Some(true) && may_stop(&status) && !state.stopping {
+                state.stopping = true;
+                Some(StopInputGuard {
+                    shared: Some(Arc::clone(&self.shared)),
+                })
+            } else {
+                None
+            };
+        (status, reservation)
     }
 
     /// A caller that also closes the runtime must keep the lock until it has done both.

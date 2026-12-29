@@ -55,9 +55,12 @@ reclaim do with agent hosts.
   undelivered list, transcript (after an unconfirmed launch no runtime caught up with, the newest settled host's),
   conversation and (on plain Restart) any persisted model/effort overrides, and ends the old host while keeping shell
   tabs (Restart with clears the overrides, refusal and unwind matrix in detail).
-- R-BYFGV: Stop sweeps the pinned child tree and keeps the host for the final transcript; Delete preflights all recorded
-  runs without displacing the active runtime, sweeps every verified child tree, and ends the runtime and verified hosts
-  over kept connections, else by verified signal (an unanswering recorded host only on unconditional Delete; detail).
+- R-BYFGV: Stop blocks new input except queue-only stops (R-HCKBW) atomically with its liveness and work check. Release
+  the block on refusal or failure before the reap completes. Once reaped, keep it until the exit is observed. Stop
+  sweeps the pinned child tree and keeps the runtime and host open for the final transcript. Delete preflights all
+  recorded runs without displacing the active runtime, sweeps every verified child tree, and ends the runtime and
+  verified hosts over kept connections, else by verified signal (an unanswering recorded host only on unconditional
+  Delete; detail).
 - R-K32D7: Ticker and Restart commit protocol-reported conversations and settled mid-session model/effort overrides
   under the capture claim. Withdraw the old capture durably before showing a fresh Codex root. Writes check the
   generation and never come from a restored core still catching up (detail) or an uncheckpointed clear. Each reported
@@ -596,7 +599,15 @@ test:crates/farhelm-supervisor/src/service/core/host_restart.rs::a_kept_sessions
 ### R-BYFGV: Stop and Delete
 
 Stop takes the same durable path as a terminal agent's: the stop intent, the sweep of the agent's scope and marked
-processes with its grace, then the outcome (R-W1MDY). The host stays, holding the transcript (R-0HQSX).
+processes with its grace, then the outcome (R-W1MDY). When Stop proceeds against a live agent, it blocks new input from
+viewers and other agents under the same lock that checks liveness and work (R-JGQCF), except stops confined to the queue
+(`CONTRACT.md`, R-HCKBW). Attachments stay open and the host keeps the transcript readable (R-0HQSX). If Stop refuses or
+fails before the reap completes, including a failed intent write or an unconfirmed sweep, release the block. Once the
+reap completes, keep input blocked until the runtime observes the exit. A later failed retry cannot release an earlier
+Stop's committed reservation.
+
+Accepted gap — if Stop blocks a permission answer and then fails before the agent exits, the permission buttons can stay
+disabled until the chat reconnects.
 
 Stop's sweep is also rooted at the agent host's child the runtime pinned when it adopted the host, re-checked against
 the process table, whether the agent still runs or only that child outlived a dead host
@@ -625,6 +636,10 @@ Restart's host and scope go with it (R-SQ6T4). A Delete that fails after closing
 deciding by the handle's own closed mark, not the status it publishes later.
 
 enforced_by: test:crates/farhelm/tests/e2e/direct_agents.rs::stop_leaves_the_final_transcript_viewable,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::stop_reserves_input_without_closing_the_transcript,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_committed_stop_keeps_input_blocked_until_exit,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_stop_reservation_allows_only_queue_local_stops,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::stop_refuses_permission_changes_after_preflight,
 test:crates/farhelm/tests/e2e/direct_agents.rs::delete_ends_the_agent_host_and_reaps_every_descendant,
 test:crates/farhelm-supervisor/src/service/teardown.rs::deleting_ends_a_failed_direct_restarts_host_and_sweeps_its_scope,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_gone_tab_and_a_frozen_tab_beside_damage_get_the_right_confirmation,

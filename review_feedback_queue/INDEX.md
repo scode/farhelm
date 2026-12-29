@@ -13,9 +13,6 @@ consequences.
 
 ## Highest priority: security or data loss
 
-- [`trailing-guarded-desktop-stop-accept-turn.md`](trailing-guarded-desktop-stop-accept-turn.md) — Stopping an idle
-  direct agent without confirming work can end a prompt the session accepts while Stop is pending.
-
 - [`trailing-completed-replacement-clear-receive-held.md`](trailing-completed-replacement-clear-receive-held.md) — A
   message typed during a clear that fails can be sent automatically into a different viewer's new conversation.
 

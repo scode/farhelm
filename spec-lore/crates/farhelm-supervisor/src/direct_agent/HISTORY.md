@@ -3,6 +3,12 @@
 Format changes and reconciliations behind the rules of the direct-agent runtime. Read before changing or removing a
 cited rule; nothing here is a current rule.
 
+## Stopping an idle chat
+
+- 2026-12-28 (R-BYFGV) The maintainer chose to refuse incoming messages at the same time Stop checks for work, so the
+  sender can recover a message that would otherwise reach a dying agent. The transcript stays available and taking back
+  a waiting message remains safe. See `trailing-guarded-desktop-stop-accept-turn.md`.
+
 ## Launches the row does not know
 
 - 2026-12-24 (R-1PMHJ): the maintainer decided that a start recognizes a newer running agent, so a reload also follows
