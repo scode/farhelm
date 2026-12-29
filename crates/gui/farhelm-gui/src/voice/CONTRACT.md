@@ -49,9 +49,9 @@ once confirmed (R-2P4J5).
   recording (R-2P4J5). Bound each opening (including live switches) with a ten-minute `ticker::Deadline` that survives
   Send during opening. On expiry stop, keep earlier audio, release `RecordingActivity` immediately and post a
   persistent, actionable `Notice::VoiceInputFailed` even in an inactive window. Bound a Send from Listening with a
-  ten-second one, whose expiry counts as input loss. Cancellation or an interruption prevents a late grant, callback or
-  chunk from starting, reviving or affecting capture; only cancellation discards audio: all of a first recording, or
-  only the newly added audio while continuing a kept one, which it returns to. Preserve shutdown warnings (R-2P4J5).
+  ten-second one, whose expiry counts as input loss. After cancellation or interruption, late events cannot start or
+  affect capture. Apart from what a quit or a crash can cost (R-3J7J9), only cancellation discards audio: all of a first
+  recording, or only new audio on a continuation, restoring the kept one. Preserve shutdown warnings (R-2P4J5).
 - R-EX0PX: Frame mono 16 kHz signed 16-bit little-endian PCM in memory with a 44-byte WAV header. Keep the first
   9,600,000 samples and signal when the ten-minute cap is reached.
 - R-37E83: One app-wide holder owns undelivered recordings, their files and their uploads, and outlives views and
@@ -90,11 +90,13 @@ doesn't restart it. On expiry, handle it as a failed input: keep what was heard 
 (R-MC1DX). An opening's deadline must run even in an inactive window. When it expires, stop, keep the earlier audio,
 release `RecordingActivity` immediately and post a persistent `Notice::VoiceInputFailed` with a next step (R-2P4J5).
 After any cancellation or interruption, a late grant, stream callback or chunk of audio must never start capture, revive
-it or affect a later recording. Only cancellation discards audio already received: all of it on a first recording, or
-only the newly added audio while continuing a kept one (by Continue or the microphone choice on its bar), which it
-returns to (R-2P4J5, R-37E83). Still report a warning if macOS cannot confirm shutdown.
+it or affect a later recording. Apart from what a quit or a crash can cost (R-3J7J9), only cancellation discards audio
+already received: all of it on a first recording, or only the newly added audio while continuing a kept one (by Continue
+or the microphone choice on its bar), which it returns to (R-2P4J5, R-37E83). Still report a warning if macOS cannot
+confirm shutdown.
 
 enforced_by: test:tests.rs::level_tracks_only_latest_buffer,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_interruption_collects_queued_audio,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_discarding_deletes_the_recording_from_disk,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_cancelling_a_continuation_restores_the_kept_recording,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_kept_mic_continues_after_save,

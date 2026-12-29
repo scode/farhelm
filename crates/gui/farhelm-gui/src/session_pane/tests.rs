@@ -8224,6 +8224,41 @@ mod voice {
         ready(fleet, mic, index);
     }
 
+    /// A busy GUI can stop the microphone before its task sees even the first buffer.
+    /// Queue and stop in the same update so only the ending itself can save the audio.
+    #[gpui::test]
+    fn voice_interruption_collects_queued_audio(cx: &mut TestAppContext) {
+        use VoiceEvent::{Failed, Finished, Samples};
+        let (mut fleet, mic, mut transfers) = live(cx);
+        let switch = |cx: &mut gpui::App| controller::interrupt(Stopped::Switched, cx);
+        let mut stop = |end: fn(&mut gpui::App), last: Option<VoiceEvent>| {
+            listen(&mut fleet, &mic, 0);
+            let sender = mic.starts.borrow_mut().pop().unwrap().events;
+            fleet.cx.update(|window, cx| {
+                sender.try_send(Samples(vec![2])).unwrap();
+                if let Some(event) = last {
+                    controller::send(window, cx);
+                    sender.try_send(event).unwrap();
+                    drop(sender); // Only Finished makes a closed stream a successful one.
+                }
+                end(cx);
+            });
+            settle(fleet.cx);
+            let id = kept(&mut fleet).filter(|take| take.reason.is_some())?.id;
+            Some(fleet.cx.update(|_, cx| recordings::take(id, cx).unwrap().0))
+        };
+        assert_eq!(stop(switch, None).unwrap(), [2]);
+        assert_eq!(stop(controller::cancel, None), None);
+        assert_eq!(stop(switch, Some(Failed("Lost".into()))).unwrap(), [2]);
+        assert_eq!(stop(switch, Some(Samples(vec![3]))).unwrap(), [2, 3]);
+        let last = Finished {
+            samples: vec![3],
+            capped: false,
+        };
+        assert_eq!(stop(switch, Some(last)), None);
+        assert_eq!(one_upload(&mut transfers).1, voice::wav(&[2, 3]));
+    }
+
     fn ready(fleet: &mut Fleet<'_>, mic: &Mic, index: usize) {
         mic.starts.borrow()[index]
             .events
