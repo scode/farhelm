@@ -817,8 +817,12 @@ impl RecipeBuilds {
                             None
                         }
                     });
+                    // After an interrupted preparation the prepared image can
+                    // still have a different source. Keep the versions with
+                    // the build time of the software image we'll prepare next.
+                    let image = current.and_then(|state| state.image.as_ref());
                     (
-                        current.and_then(|state| state.image.as_ref().map(|image| image.built_at)),
+                        image.map(|image| image.built_at),
                         current.and_then(|state| {
                             state.prepared.as_ref().map(|image| image.prepared_at)
                         }),
@@ -830,9 +834,9 @@ impl RecipeBuilds {
                         RecipePlaceDetails::Podman {
                             // Only a base that runs here can be rebuilt here.
                             changed_since_built: supported
-                                && current
-                                    .and_then(|state| state.image.as_ref())
-                                    .is_some_and(|image| image.differs_from(recipe)),
+                                && image.is_some_and(|image| image.differs_from(recipe)),
+                            claude_version: image.and_then(|image| image.claude_version.clone()),
+                            codex_version: image.and_then(|image| image.codex_version.clone()),
                         },
                     )
                 }

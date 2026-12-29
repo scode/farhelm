@@ -284,7 +284,8 @@ rules) are in `crates/farhelm-helm/src/tensorlake`.
 - R-Y8CT1: The recipe-place projection qualifies provider availability with recipe state and active jobs, keeping a
   refusal apart from build failure, interrupted or incomplete work, and freshness. The helm pushes typed details keyed
   by immutable recipe name and place, including places without a host. Catalog replies derive the same facts from that
-  projection. Report a snapshot larger than the proposed disk as incompatible for new creations, independently of
+  projection. Build time and agent versions describe the recorded software image even when the prepared image has a
+  different source. Report a snapshot larger than the proposed disk as incompatible for new creations, independently of
   freshness. With no job or failure, report unfinished container work even on an unsupported base and keep readiness
   unchanged. For a stale prepared image with only a preparation start, show the stale reason and pending cleanup without
   promising renewal at next launch.
@@ -1197,12 +1198,14 @@ an interrupted build, and a Rebuild cut short over a prepared image as an interr
 unchanged. A base that can no longer run there does not hide it (R-M56KF). None of them promises that a launch or
 Rebuild will finish the work, because a retry can be refused for a while after an interruption. Accepted: once the
 prepared image is stale, a Rebuild cut short while preparing cannot be told apart from an ordinary renewal, so the stale
-reason and the pending cleanup show instead.
+reason and the pending cleanup show instead. A container host's build time and agent versions describe its recorded
+software image, which the next preparation starts from. After a failed or interrupted preparation, the prepared image
+can still come from an older one.
 
 The catalog can report the account's snapshot state even when the place list omits the account. The two reads share the
 projection (R-WVPRC) but can observe different moments in a running job.
 
-enforced_by:
+enforced_by: test:podman/tests.rs::a_place_reports_the_software_images_build_time_and_agent_versions,
 test:crates/farhelm-helm/src/ui_channel_tests.rs::recipe_places_keep_usable_history_and_single_provider_places,
 test:podman/tests.rs::a_place_reports_unfinished_work_without_losing_the_previous_image,
 test:podman/failure_tests.rs::rebuild_keeps_a_helper_record_until_it_publishes_both_images,

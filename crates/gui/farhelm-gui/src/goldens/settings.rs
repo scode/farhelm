@@ -769,7 +769,7 @@ pub(super) fn settings_recipes_rows_setup(state: &SceneState, window: &mut Windo
 
 /// Settings at Recipes with one recipe's per-place lines and a stale prepared snapshot, against the reference
 /// `settings-recipes`, whose stack had no recipe: `rust-dev`, built, whose prepared snapshot the helm reports expired;
-/// ready at `build-box` (a registered host, named from the hosts collection) with an older image awaiting cleanup; and
+/// ready at `build-box` with a preparation newer than the installed agents and an older image awaiting cleanup; and
 /// building at a host the registry no longer lists ("Removed host"), whose Rebuild is unavailable. The Tensorlake
 /// account's place supplies the snapshot lines. No line shows an age, which the viewer's clock would move.
 pub(super) fn settings_recipes_places_setup(state: &SceneState, window: &mut Window, cx: &mut App) {
@@ -808,7 +808,13 @@ pub(super) fn settings_recipes_places_setup(state: &SceneState, window: &mut Win
         account_place(&recipe),
         place(
             serde_json::json!({ "kind": "podman_host", "host": 7 }),
-            serde_json::json!({ "ready": true, "built_at": 1_793_714_525, "cleanup_pending": true }),
+            serde_json::json!({
+                "ready": true, "built_at": 1_791_036_125, "prepared_at": 1_793_714_525, "cleanup_pending": true,
+                "details": {
+                    "provider": "podman",
+                    "claude_version": "2.0.1 (Claude Code)", "codex_version": "codex-cli 0.40.0",
+                },
+            }),
         ),
         place(
             serde_json::json!({ "kind": "podman_host", "host": 9 }),

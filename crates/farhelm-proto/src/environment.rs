@@ -432,6 +432,13 @@ pub enum RecipePlaceDetails {
         /// of the packages is no difference.
         #[serde(default)]
         changed_since_built: bool,
+        /// Claude Code as reported when the software image was built.
+        /// Read this alongside the software build time (R-Y8CT1).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        claude_version: Option<String>,
+        /// Codex from the same build. Either version can be missing.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        codex_version: Option<String>,
     },
 }
 

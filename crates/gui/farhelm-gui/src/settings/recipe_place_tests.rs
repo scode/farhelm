@@ -535,6 +535,58 @@ fn the_pushed_places_draw_a_line_per_container_place_with_its_hosts_name(cx: &mu
     assert_eq!(sent(&mut helm), [], "a push is not answered with a read");
 }
 
+/// A recent preparation says nothing about the age of the agents. The
+/// host's status must keep both local times, escape each recorded version
+/// and drop missing versions on a later push. Rebuild explains how to
+/// update the agents without changing existing containers (R-7Y32C).
+#[gpui::test]
+fn a_host_line_keeps_the_build_time_and_agent_versions_beside_preparation(cx: &mut TestAppContext) {
+    let (mut helm, cx) =
+        show_recipes_with_places(cx, vec![entry("rust-dev", idle(), Value::Null)], Vec::new());
+    cx.update(|_, cx| local_time::pin(2 * 3_600, cx));
+    for (details, versions) in [
+        (
+            json!({
+                "provider": "podman",
+                "claude_version": "2.0.1\u{202e} (Claude Code)",
+                "codex_version": "codex-cli 0.40.\u{200b}0",
+            }),
+            " · 2.0.1<U+202E> (Claude Code) · codex-cli 0.40.<U+200B>0",
+        ),
+        (
+            json!({"provider":"podman", "codex_version":"codex-cli 0.40.0"}),
+            " · codex-cli 0.40.0",
+        ),
+        (json!({"provider":"podman"}), ""),
+    ] {
+        let fields = json!({
+            "ready": true, "details": details,
+            "built_at": 1_791_036_125, "prepared_at": 1_793_714_525,
+        });
+        push_places(&mut helm, vec![place("rust-dev", Some(7), fields)]);
+        settle(cx);
+        assert_eq!(
+            label_of(cx, "recipe-rust-dev-place-7"),
+            Some(format!(
+                "build-box · Ready · Built 2026-10-03 16:02:05{versions} · Prepared 2026-11-03 16:02:05"
+            ))
+        );
+    }
+    const REBUILD: &str = "recipe-rebuild-rust-dev-7";
+    assert_eq!(available(cx, REBUILD), Some(true));
+    let at = center(cx, REBUILD);
+    cx.simulate_mouse_move(at, None, gpui::Modifiers::none());
+    advance(cx, layers::HOVER_DELAY);
+    assert_eq!(
+        cx.update(|window, cx| layers::shown_tooltip(window, cx))
+            .map(|tooltip| tooltip.text)
+            .as_deref(),
+        Some(
+            "Build a new image on this host with updated Claude Code, Codex and recipe packages. Existing containers keep their files."
+        )
+    );
+}
+
 /// An account can retain failed work while unavailable. The failure
 /// decides which action to offer and availability decides whether it can
 /// run. A base change must still explain why no action remains, even
@@ -662,7 +714,7 @@ fn a_host_line_says_when_the_recipe_changed_since_its_image_was_built(cx: &mut T
 }
 
 /// The user needs both what stopped and what remains. A retained image
-/// keeps its date and edit warning. Switching to an unsupported base adds
+/// keeps both dates and its edit warning. Switching to an unsupported base adds
 /// a refusal without hiding the interruption or pending cleanup. A host
 /// refusal must survive that switch even when there is no build history.
 #[gpui::test]
@@ -681,7 +733,7 @@ fn a_host_line_keeps_unfinished_work_beside_the_image_and_cleanup(cx: &mut TestA
         ),
         (
             json!({"reason": REBUILD, "ready": true, "built_at": 1_700_000_000, "prepared_at": 1_700_000_001, "details": changed}),
-            "Rebuild interrupted. New sessions use the previous image · Prepared 2023-11-14 22:13:21 · Changed since this image was built; rebuild to apply",
+            "Rebuild interrupted. New sessions use the previous image · Built 2023-11-14 22:13:20 · Prepared 2023-11-14 22:13:21 · Changed since this image was built; rebuild to apply",
         ),
     ] {
         let mut fields = fields;

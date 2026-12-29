@@ -448,13 +448,18 @@ impl Recipes {
             let sentence = add(sentence, extra);
             add(sentence, place.step.as_ref())
         };
-        if let Some(at) = place.prepared_at {
-            sentence = sentence.text(format!(" · Prepared {}", local_time::stamp(at, zone)));
-        } else if let Some(at) = place.built_at {
+        // Preparation can be months newer than the agents. Keep their
+        // versions next to the build that installed them (R-7Y32C).
+        if let Some(at) = place.built_at {
             sentence = sentence.text(format!(" · Built {}", local_time::stamp(at, zone)));
         }
-        // Last of what is said about the image. The date before it is usually when its preparation was last renewed,
-        // which can be later than the recipe's edit: a renewal does not build the image again.
+        for version in ProviderUi::image_versions(&place.details) {
+            sentence = sentence.text(" · ").host(&version);
+        }
+        if let Some(at) = place.prepared_at {
+            sentence = sentence.text(format!(" · Prepared {}", local_time::stamp(at, zone)));
+        }
+        // A renewal after a recipe edit still uses the old base and packages.
         if let Some(change) = ProviderUi::recipe_change(&place.details, can_rebuild) {
             sentence = sentence.text(format!(" · {change}"));
         }
@@ -495,17 +500,29 @@ impl Recipes {
         .on_click(move |_, _, cx| {
             let _ = weak.update(cx, |section, cx| section.rebuild(&recipe, target, cx));
         });
+        // Reserve the 65 px neutral Rebuild button and the gap in the text column.
+        // Giving the padding back as margin keeps the action in flow without sizing
+        // probes shaping every host's status again (R-44AXK).
+        let reserved = px(65. + PLACE_GAP);
         let line = div()
             .id(ElementId::Name(id.into()))
             .role(Role::Status)
             .aria_label(sentence.accessible_name())
             .flex()
             .items_center()
+            .justify_between()
             .gap(px(PLACE_GAP))
             .min_w_0()
             .text_size(metrics::TEXT_SM)
             .text_color(theme::color(palette.fg_1))
-            .child(div().flex_1().min_w_0().child(sentence))
+            .child(
+                div()
+                    .w_full()
+                    .flex_none()
+                    .pr(reserved)
+                    .mr(-reserved)
+                    .child(sentence),
+            )
             .child(div().flex_none().child(rebuild));
         Some(line)
     }

@@ -71,7 +71,9 @@ Tensorlake hosts in the tensorlake-hosts part.
 - R-7Y32C: The list shows each recipe's name, display label (R-3PHWN), supported providers, base, package and tunnel
   counts. The Tensorlake account (even without an API key or a supported base) and each eligible container host
   (R-JGP9G) have separate rows under the recipe, each with build status, readiness, any reason it is unavailable and the
-  applicable build action (R-S3PE0, R-M56KF, R-VBYPY).
+  applicable build action (R-S3PE0, R-M56KF, R-VBYPY). A container host's row also shows when its software image was
+  built and the agent versions recorded for it, beside any preparation time. When Rebuild is available for a container
+  host, its help says it updates Claude Code, Codex and the recipe's packages.
 - R-JGP9G: Which container hosts get a per-place line follows fixed conditions (buildable, artifacts, failure, work,
   availability, cleanup) (list in detail).
 - R-S3PE0: A container host's Rebuild is disabled when the place is unavailable or the base cannot run there, with the
@@ -442,9 +444,14 @@ test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::an_old_l
 
 Settings → Recipes owns the catalog and editor. Each container host's Rebuild applies to that host alone. The account
 row shows snapshot status (R-T3ZJC) and explains a missing API key or an unsupported base even when there is no account
-entry in the place list.
+entry in the place list. A container host's preparation is renewed without reinstalling the agents, so its row keeps the
+software image's build time and its recorded Claude Code and Codex versions beside the preparation time. A version that
+was not recorded is left out. When Rebuild is available, its help says that it also updates Claude Code, Codex and the
+recipe's packages (R-S3PE0 covers a disabled Rebuild).
 
-enforced_by: test:crates/gui/farhelm-gui/src/settings/recipe_tests.rs::summaries_follow_the_mockup,
+enforced_by:
+test:crates/gui/farhelm-gui/src/settings/recipe_place_tests.rs::a_host_line_keeps_the_build_time_and_agent_versions_beside_preparation,
+test:crates/gui/farhelm-gui/src/settings/recipe_tests.rs::summaries_follow_the_mockup,
 test:crates/gui/farhelm-gui/src/settings/recipe_place_tests.rs::account_actions_follow_the_pushed_place,
 test:crates/gui/farhelm-gui/src/settings/recipe_place_tests.rs::the_pushed_places_draw_a_line_per_container_place_with_its_hosts_name,
 test:crates/gui/farhelm-gui/src/settings/recipe_place_tests.rs::a_places_rebuild_is_accepted_under_the_recipes_key_and_the_push_shows_it_building

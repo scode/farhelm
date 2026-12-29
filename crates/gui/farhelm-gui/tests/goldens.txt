@@ -736,8 +736,8 @@ linux/settings-recipes--dark.png 4406c5caf74c89b2376efd0676e499b6a7149f7e
 linux/settings-recipes--light.png 9342dd41806baadc562e480160435f17f464c7a1
 linux/settings-recipes-disk--dark.png b405f204842f0c1f88e6ead6122c83da64985042
 linux/settings-recipes-disk--light.png 8eab905bd8ccf74062427ffdbdd186ad5f3fd770
-linux/settings-recipes-places--dark.png d338c43ef0aac7fa5791020be1783044915d6299
-linux/settings-recipes-places--light.png 7b0d465a5a5573dcee2af4c9b0d125518a0bab80
+linux/settings-recipes-places--dark.png c26eef0a8aea94c3ba3b89a7c350c10bf58c1836
+linux/settings-recipes-places--light.png e3783771dd074727845074eee28fa92a7dcfbb0f
 linux/settings-recipes-rows--dark.png 0c4c4a12cf1872d9be815c6ae03a0bb9c2882cfd
 linux/settings-recipes-rows--light.png c5f006b84ec552e58a313362c63d4fdf370c8b27
 linux/settings-save-failed-unseen--dark.png 13537329d562b6f55992584547ae52855c14c5ae

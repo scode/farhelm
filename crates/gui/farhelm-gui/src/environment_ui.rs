@@ -890,10 +890,27 @@ impl ProviderUi {
                     ready: "Ready",
                     not_built: "Not built; builds on first launch",
                     cleanup_pending: "Cleanup from an earlier build is unfinished",
-                    rebuild_help: "Rebuild this recipe on this host. Existing containers keep their files.",
+                    rebuild_help: "Build a new image on this host with updated Claude Code, Codex and recipe packages. Existing containers keep their files.",
                 })
             }
         }
+    }
+
+    /// The version strings name the agents themselves. Treat each as
+    /// host text, even if it looks like a plain version number. The
+    /// account shows its versions on the snapshot line instead.
+    pub(crate) fn image_versions(
+        details: &farhelm_proto::RecipePlaceDetails,
+    ) -> impl Iterator<Item = HostText> {
+        let versions = match details {
+            farhelm_proto::RecipePlaceDetails::Tensorlake(_) => [None, None],
+            farhelm_proto::RecipePlaceDetails::Podman {
+                claude_version,
+                codex_version,
+                ..
+            } => [claude_version.as_deref(), codex_version.as_deref()],
+        };
+        versions.into_iter().flatten().map(HostText::from_host)
     }
 
     /// What a host's line and the launcher say when the recipe was edited after the host's image was built, or `None`
@@ -910,6 +927,7 @@ impl ProviderUi {
             farhelm_proto::RecipePlaceDetails::Tensorlake(_) => None,
             farhelm_proto::RecipePlaceDetails::Podman {
                 changed_since_built,
+                ..
             } => changed_since_built.then_some(if can_rebuild {
                 "Changed since this image was built; rebuild to apply"
             } else {

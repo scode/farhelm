@@ -525,6 +525,8 @@ pub(crate) fn example_place(
             place: Place::PodmanHost(HostId::MAX),
             details: RecipePlaceDetails::Podman {
                 changed_since_built: false,
+                claude_version: None,
+                codex_version: None,
             },
             count: container_hosts,
         },
