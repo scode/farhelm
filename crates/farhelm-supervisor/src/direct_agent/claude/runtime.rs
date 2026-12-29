@@ -128,11 +128,11 @@ impl DirectAgentDriver for Query {
         self.drop_waiting(out);
         self.replies.finish(out);
         self.tools.end(self.run_tag, out);
-        self.requests.end(out);
         match why {
-            SessionEnd::AgentEnded => self.tasks.end(out),
-            SessionEnd::ProtocolBroken => self.tasks.lost(out),
+            SessionEnd::AgentEnded => self.tasks.end(&self.requests, out),
+            SessionEnd::ProtocolBroken => self.tasks.lost(&self.requests, out),
         }
+        self.requests.end(out);
         self.turns
             .end(farhelm_proto::direct_agent::StopReason::Cancelled, out);
     }
@@ -229,7 +229,7 @@ impl DirectAgentDriver for Query {
             pending_questions: vec![],
             meta: Default::default(),
             plan: vec![],
-            subagents: self.tasks.snapshot(),
+            subagents: self.tasks.project(&self.requests),
             yolo_latched: self.yolo_latched,
             conversation: self.confirmed.then(|| self.session.clone()),
             continues_no_conversation: false,
