@@ -2251,6 +2251,10 @@ retired: R-CVE73
 
 ## Keyboard focus rulebook
 
+- 2026-12-29 (R-V7ZBZ) On Linux a click on a text size button took focus and the next space changed the size again. Plan
+  `shared-control-feedback` kept the keyboard where it was for these buttons and the bottom bar's copy fields. Forcing
+  focus back to the terminal would have taken it from someone using Tab to reach the controls (R-QTNR6).
+
 - 2026-12-26 (R-S0XCJ, R-K0SBY, R-D1FSJ) The maintainer chose to keep an expired SSH question open until dismissal. The
   two-minute limit still ends the attempt. Letting focus go home then could send the rest of a password to a terminal,
   outside the gap the maintainer accepts for ordinary typing. See triage outcome

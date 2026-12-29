@@ -588,11 +588,10 @@ for terminal-keys, the hops are pinned one by one.
 
 Tests: 3. Covers: terminal text size ${size} keeps input focus at its limit.
 
-replaced: crates/gui/farhelm-gui/src/session_pane/header_tests.rs
-`a_text_size_press_leaves_focus_on_the_terminal_under_the_macs_click_rule` (a press at the limit keeps the terminal
-focused under the Mac's click rule; under Linux's a click focuses the button and the terminal does not take it back, per
-R-QTNR6) and `the_text_size_stops_at_the_ends_of_its_range` (nothing is sent past either end). The rest of the text size
-by `the_text_size_buttons_step_the_shared_size_and_the_readout_follows`,
+replaced: crates/gui/farhelm-gui/src/session_pane/header_tests.rs `a_text_size_press_leaves_focus_on_the_terminal` (a
+press keeps the terminal focused on Linux and macOS, including at the limit, R-V7ZBZ) and
+`the_text_size_stops_at_the_ends_of_its_range` (nothing is sent past either end). The rest of the text size by
+`the_text_size_buttons_step_the_shared_size_and_the_readout_follows`,
 `a_refused_text_size_falls_back_to_the_stored_one`, `the_text_size_shortcut_steps_only_while_a_terminal_is_open`,
 `the_text_size_shortcut_does_nothing_without_a_terminal`, `a_terminal_opens_at_the_current_text_size` and
 crates/gui/farhelm-gui/src/terminal/attached/tests.rs `a_text_size_step_resizes_every_open_terminal`. Deviation: the

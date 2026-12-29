@@ -127,6 +127,9 @@ host text (`crates/gui/farhelm-gui/src/host_text.rs`), and the ticker with local
   release completes that press. A button marked only with `Button::refused` still takes clicks.
 - R-KB6F9: Every clipboard write the app makes, and every file-contents copy started to read from a host, is counted
   through `write_clipboard` or `note_clipboard_write`, so an earlier pending file copy stands down for any newer copy.
+- R-5AS7H: A shared Copy button (`copy_button`) shows and names itself "✓ Copied" for about 1.5 seconds after each
+  click, without changing size. It confirms the click only for the text copied. Clipboard failures remain silent
+  (R-3FK26). With `copy_button_then` the owner supplies the confirmation instead.
 
 **Time: the ticker, one-shot transitions and clock text**
 
@@ -666,6 +669,14 @@ test:crates/gui/farhelm-gui/src/components/tests/text_input.rs::a_fields_copy_an
 test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_later_clipboard_write_in_the_app_cancels_a_pending_copy,
 test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_copy_cancelled_by_a_newer_copy_that_fails_says_only_that_it_was_skipped,
 review
+
+### R-5AS7H: Copy confirms in place
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/components/tests/copy_button.rs::each_click_confirms_for_a_full_second_and_a_half,
+test:crates/gui/farhelm-gui/src/components/tests/copy_button.rs::a_new_value_under_the_same_id_is_not_confirmed,
+test:crates/gui/farhelm-gui/src/components/tests/copy_button.rs::a_button_with_its_own_confirmation_line_keeps_its_label,
+test:crates/gui/farhelm-gui/src/components/tests/copy_button.rs::copy_confirmation_keeps_each_button_in_place
 
 ### R-YHQG8: Ten ticks a second, active windows only
 

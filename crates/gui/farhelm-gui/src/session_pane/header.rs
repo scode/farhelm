@@ -1222,8 +1222,8 @@ fn action_button(
     if !(combined && condensed && split) {
         button = button.icon(action.icon());
     }
-    // reserve_label sizes the button to the reserved text alone. Reserve the longer of the two
-    // labels or the visible one can overlap its neighbors before the spinner appears.
+    // "Stop and suspend" is wider than the progress label, plain "Stop" narrower. Reserve the alternate
+    // where the label would otherwise change the button's width.
     if stopping {
         button = button.spinner(shown.step);
         if combined {

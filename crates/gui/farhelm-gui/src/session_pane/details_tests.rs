@@ -914,6 +914,36 @@ fn the_copy_fields_follow_the_terminal_in_tab_order(cx: &mut TestAppContext) {
     assert!(test_support::terminal_focused(cx), "back on the terminal");
 }
 
+/// A user can copy either value mid-command and go on typing in the terminal (R-V7ZBZ). A keyboard user
+/// can still step to each field and press Enter without the terminal taking the keyboard back.
+#[gpui::test]
+fn clicking_the_copy_fields_keeps_typing_in_the_terminal(cx: &mut TestAppContext) {
+    for focuses in [false, true] {
+        let mut app = cx.new_app();
+        let row = active("a", 120).invocation("codex --model gpt-5");
+        let (_fake, cx) = open_main(&mut app, snapshot(&[row], Vec::new()));
+        cx.update(|_, cx| crate::focus::set_click_focuses_controls(focuses, cx));
+        let fields = [
+            (DIRECTORY_ID, "/home/user/src/a"),
+            (COMMAND_ID, "codex --model gpt-5"),
+        ];
+        assert!(test_support::terminal_focused(cx));
+        for (id, value) in fields {
+            test_support::click(cx, id);
+            assert_eq!(clipboard(cx).as_deref(), Some(value));
+            assert!(test_support::terminal_focused(cx), "after clicking {id}");
+        }
+        // Drive Tab's action directly because the terminal keeps the Tab key for its program.
+        for (id, value) in fields {
+            cx.dispatch_action(FocusNextControl);
+            assert_eq!(test_support::focused_id(cx).as_deref(), Some(id));
+            test_support::keys(cx, "enter");
+            assert_eq!(clipboard(cx).as_deref(), Some(value));
+            assert_eq!(test_support::focused_id(cx).as_deref(), Some(id));
+        }
+    }
+}
+
 /// A confirmation belongs to the open session: the old view was keyed by the session, so choosing another one started
 /// its bar afresh, and a "✓ Copied" carried over would claim a copy the user never made of that session's value.
 /// Specified: after a click on a's directory, choosing b shows b's directory, not `✓ Copied`, and choosing a again

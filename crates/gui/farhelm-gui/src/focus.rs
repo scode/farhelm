@@ -1566,9 +1566,9 @@ pub enum OnPress {
     /// A pop-up control (a select or combo box) must therefore not use this kind, or it
     /// drops out of Tab's order there.
     Control,
-    /// A button that a press leaves unfocused on every platform. It still follows the platform's button Tab order,
-    /// which is what sets it apart from [`OnPress::Keep`]. An expanded submenu's trigger is one, so that focus stays
-    /// wherever it was, including in the child; so is a button drawn with
+    /// A press leaves focus where it was, even when this control already has focus. It still follows
+    /// the platform's button Tab order, which sets it apart from [`OnPress::Keep`]. Examples include
+    /// an expanded submenu's trigger, a [`CopyField`](crate::components::CopyField) and a button drawn with
     /// [`Button::keeps_focus_on_press`](crate::components::Button::keeps_focus_on_press).
     KeepControl,
     /// An element that takes focus whenever it is pressed, with any mouse button and on every platform: a terminal,

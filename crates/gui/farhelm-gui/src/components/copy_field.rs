@@ -33,8 +33,8 @@
 //!   ([`CopyFeedback::copied_hidden`]), because a field that shrinks and ellipsizes could clip that warning, and the
 //!   warning is the one thing such a copy must not leave unsaid.
 //!
-//! It is a push button wherever it sits, so the constructor takes no role, as [`super::copy_button`]'s does not. It is a
-//! tab stop like any button, under the focus coordinator's click rule ([`focus::track`]).
+//! It is a push button and a tab stop. A pointer press leaves the keyboard where it was, so copying the directory
+//! or command in the middle of typing doesn't take focus from the terminal (R-V7ZBZ).
 
 use std::rc::Rc;
 use std::time::Duration;
@@ -51,10 +51,10 @@ use crate::host_text::{self, HostText};
 use crate::theme;
 use crate::{assets, focus, ticker};
 
-/// How long a copy field confirms a click: the old bar's `sleep_ms(1500)`.
+/// How long copy buttons and fields confirm each click.
 pub const CONFIRMATION: Duration = Duration::from_millis(1500);
 
-/// What a copy field shows, and is named, while it confirms a click.
+/// What a copy button or field shows, and is named, while it confirms a click.
 pub const COPIED: &str = "✓ Copied";
 
 /// The field's text size: a browser's default for a button that sets none (13.333 pixels), which `.header-copy` did
@@ -70,7 +70,8 @@ const SHRINK: f32 = 3.;
 const GLYPH: f32 = 13.;
 const GLYPH_GAP: f32 = 4.;
 
-/// One copy field's confirmation state, held by the field's owner in an entity and handed to the field each frame.
+/// One copy control's confirmation state. A field's owner holds it and hands it to the field each frame.
+/// A [`super::copy_button`] keeps it in keyed element state and checks the text on every draw (R-5AS7H).
 /// The session bell and Settings → Tensorlake's registration command also use this to time the feedback they draw
 /// beside a [`super::copy_button_then`] button.
 ///
@@ -82,17 +83,26 @@ pub struct CopyFeedback {
     confirming: Option<Confirming>,
 }
 
-/// The click a field is confirming: what its bytes held, and the deadline that ends it. Replacing it drops the
-/// deadline, which cancels it, so a deadline only ever ends the confirmation it was started for.
+/// The text the control copied, whether it needs a warning, and the deadline. Replacing the confirmation
+/// drops its deadline, so a second click always gets the full interval.
 struct Confirming {
+    copied: String,
     hidden: bool,
     _deadline: ticker::Deadline,
 }
 
 impl CopyFeedback {
-    /// Whether the field is confirming a click now.
+    /// Whether a click is still being confirmed, independent of any change in the displayed value.
     pub fn confirming(&self) -> bool {
         self.confirming.is_some()
+    }
+
+    /// A button can keep its id across a session switch or a new connection error. Only the text the user
+    /// actually copied gets the confirmation, even when its replacement has the same button label.
+    pub(crate) fn confirming_text(&self, text: &str) -> bool {
+        self.confirming
+            .as_ref()
+            .is_some_and(|confirmation| confirmation.copied == text)
     }
 
     /// Whether the field is confirming a click whose copied bytes held a hidden character, one the screen shows escaped
@@ -118,6 +128,7 @@ impl CopyFeedback {
         });
         // The earlier click's confirmation goes here, and its deadline with it, cancelled before it could fire.
         self.confirming = Some(Confirming {
+            copied: copied.to_owned(),
             hidden: farhelm_proto::text::needs_spelling_out(copied),
             _deadline: deadline,
         });
@@ -304,7 +315,7 @@ impl RenderOnce for CopyField {
             );
         let field =
             super::with_hover_help(field, &self.id, &self.help, true, Some(&focus), window, cx);
-        let field = focus::track(field, &focus, focus::OnPress::Control);
+        let field = focus::track(field, &focus, focus::OnPress::KeepControl);
         super::activate_on_click(
             super::activate_on_enter_or_space(field, Some(handler.clone())),
             Some(handler),
