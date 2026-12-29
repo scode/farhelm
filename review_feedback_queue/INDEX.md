@@ -23,10 +23,6 @@ consequences.
   refreshes before Delete all opens its question, different checkouts could be deleted under identical totals. The
   timing of that substitution remains unverified.
 
-- [`trailing-ctrl-cancel-turn-commands-blocking.md`](trailing-ctrl-cancel-turn-commands-blocking.md) — With a blocking
-  question put away, Ctrl+C in the empty editor should leave work alone. If the agent withdraws that question before the
-  screen updates, the press can stop its turn and end running commands.
-
 - [`trailing-guarded-desktop-stop-accept-turn.md`](trailing-guarded-desktop-stop-accept-turn.md) — Stopping an idle
   direct agent without confirming work can end a prompt the session accepts while Stop is pending.
 

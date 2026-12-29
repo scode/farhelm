@@ -865,6 +865,47 @@ fn escape_stops_a_turn_that_waits_on_a_form_and_ctrl_c_never_does(cx: &mut TestA
     assert_eq!(h.sent(), [stop(1)]);
 }
 
+/// Withdrawal changes neither the turn nor the closed dock. Ctrl+C must wait until the user sees
+/// the question gone, or a harmless key could end running commands (R-DBDAA, R-TS3VJ).
+#[gpui::test]
+fn ctrl_c_waits_for_a_minimized_questions_withdrawal_to_be_shown(cx: &mut TestAppContext) {
+    for redraw in [false, true] {
+        let mut app = cx.new_app();
+        let mut h = Harness::waiting(&mut app);
+        let form = access_question(true);
+        h.ask_open(form.clone());
+        h.click_control(MINIMIZE_ID);
+        h.present();
+        assert!(!h.dock_drawn() && h.editor_focused());
+        assert_eq!(h.draft_text(), "");
+        assert_eq!(h.read(|v, _| v.escape_shows_a_queued_prompt()), Some(false));
+        let withdrawn = settled(&form, QuestionOutcome::Withdrawn);
+        if redraw {
+            h.send(withdrawn);
+            test_support::redraw(h.cx);
+            // None means the stop target has no presented snapshot, even though the turn is unchanged.
+            assert_eq!(h.read(|v, _| v.escape_shows_a_queued_prompt()), None);
+            h.cx.simulate_keystrokes("ctrl-c");
+        } else {
+            // Unlike ordinary key dispatch, this cannot redraw between withdrawal and Ctrl+C.
+            let view = h.view.clone();
+            h.cx.update(|window, cx| {
+                view.update(cx, |v, cx| {
+                    v.deliver_now(withdrawn, cx);
+                    assert_eq!(v.escape_shows_a_queued_prompt(), Some(false));
+                    v.interrupt_before_draw(window, cx);
+                });
+            });
+        }
+        settle(h.cx);
+        assert!(h.sent().is_empty());
+        h.present();
+        keys(h.cx, "ctrl-c");
+        assert_eq!(h.sent(), [stop(1)]);
+        app.quit();
+    }
+}
+
 /// A user stopping a question may still need a server the agent started earlier. The help must
 /// explain that risk before the click, without claiming that any particular command will stop.
 #[gpui::test]

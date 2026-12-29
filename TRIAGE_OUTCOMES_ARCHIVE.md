@@ -85825,3 +85825,28 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: change `umlwzuskmkvmpwuwnurqpmrusokktpqs`, bookmark
   `plan/resize-scrollback-surplus/02-cap-live-resize-surplus`,
   [#7269](https://github.com/scode/farhelm/pull/7269/changes).
+
+## trailing-ctrl-cancel-turn-commands-blocking.md
+
+- Outcome: `fix code`
+- Assessment: Confirmed on main (`2f226eacb`) by reading
+  `crates/gui/farhelm-gui/src/direct_agent/view.rs:1971-2007, 5280-5299, 5375-5403`, `view/question_dock.rs:344-346`,
+  `prompt.rs:1522-1539`, and `crates/farhelm-supervisor/src/direct_agent/acp.rs:4734-4755`, not reproduced. When a
+  minimized blocking question is withdrawn mid-turn before the updated screen is shown, `Stoppable` omits
+  blocking-question state (only tracking `form = self.dock_open()`), so `interrupt()` checks live
+  `self.blocking_question()` (now false) and sends a turn stop that cancels the turn and ends running commands
+  (`R-7SXR6`). Contradicts `crates/gui/farhelm-gui/src/direct_agent/INTERNALS.md` R-DBDAA ("Escape, Ctrl+C and Stop turn
+  go by the frame on screen (R-TS3VJ)... While a blocking form waits (R-YC4WY), open or put away, and even if a
+  permission request waits as well, Ctrl+C clears the draft's text and sends or arms no stop.") and
+  `CONTRACT/direct-agents.md` R-ATSYP. Bucket: `highest`.
+- Decision: Recorded on 2026-12-28 without asking, under `review_feedback_queue/.agents/triage.md`, "Preparing each
+  item": R-DBDAA and R-ATSYP state the required behavior directly with no `open-question:`, HEAD contradicts them, and
+  the fix follows directly.
+- Completion criteria: Include blocking-question state in `Stoppable` (and `OfflineStop::from_frame`), suppress `Ctrl+C`
+  turn stops in `interrupt()` when either the shown frame or live state has a waiting blocking form, and add a test
+  covering `Ctrl+C` arriving between withdrawal of a minimized blocking question and frame presentation, then after
+  presentation. If this takes more than about 100 lines of diff (code, tests, and docs, not counting
+  `TRIAGE_OUTCOMES.md`, the queue removal, or the changelog fragment), block and bring the item back to the user.
+- Execution: change `pyrtxnqsxnuyutplzrlpvmqkpuyqpnov`, bookmark
+  `plan/ctrl-c-cancel-turn-commands/01-suppress-stale-ctrl-c-stop`,
+  [#7270](https://github.com/scode/farhelm/pull/7270/changes).
