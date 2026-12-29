@@ -1449,3 +1449,39 @@ fn a_resize_preserves_history_across_reattachment() {
     assert!(state.history_trimmed && state.history_limited);
     deliver(&mut live, &[GridOutput::State(state)]);
 }
+
+/// Clearing an already blank screen scrolls no lines. Losing history here would
+/// leave a caught-up viewer showing rows that disappear on reattachment.
+#[test]
+fn clearing_a_blank_screen_keeps_resize_history() {
+    let size = Size {
+        columns: 9,
+        lines: 2,
+    };
+    let mut em = Emulator::with_content_budget(size, 2);
+    feed(&mut em, &numbered(0, 3));
+    assert_eq!(held_history(&em).len(), 2);
+    em.resize(
+        Size { lines: 1, ..size },
+        FeedMode::Live,
+        &mut Collected::default(),
+    );
+
+    let mut live = started_client(9, 1);
+    let mut cursor = HistoryCursor::new();
+    deliver(
+        &mut live,
+        &batch_messages(&cursor.read(&em, 1, usize::MAX), true),
+    );
+    let before = live.history_rows();
+    assert_eq!(before.len(), 3);
+
+    feed(&mut em, b"\x1b[2J");
+    deliver(
+        &mut live,
+        &batch_messages(&cursor.read(&em, 1, usize::MAX), false),
+    );
+    assert_eq!(live.history_rows(), before);
+    assert_eq!(held_history(&em), before);
+    assert!(!terminal_state(&em).history_trimmed);
+}

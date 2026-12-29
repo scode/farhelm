@@ -475,13 +475,16 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
             for i in (region.end.0..screen_lines).rev().map(Line::from) {
                 self.raw.swap(i, i - positions);
             }
-            // Farhelm patch: account for actual output only. Resize takes the budget out.
-            if let Some(budget) = self.budget.take() {
-                let limit = budget.limit;
-                self.account_history(budget, positions, limit);
-            } else if self.compact_replay {
-                for i in 1..=positions.min(self.history_size()) {
-                    self.raw[Line(-(i as i32))].compact();
+            // Farhelm patch: resize takes the budget out. Clearing a blank screen
+            // scrolls no lines, so it must leave that resize surplus intact.
+            if positions > 0 {
+                if let Some(budget) = self.budget.take() {
+                    let limit = budget.limit;
+                    self.account_history(budget, positions, limit);
+                } else if self.compact_replay {
+                    for i in 1..=positions.min(self.history_size()) {
+                        self.raw[Line(-(i as i32))].compact();
+                    }
                 }
             }
         } else {
