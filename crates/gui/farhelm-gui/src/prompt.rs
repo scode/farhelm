@@ -49,7 +49,9 @@
 //! changing that setting fails, nothing is started and the confirmation stays up with the reason. The host remove
 //! confirmation's Remove is a confirming one, as the old dialog stayed up through its request and showed the helm's
 //! refusal inside it. Such an answer keeps the question open while its action is in flight, with every answer frozen
-//! (drawn busy, doing nothing, Escape and any other dismissal included), so the first answer still wins. The action
+//! (drawn busy, doing nothing, Escape and any other dismissal included), so the first answer still wins. A spinner
+//! and "Working…" above the answers show that the action is running, even when the helm takes the full 20 seconds
+//! to answer a host removal. A screen reader announces the words once per attempt (R-GYPW2). The action
 //! settles through the [`Attempt`] it is handed: success closes the question as any answer does, and failure shows the
 //! reason inside the question and arms the answers again, so the user can pick again. Focus stays on the answer the
 //! user pressed while the attempt runs, since a busy button keeps it, and the question never closes and reopens. After
@@ -174,12 +176,14 @@ use gpui::{
 
 use crate::actions::Dismiss;
 use crate::components::{
-    self, Button, DialogFrame, HoverHelp, Role, Tier, scroll_from_controls, unavailable_name,
+    self, Button, DialogFrame, HoverHelp, Role, Spinner, Tier, scroll_from_controls, spinner_icon,
+    unavailable_name,
 };
 use crate::focus::{self, Mark, ReturnTo};
 use crate::host_text::{HostSentence, Line};
 use crate::layers::{self, Anchor, AnchoredDialog, Dialog, Dismissal, LayerId, Subject};
 use crate::theme::{self, metrics};
+use crate::ticker;
 
 /// How wide an anchored question may grow before its lines wrap: the old row menu panel's `max-width: 288px`.
 const ANCHORED_MAX_WIDTH: f32 = 288.;
@@ -830,10 +834,13 @@ pub struct Prompt<T: 'static> {
     answered: bool,
     /// A fallible answer's attempt is in flight: every answer is frozen until it settles.
     in_flight: bool,
+    /// The attempt whose progress reached a live label. Replace can move the same open
+    /// question between the sidebar and the session, giving that label a new ancestor.
+    announced_progress: Rc<Cell<Option<usize>>>,
     /// Why the last attempt failed and the first wording revision carrying that refusal.
     /// A later change to the live answer must not make an already shown refusal unseen again.
     reason: Option<(Line, u32)>,
-    /// How many attempts have failed, which makes each failure's reason a new element ([`Prompt::reason`]).
+    /// The number of failed attempts gives each refusal and each retry's progress a fresh element id.
     failures: usize,
     /// What held focus when an inline question opened, where an answer returns it. Layers keep their own.
     opener: Option<WeakFocusHandle>,
@@ -1043,6 +1050,62 @@ impl<T: Clone + 'static> Prompt<T> {
         cx.notify();
     }
 
+    /// Keep the announcement on the same element across spinner frames. Only a refusal allows a retry,
+    /// so the failure count already names the attempt (R-GYPW2).
+    fn progress(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::Stateful<gpui::Div>> {
+        self.in_flight.then(|| {
+            // A Replace question can outlive the row drawing it. Keep the turn only across
+            // consecutive frames that show progress in an active window, even if the row
+            // scrolls away and the prompt itself never gets another render.
+            let step = if ticker::is_active(window, cx) {
+                window
+                    .use_keyed_state(("prompt-spinner", cx.entity_id()), cx, |window, cx| {
+                        Spinner::start(window, cx)
+                    })
+                    .read(cx)
+                    .step(cx)
+            } else {
+                0
+            };
+            let ink = theme::color(theme::palette(cx).fg_1);
+            // The sidebar can measure a hidden row, keeping keyed state alive even
+            // when the label leaves the accessibility tree. Only paint spends the
+            // announcement. Later frames keep the words readable wherever the
+            // question moves (R-1QBY8).
+            let attempt = self.failures;
+            let live = window.is_a11y_active() && self.announced_progress.get() != Some(attempt);
+            let text = HostSentence::new(("prompt-progress-text", attempt)).text("Working…");
+            let mark = live.then(|| {
+                let announced = self.announced_progress.clone();
+                canvas(
+                    |_, _, _| (),
+                    move |_, (), _, _| announced.set(Some(attempt)),
+                )
+                .absolute()
+                .size_0()
+            });
+            div()
+                .id("prompt-progress")
+                .debug_selector(|| "prompt-progress".into())
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .text_size(metrics::TEXT_SM)
+                .text_color(ink)
+                .child(spinner_icon(step, px(12.), ink).debug_selector(|| "prompt-spinner".into()))
+                .child(if live {
+                    text.announced(Live::Polite)
+                } else {
+                    text
+                })
+                .children(mark)
+        })
+    }
+
     /// Why the last attempt failed, as the inline question draws it below its text and the centered one pinned above
     /// its answers: amber 12-pixel text, the old launcher's `.yolo-confirmation-error` (the centered question's look is
     /// a recorded deviation; see the module docs).
@@ -1240,6 +1303,7 @@ const REASON_STOP: &str = "Error details";
 
 impl<T: Clone + 'static> Render for Prompt<T> {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let progress = self.progress(window, cx);
         let palette = theme::palette(cx);
         if self.shown == Shown::Inline && self.answered {
             return div().into_any_element();
@@ -1345,7 +1409,7 @@ impl<T: Clone + 'static> Render for Prompt<T> {
             .collect();
         if self.shown == Shown::Inline {
             let answers = answers.into_iter().map(Button::help_below).collect();
-            return inline(self, answers, cx);
+            return inline(self, answers, progress, cx);
         }
         if self.shown == Shown::Anchored {
             // `.session-row-menu-panel.menu-prompt` and `.confirm-consequence`: 8 pixels of padding, 6 between
@@ -1417,6 +1481,10 @@ impl<T: Clone + 'static> Render for Prompt<T> {
             .children(self.link())
             .children(self.body.clone());
         let mut frame = DialogFrame::new("prompt", question.title.clone(), body, answers);
+        if let Some(progress) = progress {
+            // Pin the short line above the answers without adding the notices' scroll stop (R-73S9R).
+            frame = frame.footer_band(progress, false);
+        }
         if let Some(reason) = self.reason(cx) {
             // A long reason (a helm's own words) scrolls in its region, from the keyboard too, and leaves the answers
             // in view.
@@ -1585,8 +1653,8 @@ fn body_lines(lines: &[Line]) -> Vec<AnyElement> {
 }
 
 /// An inline question, as [`ask_inline`] draws it: the title, the summary and the lines, its link if it has one
-/// ([`Question::link`]), the reason the last attempt failed (amber, as the old launcher's `.yolo-confirmation-error`
-/// was), then the answers right-aligned 8 pixels apart (`.dialog-actions`), in the plain or the loud look (see the
+/// ([`Question::link`]), the running attempt's progress or the reason it failed (amber, as the old launcher's
+/// `.yolo-confirmation-error` was), then the answers right-aligned 8 pixels apart, in the plain or loud look (see the
 /// module docs). Escape inside it, the link included, is Cancel, and is taken even while an attempt is in flight (then
 /// it does nothing), so it never reaches the owning dialog.
 ///
@@ -1599,6 +1667,7 @@ fn body_lines(lines: &[Line]) -> Vec<AnyElement> {
 fn inline<T: Clone + 'static>(
     prompt: &Prompt<T>,
     answers: Vec<Button>,
+    progress: Option<gpui::Stateful<gpui::Div>>,
     cx: &mut Context<Prompt<T>>,
 ) -> gpui::AnyElement {
     let palette = theme::palette(cx);
@@ -1650,6 +1719,7 @@ fn inline<T: Clone + 'static>(
         }))
         .children(body_lines(&question.lines))
         .children(prompt.link())
+        .children(progress)
         .children(reason)
         .child(
             div()
@@ -1787,7 +1857,17 @@ impl<T: Clone + 'static> Inline<T> {
         cx: &mut Context<O>,
         changed: impl Fn(&mut O, &mut Context<O>) + 'static,
     ) -> gpui::Subscription {
-        cx.observe(&self.prompt, move |owner, _, cx| changed(owner, cx))
+        // Spinner ticks redraw this prompt. They must not also refresh the chat editor's
+        // lock and voice notices. Count failures to catch a refusal within the same update.
+        let state = |p: &Prompt<T>| (p.answered, p.in_flight, p.failures);
+        let mut previous = state(self.prompt.read(cx));
+        cx.observe(&self.prompt, move |owner, prompt, cx| {
+            let current = state(prompt.read(cx));
+            if previous != current {
+                previous = current;
+                changed(owner, cx);
+            }
+        })
     }
 
     /// Run `then` once, when the question closes by an answer (Cancel included). It runs after the question has given
@@ -2360,6 +2440,7 @@ fn build<T: Clone + 'static>(
         body,
         answered: false,
         in_flight: false,
+        announced_progress: Rc::default(),
         reason: None,
         failures: 0,
         opener: None,

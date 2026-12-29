@@ -2,7 +2,7 @@
 summary = "The prompt: the one way to ask a question; answers act on the frozen value the question showed; centered, anchored and inline presentations; fallible answers."
 depends = ["crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/focus","crates/gui/farhelm-gui/src/layers","crates/gui/farhelm-gui/src/store"]
 implements = ["destructive-consent","keyboard-focus","desktop-chrome-and-ui","helm-connection"]
-implements_rules = ["R-07RYQ","R-2PHC8","R-2743Q","R-M0DN7","R-HGHZ2","R-1QBY8","R-V6G9Y","R-W3WBW","R-G2CDR","R-5BEXS"]
+implements_rules = ["R-07RYQ","R-2PHC8","R-2743Q","R-M0DN7","R-HGHZ2","R-1QBY8","R-V6G9Y","R-W3WBW","R-G2CDR","R-5BEXS","R-4WW0S"]
 
 [[owns]]
 path = "crates/gui/farhelm-gui/src/prompt_tests.rs"
@@ -104,10 +104,11 @@ never on what is current when the answer arrives.
 **Fallible answers**
 
 - R-GYPW2: An answer that can fail keeps its question open and all answers frozen until it reports (except R-PT006).
-  Success closes the question. Failure shows the reason in the question, re-arms Cancel at once and the other answers
-  once the reason is on screen (R-45WFZ), except that an answer leaving it unknown whether its action took effect may
-  close it instead (R-D49ES), and a refused sandbox removal that offers to forget the entry (R-ZSN74) is replaced by
-  that question (R-TRBNN).
+  While it waits, a spinner and "Working…" appear above the answers. The line takes no input, focus or keyboard scroll
+  stop. Screen readers announce it politely once per attempt. Success closes the question. Failure shows the reason in
+  the question, re-arms Cancel at once and the other answers once the reason is on screen (R-45WFZ), except that an
+  answer leaving it unknown whether its action took effect may close it instead (R-D49ES), and a refused sandbox removal
+  that offers to forget the entry (R-ZSN74) is replaced by that question (R-TRBNN).
 - R-TRBNN: Remove and confirmed **Forget this host** keep their questions open for timely refusals. A sandbox refusal
   offering to forget the entry replaces the question unless the user moved on (R-ZSN74). A continuing answer closes its
   question and clears the associated earlier Remove refusal. SSH Remove and confirmed Forget show neutral progress until
@@ -525,7 +526,13 @@ closing, so its answer cannot act a second time on what the first left: the conf
 answer that leaves it unknown whether the import committed, and Settings reports that on its page (R-D49ES, R-5YFKT). A
 refused sandbox removal that offers to forget the entry (R-ZSN74) is replaced by that question (R-TRBNN).
 
+While an attempt is out, the question shows a spinner beside "Working…" above the answers. A screen reader announces the
+words politely once per attempt, even when a retry says the same thing. The line takes no input, focus or keyboard
+scroll stop and goes away when the attempt settles.
+
 enforced_by: test:crates/gui/farhelm-gui/src/prompt_tests.rs::a_failing_answer_keeps_its_question_up_with_the_reason,
+test:crates/gui/farhelm-gui/src/prompt_tests.rs::a_question_shows_progress_once_per_attempt,
+test:crates/gui/farhelm-gui/src/prompt_tests.rs::a_retained_question_only_animates_while_drawn,
 test:crates/gui/farhelm-gui/src/prompt_tests.rs::a_failing_confirming_answer_keeps_a_centered_question_up_with_the_reason,
 test:crates/gui/farhelm-gui/src/hosts/environment_tests.rs::a_sandbox_no_key_can_confirm_is_forgotten_only_after_a_second_question
 

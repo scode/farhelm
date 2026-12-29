@@ -2,7 +2,7 @@
 //! a question starts and how it is answered, cancelled and closed, how its summary and its title draw a host value,
 //! the anchored question asked beside its control (with its text capped, so a huge title cannot push the answers off
 //! the window), the inline question drawn inside its owner's dialog (R-V6G9Y's YOLO confirmation in the launcher), the
-//! answer whose action can fail, which keeps its question up with the reason, the debug build's refusal of an option
+//! answer that shows progress and keeps its question up on failure, the debug build's refusal of an option
 //! the question's presentation ignores, a body the feature draws (the host setup confirmation's plan) with the dialog
 //! frame's tile, note and width, a link that opens without answering (R-1FQYB's sandbox question linking Tensorlake
 //! pricing), the bulk question's needs (rewording in place, warnings above the rows and a keyboard scroll stop),
@@ -1655,6 +1655,129 @@ fn a_questions_own_words_reach_a_screen_reader_however_it_is_asked(cx: &mut Test
     let (cx, launcher) = open_launcher(cx);
     let _inline = ask_inline_in(cx, &launcher, asked("inline"), &Ran::default());
     assert_read(cx, "inline");
+}
+
+/// Read the frame that just painted. The usual announcement helper requests another
+/// frame, which would hide both a missed first announcement and a repeat on remount.
+fn check_progress_label(cx: &mut VisualTestContext, id: &str, live: bool) -> String {
+    let tree = crate::test_support::accessibility_tree(cx);
+    let node = tree
+        .iter()
+        .find(|node| node["element_id"] == id)
+        .expect("progress label");
+    let aria = &node["aria"];
+    assert_eq!(aria["value"], "Working…");
+    assert_eq!(aria["role"], "Label");
+    if live {
+        assert_eq!(aria["live"], "Polite");
+    } else {
+        assert!(matches!(aria["live"].as_str(), None | Some("Off")));
+    }
+    node["accesskit_id"].as_str().unwrap().to_owned()
+}
+
+/// A host removal can wait 20 seconds. Both a centered confirmation and an inline extra answer
+/// must show progress for the whole wait without making a screen reader repeat it on every tick.
+/// A refusal replaces the line, a retry announces it again and success removes it (R-GYPW2).
+#[gpui::test]
+fn a_question_shows_progress_once_per_attempt(cx: &mut TestAppContext) {
+    use crate::test_support::drawn;
+    use crate::ticker;
+
+    let (cx, launcher) = open_launcher(cx);
+    cx.simulate_accessibility_activation();
+    let (ran, attempts): (Ran, Attempts) = Default::default();
+    // This fixture has no other animation. The ticker prunes dropped handles on its next wake.
+    let spinners = |cx: &mut VisualTestContext| {
+        advance(cx, ticker::TICK);
+        show_next_frame(cx);
+        cx.update(|_, cx| ticker::animation_subscribers(cx))
+    };
+    let progress = |cx: &mut VisualTestContext, id: &str, live| {
+        let node = check_progress_label(cx, id, live);
+        assert!(painted_in_question(cx).iter().any(|s| s == "Working…"));
+        assert!(drawn(cx, "prompt-spinner"));
+        assert!(!drawn(cx, "prompt-notices-stop"));
+        assert!(bounds(cx, "prompt-progress").bottom() <= bounds(cx, "prompt-confirm").top());
+        node
+    };
+    let exercise = |cx: &mut VisualTestContext, answer| {
+        assert_eq!(spinners(cx), 0, "the premise: nothing else animates");
+        assert!(!drawn(cx, "prompt-progress"));
+        click(cx, answer);
+        assert_eq!(attempts.borrow().len(), 1);
+        let first = progress(cx, "prompt-progress-text-0", true);
+        assert_eq!(spinners(cx), 1);
+        assert_eq!(progress(cx, "prompt-progress-text-0", false), first);
+        cx.deactivate_window();
+        redraw(cx);
+        assert_eq!(spinners(cx), 0, "inactive windows need no ticks");
+        assert_eq!(progress(cx, "prompt-progress-text-0", false), first);
+        cx.update(|window, _| window.activate_window());
+        redraw(cx);
+        assert_eq!(spinners(cx), 1);
+        settle_attempt(
+            cx,
+            &attempts,
+            Some(HostSentence::new("prompt-reason").text("Busy")),
+        );
+        assert_eq!(spinners(cx), 0);
+        assert!(drawn(cx, "prompt-refusal"));
+        assert!(!drawn(cx, "prompt-progress"));
+        click(cx, answer);
+        assert_eq!(attempts.borrow().len(), 1);
+        assert_ne!(progress(cx, "prompt-progress-text-1", true), first);
+        assert!(!drawn(cx, "prompt-refusal"));
+        assert_eq!(spinners(cx), 1);
+        settle_attempt(cx, &attempts, None);
+        assert_eq!(spinners(cx), 0);
+        assert!(!drawn(cx, "prompt-progress"));
+    };
+
+    let inline = ask_inline_in(cx, &launcher, yolo(&ran, &attempts), &ran);
+    exercise(cx, "prompt-alternative-1");
+    assert!(!cx.update(|_, cx| inline.is_open(cx)));
+    let layer = ask_removal(cx, None, &ran, &attempts);
+    exercise(cx, "prompt-confirm");
+    assert!(!is_open(cx, layer));
+}
+
+/// Replace keeps the question even when its row scrolls away. Its observers need the busy
+/// and settled states, never spinner ticks. A hidden question needs no animation at all.
+/// Returning to that row must expose the status without announcing the same attempt twice.
+#[gpui::test]
+fn a_retained_question_only_animates_while_drawn(cx: &mut TestAppContext) {
+    use crate::test_support::accessible_node;
+    use crate::ticker;
+
+    const TEXT: &str = "prompt-progress-text-0";
+    let (cx, launcher) = open_launcher(cx);
+    cx.simulate_accessibility_activation();
+    let (ran, attempts): (Ran, Attempts) = Default::default();
+    let inline = ask_inline_in(cx, &launcher, yolo(&ran, &attempts), &ran);
+    let changes = cx.update(|_, cx| {
+        cx.new(|cx| {
+            inline.observe(cx, |count, _| *count += 1).detach();
+            0_usize
+        })
+    });
+    click(cx, "prompt-alternative-1");
+    check_progress_label(cx, TEXT, true);
+    advance(cx, ticker::TICK * 3);
+    assert_eq!(cx.update(|_, cx| ticker::animation_subscribers(cx)), 1);
+    assert_eq!(cx.update(|_, cx| *changes.read(cx)), 1);
+    launcher.question.replace(None);
+    redraw(cx);
+    advance(cx, ticker::TICK);
+    assert!(cx.update(|_, cx| inline.in_flight(cx)));
+    assert_eq!(cx.update(|_, cx| ticker::animation_subscribers(cx)), 0);
+    assert!(accessible_node(cx, TEXT).is_none());
+    launcher.question.replace(Some(inline));
+    redraw(cx);
+    check_progress_label(cx, TEXT, false);
+    assert!(painted_in_question(cx).iter().any(|s| s == "Working…"));
+    settle_attempt(cx, &attempts, None);
+    assert_eq!(cx.update(|_, cx| *changes.read(cx)), 2);
 }
 
 /// Why this matters: the reason appears while the question looks much as before, so someone who cannot see it would not
