@@ -389,10 +389,11 @@ there is no previous status to retain after that supervisor restarts.
 An `unknown` marked authoritative (`crates/farhelm-proto`, R-8F034) is the supervisor's answer for an agent whose host
 it refused for good (`crates/farhelm-supervisor/src/direct_agent`, R-N0Z5E), for a session with an unreadable later host
 or launch folder (R-6EKEX), or for a later launch of a directly integrated agent awaiting its first state (R-N0Z5E). The
-last ends once that agent reports or its host is found gone. An unknown due only to the unreadable launch folder ends
-when it can be read again (R-WQRM7). For the others, the supervisor looks again at its next start. It replaces a cached
-`exited` like any definite status would, and the flags with it, so the row's Delete asks before ending an agent that may
-still run. (Uninstall reads the live listing, never this cache: R-K8PV2.)
+last ends once that agent reports or its host is found gone, or if the supervisor restarts again before it reports. Only
+memory holds the record of that outstanding first report (R-N0Z5E, R-A2A3P). An unknown due only to the unreadable
+launch folder ends when it can be read again (R-WQRM7). For the others, the supervisor looks again at its next start. It
+replaces a cached `exited` like any definite status would, and the flags with it, so the row's Delete asks before ending
+an agent that may still run. (Uninstall reads the live listing, never this cache: R-K8PV2.)
 
 enforced_by: test:crates/farhelm-helm/src/session_cache.rs::only_a_provisional_unknown_keeps_the_previous_status,
 test:crates/farhelm-helm/src/session_cache.rs::provisional_reply_preserves_background_work_and_gaps,

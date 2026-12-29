@@ -192,13 +192,13 @@ failure report not yielded to a user Stop, or a cached launch error, R-N0Z5E, R-
 that is not closed cannot say that the agent ended (its host neither read nor found gone, or its connection lost before
 an exit was witnessed), a durably recorded Exited does not count (one from before a restart of the computer does): the
 session reads provisional Unknown and keeps the recorded stop annotation (R-N0Z5E). A later launch's Unknown is
-authoritative until the runtime restores its first state or finds the host gone (R-N0Z5E). A session never opened is
-also how a user's Stop during startup ends the agent, which the runtime cannot see, so that one report yields to a
-recorded Stop and the session is Exited with the stop's annotation (R-158VX); a report the run gave before the Stop
-ranks as usual. A run that fails on a conversation clear, its new conversation unguarded
-(`crates/farhelm-supervisor/src/direct_agent`, R-BWGME), had opened its session: its report is never the never-opened
-one, so it ranks as usual too. A clear is no startup. The clear itself leaves the root idle. Background work still
-counts (R-N0Z5E).
+authoritative in memory until the runtime restores its first state or finds the host gone. A second cold supervisor
+restart before that first state makes Unknown provisional (accepted gap, R-N0Z5E). A session never opened is also how a
+user's Stop during startup ends the agent, which the runtime cannot see, so that one report yields to a recorded Stop
+and the session is Exited with the stop's annotation (R-158VX); a report the run gave before the Stop ranks as usual. A
+run that fails on a conversation clear, its new conversation unguarded (`crates/farhelm-supervisor/src/direct_agent`,
+R-BWGME), had opened its session: its report is never the never-opened one, so it ranks as usual too. A clear is no
+startup. The clear itself leaves the root idle. Background work still counts (R-N0Z5E).
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_later_direct_host_needs_only_one_probe_before_its_first_status,

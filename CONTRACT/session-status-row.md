@@ -539,6 +539,14 @@ holds for a directly integrated agent found after a restored backup until it rep
 The same holds while an unreadable launch folder leaves an ended or unanswered session unknown, until it can be read
 again (R-6EKEX).
 
+Accepted gap: if the supervisor restarts again before a chat launched after the backup reports its first status, it
+loses the in-memory record that the chat owes that report. As with a refused host after restart, the session merely
+awaits status until the host reports or is confirmed gone. That provisional state alone neither clears a cached backup
+status nor forces Delete or Replace to ask when Skip session confirmations is on. A helm that was offline and missed the
+first restart's authoritative Unknown can therefore keep showing the status it cached from the backup (R-PR742).
+Restoring an older supervisor database is unsupported manipulation of Farhelm-owned state and does not warrant a SQLite
+schema migration.
+
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::launch_directory_recovery_moves_only_the_unknown_terminal,
 test:crates/gui/farhelm-gui/src/session_list/row_tests.rs::an_unclassified_row_draws_no_status_until_a_push_classifies_it,

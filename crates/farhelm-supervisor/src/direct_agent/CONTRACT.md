@@ -633,11 +633,12 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
   after exit; provisional Unknown while an open runtime cannot tell whether the agent runs, a recorded exit included,
   unless a failure, an interruption or an exit from before a restart of the computer is recorded, or its core witnessed
   the exit; Unknown while closed without permanent refusal unless a durable exit, interruption or failure is recorded;
-  and authoritative Unknown once refused for good or until a later launch found after a restore first reports, unless
-  Error applies (a gone host reads Exited); Stop while starting, `agent_ended`, and R-BDDCN precedence in detail). A
-  pending permission or blocking form takes precedence over Running. Report confirmed background work separately even
-  while Waiting (accepted Codex child-permission gap in detail), and incomplete coverage separately again. After a
-  failed start send only Codex refusals and targeted containment interrupts (detail).
+  and authoritative Unknown once refused for good or until a later launch found after a restore first reports (in
+  memory, second-restart gap in detail), unless Error applies (a gone host reads Exited); Stop while starting,
+  `agent_ended`, and R-BDDCN precedence in detail). A pending permission or blocking form takes precedence over Running.
+  Report confirmed background work separately even while Waiting (accepted Codex child-permission gap in detail), and
+  incomplete coverage separately again. After a failed start send only Codex refusals and targeted containment
+  interrupts (detail).
 - R-KS6WW: `terminal_missing` is set once nothing serves the agent's host or no runtime runs for it.
 - R-8SQ2T: Stdout closing with no exit within five seconds is an Error quoting stderr, unless the run already failed;
   stderr closing is not; while starting, up to 40 nonblank stderr lines show as checkout-preparation notices, and
@@ -828,6 +829,11 @@ A runtime started for a launch later than the restored row's (R-HQJ57, R-BQ832, 
 until it restores its first state or finds the host gone. This drops the backup's status at once. Later disconnects are
 provisional. A recorded failure or Interrupted still shows, as does, while the runtime is not closed, an exit that core
 witnessed. A closed runtime's own core exit is unattributed per R-1PMHJ, so only a durable exit still shows.
+
+Accepted gap: the supervisor remembers only in memory that a launch after the backup awaits its first state. A second
+cold supervisor restart before that report returns the session to provisional Unknown until the host reports or is
+confirmed gone, as for refused hosts on restart (R-A2A3P). Restoring an older supervisor database is unsupported
+manipulation of Farhelm-owned state and does not warrant a schema migration.
 
 A durable exit alone does not show while a runtime that is not closed cannot say that the agent ended, as after a
 supervisor restart: nobody has read that process, and an earlier refusal of it is not remembered. The session reads

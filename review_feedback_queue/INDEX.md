@@ -121,10 +121,6 @@ consequences.
   available while the mouse is down, releasing Replace can delete the session and its new resume link without a fresh
   press.
 
-- [`trailing-second-cold-supervisor-start-restored.md`](trailing-second-cold-supervisor-start-restored.md) — With Skip
-  session confirmations enabled, a second supervisor start can let Delete end a restored chat without the promised
-  warning before that chat has reported its first status.
-
 - [`trailing-recovered-chat-restart-stop-newly.md`](trailing-recovered-chat-restart-stop-newly.md) — A chat that starts
   background work while Restart is checking its saved conversation can have that work stopped without permission.
 

@@ -486,24 +486,6 @@
   the spec and add tests.
 - Execution: planned in `plans/queue/replace-readonly-prompt-box.md`
 
-## trailing-second-cold-supervisor-start-restored.md
-
-- Outcome: `fix spec`
-- Assessment: Confirmed on main (`2f226eacb`) by reading
-  `crates/farhelm-supervisor/src/service/core/direct_agents.rs:679-705`,
-  `service/core.rs:8035-8038, 8204-8231, 16189-16282`, `service/status.rs:893-898`, `session_cache.rs:141-149`, and
-  `session_list/delete.rs:422-459`, not run live. Because `LaunchRecovery::AwaitingFirstState` is in-memory only, a
-  second cold supervisor restart before a restored post-backup chat reports status drops the mandatory-confirmation flag
-  under Skip session confirmations (while stale `Exited` remains server-guarded). Bucket: `highest`.
-- Decision: Maintainer chose "Accept a second supervisor restart before first status in the specification" (`fix spec`)
-  on 2026-12-28. Update `CONTRACT/session-status-row.md` R-A2A3P and
-  `crates/farhelm-supervisor/src/direct_agent/CONTRACT.md` R-N0Z5E.
-- Completion criteria: Explicitly accept in R-A2A3P and R-N0Z5E that if the supervisor restarts a second time before a
-  restored post-backup chat reports its first status, the session reverts to ordinary waiting-for-status until it
-  reports or is confirmed gone, with its rationale (matching refused hosts on restart; restoring a supervisor database
-  is unsupported manipulation of Farhelm-owned state and does not warrant a persistent SQLite schema migration).
-- Execution: planned in `plans/queue/highest-triage-spec-clarifications.md`
-
 ## trailing-recovered-chat-restart-stop-newly.md
 
 - Outcome: `fix spec`
