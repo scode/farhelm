@@ -63,7 +63,7 @@ the environments-sandbox-sessions part.
   deleted, a failed deletion waiting for Retry included (even with the supervisor unreachable); **Resume** is in the
   menu and the suspended row.
 - R-0QQ0X: Suspend asks first unless the host is connected and a complete, fresh listing rules out work, including
-  background work (Stop and suspend exception in detail).
+  background work (Stop and suspend exception and accepted Codex child-permission gap in detail).
 - R-D008V: The Suspend confirmation is titled **Suspend <host>?** with Cancel and Suspend in the footer; close, Escape
   and Cancel dismiss without suspending.
 - R-HBM0E: Suspension preserves running processes and sessions; the card over a session on a suspended standalone host
@@ -343,11 +343,13 @@ completely. Suspending without asking requires a connected host after the activi
 conclusive non-working statuses. A connected host with a pending or failed session refresh still asks. An offline or
 unknown host asks even when its cached listing is empty.
 
-Confirmed background work counts even while a direct agent is Waiting. Uncertainty about child activity still asks, even
-when the parent reads Idle. Stop and suspend exempts only the clicked session's confirmed work on a fresh reading. In
-bulk this applies per host to each eligible marked session whose Stop allows ending a running agent. Skipped rows,
-Unknown, stale status or incomplete child reports even on a target, every other session and the connection and listing
-checks still count (R-N0VYH). An Idle session with complete observations does not by itself trigger the question.
+Confirmed background work counts even while a direct agent is Waiting. In Codex (Farhelm), when only a child awaits
+permission, an active main turn can read Waiting without confirmed background work. That turn alone does not trigger the
+Suspend question (accepted gap under R-SCEC9 and R-ZHVGQ). Uncertainty about child activity still asks, even when the
+parent reads Idle. Stop and suspend exempts only the clicked session's confirmed work on a fresh reading. In bulk this
+applies per host to each eligible marked session whose Stop allows ending a running agent. Skipped rows, Unknown, stale
+status or incomplete child reports even on a target, every other session and the connection and listing checks still
+count (R-N0VYH). An Idle session with complete observations does not by itself trigger the question.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/hosts/environment_tests.rs::suspend_goes_at_once_when_every_session_there_is_idle,

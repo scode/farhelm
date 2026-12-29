@@ -35,11 +35,11 @@ part.
 
 **Asking before Restart**
 
-- R-ZHVGQ: Restart asks before stopping work, including confirmed background work while Waiting. It needs no stop
-  confirmation for an idle, merely waiting or unknown live agent. A recovered chat found working still needs consent.
-  Resuming an active or unknown Codex (Farhelm) goal always needs separate consent (R-D5TWK). Help for Restart, Restart
-  with and bulk Restart explains that Restart can stop background jobs even when the agent is idle or has exited, and
-  leaves separate terminal tabs running.
+- R-ZHVGQ: Restart asks before stopping work, including confirmed background work while Waiting (accepted Codex
+  child-permission gap in detail). It needs no stop confirmation for an idle, merely waiting or unknown live agent. A
+  recovered chat found working still needs consent. Resuming an active or unknown Codex (Farhelm) goal always needs
+  separate consent (R-D5TWK). Help for Restart, Restart with and bulk Restart explains that Restart can stop background
+  jobs even when the agent is idle or has exited, and leaves separate terminal tabs running.
 - R-2AHS7: The supervisor rechecks the agent and its background work before stopping, including on a recovered chat. If
   work started after an unconfirmed click and is still in progress, the supervisor refuses Restart. Check the goal
   separately (R-D5TWK).
@@ -281,6 +281,12 @@ that Restart can stop jobs the agent started (R-6EZDQ), even jobs that outlived 
 keep running (R-RS0C3). This adds no confirmation.
 
 Accepted gap: harnesses with weak activity detection may restart a busy agent unasked; that cost is accepted.
+
+Accepted gap: in Codex (Farhelm), when only a subagent awaits permission and no other subagent or command from an
+earlier turn is running, the session reads Waiting without confirmed background work. The main turn can still be working
+or taking steering input (R-N0Z5E, R-SCEC9). That work alone does not prompt for confirmation on Stop, Restart or
+Suspend or prevent automatic suspension. Tracking the main turn independently across checks for confirmed and uncertain
+work would add disproportionate complexity.
 
 Why: a prompt shown on every live agent gets clicked through unread.
 
