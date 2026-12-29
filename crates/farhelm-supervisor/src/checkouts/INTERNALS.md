@@ -27,7 +27,7 @@ scheduler, the guarded build and spare publication. The code lives in `crates/fa
 - R-VSHMY: The shim takes the preparation lock first, then a blocking flock on the permanent `<name>.lock`, and resolves
   the selected cache generation under that flock; both descriptors are close-on-exec.
 - R-YWKBP: The cache fetch names the bare cache with `--git-dir`, so a `safe.bareRepository=explicit` policy stays in
-  force (the visible command sequence in detail).
+  force (the visible command sequence in detail). Only direct launches add `--quiet` to the fetch.
 - R-YJK2A: Command-line refspecs keep the cache to branches and tags and write no remote configuration.
 - R-F9B9M: Only the clone disables commit-graph reads, a workaround for Git before 2.55.0 that can go once Git 2.55 is
   the minimum.
@@ -101,7 +101,7 @@ scheduler, the guarded build and spare publication. The code lives in `crates/fa
 - R-HQY29: The shim moves `.git` first, then each other entry, with directory-relative no-replace renames, keeping the
   allocated folder itself.
 - R-N5ZT0: After the move, the shim fast-forwards in the final folder, then runs the post-clone command and publishes
-  Ready.
+  Ready. For directly integrated agents, the merge uses `--quiet`.
 
 **Scheduling background attempts**
 
@@ -207,7 +207,13 @@ git -c gc.auto=0 -c maintenance.auto=false --git-dir <cache> fetch --prune <http
 git -c core.commitGraph=false -c gc.auto=0 -c maintenance.auto=false clone --reference <cache> --dissociate -- <https url> <cwd>
 ```
 
-enforced_by: test:crates/farhelm-supervisor/src/launch.rs::d2_real_git_prepares_checkout_with_explicit_bare_policy,
+For a directly integrated agent the fetch also passes `--quiet`, so the names of branches and tags don't clutter startup
+notices (R-8SQ2T, R-20EX4). Git's errors still print. A background spare build's fetch does not change (R-W6W7S).
+
+enforced_by:
+test:crates/farhelm/tests/spare_builder.rs::spare_builder_cli_real_clone_scrubs_after_login_and_dissociates,
+test:crates/farhelm-supervisor/src/launch.rs::direct_cache_fetch_is_quiet,
+test:crates/farhelm-supervisor/src/launch.rs::d2_real_git_prepares_checkout_with_explicit_bare_policy,
 test:crates/farhelm-supervisor/src/launch.rs::d1_fake_git_hook_agent_run_in_order_with_exact_argv
 
 ### R-YJK2A: The cache holds only branches and tags
@@ -483,12 +489,16 @@ Beyond R-N2WX2: the shim runs
 `git -c gc.auto=0 -c maintenance.auto=false merge --ff-only --no-verify-signatures <full tracking ref>` in the final
 allocated folder. Interrupted or failed preparations stay non-restartable under the existing preparation state rule.
 
+For a directly integrated agent the merge also passes `--quiet`, so its diffstat does not clutter startup notices
+(R-P0G71). Git's errors still print.
+
 A user's `merge.verifySignatures` setting is therefore not applied to this step. It completes a clone, and an ordinary
 clone doesn't apply that setting either.
 
 Why: so changed-file filters and `post-merge` see the final path.
 
-enforced_by: test:crates/farhelm-supervisor/src/launch.rs::spare_take_ignores_the_merge_signature_setting,
+enforced_by: test:crates/farhelm-supervisor/src/launch.rs::direct_spare_update_is_quiet,
+test:crates/farhelm-supervisor/src/launch.rs::spare_take_ignores_the_merge_signature_setting,
 test:crates/farhelm-supervisor/src/launch.rs::spare_take_updates_refs_filters_and_hooks_in_final_folder,
 test:crates/farhelm-supervisor/src/launch.rs::spare_take_final_merge_failure_retains_checkout_and_refuses_restart
 

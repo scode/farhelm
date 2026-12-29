@@ -2,6 +2,12 @@
 
 Read before changing or removing a cited rule; nothing here is a current rule.
 
+## Chat diagnostics
+
+- 2026-12-29 (R-YWKBP, R-E3XBD, R-N5ZT0) A direct session spends the same limited transcript space on Git progress and
+  checkout failures. Quiet fetches and fast-forwards leave room for failures. Background builds and terminal sessions
+  keep their usual output.
+
 ## Protocol and schema changes
 
 - undated (R-79WVS): supervisor schema 18 added the checkout registry, memberships, origin provenance and preparation

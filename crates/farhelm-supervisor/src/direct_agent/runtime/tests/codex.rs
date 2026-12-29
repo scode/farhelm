@@ -1205,7 +1205,7 @@ fn an_ended_legacy_session_withdraws_its_pick() {
         }
         // Today's exit withdraws the pick, so put back what the older
         // supervisor would have saved with the same exit.
-        core.on_exited(ChildExit::Code(0), 1500);
+        core.on_exited(ChildExit::Code(0), 1500, false);
         let mut body = core.checkpoint_body();
         assert!(body.runtime.exit.is_some());
         body.driver["settings"] = settings;

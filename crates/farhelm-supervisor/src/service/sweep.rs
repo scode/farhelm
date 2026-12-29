@@ -1886,6 +1886,30 @@ pub(crate) async fn reap_process_tree_with_podman_deadline(
     target: &SweepTarget,
     podman_deadline: Option<tokio::time::Instant>,
 ) -> anyhow::Result<Reaped> {
+    reap_process_tree_on_start(
+        scopes,
+        units,
+        roots,
+        session_id,
+        target,
+        podman_deadline,
+        || {},
+    )
+    .await
+}
+
+/// A failed reap can still have signalled the agent. Notify callers
+/// once all roots have passed preflight, before any cleanup can cause
+/// an exit, including on the path that never needs a portable sweep.
+pub(super) async fn reap_process_tree_on_start(
+    scopes: &crate::scope::ScopeManager,
+    units: ScopeUnits,
+    roots: impl IntoIterator<Item = (u32, u64)>,
+    session_id: &str,
+    target: &SweepTarget,
+    podman_deadline: Option<tokio::time::Instant>,
+    on_start: impl FnOnce(),
+) -> anyhow::Result<Reaped> {
     let hangup_main = units.hangup_main;
     #[cfg(all(test, target_os = "linux"))]
     let (units, sweep_error) = {
@@ -1899,6 +1923,7 @@ pub(crate) async fn reap_process_tree_with_podman_deadline(
         roots,
         session_id,
         podman_deadline,
+        on_start,
         |roots| async move {
             kill_process_tree(roots, session_id, target, hangup_main).await?;
             #[cfg(all(test, target_os = "linux"))]
@@ -1942,6 +1967,7 @@ async fn reap_process_tree_with_sweep<F, Fut>(
     roots: impl IntoIterator<Item = (u32, u64)>,
     session_id: &str,
     _podman_deadline: Option<tokio::time::Instant>,
+    on_start: impl FnOnce(),
     sweep: F,
 ) -> anyhow::Result<Reaped>
 where
@@ -1957,6 +1983,7 @@ where
     for identity in roots {
         validated.extend(validate_root_identity(Some(identity), session_id)?);
     }
+    on_start();
 
     if units.recorded.is_empty() && units.derived.is_empty() {
         debug!(
@@ -3056,6 +3083,7 @@ mod tests {
             None,
             &session_id,
             None,
+            || {},
             |_| async { Err(OutOfReach::new([(4242, 1)]).expect("a survivor").into()) },
         )
         .await
@@ -3081,6 +3109,7 @@ mod tests {
             None,
             &id,
             None,
+            || {},
             |_| async { Err(OutOfReach::new([(4242, 1)]).unwrap().into()) },
         )
         .await
@@ -3643,8 +3672,16 @@ mod tests {
     #[farhelm_testtrace::test]
     async fn complete_confirmed_scopes_never_invoke_the_portable_sweep() {
         let session = uuid::Uuid::new_v4().to_string();
-        let scopes =
-            crate::scope::ScopeManager::fake_vanishing_after_signal("SIGTERM", Arc::new(|_| {}));
+        // The runtime needs to know about a user exit before a scope
+        // signal, even if the portable fallback never runs.
+        let started = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let observed = started.clone();
+        let scopes = crate::scope::ScopeManager::fake_vanishing_after_signal(
+            "SIGTERM",
+            Arc::new(move |_| {
+                assert!(observed.load(std::sync::atomic::Ordering::SeqCst));
+            }),
+        );
         let mut units = ScopeUnits::recorded(crate::scope::unit_name(&session, 0));
         units.extend_tab(
             crate::scope::tab_unit_name(&session, &uuid::Uuid::new_v4().to_string()),
@@ -3656,6 +3693,7 @@ mod tests {
             None,
             &session,
             Some(tokio::time::Instant::now()),
+            || started.store(true, std::sync::atomic::Ordering::SeqCst),
             |_| async { panic!("confirmed containment must not read the process table") },
         )
         .await
@@ -3682,6 +3720,7 @@ mod tests {
             None,
             &session,
             None,
+            || {},
             |_| async { anyhow::bail!("portable fallback reached") },
         )
         .await
@@ -3714,12 +3753,17 @@ mod tests {
                 );
             }
             units.normalize();
-            let error =
-                reap_process_tree_with_sweep(&scopes, units, None, &session, None, |_| async {
-                    anyhow::bail!("portable fallback reached")
-                })
-                .await
-                .expect_err("an uncontained target requires the sweep");
+            let error = reap_process_tree_with_sweep(
+                &scopes,
+                units,
+                None,
+                &session,
+                None,
+                || {},
+                |_| async { anyhow::bail!("portable fallback reached") },
+            )
+            .await
+            .expect_err("an uncontained target requires the sweep");
             assert_eq!(error.to_string(), "portable fallback reached");
         }
         let scopes =
@@ -3728,9 +3772,15 @@ mod tests {
             crate::scope::tab_unit_name(&session, &uuid::Uuid::new_v4().to_string()),
             false,
         );
-        let error = reap_process_tree_with_sweep(&scopes, units, None, &session, None, |_| async {
-            anyhow::bail!("portable fallback reached")
-        })
+        let error = reap_process_tree_with_sweep(
+            &scopes,
+            units,
+            None,
+            &session,
+            None,
+            || {},
+            |_| async { anyhow::bail!("portable fallback reached") },
+        )
         .await
         .expect_err("a guessed tab scope cannot suppress the sweep");
         assert_eq!(error.to_string(), "portable fallback reached");
@@ -3753,6 +3803,7 @@ mod tests {
             Some(root),
             &session,
             None,
+            || {},
             |roots| async move {
                 assert_eq!(roots, vec![root]);
                 anyhow::bail!("portable fallback reached")
@@ -4511,9 +4562,15 @@ mod tests {
         let scopes = crate::scope::ScopeManager::fake_reprobing(false, false, Arc::new(|_| {}));
         let mut units = ScopeUnits::recorded(None);
         units.extend_tab(Some(tab.clone()), true);
-        let error = reap_process_tree_with_sweep(&scopes, units, None, &session, None, |_| async {
-            Ok(())
-        })
+        let error = reap_process_tree_with_sweep(
+            &scopes,
+            units,
+            None,
+            &session,
+            None,
+            || {},
+            |_| async { Ok(()) },
+        )
         .await
         .expect_err("the recorded tab scope can still contain survivors");
         assert!(error.to_string().contains(&tab), "{error:#}");

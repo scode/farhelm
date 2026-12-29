@@ -3557,6 +3557,7 @@ fn clone_with_repo_cache(
         &preparation.clone_url,
         Path::new(&preparation.cwd),
         CacheCleanup::Defer,
+        spec.protocol_stdio,
         || git_preparation_command(spec),
         || Ok(()),
     )
@@ -3596,6 +3597,7 @@ pub(crate) fn clone_from_repo_cache(
     clone_url: &str,
     target: &Path,
     cleanup: CacheCleanup,
+    quiet: bool,
     mut make_git: impl FnMut() -> std::process::Command,
     verify_target_after_lock: impl FnOnce() -> Result<(), String>,
 ) -> Result<(), String> {
@@ -3605,7 +3607,7 @@ pub(crate) fn clone_from_repo_cache(
             crate::repo_cache::acquire(cache).map_err(|e| format!("could not lock cache: {e}"))?;
         verify_target_after_lock()?;
         let physical = crate::repo_cache::refresh(cache, &lock, |path| {
-            init_and_fetch(path, clone_url, cleanup, &mut make_git)
+            init_and_fetch(path, clone_url, cleanup, quiet, &mut make_git)
                 .map_err(|detail| format!("{}: {detail}", path.display()))
         })?;
 
@@ -3636,6 +3638,7 @@ fn init_and_fetch(
     physical: &Path,
     clone_url: &str,
     cleanup: CacheCleanup,
+    quiet: bool,
     make_git: &mut impl FnMut() -> std::process::Command,
 ) -> Result<(), String> {
     let mut init = make_git();
@@ -3649,8 +3652,13 @@ fn init_and_fetch(
         CacheCleanup::Defer => fetch.args(NO_AUTO_GIT_CLEANUP),
         CacheCleanup::Run => fetch.args(CACHE_CLEANUP_CONFIG),
     };
-    fetch.arg("--git-dir").arg(physical).args([
-        "fetch",
+    // Direct sessions put this output in the conversation. Leave room
+    // for the checkout hook instead of listing every remote ref.
+    fetch.arg("--git-dir").arg(physical).arg("fetch");
+    if quiet {
+        fetch.arg("--quiet");
+    }
+    fetch.args([
         "--prune",
         clone_url,
         "+refs/heads/*:refs/heads/*",
@@ -4067,6 +4075,7 @@ mod tests {
             "https://github.com/acme/repo.git",
             &target,
             CacheCleanup::Run,
+            false,
             || {
                 std::fs::write(&git_marker, "factory invoked").unwrap();
                 std::process::Command::new("false")
@@ -7791,6 +7800,69 @@ esac
         }
     }
 
+    /// A direct session has no terminal for Git's branch list. Exercise
+    /// both cache policies against a private upstream and check that a
+    /// missing remote still fails visibly even with quiet fetches.
+    #[farhelm_testtrace::test]
+    fn direct_cache_fetch_is_quiet() {
+        for (direct, missing) in [(true, false), (true, true), (false, false)] {
+            let fixture = SpareFixture::new();
+            let mut spec = fixture.spec();
+            spec.protocol_stdio = direct;
+            if missing {
+                std::fs::rename(&fixture.upstream, fixture.home.join("offline")).unwrap();
+            }
+            let prep = &fixture.prep.preparation;
+            let diagnostic = fixture.home.join("git-error");
+            if missing {
+                fixture.install_wrapper(&format!(
+                    "export LC_ALL=C\nexec 2>>{}",
+                    farhelm_proto::text::shell_quote(diagnostic.to_str().unwrap())
+                ));
+            }
+            let result = clone_with_repo_cache(&spec, prep);
+            if missing {
+                assert!(
+                    std::fs::read_to_string(diagnostic)
+                        .unwrap()
+                        .contains("fatal:")
+                );
+                assert!(result.unwrap_err().contains("cache fetch"));
+            } else {
+                result.unwrap();
+            }
+            let calls = fixture.calls();
+            let fetch = calls
+                .lines()
+                .find(|line| line.contains(" fetch "))
+                .expect("cache refresh");
+            assert_eq!(fetch.contains(" --quiet "), direct, "{fetch}");
+            assert!(fetch.contains(" --prune "), "{fetch}");
+        }
+    }
+
+    /// A spare bypasses the cache. Its fetch and fast-forward must both
+    /// stay quiet even when upstream moved tags and changed the worktree.
+    #[farhelm_testtrace::test]
+    fn direct_spare_update_is_quiet() {
+        let fixture = SpareFixture::new();
+        fixture.advance();
+        let mut spec = fixture.spec();
+        spec.protocol_stdio = true;
+        assert!(spare_take::take(&spec, &fixture.prep.preparation, &spec.status_file).unwrap());
+        let calls = fixture.calls();
+        assert!(
+            calls.contains(" fetch --quiet --force --prune --prune-tags upstream"),
+            "{calls}"
+        );
+        assert!(
+            calls.contains(
+                " merge --ff-only --no-verify-signatures --quiet refs/remotes/upstream/trunk"
+            ),
+            "{calls}"
+        );
+    }
+
     /// An unchanged spare still avoids the cache lock and automatic cleanup,
     /// while preserving the allocated inode and timestamps. Fetch and merge
     /// must both override Git cleanup because the user waits on each command.
@@ -9527,6 +9599,7 @@ esac
             missing_remote.to_str().unwrap(),
             &failed_checkout,
             CacheCleanup::Defer,
+            false,
             git_command,
             || Ok(()),
         )
@@ -9701,6 +9774,7 @@ esac
             bare_dir,
             &third,
             CacheCleanup::Defer,
+            false,
             git_command,
             || Ok(()),
         )

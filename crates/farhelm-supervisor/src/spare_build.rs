@@ -89,6 +89,7 @@ pub fn build_spare(path: &Path) -> anyhow::Result<()> {
             &spec.repo.clone_url(),
             &target.path(),
             crate::launch::CacheCleanup::Run,
+            false,
             || crate::launch::background_git_command(&spec.farhelm_bin_dir),
             || {
                 target

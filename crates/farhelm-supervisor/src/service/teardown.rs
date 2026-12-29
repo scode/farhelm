@@ -64,7 +64,7 @@ use super::connection::notify_detached;
 use super::core::{DeleteMode, SessionEntry, Supervisor};
 use super::launch_artifacts::remove_launch_artifacts_for_session;
 use super::session_hosts::{HostSweepRoots, SessionHosts, UnreadTabs};
-use super::sweep::{OutOfReach, Reaped, ScopeUnits, SweepTarget, reap_process_tree, take_reaped};
+use super::sweep::{OutOfReach, Reaped, ScopeUnits, SweepTarget, take_reaped};
 use super::terminals::{ActiveAttach, AttachmentKey, join_forwarder};
 use super::uploads::abort_session_uploads;
 use crate::scope::NoManager;
@@ -737,12 +737,18 @@ impl Supervisor {
             .into_iter()
             .chain(host_roots.tabs)
             .map(|root| (root.pid, root.start));
-        let reaped = reap_process_tree(
+        let reaped = super::sweep::reap_process_tree_on_start(
             &self.seams.scopes,
             units.with_main_launch(&entry.info.launch),
             root_identity.into_iter().chain(roots),
             session_id,
             &target,
+            None,
+            || {
+                if let Some(direct) = &entry.direct {
+                    direct.mark_user_ended();
+                }
+            },
         )
         .await;
         let (report, reaped) = take_reaped(reaped);
@@ -1793,7 +1799,7 @@ mod tests {
                 // Give the sweep no process roots. Only the session
                 // marker can find this child outside the known scope.
                 let child = MarkedChild::spawn(&id, &[]);
-                reap_process_tree(
+                crate::service::sweep::reap_process_tree(
                     &sup.seams.scopes,
                     prepared.units.with_main_launch(&entry.info.launch),
                     [],

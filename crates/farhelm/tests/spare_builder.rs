@@ -401,6 +401,9 @@ async fn spare_builder_cli_real_clone_scrubs_after_login_and_dissociates() {
     assert!(lines[1].starts_with(
         "-c gc.autoDetach=false -c maintenance.autoDetach=false -c gc.autoPackLimit=10 --git-dir "
     ));
+    // A background spare build has no chat transcript to protect.
+    assert!(lines[1].contains(" fetch --prune "), "{argv}");
+    assert!(!lines[1].contains("--quiet"), "{argv}");
     assert!(lines[2].starts_with(
         "-c core.commitGraph=false -c gc.auto=0 -c maintenance.auto=false clone --reference "
     ));

@@ -7,6 +7,16 @@ removing a cited rule; nothing here is a current rule.
 The first part of "Maintainer-confirmed decisions" dates each subsection of the old product spec's section of that name;
 where a later entry describes one of those decisions at more length, it repeats the date.
 
+## Chat diagnostics
+
+- 2026-12-29 (R-0HQSX, R-20EX4, R-P0G71) A ready agent's unexplained crash now shows its last error output without
+  changing Exited. Direct launches keep Git quiet to make room for hook failures. The maintainer chose the ordinary
+  transcript limits over a separate forty-line limit. This replaces the 2026-12-13 approval of the bounded notices and
+  the trailing lines. It also narrows that approval's third part (and that part of the 2026-12-12 triage decision
+  `trailing-replay-startup-notices.md`): a bounded prefix is still kept ahead of a long replay in snapshots, but only
+  from notices the 2 MiB / 8,192-event ring still holds, since the maintainer also approved removing the pinning that
+  kept them there.
+
 ## Maintainer-confirmed decisions
 
 - 2026-12-29 (R-4WMYZ, R-4M6RN, R-F23P4) The maintainer chose to end the pointer order hold when this window's own menu

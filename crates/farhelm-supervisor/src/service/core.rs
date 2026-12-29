@@ -8629,6 +8629,9 @@ impl Supervisor {
             } else {
                 sentinel_hits.get(&row.id).cloned()
             };
+            // A stop settled on reload may still have an exit in the host journal.
+            let user_ended = direct_agents::stopped_by_user(&outcome);
+
             // A direct agent's runtime for a row that recorded its host's
             // socket: the earlier reload's for this generation, else a new
             // one when the state directory is ours. A launching row with no
@@ -8667,6 +8670,7 @@ impl Supervisor {
                                     snapshot.kind,
                                     &socket,
                                     Some(binding()),
+                                    user_ended,
                                 )),
                                 Err(error) => {
                                     warn!(session = %row.id, error = %format!("{error:#}"),
@@ -8682,6 +8686,7 @@ impl Supervisor {
                                 snapshot.kind,
                                 &socket,
                                 Some(binding()),
+                                user_ended,
                             )
                         }),
                         (None, Some(_)) => None,

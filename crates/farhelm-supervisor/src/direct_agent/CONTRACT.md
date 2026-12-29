@@ -641,9 +641,10 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
   interrupts (detail).
 - R-KS6WW: `terminal_missing` is set once nothing serves the agent's host or no runtime runs for it.
 - R-8SQ2T: Stdout closing with no exit within five seconds is an Error quoting stderr, unless the run already failed;
-  stderr closing is not; while starting, up to 40 nonblank stderr lines show as checkout-preparation notices, and
-  failing or ending before opening past that cap appends the bounded trailing stderr lines, after an omission notice
-  when lines remain unshown.
+  stderr closing is not. When a ready agent with no Error exits with a nonzero code or a signal, and not because the
+  user chose Stop, Restart or Delete, an error notice just before `Exited` quotes the last stderr lines it wrote since
+  it became ready, if any. While starting, nonblank stderr lines show as checkout-preparation notices in the bounded
+  transcript (R-PS4ZX).
 
 **Checkpoints**
 
@@ -660,15 +661,15 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
 - R-HADPJ: Refuse an unreadable checkpoint (one a newer supervisor wrote, or a malformed, truncated or hostile blob)
   without a panic and leave its host untouched (authoritative Unknown unless Error applies under R-BDDCN); an unreadable
   or unfittable event in a readable checkpoint becomes one notice, never a silent gap.
-- R-PS4ZX: Checkpoints stay under the 16 MiB slot (shedding oldest transcript past 2 MiB / 8192 events, retaining a
-  bounded current-run startup-notice prefix while starting or failed, and fitting tool events before keeping; meta and
-  plan updates are cut live and not kept, and optional context gives way first at size limits). The prompt record and
-  undelivered list are bounded separately (including older runs' larger backlogs, detail). Unwritten agent messages are
-  bounded too, refusing new input (except stops confined to the queue, R-HCKBW) and pausing journal reads until drained
-  (bounds and gaps in detail). Refuse such input too until restored permission requests with unusable choices (R-2G0T3)
-  and accepted format 11 switches awaiting confirmation (R-AE47K) settle. Reserve 20 messages per Codex step. Split long
-  text appends at the event bound. A replacement or withdrawal always fits one event. Bound the Codex decision and
-  worker records independently of the transcript. Keep up to 64 surfaced and 64 candidate MCP failures.
+- R-PS4ZX: Checkpoints stay under the 16 MiB slot (shedding oldest transcript past 2 MiB / 8192 events and fitting tool
+  events before keeping; meta and plan updates are cut live and not kept, and optional context gives way first at size
+  limits). The prompt record and undelivered list are bounded separately (including older runs' larger backlogs,
+  detail). Unwritten agent messages are bounded too, refusing new input (except stops confined to the queue, R-HCKBW)
+  and pausing journal reads until drained (bounds and gaps in detail). Refuse such input too until restored permission
+  requests with unusable choices (R-2G0T3) and accepted format 11 switches awaiting confirmation (R-AE47K) settle.
+  Reserve 20 messages per Codex step. Split long text appends at the event bound. A replacement or withdrawal always
+  fits one event. Bound the Codex decision and worker records independently of the transcript. Keep up to 64 surfaced
+  and 64 candidate MCP failures.
 
 **What the user does reaches the agent once**
 
@@ -918,21 +919,35 @@ never started (R-XSS0B). A process closes its stdout as it ends, before its host
 an error only when no exit follows within five seconds; an exit within them (a Stop's signal, say) is an ordinary exit.
 A run that already failed (a start that failed, a Restart that could not continue its conversation) keeps its own Error
 when its stdout then closes, since that error names the way out. Stdout after the exit is passed over (R-ZE9PQ), so its
-closing then is no error either. While the protocol is starting, the first 40 nonblank stderr lines also show as
-checkout-preparation notices, so a login shell's or managed checkout's output is visible as it happens. If startup
-output exceeds that cap and the run fails or ends before opening, its last stderr lines (those the excerpt keeps, at
-most five) are appended to the transcript, after an omission notice counting the lines still unshown when there are any,
-so the failure reason appears on the surface (R-20EX4). Accepted gap: a run re-adopted while starting from a checkpoint
-an earlier build wrote, which counted only the notices shown, undercounts the startup lines it did not show, so if that
-start then fails its omission notice can be missing or too low and fewer trailing lines can follow; those that follow
-are still its last ones.
+closing then is no error either. The excerpt of an agent that became ready holds only what it wrote since then, because
+startup output is hidden from that point (R-20EX4). A ready agent that crashes keeps the status Exited (R-N0Z5E), and
+the notice gives the reason beside it. The notice has the excerpt's bounds. A run that already has an Error gets no
+second notice. An exit the user caused gets none either, including when a failed Restart or Delete reopens the session
+or a restarted supervisor finds the exit of a recorded Stop. Accepted gaps: stderr that arrives after the exit is not
+added, a ready run adopted from an earlier build's checkpoint can still quote startup lines, and a run adopted while
+starting from an earlier build that had stopped showing its output at 40 lines never shows the lines hidden before then,
+though its Error still quotes the last ones. Another accepted gap: a supervisor that dies during a Restart or Delete,
+after ending the agent but before saving that, leaves the next one unable to tell, so the notice can appear.
+
+While the protocol is starting, nonblank stderr lines also show as checkout-preparation notices, so a login shell's or
+managed checkout's output is visible as it happens (R-20EX4). They share the transcript's own 2 MiB and 8192-event ring
+(R-PS4ZX), dropping the oldest events first and marking the drop when full rather than stopping at a separate startup
+line cap.
 
 enforced_by:
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_ready_crash_quotes_only_post_handshake_output,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_closed_ready_stream_reports_its_tail_only_once,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::only_a_committed_stop_suppresses_the_crash_notice,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_recorded_direct_launch_error_remains_deletable_after_its_host_is_gone,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_definitive_failed_restart_removes_its_spec_and_records_the_previous_exit,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restart_whose_undo_cannot_be_saved_leaves_the_session_usable,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::adopted_stops_do_not_look_like_crashes,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_closed_protocol_stream_is_an_error_with_an_excerpt,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::status_follows_the_session_state,
 test:crates/farhelm/tests/e2e/direct_agents.rs::stop_leaves_the_final_transcript_viewable,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::stderr_is_shown_while_starting_and_excerpted_on_failure,
-test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_failed_start_past_the_notice_cap_shows_its_last_lines,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::startup_output_continues_past_forty_lines,
+test:crates/farhelm-supervisor/src/direct_agent/transcript.rs::startup_notices_trim_oldest_first,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_failed_starts_error_outlives_its_closed_output,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_stderr_line_past_the_line_bound_is_kept_as_its_marked_beginning
 
@@ -1237,20 +1252,22 @@ test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_restore_refuses_
 ### R-PS4ZX: Compact checkpoints
 
 The host refuses a checkpoint over 16 MiB, and a refused checkpoint would stall write-ahead delivery (R-650Q4), so the
-budget (12 MiB) stays well below that. While the run is starting or failed, trimming the transcript past its 2 MiB /
-8192-event bound retains a bounded prefix of the current run's checkout-preparation notices and drops the oldest other
-events instead, marking the drop. A checkpoint that would exceed its budget is a bug, never a reason to stop
-checkpointing. Omit optional context first, then shed the oldest transcript until it fits, ahead of the state the
-agent's protocol needs. A single event is cut to fit its own bound, with one exception: a permission request is shown
-and held whole (R-2G0T3), and only the transcript's record of it is cut. A waiting question is held whole too, beside
-the permission requests, and its bounds (R-7KWMV) keep all of them together small. Its resolved event, the whole form
-with the answers, fits one event's bound by those bounds and is never cut. The saved questions, the agent's own property
-names and option values included, take at most 128 KiB together. Apart from optional context, the session's meta and
-plan are kept whole by the driver, which resolves a launch's or a clear's settings against the whole lists (R-A6JEC),
-but an update viewers are sent live gives way in the order a snapshot's state does (R-ZE9PQ), since one past the
-stream's bound would end every viewer's attachment. Neither is kept in the transcript: every snapshot carries the
-current meta and plan beside it, so a kept update would only take room, and a run of large ones could push a
-conversation clear's warnings (R-650Q4) out of every snapshot. A restore drops one an earlier build kept there.
+budget (12 MiB) stays well below that. Trimming the transcript past its 2 MiB / 8192-event bound always drops the oldest
+events first and marks the drop, including startup checkout-preparation notices while the run is starting or failed
+(R-8SQ2T). Snapshots of a starting or failed run still reserve a bounded prefix of any current-run startup notices
+remaining in the transcript ahead of the newest suffix (R-ZE9PQ, R-6A50T). A checkpoint that would exceed its budget is
+a bug, never a reason to stop checkpointing. Omit optional context first, then shed the oldest transcript until it fits,
+ahead of the state the agent's protocol needs. A single event is cut to fit its own bound, with one exception: a
+permission request is shown and held whole (R-2G0T3), and only the transcript's record of it is cut. A waiting question
+is held whole too, beside the permission requests, and its bounds (R-7KWMV) keep all of them together small. Its
+resolved event, the whole form with the answers, fits one event's bound by those bounds and is never cut. The saved
+questions, the agent's own property names and option values included, take at most 128 KiB together. Apart from optional
+context, the session's meta and plan are kept whole by the driver, which resolves a launch's or a clear's settings
+against the whole lists (R-A6JEC), but an update viewers are sent live gives way in the order a snapshot's state does
+(R-ZE9PQ), since one past the stream's bound would end every viewer's attachment. Neither is kept in the transcript:
+every snapshot carries the current meta and plan beside it, so a kept update would only take room, and a run of large
+ones could push a conversation clear's warnings (R-650Q4) out of every snapshot. A restore drops one an earlier build
+kept there.
 
 Split oversized reply and thought appends into events with increasing revisions of the same item. Cut a replacement to
 one marked excerpt instead. Merge adjacent appends only within one item and the event bound, keeping the first piece's
@@ -1356,8 +1373,7 @@ test:codex/tests/switch.rs::one_echo_can_write_a_read_a_steer_and_a_child_lookup
 test:codex/tests.rs::mcp_failures_evict_the_oldest_attempt,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::saved_choices_wait_for_catch_up_and_room_before_releasing_prompts,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::the_live_loop_settles_a_saved_request_after_a_deferred_adoption,
-test:crates/farhelm-supervisor/src/direct_agent/transcript.rs::pinned_startup_notices_outlive_the_trim_until_unpinned,
-test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_long_replay_keeps_the_runs_startup_notices_in_a_failed_snapshot,
+test:crates/farhelm-supervisor/src/direct_agent/transcript.rs::startup_notices_trim_oldest_first,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::input_is_refused_before_unwritten_messages_outgrow_a_checkpoint,
 test:crates/farhelm-supervisor/src/direct_agent/transcript.rs::a_huge_meta_or_plan_update_is_cut_to_the_event_bound,
 test:crates/farhelm-supervisor/src/direct_agent/transcript.rs::the_transcript_keeps_no_meta_or_plan_updates,
@@ -1914,16 +1930,17 @@ including warnings about input lost on recovery. The next Restart carries the or
 carried into or given by the run, once each, without any partial replay. The warnings stay below the newest separator
 until the agent is ready in the conversation it was continuing (`CONTRACT/sessions-restart.md`, R-TK73X). When the host
 is gone, only the prompts are accounted for (R-KTME5). A load's replay takes the carried transcript's place only after
-the current run's checkout-preparation notices, which stay (R-20EX4). A permission request still waiting when the load
-is sent, one the agent made while a resume that then failed was out, is answered cancelled before it, with a warning:
-the agent could not resume the conversation the request was made in, so what it asks about cannot be established. The
-replay is the earlier run's history, and the tool calls in it run nowhere now: a permission request the agent makes
-while it replays is answered cancelled, with a warning, and once the load finishes the run forgets the replayed calls,
-reporting any left running as cancelled. A form (R-FW5K0) is answered cancelled during setup, a resume that then fails
-included, and during a load's replay. A later start or permission request under one of their agent IDs names a new call,
-an update reaches only a call this run started under that ID (otherwise it is dropped), and none shows a replayed call's
-command, paths or diff (R-2G0T3, R-5B6V2). A resume or load that fails may pass on another try, so the session's
-captured conversation is untouched and Restart stays offered, as after R-816JY's read failure.
+the current run's checkout-preparation notices, which stay while the transcript has room for them (R-20EX4, R-PS4ZX). A
+permission request still waiting when the load is sent, one the agent made while a resume that then failed was out, is
+answered cancelled before it, with a warning: the agent could not resume the conversation the request was made in, so
+what it asks about cannot be established. The replay is the earlier run's history, and the tool calls in it run nowhere
+now: a permission request the agent makes while it replays is answered cancelled, with a warning, and once the load
+finishes the run forgets the replayed calls, reporting any left running as cancelled. A form (R-FW5K0) is answered
+cancelled during setup, a resume that then fails included, and during a load's replay. A later start or permission
+request under one of their agent IDs names a new call, an update reaches only a call this run started under that ID
+(otherwise it is dropped), and none shows a replayed call's command, paths or diff (R-2G0T3, R-5B6V2). A resume or load
+that fails may pass on another try, so the session's captured conversation is untouched and Restart stays offered, as
+after R-816JY's read failure.
 
 The runtime reports the conversation it opened for capture (R-K32D7) only when the agent's `initialize` advertised
 resume or load, so an agent that can continue no conversation is never captured (R-3XDE5). A capture an earlier run made
@@ -2727,10 +2744,10 @@ the phase is derived from what a checkpoint already holds, so a runtime that re-
 
 The snapshot (R-6A50T) must fit the stream's bound (R-7KWMV) with room for recent transcript. While the phase is
 starting or failed, the snapshot reserves a bounded prefix within that bound for the current run's checkout-preparation
-notices ahead of the newest-suffix transcript. Omit the optional context reading first whenever including it would
-displace other data or trigger a fallback, in snapshots and live updates alike. Also omit it from both and skip
-usage-only updates if the untrimmed metadata with the largest pair would exceed the live event limit. Otherwise a change
-in the number of digits could cost an attached viewer its commands.
+notices still in the transcript ahead of the newest-suffix transcript. Omit the optional context reading first whenever
+including it would displace other data or trigger a fallback, in snapshots and live updates alike. Also omit it from
+both and skip usage-only updates if the untrimmed metadata with the largest pair would exceed the live event limit.
+Otherwise a change in the number of digits could cost an attached viewer its commands.
 
 When the state would take more than half the output bound, the commands, configuration choices other than the current
 ones, the plan's tail, modes other than the current one, the configuration options' tail and finally subagent rows give

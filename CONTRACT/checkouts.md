@@ -152,9 +152,9 @@ checkouts-trash part.
 - R-HQ05T: A cache failure fails the clone stage with the cache path in the error; there is no fallback to cloning
   without the cache.
 - R-20EX4: Cache refresh, clone, configured post-clone command and agent run in that order in the session terminal (for
-  a directly integrated agent, non-interactively with bounded output shown as notices while starting and on failure —
-  plus trailing lines, after an omission notice when lines are left out, when capped output fails — and hidden once the
-  agent is ready); a failed stage stops later stages and keeps partial content.
+  a directly integrated agent, non-interactively with a quiet cache fetch and output shown as notices in the bounded
+  transcript while starting and on failure, and hidden once the agent is ready); a failed stage stops later stages and
+  keeps partial content.
 - R-JVGRK: A checkout never runs a post-clone command that was not configured in Farhelm's checkout settings.
 - R-EFW47: Farhelm disables automatic Git gc and maintenance for the Git commands a launch waits on; this command-local
   policy does not change the user's later Git commands or the configured post-clone command.
@@ -170,8 +170,9 @@ checkouts-trash part.
 - R-JC0B6: Each create freezes the spare switch and checkout root together with its post-clone command.
 - R-P0G71: Taking a spare keeps the allocated directory's identity, fetches visibly in the terminal, moves the contents
   in and fast-forwards; the terminal says an earlier checkout is being updated (for a directly integrated agent, the
-  fetch runs non-interactively and these show as notices while starting and on failure, and hide once the agent is
-  ready).
+  fetch and fast-forward run non-interactively and quietly so ref lists and diffstats do not clutter startup notices,
+  while the update line and any Git errors still show as notices while starting and on failure and hide once the agent
+  is ready).
 - R-ENNYF: With a spare, the post-clone command and agent still run only at launch in the final directory; any trust
   edit belongs to that agent's launch.
 - R-DJZYG: A spare-based checkout visibly differs from a fresh clone: reflog, `FETCH_HEAD`/`ORIG_HEAD`, older file
@@ -785,15 +786,17 @@ Why: so progress, authentication prompts and failures are visible.
 A directly integrated agent's session has no terminal to show them in, and its agent's protocol owns the pipes once the
 agent starts. Its stages therefore run non-interactively, with Git's terminal prompts off (`GIT_TERMINAL_PROMPT=0`), so
 a clone that needs credentials fails instead of waiting for input nobody can give; their output reaches the session's
-surface as bounded notices before the agent takes over the pipes. The notices show while the agent starts and stay when
-a stage or the agent's own setup fails, since they then say what went wrong; if startup output exceeds the live notice
-bound and startup fails or ends before opening, the trailing output lines are appended, after an omission notice when
-lines are left out, so the failure reason still appears. Once the agent is ready, or Farhelm loses its connection to an
-agent that was, they are hidden. After a Restart, the notices of the earlier run are hidden and only the new run's show
-while it starts, also when the agent continues its conversation by replaying it into the transcript (a bounded prefix is
-kept ahead of long replays).
+surface as notices in the bounded transcript before the agent takes over the pipes (R-8SQ2T, R-PS4ZX). The notices show
+while the agent starts and stay when a stage or the agent's own setup fails, since they then say what went wrong. If
+output fills the transcript, its oldest entries go first and the drop is marked. Where a snapshot or the desktop app's
+own bound cuts a longer transcript, a bounded number of the run's first notices still in it stay ahead of the newest
+events. The cache refresh passes `--quiet` here so branch and tag lists do not clutter startup notices; Git's errors
+still show. Once the agent is ready, or Farhelm loses its connection to an agent that was, they are hidden. After a
+Restart, the notices of the earlier run are hidden and only the new run's show while it starts, also when the agent
+continues its conversation by replaying it into the transcript.
 
-enforced_by: test:crates/farhelm-supervisor/src/launch.rs::d1_fake_git_hook_agent_run_in_order_with_exact_argv,
+enforced_by: test:crates/farhelm-supervisor/src/launch.rs::direct_cache_fetch_is_quiet,
+test:crates/farhelm-supervisor/src/launch.rs::d1_fake_git_hook_agent_run_in_order_with_exact_argv,
 test:crates/farhelm-supervisor/src/launch.rs::the_protocol_pre_step_parks_the_pipes_and_isolates_the_window_command,
 test:crates/farhelm-supervisor/src/launch.rs::git_preparation_prompts_only_when_the_launch_has_a_terminal,
 test:crates/farhelm-supervisor/src/launch.rs::d3_git_nonzero_exit_records_failed_clone_and_keeps_the_partial_checkout,
@@ -801,7 +804,7 @@ test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::startup_notices_hide
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_restart_starts_again_without_the_earlier_runs_startup_notices,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_load_keeps_the_runs_own_checkout_notices_ahead_of_its_replay,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_checkout_notice_during_a_load_survives_the_load_failing,
-test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_failed_start_past_the_notice_cap_shows_its_last_lines,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::startup_output_continues_past_forty_lines,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_long_replay_keeps_the_runs_startup_notices_in_a_failed_snapshot
 
 ### R-JVGRK: Only a configured command runs
@@ -851,9 +854,11 @@ review
 Taking a spare keeps the newly allocated directory's identity, fetches from GitHub visibly in the session terminal,
 moves the spare's contents into that directory, then fast-forwards there. A directly integrated agent's session takes a
 spare the same way, non-interactively and with its output as notices, shown while the agent starts and on failure and
-hidden once it is ready (R-20EX4).
+hidden once it is ready (R-20EX4). There the fetch and the fast-forward also pass `--quiet`, so ref lists and diffstats
+don't fill the notices. The line saying an earlier checkout is being updated and Git's errors still show.
 
-enforced_by: test:crates/farhelm-supervisor/src/launch.rs::spare_take_unchanged_avoids_cache_and_preserves_identity,
+enforced_by: test:crates/farhelm-supervisor/src/launch.rs::direct_spare_update_is_quiet,
+test:crates/farhelm-supervisor/src/launch.rs::spare_take_unchanged_avoids_cache_and_preserves_identity,
 test:crates/farhelm-supervisor/src/launch.rs::spare_take_updates_refs_filters_and_hooks_in_final_folder, review
 
 ### R-ENNYF: Launch work stays at launch

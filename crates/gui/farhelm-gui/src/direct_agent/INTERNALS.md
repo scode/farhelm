@@ -48,21 +48,22 @@ links are found and followed.
   output. Panning never sets following. Leaving out the call a settled form came from (R-YC4WY) is not new output
   either.
 - R-9AFFA: Trim oldest items to three-quarters past 8192 items or 2 MiB (keeping the newest, the item that only refusals
-  of this viewer's input follow, and shown startup notices, excluding waiting permission requests). Count rows lost from
-  the two-level grouped layout, never a header that survives, and prune both group folds with the members they are on. A
-  closed work group is one row whose contents are not laid out. Rebuild rows on generation bumps, reusing unchanged
-  index entries. A work-group header is the same row only while everything it says is the same. Clock ticks leave
-  generation, row identity and selection alone (detail). Keep each row's exact height from frame to frame, apart from
-  its content and from what is drawn, and measure it again only once something it depends on may have changed (detail).
-  While assistive technology is not active (`!window.is_a11y_active()`) and no test driver looks
-  (`!window.driver_enabled()`), leave out the rows, except a table's heading, that are out of reach and whose height is
-  known, with blank space of exactly that height in their place. Within reach are one view's height beyond the view and
-  whatever a pane that gets higher or wider could show in the same frame, so that no frame shows that space (detail).
-  Panning redraws without rebuilding row content. Keep sparse rows sparse, bound per-table adaptive sizing evidence and
-  live rescoring (retaining no `ShapedLine` per cell, zero rescoring on clock/spinner ticks), and retire horizontal and
-  sizing state with its table occurrence (dropping stale evidence on replacement, eviction or metric change). A waiting
-  form is held apart from the items too, and a trim never touches it. Ignore stale or repeated text revisions and retire
-  replaced row and table state (withdrawal limits below). Subagent updates alone leave the row cache intact.
+  of this viewer's input follow, and, while startup output shows, a bounded number of the run's first startup notices,
+  excluding waiting permission requests). Count rows lost from the two-level grouped layout, never a header that
+  survives, and prune both group folds with the members they are on. A closed work group is one row whose contents are
+  not laid out. Rebuild rows on generation bumps, reusing unchanged index entries. A work-group header is the same row
+  only while everything it says is the same. Clock ticks leave generation, row identity and selection alone (detail).
+  Keep each row's exact height from frame to frame, apart from its content and from what is drawn, and measure it again
+  only once something it depends on may have changed (detail). While assistive technology is not active
+  (`!window.is_a11y_active()`) and no test driver looks (`!window.driver_enabled()`), leave out the rows, except a
+  table's heading, that are out of reach and whose height is known, with blank space of exactly that height in their
+  place. Within reach are one view's height beyond the view and whatever a pane that gets higher or wider could show in
+  the same frame, so that no frame shows that space (detail). Panning redraws without rebuilding row content. Keep
+  sparse rows sparse, bound per-table adaptive sizing evidence and live rescoring (retaining no `ShapedLine` per cell,
+  zero rescoring on clock/spinner ticks), and retire horizontal and sizing state with its table occurrence (dropping
+  stale evidence on replacement, eviction or metric change). A waiting form is held apart from the items too, and a trim
+  never touches it. Ignore stale or repeated text revisions and retire replaced row and table state (withdrawal limits
+  below). Subagent updates alone leave the row cache intact.
 
 **Focus**
 
@@ -551,13 +552,13 @@ text's column measurements or pan. Reparse Markdown and tables and recompute the
 sentences, including those outside the viewport. Rebuild work groups across a withdrawal.
 
 While startup output shows (R-20EX4), a trim keeps the current run's checkout-preparation notices however old, up to the
-supervisor's own bound on those it keeps ahead of a longer transcript (64 notices, 128 KiB), and drops the oldest of the
-other items instead. A viewer attached when a `session/load` replay begins gets a snapshot holding only those notices,
-the replay then arrives live, and a start that fails after it arrives as a live phase change with no new snapshot, so
-the model's trim is the one bound that could otherwise lose what says why the start failed. The notices are all after
-the last Restart separator, so no separator goes while an earlier run's notice above it stays. Accepted gap: the cut's
-marker stays above the first row, a trim's as a snapshot's (R-6A50T puts the notices ahead of a starting or failed
-snapshot's newest events), so it stands above the kept notices while what went lies below them.
+bound a supervisor's snapshot keeps ahead of the newest events (64 notices, 128 KiB, R-ZE9PQ), and drops the oldest of
+the other items instead. A viewer attached when a `session/load` replay begins gets a snapshot holding only those
+notices, the replay then arrives live, and a start that fails after it arrives as a live phase change with no new
+snapshot, so the model's trim is the one bound that could otherwise lose what says why the start failed. The notices are
+all after the last Restart separator, so no separator goes while an earlier run's notice above it stays. Accepted gap:
+the cut's marker stays above the first row, a trim's as a snapshot's (R-6A50T puts the notices ahead of a starting or
+failed snapshot's newest events), so it stands above the kept notices while what went lies below them.
 
 The bound is the history's alone. A waiting permission request is no item: the model keeps it whole beside the items
 from its arrival until the supervisor resolves it or a snapshot that omits it arrives, and the ask bar draws and answers

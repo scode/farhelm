@@ -30,11 +30,9 @@
 //! While the run starts or after its start failed, the current run's
 //! checkout-preparation notices say how the start is going or why it
 //! failed (R-20EX4), and a `session/load` replay puts them ahead of a
-//! conversation that can be far longer than either bound. So a bounded
-//! prefix of them ([`PINNED_NOTICE_BYTES`], [`PINNED_NOTICE_EVENTS`]) is
-//! kept ahead of the newest events: by the transcript's trim while the
-//! runtime pins them ([`Transcript::pin_startup_notices`]), and by every
-//! snapshot taken while starting or failed (R-PS4ZX, R-ZE9PQ, R-6A50T).
+//! conversation that can be longer than either bound. A snapshot reserves
+//! space for the first notices still in the transcript. The transcript
+//! itself always drops the oldest event first (R-PS4ZX, R-ZE9PQ, R-6A50T).
 //!
 //! Adjacent text and thought deltas are merged as they are kept (up to the
 //! event bound), so a reply streamed a token at a time costs one event, not
@@ -72,9 +70,7 @@ const SNAPSHOT_SLACK: usize = 4 * 1024;
 
 /// The most encoded bytes of the current run's checkout-preparation notices
 /// kept ahead of a longer transcript while the run starts or failed: an
-/// eighth of a snapshot, so the newest events keep most of it. Live startup
-/// output is capped at 40 lines (the runtime's `STARTUP_STDERR_NOTICES`),
-/// which this holds unless the lines are very long.
+/// eighth of a snapshot, so the newest events keep most of it.
 pub(crate) const PINNED_NOTICE_BYTES: usize = DIRECT_AGENT_MAX_OUTPUT_MESSAGE / 8;
 
 /// The most current-run checkout-preparation notices kept ahead of a longer
@@ -1124,14 +1120,6 @@ pub(crate) struct Transcript {
     /// Events were dropped from the front (or lost before this transcript
     /// was restored): what is kept is not the whole conversation.
     pub(crate) omitted: bool,
-    /// While the runtime pins the current run's startup notices, their
-    /// positions, ascending: the trim drops the oldest other event instead
-    /// of one of these. They are the positions [`Transcript::pinned_notices`]
-    /// picks, kept up to date as notices arrive and events go, so the trim
-    /// need not scan the transcript. `None` while nothing is pinned. Not
-    /// checkpointed: the runtime pins again on re-adoption, and a snapshot
-    /// puts the notices ahead by itself ([`snapshot`]).
-    pins: Option<Vec<usize>>,
 }
 
 impl Transcript {
@@ -1310,9 +1298,6 @@ impl Transcript {
                 self.bytes += len;
                 self.events.insert(position.unwrap_or(at), (event, len));
             }
-            if self.pins.is_some() {
-                self.pin_startup_notices();
-            }
             self.trim(on_trim);
             return;
         }
@@ -1333,17 +1318,8 @@ impl Transcript {
             self.trim(on_trim);
             return;
         }
-        let pin = self.pins.as_ref().is_some_and(|pins| {
-            is_checkout_notice(&event)
-                && pins.len() < PINNED_NOTICE_EVENTS
-                && pins.iter().map(|&at| self.events[at].1).sum::<usize>() + len
-                    <= PINNED_NOTICE_BYTES
-        });
         self.bytes += len;
         self.events.push_back((event, len));
-        if pin && let Some(pins) = &mut self.pins {
-            pins.push(self.events.len() - 1);
-        }
         self.trim(on_trim);
     }
 
@@ -1385,13 +1361,6 @@ impl Transcript {
                         self.bytes += *len;
                     } else {
                         self.events.remove(at);
-                        // A tool update is never pinned. Only the
-                        // positions of later notices changed.
-                        if let Some(pins) = &mut self.pins {
-                            for pin in pins.iter_mut().filter(|pin| **pin > at) {
-                                *pin -= 1;
-                            }
-                        }
                     }
                     return;
                 }
@@ -1400,56 +1369,19 @@ impl Transcript {
         }
     }
 
-    /// Drop the oldest events past the bounds, marking the drop. Pinned
-    /// notices stay while any other event but the newest can go instead,
-    /// so the run's startup notices outlive a long `session/load` replay,
-    /// also those that arrive while it replays (R-PS4ZX).
+    /// Startup output competes for the same space as replies. A snapshot
+    /// can reserve space only for notices that survive this trim (R-PS4ZX).
     fn trim(&mut self, mut on_trim: impl FnMut(&DirectAgentOutput)) {
         while self.events.len() > TRANSCRIPT_EVENTS
             || (self.bytes > TRANSCRIPT_BYTES && self.events.len() > 1)
         {
-            // The oldest unpinned event: pins are ascending, so it is the
-            // first position the leading pins do not fill. Only the newest
-            // event past every pin makes a pinned notice go, oldest first.
-            let pins = self.pins.as_deref().unwrap_or_default();
-            let mut victim = pins
-                .iter()
-                .enumerate()
-                .take_while(|(nth, at)| nth == *at)
-                .count();
-            if victim >= self.events.len() - 1 {
-                victim = 0;
-            }
-            let Some((event, len)) = self.events.remove(victim) else {
+            let Some((event, len)) = self.events.pop_front() else {
                 break;
             };
             on_trim(&event);
-            if let Some(pins) = &mut self.pins {
-                pins.retain(|&at| at != victim);
-                for at in pins.iter_mut().filter(|at| **at > victim) {
-                    *at -= 1;
-                }
-            }
             self.bytes -= len;
             self.omitted = true;
         }
-    }
-
-    /// Pin the current run's startup notices, as many as
-    /// [`Transcript::pinned_notices`] keeps, and those that arrive later
-    /// within the same bounds, until [`Transcript::unpin`]: the trim keeps
-    /// them ahead of a conversation that can outgrow the bound (R-PS4ZX). A
-    /// `session/load` replay puts the notices before it at the front and
-    /// can bring more while it replays. The runtime pins while the run
-    /// starts or its start failed, again on re-adoption since the pin is
-    /// not checkpointed, and lets go once the run is past that.
-    pub(crate) fn pin_startup_notices(&mut self) {
-        self.pins = Some(self.pinned_notices());
-    }
-
-    /// Let the trim drop the oldest events again.
-    pub(crate) fn unpin(&mut self) {
-        self.pins = None;
     }
 
     /// The positions of the current run's checkout-preparation notices that
@@ -2465,58 +2397,30 @@ mod tests {
         assert_eq!(snapshot.transcript.last(), Some(&prompt(5009)));
     }
 
-    /// Why: R-PS4ZX. A `session/load` replay longer than the transcript's
-    /// bound drops its oldest events, and the run's startup notices sit at
-    /// the oldest end, with more arriving while it replays; while the
-    /// runtime pins them they must stay, and once it lets go the bound drops
-    /// from the front again.
-    ///
-    /// Specified: with two notices pinned at the front and a third arriving
-    /// among about 2.4 MiB of replies, the trim keeps all three in place and
-    /// drops the oldest replies, marking the drop; after `unpin`, the next
-    /// push drops the notices first.
+    /// A verbose checkout must keep making progress visible. Both limits
+    /// discard its oldest lines first and tell viewers about the gap.
     #[test]
-    fn pinned_startup_notices_outlive_the_trim_until_unpinned() {
-        let notice = |text: &str| DirectAgentOutput::Notice {
-            kind: NoticeKind::CheckoutPrep,
-            text: text.to_string(),
-        };
-        let reply = |n: usize| DirectAgentOutput::AssistantTextDelta {
-            item_id: format!("r{n}"),
-            revision: 1,
-            replace: false,
-            observed_at_ms: None,
-            text: format!("{n:04}{}", "x".repeat(100_000)),
-        };
-        let prompt = DirectAgentOutput::UserPrompt {
-            text: "go on".to_string(),
-            attachments: Vec::new(),
-            recordings: Vec::new(),
-            prompt_id: None,
-        };
-        let mut transcript = Transcript::default();
-        transcript.push(notice("first"));
-        transcript.push(notice("second"));
-        transcript.pin_startup_notices();
-        for n in 0..24 {
-            transcript.push(reply(n));
-            transcript.push(prompt.clone());
-            if n == 1 {
-                transcript.push(notice("mid-replay"));
+    fn startup_notices_trim_oldest_first() {
+        for (count, width) in [(TRANSCRIPT_EVENTS + 1, 0), (32, 100_000)] {
+            let mut transcript = Transcript::default();
+            let notice = |n: usize| DirectAgentOutput::Notice {
+                kind: NoticeKind::CheckoutPrep,
+                text: format!("{n}{}", "x".repeat(width)),
+            };
+            for n in 0..count {
+                transcript.push(notice(n));
             }
+            assert!(transcript.omitted);
+            assert!(transcript.bytes() <= TRANSCRIPT_BYTES);
+            assert!(transcript.len() <= TRANSCRIPT_EVENTS);
+            assert!(transcript.len() > 0);
+            assert!(
+                transcript
+                    .events()
+                    .cloned()
+                    .eq((count - transcript.len()..count).map(notice))
+            );
         }
-        let events: Vec<_> = transcript.events().cloned().collect();
-        assert!(transcript.omitted, "the premise: the bound dropped events");
-        assert_eq!(events[..2], [notice("first"), notice("second")]);
-        assert_eq!(
-            events[2],
-            notice("mid-replay"),
-            "the replies around it went first"
-        );
-        assert_eq!(events.last(), Some(&prompt), "the newest event stays");
-        transcript.unpin();
-        transcript.push(reply(99));
-        assert_ne!(transcript.events().next(), Some(&notice("first")));
     }
 
     /// Why: merged deltas are counted against the transcript's byte budget
@@ -2668,14 +2572,12 @@ mod tests {
             start("b"),
         ];
         let mut transcript = Transcript::from_events(expected.clone(), false);
-        transcript.pin_startup_notices();
         transcript.push(update("a", 0));
         let notice = DirectAgentOutput::Notice {
             kind: NoticeKind::CheckoutPrep,
             text: "checkout".into(),
         };
         transcript.push(notice.clone());
-        assert_eq!(transcript.pins, Some(vec![4]));
         let rounds = TRANSCRIPT_BYTES / 2 / 1024;
         for n in 1..=rounds {
             for id in ["b", "a"] {
@@ -2696,7 +2598,6 @@ mod tests {
             transcript.push(finish.clone());
             expected.push(finish);
         }
-        assert_eq!(transcript.pins, Some(vec![3]));
         assert_eq!(
             transcript.bytes(),
             expected.iter().map(encoded_len).sum::<usize>()
@@ -2799,7 +2700,6 @@ mod tests {
             false,
         );
         assert_eq!(transcript.len(), 4);
-        transcript.pin_startup_notices();
         let replacement = reply("first", 3, true, "revised");
         transcript.push(replacement.clone());
         let expected = vec![replacement, other.clone(), notice.clone()];
@@ -2819,7 +2719,6 @@ mod tests {
             transcript.bytes(),
             encoded_len(&other) + encoded_len(&notice)
         );
-        assert_eq!(transcript.pins, Some(vec![1]));
         assert!(!transcript.omitted);
     }
 

@@ -6,6 +6,14 @@ Protocol and schema changelog entries behind the protocol crate's rules. They ar
 changelog in `lore/2026-08-20-protocol-version-changelog.md` is frozen at the moment it was written (it stops at
 version 11) and is not maintained as the protocol grows; source: I0306.4
 
+## Chat diagnostics
+
+- 2026-12-29 (R-6A50T): the pinned prefix now covers only notices still in the supervisor's transcript. The maintainer
+  chose to remove the trim pins and let startup output use the ordinary 2 MiB / 8,192-event ring (R-PS4ZX), so a replay
+  longer than the ring can drop them. This narrows the 2026-12-14 entry and that part of the 2026-12-12 triage decision
+  `trailing-replay-startup-notices.md`. A replay longer than the snapshot but inside the ring still keeps them. Source:
+  plan `chat-backend-diagnostics`.
+
 ## Permission requests in the snapshot
 
 - 2026-12-26 (R-6A50T): the snapshot leaves out a restored permission request with unusable choices until it is

@@ -1671,8 +1671,13 @@ pub(super) fn start_reloaded_runtime(
     kind: AgentKind,
     socket: &Path,
     capture: Option<crate::service::DirectCapture>,
+    user_ended: bool,
 ) -> DirectAgentHandle {
     DirectAgentHandle::start(RuntimeConfig {
+        known: KnownRun {
+            user_ended,
+            ..KnownRun::default()
+        },
         capture,
         ..runtime_config(id, generation, kind, socket, true)
     })
@@ -1710,6 +1715,19 @@ fn runtime_config(
         adoption_gate: None,
         known: KnownRun::default(),
     }
+}
+
+/// A bare exit code alone cannot tell us whether Stop caused the exit.
+/// Both reload and a later Restart can see the annotation left by Stop.
+pub(super) fn stopped_by_user(outcome: &LastOutcome) -> bool {
+    matches!(
+        outcome,
+        LastOutcome::StopRequested
+            | LastOutcome::Exited {
+                annotation: Some(_),
+                ..
+            }
+    )
 }
 
 // ---- Starting an agent host ------------------------------------------------------
@@ -3037,11 +3055,16 @@ impl Supervisor {
             info,
         } = earlier.hosts.swap_remove(newest);
         let process = connection.peer();
+        // An earlier generation was swept before its replacement could be
+        // claimed. That sweep can explain an exit still waiting in the journal.
+        let user_ended =
+            generation < entry.generation || stopped_by_user(&entry.run.outcome.lock().unwrap());
         let read = read_host_run(
             connection,
             &info,
             entry.snapshot.kind,
             SETTLED_HOST_READ_LIMIT,
+            user_ended,
         )
         .await;
         let (mut run, reading) = match read {
@@ -3259,7 +3282,7 @@ impl Supervisor {
                 .filter_map(|generation| crate::scope::unit_name(id, generation)),
         );
         units.normalize();
-        let reaped = super::reap_process_tree(
+        let reaped = crate::service::sweep::reap_process_tree_on_start(
             &self.seams.scopes,
             units,
             running
@@ -3268,6 +3291,12 @@ impl Supervisor {
                 .map(|root| (root.pid, root.start)),
             id,
             &super::SweepTarget::AgentOnly,
+            None,
+            || {
+                if let Some(direct) = &entry.direct {
+                    direct.mark_user_ended();
+                }
+            },
         )
         .await;
         self.notify_podman_cleanup(entry, super::Reaped::from_result(&reaped))

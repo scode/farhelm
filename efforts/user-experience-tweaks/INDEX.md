@@ -6,7 +6,7 @@
 - [Agent setup and restart](#agent-setup-and-restart) (12)
 - [Checkouts and trash](#checkouts-and-trash) (10)
 - [Containers and sandboxes](#containers-and-sandboxes) (26)
-- [Conversations and agent activity](#conversations-and-agent-activity) (31)
+- [Conversations and agent activity](#conversations-and-agent-activity) (29)
 - [Credentials and sign-in](#credentials-and-sign-in) (11)
 - [Dictation](#dictation) (6)
 - [Files and attachments](#files-and-attachments) (7)
@@ -326,14 +326,6 @@
 - [`start-failure-uses-protocol-terms.md`](start-failure-uses-protocol-terms.md) — When a chat agent dies while
   starting, the session's error reads 'the agent ended before its session opened', about a session the user has open,
   and doesn't say that Replace is what to do next.
-
-- [`crashed-chat-agent-hides-error-output.md`](crashed-chat-agent-hides-error-output.md) — A chat agent that dies in the
-  middle of a conversation leaves only 'The agent ended (exit code 1)', although Farhelm holds the last lines it wrote
-  about why and shows them nowhere.
-
-- [`startup-output-stops-at-forty-lines.md`](startup-output-stops-at-forty-lines.md) — While a new checkout for a chat
-  agent is prepared, the pane stops showing output after 40 lines without saying so, so a long dependency install looks
-  stuck behind a still 'Starting…'.
 
 - [`ran-command-has-no-clean-copy.md`](ran-command-has-no-clean-copy.md) — Copying the row of a command the agent ran
   gives `run cargo test 84 lines · failed 0:12`, and opening the row never shows the bare command, so rerunning it means

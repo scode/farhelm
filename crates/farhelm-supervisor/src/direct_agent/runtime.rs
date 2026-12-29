@@ -219,13 +219,6 @@ use crate::hosts::tag::{HostRole, HostTag, TAG_VERSION, UnreadableTag};
 use crate::hosts::terminal::{Child, ProcessRoot, pin_child};
 use crate::store::DirectConfigOverrides;
 
-/// The most stderr lines shown as notices while the agent starts (before
-/// it answers the handshake): what a managed checkout or a login shell
-/// prints then is the user's only view of it. Later stderr only feeds the
-/// error excerpt, and a start that fails past this many lines also shows
-/// its last lines ([`Core::show_capped_startup_output`]).
-const STARTUP_STDERR_NOTICES: u32 = 40;
-
 /// The not-a-reading-agent refusal a viewer or another agent gets while
 /// [`Core::step_room`] lacks or the agent's output is deferred (R-PS4ZX).
 const NOT_READING_INPUT: &str = "the agent is not reading its input";
@@ -665,13 +658,6 @@ pub(crate) struct Core {
     stderr_through: u64,
     stderr: Lines,
     stderr_tail: VecDeque<String>,
-    /// The nonblank stderr lines seen while the protocol starts, past the
-    /// [`STARTUP_STDERR_NOTICES`] shown as notices too, so a start that
-    /// fails knows how many it did not show (R-8SQ2T). Checkpointed under
-    /// its old name, from when it counted only the notices shown: a
-    /// checkpoint from such a build holds at most the cap, so a run adopted
-    /// from one mid-start undercounts the lines it did not show.
-    stderr_notices: u32,
     intents: VecDeque<Intent>,
     exit: Option<ExitV1>,
     stdout_closed: bool,
@@ -877,7 +863,6 @@ impl Core {
             stderr_through: 0,
             stderr: Lines::default(),
             stderr_tail: VecDeque::new(),
-            stderr_notices: 0,
             intents: VecDeque::new(),
             exit: None,
             stdout_closed: false,
@@ -906,7 +891,6 @@ impl Core {
             replay_exit: false,
         };
         core.told_phase = core.direct_agent_phase();
-        core.pin_if_starting();
         core
     }
 
@@ -980,7 +964,6 @@ impl Core {
                 skipping: restored.stderr_skipping,
             },
             stderr_tail: restored.stderr_tail.into(),
-            stderr_notices: restored.stderr_notices,
             intents,
             exit: restored.exit,
             stdout_closed: restored.stdout_closed,
@@ -1008,10 +991,8 @@ impl Core {
             known_end: offset,
             replay_exit: false,
         };
-        // The phase viewers were last told is the restored run's own, before
-        // the driver's restore effects apply: told from the placeholder, a
-        // failed run would read as failing again and add its failed start's
-        // notices a second time (`Core::show_capped_startup_output`).
+        // Seeding the phase before restore effects keeps a reconnected
+        // ready run from losing its post-handshake diagnostics.
         core.told_phase = core.direct_agent_phase();
         core.told_pending = core.driver.pending_change(&core.plan);
         let mut out = Effects::default();
@@ -1036,24 +1017,7 @@ impl Core {
         let baseline = core.live_offer();
         core.remember_warnings(baseline.as_deref());
         core.last_offer = baseline;
-        core.pin_if_starting();
         Ok(core)
-    }
-
-    /// Pin the transcript's current-run startup notices if the run is
-    /// starting or its start failed, so the trim keeps them ahead of a long
-    /// `session/load` replay (R-PS4ZX). A new run pins before any notice
-    /// arrives, and so keeps those that come before or during a replay; a
-    /// re-adopted run pins again from its restored transcript, since the
-    /// pin is not checkpointed. [`Core::note_phase`] lets go once the run
-    /// is past starting.
-    fn pin_if_starting(&mut self) {
-        if matches!(
-            self.told_phase,
-            DirectAgentPhase::Starting | DirectAgentPhase::Failed
-        ) {
-            self.transcript.pin_startup_notices();
-        }
     }
 
     /// The output offset processed through.
@@ -1520,13 +1484,8 @@ impl Core {
             self.driver.phase(),
             DriverPhase::NotStarted | DriverPhase::Starting
         );
-        // Every startup line is counted, past the cap too: a start that
-        // fails knows how many it did not show (R-8SQ2T).
         if starting {
-            self.stderr_notices = self.stderr_notices.saturating_add(1);
-            if self.stderr_notices <= STARTUP_STDERR_NOTICES {
-                self.notice(NoticeKind::CheckoutPrep, clamp_text(text, MAX_STDERR_LINE));
-            }
+            self.notice(NoticeKind::CheckoutPrep, clamp_text(text, MAX_STDERR_LINE));
         }
         if self.stderr_tail.len() >= MAX_STDERR_TAIL {
             self.stderr_tail.pop_front();
@@ -1634,7 +1593,7 @@ impl Core {
     /// it on every read, so the stream read again on resuming brings it
     /// back in its place. Its step makes no messages (the driver's end
     /// drops every unwritten one), so it needs no room of its own.
-    pub(crate) fn on_exited(&mut self, exit: ChildExit, now_ms: u64) {
+    pub(crate) fn on_exited(&mut self, exit: ChildExit, now_ms: u64, user_ended: bool) {
         if self.deferred || self.exit.is_some() {
             // Exit records are replayed on every read.
             return;
@@ -1653,6 +1612,13 @@ impl Core {
             DriverPhase::NotStarted | DriverPhase::Starting => true,
             DriverPhase::Ready | DriverPhase::Failed(_) => false,
         };
+        // Ending the driver can itself change phase or supply a failure.
+        // Only an unexplained exit from a usable conversation needs a hint.
+        let show_tail = !user_ended
+            && self.error.is_none()
+            && matches!(self.driver.phase(), DriverPhase::Ready)
+            && (exit.signal.is_some() || exit.code.is_some_and(|code| code != 0))
+            && !self.stderr_tail.is_empty();
         let out = if self.replay_exit {
             Effects::default()
         } else {
@@ -1661,6 +1627,12 @@ impl Core {
         self.end_driver(SessionEnd::AgentEnded, now_ms, out);
         if ended_before_opening && self.error.is_none() {
             self.error = Some(ENDED_BEFORE_OPENING.to_string());
+        }
+        if show_tail {
+            self.notice(
+                NoticeKind::Error,
+                self.excerpt("Last output before the agent ended"),
+            );
         }
         self.emit(DirectAgentOutput::Exited {
             code: exit.code,
@@ -2881,10 +2853,6 @@ impl Core {
                 for notice in current_run_checkout_notices(&carried) {
                     self.transcript.push(notice);
                 }
-                // A replay longer than the transcript's bound would push them
-                // out from the front, where they sit (R-PS4ZX): pin as many
-                // as a snapshot keeps ahead of it, until the run is ready.
-                self.transcript.pin_startup_notices();
                 self.set_aside = Some(carried);
             }
             Some(Rehydrate::Done) => {
@@ -3050,29 +3018,19 @@ impl Core {
     /// the fresh events are taken: no change is published later than the
     /// events of a step after it, and none is missed by a step that emits
     /// nothing (a closed stdout settled by a later timer, say).
-    ///
-    /// A start that fails after more startup output than its notices
-    /// showed also gets its last lines added to the transcript, as notices
-    /// after the change ([`Core::show_capped_startup_output`]).
     fn note_phase(&mut self) {
         let phase = self.direct_agent_phase();
         if phase != self.told_phase {
-            let failed_start =
-                self.told_phase == DirectAgentPhase::Starting && phase == DirectAgentPhase::Failed;
+            // A later crash should never quote the checkout or shell banner.
+            if phase == DirectAgentPhase::Ready {
+                self.stderr_tail.clear();
+                // A startup line can still be waiting for its newline.
+                // Keep skipping a lost or oversized line through its end,
+                // but never join its buffered startup bytes to a crash.
+                self.stderr.partial.clear();
+            }
             self.told_phase = phase;
             self.fresh.push(DirectAgentOutput::PhaseChanged { phase });
-            // After `told_phase` moves: the notices go through `emit`, which
-            // comes back here, and only the phase already told keeps them
-            // from being added twice.
-            if failed_start {
-                self.show_capped_startup_output();
-            }
-            // Startup notices matter only while starting or after a failed
-            // start (R-20EX4); once past that, the trim drops the oldest
-            // events again.
-            if !matches!(phase, DirectAgentPhase::Starting | DirectAgentPhase::Failed) {
-                self.transcript.unpin();
-            }
         }
     }
 
@@ -3091,40 +3049,6 @@ impl Core {
             self.told_pending = pending.clone();
             self.fresh
                 .push(DirectAgentOutput::PendingChanged { pending });
-        }
-    }
-
-    /// After a start that failed (or ended before opening) printed more
-    /// startup output than the notices show, say how many lines went
-    /// unshown and show the last ones, which usually say why it failed
-    /// (R-8SQ2T, R-20EX4). The last lines are those the error excerpt keeps
-    /// (`stderr_tail`), past the notices already shown. Both it and the
-    /// count are checkpointed, so a run re-adopted while it starts still
-    /// tells the same when its start then fails; the notices are told
-    /// once, on the move to failed, and a re-adopted failed run already
-    /// holds them in its transcript.
-    fn show_capped_startup_output(&mut self) {
-        let past_cap = self.stderr_notices.saturating_sub(STARTUP_STDERR_NOTICES) as usize;
-        if past_cap == 0 {
-            return;
-        }
-        let shown = past_cap.min(self.stderr_tail.len());
-        let omitted = past_cap - shown;
-        if omitted > 0 {
-            let lines = if omitted == 1 { "line" } else { "lines" };
-            self.notice(
-                NoticeKind::CheckoutPrep,
-                format!("… {omitted} more {lines} of startup output not shown"),
-            );
-        }
-        let last: Vec<String> = self
-            .stderr_tail
-            .iter()
-            .skip(self.stderr_tail.len() - shown)
-            .cloned()
-            .collect();
-        for line in last {
-            self.notice(NoticeKind::CheckoutPrep, line);
         }
     }
 
@@ -3686,7 +3610,8 @@ impl Core {
                 stdout_skipping: self.stdout.skipping,
                 stderr_skipping: self.stderr.skipping,
                 stderr_tail: self.stderr_tail.iter().cloned().collect(),
-                stderr_notices: self.stderr_notices,
+                // Frozen checkpoint slot for the former startup notice count.
+                stderr_notices: 0,
                 intents: self
                     .intents
                     .iter()
@@ -4473,6 +4398,9 @@ struct SharedState {
     /// reap this stays set, but the ended core handles input once it sees
     /// the exit, including its ordinary refusal (R-BYFGV, R-0HQSX).
     stopping: bool,
+    /// A Restart or Delete sweep can end this child even if the operation
+    /// itself fails and a new runtime has to replay its exit.
+    user_ended: bool,
     /// Whether the host has accepted a checkpoint this runtime took. Every
     /// such checkpoint was taken from a core this runtime adopted, so once
     /// one is stored, what a starting supervisor's first adoption cleared
@@ -4645,6 +4573,8 @@ pub(crate) struct RuntimeConfig {
 /// Neither [`Self::last_named`] nor [`Self::unread`] is a status report.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct KnownRun {
+    /// Only follows the original host. Its replacement can crash independently.
+    pub(crate) user_ended: bool,
     /// The host's child as it was last pinned. Without it a runtime that
     /// never adopts would give no root for an agent that ignored the host's
     /// hangup and still runs, and the next Restart or Stop would leave that
@@ -4805,6 +4735,7 @@ impl DirectAgentHandle {
                 viewers,
                 closed: false,
                 stopping: false,
+                user_ended: known.user_ended,
                 checkpoint_stored: false,
                 child: known.pinned_child,
                 continues_none: known.continues_none,
@@ -4851,6 +4782,7 @@ impl DirectAgentHandle {
                 viewers,
                 closed: false,
                 stopping: false,
+                user_ended: false,
                 checkpoint_stored: false,
                 child: None,
                 continues_none: false,
@@ -5052,6 +4984,18 @@ impl DirectAgentHandle {
             .host
     }
 
+    /// Mark the original host just before a destructive sweep. A refusal
+    /// earlier in preflight leaves real failures worth reporting. If the
+    /// sweep fails after signalling, the cause of a later exit is ambiguous.
+    /// Keep suppressing the excerpt for this host, even if it survived.
+    pub(crate) fn mark_user_ended(&self) {
+        let mut state = self.shared.state.lock().expect("direct agent state lock");
+        // A cleanup of an already ended run cannot explain its exit.
+        if !state.core.as_ref().is_some_and(|core| core.exit.is_some()) {
+            state.user_ended = true;
+        }
+    }
+
     /// What this runtime knows that one reopened on the same host
     /// starts with ([`KnownRun`]), read together under the state lock: from
     /// its core, or, with none, from what it kept of a dropped one or was
@@ -5077,6 +5021,7 @@ impl DirectAgentHandle {
             last_named.observe(core);
         }
         KnownRun {
+            user_ended: state.user_ended || state.stopping,
             pinned_child: state.child,
             adopted_host: state.host,
             config_overrides,
@@ -6696,6 +6641,7 @@ pub(crate) async fn read_host_run(
     info: &Info,
     kind: farhelm_proto::AgentKind,
     limit: Duration,
+    user_ended: bool,
 ) -> Result<(CarriedRun, ClosingReading), HostRunUnread> {
     if info.checkpoint_seq == 0 {
         return Err(HostRunUnread::Unusable {
@@ -6717,7 +6663,7 @@ pub(crate) async fn read_host_run(
             if matches!(event, AgentEvent::Exited { .. }) && core.set_aside.is_some() {
                 interrupted_load = Some(core.restart_transcript());
             }
-            if let Some(ended) = apply_event(Some(&mut core), event, seq, now_ms()) {
+            if let Some(ended) = apply_event(Some(&mut core), event, seq, now_ms(), user_ended) {
                 if let Ended::Lost(reason, _) = ended {
                     tracing::warn!(socket = %connection.socket().display(), %reason,
                         "agent host replay failed");
@@ -6936,7 +6882,11 @@ async fn serve(
                     Ok(event) => event,
                     Err(error) => break Some(Ended::request_failed(&error)),
                 };
-                if let Some(ended) = apply_event(Some(&mut core), event, last_seq, now_ms()) {
+                let user_ended = {
+                    let state = shared.state.lock().expect("direct agent state lock");
+                    state.stopping || state.user_ended
+                };
+                if let Some(ended) = apply_event(Some(&mut core), event, last_seq, now_ms(), user_ended) {
                     break Some(ended);
                 }
             }
@@ -7276,7 +7226,8 @@ fn on_event(shared: &Shared, event: AgentEvent, last_seq: u64) -> Option<Ended> 
     // installed core. Replay into a replacement core is fenced by the
     // installation itself. One output frame can hold several steps.
     let previous = state.core.as_ref().map(|core| core.conversation);
-    let ended = apply_event(state.core.as_mut(), event, last_seq, now);
+    let user_ended = state.stopping || state.user_ended;
+    let ended = apply_event(state.core.as_mut(), event, last_seq, now, user_ended);
     if previous != state.core.as_ref().map(|core| core.conversation) {
         state.install.0 += 1;
     }
@@ -7292,6 +7243,7 @@ fn apply_event(
     event: AgentEvent,
     last_seq: u64,
     now: u64,
+    user_ended: bool,
 ) -> Option<Ended> {
     // A checkpoint record is judged with or without a core: it is the
     // host's word on which checkpoint this stream continues.
@@ -7314,7 +7266,7 @@ fn apply_event(
             data,
         } => core.on_output(offset, stream, &data, now),
         AgentEvent::Gap { from, to } => core.on_gap(from, to, now),
-        AgentEvent::Exited { exit, .. } => core.on_exited(exit, now),
+        AgentEvent::Exited { exit, .. } => core.on_exited(exit, now, user_ended),
         AgentEvent::StreamClosed { stream, .. } => core.on_stream_closed(stream, now),
         AgentEvent::InputAcknowledged { end, outcome } => core.acknowledged(end, outcome),
     }
