@@ -25,16 +25,13 @@ pub(super) enum Target<'a> {
 /// only a callback ID. Only a question response adds user-supplied data.
 #[derive(Serialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "v1 fixtures cover grants and answers while the driver still denies every request"
-    )
-)]
 pub(super) enum Decision<'a> {
     Allow,
     Deny,
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "v1 reserves answers for supported question forms")
+    )]
     Answer {
         answers: &'a BTreeMap<String, String>,
     },

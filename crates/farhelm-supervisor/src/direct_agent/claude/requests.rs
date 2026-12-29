@@ -1,15 +1,211 @@
 //! The adapter's callback UUID is enough to deny a call. Interpreting
 //! the action takes more evidence, especially about who is asking.
 
-use super::super::{acp::MAX_PENDING_PERMISSION_BYTES, json::Json};
-use super::valid;
+use super::super::{
+    acp::{MAX_PENDING_PERMISSION_BYTES, MAX_PENDING_PERMISSIONS, fit_permission_times},
+    json::Json,
+};
+use super::{
+    Command, Decision, Effects, INVALID, NoticeKind, OutboundKind, Query, Setup, setup, valid,
+};
 use farhelm_proto::direct_agent::{
-    PermissionOption, PermissionOptionKind, PermissionRequest, ToolBody,
+    DirectAgentOutput as Event, PermissionOption, PermissionOptionKind, PermissionOutcome,
+    PermissionRequest, ToolBody,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::fmt::Write;
+
+/// The SDK can reuse a request ID after settlement. Only the adapter's
+/// fresh callback UUID can deliver an answer to the original promise.
+/// Keep the exact display even after its transcript copy ages out.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Wait {
+    callback: String,
+    sdk: String,
+    /// Keep the child identity for activity accounting. The quoted
+    /// display isn't a lookup key for the task list.
+    agent: String,
+    request: PermissionRequest,
+}
+
+/// After Allow the choice is final, but Claude can still abort the
+/// callback or change the input. Keep just enough to report that race.
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Requests {
+    pending: Vec<Wait>,
+    grants: Vec<String>,
+}
+
+impl Requests {
+    pub(super) fn is_empty(&self) -> bool {
+        self.pending.is_empty() && self.grants.is_empty()
+    }
+
+    pub(super) fn len(&self) -> usize {
+        self.pending.len()
+    }
+
+    pub(super) fn snapshot(&self) -> Vec<PermissionRequest> {
+        self.pending.iter().map(|w| w.request.clone()).collect()
+    }
+
+    /// Reserve room for a receipt for every choice still offered.
+    /// Answering must work even when the pending list is full.
+    fn fit(&mut self) -> bool {
+        self.pending.len() + self.grants.len() <= MAX_PENDING_PERMISSIONS
+            && fit_permission_times(
+                self.pending
+                    .iter_mut()
+                    .map(|w| (w.request.clone(), &mut w.request.requested_at_ms)),
+            )
+            .is_ok()
+    }
+
+    /// Recheck the join and the aggregate snapshot bound before
+    /// replay. An SDK ID may have been reused after an answer.
+    pub(super) fn validate(&mut self, run: u64) -> Result<(), &'static str> {
+        let mut callbacks = std::collections::HashSet::new();
+        let mut sdk = std::collections::HashSet::new();
+        if !self.fit()
+            || self
+                .grants
+                .iter()
+                .any(|id| !setup::valid_uuid(id) || !callbacks.insert(id))
+        {
+            return Err(INVALID);
+        }
+        for w in &self.pending {
+            if !setup::valid_uuid(&w.callback)
+                || !callbacks.insert(&w.callback)
+                || !valid(&w.sdk)
+                || !sdk.insert(&w.sdk)
+                || !valid(&w.agent)
+                || w.request.request_id != handle(run, &w.callback)
+                || !w.request.child
+                || w.request.tool_call.is_some()
+                || w.request.body.is_empty()
+                || w.request.options != choices()
+                || Event::PermissionRequested(w.request.clone())
+                    .validate()
+                    .is_err()
+            {
+                return Err(INVALID);
+            }
+        }
+        Ok(())
+    }
+
+    /// Answer under the same lock that publishes withdrawals. Stop
+    /// names the request too, but a stale Stop is a no-op.
+    pub(super) fn answer(
+        &mut self,
+        id: &str,
+        option: Option<String>,
+        out: &mut Effects,
+    ) -> Result<(), String> {
+        let Some(index) = self.pending.iter().position(|w| w.request.request_id == id) else {
+            return if option.is_none() {
+                Ok(())
+            } else {
+                Err("This request is no longer waiting for an answer.".into())
+            };
+        };
+        let callback = &self.pending[index].callback;
+        let decision = match option.as_deref() {
+            Some("allow") => Decision::Allow,
+            Some("deny") | None => Decision::Deny,
+            _ => return Err("That choice is unavailable for this request.".into()),
+        };
+        Command::Reply {
+            id: callback,
+            decision,
+        }
+        .send(out, OutboundKind::PermissionAnswer)
+        .map_err(|_| INVALID)?;
+        let wait = self.pending.remove(index);
+        if option.as_deref() == Some("allow") {
+            self.grants.push(wait.callback);
+        }
+        resolve(wait.request.request_id, option, out);
+        Ok(())
+    }
+
+    /// The adapter already settled an aborted callback. A grant in
+    /// transit will get its own negative receipt.
+    pub(super) fn withdraw(&mut self, id: &str, out: &mut Effects) {
+        if let Some(i) = self.pending.iter().position(|w| w.callback == id) {
+            resolve(self.pending.remove(i).request.request_id, None, out);
+        }
+    }
+
+    /// An Allow receipt confirms the callback only. The tool result
+    /// can still be a failure, or never arrive.
+    pub(super) fn receipt(
+        &mut self,
+        id: &str,
+        found: bool,
+        behavior: Option<&str>,
+        out: &mut Effects,
+    ) -> Result<(), &'static str> {
+        if !setup::valid_uuid(id) || self.pending.iter().any(|w| w.callback == id) {
+            return Err(INVALID);
+        }
+        let grant = self.grants.iter().position(|c| c == id);
+        match (found, behavior) {
+            (true, Some("allow")) if grant.is_some() => {}
+            (true, Some("deny")) | (false, None) => {
+                if grant.is_some() {
+                    out.notice(
+                        NoticeKind::Warning,
+                        "Claude didn't accept the approval. The request changed or ended.".into(),
+                    );
+                }
+            }
+            _ => return Err(INVALID),
+        }
+        if let Some(i) = grant {
+            self.grants.swap_remove(i);
+        }
+        Ok(())
+    }
+
+    /// Never offer actions after a gap, mode conflict or exit.
+    /// The runtime reports unsent answers separately. It tells us
+    /// only the kind of write it lost, so we can't tell which grant
+    /// to exclude from the warning about missing receipts.
+    pub(super) fn end(&mut self, out: &mut Effects) {
+        for w in self.pending.drain(..) {
+            resolve(w.request.request_id, None, out);
+        }
+        if !self.grants.is_empty() {
+            self.grants.clear();
+            out.notice(
+                NoticeKind::Warning,
+                "Farhelm couldn't confirm whether Claude received an approval.".into(),
+            );
+        }
+    }
+}
+
+/// Scope the viewer handle to the run even if a later helper repeats
+/// a UUID. Journal replay must produce the same handle.
+fn handle(run: u64, callback: &str) -> String {
+    format!("p{run:016x}-{callback}")
+}
+
+fn resolve(request_id: String, option: Option<String>, out: &mut Effects) {
+    out.event(Event::PermissionResolved {
+        request_id,
+        outcome: option.map_or(PermissionOutcome::Cancelled, |option_id| {
+            PermissionOutcome::Selected { option_id }
+        }),
+        resolved_at_ms: out.event_time,
+    });
+}
 
 /// The SDK names a configured server separately from the tool. Its name
 /// is user-controlled and says nothing about where it was configured.
@@ -162,23 +358,28 @@ impl Request {
             title: format!("Tool: {}", quoted(&self.name)),
             locations: vec![],
             body: vec![ToolBody::Text { text }],
-            options: vec![
-                PermissionOption {
-                    id: "deny".into(),
-                    label: "Deny".into(),
-                    kind: PermissionOptionKind::RejectOnce,
-                },
-                PermissionOption {
-                    id: "allow".into(),
-                    label: "Allow once".into(),
-                    kind: PermissionOptionKind::AllowOnce,
-                },
-            ],
+            options: choices(),
             requested_at_ms: None,
         };
         (serde_json::to_vec(&request).ok()?.len() <= MAX_PENDING_PERMISSION_BYTES)
             .then_some(request)
     }
+}
+
+/// The adapter can answer only for this invocation.
+fn choices() -> Vec<PermissionOption> {
+    vec![
+        PermissionOption {
+            id: "deny".into(),
+            label: "Deny".into(),
+            kind: PermissionOptionKind::RejectOnce,
+        },
+        PermissionOption {
+            id: "allow".into(),
+            label: "Allow once".into(),
+            kind: PermissionOptionKind::AllowOnce,
+        },
+    ]
 }
 
 /// Keep each value on one line so a prompt can't insert another field.
@@ -194,10 +395,10 @@ fn quoted(value: &(impl Serialize + ?Sized)) -> String {
     String::from_utf8(out).expect("JSON is UTF-8")
 }
 
-/// Until the driver can keep decisions across adoption, decline even
-/// well-formed calls. Keep SDK text and tool inputs out of diagnostics.
-pub(super) fn refusal(fields: BTreeMap<String, Json>, id: &str, cwd: &str) -> &'static str {
-    let Some(request) = Request::parse(fields) else {
+/// Keep SDK text and tool inputs out of diagnostics. A syntactically
+/// complete envelope needn't describe a supported tool.
+fn refusal(action: Option<Request>, id: &str, cwd: &str) -> &'static str {
+    let Some(request) = action else {
         return "Farhelm declined an incomplete or unsupported Claude request.";
     };
     if request.auto_mode_unchecked {
@@ -208,6 +409,87 @@ pub(super) fn refusal(fields: BTreeMap<String, Json>, id: &str, cwd: &str) -> &'
         "Farhelm declined a Claude request that was too large to show in full."
     } else {
         "Farhelm declined a request it couldn't show."
+    }
+}
+
+impl Query {
+    /// Only admit a complete child Write after setup. A child has
+    /// no root transcript row, even if the SDK tool IDs coincide.
+    /// Keep declining defaultToNo until the viewer can suppress its
+    /// single-key approval shortcut.
+    pub(super) fn request(
+        &mut self,
+        callback: String,
+        fields: BTreeMap<String, Json>,
+        cwd: &str,
+        out: &mut Effects,
+    ) -> Result<(), &'static str> {
+        if !setup::valid_uuid(&callback)
+            || self.requests.pending.iter().any(|w| w.callback == callback)
+            || self.requests.grants.contains(&callback)
+        {
+            return Err(INVALID);
+        }
+        let id = handle(self.run_tag, &callback);
+        let mut parsed = Request::parse(fields);
+        let mut reason = None;
+        if self.failure.is_none()
+            && matches!(self.setup, Setup::Ready { .. })
+            && let Some(action) = parsed.as_ref()
+        {
+            if self
+                .requests
+                .pending
+                .iter()
+                .any(|w| w.sdk == action.request_id)
+            {
+                return Err(INVALID);
+            }
+            if let Some(agent) = action.agent.clone()
+                && !action.default_to_no
+                && action.mcp_server.is_none()
+                && action.name == "Write"
+                && action.input.len() == 2
+                && matches!(action.input.get("file_path"), Some(Json::Text(path)) if path.starts_with('/') && !path.contains('\0'))
+                && matches!(action.input.get("content"), Some(Json::Text(_)))
+            {
+                let sdk = action.request_id.clone();
+                let action = parsed.take().expect("checked above");
+                if let Some(mut request) = action.permission(&id, cwd) {
+                    request.requested_at_ms = out.event_time;
+                    self.requests.pending.push(Wait {
+                        callback: callback.clone(),
+                        sdk,
+                        agent,
+                        request,
+                    });
+                    if self.requests.fit() {
+                        let wait = self.requests.pending.last().expect("just inserted");
+                        out.event(Event::PermissionRequested(wait.request.clone()));
+                        return Ok(());
+                    }
+                    self.requests.pending.pop();
+                    reason = Some(
+                        "Farhelm declined a Claude request because too many approvals are pending.",
+                    );
+                } else {
+                    reason = Some(
+                        "Farhelm declined a Claude request that was too large to show in full.",
+                    );
+                }
+            }
+        }
+        Command::Reply {
+            id: &callback,
+            decision: Decision::Deny,
+        }
+        .send(out, OutboundKind::Protocol)
+        .map_err(|_| INVALID)?;
+        out.notice(
+            NoticeKind::Warning,
+            reason.unwrap_or_else(|| refusal(parsed, &id, cwd)).into(),
+        );
+        Ok(())
     }
 }
 
@@ -320,7 +602,7 @@ Input: {"file_path":"日本語.txt"}"#
                 .permission("callback", "/work")
                 .is_none()
         );
-        assert!(refusal(fields(extra), "callback", "/work").contains("too large"));
+        assert!(refusal(parse(extra), "callback", "/work").contains("too large"));
     }
 
     /// Only omission means root. Keep nulls inside tool input literal
@@ -378,7 +660,7 @@ Input: {"file_path":"日本語.txt"}"#
     fn server_names_do_not_identify_questions() {
         let server = json!({"name":"x","source":"user"});
         assert!(parse(json!({"name":"mcp__x__y","mcpServer":server})).is_some());
-        let refusal = |fields| super::refusal(fields, "callback", "/work");
+        let refusal = |fields| super::refusal(Request::parse(fields), "callback", "/work");
         let question = refusal(fields(json!({"name":"AskUserQuestion"})));
         let tool = refusal(fields(json!({"name":"AskUserQuestion","mcpServer":server})));
         assert!(question.contains("question"));

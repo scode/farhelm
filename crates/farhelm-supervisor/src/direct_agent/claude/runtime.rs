@@ -128,6 +128,7 @@ impl DirectAgentDriver for Query {
         self.drop_waiting(out);
         self.replies.finish(out);
         self.tools.end(self.run_tag, out);
+        self.requests.end(out);
         match why {
             SessionEnd::AgentEnded => self.tasks.end(out),
             SessionEnd::ProtocolBroken => self.tasks.lost(out),
@@ -207,7 +208,7 @@ impl DirectAgentDriver for Query {
     fn open_work(&self) -> OpenWork {
         OpenWork {
             turn: self.turns.active().map(|t| t.turn),
-            waiting: 0,
+            waiting: self.requests.len(),
         }
     }
     fn pending_change(&self, _plan: &LaunchPlan) -> Option<PendingChange> {
@@ -224,7 +225,7 @@ impl DirectAgentDriver for Query {
         DriverView {
             phase: self.phase(),
             turn: self.turns.active(),
-            pending_permissions: vec![],
+            pending_permissions: self.requests.snapshot(),
             pending_questions: vec![],
             meta: Default::default(),
             plan: vec![],
@@ -304,6 +305,14 @@ impl Query {
                 super::setup::open(&r.plan, &self.cli, &self.session)?
             }
             (OutboundKind::Protocol, Some("auto")) if r.plan.guarded => Command::Auto,
+            (OutboundKind::PermissionAnswer, Some("reply")) => Command::Reply {
+                id: id()?,
+                decision: match line["action"].as_str() {
+                    Some("allow") => Decision::Allow,
+                    Some("deny") => Decision::Deny,
+                    _ => return Err(INVALID),
+                },
+            },
             (OutboundKind::Protocol, Some("reply")) => Command::Reply {
                 id: id()?,
                 decision: Decision::Deny,
@@ -385,6 +394,10 @@ impl Query {
         self.turns.validate(record)?;
         self.replies.validate()?;
         self.tools.validate()?;
+        if !self.requests.is_empty() && self.phase() != DriverPhase::Ready {
+            return Err(INVALID.into());
+        }
+        self.requests.validate(self.run_tag)?;
         self.tasks.validate(self.tools.last)?;
         Ok(())
     }

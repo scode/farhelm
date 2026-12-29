@@ -843,3 +843,5 @@ cited rule; nothing here is a current rule.
 - 2026-12-29 (R-2G0T3) The maintainer requires the session folder, requesting child if any, exact tool and complete
   input for Claude (Farhelm) approvals. A partial action must be denied. See the settled choices in plan
   `claude-conversation`.
+- 2026-12-29 (R-2G0T3) The maintainer approved one-shot Claude decisions on unchanged input without saved grants.
+  Cancellation, lost output and exit withdraw pending requests. See the settled choices in plan `claude-conversation`.

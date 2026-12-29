@@ -65,6 +65,8 @@ pub(super) struct Query {
     replies: Replies,
     #[serde(default, skip_serializing_if = "tools::Tools::is_empty")]
     tools: tools::Tools,
+    #[serde(default, skip_serializing_if = "requests::Requests::is_empty")]
+    requests: requests::Requests,
     #[serde(default, skip_serializing_if = "tasks::Tasks::is_empty")]
     tasks: tasks::Tasks,
     queue: super::prompts::PromptQueue,
@@ -96,6 +98,7 @@ impl Query {
             turns: Turns::default(),
             replies: Replies::default(),
             tools: tools::Tools::default(),
+            requests: requests::Requests::default(),
             tasks: tasks::Tasks::default(),
             confirmed: false,
             yolo_latched: false,
@@ -165,6 +168,7 @@ impl Query {
             out.withdraw_unsent = true;
             self.replies.finish(out);
             self.tools.end(self.run_tag, out);
+            self.requests.end(out);
             if matches!(self.setup, Setup::Ready { .. }) || !self.tasks.is_empty() {
                 self.tasks.lost(out);
             }
@@ -198,20 +202,7 @@ impl Query {
         }
         match frame {
             Frame::Event { event } => self.observe(Value::from(event), plan, out),
-            Frame::Request { id, fields } => {
-                if !setup::valid_uuid(&id) {
-                    return Err(INVALID);
-                }
-                let reason = requests::refusal(fields, &id, &plan.cwd);
-                Command::Reply {
-                    id: &id,
-                    decision: Decision::Deny,
-                }
-                .send(out, OutboundKind::Protocol)
-                .map_err(|_| INVALID)?;
-                out.notice(NoticeKind::Warning, reason.into());
-                Ok(())
-            }
+            Frame::Request { id, fields } => self.request(id, fields, &plan.cwd, out),
             Frame::Interrupt { failed, queued } => {
                 self.turns.receipt(failed, queued.as_deref(), out)
             }
@@ -234,7 +225,18 @@ impl Query {
                         .advance(frame, plan, &self.cli, &self.session, now, out)?;
                 Ok(())
             }
-            Frame::Withdraw { .. } | Frame::Reply { .. } => Ok(()),
+            Frame::Withdraw { id } => {
+                if !setup::valid_uuid(&id) {
+                    return Err(INVALID);
+                }
+                self.requests.withdraw(&id, out);
+                Ok(())
+            }
+            Frame::Reply {
+                id,
+                found,
+                behavior,
+            } => self.requests.receipt(&id, found, behavior.as_deref(), out),
             // The adapter closes on a collision. An ordinary refusal
             // affects just one callback and leaves the Query usable.
             Frame::Refused { reason, .. } if reason == "collision" => Err(
@@ -879,6 +881,302 @@ pub(crate) mod tests {
         init["event"]["permissionMode"] = json!("default");
         step(&mut q, &plan, init);
         assert_eq!(q.failure.as_deref(), Some(MODE));
+    }
+
+    /// Different children can use the same tool ID. Only the live
+    /// callback can tell the adapter which invocation to settle.
+    fn child_write(n: u64) -> Value {
+        json!({"v":1,"type":"request","id":uuid::Uuid::from_u128(n.into()).to_string(),
+            "name":"Write","input":{"file_path":"/work/a","content":"new"},
+            "agentID":format!("child-{n}"),"toolUseID":"same","requestId":format!("sdk-{n}")})
+    }
+
+    /// Use a real viewer handle, including after adoption.
+    fn approve(id: &str) -> Input {
+        Input::RespondPermission {
+            request_id: id.into(),
+            option_id: "allow".into(),
+        }
+    }
+
+    /// A supervisor restart between a click and the host's receipt
+    /// must never send the same decision a second time.
+    #[farhelm_testtrace::test]
+    fn adoption_preserves_the_assigned_approval() {
+        use farhelm_proto::direct_agent::DirectAgentOutput::Snapshot;
+        let (mut core, start, prompt) = assigned_launch();
+        core.mark_sent(start);
+        let ask = child_write(1);
+        checkpoint::tests::stdout(&mut core, format!("{ask}\n").as_bytes(), 30);
+        let Snapshot(view) = core.snapshot() else {
+            panic!("expected snapshot")
+        };
+        let [wait] = view.pending_permissions.as_slice() else {
+            panic!("expected one approval")
+        };
+        assert!(wait.child && wait.tool_call.is_none());
+        core.on_input(approve(&wait.request_id), 31).unwrap();
+        let offset = start + prompt.len() as u64;
+        assert!(core.assign(offset));
+        let (position, bytes) = core.next_unsent().unwrap();
+        assert_eq!(position, offset);
+        assert_eq!(
+            wire::saved_line(&bytes),
+            Some(json!({"v":1,"op":"reply","id":ask["id"],"action":"allow"}))
+        );
+        check_assigned(core, position, bytes, DriverPhase::Ready);
+    }
+
+    /// A child can ask between root turns. Withdrawing one ask must
+    /// leave the other addressable, even across a driver checkpoint.
+    #[farhelm_testtrace::test]
+    fn independent_child_approvals() {
+        use farhelm_proto::direct_agent::DirectAgentOutput as Event;
+        let (plan, mut q) = opening();
+        step(
+            &mut q,
+            &plan,
+            json!({"type":"mode","mode":"auto","refused":false}),
+        );
+        for n in 1..=2 {
+            let out = step(&mut q, &plan, child_write(n));
+            assert!(out.outbound.is_empty());
+            assert!(
+                matches!(out.events.as_slice(),[Event::PermissionRequested(r)] if r.child && r.requested_at_ms == Some(30))
+            );
+        }
+        assert!(q.available());
+        assert_eq!(q.open_work().waiting, 2);
+        let waits = q.view().pending_permissions;
+        assert_ne!(waits[0].request_id, waits[1].request_id);
+        let mut q = restore(&q);
+        q.requests.validate(q.run_tag).unwrap();
+        assert_eq!(q.view().pending_permissions, waits);
+        let withdrawn = step(
+            &mut q,
+            &plan,
+            json!({"type":"withdraw","id":child_write(1)["id"]}),
+        );
+        assert!(withdrawn.outbound.is_empty());
+        assert!(
+            matches!(withdrawn.events.as_slice(),[Event::PermissionResolved{request_id,..}] if request_id == &waits[0].request_id)
+        );
+        let mut out = Effects::observed(40);
+        assert!(
+            q.input(approve(&waits[0].request_id), 40, &mut out)
+                .is_err()
+        );
+        let id = &waits[1].request_id;
+        assert!(
+            q.input(
+                Input::RespondPermission {
+                    request_id: id.clone(),
+                    option_id: "always".into()
+                },
+                40,
+                &mut out
+            )
+            .is_err()
+        );
+        assert_eq!(q.view().pending_permissions, waits[1..]);
+        q.input(approve(id), 40, &mut out).unwrap();
+        assert!(q.input(approve(id), 40, &mut out).is_err());
+        assert_eq!(out.outbound.len(), 1);
+        assert_eq!(out.outbound[0].kind, OutboundKind::PermissionAnswer);
+        assert_eq!(
+            wire::saved_line(&out.outbound[0].bytes).unwrap()["id"],
+            child_write(2)["id"]
+        );
+        assert_eq!(q.open_work().waiting, 0);
+        let mut q = restore(&q);
+        let refused = step(
+            &mut q,
+            &plan,
+            json!({"type":"reply","id":child_write(2)["id"],"found":true,"behavior":"deny"}),
+        );
+        assert!(
+            matches!(refused.events.as_slice(),[Event::Notice{kind:NoticeKind::Warning,text}] if text.contains("didn't accept"))
+        );
+        assert!(q.requests.is_empty() && q.available());
+    }
+
+    /// The same name can describe a server tool. Only the supported
+    /// built-in shape may wait for a person, and Stop must deny that
+    /// one call without interrupting another agent.
+    #[farhelm_testtrace::test]
+    fn child_write_requires_the_complete_action() {
+        let (plan, mut q) = opening();
+        let early = step(&mut q, &plan, child_write(20));
+        assert_eq!(
+            wire::saved_line(&early.outbound[0].bytes).unwrap()["action"],
+            "deny"
+        );
+        assert!(q.requests.is_empty());
+        step(
+            &mut q,
+            &plan,
+            json!({"type":"mode","mode":"auto","refused":false}),
+        );
+        assert!(q.available());
+        let mut root = child_write(21);
+        root.as_object_mut().unwrap().remove("agentID");
+        let denied = step(&mut q, &plan, root);
+        assert_eq!(
+            wire::saved_line(&denied.outbound[0].bytes).unwrap()["action"],
+            "deny"
+        );
+        assert!(q.requests.is_empty());
+        for (i, change) in [
+            json!({"name":"Edit"}),
+            json!({"input":{"file_path":"/work/a"}}),
+            json!({"input":{"file_path":"a","content":"new"}}),
+            json!({"input":{"file_path":"/work/a","content":"new","extra":true}}),
+            json!({"mcpServer":{"source":"project","name":"files"}}),
+            json!({"defaultToNo":true}),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let mut ask = child_write(i as u64 + 2);
+            ask.as_object_mut()
+                .unwrap()
+                .extend(change.as_object().unwrap().clone());
+            let out = step(&mut q, &plan, ask.clone());
+            assert_eq!(out.outbound.len(), 1);
+            assert_eq!(
+                wire::saved_line(&out.outbound[0].bytes),
+                Some(json!({"v":1,"op":"reply","action":"deny","id":ask["id"]}))
+            );
+            assert!(q.requests.is_empty() && q.available());
+        }
+        step(&mut q, &plan, child_write(1));
+        let wait = q.view().pending_permissions.pop().unwrap();
+        let mut out = Effects::observed(40);
+        q.input(
+            Input::Stop {
+                target: StopTarget::Request {
+                    request_id: wait.request_id,
+                },
+            },
+            40,
+            &mut out,
+        )
+        .unwrap();
+        assert_eq!(out.outbound.len(), 1);
+        assert_eq!(
+            wire::saved_line(&out.outbound[0].bytes),
+            Some(json!({"v":1,"op":"reply","action":"deny","id":child_write(1)["id"]}))
+        );
+        assert!(q.requests.is_empty() && q.available());
+    }
+
+    /// An outstanding grant still needs a receipt slot. Only the
+    /// adapter's confirmation frees it for another request, which can
+    /// then reuse the settled SDK ID with a new viewer handle.
+    #[farhelm_testtrace::test]
+    fn approval_receipt_releases_one_slot() {
+        let (plan, mut q) = opening();
+        step(
+            &mut q,
+            &plan,
+            json!({"type":"mode","mode":"auto","refused":false}),
+        );
+        for n in 1..=8 {
+            assert!(step(&mut q, &plan, child_write(n)).outbound.is_empty());
+        }
+        assert_eq!(q.open_work().waiting, 8);
+        let first = q.view().pending_permissions[0].request_id.clone();
+        let mut out = Effects::observed(40);
+        q.input(approve(&first), 40, &mut out).unwrap();
+        assert_eq!(q.open_work().waiting, 7);
+        let denied = step(&mut q, &plan, child_write(9));
+        assert_eq!(
+            wire::saved_line(&denied.outbound[0].bytes).unwrap()["action"],
+            "deny"
+        );
+        let receipt = step(
+            &mut q,
+            &plan,
+            json!({"type":"reply","id":child_write(1)["id"],"found":true,"behavior":"allow"}),
+        );
+        assert!(receipt.is_empty() && q.available());
+        let mut next = child_write(10);
+        next["requestId"] = child_write(1)["requestId"].clone();
+        assert!(step(&mut q, &plan, next).outbound.is_empty());
+        assert_eq!(q.open_work().waiting, 8);
+        assert!(q.input(approve(&first), 41, &mut out).is_err());
+        assert_eq!(out.outbound.len(), 1);
+
+        // A second callback with the same live SDK ID cannot be
+        // resolved by dropping the newest request for lack of space.
+        let mut duplicate = child_write(11);
+        duplicate["requestId"] = child_write(1)["requestId"].clone();
+        assert!(step(&mut q, &plan, duplicate).outbound.is_empty());
+        assert_eq!(q.failure.as_deref(), Some(INVALID));
+        assert!(q.requests.is_empty());
+    }
+
+    /// Two actions can each fit and still overflow the snapshot.
+    /// The first stays whole until a gap invalidates the promise.
+    #[farhelm_testtrace::test]
+    fn child_approval_budget_and_gap() {
+        use farhelm_proto::direct_agent::DirectAgentOutput as Event;
+        let (plan, mut q) = opening();
+        step(
+            &mut q,
+            &plan,
+            json!({"type":"mode","mode":"auto","refused":false}),
+        );
+        for n in 1..=2 {
+            let mut ask = child_write(n);
+            ask["input"]["content"] =
+                json!("x".repeat(super::super::acp::MAX_PENDING_PERMISSION_BYTES / 2));
+            let out = step(&mut q, &plan, ask);
+            if n == 1 {
+                assert!(out.outbound.is_empty());
+            } else {
+                assert_eq!(
+                    wire::saved_line(&out.outbound[0].bytes).unwrap()["action"],
+                    "deny"
+                );
+                assert!(
+                    matches!(out.events.as_slice(),[Event::Notice{text,..}] if text.contains("too many"))
+                );
+            }
+        }
+        let waits = q.view().pending_permissions;
+        assert_eq!(waits.len(), 1);
+        let id = &waits[0].request_id;
+        step(&mut q, &plan, child_write(3));
+        let mut sent = Effects::observed(35);
+        let second = q.view().pending_permissions[1].request_id.clone();
+        q.input(approve(&second), 35, &mut sent).unwrap();
+        assert_eq!(sent.outbound.len(), 1);
+        let mut out = Effects::observed(40);
+        q.on_gap(&[], &plan, 40, &mut out);
+        assert!(
+            out.events.iter().any(
+                |e| matches!(e, Event::Notice { text, .. } if text.contains("couldn't confirm"))
+            )
+        );
+        assert!(
+            out.events
+                .iter()
+                .any(|e| matches!(e,Event::PermissionResolved{request_id,..} if request_id == id))
+        );
+        assert!(q.view().pending_permissions.is_empty());
+        assert!(q.input(approve(id), 41, &mut out).is_err());
+        q.input(
+            Input::Stop {
+                target: StopTarget::Request {
+                    request_id: id.clone(),
+                },
+            },
+            42,
+            &mut out,
+        )
+        .unwrap();
+        assert!(out.outbound.is_empty());
     }
 
     /// An unchecked call must reach a person or be declined. Explain
