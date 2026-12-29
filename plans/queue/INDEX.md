@@ -3,7 +3,7 @@
 One line per plan that has not landed, in queue order, oldest first. `plans/AGENTS.md` describes the states; only `scripts/plans-queue.py` changes them, and planning PRs add new `[pending]` (or, when the maintainer asks, `[held]`) lines, at the end unless the maintainer places them elsewhere. A landed plan moves to `plans/REPORTS.md` until the maintainer has reviewed its report. This file is excluded from dprint so a line is never rewrapped.
 
 - [in-flight 44bc83] `claude-conversation.md` — Use Claude Code in the Farhelm agent pane.
-- [in-flight bcb333] `replace-readonly-prompt-box.md` — Keep a chat session's prompt box read-only while Replace is in flight, timed out, or waiting on its inline YOLO confirmation.
+- [complete] `replace-readonly-prompt-box.md` — Keep a chat session's prompt box read-only while Replace is in flight, timed out, or waiting on its inline YOLO confirmation.
 - [complete] `launcher-yolo-visible-before-enter.md` — Keep higher permission modes visible in the launcher's fixed footer and wait for presentation after any agent pick before Enter launches.
 - [complete] `stop-card-pinned-tab-summary.md` — Pin a compact live tab-closing summary directly above the answer bar on agent Stop approval cards.
 - [complete] `held-click-consent-changes.md` — Ignore held mouse clicks across state changes on launcher Restart/Replace, session lifecycle controls, and Settings Custom agents Save again.
