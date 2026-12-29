@@ -896,3 +896,22 @@ scope reassessment, or unaffected runtime checks.
 ## Release note
 
 No release note needed.
+
+## Blocked
+
+Blocked on 2026-12-29 (claim cfe7f6).
+
+Users still have to start another session action to clear an old error. The first change adds Dismiss and fixes
+lingering Rename errors and clipped launch details. It cannot pass the required repository check before opening a draft.
+
+On both the untouched starting revision and the first change, `python3 -B scripts/spec-for check` reports only the same
+two errors. A separate plan for terminal input and scrolling twice cites a rule about keeping the terminal at the bottom
+that has no definition on main yet (`plans/queue/terminal-input-and-scroll.md`, the reading-place rule). This executor
+cannot edit another plan or move this work to a newer base mid-run. No change to terminal scrolling is needed here.
+
+I recommend correcting the references through the planning flow first and resuming from the saved patches on that base.
+This delays Dismiss, retrying an unreachable host and clearer Restart and Replace errors, but preserves the check on
+each draft. Allowing those two errors for drafts would let review start sooner, but landing would still wait for a clean
+check and the exception would have to exclude any new errors.
+
+Should this plan restart on a corrected main, or may its three drafts proceed with only those two existing errors?
