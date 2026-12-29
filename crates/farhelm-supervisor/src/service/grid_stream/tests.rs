@@ -301,6 +301,100 @@ fn snapshot_of(text: &[u8]) -> Vec<u8> {
 
 // ---- The attach sequence ---------------------------------------------------------
 
+/// The viewer needs to tell a new run from a reattach even when Restart
+/// kept all the old history. Only the main terminal supplies an agent
+/// generation. Each emulator supplies its own history generation, even
+/// before anything has scrolled off.
+/// Check the wire too, since decoding alone can't tell omission from null.
+#[farhelm_testtrace::test]
+async fn hello_names_the_attached_agents_generation_and_omits_it_for_tabs() {
+    let mut generations = std::collections::HashSet::new();
+    let tab = HostRole::Tab {
+        tab_id: "shell".into(),
+        scoped: false,
+        number: None,
+    };
+    for (role, expected) in [
+        (HostRole::Agent { generation: 0 }, Some(0)),
+        (HostRole::Agent { generation: 7 }, Some(7)),
+        (tab, None),
+    ] {
+        let tag = crate::hosts::HostTag {
+            session_id: "session".into(),
+            created_ns: 1,
+            role,
+        };
+        let (host, _test_host) = adopt_test_host_with(
+            TestHostSpec {
+                tag: tag.encode().unwrap(),
+                ..TestHostSpec::default()
+            },
+            Adoption::Recovered,
+        )
+        .await;
+        assert_eq!(host.tag(), Some(&tag));
+        let mut viewer = Viewer::start(&host);
+        let frame = tokio::time::timeout(WAIT, viewer.rx.recv())
+            .await
+            .unwrap_or_else(|_| panic!("no hello for {tag:?}, host is {:?}", host.liveness()))
+            .expect("the stream stays open");
+        let hello: serde_json::Value = serde_json::from_slice(&frame.body).unwrap();
+        viewer.take(frame);
+        assert_eq!(viewer.client.kinds, ["hello"]);
+        let origin = viewer.client.origin.expect("hello for empty history");
+        assert!(generations.insert(origin.generation));
+        assert_eq!(
+            (origin.dropped, origin.end_line, origin.end_offset),
+            (0, 0, 0)
+        );
+        assert_eq!(
+            hello.get("agent_generation"),
+            expected.map(serde_json::Value::from).as_ref()
+        );
+    }
+}
+
+/// At the first read, the wide character is on screen and the 79 cells
+/// before it are in history. Move the character into history before hello
+/// goes out. The viewer needs the earlier boundary to know it should follow
+/// live output if it was reading there. The padding cell doesn't count.
+#[farhelm_testtrace::test]
+async fn hello_ends_history_at_the_first_read_even_mid_wrap() {
+    let (host, test_host) = host_with(1000).await;
+    assert_eq!(host.status().size, Size { cols: 80, rows: 24 });
+    let before = format!("{}界{}", "a".repeat(79), "\r\n".repeat(23));
+    test_host.output(before.as_bytes());
+    processed(&host, before.len() as u64).await;
+    let mut viewer = Viewer::start_with(
+        &host,
+        ViewerOptions {
+            hold_after_reads: true,
+            ..ViewerOptions::default()
+        },
+    );
+    let held = tokio::time::timeout(WAIT, viewer.reads.as_mut().unwrap().recv())
+        .await
+        .expect("the stream reads")
+        .expect("a held read");
+    let history = host.try_read(|emulator| held_history(emulator)).unwrap();
+    assert_eq!(history.len(), 1);
+    assert!(history[0].wraps && history[0].wide_wrap_padding);
+    test_host.output(b"\r\n");
+    let end = before.len() as u64 + 2;
+    processed(&host, end).await;
+    drop(held);
+    viewer
+        .until("the append", |viewer| viewer.converged(end))
+        .await;
+    assert_eq!(viewer.history_texts(), ["a".repeat(79), "界".to_owned()]);
+    assert_eq!(viewer.client.resets, 0);
+    let origin = viewer.client.origin.expect("hello with history");
+    assert_eq!(
+        (origin.dropped, origin.end_line, origin.end_offset),
+        (0, 0, 79)
+    );
+}
+
 /// An attach while the program prints sends `hello`, `state`, the screen,
 /// then the history, then `ReplayComplete`, and the viewer ends up with
 /// every line.
@@ -623,6 +717,9 @@ async fn stalled_long_catch_up(host: &HostTerminal, test_host: &TestHost) -> Vie
 async fn output_during_a_long_catch_up_is_not_lost() {
     let (host, test_host) = host_with(5000).await;
     let mut viewer = stalled_long_catch_up(&host, &test_host).await;
+    // Hello covers every row already in history, including the ones the
+    // first read couldn't fit. Later reads can run past that boundary.
+    assert_eq!(viewer.client.origin.unwrap().end_line, 2177);
     test_host.output(&numbered(2200, 2000));
     let end = (numbered(0, 4200)).len() as u64;
     processed(&host, end).await;
@@ -821,6 +918,7 @@ async fn eviction_at_the_cap_resets_the_viewers_history() {
         })
         .await;
     assert_eq!(viewer.client.history.len(), 10, "premise: ten lines sent");
+    let initial = viewer.client.origin.expect("hello with history");
     let parked = *viewer.parked.borrow();
     viewer.pause();
     let flood = numbered(33, 167);
@@ -835,6 +933,14 @@ async fn eviction_at_the_cap_resets_the_viewers_history() {
         .await;
     assert!(viewer.client.resets >= 1);
     assert_eq!(viewer.history_texts(), lines(147, 177));
+    // The same logical line numbers still apply to the remaining suffix.
+    let reset = viewer.client.origin.unwrap();
+    assert_eq!(reset.generation, initial.generation);
+    assert_eq!(reset.clears, initial.clears);
+    assert_eq!(
+        (reset.dropped, reset.end_line, reset.end_offset),
+        (147, 177, 0)
+    );
 }
 
 /// A resize resets the viewer's history and sends it again at the new
@@ -858,6 +964,7 @@ async fn a_resize_resets_the_viewers_history() {
         viewer.client.resets, 0,
         "premise: no reset before the resize"
     );
+    let initial = viewer.client.origin.expect("hello with history");
     host.resize(Size { cols: 50, rows: 24 })
         .expect("a valid size");
     // The lines are short enough that their text does not reflow: only
@@ -870,6 +977,14 @@ async fn a_resize_resets_the_viewers_history() {
         })
         .await;
     assert_eq!(viewer.client.resets, 1);
+    // Physical rows have a new layout. Saved logical positions still apply.
+    let reset = viewer.client.origin.unwrap();
+    assert_eq!(reset.generation, initial.generation);
+    assert_eq!(reset.clears, initial.clears);
+    assert_eq!(
+        (reset.dropped, reset.end_line, reset.end_offset),
+        (0, 37, 0)
+    );
 }
 
 /// A resize drag resets the viewer's history once it settles, not at every
@@ -958,6 +1073,7 @@ async fn an_erasure_and_a_restore_reset_the_viewers_history() {
     viewer
         .until("converged", |viewer| viewer.converged(output.len() as u64))
         .await;
+    let initial = viewer.client.origin.expect("hello with history");
     test_host.output(b"\x1b[3J");
     let erased = output.len() as u64 + 4;
     viewer
@@ -966,6 +1082,14 @@ async fn an_erasure_and_a_restore_reset_the_viewers_history() {
         })
         .await;
     assert!(viewer.client.history.is_empty());
+    // A clear invalidates old positions even when the reset sends no rows.
+    let cleared = viewer.client.origin.unwrap();
+    assert_eq!(cleared.generation, initial.generation);
+    assert_eq!(cleared.clears, initial.clears + 1);
+    assert_eq!(
+        (cleared.dropped, cleared.end_line, cleared.end_offset),
+        (0, 0, 0)
+    );
 
     test_host.restore(snapshot_of(&numbered(500, 40)));
     viewer
@@ -974,6 +1098,13 @@ async fn an_erasure_and_a_restore_reset_the_viewers_history() {
         })
         .await;
     assert_eq!(viewer.history_texts(), lines(500, 517));
+    // The restored emulator can reuse both line numbers and clear counts.
+    let restored = viewer.client.origin.unwrap();
+    assert_ne!(restored.generation, initial.generation);
+    assert_eq!(
+        (restored.dropped, restored.end_line, restored.end_offset),
+        (0, 17, 0)
+    );
 }
 
 /// Once a program has erased the scrollback, a viewer is told the number of
@@ -1010,6 +1141,9 @@ async fn an_erasure_leaves_viewers_knowing_the_next_lines_number() {
         viewer.client.history_next == Some(37) && viewer.converged(erased)
     })
     .await;
+    // Reattaching to this same emulator must see the generation and
+    // clear count the earlier viewer saw at the reset.
+    assert_eq!(late.client.origin.unwrap(), attached.client.origin.unwrap());
 
     let more = numbered(60, 1);
     test_host.output(&more);

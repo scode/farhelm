@@ -27,15 +27,15 @@ use std::sync::Arc;
 
 pub use colors::{Rgb, TerminalPalette};
 pub use farhelm_proto::grid::{
-    ClipboardTarget, Color, Cursor, CursorShape, ExitState, GridError, GridOutput, Link, MouseMode,
-    Style, TerminalState, style_flags,
+    ClipboardTarget, Color, Cursor, CursorShape, ExitState, GridError, GridOutput, HistoryOrigin,
+    Link, MouseMode, Style, TerminalState, style_flags,
 };
 use farhelm_proto::grid::{GridStreamCheck, Row};
 pub use link_disclosure::{LinkDisclosure, LinkWarning, OscLabel, WarningReason};
 pub use links::{LinkKind, TerminalLink, loopback_port, tunnel_port, web_target};
 pub use paths::{text_links, text_links_in_excerpt, within_link_limit};
 pub use selection::{Position, Selection, SelectionMode};
-pub use viewport::{ViewRow, Viewport, position_of};
+pub use viewport::{ReadingPlace, ViewRow, Viewport, position_of};
 
 /// Compile one of this crate's constant patterns.
 ///
@@ -122,7 +122,7 @@ impl GridRow {
 
     /// The boundary after this row's selectable columns, at its original width.
     pub fn text_columns(&self, cols: u16) -> u16 {
-        cols.saturating_sub(u16::from(self.wide_wrap_padding))
+        text_columns(cols, self.wide_wrap_padding)
     }
 
     /// Text between cell boundaries, preserving blanks and the received text.
@@ -168,11 +168,43 @@ impl GridRow {
     }
 }
 
+/// The wire row has this information even if we skip resolving its runs.
+fn text_columns(cols: u16, wide_wrap_padding: bool) -> u16 {
+    cols.saturating_sub(u16::from(wide_wrap_padding))
+}
+
+/// Position before reflow. Each hard break advances one line, even on a
+/// blank row. The first retained cell in a snapshot has offset zero.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+struct LogicalPosition {
+    line: u64,
+    offset: u64,
+}
+
+impl LogicalPosition {
+    /// Count a retained row at the width it arrived with, even during resize.
+    fn advance(&mut self, line: &HistoryLine) {
+        self.advance_row(line.row.wraps, line.cols, line.row.wide_wrap_padding);
+    }
+
+    /// Match the host's HistoryBudget. A wrapped row counts implicit
+    /// spaces and at least one cell, even at width one with a wide spacer.
+    fn advance_row(&mut self, wraps: bool, cols: u16, wide_wrap_padding: bool) {
+        if wraps {
+            let cells = text_columns(cols, wide_wrap_padding).max(1);
+            self.offset = self.offset.saturating_add(u64::from(cells));
+        } else {
+            self.line = self.line.saturating_add(1);
+            self.offset = 0;
+        }
+    }
+}
+
 /// One retained history line, whose width survives later screen resizes.
 ///
 /// `number` anchors scrolling and selection while older history is evicted.
-/// A `history_reset` invalidates every such anchor, even if the rebuilt history
-/// reuses the same numbers. Observe [`Damage::history_reset`] to clear anchors.
+/// A reset invalidates the numbers even if the new history reuses them.
+/// R-SA04J restores the reading place by logical line, never the selection.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HistoryLine {
     pub number: u64,
@@ -253,6 +285,11 @@ pub struct GridModel {
     pending: BTreeMap<u16, GridRow>,
     update_open: bool,
     history: VecDeque<HistoryLine>,
+    /// The sender's snapshot stays fixed while appends advance both ends
+    /// of the local range. See ReadingPlace::in_history.
+    origin: Option<HistoryOrigin>,
+    history_start: LogicalPosition,
+    received: LogicalPosition,
     history_next: Option<u64>,
     cursor: Option<Cursor>,
     state: Option<TerminalState>,
@@ -280,6 +317,9 @@ impl GridModel {
             pending: BTreeMap::new(),
             update_open: false,
             history: VecDeque::new(),
+            origin: None,
+            history_start: LogicalPosition::default(),
+            received: LogicalPosition::default(),
             history_next: None,
             cursor: None,
             state: None,
@@ -289,6 +329,17 @@ impl GridModel {
             replay_complete: false,
             damage: Damage::default(),
         }
+    }
+
+    /// Each resend starts at offset zero in its first retained line.
+    /// If that line was partly evicted the host has no earlier offset.
+    fn start_history(&mut self, origin: Option<HistoryOrigin>) {
+        self.origin = origin;
+        self.history_start = LogicalPosition {
+            line: origin.map_or(0, |o| o.dropped),
+            offset: 0,
+        };
+        self.received = self.history_start;
     }
 
     /// The palette this model was created with.
@@ -321,7 +372,10 @@ impl GridModel {
                 cols,
                 rows,
                 history_cap,
+                origin,
+                ..
             } => {
+                self.start_history(origin);
                 self.cols = cols;
                 self.rows = rows;
                 self.history_cap = history_cap as usize;
@@ -389,20 +443,33 @@ impl GridModel {
                         .front()
                         .is_some_and(|line| line.number < oldest)
                 {
-                    self.history.pop_front();
+                    if let Some(line) = self.history.pop_front() {
+                        self.history_start.advance(&line);
+                    }
                 }
                 let skip = rows.len().saturating_sub(limit);
-                for (offset, row) in rows.into_iter().enumerate().skip(skip) {
-                    self.history.push_back(HistoryLine {
+                for (offset, row) in rows.into_iter().enumerate() {
+                    // A single append may exceed the cap. Its omitted prefix
+                    // still counts, including any wraps into the first kept row.
+                    if offset < skip {
+                        self.received
+                            .advance_row(row.wraps, cols, row.wide_wrap_padding);
+                        self.history_start = self.received;
+                        continue;
+                    }
+                    let line = HistoryLine {
                         number: first + offset as u64,
                         cols,
                         row: GridRow::resolve(row, &links),
-                    });
+                    };
+                    self.received.advance(&line);
+                    self.history.push_back(line);
                 }
                 self.damage.history = true;
             }
-            GridOutput::HistoryReset => {
+            GridOutput::HistoryReset { origin } => {
                 self.history.clear();
+                self.start_history(origin);
                 self.history_next = None;
                 self.damage.history = true;
                 self.damage.history_reset = true;

@@ -39,7 +39,8 @@ styled runs. The format, its bounds and its golden fixtures are in `crates/farhe
 **Framing and decoding**
 
 - R-VMZVR: Rows, frame and history are binary records marked by a zero byte then kind (1 rows, 2 frame, 3 history);
-  controls and all viewer input stay JSON.
+  controls and viewer input stay JSON. Only agent terminals can name the run in `hello`. Absence means unknown. An
+  optional `origin` in `hello` and `history_reset` identifies the history and its range before wrapping.
 - R-N619G: A peer never accepts the former row-bearing JSON as a fallback; the hello's protocol check must refuse
   mismatched helms and supervisors before an attachment starts.
 - R-ZNM9G: Row flag bit 1 (wide-wrap padding) requires bit 0; unknown bits are refused; copy, selection and link
@@ -90,9 +91,21 @@ enforced_by: review
 ### R-VMZVR: Binary records and JSON controls
 
 The `rows`, `frame` and `history` messages are fixed-field little-endian binary records. The controls are `hello`,
-`state`, `history_reset` and `clipboard`.
+`state`, `history_reset` and `clipboard`. The optional `agent_generation` in `hello` is a signed 64-bit integer. Zero
+identifies a run. A sender without the number omits the field, so older peers can still exchange the message (R-GHG95).
+
+The optional `origin` in `hello` and `history_reset` carries an emulator generation (16 bytes), its history clear count,
+the number of whole logical lines dropped and the exclusive end of history as a logical line and cell offset. The counts
+and coordinates are unsigned 64-bit integers. Without it a viewer has no place to restore. The display row numbers in
+binary history messages are independent of these coordinates.
+
+The generation lasts through resize and reattachment. A reconstruction gets a new generation. Only dropping a hard line
+ending advances the oldest line. A line continuing onto the screen contributes its retained cells to the end offset,
+excluding unused padding before a wide glyph. Later batches may include output beyond that position.
 
 enforced_by: test:crates/farhelm-proto/src/grid_tests.rs::json_rows_frame_and_history_are_refused_on_the_wire,
+test:crates/farhelm-proto/src/grid_tests.rs::grid_hello_distinguishes_an_unknown_run_from_zero,
+test:crates/farhelm-proto/src/grid_tests.rs::history_origin_is_optional_in_both_directions,
 test:crates/farhelm-proto/src/grid_tests.rs::binary_fixtures_match_the_rust_encoder_and_refusal_premises
 
 ### R-N619G: No JSON fallback

@@ -1602,6 +1602,335 @@ fn choosing_another_session_ends_every_terminal_of_the_open_one(cx: &mut TestApp
     );
 }
 
+impl Window<'_> {
+    /// Replay the same history to both terminals so a mix-up of their keys
+    /// restores a real but different line. A cut keeps the screen and only
+    /// the oldest few rows, as in a stall during an initial replay.
+    fn replay_history(&mut self, stream: usize, generation: Option<i64>, cut: bool) {
+        {
+            let mut opened = self.opened.borrow_mut();
+            let terminal = &mut opened[stream].0;
+            let asked = terminal.attach();
+            for message in crate::terminal::attached::tests::first_screen_for(
+                asked.cols,
+                asked.rows,
+                "live",
+                generation,
+                Some(crate::terminal::attached::tests::history_origin(0, 200)),
+            ) {
+                terminal.output(message);
+            }
+            terminal.output(crate::terminal::attached::tests::history(
+                if cut { 3 } else { 200 },
+                asked.cols,
+            ));
+            if cut {
+                terminal.detach(Some(DetachCode::Stalled), "stalled");
+            } else {
+                terminal.replay_complete();
+            }
+        }
+        settle(self.cx);
+    }
+
+    /// Only the agent's stream identifies a run. Leave the shell unnumbered
+    /// even when both streams belong to the same visit.
+    fn replay_both(&mut self, [main, shell]: [usize; 2], generation: Option<i64>, cut: bool) {
+        self.replay_history(main, generation, cut);
+        self.replay_history(shell, None, cut);
+    }
+
+    /// Read both grids, including the hidden tab. Switching to it
+    /// before checking would let a restore on tab selection pass the test.
+    fn reading_lines(&mut self) -> Vec<String> {
+        let set = self.set();
+        self.cx.update(|_, cx| {
+            set.read(cx)
+                .terminals()
+                .map(|terminal| {
+                    terminal
+                        .read(cx)
+                        .terminal_text(cx)
+                        .unwrap()
+                        .lines()
+                        .next()
+                        .unwrap()
+                        .to_owned()
+                })
+                .collect()
+        })
+    }
+
+    /// Start with two distinct reading places and the main tab selected.
+    fn scroll_both(&mut self) -> Vec<String> {
+        self.replay_both(
+            [self.stream_of(None), self.stream_of(Some("t1"))],
+            Some(1),
+            false,
+        );
+        assert_eq!(self.reading_lines(), ["live", "live"]);
+        assert!(test_support::terminal_focused(self.cx));
+        keys(self.cx, "shift-pageup");
+        click(self.cx, T1_TAB);
+        assert!(test_support::terminal_focused(self.cx));
+        keys(self.cx, "shift-pageup shift-pageup");
+        click(self.cx, AGENT_TAB_ID);
+        let lines = self.reading_lines();
+        assert!(lines.iter().all(|line| line.starts_with('h')));
+        assert_ne!(lines[0], lines[1]);
+        lines
+    }
+
+    /// A new visit must use fresh streams. Replaying a retired stream
+    /// would say nothing about the places handed off on departure.
+    fn revisit(&mut self) -> [usize; 2] {
+        click(self.cx, "session-row-b");
+        let first = self.opened.borrow().len();
+        click(self.cx, "session-row-a");
+        [
+            self.reopened_stream(first, None),
+            self.reopened_stream(first, Some("t1")),
+        ]
+    }
+
+    /// Start Restart through the header so the test can control when
+    /// the helm stops waiting and when the terminal changes runs.
+    fn send_restart(&mut self) -> u64 {
+        click(self.cx, "session-header-restart");
+        click(self.cx, "prompt-confirm");
+        // Switching tabs can queue earlier commands in the same ordered
+        // lane. Answer those before replying to Restart.
+        for command in self.helm.commands() {
+            if command.path.ends_with("/restart") {
+                return command.id;
+            }
+            self.helm.reply(command.id, 200, None);
+        }
+        panic!("confirming Restart sent no request");
+    }
+}
+
+/// Both tabs can be left during replay. Neither an empty staging view nor
+/// the partial snapshot shown on a stall can erase the last real place.
+#[gpui::test]
+fn session_switch_keeps_both_places_through_unfinished_replays(cx: &mut TestAppContext) {
+    let mut window = open(cx, snapshot(&["t1"]));
+    let places = window.scroll_both();
+    let first = window.revisit();
+    for stream in first {
+        assert_eq!(window.phase(stream), FakePhase::Attaching);
+    }
+    let cut = window.revisit();
+    window.replay_both(cut, Some(1), true);
+    assert_eq!(
+        window.reading_lines(),
+        ["live", "live"],
+        "the partial snapshots are visible"
+    );
+    let complete = window.revisit();
+    window.replay_both(complete, Some(1), false);
+    assert_eq!(window.reading_lines(), places);
+}
+
+/// A stalled replay shows a real, scrollable snapshot. Choosing to follow
+/// output there supersedes the previous visit, even before the first
+/// complete replay. The untouched shell still gets its old place back.
+#[gpui::test]
+fn scrolling_a_stalled_snapshot_supersedes_the_saved_place(cx: &mut TestAppContext) {
+    let mut window = open(cx, snapshot(&["t1"]));
+    let places = window.scroll_both();
+    let cut = window.revisit();
+    window.replay_both(cut, Some(1), true);
+    assert_eq!(window.reading_lines(), ["live", "live"]);
+    let position = window.node("terminal-grid").unwrap().bounds.center();
+    for lines in [10., -10.] {
+        window.cx.simulate_event(gpui::ScrollEvent {
+            position,
+            delta: gpui::ScrollDelta::Lines(gpui::point(0., lines)),
+            ..Default::default()
+        });
+        settle(window.cx);
+        // The status band can leave a blank row above the oldest line.
+        let set = window.set();
+        let shown = window.cx.update(|_, cx| {
+            set.read(cx)
+                .shown()
+                .unwrap()
+                .read(cx)
+                .terminal_text(cx)
+                .unwrap()
+        });
+        assert_eq!(
+            shown.lines().any(|line| line.starts_with('h')),
+            lines > 0.,
+            "{shown:?}"
+        );
+    }
+    click(window.cx, STATUS_RECONNECT_ID);
+    assert!(
+        window
+            .received(cut[0])
+            .contains(&FakeTerminalRequest::TakeControl)
+    );
+    window.replay_history(cut[0], Some(1), false);
+    assert_eq!(window.reading_lines()[0], "live");
+    let complete = window.revisit();
+    window.replay_both(complete, Some(1), false);
+    assert_eq!(window.reading_lines(), ["live", places[1].as_str()]);
+}
+
+/// The last frame's tab buttons can keep the old set alive after a switch.
+/// A reconnect finishing then must leave the saved place for the next visit.
+#[gpui::test]
+fn a_late_replay_cannot_take_the_place_handed_off_on_departure(cx: &mut TestAppContext) {
+    let mut window = open(cx, snapshot(&["t1"]));
+    let places = window.scroll_both();
+    let main = window.stream_of(None);
+    window.opened.borrow_mut()[main].0.drop_link();
+    settle(window.cx);
+
+    // Hold the set ourselves so the scheduler can draw any number of frames
+    // without closing the old stream before its replay has reached the viewer.
+    let old = window.set();
+    let main_live = |window: &mut Window<'_>| {
+        window
+            .cx
+            .update(|_, cx| old.read(cx).main().terminal().unwrap().read(cx).is_live())
+    };
+    assert!(!main_live(&mut window));
+    click(window.cx, "session-row-b");
+    assert_ne!(window.set().entity_id(), old.entity_id());
+    window.replay_history(main, Some(1), false);
+    assert!(main_live(&mut window));
+    drop(old);
+    settle(window.cx);
+    assert_eq!(window.phase(main), FakePhase::Closed);
+
+    let first = window.opened.borrow().len();
+    click(window.cx, "session-row-a");
+    window.replay_both(
+        [
+            window.reopened_stream(first, None),
+            window.reopened_stream(first, Some("t1")),
+        ],
+        Some(1),
+        false,
+    );
+    assert_eq!(window.reading_lines(), places);
+}
+
+/// A protected set can return from parking without replaying. Typing in
+/// its shell supersedes the place saved on departure, even on reconnect.
+#[gpui::test]
+fn a_resumed_shell_can_follow_again_before_reconnecting(cx: &mut TestAppContext) {
+    let mut window = open(cx, snapshot(&["t1"]));
+    window.scroll_both();
+    let set = window.set();
+    window
+        .cx
+        .update(|_, cx| set.update(cx, |set, cx| set.leave_session(cx)));
+    click(window.cx, T1_TAB);
+    keys(window.cx, "x");
+    assert_eq!(window.reading_lines()[1], "live");
+    let tab = window.stream_of(Some("t1"));
+    window.opened.borrow_mut()[tab].0.drop_link();
+    settle(window.cx);
+    window.replay_history(tab, None, false);
+    assert_eq!(window.reading_lines()[1], "live");
+}
+
+/// A window reset forgets even a place already saved for a session the
+/// pane no longer shows. Remembered tab choices have a different lifetime.
+#[gpui::test]
+fn a_window_reset_drops_saved_reading_places(cx: &mut TestAppContext) {
+    let mut window = open(cx, snapshot(&["t1"]));
+    window.scroll_both();
+    click(window.cx, "session-row-b");
+    window.helm.break_channel();
+    settle(window.cx);
+    let first = window.opened.borrow().len();
+    window.helm.connect(snapshot(&["t1"]));
+    settle(window.cx);
+    click(window.cx, "session-row-a");
+    window.replay_both(
+        [
+            window.reopened_stream(first, None),
+            window.reopened_stream(first, Some("t1")),
+        ],
+        Some(1),
+        false,
+    );
+    assert_eq!(window.reading_lines(), ["live", "live"]);
+}
+
+/// A Restart while away needn't come through this window at all. The
+/// agent carries the old history into the new run, so a text match alone
+/// would hide the new screen. The shell still shows the same passage.
+#[gpui::test]
+fn a_restart_elsewhere_returns_only_the_agent_to_live_output(cx: &mut TestAppContext) {
+    let mut window = open(cx, snapshot(&["t1"]));
+    let places = window.scroll_both();
+    let streams = window.revisit();
+    window.replay_both(streams, Some(2), false);
+    assert_eq!(window.reading_lines(), ["live", places[1].as_str()]);
+}
+
+/// The host can still be working on Restart when we come back. Keep the
+/// place on that visit, then show the new run when it replaces the old
+/// one, even if the reader has scrolled farther up in the meantime.
+#[gpui::test]
+fn a_slow_restart_after_returning_reveals_the_new_run(cx: &mut TestAppContext) {
+    let mut window = open(cx, snapshot(&["t1"]));
+    let places = window.scroll_both();
+    let id = window.send_restart();
+    still_waiting(&mut window, id);
+    let streams = window.revisit();
+    window.replay_both(streams, Some(1), false);
+    assert_eq!(window.reading_lines(), places);
+    assert!(test_support::terminal_focused(window.cx));
+    keys(window.cx, "shift-pageup");
+    let fresh = window.reading_lines();
+    assert!(fresh[0].starts_with('h'));
+    assert_ne!(fresh[0], places[0]);
+
+    let main = streams[0];
+    window.opened.borrow_mut()[main]
+        .0
+        .detach(Some(DetachCode::Other), "session restarted");
+    settle(window.cx);
+    assert_eq!(window.phase(main), FakePhase::Reconnecting);
+    window.replay_history(main, Some(2), false);
+    assert_eq!(window.reading_lines(), ["live", places[1].as_str()]);
+
+    // Once the run changes, scrolling in it must survive an ordinary
+    // connection loss even if the Restart still has no final reply.
+    assert!(test_support::terminal_focused(window.cx));
+    keys(window.cx, "shift-pageup");
+    let new_places = window.reading_lines();
+    assert!(new_places[0].starts_with('h'));
+    window.opened.borrow_mut()[main].0.drop_link();
+    settle(window.cx);
+    window.replay_history(main, Some(2), false);
+    assert_eq!(window.reading_lines(), new_places);
+}
+
+/// An older supervisor can be on either side of a session switch.
+/// Exercise known to missing, missing to missing, and missing to known.
+/// Only the shell can restore without a run number.
+#[gpui::test]
+fn a_missing_run_on_either_visit_leaves_only_the_agent_following(cx: &mut TestAppContext) {
+    let mut window = open(cx, snapshot(&["t1"]));
+    let places = window.scroll_both();
+    for next in [None, None, Some(1)] {
+        assert!(window.reading_lines()[0].starts_with('h'));
+        let streams = window.revisit();
+        window.replay_both(streams, next, false);
+        assert_eq!(window.reading_lines(), ["live", places[1].as_str()]);
+        assert!(test_support::terminal_focused(window.cx));
+        keys(window.cx, "shift-pageup");
+    }
+}
+
 /// The remembered tab should get the user's next keystroke after the pane opens again, including when the agent
 /// is waiting. Re-selecting that session keeps the tab shown, and explicitly choosing Agent clears the memory.
 #[gpui::test]
@@ -10028,16 +10357,34 @@ fn a_recent_conversation_restores_its_shell_with_a_fresh_grid(cx: &mut TestAppCo
 
 /// Once the host saves the prompt, a recent session needs only its conversation. The shell viewer
 /// must stop receiving output at settlement, even if the user never switches sessions again.
+/// If the shell replayed while parked, the new viewer must still open at the same line.
 #[gpui::test]
 fn settling_a_recent_send_releases_only_the_shell(cx: &mut TestAppContext) {
     let (mut window, agents, view) = sent_while_starting_beside(cx, &["t1"]);
     let shell = window.stream_of(Some("t1"));
-    window.go_live(shell, "shell");
+    window.replay_history(shell, None, false);
+    click(window.cx, T1_TAB);
+    assert!(test_support::terminal_focused(window.cx));
+    keys(window.cx, "shift-pageup");
+    let lines = window.reading_lines();
+    assert!(lines[0].starts_with('h'));
     let old = window.set().downgrade();
     click(window.cx, "session-row-b");
     settle(window.cx);
     assert!(old.upgrade().is_some());
     assert_eq!(window.phase(shell), FakePhase::Attached);
+    // The fake socket alone can't establish that the parked viewer consumed the replay.
+    let shell_live = |window: &mut Window<'_>| {
+        window.cx.update(|_, cx| {
+            let set = old.upgrade().unwrap();
+            set.read(cx).terminals().next().unwrap().read(cx).is_live()
+        })
+    };
+    window.opened.borrow_mut()[shell].0.drop_link();
+    settle(window.cx);
+    assert!(!shell_live(&mut window));
+    window.replay_history(shell, None, false);
+    assert!(shell_live(&mut window));
     agent_answers(
         &mut window,
         &agents,
@@ -10049,8 +10396,12 @@ fn settling_a_recent_send_releases_only_the_shell(cx: &mut TestAppContext) {
     assert!(old.upgrade().is_none());
     assert_eq!(window.phase(shell), FakePhase::Closed);
     assert_eq!(agents.borrow_mut()[0].0.phase(), FakePhase::Attached);
+    let first = window.opened.borrow().len();
     click(window.cx, "session-row-a");
     settle(window.cx);
+    let reopened = window.reopened_stream(first, Some("t1"));
+    window.replay_history(reopened, None, false);
+    assert_eq!(window.reading_lines(), lines);
     let set = window.set();
     assert_eq!(
         window

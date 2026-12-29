@@ -477,7 +477,7 @@ async fn an_attach_that_brings_no_snapshot_climbs_the_ladder_after_the_longer_wa
 #[tokio::test]
 async fn an_undecodable_message_ends_the_stream_as_a_protocol_fault() {
     tokio::time::timeout(Duration::from_secs(60), async {
-        let grid = GridOutput::HistoryReset.encode().unwrap();
+        let grid = GridOutput::HistoryReset { origin: None }.encode().unwrap();
         let (_handle, mut events, _accepted, mut first) =
             agent_attached(ChannelConfig::default()).await;
         first

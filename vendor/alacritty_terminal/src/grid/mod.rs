@@ -37,6 +37,8 @@ struct HistoryBudget {
     lengths: std::collections::VecDeque<(usize, usize)>,
     continuing: bool,
     evicted: bool,
+    /// Whole logical lines lost from the front since the budget was installed or cleared.
+    dropped_lines: u64,
 }
 
 impl HistoryBudget {
@@ -71,7 +73,12 @@ impl HistoryBudget {
     /// Remove only as much of a long, possibly still growing line as necessary. Dropping
     /// the whole line could empty a terminal whose program never prints a newline.
     fn remove<T: GridCell>(&mut self, row: &Row<T>) {
-        let (width, _) = Self::measure(row);
+        let (width, wraps) = Self::measure(row);
+        // Even the last row in the queue can continue onto the screen. Only a
+        // hard break advances the oldest logical line, including a blank one.
+        if !wraps {
+            self.dropped_lines += 1;
+        }
         let (cells, rows) = self.lengths.pop_front().unwrap();
         self.used -= cells.max(self.minimum);
         if rows > 1 {
@@ -314,6 +321,27 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
     /// Farhelm patch: whether the content limit has displaced output since the last erase.
     pub fn history_evicted(&self) -> bool {
         self.budget.as_ref().is_some_and(|budget| budget.evicted)
+    }
+
+    /// Farhelm patch: report the oldest logical line and the first (line, cell)
+    /// outside history. A viewer can tell whether its place moved onto the screen
+    /// during reflow, even if output pushes it back into history during replay.
+    ///
+    /// Lines start at zero on budget installation and after each history clear.
+    /// Cell offsets count from the retained start of a line, excluding padding
+    /// before wide characters. Trimming part of the first line thus shifts its
+    /// offsets. Without a content budget the grid tracks only display rows.
+    pub fn history_position(&self) -> Option<(u64, u64, u64)> {
+        let budget = self.budget.as_ref()?;
+        let oldest = budget.dropped_lines;
+        let next = oldest + budget.lengths.len() as u64;
+        let (line, cell) = if budget.continuing {
+            // The last entry is the prefix of the first line on screen.
+            (next - 1, budget.lengths.back().unwrap().0 as u64)
+        } else {
+            (next, 0)
+        };
+        Some((oldest, line, cell))
     }
 
     /// Bill the newest rows after rotation, so the same path handles a restored grid and
@@ -593,6 +621,7 @@ impl<T> Grid<T> {
             budget.used = 0;
             budget.continuing = false;
             budget.evicted = false;
+            budget.dropped_lines = 0;
         }
 
         // Explicitly purge all lines from history.

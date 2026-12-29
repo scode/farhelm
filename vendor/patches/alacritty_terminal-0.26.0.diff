@@ -19,7 +19,7 @@ index f0266e1..f3767be 100644
      "dep:serde",
      "bitflags/serde",
 diff --git a/alacritty_terminal/src/grid/mod.rs b/alacritty_terminal/src/grid/mod.rs
-index 4e394d9..cb25c75 100644
+index 4e394d9..b978ff1 100644
 --- a/alacritty_terminal/src/grid/mod.rs
 +++ b/alacritty_terminal/src/grid/mod.rs
 @@ -1,3 +1,7 @@
@@ -30,7 +30,7 @@ index 4e394d9..cb25c75 100644
  //! A specialized 2D grid implementation optimized for use in a terminal.
  
  use std::cmp::{max, min};
-@@ -19,6 +23,67 @@ mod tests;
+@@ -19,6 +23,74 @@ mod tests;
  pub use self::row::Row;
  use self::storage::Storage;
  
@@ -48,6 +48,8 @@ index 4e394d9..cb25c75 100644
 +    lengths: std::collections::VecDeque<(usize, usize)>,
 +    continuing: bool,
 +    evicted: bool,
++    /// Whole logical lines lost from the front since the budget was installed or cleared.
++    dropped_lines: u64,
 +}
 +
 +impl HistoryBudget {
@@ -82,7 +84,12 @@ index 4e394d9..cb25c75 100644
 +    /// Remove only as much of a long, possibly still growing line as necessary. Dropping
 +    /// the whole line could empty a terminal whose program never prints a newline.
 +    fn remove<T: GridCell>(&mut self, row: &Row<T>) {
-+        let (width, _) = Self::measure(row);
++        let (width, wraps) = Self::measure(row);
++        // Even the last row in the queue can continue onto the screen. Only a
++        // hard break advances the oldest logical line, including a blank one.
++        if !wraps {
++            self.dropped_lines += 1;
++        }
 +        let (cells, rows) = self.lengths.pop_front().unwrap();
 +        self.used -= cells.max(self.minimum);
 +        if rows > 1 {
@@ -98,7 +105,7 @@ index 4e394d9..cb25c75 100644
  pub trait GridCell: Sized {
      /// Check if the cell contains any content.
      fn is_empty(&self) -> bool;
-@@ -135,6 +200,30 @@ pub struct Grid<T> {
+@@ -135,6 +207,30 @@ pub struct Grid<T> {
  
      /// Maximum number of lines in history.
      max_scroll_limit: usize,
@@ -129,7 +136,7 @@ index 4e394d9..cb25c75 100644
  }
  
  impl<T: GridCell + Default + PartialEq> Grid<T> {
-@@ -147,9 +236,106 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
+@@ -147,9 +243,127 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
              cursor: Cursor::default(),
              lines,
              columns,
@@ -213,6 +220,27 @@ index 4e394d9..cb25c75 100644
 +        self.budget.as_ref().is_some_and(|budget| budget.evicted)
 +    }
 +
++    /// Farhelm patch: report the oldest logical line and the first (line, cell)
++    /// outside history. A viewer can tell whether its place moved onto the screen
++    /// during reflow, even if output pushes it back into history during replay.
++    ///
++    /// Lines start at zero on budget installation and after each history clear.
++    /// Cell offsets count from the retained start of a line, excluding padding
++    /// before wide characters. Trimming part of the first line thus shifts its
++    /// offsets. Without a content budget the grid tracks only display rows.
++    pub fn history_position(&self) -> Option<(u64, u64, u64)> {
++        let budget = self.budget.as_ref()?;
++        let oldest = budget.dropped_lines;
++        let next = oldest + budget.lengths.len() as u64;
++        let (line, cell) = if budget.continuing {
++            // The last entry is the prefix of the first line on screen.
++            (next - 1, budget.lengths.back().unwrap().0 as u64)
++        } else {
++            (next, 0)
++        };
++        Some((oldest, line, cell))
++    }
++
 +    /// Bill the newest rows after rotation, so the same path handles a restored grid and
 +    /// partial scroll regions. Shrink once even when one scroll discards many narrow rows.
 +    fn account_history(&mut self, mut budget: HistoryBudget, added: usize, ceiling: usize) {
@@ -236,7 +264,7 @@ index 4e394d9..cb25c75 100644
      /// Update the size of the scrollback history.
      pub fn update_history(&mut self, history_size: usize) {
          let current_history_size = self.history_size();
-@@ -270,6 +456,11 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
+@@ -270,6 +484,11 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
  
          // Only rotate the entire history if the active region starts at the top.
          if region.start == 0 {
@@ -248,7 +276,7 @@ index 4e394d9..cb25c75 100644
              // Create scrollback for the new lines.
              self.increase_scroll_limit(positions);
  
-@@ -293,6 +484,18 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
+@@ -293,6 +512,18 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
              for i in (region.end.0..screen_lines).rev().map(Line::from) {
                  self.raw.swap(i, i - positions);
              }
@@ -267,7 +295,7 @@ index 4e394d9..cb25c75 100644
          } else {
              // Rotate lines without moving anything into history.
              for i in (region.start.0..region.end.0 - positions as i32).map(Line::from) {
-@@ -302,6 +505,8 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
+@@ -302,6 +533,8 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
  
          // Ensure all new lines are fully cleared.
          for i in (region.end.0 - positions as i32..region.end.0).map(Line::from) {
@@ -276,7 +304,7 @@ index 4e394d9..cb25c75 100644
              self.raw[i].reset(&self.cursor.template);
          }
      }
-@@ -381,6 +586,15 @@ impl<T> Grid<T> {
+@@ -381,6 +614,16 @@ impl<T> Grid<T> {
  
      #[inline]
      pub fn clear_history(&mut self) {
@@ -287,13 +315,14 @@ index 4e394d9..cb25c75 100644
 +            budget.used = 0;
 +            budget.continuing = false;
 +            budget.evicted = false;
++            budget.dropped_lines = 0;
 +        }
 +
          // Explicitly purge all lines from history.
          self.raw.shrink_lines(self.history_size());
  
 diff --git a/alacritty_terminal/src/grid/resize.rs b/alacritty_terminal/src/grid/resize.rs
-index 37f9369..36a8f65 100644
+index 37f9369..da78ece 100644
 --- a/alacritty_terminal/src/grid/resize.rs
 +++ b/alacritty_terminal/src/grid/resize.rs
 @@ -1,3 +1,6 @@
@@ -316,7 +345,7 @@ index 37f9369..36a8f65 100644
          match self.lines.cmp(&lines) {
              Ordering::Less => self.grow_lines(lines),
              Ordering::Greater => self.shrink_lines(lines),
-@@ -26,13 +35,28 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
+@@ -26,13 +35,31 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
          }
  
          match self.columns.cmp(&columns) {
@@ -335,6 +364,9 @@ index 37f9369..36a8f65 100644
 +                self.raw[Line(i as i32)].grow(columns);
 +            }
 +            self.lines_scrolled_into_history = scrolled;
++            // Farhelm patch: keep dropped_lines across reflow. Rows pulled back
++            // onto the screen change only the end of history. Any actual eviction
++            // at the surplus limit counts in account_history below.
 +            budget.lengths.clear();
 +            budget.continuing = false;
 +            budget.used = 0;
@@ -347,7 +379,7 @@ index 37f9369..36a8f65 100644
      }
  
      /// Add lines to the visible area.
-@@ -98,7 +122,8 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
+@@ -98,7 +125,8 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
      }
  
      /// Grow number of columns in each row, reflowing if necessary.
@@ -357,7 +389,7 @@ index 37f9369..36a8f65 100644
          // Check if a row needs to be wrapped.
          let should_reflow = |row: &Row<T>| -> bool {
              let len = Column(row.len());
-@@ -128,6 +153,10 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
+@@ -128,6 +156,10 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
                  },
              };
  
@@ -368,7 +400,7 @@ index 37f9369..36a8f65 100644
              // Remove wrap flag before appending additional cells.
              if let Some(cell) = last_row.last_mut() {
                  cell.flags_mut().remove(Flags::WRAPLINE);
-@@ -206,6 +235,9 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
+@@ -206,6 +238,9 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
                  cell.flags_mut().insert(Flags::WRAPLINE);
              }
  
@@ -378,7 +410,7 @@ index 37f9369..36a8f65 100644
              reversed.push(row);
          }
  
-@@ -232,6 +264,10 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
+@@ -232,6 +267,10 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
              if row.len() < columns {
                  row.grow(columns);
              }
@@ -389,7 +421,7 @@ index 37f9369..36a8f65 100644
              new_raw.push(row);
          }
  
-@@ -242,7 +278,8 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
+@@ -242,7 +281,8 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
      }
  
      /// Shrink number of columns in each row, reflowing if necessary.
@@ -399,7 +431,7 @@ index 37f9369..36a8f65 100644
          self.columns = columns;
  
          // Remove the linewrap special case, by moving the cursor outside of the grid.
-@@ -256,6 +293,8 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
+@@ -256,6 +296,8 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
  
          let mut rows = self.raw.take_all();
          for (i, mut row) in rows.drain(..).enumerate().rev() {
@@ -408,7 +440,7 @@ index 37f9369..36a8f65 100644
              // Append lines left over from the previous row.
              if let Some(buffered) = buffered.take() {
                  // Add a column for every cell added before the cursor, if it goes beyond the new
-@@ -280,12 +319,29 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
+@@ -280,12 +322,29 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
                              Vec::new()
                          } else {
                              // Since it fits, just push the existing line without any reflow.

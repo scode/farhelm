@@ -4,9 +4,80 @@
 mod common;
 
 use common::{feed, resize};
-use farhelm_terminal_emulator::alacritty_terminal::grid::Dimensions;
+use farhelm_terminal_emulator::alacritty_terminal::grid::{Dimensions, Grid};
 use farhelm_terminal_emulator::alacritty_terminal::index::{Column, Line};
+use farhelm_terminal_emulator::alacritty_terminal::term::cell::Cell;
 use farhelm_terminal_emulator::{Emulator, Size};
+
+/// Repeated prompts can have identical text. A viewer needs the same line number
+/// after a rewrap and an exact cutoff when the prompt moves onto the live screen.
+#[test]
+fn history_position_follows_the_boundary_with_the_screen() {
+    let mut em = Emulator::with_content_budget(
+        Size {
+            columns: 4,
+            lines: 1,
+        },
+        1,
+    );
+    assert_eq!(em.term().grid().history_position(), Some((0, 0, 0)));
+    assert_eq!(em.term().inactive_grid().history_position(), None);
+    feed(&mut em, b"\r\nabc");
+    assert_eq!(em.term().grid().history_position(), Some((0, 1, 0)));
+
+    // The blank line falls off. Only three cells precede the wide character.
+    feed(&mut em, "中xyq".as_bytes());
+    assert_eq!(em.term().grid().history_size(), 2);
+    assert_eq!(em.term().grid().history_position(), Some((1, 1, 7)));
+    feed(&mut em, b"\r\n");
+    assert_eq!(em.term().grid().history_position(), Some((1, 2, 0)));
+    resize(&mut em, 4, 3);
+    assert_eq!(em.term().grid().history_position(), Some((1, 1, 3)));
+    resize(&mut em, 4, 4);
+    assert_eq!(em.term().grid().history_position(), Some((1, 1, 0)));
+    resize(&mut em, 8, 1);
+    assert_eq!(em.term().grid().history_size(), 1);
+    assert_eq!(em.term().grid().history_position(), Some((1, 2, 0)));
+    feed(&mut em, b"\x1b[3J");
+    assert_eq!(em.term().grid().history_position(), Some((0, 0, 0)));
+}
+
+/// A wrapped row wider than the entire budget disappears immediately. Even
+/// empty history still belongs to that line until its hard break scrolls off.
+#[test]
+fn losing_every_wrapped_row_need_not_lose_a_whole_line() {
+    let mut em = Emulator::with_content_budget(
+        Size {
+            columns: 201,
+            lines: 1,
+        },
+        1,
+    );
+    feed(&mut em, &[b'x'; 202]);
+    assert!(em.history_trimmed());
+    assert_eq!(em.term().grid().history_size(), 0);
+    assert_eq!(em.term().grid().history_position(), Some((0, 0, 0)));
+    feed(&mut em, b"\r\n");
+    assert_eq!(em.term().grid().history_position(), Some((0, 1, 0)));
+    feed(&mut em, b"\r\n");
+    assert_eq!(em.term().grid().history_position(), Some((1, 2, 0)));
+}
+
+/// The resize surplus has its own eviction point. Use a one-line surplus so
+/// we can cross it with three blank lines and check the next output scroll too.
+#[test]
+fn resize_and_output_each_count_only_the_lines_they_displace() {
+    let mut grid = Grid::<Cell>::new(3, 4, 1);
+    grid.set_history_budget(200, 200, 0, 200, false);
+    grid.scroll_up(&(Line(0)..Line(3)), 1);
+    grid.cursor.point.line = Line(2);
+    assert_eq!(grid.history_position(), Some((0, 1, 0)));
+    grid.resize(true, 1, 4);
+    assert_eq!(grid.history_size(), 2);
+    assert_eq!(grid.history_position(), Some((1, 3, 0)));
+    grid.scroll_up(&(Line(0)..Line(1)), 1);
+    assert_eq!(grid.history_position(), Some((3, 4, 0)));
+}
 
 /// A full history wraps well past both the former 12,000-row grid and the 100,000-row
 /// viewer ceiling. Check both ends and the style after rejoining, not just a row count.

@@ -20,7 +20,7 @@
 - [Requests and approvals](#requests-and-approvals) (4)
 - [Sessions and window controls](#sessions-and-window-controls) (43)
 - [Settings and configuration transfer](#settings-and-configuration-transfer) (4)
-- [Terminal and shell tabs](#terminal-and-shell-tabs) (17)
+- [Terminal and shell tabs](#terminal-and-shell-tabs) (16)
 - [Tunnels](#tunnels) (3)
 
 ## Agent commands
@@ -961,10 +961,6 @@
   results jump to theirs; with a credential editor open, that editor covers the result.
 
 ## Terminal and shell tabs
-
-- [`terminal-forgets-reading-place.md`](terminal-forgets-reading-place.md) — Someone scrolled far back in a terminal is
-  thrown to the newest output, and loses the selection, when they enlarge the text, resize the window, reconnect, or
-  click to another session and back.
 
 - [`trackpad-crawls-in-mouse-programs.md`](trackpad-crawls-in-mouse-programs.md) — In a program that takes the mouse, a
   trackpad sends one scroll step for about three rows of finger travel and never more than one per event, so Claude

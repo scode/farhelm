@@ -57,6 +57,8 @@ fn prefix(message: &GridOutput) -> GridModel {
         send(
             &mut model,
             &GridOutput::Hello {
+                agent_generation: None,
+                origin: None,
                 cols: GRID_MAX_DIMENSION,
                 rows: GRID_MAX_DIMENSION,
                 history_cap: GRID_MAX_HISTORY_CAP,
@@ -102,6 +104,7 @@ fn replay_output(message: &GridOutput, bytes: &[u8], name: &str) {
             cols,
             rows,
             history_cap,
+            ..
         } => {
             assert_eq!(model.size(), (*cols, *rows), "{name}");
             assert_eq!(model.history_cap(), *history_cap as usize, "{name}");
@@ -152,7 +155,7 @@ fn replay_output(message: &GridOutput, bytes: &[u8], name: &str) {
             }
         }
         GridOutput::State(state) => assert_eq!(model.state(), Some(*state), "{name}"),
-        GridOutput::HistoryReset => assert!(model.take_damage().history_reset, "{name}"),
+        GridOutput::HistoryReset { .. } => assert!(model.take_damage().history_reset, "{name}"),
         GridOutput::Clipboard { .. } => {}
     }
 }

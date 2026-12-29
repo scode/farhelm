@@ -108,6 +108,10 @@
 //! `{"t":"hello","cols":C,"rows":R,"history_cap":N}`: the grid's size at
 //! attach and an upper bound on retained display rows. The supervisor
 //! budgets content, so the actual row count varies even at a fixed width.
+//! The optional `agent_generation` identifies the agent run within this
+//! session. Absence gives no identity, even across two identical replays.
+//! Both `hello` and `history_reset` may carry an `origin` ([`HistoryOrigin`]).
+//! See R-SA04J for a viewer receiving no origin.
 //!
 //! ## Rows and runs, shared by screen and history
 //!
@@ -1191,6 +1195,24 @@ pub enum ClipboardTarget {
     Primary,
 }
 
+/// Where a history replay starts and ends, before wrapping into display rows.
+///
+/// Captured with the first batch. A later batch can already contain fresh output.
+/// R-SA04J uses this exclusive end to distinguish replayed history from later output.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HistoryOrigin {
+    /// The emulator incarnation. Reconstruction starts a new numbering.
+    pub generation: [u8; 16],
+    /// An erase starts over even when the emulator itself stays alive.
+    pub clears: u64,
+    /// Whole logical lines evicted. A partly trimmed line still has this number.
+    pub dropped: u64,
+    /// Logical line containing the first cell outside the replay.
+    pub end_line: u64,
+    /// Retained cells of that line before the screen, excluding wide-glyph padding.
+    pub end_offset: u64,
+}
+
 /// A supervisor-to-client grid message. See the module docs for each type's
 /// meaning and the order they arrive in.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1201,6 +1223,12 @@ pub enum GridOutput {
         cols: u16,
         rows: u16,
         history_cap: u32,
+        /// Shell tabs and older senders omit this. Zero is a real run number.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        agent_generation: Option<i64>,
+        /// Older senders omit this even when they can identify the agent run.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        origin: Option<HistoryOrigin>,
     },
     /// Screen rows the next `frame` commits.
     Rows {
@@ -1232,7 +1260,11 @@ pub enum GridOutput {
         links: Vec<Link>,
     },
     /// The client discards its history; `history` messages rebuild it.
-    HistoryReset,
+    HistoryReset {
+        /// The new replay has its own cutoff even if only the width changed.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        origin: Option<HistoryOrigin>,
+    },
     /// The terminal's modes and status, whole.
     State(TerminalState),
     /// One part of a clipboard write (OSC 52), live output only.
@@ -1296,6 +1328,7 @@ impl GridOutput {
                 cols,
                 rows,
                 history_cap,
+                ..
             } => {
                 validate_size("hello", *cols, *rows)?;
                 if *history_cap > GRID_MAX_HISTORY_CAP {
@@ -1378,7 +1411,7 @@ impl GridOutput {
                     row.validate(*cols, links.len())?;
                 }
             }
-            GridOutput::HistoryReset => {}
+            GridOutput::HistoryReset { .. } => {}
             GridOutput::Clipboard { text, .. } => {
                 if text.len() > GRID_MAX_CLIPBOARD_PART_BYTES {
                     return Err(bound!(
@@ -1539,7 +1572,7 @@ impl GridStreamCheck {
                 self.oldest_history_line = *oldest;
                 self.next_history_line = Some(first.saturating_add(rows.len() as u64));
             }
-            GridOutput::HistoryReset => {
+            GridOutput::HistoryReset { .. } => {
                 self.next_history_line = None;
                 self.oldest_history_line = 0;
             }
@@ -1574,7 +1607,7 @@ impl GridStreamCheck {
             GridOutput::Rows { .. } => "rows",
             GridOutput::Frame { .. } => "frame",
             GridOutput::History { .. } => "history",
-            GridOutput::HistoryReset => "history_reset",
+            GridOutput::HistoryReset { .. } => "history_reset",
             GridOutput::State(_) => "state",
             GridOutput::Clipboard { .. } => "clipboard",
         }

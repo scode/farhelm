@@ -1464,6 +1464,9 @@ impl Drop for RunningEncode {
 /// while it is away, and what a reader must see consistently with it.
 struct Held {
     slot: Slot,
+    /// Logical line numbers belong to one emulator. A viewer can outlive
+    /// this runtime, so a rebuild count starting at zero can't identify it.
+    history_generation: [u8; 16],
     /// How many times the runtime replaced the emulator with another (a
     /// restored snapshot, the one at adoption included). Every replacement
     /// goes through `Runtime::rebuild`; an encode hands back the same
@@ -1488,6 +1491,7 @@ impl Held {
     fn new(emulator: Emulator) -> Self {
         Self {
             slot: Slot::Live(Box::new(emulator)),
+            history_generation: uuid::Uuid::new_v4().into_bytes(),
             rebuilds: 0,
             resizes: 0,
             completed_resize: 0,
@@ -1524,6 +1528,14 @@ pub struct EmulatorRef<'a> {
 }
 
 impl EmulatorRef<'_> {
+    /// Stable across resizes, encodes and viewer changes. A restore starts
+    /// a new generation even for the same agent run because a checkpoint
+    /// doesn't carry the history counters. Pair this with the primary
+    /// grid's clear count to tell when a reading place still applies.
+    pub(crate) fn history_generation(&self) -> [u8; 16] {
+        self.held.history_generation
+    }
+
     /// How many times the runtime replaced the emulator with another (a
     /// restored snapshot). A reader that keeps something derived from the
     /// emulator's history (a viewer's grid stream) starts over when this
@@ -3759,6 +3771,7 @@ impl Runtime {
     fn rebuild(&mut self, emulator: Emulator, resizes: u64) {
         let mut held = self.emulator.lock().unwrap_or_else(PoisonError::into_inner);
         held.slot = Slot::Live(Box::new(emulator));
+        held.history_generation = uuid::Uuid::new_v4().into_bytes();
         held.rebuilds += 1;
         self.complete_resize(&mut held, resizes);
     }

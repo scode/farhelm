@@ -683,7 +683,7 @@ mod tests {
         assert_eq!(state(events.try_recv()), StreamState::Attaching);
 
         fake.attach();
-        fake.output(GridOutput::HistoryReset);
+        fake.output(GridOutput::HistoryReset { origin: None });
         fake.replay_complete();
         assert_eq!(
             state(events.try_recv()),
@@ -691,7 +691,9 @@ mod tests {
         );
         assert_eq!(
             events.try_recv(),
-            Some(TerminalEvent::Output(GridOutput::HistoryReset))
+            Some(TerminalEvent::Output(GridOutput::HistoryReset {
+                origin: None
+            }))
         );
         assert_eq!(events.try_recv(), Some(TerminalEvent::ReplayComplete));
 

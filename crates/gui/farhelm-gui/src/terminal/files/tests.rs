@@ -4846,7 +4846,8 @@ impl Files<'_> {
         );
         let (cols, height) = FITTED;
         let replay = [
-            serde_json::json!({"t":"hello","cols":cols,"rows":height,"history_cap":100}),
+            serde_json::json!({"t":"hello","cols":cols,"rows":height,"history_cap":100,
+                "origin":attached::tests::history_origin(0, history.len())}),
             serde_json::json!({"t":"state","mouse":"off","focus":false,"alt_screen":false,
                 "default_fg":null,"default_bg":null,"history_trimmed":false,"exit":null}),
             serde_json::json!({"t":"rows","rows":rows,"links":[]}),
@@ -4967,17 +4968,11 @@ fn a_pending_check_is_not_used_for_a_line_scrolled_away(cx: &mut TestAppContext)
 /// the old line must still not stand for the new one, while a fresh hover over the replacement must work. Spec (old
 /// `grid-terminal.spec.ts`, "a late history link answer is refused after a same-number same-text reset"): scrolled to
 /// the top, resting on the printed path in history line 0, with its check pending, a `history_reset` and the same
-/// three lines from line 0 return the view to the live screen and drop the check; scrolling back to the top finds a
-/// link equal in text, cells and file to the first and checks it afresh; the dropped check's late answer changes
-/// nothing, and the fresh one's shows.
+/// three lines from line 0 keep the view at the top. The dropped check's late answer changes nothing and the fresh
+/// one's shows.
 ///
-/// NOTE: This departs from the old case, where the view stayed at the top through the reset with the check still
-/// pending, and the old grid refused the late answer by comparing the stored line itself. Here a file hover is the
-/// same hover whenever its link is equal (`FileLinks::follow` compares `hover.link == link`), and the replacement's
-/// link is equal, so the only thing that drops the old check is the view letting go of its place in history on the
-/// reset. No rule asks for that; it is this app's viewport rule (line numbers no longer name the lines they named). A
-/// change that keeps the view's place through a reset must give the hover a line identity that a reset changes, not
-/// delete the `following` assertion below.
+/// NOTE: The reset itself ends the hover (R-7V1TS), even when the reading place (R-SA04J) and the pointer
+/// never move. Deliver both messages before drawing so no intervening frame can drop the check for us.
 #[gpui::test]
 fn a_pending_history_check_is_not_used_after_a_same_number_same_text_reset(
     cx: &mut TestAppContext,
@@ -4992,20 +4987,16 @@ fn a_pending_history_check_is_not_used_after_a_same_number_same_text_reset(
     let old = h.check("/work/history.txt");
     let asked = h.hovered_file_link();
 
-    let reset = serde_json::json!({"t":"history_reset"});
-    h.fake().output(serde_json::from_value(reset).unwrap());
+    h.fake().output(GridOutput::HistoryReset {
+        origin: Some(attached::tests::history_origin(0, history.len())),
+    });
     h.fake()
         .output(serde_json::from_value(history_message(&history)).unwrap());
     settle(h.cx);
     redraw(h.cx);
-    assert!(
-        h.following(),
-        "the reset returned the view to the screen, which is what drops the old check: the replacement's link is \
-         equal to the asked one, so a view that kept its place would keep the check (see the NOTE above)"
-    );
+    assert!(!h.following(), "the view kept its reading place");
     assert!(old.abandoned(), "and dropped the check of the old line");
 
-    h.scroll_view(-100);
     let fresh = h.check("/work/history.txt");
     assert_eq!(
         h.hovered_file_link(),

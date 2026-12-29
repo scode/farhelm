@@ -180,9 +180,9 @@ use farhelm_helm_client::Collections;
 use farhelm_proto::ui_channel::{Collection, SessionRow};
 use farhelm_proto::{SessionAttention, StreamKind};
 use gpui::{
-    AnyElement, App, AppContext as _, Context, DispatchPhase, Div, Entity, FocusHandle, Global,
-    HitboxBehavior, InteractiveElement as _, IntoElement, KeyDownEvent, MouseDownEvent,
-    ParentElement, Render, Role, ScrollEvent, ScrollHandle, Stateful,
+    AnyElement, App, AppContext as _, BorrowAppContext as _, Context, DispatchPhase, Div, Entity,
+    FocusHandle, Global, HitboxBehavior, InteractiveElement as _, IntoElement, KeyDownEvent,
+    MouseDownEvent, ParentElement, Render, Role, ScrollEvent, ScrollHandle, Stateful,
     StatefulInteractiveElement as _, Styled, Subscription, WeakFocusHandle, Window, canvas, div,
     px,
 };
@@ -199,11 +199,50 @@ use crate::session_list::{age, delete, environment, outcome, restart};
 use std::rc::Rc;
 
 use crate::terminal::CellMetrics;
-use crate::terminal::attached::Hold;
+use crate::terminal::attached::{Hold, SavedPlace, TerminalTarget};
 use crate::terminal::set::{RetainedDirect, SharedHold, TabStep, TerminalSet};
 use crate::voice::files::Stopped;
 use crate::welcome::{PANE_PREFIX, WelcomeContent};
 use crate::{session_list, theme, ticker};
+
+/// The pane can drop a terminal entirely on a switch. Its place belongs to
+/// this UI session, unlike the tab choice that survives a reset (R-SA04J).
+#[derive(Default)]
+struct ReadingPlaces(PerSession<HashMap<PlaceKey, SavedPlace>>);
+
+type PlaceKey = (String, Option<String>);
+
+impl Global for ReadingPlaces {}
+
+/// Save the last view of this terminal, clearing any earlier place if the
+/// user returned to live output. The cap makes no recency guarantee.
+pub(crate) fn remember_place(target: &TerminalTarget, place: Option<SavedPlace>, cx: &mut App) {
+    cx.update_default_global::<ReadingPlaces, _>(|places, cx| {
+        let places = places.0.current(cx);
+        let key = (target.session.clone(), target.tab.clone());
+        places.remove(&key);
+        if let Some(place) = place {
+            if places.len() >= 256
+                && let Some(old) = places.keys().next().cloned()
+            {
+                places.remove(&old);
+            }
+            places.insert(key, place);
+        }
+    });
+}
+
+/// The last frame can keep a departed viewer alive through a replay.
+/// Leave the saved place available for the viewer that replaces it.
+pub(crate) fn saved_place(target: &TerminalTarget, cx: &mut App) -> Option<SavedPlace> {
+    cx.update_default_global::<ReadingPlaces, _>(|places, cx| {
+        places
+            .0
+            .current(cx)
+            .get(&(target.session.clone(), target.tab.clone()))
+            .copied()
+    })
+}
 
 /// The user's latest choice of a session, kept until the pane has acted on it.
 ///
@@ -436,13 +475,14 @@ impl Parking {
 
     /// A notification can arrive after another set has taken over the same key, even with the same direct view.
     /// Release only the set that subscribed. Settlement never changes the order or fills a vacancy.
-    fn settled(&mut self, key: &str, watched: gpui::EntityId, cx: &App) {
+    fn settled(&mut self, key: &str, watched: gpui::EntityId, cx: &mut App) {
         let Some(Parked::Protected { set, .. }) = self.owners.get(key) else {
             return;
         };
         if set.entity_id() != watched {
             return;
         }
+        set.update(cx, |set, cx| set.remember_shell_places(cx));
         if self.recent.iter().any(|recent| recent == key)
             && let Some(direct) = set.read(cx).retain_direct()
         {
@@ -970,7 +1010,16 @@ impl SessionPane {
     fn prune_parked(&mut self, cx: &mut Context<Self>) {
         input_warning::prune(cx);
         let parked = self.parked.current(cx);
-        parked.owners.retain(|key, _| !parking_over(key, cx));
+        parked.owners.retain(|key, owner| {
+            if !parking_over(key, cx) {
+                return true;
+            }
+            // Recovery can retire the direct surface while leaving the shells usable.
+            if let Parked::Protected { set, .. } = owner {
+                set.update(cx, |set, cx| set.remember_shell_places(cx));
+            }
+            false
+        });
         parked.recent.retain(|key| !parking_over(key, cx));
     }
 

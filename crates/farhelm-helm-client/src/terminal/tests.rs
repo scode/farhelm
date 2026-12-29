@@ -199,7 +199,7 @@ async fn next_event(events: &mut TerminalEvents) -> TerminalEvent {
 }
 
 async fn replay(socket: &mut WebSocketStream<TcpStream>) {
-    let output = GridOutput::HistoryReset.encode().unwrap();
+    let output = GridOutput::HistoryReset { origin: None }.encode().unwrap();
     socket.send(Message::binary(output)).await.unwrap();
     socket
         .send(Message::text(r#"{"type":"replay_complete"}"#))
@@ -251,7 +251,7 @@ async fn every_attach_takes_the_one_route_and_a_takeover_reattaches() {
         );
         assert_eq!(
             next_event(&mut events).await,
-            TerminalEvent::Output(GridOutput::HistoryReset)
+            TerminalEvent::Output(GridOutput::HistoryReset { origin: None })
         );
         assert_eq!(next_event(&mut events).await, TerminalEvent::ReplayComplete);
 
@@ -304,7 +304,7 @@ async fn every_attach_takes_the_one_route_and_a_takeover_reattaches() {
         );
         assert_eq!(
             next_event(&mut events).await,
-            TerminalEvent::Output(GridOutput::HistoryReset)
+            TerminalEvent::Output(GridOutput::HistoryReset { origin: None })
         );
         assert_eq!(next_event(&mut events).await, TerminalEvent::ReplayComplete);
 
@@ -450,7 +450,7 @@ async fn a_stream_closed_while_waiting_for_the_user_still_reports_closed() {
 async fn an_undecodable_message_ends_the_stream_as_a_protocol_fault() {
     tokio::time::timeout(Duration::from_secs(60), async {
         let (_handle, mut events, _accepted, mut first) = attached(ChannelConfig::default()).await;
-        let output = GridOutput::HistoryReset.encode().unwrap();
+        let output = GridOutput::HistoryReset { origin: None }.encode().unwrap();
         first.socket.send(Message::binary(output)).await.unwrap();
         first
             .socket
@@ -459,7 +459,7 @@ async fn an_undecodable_message_ends_the_stream_as_a_protocol_fault() {
             .unwrap();
         assert_eq!(
             next_event(&mut events).await,
-            TerminalEvent::Output(GridOutput::HistoryReset),
+            TerminalEvent::Output(GridOutput::HistoryReset { origin: None }),
             "what arrived before the fault is handed over first"
         );
         assert_eq!(next_event(&mut events).await, TerminalEvent::ProtocolFault);
@@ -1015,7 +1015,7 @@ async fn a_caller_that_falls_behind_slows_the_stream_instead_of_breaking_it() {
         };
         assert_eq!(ping.as_str(), r#"{"type":"ping"}"#);
         const FLOOD: usize = EVENT_QUEUE * 2 + 88;
-        let frame = GridOutput::HistoryReset.encode().unwrap();
+        let frame = GridOutput::HistoryReset { origin: None }.encode().unwrap();
         tokio::spawn(async move {
             for _ in 0..FLOOD {
                 sink.send(Message::binary(frame.clone())).await.unwrap();
@@ -1039,7 +1039,10 @@ async fn a_caller_that_falls_behind_slows_the_stream_instead_of_breaking_it() {
         // exactly what the queue held: full, and no more.
         let mut received = 0;
         while let Some(event) = events.try_recv() {
-            assert_eq!(event, TerminalEvent::Output(GridOutput::HistoryReset));
+            assert_eq!(
+                event,
+                TerminalEvent::Output(GridOutput::HistoryReset { origin: None })
+            );
             received += 1;
         }
         assert_eq!(received, EVENT_QUEUE, "the queue held more than its bound");
@@ -1048,7 +1051,7 @@ async fn a_caller_that_falls_behind_slows_the_stream_instead_of_breaking_it() {
         while received < FLOOD {
             assert_eq!(
                 next_event(&mut events).await,
-                TerminalEvent::Output(GridOutput::HistoryReset),
+                TerminalEvent::Output(GridOutput::HistoryReset { origin: None }),
                 "after {received} frames"
             );
             received += 1;
@@ -1202,6 +1205,8 @@ async fn stalled_write(with_failure: bool) {
         until_event(&mut events, TerminalEvent::ReplayComplete).await;
         // Numbered, so the events show their order and that none is missing or repeated.
         let output = |n: usize| GridOutput::Hello {
+            agent_generation: None,
+            origin: None,
             cols: 80,
             rows: 24,
             history_cap: u32::try_from(n).unwrap(),
@@ -1548,7 +1553,7 @@ async fn a_watchdog_overdue_behind_a_starved_runtime_does_not_end_an_answered_at
         );
         assert_eq!(
             next_event(&mut events).await,
-            TerminalEvent::Output(GridOutput::HistoryReset)
+            TerminalEvent::Output(GridOutput::HistoryReset { origin: None })
         );
         assert_eq!(next_event(&mut events).await, TerminalEvent::ReplayComplete);
         read_ping(&mut socket.socket).await;

@@ -48,6 +48,9 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
                 self.raw[Line(i as i32)].grow(columns);
             }
             self.lines_scrolled_into_history = scrolled;
+            // Farhelm patch: keep dropped_lines across reflow. Rows pulled back
+            // onto the screen change only the end of history. Any actual eviction
+            // at the surplus limit counts in account_history below.
             budget.lengths.clear();
             budget.continuing = false;
             budget.used = 0;

@@ -183,13 +183,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
     Farhelm under `R-0E2HJ`). Separately decide whether plain printed (non-OSC 8) URLs wrapped across box-drawn table
     cells also warrant multi-row reconstruction. Printed URLs already stop at box-drawing and block characters.
 
-- **Terminal copy key, selection contrast, and scroll continuity.** Bind Ctrl+Shift+C to copy a terminal selection on
-  Linux, make selection highlights and hovered-link underlines contrast against light or reversed cells, explain why New
-  terminal is disabled while a session action holds it, stop finished file uploads from jumping to the bottom or
-  clearing selections, and preserve a scrolled-back terminal's reading place across resizes, text-size steps, history
-  resets, reconnects, and session switches. Effort: `efforts/user-experience-tweaks.md`. Plan:
-  `plans/queue/terminal-input-and-scroll.md`.
-
 - **Dismissible session errors, unreachable-host Try now, and clearer Restart/Replace refusals.** Let users dismiss
   session error and notice lines from rows and open sessions, stop cancelled renames from leaving unlabelled errors
   behind, show full launch errors in compact and details-bar tooltips, replace "Waiting for supervisor" with

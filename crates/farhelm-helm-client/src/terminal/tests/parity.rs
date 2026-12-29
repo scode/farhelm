@@ -255,7 +255,7 @@ fn run_fake(steps: &[Step]) -> (Vec<Observed>, Vec<FakePhase>) {
             Some(Step::Accept) => seen.attach = Some(fake.attach()),
             Some(Step::Fail | Step::DropLink) => fake.drop_link(),
             Some(Step::Refuse(status)) => fake.refuse(status),
-            Some(Step::Output) => fake.output(GridOutput::HistoryReset),
+            Some(Step::Output) => fake.output(GridOutput::HistoryReset { origin: None }),
             Some(Step::ReplayComplete) => fake.replay_complete(),
             Some(Step::Detach(code)) => fake.detach(code, "why"),
             Some(Step::RefuseTabAttach { lasting: true }) => fake.refuse_lasting_attach("why"),
@@ -368,7 +368,8 @@ async fn run_real(steps: &[Step], expected: &[Observed], phases: &[FakePhase]) -
                 refuse_upgrade(next_connection(&mut connections).await, status).await;
             }
             Some(Step::Output) => {
-                let frame = Message::binary(GridOutput::HistoryReset.encode().unwrap());
+                let frame =
+                    Message::binary(GridOutput::HistoryReset { origin: None }.encode().unwrap());
                 socket.as_mut().unwrap().send(frame).await.unwrap();
             }
             Some(Step::ReplayComplete) => {

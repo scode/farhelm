@@ -13,7 +13,7 @@
 use std::collections::{BTreeMap, VecDeque};
 
 use farhelm_proto::grid::{
-    ClipboardTarget, Cursor, GridOutput, GridStreamCheck, Link, Row, TerminalState,
+    ClipboardTarget, Cursor, GridOutput, GridStreamCheck, HistoryOrigin, Link, Row, TerminalState,
 };
 use farhelm_terminal_emulator::Emulator;
 
@@ -27,6 +27,9 @@ pub(crate) struct TestClient {
     pub(crate) cols: u16,
     pub(crate) rows: u16,
     pub(crate) history_cap: usize,
+    /// Last hello or reset's logical history range. Later appends leave
+    /// this alone so tests can distinguish it from the end of replay.
+    pub(crate) origin: Option<HistoryOrigin>,
     /// The committed screen, top row first.
     pub(crate) screen: Vec<CellRow>,
     pub(crate) cursor: Option<Cursor>,
@@ -70,7 +73,10 @@ impl TestClient {
                 cols,
                 rows,
                 history_cap,
+                origin,
+                ..
             } => {
+                self.origin = *origin;
                 self.cols = *cols;
                 self.rows = *rows;
                 self.history_cap = *history_cap as usize;
@@ -125,7 +131,8 @@ impl TestClient {
                     self.history.pop_front();
                 }
             }
-            GridOutput::HistoryReset => {
+            GridOutput::HistoryReset { origin } => {
+                self.origin = *origin;
                 self.history.clear();
                 self.history_next = None;
                 self.resets += 1;
@@ -210,7 +217,7 @@ pub(crate) fn kind(message: &GridOutput) -> &'static str {
         GridOutput::Rows { .. } => "rows",
         GridOutput::Frame { .. } => "frame",
         GridOutput::History { .. } => "history",
-        GridOutput::HistoryReset => "history_reset",
+        GridOutput::HistoryReset { .. } => "history_reset",
         GridOutput::State(_) => "state",
         GridOutput::Clipboard { .. } => "clipboard",
     }

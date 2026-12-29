@@ -1935,13 +1935,24 @@ impl TerminalSet {
     }
 
     /// A sidebar departure takes every tab out of reach, including the ones hidden
-    /// before the switch. Neither tab selection nor parking alone has this effect.
+    /// before the switch. Save their reading places here, since parking
+    /// can also mean the agent ended without the user leaving (R-SA04J).
+    /// A set kept for pending work gets another handoff at release.
     pub(crate) fn leave_session(&self, cx: &mut App) {
         if let Some(view) = self.main.direct_agent() {
             view.update(cx, |view, cx| view.leave_session(cx));
         }
         for terminal in self.terminals() {
             terminal.update(cx, |terminal, cx| terminal.leave_session(cx));
+        }
+    }
+
+    /// A protected set keeps its shell viewers attached. A background replay can
+    /// take the place saved on departure or return to live output. Before dropping
+    /// those viewers, hand back the place each one now owns (R-SA04J).
+    pub(crate) fn remember_shell_places(&self, cx: &mut App) {
+        for terminal in self.tabs.iter().filter_map(|tab| tab.terminal.as_ref()) {
+            terminal.update(cx, |terminal, cx| terminal.remember_place(cx));
         }
     }
 
