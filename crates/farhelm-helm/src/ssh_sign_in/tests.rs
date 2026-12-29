@@ -253,7 +253,7 @@ if "-O" in sys.argv:
     if not (root / ("finish" if mode in ("late", "check", "check-code") else "ran")).exists():
         print("expected absence", file=sys.stderr)
         sys.exit(255)
-    if mode in ("recovered", "late", "check", "check-code"):
+    if mode in ("recovered", "late", "check", "check-code", "repeat-success"):
         sys.exit(0)
     print("final socket failure", file=sys.stderr)
     sys.exit(255)
@@ -307,19 +307,47 @@ if mode.startswith("check"):
     if mode == "check":
         sys.exit(0)
     if mode == "check-refused":
-        print("denied by policy", file=sys.stderr)
+        print("Permission denied (publickey).", file=sys.stderr)
         sys.exit(255)
 if mode == "early-exit":
     print("x" * 200, file=sys.stderr)
     print("wrapper output")
     sys.exit(75)
-with socket.socket(socket.AF_UNIX) as connection:
-    connection.connect(os.environ["FARHELM_SSH_ASKPASS_SOCKET"])
-    connection.sendall(struct.pack("!BH", int(mode == "notice"), 5) + b"Code:")
-    with connection.makefile("rb") as response:
-        size = struct.unpack("!H", response.read(2))[0]
-        answer = response.read(size)
-        assert answer == b"fixture-code"
+
+def ask(prompt, expected=b"fixture-code"):
+    """Each hop opens a fresh helper socket, even when the prompts match."""
+    with socket.socket(socket.AF_UNIX) as connection:
+        connection.connect(os.environ["FARHELM_SSH_ASKPASS_SOCKET"])
+        connection.sendall(struct.pack("!BH", int(mode == "notice"), len(prompt)) + prompt)
+        with connection.makefile("rb") as response:
+            size = struct.unpack("!H", response.read(2))[0]
+            answer = response.read(size)
+            assert answer == expected
+            return answer
+
+if mode.startswith("repeat-"):
+    for hop in range(2):
+        ask(b"Enter passphrase for key 'shared': ")
+    if mode == "repeat-success":
+        sys.exit(0)
+    if mode == "repeat-drop":
+        print("Permission denied, please try again.", file=sys.stderr)
+        print("Connection reset by peer", file=sys.stderr)
+        sys.exit(255)
+    if mode == "repeat-jump":
+        print("guest@jump.invalid: Permission denied (publickey,password).", file=sys.stderr)
+        print("Connection closed by UNKNOWN port 65535", file=sys.stderr)
+        sys.exit(255)
+elif mode == "host-key":
+    ask(b"The authenticity of host 'password' can't be established.\n"
+        b"Are you sure you want to continue connecting (yes/no/[fingerprint])?", b"no")
+elif mode == "password":
+    ask(b"guest@fixture.invalid's password: ")
+else:
+    answer = ask(b"Code:")
+if mode in ("repeat-refused", "host-key", "password", "code-refused", "wrong-exit"):
+    print("guest@fixture.invalid: Permission denied (publickey,password).", file=sys.stderr)
+    sys.exit(75 if mode == "wrong-exit" else 255)
 if mode == "late":
     # This process has a group of its own, so nothing ends it when the test process is killed.
     for _ in range(6000):
@@ -339,6 +367,170 @@ print("unrelated\x1berror", file=sys.stderr)
 print("wrapper output")
 sys.exit(0 if mode == "missing" else 75)
 "##;
+
+/// A jump and a target can use the same encrypted key. Both prompts need
+/// fresh ids even when both answers work. Until SSH finishes there's no
+/// way to tell that case from a refusal, a drop or an abandoned question.
+#[farhelm_testtrace::test(flavor = "current_thread")]
+async fn repeating_a_passphrase_does_not_decide_the_sign_in_outcome() {
+    for (mode, expected) in [
+        ("repeat-success", None),
+        ("repeat-drop", None),
+        ("repeat-jump", Some(SignInOutcome::Rejected)),
+        ("repeat-refused", Some(SignInOutcome::Rejected)),
+        ("repeat-cancel", Some(SignInOutcome::Cancelled)),
+        ("repeat-expire", Some(SignInOutcome::Expired)),
+    ] {
+        let stand_in = StandIn::new(mode);
+        let attempt = Attempt::for_sessions(17, false);
+        let mut on_question = |_: bool| {};
+        let run = stand_in.establish(&attempt, TEST_WAIT, &mut on_question);
+        tokio::pin!(run);
+        let first = stand_in.until_shown(run.as_mut(), |_| true).await;
+        assert!(first.first_prompt && !first.repeated_prompt);
+        stand_in.reply(Answer::Send("fixture-code".into()));
+        let second = stand_in
+            .until_shown(run.as_mut(), |q| q.id != first.id)
+            .await;
+        assert_eq!(second.prompt, first.prompt);
+        assert_eq!(second.attempt, first.attempt);
+        assert!(!second.first_prompt && second.repeated_prompt);
+        match mode {
+            "repeat-cancel" => stand_in.reply(Answer::Cancel),
+            "repeat-expire" => {
+                // The child is blocked on the second answer. Only the
+                // question deadline needs to run on simulated time.
+                tokio::time::pause();
+                tokio::time::advance(QUESTION_LIFETIME + Duration::from_secs(1)).await;
+                tokio::time::resume();
+            }
+            _ => stand_in.reply(Answer::Send("fixture-code".into())),
+        }
+        let result = timeout(TEST_WAIT * 2, run).await.unwrap();
+        if mode == "repeat-success" {
+            result.unwrap();
+            continue;
+        }
+        let error = result.unwrap_err();
+        assert!(error.is::<SignInNeeded>());
+        let view = error
+            .downcast_ref::<CommandFailure>()
+            .unwrap()
+            .clone()
+            .into_sign_in_view();
+        assert_eq!(view.sign_in_outcome, expected, "{mode}");
+        if mode == "repeat-drop" {
+            assert!(view.detail.contains("Connection reset by peer"));
+        }
+    }
+}
+
+/// File permissions and host-key failures have different remedies from
+/// a refused login, though all three can end with the same SSH status.
+#[farhelm_testtrace::test]
+fn only_authentication_diagnostics_explain_a_sign_in_refusal() {
+    for (line, refused) in [
+        ("Load key: Permission denied (os error 13)", false),
+        ("Host key verification failed.", false),
+        ("Connection closed by remote host", false),
+        (
+            "Permission denied (publickey,keyboard-interactive).\r\n",
+            true,
+        ),
+        ("User authentication failed.", true),
+        (
+            "Received disconnect from UNKNOWN port 65535:2: Too many authentication failures\r\nDisconnected from UNKNOWN port 65535\r\n",
+            true,
+        ),
+    ] {
+        let output = SshObservation::new();
+        output.observe_chunk(line.as_bytes());
+        assert_eq!(
+            authentication_refused(&output.snapshot(), u64::MAX),
+            refused,
+            "{line}"
+        );
+    }
+}
+
+/// An earlier error can survive alongside a later transport failure or
+/// be repeated verbatim. Only a fresh line can explain the answer. Copy
+/// must keep the same diagnostic regardless of where the answer fell.
+#[farhelm_testtrace::test]
+fn only_new_lines_can_explain_the_last_answer() {
+    for (earlier, later, refused) in [
+        (
+            "Authentication failed.\n",
+            "Connection reset by peer\n",
+            false,
+        ),
+        (
+            "Too many authentication failures",
+            "Connection reset by peer\n",
+            false,
+        ),
+        ("Authentication failed.\n", "Authentication failed.\n", true),
+        ("banner", "\nAuthentication failed.", true),
+    ] {
+        let output = SignInOutput {
+            stderr: SshObservation::new(),
+            lines: Default::default(),
+            stdout: SshObservation::new(),
+            links: watch::channel(None).1,
+            drain: None,
+        };
+        let mut lines = output.lines.lock().unwrap();
+        lines.observe(&output.stderr, earlier.as_bytes());
+        let before = lines.position();
+        lines.observe(&output.stderr, later.as_bytes());
+        drop(lines);
+        assert_eq!(
+            output.refused_since(before),
+            refused,
+            "{earlier:?} {later:?}"
+        );
+        assert_eq!(
+            output.stderr.snapshot().diagnostic_stderr().0,
+            format!("{earlier}{later}").trim_end().as_bytes()
+        );
+    }
+}
+
+/// Neither a denial alone nor a sent answer alone warrants a retry
+/// warning. In particular, saying no to a host key sends an answer too.
+#[farhelm_testtrace::test]
+async fn a_refusal_needs_an_authentication_answer_and_an_ssh_failure() {
+    for (mode, expected) in [
+        ("host-key", None),
+        ("password", Some(SignInOutcome::Rejected)),
+        ("code-refused", Some(SignInOutcome::Rejected)),
+        ("wrong-exit", None),
+        ("silent", None),
+    ] {
+        let stand_in = StandIn::new(mode);
+        let attempt = Attempt::for_sessions(17, false);
+        let mut on_question = |_: bool| {};
+        let run = stand_in.establish(&attempt, TEST_WAIT, &mut on_question);
+        tokio::pin!(run);
+        let shown = stand_in.until_shown(run.as_mut(), |_| true).await;
+        assert!(shown.first_prompt && !shown.repeated_prompt);
+        let answer = if mode == "host-key" {
+            "no"
+        } else {
+            "fixture-code"
+        };
+        stand_in.reply(Answer::Send(answer.into()));
+        let error = timeout(TEST_WAIT * 2, run).await.unwrap().unwrap_err();
+        assert!(error.is::<SignInNeeded>());
+        let view = error
+            .downcast_ref::<CommandFailure>()
+            .unwrap()
+            .clone()
+            .into_sign_in_view();
+        assert_eq!(view.detail.contains("Permission denied"), mode != "silent");
+        assert_eq!(view.sign_in_outcome, expected, "{mode}");
+    }
+}
 
 /// One whole sign-in with the user's part played by `mode`. In the timeout case check the same flag the UI
 /// channel sees, since a correct error on the host alone would still leave typing unprotected in the window.
@@ -817,6 +1009,8 @@ async fn only_cancel_on_a_live_setup_question_can_confirm_cancellation() {
         tokio::pin!(run);
         let shown = stand_in.until_shown(run.as_mut(), |_| true).await;
         assert_eq!(shown.notice, mode != "cancel");
+        assert_eq!(shown.first_prompt, !shown.notice);
+        assert!(!shown.repeated_prompt);
         assert_eq!(shown.link.as_deref(), (mode == "check").then_some(CHECK));
         stand_in.reply(Answer::Cancel);
         let error = timeout(TEST_WAIT, run).await.unwrap().unwrap_err();
@@ -959,13 +1153,15 @@ async fn a_browser_check_is_shown_and_waited_for() {
 }
 
 /// A browser check counts as a question: once the user has seen it, only the user starts another sign-in, however this
-/// one ends (R-K0SBY). The link can admit somebody else, so it stays out of what reaches logs and agents (R-9242Z).
+/// one ends (R-K0SBY). It takes no answer, so even an explicit authentication
+/// refusal leaves the outcome unknown. The link can admit somebody else,
+/// so it stays out of what reaches logs and agents (R-9242Z).
 #[farhelm_testtrace::test(flavor = "current_thread")]
 async fn a_browser_check_that_comes_to_nothing_waits_for_the_user() {
     for (mode, end) in [
         ("check", "cancelled"),
         ("check", "question expired"),
-        ("check-refused", "denied by policy"),
+        ("check-refused", "Permission denied (publickey)."),
     ] {
         let stand_in = StandIn::new(mode);
         let attempt = Attempt::for_sessions(17, false);
@@ -991,6 +1187,20 @@ async fn a_browser_check_that_comes_to_nothing_waits_for_the_user() {
         assert!(error.is::<SignInNeeded>(), "{end}");
         let detail = error.downcast_ref::<CommandFailure>().unwrap().detail();
         assert!(detail.contains(end), "{detail}");
+        let outcome = error
+            .downcast_ref::<CommandFailure>()
+            .unwrap()
+            .clone()
+            .into_sign_in_view()
+            .sign_in_outcome;
+        assert_eq!(
+            outcome,
+            match end {
+                "cancelled" => Some(SignInOutcome::Cancelled),
+                "question expired" => Some(SignInOutcome::Expired),
+                _ => None, // Even a refusal after the browser check had no answer.
+            }
+        );
         for public in [format!("{error:#}"), format!("{error:?}")] {
             assert!(!public.contains("login.tailscale.com"), "{public}");
         }
@@ -1041,6 +1251,7 @@ async fn whatever_ssh_does_next_replaces_a_browser_check() {
         .until_shown(run.as_mut(), |question| question.prompt == "Code:")
         .await;
     assert!(!code.notice);
+    assert!(code.first_prompt && !code.repeated_prompt);
     assert_eq!(code.link, None);
     stand_in.reply(Answer::Send("fixture-code".into()));
     timeout(TEST_WAIT * 2, run)
@@ -1056,7 +1267,11 @@ async fn a_browser_check_link_is_read_whole_or_not_at_all() {
     let (mut ssh, pipe) = tokio::io::duplex(4096);
     let links = watch::Sender::new(None);
     let mut seen = links.subscribe();
-    let reader = tokio::spawn(SignInOutput::read(pipe, SshObservation::new(), Some(links)));
+    let reader = tokio::spawn(SignInOutput::read(
+        pipe,
+        SshObservation::new(),
+        Some((links, Default::default())),
+    ));
     ssh.write_all(b"# To authenticate, visit: https://login.tailscale.com/a/fix")
         .await
         .unwrap();

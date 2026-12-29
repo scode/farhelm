@@ -6755,7 +6755,7 @@ mod tests {
     }
 
     /// Another host can ask for the fleet listing. The same row must carry
-    /// SSH's error to the GUI and only the phase to that agent.
+    /// SSH's error and the sign-in outcome to the GUI and only the phase to that agent.
     #[farhelm_testtrace::test]
     fn agent_discovery_omits_private_connection_failures() {
         let mut view = host_view(
@@ -6770,6 +6770,7 @@ mod tests {
         view.connection_failure = Some(farhelm_proto::ui_channel::ConnectionFailure {
             detail: "private-ssh-error".into(),
             sign_in: Some("private-ssh-error".into()),
+            sign_in_outcome: Some(farhelm_proto::ui_channel::SignInOutcome::Rejected),
         });
         let gui = serde_json::to_value(&view).unwrap();
         assert_eq!(gui["connection_failure"]["detail"], "private-ssh-error");
@@ -6780,6 +6781,7 @@ mod tests {
         let agent = serde_json::to_value(agent_host(&view, 1)).unwrap();
         assert_eq!(agent["state"], "unreachable-reprobing");
         assert!(agent.get("connection_failure").is_none());
+        assert!(!agent.to_string().contains("rejected"));
         assert!(!agent.to_string().contains("private-ssh-error"));
     }
 

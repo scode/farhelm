@@ -408,10 +408,6 @@
   with an underscore in its host name or a mistyped port is refused with 'use an http or https base URL without
   credentials, query or fragment', which it already satisfies.
 
-- [`refused-password-never-named.md`](refused-password-never-named.md) — When SSH refuses a mistyped password, code or
-  key passphrase, the box just closes, or comes back empty; the host reads "Sign-in needed", the same as after a cancel
-  or an expired question, and the reason is only in detail text.
-
 - [`security-key-notice-lacks-touch-instruction.md`](security-key-notice-lacks-touch-instruction.md) — When SSH waits
   for a tap on a hardware security key, the box shows only "Confirm user presence for key ..." with a fingerprint and a
   Cancel button, and nothing says to touch the key.

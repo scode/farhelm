@@ -13,7 +13,9 @@ use std::rc::Rc;
 
 use farhelm_helm_client::Collections;
 use farhelm_proto::provisioning::{ProvisioningView, RunStatus};
-use farhelm_proto::ui_channel::{HostStateView, HostView, SshConnectionPurpose, SshQuestion};
+use farhelm_proto::ui_channel::{
+    HostStateView, HostView, SignInOutcome, SshConnectionPurpose, SshQuestion,
+};
 use gpui::{
     App, AppContext as _, Context, Entity, FocusHandle, FontWeight, Global,
     InteractiveElement as _, IntoElement, ParentElement as _, Render, RenderOnce, Role,
@@ -62,6 +64,47 @@ pub(crate) fn status(host: &HostView, cx: &App) -> Option<Status> {
     } else {
         None
     }
+}
+
+/// Read the typed outcome even while Connecting (R-FNM4N). Neither the
+/// host's words nor a repeat alone justify a refusal notice (R-K0SBY).
+fn last_outcome(host: &HostView) -> Option<SignInOutcome> {
+    host.connection_failure.as_ref()?.sign_in_outcome
+}
+
+/// Explain a Sign-in needed row without blaming a particular answer. A jump
+/// host may have accepted one before another host refused the sign-in.
+pub(crate) fn outcome_words(host: &HostView) -> Option<&'static str> {
+    Some(match last_outcome(host)? {
+        SignInOutcome::Rejected => "SSH refused the last sign-in.",
+        SignInOutcome::Cancelled => "The last sign-in was cancelled.",
+        SignInOutcome::Expired => "The last sign-in prompt expired.",
+    })
+}
+
+/// A repeat concerns the current attempt, whatever its purpose. A previous
+/// refusal only explains the first prompt for the same saved sessions address.
+/// Setup and new-address checks can share that host id.
+pub(crate) fn prompt_notice(question: &SshQuestion, cx: &App) -> Option<&'static str> {
+    if question.repeated_prompt {
+        return Some(
+            "SSH is asking this again. Another server on the way may need the same answer, or the previous one may not have been accepted.",
+        );
+    }
+    if !question.first_prompt
+        || question.purpose != SshConnectionPurpose::Sessions
+        || question.new_address.is_some()
+    {
+        return None;
+    }
+    let id = question.target.host()?;
+    let store = session::current_store(cx)?;
+    let host = store
+        .read(cx)
+        .collections()
+        .get::<HostView>(&HostView::key(id))?;
+    (last_outcome(host) == Some(SignInOutcome::Rejected))
+        .then_some("The last sign-in was not accepted.")
 }
 
 fn question(host: i64, cx: &App) -> Option<SshQuestion> {

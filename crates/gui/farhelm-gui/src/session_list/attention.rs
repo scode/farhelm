@@ -236,9 +236,19 @@ pub(super) fn classify<'a>(
         .filter_map(|(host, status)| {
             let mut delete_failure = None;
             let (kind, words, steps, cue) = if let Some(sign_in) = status.sign_in {
+                // A live question takes precedence over the previous attempt.
+                // Keep the outcome in the words used for layout, help and speech.
+                let mut words = sign_in.words().to_owned();
+                if sign_in == sign_in::Status::Needed
+                    && let Some(outcome) = sign_in::outcome_words(host)
+                {
+                    words.push_str(" — ");
+                    // The accessible name continues with an action or a warning.
+                    words.push_str(outcome.trim_end_matches('.'));
+                }
                 (
                     Kind::SignIn(sign_in),
-                    sign_in.words().to_owned(),
+                    words,
                     None,
                     Some(match sign_in {
                         sign_in::Status::Waiting => CueReason::Question,
@@ -1092,8 +1102,8 @@ fn row_element(
         .into_any_element()
 }
 
-/// The open control's line: the host's mark beside its short name, its state (with the current step after a working
-/// row's verb, cut short to fit) and a wrapping line for a failed deletion's reason or a required update's consequence.
+/// The host's mark, short name and state. A working row's current step gives way first.
+/// Sign-in outcomes, recovery advice and deletion failures wrap to stay readable beside the action.
 fn identity_line(row: &Row, current: Option<&HostText>, palette: &Palette) -> AnyElement {
     let (words, warnings) = state_and_warnings(row);
     let state_ink = match row.kind {
@@ -1112,8 +1122,11 @@ fn identity_line(row: &Row, current: Option<&HostText>, palette: &Palette) -> An
         Some(step) => state
             .child(div().flex_none().child(format!("{} · ", row.words)))
             .child(host_text::element(step).min_w_0().truncate()),
-        // The remedy has to fit alongside Details, including in the narrow sidebar.
-        None if row.kind == Kind::Problem && phase::missing_environment(&row.host).is_some() => {
+        // Keep the reason readable alongside its button even in the narrow sidebar.
+        None if row.kind == Kind::Problem && phase::missing_environment(&row.host).is_some()
+            || row.kind == Kind::SignIn(sign_in::Status::Needed)
+                && sign_in::outcome_words(&row.host).is_some() =>
+        {
             div()
                 .min_w_0()
                 .text_color(theme::color(state_ink))

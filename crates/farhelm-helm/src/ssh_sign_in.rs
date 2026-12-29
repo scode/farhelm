@@ -1,6 +1,6 @@
 //! Establish a shared SSH master before starting a noninteractive client. Only this attempt can ask questions.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::os::unix::fs::{PermissionsExt as _, symlink};
 use std::os::unix::process::ExitStatusExt as _;
 use std::path::{Path, PathBuf};
@@ -9,7 +9,9 @@ use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
 use anyhow::Context as _;
-use farhelm_proto::ui_channel::{SshConnectionPurpose, SshQuestion, SshQuestionTarget};
+use farhelm_proto::ui_channel::{
+    SignInOutcome, SshConnectionPurpose, SshQuestion, SshQuestionTarget,
+};
 use tokio::io::AsyncReadExt as _;
 use tokio::net::{UnixListener, UnixStream};
 use tokio::process::{Child, Command};
@@ -129,6 +131,8 @@ impl Attempt {
             startup: self.startup,
             new_address: self.new_address.clone(),
             prompt,
+            first_prompt: false,
+            repeated_prompt: false,
             notice,
             link,
             expires_at: crate::manager::unix_millis() + left.as_millis() as i64,
@@ -369,7 +373,14 @@ impl SignIn {
                 if let Some(cause) = cause {
                     evidence = evidence.with_cause(&cause);
                 }
-                return Err(attach(failure, evidence));
+                // Cancel and expiry describe how the wait ended, even if the child raced
+                // cancellation. A local error (including losing askpass) says neither.
+                let outcome = match process.step {
+                    QUESTION_CANCELLED => Some(SignInOutcome::Cancelled),
+                    QUESTION_EXPIRED => Some(SignInOutcome::Expired),
+                    _ => None,
+                };
+                return Err(attach(failure, evidence.with_sign_in_outcome(outcome)));
             }
         };
         // A host may restrict the commands it will run. The socket's answer proves authentication even if the
@@ -402,6 +413,14 @@ impl SignIn {
             "SSH sign-in"
         };
         let mut evidence = process.output.failure(&command, step, Some(status)).await;
+        // failure() has settled the interactive client's stderr. Only that client
+        // can report an authentication refusal. The socket check can itself exit 255.
+        if status.code() == Some(255)
+            && let Some(before) = process.before_auth_answer
+            && process.output.refused_since(before)
+        {
+            evidence = evidence.with_sign_in_outcome(Some(SignInOutcome::Rejected));
+        }
         if let Some(check) = check_evidence {
             evidence = evidence.and_then_command(check);
         }
@@ -660,11 +679,45 @@ fn tailscale_link(line: &[u8]) -> Option<String> {
         .then(|| String::from_utf8_lossy(link).into_owned())
 }
 
+/// Count diagnostic lines independently of eviction from the two-line tail.
+/// Count a partial line at the answer boundary too, so completing an old
+/// line can't turn it into evidence about the new answer.
+#[derive(Default)]
+struct SignInLines {
+    completed: u64,
+    partial: bool,
+}
+
+/// What the stderr reader reports besides the diagnostic: the newest sign-in
+/// link, and the line positions that [`SignInOutput::refused_since`] compares
+/// with the last answer.
+type LinkWatch = (watch::Sender<Option<String>>, Arc<Mutex<SignInLines>>);
+
+impl SignInLines {
+    fn position(&self) -> u64 {
+        self.completed + u64::from(self.partial)
+    }
+
+    /// Update both views under the same lock. The observer excludes
+    /// complete marker lines, which don't occupy a place in its tail.
+    fn observe(
+        &mut self,
+        tail: &SshObservation,
+        bytes: &[u8],
+    ) -> Vec<crate::transport::SshStderrLine> {
+        let lines = tail.observe_chunk(bytes);
+        self.completed += lines.len() as u64;
+        self.partial = !bytes.ends_with(b"\n");
+        lines
+    }
+}
+
 /// Sign-in output has no tracing relay. Keep the same bounded tail as the
 /// supervisor dial and close the pipes on cancellation even if a proxy
 /// inherited them.
 struct SignInOutput {
     stderr: SshObservation,
+    lines: Arc<Mutex<SignInLines>>,
     stdout: SshObservation,
     /// Tailscale's newest browser-check link on stderr.
     links: watch::Receiver<Option<String>>,
@@ -676,22 +729,28 @@ impl SignInOutput {
     /// Only the GUI detail of CommandFailure may carry those bytes (R-9242Z).
     fn new(child: &mut Child) -> Self {
         let stderr = SshObservation::new();
+        let lines = Arc::new(Mutex::new(SignInLines::default()));
         let stdout = SshObservation::new();
         let (found, links) = watch::channel(None);
         let drain = child.stderr.take().map(|pipe| {
             let out = child.stdout.take();
             let err_tail = stderr.clone();
+            let positions = lines.clone();
             let out_tail = stdout.clone();
             tokio::spawn(async move {
-                tokio::join!(Self::read(pipe, err_tail, Some(found)), async {
-                    if let Some(out) = out {
-                        Self::read(out, out_tail, None).await;
+                tokio::join!(
+                    Self::read(pipe, err_tail, Some((found, positions))),
+                    async {
+                        if let Some(out) = out {
+                            Self::read(out, out_tail, None).await;
+                        }
                     }
-                });
+                );
             })
         });
         Self {
             stderr,
+            lines,
             stdout,
             links,
             drain,
@@ -706,12 +765,18 @@ impl SignInOutput {
     async fn read(
         mut pipe: impl tokio::io::AsyncRead + Unpin,
         tail: SshObservation,
-        links: Option<watch::Sender<Option<String>>>,
+        links: Option<LinkWatch>,
     ) {
         let mut bytes = [0u8; 4096];
         while let Ok(count @ 1..) = pipe.read(&mut bytes).await {
-            let lines = tail.observe_chunk(&bytes[..count]);
-            let Some(links) = &links else { continue };
+            let Some((links, positions)) = &links else {
+                tail.observe_chunk(&bytes[..count]);
+                continue;
+            };
+            let lines = positions
+                .lock()
+                .expect("sign-in lines")
+                .observe(&tail, &bytes[..count]);
             for line in lines.iter().filter(|line| !line.truncated) {
                 if let Some(link) = tailscale_link(&line.bytes) {
                     links.send_if_modified(|newest| {
@@ -722,6 +787,16 @@ impl SignInOutput {
                 }
             }
         }
+    }
+
+    /// Keep the diagnostic intact for Hosts and Copy. Only the wording
+    /// decision needs a view relative to the last authentication answer.
+    fn refused_since(&self, before: u64) -> bool {
+        let lines = self.lines.lock().expect("sign-in lines");
+        authentication_refused(
+            &self.stderr.snapshot(),
+            lines.position().saturating_sub(before),
+        )
     }
 
     /// Share one short allowance between public pre-question and GUI-only
@@ -776,6 +851,56 @@ impl Drop for SignInOutput {
 const QUESTION_EXPIRED: &str = "SSH sign-in question expired";
 const QUESTION_CANCELLED: &str = "SSH sign-in cancelled";
 
+/// Askpass supplies free text, with no credential type. Recognize common
+/// password, passphrase and code prompts conservatively. Host-key confirmation
+/// can include an arbitrary host name, even one containing "password".
+fn authentication_prompt(prompt: &str) -> bool {
+    let prompt = prompt.to_ascii_lowercase();
+    if prompt.contains("yes/no") || prompt.contains("continue connecting") {
+        return false;
+    }
+    prompt
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|word| {
+            matches!(
+                word,
+                "password" | "passphrase" | "code" | "otp" | "totp" | "passcode"
+            )
+        })
+}
+
+/// Exit 255 covers transport failures too. Look for a fatal refusal in
+/// the retained lines. The outer SSH client can report a disconnect after
+/// a jump host refuses sign-in. If the refusal has scrolled out of the
+/// bounded tail, keep the general wording.
+/// Even then a jump host may have accepted an answer, or a passphrase may
+/// have unlocked an unauthorized key. Only the sign-in as a whole failed.
+/// Like a banner, these words can be imitated. They decide wording only.
+fn authentication_refused(snapshot: &SshSnapshot, new_lines: u64) -> bool {
+    snapshot
+        .stderr_tail
+        .iter()
+        .rev()
+        .take(usize::try_from(new_lines).unwrap_or(usize::MAX))
+        .any(|line| {
+            if line.truncated {
+                return false;
+            }
+            let text = String::from_utf8_lossy(&line.bytes).to_ascii_lowercase();
+            let text = text.trim().trim_end_matches('.');
+            // OpenSSH names the authentication methods in parentheses. A file
+            // error such as "Permission denied (os error 13)" doesn't count.
+            text == "permission denied"
+                || text
+                    .rsplit_once("permission denied (")
+                    .is_some_and(|(_, methods)| {
+                        methods.ends_with(')') && !methods.contains(char::is_whitespace)
+                    })
+                || text.contains("too many authentication failures")
+                || text.ends_with("authentication failed")
+        })
+}
+
 /// The client can exit while a proxy still receives the group signal. Conversely a failed
 /// group signal doesn't invalidate a status we collected from the client.
 struct Cleanup {
@@ -818,6 +943,9 @@ struct InteractiveChild {
     output: SignInOutput,
     /// Once SSH asks, a failure freezes retries even after the user answers.
     asked: bool,
+    /// Notices and host-key confirmations freeze retries too, but neither
+    /// is evidence that SSH received an authentication answer.
+    before_auth_answer: Option<u64>,
     step: &'static str,
 }
 
@@ -827,6 +955,7 @@ impl InteractiveChild {
         Self {
             output,
             asked: false,
+            before_auth_answer: None,
             child,
             helper: None,
             step: "SSH sign-in",
@@ -874,6 +1003,9 @@ impl InteractiveChild {
         on_question: &mut (dyn FnMut(bool) + Send),
     ) -> anyhow::Result<ExitStatus> {
         let mut check: Option<QuestionLease<'_>> = None;
+        // Only the prompts live until the end of this attempt. The same
+        // key can come up again after a different question on a jump host.
+        let mut answered = HashSet::new();
         loop {
             let (stream, _) = tokio::select! {
                 biased;
@@ -932,8 +1064,15 @@ impl InteractiveChild {
             deadline = Instant::now() + QUESTION_LIFETIME;
             self.asked = true;
             on_question(true);
-            let mut question =
-                questions.open(attempt.question(prompt, notice, None, deadline), deadline);
+            let mut view = attempt.question(prompt.clone(), notice, None, deadline);
+            if !notice {
+                view.first_prompt = answered.is_empty();
+                view.repeated_prompt = answered.contains(&prompt);
+                // If SSH exits while waiting for this answer, an earlier
+                // answer (possibly at another hop) can't explain that exit.
+                self.before_auth_answer = None;
+            }
+            let mut question = questions.open(view, deadline);
             tokio::select! {
                 biased;
                 status = self.child.wait() => return status.context("waiting for the SSH sign-in client"),
@@ -949,9 +1088,13 @@ impl InteractiveChild {
                 }
                 answer = &mut question.reply => match answer {
                     Ok(Answer::Send(answer)) => {
+                        // SSH can already have replied when the write returns.
+                        let before = authentication_prompt(&prompt).then(|| self.output.lines.lock().expect("sign-in lines").position());
                         if askpass::send_answer(stream, answer).await.is_err() {
                             return Err(SignInNeeded.into());
                         }
+                        self.before_auth_answer = before;
+                        answered.insert(prompt);
                     }
                     Ok(Answer::Cancel) => {
                         self.step = QUESTION_CANCELLED;

@@ -427,14 +427,19 @@ fn lifecycle_infinitive(direction: &LifecycleDirection, starting: bool) -> &'sta
 }
 
 /// Hosts and the unavailable session card share the provider's wording for transitions, suspensions and deletions.
-/// A stopped container's start has its own verb even though the lifecycle direction is Resuming. Other phases and
-/// hosts without a provider use [`evidence`] directly.
+/// A stopped container's start has its own verb even though the lifecycle direction is Resuming.
+/// A sign-in wait has a more specific explanation while the helm remembers the outcome.
 pub(crate) fn host_evidence<'a>(
     line: HostSentence,
     host: &HostView,
     twin: &impl Fn(i64) -> Option<&'a HostView>,
     zone: Zone,
 ) -> HostSentence {
+    if host.state == HostStateView::SignInNeeded
+        && let Some(words) = crate::sign_in::outcome_words(host)
+    {
+        return line.text(words);
+    }
     match (&host.state, HostKind::of(host).provider()) {
         (
             HostStateView::Suspended {
@@ -628,7 +633,8 @@ pub(crate) fn evidence<'a>(
                 line.host(&pushed(reason))
             }
         }
-        // R-K0SBY covers several outcomes. This phase alone cannot tell us whether the user answered.
+        // Only the running helm knows how the last sign-in ended. Callers with
+        // that evidence use host_evidence. A restored wait has just the phase.
         HostStateView::SignInNeeded => line.text("SSH sign-in did not finish."),
         // A host with a provider gets its provider's words ([`host_evidence`]); these are the old app's words without
         // one, for the unavailable session card, which words its host's phase from the state alone.

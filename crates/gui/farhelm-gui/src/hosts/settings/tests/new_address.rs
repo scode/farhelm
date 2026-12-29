@@ -39,6 +39,8 @@ fn question() -> SshQuestion {
         startup: false,
         new_address: Some("newbox".into()),
         prompt: "Verification code:".into(),
+        first_prompt: true,
+        repeated_prompt: false,
         notice: false,
         link: None,
         expires_at: i64::MAX,
