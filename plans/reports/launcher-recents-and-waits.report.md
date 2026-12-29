@@ -77,3 +77,71 @@ command was fixed. I corrected both and aligned the specs. Follow-up review foun
 fields left the old list active. I fixed that case. Independent review of the final changes passed. Gemini 4 Neon
 reviewed the wording. I applied three fixes to the Recipes and Start tooltips and the Restart placeholder. I kept the
 shared recipe description the plan calls for and the live Enter hint so it stays in sync with the action.
+
+### Landing
+
+All three PRs merged. The round also landed host-ssh-error-clarity, container-recipe-diagnostics and
+agent-cli-ergonomics, which don't affect how this plan's changes behave.
+
+**One conflict merged by hand.** Since the work began, main had gained session-list-nav-switcher, which changed what
+happens when you open a session that has just started. Both plans had edited that code. The merged version does both
+things. Opening the session still scrolls the list to it and still says when a filter hides it, and the message now uses
+this plan's wording for how long the launch took. The other conflicts were only in the index of the user experience
+effort, where I kept every removal and corrected the counts.
+
+**What I changed.** Nothing in how the app behaves. I wrapped a few long comment lines, used the same apostrophe as the
+surrounding text in one search message, and added missing tests to the specification's lists of what enforces two of its
+rules. I checked these myself without a new review.
+
+**Reviews.** I read the whole change. Three fresh reviewers checked it against the specification, and another compared
+all four plans with each other and with what main had gained. None found a problem in this plan.
+
+**Leftovers.** None beyond the report's.
+
+**Run at landing.** Everything ran on one Linux machine, because the test worker couldn't be reached. The machine
+restarted once during the round, and I ran everything it interrupted again from the start. The checks covered all four
+plans together, on the finished version unless I say otherwise.
+
+- All 7,860 of the desktop app's unit tests passed (`9b2b5613-897b-4317-b18e-b8d76f33dd75`). Another 28 tests run only
+  on request. Most are speed measurements, and a few are parts of the screenshot comparison.
+- Of 6,925 tests of the protocol, helm, supervisor and `farhelm` command, 6,924 passed
+  (`f5dd68a9-5141-4826-81e2-c83317d0328c`). These included the end-to-end tests for host connections, restarts and
+  restored backups. The one failure was a test that still expected host-ssh-error-clarity's old wording. After I
+  corrected it, all 30 sign-in, grouped Stop and error text tests passed (`eac2352d-dc6b-467f-aa7b-560580e7350e`).
+- These two runs were just before my last corrections. Those changed only that test, a type's name, two reference
+  pictures and some notes.
+- The first screenshot comparison found one picture out of date (`86717a75-a123-42ba-b5f6-d58f267b1bd9`). It showed the
+  Hosts page with an unreachable host. Host-ssh-error-clarity had drawn it before main made copy buttons a little wider
+  to fit "Copied". I refreshed it in both themes, and the full comparison then passed
+  (`c30cea82-ce15-4b6d-b6e5-d8ebd0b6207d`).
+- The lint passed for the desktop app, protocol, helm, supervisor and `farhelm` command after I gave one long type a
+  name. I allowed three kinds of warning that main already had (`large_enum_variant`, `err_expect` and
+  `cloned_ref_to_slice_refs`), because fixing them means changing code these plans don't touch.
+- The changelog, instruction, test delay, formatting and whitespace checks passed. The specification check reports one
+  error that isn't from this round. The queued plan terminal-input-and-scroll cites a rule that it will add itself. The
+  error goes away when that plan lands.
+
+```sh
+cargo nextest run --locked -p farhelm-gui --lib
+cargo nextest run --locked -p farhelm-proto -p farhelm-helm -p farhelm-supervisor -p farhelm \
+  --lib --bins --test e2e --test agent_cli --test spawn_cli \
+  -E 'not binary(e2e) | test(host_connection::) | test(restart) | test(restored_backup)'
+cargo nextest run --locked -p farhelm-helm --lib \
+  -E 'test(grouped::) | test(ssh_sign_in::) | test(/^diagnostic::/)'
+python3 scripts/check-gui-goldens.py
+cargo clippy --locked -p farhelm-gui --all-targets -- -D warnings <3 older lints off>
+cargo clippy --locked -p farhelm-proto -p farhelm-helm -p farhelm-supervisor -p farhelm \
+  --all-targets -- -D warnings <3 older lints off>
+python3 -B scripts/spec-for check
+python3 releasing/check-changelog.py format
+python3 scripts/check-agents-md.py
+python -B scripts/check-test-sleeps.py
+rustfmt --edition 2024 --check <changed Rust files>
+dprint check <changed Markdown files>
+git diff --check
+```
+
+**Reused.** Nothing from the executor. Its test selections ran again as part of the desktop app's full unit tests.
+
+**Skipped.** None of the end-to-end tests above cover this plan, because it only changes the desktop app's launcher and
+session list.
