@@ -1949,13 +1949,7 @@ impl Supervisor {
         const COMMAND: &str =
             "The Claude (Farhelm) launch command doesn't match the selected settings.";
         const ASSET: &str = "Farhelm couldn't prepare its Claude adapter on the session host.";
-        let words = prefix.unwrap_or_default();
-        farhelm_proto::check_wrapper_prefix_shape(prefix).map_err(|_| COMMAND)?;
-        if argv
-            .strip_prefix(words)
-            .is_none_or(|suffix| suffix != ["node", "--", "{claude_adapter}"])
-            || words.iter().any(|word| word == "{claude_adapter}")
-        {
+        if argv != farhelm_proto::launch::claude_adapter_command(prefix).map_err(|_| COMMAND)? {
             return Err(COMMAND);
         }
         let path = materialize_asset(&self.state_dir, &CLAUDE_ADAPTER)
@@ -1968,9 +1962,9 @@ impl Supervisor {
             .to_str()
             .filter(|s| path.is_absolute() && !s.chars().any(char::is_control))
             .ok_or(ASSET)?;
-        argv[words.len() + 2] = path.to_owned();
+        *argv.last_mut().ok_or(COMMAND)? = path.to_owned();
         let wrapped;
-        let command = if prefix.is_some() {
+        let command = if let Some(words) = prefix {
             wrapped = [
                 "bash".into(),
                 "-c".into(),
