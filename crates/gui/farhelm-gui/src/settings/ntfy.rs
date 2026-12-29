@@ -563,8 +563,7 @@ impl Switch {
 }
 
 /// The quiet hours' Start and End selects, which a search result focuses and reveals (R-2KR14) like a switch. Each is a
-/// single focusable control, unlike the priority segments, whose result lands at the top of the section as a choice
-/// group's does.
+/// single focusable control. Search reveals the priority segments as a group.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum QuietHour {
     Start,
@@ -574,6 +573,10 @@ pub(super) enum QuietHour {
 /// The ntfy alerts form, a view of its own that Settings makes the first time Notifications shows in an opening and
 /// keeps until the dialog closes (see the module docs).
 pub(super) struct NtfyAlerts {
+    /// Search reveals the whole choice group, including its caption, without selecting an option.
+    pub(super) grace_bounds: super::transfer::LineMeasurement,
+    pub(super) priority_bounds: super::transfer::LineMeasurement,
+    pub(super) quiet_priority_bounds: super::transfer::LineMeasurement,
     pub(super) save_receipt: super::editing::SaveReceipt,
     enabled_focus: gpui::FocusHandle,
     waiting_focus: gpui::FocusHandle,
@@ -620,6 +623,9 @@ impl NtfyAlerts {
         let token = TextInputState::new_masked(window, cx);
         let criteria = TextInputState::new_growing(4, window, cx);
         let mut alerts = NtfyAlerts {
+            grace_bounds: Default::default(),
+            priority_bounds: Default::default(),
+            quiet_priority_bounds: Default::default(),
             save_receipt: super::editing::SaveReceipt::default(),
             enabled_focus: cx.focus_handle().tab_stop(true),
             waiting_focus: cx.focus_handle().tab_stop(true),
@@ -1094,7 +1100,7 @@ impl NtfyAlerts {
                 ))
             },
         );
-        div()
+        super::editing::measured_group(&self.grace_bounds)
             .flex()
             .flex_col()
             .gap(px(choices::LABEL_GAP))
@@ -1163,7 +1169,7 @@ impl NtfyAlerts {
             choices::field_with_caption(wrapper, select, card::caption(caption, edited, palette))
         };
         let choose = cx.weak_entity();
-        let priority = div()
+        let priority = super::editing::measured_group(&self.quiet_priority_bounds)
             .flex()
             .flex_col()
             .gap(px(choices::LABEL_GAP))
@@ -1328,7 +1334,7 @@ impl Render for NtfyAlerts {
         // `.segmented-control` of `aria-pressed` buttons, as the old form drew the five priorities: each its own tab
         // stop, a press choosing it into the form and saving nothing.
         let choose = weak.clone();
-        let priority = div()
+        let priority = super::editing::measured_group(&self.priority_bounds)
             .flex()
             .flex_col()
             .gap(px(choices::LABEL_GAP))

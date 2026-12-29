@@ -252,7 +252,7 @@ impl SettingsDialog {
     /// Hosts are listed in the registry's order. When a refresh failed, the old rows may name hosts no longer
     /// registered, so offer no action on that list.
     pub(super) fn cached_repositories(&self, cx: &Context<Self>) -> Div {
-        let mut card = div()
+        let mut card = super::editing::measured_group(&self.cache_bounds)
             .flex()
             .flex_col()
             .gap(px(8.))

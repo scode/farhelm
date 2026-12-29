@@ -261,7 +261,7 @@ fn discard_finishes_the_leave_without_saving(cx: &mut TestAppContext) {
         !drawn(cx, "recipe-editor") && drawn(cx, "recipes-list"),
         "back at the list"
     );
-    assert_eq!(focused_id(cx).as_deref(), Some("recipe-new"));
+    assert_eq!(focused_id(cx).as_deref(), Some("recipe-edit-rust-dev"));
 
     open_editor_with(&mut helm, cx, "recipe-edit-rust-dev", json!([]));
     fill(cx, "recipe-disk", "30");
@@ -556,6 +556,7 @@ fn delete_asks_then_deletes_under_the_recipes_key(cx: &mut TestAppContext) {
         "the form is locked"
     );
     assert_eq!(available(cx, "recipe-back"), Some(false));
+    super::recipe_tests::push(&mut helm, vec![]);
     helm.reply(delete.id, 204, None);
     settle(cx);
     assert!(
@@ -563,6 +564,41 @@ fn delete_asks_then_deletes_under_the_recipes_key(cx: &mut TestAppContext) {
         "the done delete closed the editor"
     );
     assert_eq!(focused_id(cx).as_deref(), Some("recipe-new"));
+}
+
+/// The pushed catalog decides where a deleted recipe's Edit went. The next row wins unless
+/// the removed row was last. An empty list leaves only New recipe.
+#[gpui::test]
+fn recipe_delete_returns_to_a_listed_neighbour(cx: &mut TestAppContext) {
+    let mut names = vec!["alpha", "beta", "gamma"];
+    let rows = |names: &[&str]| {
+        names
+            .iter()
+            .map(|name| entry(name, idle(), Value::Null))
+            .collect()
+    };
+    let (mut helm, cx) = show(cx, rows(&names));
+    for (name, target) in [
+        ("beta", "recipe-edit-gamma"),
+        ("gamma", "recipe-edit-alpha"),
+        ("alpha", "recipe-new"),
+    ] {
+        reach(cx, &format!("recipe-edit-{name}"));
+        keys(cx, "space");
+        let read = one_command(&mut helm);
+        assert_eq!(read.path, "/api/credentials");
+        helm.reply(read.id, 200, Some(json!([])));
+        settle(cx);
+        click(cx, "recipe-delete");
+        click(cx, "prompt-confirm");
+        let delete = one_command(&mut helm);
+        assert_eq!(delete.method, Method::Delete);
+        names.retain(|n| *n != name);
+        super::recipe_tests::push(&mut helm, rows(&names));
+        helm.reply(delete.id, 204, None);
+        settle(cx);
+        assert_eq!(focused_id(cx).as_deref(), Some(target));
+    }
 }
 
 /// Only a second explicit answer lets the helm forget a capture whose image

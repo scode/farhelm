@@ -117,7 +117,7 @@ fn editor_start_focused(cx: &mut VisualTestContext) -> bool {
 }
 
 /// The open credential editor.
-fn editor(cx: &mut VisualTestContext) -> Entity<Editor> {
+pub(super) fn editor(cx: &mut VisualTestContext) -> Entity<Editor> {
     cx.update(|_, cx| {
         let dialog = layers::last_opened::<super::SettingsDialog>(cx).expect("Settings is open");
         let credentials = dialog
@@ -252,6 +252,262 @@ fn a_completed_close_save_keeps_the_newer_tunnel_question(cx: &mut TestAppContex
     click(cx, "settings-close");
     assert!(!crate::test_support::any_open(cx));
     assert!(sent(&mut helm).is_empty());
+}
+
+/// Keyboard users should be able to work down a list without tabbing from Add each time. Even
+/// before the catalog refresh, a deleted row cannot receive focus or cross into the other group.
+#[gpui::test]
+fn credential_edit_returns_to_the_row_or_its_neighbour(cx: &mut TestAppContext) {
+    let (mut helm, cx, _) = open_rail(cx, &Preferences::default());
+    let mut names = vec!["alpha", "beta", "gamma"];
+    let catalog = |names: &[&str]| {
+        Value::Array(
+            names
+                .iter()
+                .map(|name| entry(name, "github_token", 1, &[]))
+                .chain([entry("last", "endpoint_token", 1, &[])])
+                .collect(),
+        )
+    };
+    show_credentials(&mut helm, cx, catalog(&names));
+    for exit in ["credential-back", "credential-cancel", "credential-save"] {
+        press(cx, "credential-edit-beta");
+        press(cx, exit);
+        if exit == "credential-save" {
+            let (id, method, _, _) = one_command(&mut helm);
+            assert_eq!(method, Method::Put);
+            helm.reply(
+                id,
+                200,
+                Some(
+                    json!({"credential":entry("beta","github_token",2,&[]),"delivery_failures":[]}),
+                ),
+            );
+            settle(cx);
+        }
+        let reads = sent(&mut helm);
+        answer(&mut helm, reads, &catalog(&names));
+        settle(cx);
+        assert_eq!(
+            focused_id(cx).as_deref(),
+            Some("credential-edit-beta"),
+            "{exit}"
+        );
+    }
+    for (name, target) in [
+        ("beta", "credential-edit-gamma"),
+        ("gamma", "credential-edit-alpha"),
+        ("alpha", "credentials-add-github"),
+    ] {
+        press(cx, &format!("credential-edit-{name}"));
+        delete_credential(cx);
+        let (id, method, _, _) = one_command(&mut helm);
+        assert_eq!(method, Method::Delete);
+        helm.reply(id, 200, Some(json!({})));
+        settle(cx);
+        assert_eq!(focused_id(cx).as_deref(), Some(target));
+        names.retain(|n| *n != name);
+        let reads = sent(&mut helm);
+        answer(&mut helm, reads, &catalog(&names));
+        settle(cx);
+        assert_eq!(focused_id(cx).as_deref(), Some(target));
+    }
+}
+
+/// On the first visit neither row has a link keeping its handle alive. Clicking alpha on a Mac
+/// must still return to beta, or the next Space edits a different credential.
+#[gpui::test]
+fn first_credential_click_keeps_the_keyboard_row(cx: &mut TestAppContext) {
+    let (mut helm, cx, _) = open_rail(cx, &Preferences::default());
+    show_credentials(
+        &mut helm,
+        cx,
+        json!([
+            entry("alpha", "github_token", 1, &[]),
+            entry("beta", "github_token", 1, &[])
+        ]),
+    );
+    cx.update(|_, cx| crate::focus::set_click_focuses_controls(false, cx));
+    reach(cx, "credential-edit-beta");
+    super::tests::into_view(cx, "credential-edit-alpha");
+    assert_eq!(focused_id(cx).as_deref(), Some("credential-edit-beta"));
+    click(cx, "credential-edit-alpha");
+    assert!(drawn(cx, "credential-editor"));
+    press(cx, "credential-back");
+    assert_eq!(focused_id(cx).as_deref(), Some("credential-edit-beta"));
+}
+
+/// Search can put the overview in front while Delete waits. With a clean draft there is no
+/// unsaved-changes question to warn the user. Show the refusal without requiring Resume.
+#[gpui::test]
+fn refused_delete_reaches_the_credentials_overview(cx: &mut TestAppContext) {
+    let (mut helm, cx, _) = open_rail(cx, &Preferences::default());
+    show_credentials(
+        &mut helm,
+        cx,
+        json!([entry("alpha", "github_token", 1, &[])]),
+    );
+    press(cx, "credential-edit-alpha");
+    delete_credential(cx);
+    let (id, method, _, _) = one_command(&mut helm);
+    assert_eq!(method, Method::Delete);
+    click(cx, "settings-search-field");
+    cx.simulate_input("github tokens");
+    settle(cx);
+    click(cx, "settings-result-credentials-credentials-add-github");
+    assert!(drawn(cx, "credential-resume") && !drawn(cx, "credential-editor"));
+    let reason = "alpha is in use by a recipe";
+    helm.reply(id, 409, Some(json!(reason)));
+    settle(cx);
+    assert_eq!(label_of(cx, "credential-error").as_deref(), Some(reason));
+    assert!(drawn(cx, "credential-resume"));
+    assert!(crate::test_support::focus_in(cx, "settings-search-field"));
+}
+
+/// Delete can also fail behind search. Close must show the reason, but calling it a failed
+/// Save would suggest that the user had tried to replace the token.
+#[gpui::test]
+fn a_hidden_delete_refusal_stops_close_without_a_save_warning(cx: &mut TestAppContext) {
+    let (mut helm, cx, _) = open_rail(cx, &Preferences::default());
+    show_credentials(
+        &mut helm,
+        cx,
+        json!([entry("alpha", "github_token", 1, &[])]),
+    );
+    press(cx, "credential-edit-alpha");
+    delete_credential(cx);
+    let (id, method, _, _) = one_command(&mut helm);
+    assert_eq!(method, Method::Delete);
+    click(cx, "settings-search-field");
+    cx.simulate_input("github tokens");
+    settle(cx);
+    assert!(drawn(
+        cx,
+        "settings-result-credentials-credentials-add-github"
+    ));
+    let reason = "alpha is in use by a recipe";
+    helm.reply(id, 409, Some(json!(reason)));
+    settle(cx);
+    assert!(!drawn(cx, "credential-error"));
+    let row = label_of(cx, section_button(Section::Credentials)).expect("Credentials matches");
+    assert!(!row.contains("save failed"), "{row}");
+    click(cx, "settings-footer-close");
+    assert_eq!(label_of(cx, "credential-error").as_deref(), Some(reason));
+}
+
+/// A failed Save with a blank replacement leaves no draft to mark. The sidebar warns until
+/// Close shows the error, even if nobody returned to Credentials after the reply.
+#[gpui::test]
+fn close_reveals_a_clean_credential_refusal_behind_search(cx: &mut TestAppContext) {
+    let (mut helm, cx, _) = open_rail(cx, &Preferences::default());
+    show_credentials(
+        &mut helm,
+        cx,
+        json!([entry("alpha", "github_token", 1, &[])]),
+    );
+    press(cx, "credential-edit-alpha");
+    press(cx, "credential-save");
+    let (id, method, _, _) = one_command(&mut helm);
+    assert_eq!(method, Method::Put);
+    click(cx, "settings-search-field");
+    cx.simulate_input("github tokens");
+    settle(cx);
+    assert!(drawn(
+        cx,
+        "settings-result-credentials-credentials-add-github"
+    ));
+    let reason = "alpha no longer exists";
+    helm.reply(id, 409, Some(json!(reason)));
+    settle(cx);
+    assert!(!drawn(cx, "credential-error"));
+    let row = section_button(Section::Credentials);
+    let warning = label_of(cx, row).expect("Credentials matches the search");
+    assert!(warning.ends_with(", save failed)"), "{warning}");
+    click(cx, "settings-footer-close");
+    assert_eq!(label_of(cx, "credential-error").as_deref(), Some(reason));
+    assert_eq!(label_of(cx, row).as_deref(), Some("Credentials"));
+    click(cx, "settings-footer-close");
+    assert!(!drawn(cx, "settings-footer-close"));
+}
+
+/// A click that did not take keyboard focus must not steal it on return (R-DK175).
+#[gpui::test]
+fn credential_click_returns_to_search(cx: &mut TestAppContext) {
+    let (mut helm, cx, _) = open_rail(cx, &Preferences::default());
+    show_credentials(
+        &mut helm,
+        cx,
+        json!([entry("alpha", "github_token", 1, &[])]),
+    );
+    cx.update(|_, cx| crate::focus::set_click_focuses_controls(false, cx));
+    click(cx, "settings-search-field");
+    assert!(crate::test_support::focus_in(cx, "settings-search-field"));
+    super::tests::into_view(cx, "credential-edit-alpha");
+    assert!(crate::test_support::focus_in(cx, "settings-search-field"));
+    click(cx, "credential-edit-alpha");
+    assert!(drawn(cx, "credential-editor"));
+    press(cx, "credential-back");
+    assert!(crate::test_support::focus_in(cx, "settings-search-field"));
+}
+
+/// Returning all the way down to Edit could hide a missed delivery. An ordinary save still
+/// returns to Add in this case, unlike a closing save which leaves the whole page alone.
+#[gpui::test]
+fn ordinary_missed_delivery_stays_off_the_distant_row(cx: &mut TestAppContext) {
+    let (mut helm, cx, _) = open_rail(cx, &Preferences::default());
+    let mut rows: Vec<_> = (0..20)
+        .map(|i| entry(&format!("alpha-{i:02}"), "github_token", 1, &[]))
+        .collect();
+    rows.push(entry("ci-token", "github_token", 1, &[]));
+    show_credentials(&mut helm, cx, Value::Array(rows));
+    press(cx, "credential-edit-ci-token");
+    fill(cx, "credential-secret", "fixture");
+    press(cx, "credential-save");
+    let (id, _, _, _) = one_command(&mut helm);
+    helm.reply(id, 200, Some(missed_example_host()));
+    settle(cx);
+    assert!(drawn(cx, "credentials-undelivered-0"));
+    assert_eq!(focused_id(cx).as_deref(), Some("credentials-add-github"));
+}
+
+/// A second edit can cover the previous save's delivery report. When search uncovers that
+/// report again the user must still see how to get back to the draft without scrolling.
+#[gpui::test]
+fn resume_stays_above_retained_delivery_failures(cx: &mut TestAppContext) {
+    let (mut helm, cx, _) = open_rail(cx, &Preferences::default());
+    cx.simulate_resize(crate::bootstrap::MIN_WINDOW_SIZE);
+    settle(cx);
+    let catalog = json!([entry("ci-token", "github_token", 1, &[])]);
+    show_credentials(&mut helm, cx, catalog.clone());
+    press(cx, "credential-edit-ci-token");
+    fill(cx, "credential-secret", "fixture");
+    press(cx, "credential-save");
+    let (id, _, _, _) = one_command(&mut helm);
+    let mut report = missed_example_host();
+    report["delivery_failures"] = Value::Array(
+        (0..24)
+            .map(|i| json!({"host":format!("host-{i}"),"reason":"offline"}))
+            .collect(),
+    );
+    helm.reply(id, 200, Some(report));
+    settle(cx);
+    let reads = sent(&mut helm);
+    answer(&mut helm, reads, &catalog);
+    settle(cx);
+    assert!(drawn(cx, "credentials-undelivered-23"));
+    press(cx, "credential-edit-ci-token");
+    assert!(drawn(cx, "credential-editor"));
+    click(cx, "settings-search-field");
+    cx.simulate_input("github tokens");
+    settle(cx);
+    click(cx, "settings-result-credentials-credentials-add-github");
+    assert!(crate::test_support::focus_in(cx, "settings-search-field"));
+    assert!(drawn(cx, "credentials-undelivered-23"));
+    assert!(super::tests::shows_whole(
+        cx,
+        "credential-resume",
+        super::tests::DIALOG_BODY
+    ));
 }
 
 // ---- Closing while work is out -------------------------------------------------------------------------------------

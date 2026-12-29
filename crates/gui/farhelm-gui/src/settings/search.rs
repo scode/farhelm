@@ -34,6 +34,15 @@ use crate::{layers, session};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Target {
     Top,
+    Grace,
+    Priority,
+    QuietPriority,
+    Leftovers,
+    CachedRepositories,
+    CredentialGroup(credentials::Group),
+    SshKey,
+    Sandboxes,
+    CustomAgentCommand,
     Choice(Choice),
     IdleAutoSuspend,
     Trust(TrustAgent),
@@ -54,7 +63,7 @@ pub(super) enum Target {
     NtfyQuietHour(ntfy::QuietHour),
     TensorlakeKey(tensorlake_key::Place),
     TensorlakeAsk,
-    /// Create SSH key. Only a [`super::Link`] goes there; searching does not list it.
+    /// Create SSH key. Only a [`super::Link`] requires Create specifically. Search also offers Copy.
     TensorlakeSshKey,
     /// Search and restart links share the shown custom agent editor's resumption checkbox.
     CustomAgentResumption,
@@ -78,7 +87,7 @@ struct Synonyms {
 }
 
 /// The synonyms shared by the controls under the Quiet hours switch: its hour selects, which focus their own control,
-/// and its priority segments, which land at the top of the section. Their targets differ, so they need two match arms.
+/// and its priority segments, which scroll into view together. Their targets differ, so they need two match arms.
 const QUIET_HOURS_PARTS_SYNONYMS: &str =
     "push phone schedule night silent mute do not disturb quiet hours";
 
@@ -222,9 +231,7 @@ impl Entry {
                 | Target::NtfyField(ntfy::Field::Criteria),
             ) => "agent instructions",
             // "delay" is how someone who has not met the term asks for a grace period.
-            (Section::Notifications, Target::Top) if self.id == ntfy::GRACE_ID => {
-                "push phone delay"
-            }
+            (Section::Notifications, Target::Grace) => "push phone delay",
             // How someone asks for quiet hours without knowing the name: a schedule, night, do not disturb.
             (Section::Notifications, Target::NtfySwitch(ntfy::Switch::QuietHours)) => {
                 "push phone schedule night silent mute do not disturb"
@@ -232,9 +239,7 @@ impl Entry {
             // The hour selects and the priority segments below the switch are found by the switch's words and its
             // name, since that is all someone looking for them knows to type.
             (Section::Notifications, Target::NtfyQuietHour(_)) => QUIET_HOURS_PARTS_SYNONYMS,
-            (Section::Notifications, Target::Top) if self.id == ntfy::QUIET_PRIORITY_ID => {
-                QUIET_HOURS_PARTS_SYNONYMS
-            }
+            (Section::Notifications, Target::QuietPriority) => QUIET_HOURS_PARTS_SYNONYMS,
             (Section::Notifications, Target::NtfySwitch(ntfy::Switch::Waiting)) => {
                 prefixes = ntfy::waiting_search_synonyms();
                 NTFY_SYNONYMS
@@ -336,12 +341,12 @@ fn catalog(platform: Platform) -> Vec<Entry> {
                         Target::Top,
                     ),
                     key_entry(section.clone(), Tensorlake),
-                    add(ssh::ID, ssh::LABEL, &[ssh::HELP], Target::Top),
+                    add(ssh::ID, ssh::LABEL, &[ssh::HELP], Target::SshKey),
                     add(
                         sandboxes::ID,
                         sandboxes::HEADING,
                         &[sandboxes::HELP],
-                        Target::Top,
+                        Target::Sandboxes,
                     ),
                     add(
                         ASK_ID,
@@ -362,7 +367,7 @@ fn catalog(platform: Platform) -> Vec<Entry> {
                     "containers-leftovers-heading",
                     containers::LEFTOVERS_LABEL,
                     &[containers::LEFTOVERS_HELP],
-                    Target::Top,
+                    Target::Leftovers,
                 ),
             ]),
             Section::Credentials => {
@@ -375,10 +380,9 @@ fn catalog(platform: Platform) -> Vec<Entry> {
                     ),
                     key_entry(section.clone(), tensorlake_key::Place::Credentials),
                 ]);
-                entries.extend(
-                    credentials::search_lists()
-                        .map(|(id, label, help)| add(id, label, &[help], Target::Top)),
-                );
+                entries.extend(credentials::search_lists().map(|(group, id, label, help)| {
+                    add(id, label, &[help], Target::CredentialGroup(group))
+                }));
             }
             Section::Terminal => {
                 use terminal::{TUNNEL_HELP, TUNNEL_ID, TUNNEL_LABEL, TUNNEL_TOOLTIP};
@@ -471,7 +475,7 @@ fn catalog(platform: Platform) -> Vec<Entry> {
                             checkouts::CLEAR_LABEL,
                             checkouts::CLEAR_HELP,
                         ],
-                        Target::Top,
+                        Target::CachedRepositories,
                     ),
                 ]);
             }
@@ -575,7 +579,7 @@ fn catalog(platform: Platform) -> Vec<Entry> {
                     [ntfy::GRACE_HELP.to_owned(), ntfy::GRACE_NOTE.to_owned()]
                         .into_iter()
                         .chain(ntfy::GRACE_CHOICES.into_iter().map(ntfy::grace_label)),
-                    Target::Top,
+                    Target::Grace,
                 ));
                 for field in ntfy::Field::ALL {
                     let (id, label, help) = field.words();
@@ -603,7 +607,7 @@ fn catalog(platform: Platform) -> Vec<Entry> {
                             .into_iter()
                             .map(|priority| priority.display_label()),
                     ),
-                    Target::Top,
+                    Target::Priority,
                 ));
                 entries.push(switch(ntfy::Switch::ClearToken));
                 // Quiet hours, drawn after the connection settings: the switch with its note, the hour selects, found
@@ -643,7 +647,7 @@ fn catalog(platform: Platform) -> Vec<Entry> {
                     ntfy::QUIET_PRIORITY_LABEL,
                     std::iter::once(ntfy::QUIET_PRIORITY_HELP)
                         .chain(ntfy::quiet_priorities().map(ntfy::quiet_priority_label)),
-                    Target::Top,
+                    Target::QuietPriority,
                 ));
             }
             Section::App => entries.extend([
@@ -712,7 +716,7 @@ fn custom_agent_entries(agent: Option<&CustomAgent>) -> [Entry; 2] {
         "custom-agent-command",
         "Command",
         [super::custom_agents::COMMAND_HELP],
-        Target::Top,
+        Target::CustomAgentCommand,
     );
     let mut resumption = Entry::new(
         section,

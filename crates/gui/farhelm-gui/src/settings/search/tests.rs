@@ -213,6 +213,205 @@ fn idle_auto_suspend_search_reveals_the_picker(cx: &mut TestAppContext) {
     assert!(sent(&mut helm).is_empty());
 }
 
+/// Use the exact row even when several sections share the same words. Keyboard selection also
+/// works in a short window where clicking a matching row below the fold would miss.
+fn pick_result(cx: &mut VisualTestContext, query: &str, row: &str) {
+    click(cx, "settings-search-field");
+    type_query(cx, query);
+    let ids = result_ids(cx);
+    let index = ids
+        .iter()
+        .position(|id| id == row)
+        .unwrap_or_else(|| panic!("{row} missing from {ids:?}"));
+    for _ in 0..index {
+        keys(cx, "down");
+    }
+    assert_eq!(selected(cx).as_deref(), Some(row));
+    keys(cx, "enter");
+}
+
+/// A first visit has no saved ntfy values yet. Search must reveal the group even before the read,
+/// and use fresh bounds when a later visit starts on another page.
+#[gpui::test]
+fn search_reveals_notification_groups_without_leaving_search(cx: &mut TestAppContext) {
+    use crate::settings::tests::{DIALOG_BODY, shows_whole};
+    let (mut helm, cx, _) = open_rail(cx, &Preferences::default());
+    cx.simulate_resize(size(px(1000.), px(560.)));
+    settle(cx);
+    open_settings(cx);
+    for (query, id) in [
+        ("delay", "ntfy-grace"),
+        ("priority", "ntfy-priority"),
+        ("quiet hours priority", "ntfy-quiet-priority"),
+    ] {
+        pick_result(cx, query, &format!("settings-result-notifications-{id}"));
+        assert!(search_focused(cx));
+        assert!(shows_whole(cx, id, DIALOG_BODY), "{id}");
+        if id == "ntfy-grace" {
+            let reads = sent(&mut helm);
+            assert_eq!(reads.len(), 1);
+            assert_eq!(reads[0].path, "/api/ntfy-alerts");
+            helm.reply(
+                reads[0].id,
+                200,
+                Some(json!(farhelm_proto::ntfy::Settings::default())),
+            );
+            settle(cx);
+        }
+        click_section(cx, Section::Sessions);
+    }
+}
+
+/// Empty lists have no row to focus. Search should reveal their headings and keep the keyboard in Search.
+#[gpui::test]
+fn search_reveals_empty_lists(cx: &mut TestAppContext) {
+    use crate::settings::tests::{DIALOG_BODY, shows_whole};
+    let (mut helm, cx, _) = open_rail(cx, &Preferences::default());
+    cx.simulate_resize(size(px(720.), px(560.)));
+    settle(cx);
+    show_checkouts(&mut helm, cx, json!(null), json!(null), false);
+    pick_result(
+        cx,
+        "cached repositories",
+        "settings-result-checkouts-checkout-cache",
+    );
+    assert!(search_focused(cx));
+    let heading = frame(cx)
+        .into_iter()
+        .find(|node| node.element_id.as_deref() == Some("checkout-cache"))
+        .expect("cache heading");
+    assert_eq!(heading.bounds, heading.visible_bounds);
+    click_section(cx, Section::Containers);
+    for read in sent(&mut helm) {
+        assert_eq!(read.path, "/api/container-orphans");
+        helm.reply(read.id, 200, Some(json!({"containers":[],"not_asked":[]})));
+    }
+    settle(cx);
+    pick_result(
+        cx,
+        "containers not on this helm",
+        "settings-result-containers-containers-leftovers-heading",
+    );
+    assert!(search_focused(cx));
+    assert!(shows_whole(cx, "containers-leftovers-none", DIALOG_BODY));
+}
+
+/// A catalog read can complete after Enter. Reveal both Add buttons when available, but never let
+/// a second Add displace a draft. The separate Tensorlake field remains available on the overview.
+#[gpui::test]
+fn search_reveals_credentials_without_losing_the_editor(cx: &mut TestAppContext) {
+    let (mut helm, cx, _) = open_rail(cx, &Preferences::default());
+    open_settings(cx);
+    let github = "settings-result-credentials-credentials-add-github";
+    pick_result(cx, "github tokens", github);
+    assert!(search_focused(cx));
+    for read in sent(&mut helm) {
+        let body = match read.path.as_str() {
+            "/api/credentials" => json!([]),
+            "/api/tensorlake" => crate::settings::tensorlake_tests::account(false, false),
+            other => panic!("{other}"),
+        };
+        helm.reply(read.id, 200, Some(body));
+    }
+    settle(cx);
+    assert_eq!(focused_id(cx).as_deref(), Some("credentials-add-github"));
+    pick_result(
+        cx,
+        "endpoint tokens",
+        "settings-result-credentials-credentials-add-endpoint",
+    );
+    assert_eq!(focused_id(cx).as_deref(), Some("credentials-add-endpoint"));
+    keys(cx, "space");
+    crate::settings::tests::fill(cx, "credential-name", "draft-name");
+    pick_result(cx, "github tokens", github);
+    assert!(search_focused(cx) && drawn(cx, "credential-resume"));
+    click(cx, "credential-resume");
+    assert!(drawn(cx, "credential-editor"));
+    let editor = crate::settings::credential_tests::editor(cx);
+    assert_eq!(
+        cx.update(|_, cx| editor.read(cx).edit_revision(cx).1),
+        "draft-name"
+    );
+    pick_result(
+        cx,
+        "tensorlake api key",
+        "settings-result-credentials-tensorlake-key",
+    );
+    assert!(crate::test_support::focus_in(cx, "tensorlake-key"));
+    assert!(drawn(cx, "credential-resume"));
+}
+
+/// A search for the SSH key can land on Create before a key exists. An account with a saved API
+/// key also offers Refresh even when no leftover rows have arrived.
+#[gpui::test]
+fn tensorlake_search_waits_for_the_account(cx: &mut TestAppContext) {
+    let (mut helm, cx, _) = open_rail(cx, &Preferences::default());
+    open_settings(cx);
+    pick_result(
+        cx,
+        "ssh key",
+        "settings-result-tensorlake-tensorlake-ssh-key",
+    );
+    assert!(search_focused(cx));
+    let reads = sent(&mut helm);
+    assert_eq!(reads.len(), 1);
+    assert_eq!(reads[0].path, "/api/tensorlake");
+    helm.reply(
+        reads[0].id,
+        200,
+        Some(crate::settings::tensorlake_tests::account(true, false)),
+    );
+    settle(cx);
+    assert_eq!(focused_id(cx).as_deref(), Some("tensorlake-ssh-key-create"));
+    pick_result(
+        cx,
+        "sandboxes not on this helm",
+        "settings-result-tensorlake-tensorlake-sandboxes",
+    );
+    assert_eq!(
+        focused_id(cx).as_deref(),
+        Some("tensorlake-sandboxes-refresh")
+    );
+}
+
+/// Copy replaces Create for an existing SSH key. Without a saved API key the sandboxes
+/// section has no Refresh to move to, so the next query must still reach Search.
+#[gpui::test]
+fn tensorlake_search_uses_copy_but_skips_unavailable_refresh(cx: &mut TestAppContext) {
+    let (mut helm, cx, _) = open_rail(cx, &Preferences::default());
+    open_settings(cx);
+    pick_result(
+        cx,
+        "ssh key",
+        "settings-result-tensorlake-tensorlake-ssh-key",
+    );
+    let reads = sent(&mut helm);
+    assert_eq!(reads.len(), 1);
+    assert_eq!(reads[0].path, "/api/tensorlake");
+    let mut account = crate::settings::tensorlake_tests::account(false, false);
+    account["ssh_key"] = crate::settings::tensorlake_tests::ready_ssh_key();
+    helm.reply(reads[0].id, 200, Some(account));
+    settle(cx);
+    assert_eq!(
+        focused_id(cx).as_deref(),
+        Some("tensorlake-ssh-key-command-copy")
+    );
+    pick_result(
+        cx,
+        "sandboxes not on this helm",
+        "settings-result-tensorlake-tensorlake-sandboxes",
+    );
+    assert!(search_focused(cx));
+}
+
+/// An agent's command can be far below the name in a short window. Enter should make it editable directly.
+#[gpui::test]
+fn command_search_focuses_the_command(cx: &mut TestAppContext) {
+    let (_, cx) = open_with_alpha(cx);
+    pick_result(cx, "command", ALPHA_ROW);
+    assert!(crate::test_support::focus_in(cx, "custom-agent-command"));
+}
+
 /// The waiting note's prompt names are searchable alongside the usual push alert terms. A synonym hit
 /// should still show the switch's ordinary help, never a list of search terms.
 #[test]

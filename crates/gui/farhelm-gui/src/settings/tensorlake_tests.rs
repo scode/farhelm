@@ -38,7 +38,7 @@ fn account_with_ssh_key(ssh_key: Value) -> Value {
 }
 
 /// A ready key's state, with its registration command as the helm words it.
-fn ready_ssh_key() -> Value {
+pub(super) fn ready_ssh_key() -> Value {
     json!({ "state": "ready", "public_key": "ssh-ed25519 AAAAFixture farhelm-fixture",
             "public_key_path": "/state/tensorlake/ssh-key/id_ed25519.pub", "name": "farhelm-fixture",
             "register_command": REGISTER_COMMAND })

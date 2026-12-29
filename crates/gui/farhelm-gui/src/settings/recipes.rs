@@ -46,7 +46,7 @@
 //!   ([`OpKey::recipe`]). Delete shares that key too, but has its own kind (`Work::DeleteRecipe`) because an
 //!   unanswered Delete blocks configuration import and a build does not (R-818J3).
 //! - **One editor in place.** New recipe and a row's Edit replace the list with an [`Editor`] (its own module docs
-//!   have its rules). Back, Cancel or a done save close it and put focus on New recipe. A
+//!   have its rules). Back, Cancel or a done save close it and return to the opener or its row. A
 //!   created or changed recipe needs no read: the helm pushes the catalog's change before it answers the save. A reply
 //!   closes only the editor that sent it, never one opened since. The editor's answers are drawn by the dialog, pinned
 //!   with its footer ([`Editor::actions`]).
@@ -495,9 +495,13 @@ pub(super) struct Recipes {
     _pushed: session::ObservingCurrent,
     /// The open editor, drawn in place of the list.
     editor: Option<Entity<Editor>>,
-    /// New recipe's focus handle, where focus goes when an editor closes.
+    /// The row to restore when its ephemeral Edit button disappears, and any surviving opener (R-DK175).
+    edited: Option<String>,
+    opener: Option<gpui::WeakFocusHandle>,
+    focused_edit: super::editing::FocusedEdit,
+    /// The fallback for a new recipe or an empty list.
     new_recipe: FocusHandle,
-    /// The recipe a [`super::Link`] opened this page for, with the focus handle its Edit button draws with.
+    /// A link or editor return needs just one row's Edit handle.
     linked: Option<(String, FocusHandle)>,
     /// The window the section is drawn in, for moving focus when a reply closes the editor: a reply has no window at
     /// hand.
@@ -524,6 +528,9 @@ impl Recipes {
             }),
             editor: None,
             new_recipe: cx.focus_handle().tab_stop(true),
+            edited: None,
+            opener: None,
+            focused_edit: Default::default(),
             linked: None,
             window: window.window_handle(),
         };
@@ -588,7 +595,7 @@ impl Recipes {
         self.editor.clone()
     }
 
-    /// A message about the recipe `name` opened this page ([`super::Link`]): give its Edit button a focus handle.
+    /// Select the Edit button for an incoming link or a return from the editor.
     pub(super) fn link_to(&mut self, name: &str, cx: &mut Context<Self>) {
         self.linked = Some((name.to_owned(), cx.focus_handle().tab_stop(true)));
         cx.notify();
@@ -611,6 +618,14 @@ impl Recipes {
     ) {
         let mark = Mark::take(cx);
         let parent = cx.weak_entity();
+        self.edited = existing.map(|row| row.name.clone());
+        self.opener = super::editing::editor_opener(
+            window,
+            cx,
+            self.edited.as_deref(),
+            &mut self.linked,
+            &mut self.focused_edit,
+        );
         let editor = cx.new(|cx| Editor::new(Host::Recipes(parent), existing, window, cx));
         let target = editor.read(cx).start(cx);
         self.editor = Some(editor);
@@ -638,7 +653,7 @@ impl Recipes {
         }
     }
 
-    /// Close only the editor that finished. Focus returns to New recipe unless the user
+    /// Close only the editor that finished. Return to the opener or the nearest listed row unless the user
     /// moved on since the press. No read is needed here (R-6XCCZ).
     /// Only a direct press supplies `window`. For a reply, use the section's window.
     fn close_editor(
@@ -652,7 +667,28 @@ impl Recipes {
             return;
         }
         self.discard_editor(cx);
-        focus::focus_after_editor_close(&self.new_recipe, mark, window, self.window, cx);
+        let prior = self
+            .opener
+            .take()
+            .and_then(|handle| handle.upgrade())
+            .filter(|prior| {
+                self.linked
+                    .as_ref()
+                    .is_none_or(|(_, handle)| handle != prior || self.linked_focus(cx).is_some())
+            });
+        let target = prior
+            .or_else(|| {
+                // A timed-out cleanup can still have a row. Trust the pushed list, not the command.
+                let edited = self.edited.as_deref()?;
+                let name = super::editing::return_row(
+                    edited,
+                    catalog(cx)?.rows.iter().map(|row| row.name.as_str()),
+                )?;
+                self.link_to(&name, cx);
+                self.linked_focus(cx)
+            })
+            .unwrap_or_else(|| self.new_recipe.clone());
+        focus::focus_after_editor_close(&target, mark, window, self.window, cx);
     }
 
     /// Drop the editor and its Delete question without focusing the list. Discard can leave Settings open on
@@ -675,6 +711,7 @@ impl Recipes {
     fn row(
         &self,
         view: &RecipeView,
+        edit_focus: FocusHandle,
         places: &places::Places,
         time: places::RowTime,
         builds: &ShownBuilds,
@@ -703,10 +740,7 @@ impl Recipes {
                     section.open_editor(Some(&editing), window, cx)
                 });
             });
-            match &self.linked {
-                Some((linked, focus)) if *linked == name => edit.focus(focus),
-                Some(_) | None => edit,
-            }
+            edit.focus(&edit_focus)
         };
         div()
             .id(ElementId::Name(format!("recipe-{name}").into()))
@@ -766,12 +800,13 @@ impl Recipes {
     /// not read with no rows to keep draws none of them: its reason, drawn below, is the whole story. `time` and `builds`
     /// are as for [`Recipes::row`].
     fn listing(
-        &self,
+        &mut self,
         catalog: Option<&Catalog>,
         places: &places::Places,
         time: places::RowTime,
         builds: &ShownBuilds,
-        cx: &Context<Self>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         const LOADING: &str = "Loading recipes…";
         match catalog {
@@ -798,7 +833,16 @@ impl Recipes {
                     catalog
                         .rows
                         .iter()
-                        .map(|view| self.row(view, places, time, builds, cx)),
+                        .map(|view| {
+                            let handle = self.focused_edit.draw(
+                                &view.name,
+                                self.linked.as_ref(),
+                                window,
+                                cx,
+                            );
+                            self.row(view, handle, places, time, builds, cx)
+                        })
+                        .collect::<Vec<_>>(),
                     cx,
                 )
                 .id("recipes-list")
@@ -941,7 +985,7 @@ impl Render for Recipes {
                 Some(new_recipe.into_any_element()),
                 cx,
             ))
-            .children(self.listing(catalog.as_ref(), &places, time, &builds, cx))
+            .children(self.listing(catalog.as_ref(), &places, time, &builds, window, cx))
             .children(self.read_failure(catalog.as_ref(), &places, cx))
     }
 }

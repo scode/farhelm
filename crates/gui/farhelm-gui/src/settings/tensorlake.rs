@@ -171,6 +171,15 @@ impl Tensorlake {
         self.ssh_key.read(cx).create_focus(cx)
     }
 
+    /// The account read determines which actions these two groups draw.
+    pub(super) fn ssh_focus(&self, cx: &App) -> Option<gpui::FocusHandle> {
+        self.ssh_key.read(cx).search_focus(cx)
+    }
+
+    pub(super) fn sandboxes_focus(&self, cx: &App) -> Option<gpui::FocusHandle> {
+        self.sandboxes.read(cx).search_focus()
+    }
+
     /// Whether the switch's save is out, which holds a close ([`super::SettingsDialog::forms_busy`]).
     pub(super) fn holds_close(&self) -> bool {
         self.ask.is_saving()

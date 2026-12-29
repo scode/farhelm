@@ -726,6 +726,11 @@ impl Editor {
         self.name.focus_handle(cx)
     }
 
+    /// Command has its own search entry even before the agent has been saved.
+    pub(super) fn command_focus(&self, cx: &App) -> FocusHandle {
+        self.command.focus_handle(cx)
+    }
+
     fn set_read_only(&self, cx: &mut App) {
         self.name.set_read_only(self.busy(), cx);
         self.command.set_read_only(self.busy(), cx);
