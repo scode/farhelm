@@ -808,3 +808,35 @@ scope reassessment, or unaffected runtime checks.
 ## Release note
 
 No release note needed.
+
+## Blocked
+
+Blocked on 2026-12-29 (claim 2ac309).
+
+### When two Restarts time out, which reading position should win?
+
+Switching sessions used to lose your place in terminal history. The drafts restore it on return, with one exception for
+Restart. The plan asks Farhelm to show the new run at the live screen after Restart from this window, and keep your
+place in scrollback if the host refuses before you return. Restart carries the old scrollback into the new run.
+Restoring it by mistake can hide that the run changed. Shell tabs keep their own positions either way.
+
+Suppose the host is slow to answer Restart. You switch away and back while the old run is still there, scroll up, then
+try Restart again. The helm stops waiting for each reply before it arrives. One refusal arrives in Notifications. It
+identifies the session and action, but neither attempt has an identifier in that notice. A newer refusal can also
+replace the earlier one before the window sees it. The draft checks for successful Restarts in the session list too, but
+sometimes it still cannot tell whether the latest request failed or can still replace the run.
+
+**May the main terminal show live output once on the next reattach when the window cannot rule out a replacement?** I
+recommend yes. That keeps the new run visible at the cost of sometimes losing your reading position after a refused
+retry. You can still scroll back manually through retained history. A refusal the window can attribute before reattach
+still preserves your place. This requires an explicit exception to the plan's refusal guarantee. In the new
+reading-place rule (R-SA04J), keep “After this window's Restart the main terminal starts at the live screen and shell
+tabs keep their places (R-RS0C3).” and add “Keep the main terminal's place on a known refusal before reattach. If the
+window cannot tell whether the run changed, show the live screen once on reattach.”
+
+Treating the refusal as final would instead restore the old position. If Restart succeeded, you might miss the new run
+until you scroll down to the bottom.
+
+To avoid either tradeoff, extend the plan so the helm and window can identify individual outcomes and which run a
+terminal belongs to. That preserves both guarantees but needs changes to the messages exchanged between components,
+beyond the approved GUI work.
