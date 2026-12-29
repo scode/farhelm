@@ -1346,10 +1346,8 @@ fn chevron(reach: f32, outline: bool) -> impl IntoElement {
 impl DirectAgentView {
     /// What the strip says now (R-QHC43). Only host metadata can change the settings. The highlight in the
     /// menu and the choice in the draft say nothing about what the host accepted.
-    /// The key hint speaks for the editor, so a read-only or inert surface has none. It follows the
-    /// slash-command menu while drawn, offering Enter and Tab only with a highlight
-    /// (R-P8XKC). A waiting form suppresses the editor's send hint.
-    /// Dictation hides both hints because Escape cancels the recording first (R-Y35VV).
+    /// The strip speaks only for the editor. A drawn slash menu has its own key hint (R-P8XKC).
+    /// Dictation hides both because Escape cancels the recording first (R-Y35VV).
     pub(super) fn prompt_strip(&self, window: &Window, cx: &App) -> Strip {
         let meta = self.transcript.meta();
         let idle = self.transcript.turn().is_none();
@@ -1478,29 +1476,21 @@ impl DirectAgentView {
             .map(|row| Pick::new(self.agent, row, window));
         // Match voice_key_down. Escape can discard speech even while the microphone
         // opens, but after Send it belongs to the menu or editor again.
-        let hint = (pick.is_none() && hint_fits && !crate::voice::controller::active(cx))
-            .then(|| {
-                if let Some(menu) = &menu {
-                    // A pick absent from this opening leaves no highlight.
-                    // Don't promise to complete or run a row then.
-                    Some(if menu.selected().is_some() {
-                        SLASH_KEYS_TEXT
-                    } else {
-                        "Esc closes"
-                    })
-                } else if self.blocking_question()
-                    || self.dock_open()
-                    || self.busy_steer().is_some()
-                {
-                    None
-                } else if self.transcript.turn().is_some() {
-                    // Escape is offered only for a turn the transcript shows. The key can interrupt earlier (R-DBDAA).
-                    Some("Enter sends · Shift+Enter new line · Esc cancels the turn")
-                } else {
-                    Some("Enter sends · Shift+Enter new line")
-                }
-            })
-            .flatten();
+        let hint = (pick.is_none()
+            && menu.is_none()
+            && hint_fits
+            && !crate::voice::controller::active(cx)
+            && !self.blocking_question()
+            && !self.dock_open()
+            && self.busy_steer().is_none())
+        .then(|| {
+            if self.transcript.turn().is_some() {
+                // Escape is offered only for a turn the transcript shows. The key can interrupt earlier (R-DBDAA).
+                "Enter sends · Shift+Enter new line · Esc cancels the turn"
+            } else {
+                "Enter sends · Shift+Enter new line"
+            }
+        });
         Strip {
             pick,
             agent: self.agent,

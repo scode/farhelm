@@ -1242,10 +1242,10 @@ const PERMISSION_CHANGED: &str =
 /// The missing command or setting can come back after a reconnect. Enter will check again.
 pub(super) const PICK_WITHDRAWN_TEXT: &str = "The agent isn't offering that choice right now.";
 
-/// The prompt strip's key hint while the slash-command menu shows a highlight, in place of "Enter sends": Enter then
-/// runs the highlighted command or choice, Tab completes it into the draft, and Escape closes the menu, never the turn
-/// (R-P8XKC, R-QHC43). Shift+Enter still breaks the line, which ends the one-line `/` draft the menu reads, so the hint
-/// leaves it out.
+/// The menu's own hint. The permission menu names its keys in its scrolling note instead (R-P8XKC).
+pub(crate) const MENU_HINT_ID: &str = "direct-agent-slash-keys";
+
+/// Only a highlighted row gives Enter and Tab these meanings (R-51AQN).
 pub(super) const SLASH_KEYS_TEXT: &str = "Enter runs · Tab completes · Esc closes";
 
 // Keep the reason specific to the attempted action. These notices

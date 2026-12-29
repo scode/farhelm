@@ -100,7 +100,8 @@ links are found and followed.
   accessible description (phase conditions in detail). Outside composition, plain Page Up and Page Down from the editor
   scroll an overflowing choice menu with a note without moving the highlight. An unverified pair never settles a setting
   on reconnect. Clicks and `/clear` require the conversation shown uncovered. `/clear` keeps chips. For live permissions
-  require a fresh activation of a fully visible, unchanged offer.
+  require a fresh activation of a fully visible, unchanged offer. Where the foot fits with one whole row, it shows the
+  key hint under R-P8XKC and how many lines remain out of view below.
 
 **Keys, attachments, drafts and copy**
 
@@ -907,8 +908,13 @@ muted pill (`next turn`, `checking`, `unconfirmed` or `pending`). Give the pill 
 
 When `selection_phase` is `next_start`, or a host omits the phase but shows a pending choice while idle, explain that an
 idle pick applies to the next new turn and Restart or a successful `/clear` discards it. Use only session metadata to
-decide this. Put the explanation in the strip's accessible description and a quiet footer on both choice menus. Account
-for the footer in layout without changing `child_indexes` or `MENU_MIN_ROOM`. Never select, highlight or tab to it.
+decide this. Put the explanation in the strip's accessible description and a quiet note that scrolls with the rows in
+both choice menus. Account for the note in layout without changing `child_indexes` or `MENU_MIN_ROOM`. Never select,
+highlight or tab to it.
+
+Below the scrolling rows, a menu's fixed foot holds its key hint (R-P8XKC) and how many lines are out of view below. The
+count goes down as the user scrolls and is gone at the end. Leave the foot out where the room above the anchor can't
+hold it and one whole row. It changes neither `child_indexes` nor `MENU_MIN_ROOM`.
 
 Built-ins never queue. Require a live connection and ready agent. Otherwise explain and keep the draft. Turns allow
 setting changes. Clicks and Farhelm's `/clear` require this connection's conversation shown without reconnect card or
@@ -921,6 +927,8 @@ Forms arriving over the menu wait on the activity line (R-YC4WY). Typing `/` put
 a blocking one waits refuse `/clear` and bare requests for choices locally. The host refuses submitted setting values.
 
 enforced_by: test:tests.rs::ime_upload_cancel_keeps_returned_clear_literal,
+test:tests/slash_menu.rs::the_menu_foot_leaves_room_for_a_whole_row,
+test:tests/slash_menu.rs::the_menu_counts_down_to_the_last_line,
 test:tests.rs::ime_upload_commit_edits_the_returned_word,
 test:tests.rs::ime_upload_remount_drops_the_changed_command_pick,
 test:tests.rs::ime_upload_interrupt_keeps_the_visible_suffix,

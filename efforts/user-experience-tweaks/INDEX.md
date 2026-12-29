@@ -16,7 +16,7 @@
 - [Launch templates](#launch-templates) (14)
 - [Launcher](#launcher) (33)
 - [Notifications and feedback](#notifications-and-feedback) (2)
-- [Prompts and forms](#prompts-and-forms) (18)
+- [Prompts and forms](#prompts-and-forms) (17)
 - [Requests and approvals](#requests-and-approvals) (4)
 - [Sessions and window controls](#sessions-and-window-controls) (43)
 - [Settings and configuration transfer](#settings-and-configuration-transfer) (4)
@@ -724,10 +724,6 @@
 - [`refused-setting-reported-out-of-sight.md`](refused-setting-reported-out-of-sight.md) — Choosing a model or effort
   empties the editor as if it worked; if the host or agent refuses, the reason appears only at the end of the
   conversation, unseen by anyone who has scrolled up.
-
-- [`slash-menu-key-hint-never-shown.md`](slash-menu-key-hint-never-shown.md) — The line "Enter runs · Tab completes ·
-  Esc closes" appears only while the agent reports no settings and nothing is queued, so the menu doesn't say that Enter
-  runs a command at once.
 
 - [`refused-setting-warning-shows-raw-ids.md`](refused-setting-warning-shows-raw-ids.md) — When an agent refuses a
   `/effort` or `/model` change, the warning names the setting and the choice by internal IDs such as `thought_level`,

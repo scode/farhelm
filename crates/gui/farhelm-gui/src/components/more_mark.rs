@@ -12,10 +12,50 @@
 //! `FactLine`). NOTE: that settles only if the mark can't change the extent it reports. An owner gives it room that is
 //! there whether or not a mark is drawn in it.
 
-use gpui::{Pixels, Role, ScrollHandle, SharedString, px};
+use gpui::{
+    App, IntoElement, ParentElement as _, Pixels, RenderOnce, Role, ScrollHandle, SharedString,
+    Styled as _, Window, div, px,
+};
 
 use super::{HoverHelp, StatusMark};
 use crate::theme::Token;
+
+/// A line count for a scroller drawn before the mark. The caller supplies a fixed slot and alignment.
+///
+/// NOTE: Keep the slot even when the count is zero. If a blank line lets the scroller grow, a layout that
+/// alternates between two sizes can keep asking for frames indefinitely. On an approval card the line also
+/// counts towards the height at which the region takes the whole window (R-83KZX).
+#[derive(IntoElement)]
+pub(crate) struct MoreBelow {
+    pub(crate) id: SharedString,
+    /// App-supplied name of the region, for a screen reader encountering the count on its own.
+    pub(crate) of: &'static str,
+    pub(crate) scroll: ScrollHandle,
+    /// Padding after the last line. Revealing that line can leave the padding offscreen.
+    pub(crate) trailing: Pixels,
+    /// One line of text. With mixed row heights the count is approximate.
+    pub(crate) row: Pixels,
+    pub(crate) ink: Token,
+}
+
+impl RenderOnce for MoreBelow {
+    fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
+        let row = window.pixel_snap(self.row);
+        let lines = move |scroll: &ScrollHandle| rows_below(scroll, self.trailing, row);
+        let hidden = lines(&self.scroll);
+        div()
+            .flex()
+            .flex_none()
+            .children(more_mark(self.id, self.of, More::Lines(hidden), self.ink))
+            // Laid out after the body, so its handle already holds this frame's extent here. The listener runs with
+            // the line blank too, which is when it has to notice that there is something to say.
+            .on_children_prepainted(move |_, window, cx| {
+                if lines(&self.scroll) != hidden {
+                    window.defer(cx, |window, _| window.refresh());
+                }
+            })
+    }
+}
 
 /// How much text is out of view, in the unit the mark counts it in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

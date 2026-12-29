@@ -17100,12 +17100,12 @@ fn the_key_hint_offers_escape_only_while_a_turn_runs(cx: &mut TestAppContext) {
 /// menu was open, where Enter runs the highlighted row and Escape only closes the menu (R-P8XKC).
 ///
 /// Spec: for an agent that advertises no mode or setting, idle and then with a turn running, `/` opens the menu and
-/// the strip names the menu's keys and neither the send nor the cancel; Escape closes the menu and the editor's
+/// the menu names its keys while the strip says nothing. Escape closes the menu and the editor's
 /// hint for that state is back. A menu that is open with no room to draw a row leaves Enter and Tab to the editor, so
 /// with the pane cut to 20 px above the editor the editor's hint stands while the menu stays open.
 #[gpui::test]
 fn the_key_hint_names_the_menus_keys_while_the_menu_is_open(cx: &mut TestAppContext) {
-    use super::view::SLASH_KEYS_TEXT;
+    use super::view::{MENU_HINT_ID, SLASH_KEYS_TEXT};
     let mut h = harness(cx);
     h.attach(snapshot(Vec::new(), None, Vec::new()));
     h.choose();
@@ -17127,13 +17127,15 @@ fn the_key_hint_names_the_menus_keys_while_the_menu_is_open(cx: &mut TestAppCont
         );
         h.type_in("/");
         assert!(h.menu_open(), "the premise: `/` opened the menu");
+        assert_eq!(status(&mut h), None);
         assert_eq!(
-            status(&mut h).as_deref(),
+            test_support::label(h.cx, MENU_HINT_ID).as_deref(),
             Some(SLASH_KEYS_TEXT),
             "the open menu's keys (turn: {turn})"
         );
         keys(h.cx, "escape");
         assert!(!h.menu_open(), "the premise: Escape closed the menu");
+        assert!(!h.has_element(MENU_HINT_ID));
         assert_eq!(
             status(&mut h).as_deref(),
             Some(editor_hint),
@@ -17151,6 +17153,7 @@ fn the_key_hint_names_the_menus_keys_while_the_menu_is_open(cx: &mut TestAppCont
         !test_support::drawn(h.cx, super::slash::MENU_ID),
         "the premise: no room to draw it"
     );
+    assert!(!h.has_element(MENU_HINT_ID));
     test_support::redraw(h.cx);
     assert_eq!(
         status(&mut h).as_deref(),
