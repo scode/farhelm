@@ -446,6 +446,12 @@ pub(crate) struct Controller {
     capture: Option<Capture>,
     interrupted: Option<Outage>,
     message: Option<(Status, Option<ticker::Deadline>)>,
+    // A prior upload can finish while the next recording owns the pill.
+    // Keep its result until the user acts on the pasted prompt.
+    withheld_send: Option<Status>,
+    // A paste can finish while another microphone is open. Giving its
+    // Dismiss button an identity must never invalidate that stream's callbacks.
+    message_serial: u64,
     serial: u64,
 }
 
@@ -464,7 +470,11 @@ pub(crate) fn status(cx: &App) -> Option<Status> {
             status
         });
     }
-    state.message.as_ref().map(|(status, _)| status.clone())
+    state
+        .message
+        .as_ref()
+        .map(|(status, _)| status.clone())
+        .or_else(|| state.withheld_send.clone())
 }
 
 /// Exercise the persistent error layout without opening a real microphone.
@@ -579,6 +589,9 @@ fn press_shortcut(lone_modifier: bool, window: &mut Window, cx: &mut App) -> boo
         uid: preference(cx, |p| p.voice_input_device_uid.clone()),
     };
     controller.update(cx, |state, cx| {
+        // Only starting another take retires the previous paste. The same
+        // shortcut can also stop a recording that hid the note all along.
+        state.clear_withheld(cx);
         state.message = None;
         let Some(Agent { key, title, host }) = agent else {
             state.message(
@@ -665,7 +678,7 @@ pub(crate) fn release(window: &mut Window, cx: &mut App) {
 /// quick tap authorizes continuing to record in the background.
 pub(crate) fn blur(cx: &mut App) {
     if active(cx) && status(cx).is_some_and(|s| !s.toggle) {
-        interrupt(Stopped::Left, cx);
+        interrupt_capture(Stopped::Left, cx);
     }
 }
 
@@ -696,6 +709,14 @@ pub(crate) fn cancel(cx: &mut App) {
 /// Close the microphone at once and keep what was said, with the reason. This
 /// must run before a session switch can park the old surface.
 pub(crate) fn interrupt(why: Stopped, cx: &mut App) {
+    if let Some(controller) = current(cx) {
+        controller.update(cx, |state, cx| state.clear_withheld(cx));
+    }
+    interrupt_capture(why, cx);
+}
+
+/// Losing focus ends a hold but leaves the pasted prompt where the user left it.
+fn interrupt_capture(why: Stopped, cx: &mut App) {
     if let Some(c) = current(cx) {
         c.update(cx, |state, cx| {
             // This wait belongs to the session the user is leaving, so a switch
@@ -720,13 +741,14 @@ pub(crate) fn interrupt(why: Stopped, cx: &mut App) {
 /// [`interrupt`] for the surface `id`. A background terminal can detach too,
 /// and must leave the shown one alone.
 pub(crate) fn interrupt_target(id: EntityId, why: Stopped, cx: &mut App) {
+    clear_terminal_note(id, cx);
     if current(cx).is_some_and(|c| {
         c.read(cx)
             .capture
             .as_ref()
             .is_some_and(|v| v.status.target == id)
     }) {
-        interrupt(why, cx);
+        interrupt_capture(why, cx);
     } else if let Some(controller) = current(cx) {
         controller.update(cx, |state, cx| {
             if state
@@ -740,23 +762,63 @@ pub(crate) fn interrupt_target(id: EntityId, why: Stopped, cx: &mut App) {
     }
 }
 
+/// Unknown status needs a separate warning because Enter might answer a question.
+pub(crate) enum Withheld {
+    Unknown,
+    Changed,
+}
+
+/// Report a successful paste only after it has gone through the input path,
+/// since the paste itself retires any earlier note.
+pub(crate) fn withheld_send(target: EntityId, reason: Withheld, cx: &mut App) {
+    if let Some(controller) = current(cx) {
+        controller.update(cx, |state, cx| {
+            let mut note = Status::for_kept(target, None);
+            state.message_serial += 1;
+            note.dismiss = Some(state.message_serial);
+            note.toggle = false;
+            note.phase = Phase::Note(match reason {
+                Withheld::Unknown =>
+                "Dictated prompt added, not sent. Check for an agent question before pressing Enter to send it.",
+                Withheld::Changed =>
+                "Dictated prompt added, not sent. Press Enter to send it."
+            }.into());
+            state.withheld_send = Some(note);
+            redraw(target, cx);
+        });
+    }
+}
+
+/// Input or departure retires even a note hidden behind a microphone error.
+pub(crate) fn clear_terminal_note(target: EntityId, cx: &mut App) {
+    if let Some(controller) = current(cx)
+        && controller
+            .read(cx)
+            .withheld_send
+            .as_ref()
+            .is_some_and(|note| note.target == target)
+    {
+        controller.update(cx, |state, cx| state.clear_withheld(cx));
+    }
+}
+
 /// Return whether the button still belonged to the message on screen. Only
 /// an actual dismissal should absorb the rest of a pointer click sequence.
 pub(super) fn dismiss_message(id: u64, cx: &mut App) -> bool {
-    current(cx).is_some_and(|controller| {
-        controller.update(cx, |state, cx| {
-            if state
-                .message
-                .as_ref()
-                .is_some_and(|(status, _)| status.dismiss == Some(id))
-            {
-                state.clear_message(cx);
-                true
-            } else {
-                false
-            }
-        })
-    })
+    let Some(controller) = current(cx) else {
+        return false;
+    };
+    if status(cx).and_then(|shown| shown.dismiss) != Some(id) {
+        return false;
+    }
+    controller.update(cx, |state, cx| {
+        if state.message.is_some() {
+            state.clear_message(cx);
+        } else {
+            state.clear_withheld(cx);
+        }
+    });
+    true
 }
 
 /// Both the shortcut and the pill stop the same stream. The handle stays
@@ -1122,6 +1184,12 @@ impl Controller {
         }
     }
 
+    fn clear_withheld(&mut self, cx: &mut Context<Self>) {
+        if let Some(note) = self.withheld_send.take() {
+            redraw(note.target, cx);
+        }
+    }
+
     fn clear_message(&mut self, cx: &mut Context<Self>) {
         if let Some((status, _)) = self.message.take() {
             redraw(status.target, cx);
@@ -1267,8 +1335,8 @@ impl Controller {
     /// Let the user read permission instructions or choose a replacement
     /// microphone at their own pace. No timer may take down the open menu.
     fn microphone_error(&mut self, mut status: Status, reason: String, cx: &mut Context<Self>) {
-        self.serial += 1;
-        status.dismiss = Some(self.serial);
+        self.message_serial += 1;
+        status.dismiss = Some(self.message_serial);
         status.toggle = false;
         status.phase = Phase::Error(reason);
         redraw(status.target, cx);

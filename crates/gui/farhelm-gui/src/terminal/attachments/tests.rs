@@ -1291,6 +1291,13 @@ fn a_voice_upload_leaves_enter_to_the_user_for_unknown_status(cx: &mut TestAppCo
     h.agent_status(SessionStatus::Unknown);
     h.answer(answer, Ok("/state/voice.wav".into()));
     assert_eq!(h.sent(), [(typed("Listen. /state/voice.wav "), true)]);
+    let note =
+        h.cx.update(|_, cx| crate::voice::controller::status(cx).unwrap());
+    assert!(
+        matches!(note.phase, crate::voice::controller::Phase::Note(words)
+        if words.contains("Check for an agent question before pressing Enter"))
+    );
+    assert!(note.dismiss.is_some());
 }
 
 /// Enter would submit the user's intervening edits too. They must reach the terminal immediately and

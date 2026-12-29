@@ -8,7 +8,7 @@
 - [Containers and sandboxes](#containers-and-sandboxes) (18)
 - [Conversations and agent activity](#conversations-and-agent-activity) (22)
 - [Credentials and sign-in](#credentials-and-sign-in) (6)
-- [Dictation](#dictation) (4)
+- [Dictation](#dictation) (3)
 - [Files and attachments](#files-and-attachments) (4)
 - [Host setup and connections](#host-setup-and-connections) (33)
 - [Installation and updates](#installation-and-updates) (11)
@@ -296,10 +296,6 @@
 - [`dictation-limit-gives-no-warning.md`](dictation-limit-gives-no-warning.md) — A long dictation is cut off
   mid-sentence at ten minutes and submitted, and neither the recording pill nor Settings mentions the limit before it is
   hit.
-
-- [`withheld-dictation-send-unexplained.md`](withheld-dictation-send-unexplained.md) — Dictated prompts normally send
-  themselves; when Farhelm leaves one in the input instead, nothing says so, and the user waits for an agent that never
-  started.
 
 - [`default-microphone-never-named.md`](default-microphone-never-named.md) — With the default choice, neither the pill,
   the microphone menu nor Settings names the device in use, so a user on the wrong microphone cannot see it.

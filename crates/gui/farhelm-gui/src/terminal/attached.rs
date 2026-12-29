@@ -283,6 +283,7 @@ use crate::host_text::HostText;
 use crate::layers::{self, Anchor, LayerId, Popover};
 use crate::render_count;
 use crate::session::{self, UiSession};
+use crate::voice::controller::Withheld;
 use crate::voice::files::{Stopped, Undelivered};
 use crate::voice::overlay::Refusal;
 use crate::voice::recordings::{self, RecordingId};
@@ -1569,6 +1570,7 @@ impl AttachedTerminal {
             return;
         }
         self.user_inputs += 1;
+        crate::voice::controller::clear_terminal_note(cx.entity_id(), cx);
         // Input clears the selection and brings the view to the bottom, where it lands, as in the old app.
         if let Some(view) = &self.committed {
             view.update(cx, |view, cx| {
@@ -2130,14 +2132,16 @@ impl AttachedTerminal {
         self.offer(vec![Offered::Recording(id, guard)], cx);
     }
 
-    /// What to type for a finished recording. One input group keeps Enter behind the complete paste on the same
+    /// Return the paste and, only when Enter is withheld, whether the status was unknown.
+    /// The caller posts the explanation after sending the group, since input clears the previous one.
+    /// One input group keeps Enter behind the complete paste on the same
     /// attachment. The error says why it must not be typed: the user or the program has left the terminal it was sent
     /// to, the agent is waiting and might treat even the paste as an answer, or the session reads ended (R-D30DP).
     fn recording_input(
         &self,
         uploaded: &Uploaded,
         cx: &mut App,
-    ) -> Result<Vec<GridInput>, Undelivered> {
+    ) -> Result<(Vec<GridInput>, Option<Withheld>), Undelivered> {
         let (Some(preamble), Some(guard)) = (uploaded.voice_preamble(), uploaded.terminal_guard())
         else {
             return Err(Undelivered::Switched);
@@ -2176,8 +2180,16 @@ impl AttachedTerminal {
                 .unwrap_or(false)
         {
             group.extend(committed_text("\r"));
+            return Ok((group, None));
         }
-        Ok(group)
+        Ok((
+            group,
+            Some(if may_submit {
+                Withheld::Changed
+            } else {
+                Withheld::Unknown
+            }),
+        ))
     }
 
     /// Type at the current cursor only if this terminal is shown and can take input at completion (R-FSQB0).
@@ -2200,9 +2212,12 @@ impl AttachedTerminal {
         let attachment = self.attachment.filter(|_| unready.is_none());
         if let Some(id) = uploaded.recording() {
             match (self.recording_input(uploaded, cx), attachment) {
-                (Ok(group), Some(attachment)) => {
+                (Ok((group, withheld)), Some(attachment)) => {
                     self.send_user(attachment, group, cx);
                     recordings::delivered(id, cx);
+                    if let Some(reason) = withheld {
+                        crate::voice::controller::withheld_send(cx.entity_id(), reason, cx);
+                    }
                 }
                 (Err(why), _) => recordings::not_sent(id, why, cx),
                 (Ok(_), None) => recordings::not_sent(id, Undelivered::Disconnected, cx),
@@ -2841,17 +2856,13 @@ impl Render for AttachedTerminal {
             .then(|| crate::voice::recordings::kept(&self.target.session, cx))
             .flatten();
         let voice = match (voice, kept) {
-            (Some(status), _) => Some(
-                crate::voice::overlay::indicator(
-                    status,
-                    &self.refusal_line.presses,
-                    crate::voice::overlay::Placement::Terminal,
-                    window,
-                    cx,
-                )
-                // A kept bar has an ID to tell its recording apart, and both have to be the same type here.
-                .id("voice-pill"),
-            ),
+            (Some(status), _) => Some(crate::voice::overlay::indicator(
+                status,
+                &self.refusal_line.presses,
+                crate::voice::overlay::Placement::Terminal,
+                window,
+                cx,
+            )),
             (None, Some(kept)) => Some(crate::voice::overlay::kept_bar(
                 kept,
                 self.voice_accepts_kept(cx),

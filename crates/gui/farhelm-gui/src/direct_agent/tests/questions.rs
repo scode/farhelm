@@ -2117,6 +2117,71 @@ fn a_dictated_prompt_stays_a_draft_while_a_form_waits(cx: &mut TestAppContext) {
     );
 }
 
+/// A minimized form still blocks submission. Once it goes away, the
+/// spoken hint must stop asking for an answer the user can no longer give.
+#[gpui::test]
+fn voice_advice_follows_a_question(cx: &mut TestAppContext) {
+    let mut h = Harness::waiting(cx);
+    let upload = h.voice_upload("Listen");
+    let form = coffee("q1");
+    h.ask(form.clone());
+    assert!(!h.dock_drawn(), "an upload is work in the editor");
+    upload.answer(Ok("/srv/voice-1.wav".into()));
+    h.present();
+    assert_eq!(
+        test_support::announced(h.cx, REFUSAL_ID),
+        Some((
+            "Dictated prompt not sent. Answer the question, then press Enter.".into(),
+            gpui::accesskit::Live::Polite
+        ))
+    );
+    // Answer disappears while the permission is pending.
+    h.send(Event::PermissionRequested(three_way_ask("r1", None)));
+    h.present();
+    assert!(h.control(ANSWER_ID).is_none());
+    assert_eq!(
+        test_support::label(h.cx, REFUSAL_ID).as_deref(),
+        Some("Not sent. Answer the permission request, then the question.")
+    );
+    h.send(resolved("r1", "o-no"));
+    h.send(settled(&form, QuestionOutcome::Withdrawn));
+    h.present();
+    assert_eq!(
+        test_support::announced(h.cx, REFUSAL_ID),
+        Some((
+            "Dictated prompt added, not sent. Press Enter to send it.".into(),
+            gpui::accesskit::Live::Polite
+        ))
+    );
+}
+
+/// An optional form uses Enter for its own answers. Advice for the held
+/// prompt must follow the editor out of view and back again.
+#[gpui::test]
+fn voice_advice_tracks_an_open_optional_form(cx: &mut TestAppContext) {
+    let mut h = Harness::waiting(cx);
+    let upload = h.voice_upload("Listen");
+    let form = coffee("q1");
+    h.ask(form.clone());
+    upload.answer(Ok("/srv/voice-1.wav".into()));
+    h.present();
+    h.send(settled(&form, QuestionOutcome::Withdrawn));
+    h.ask(access_question(false));
+    assert_eq!(h.draft_text(), "Listen");
+    h.click_control(ANSWER_ID);
+    assert!(h.dock_drawn());
+    assert_eq!(
+        test_support::label(h.cx, REFUSAL_ID).as_deref(),
+        Some("Dictated prompt not sent. Minimize the question first.")
+    );
+    h.click_control(MINIMIZE_ID);
+    assert_eq!(
+        test_support::label(h.cx, REFUSAL_ID).as_deref(),
+        Some("Dictated prompt added, not sent. Press Enter to send it.")
+    );
+    assert!(h.sent().is_empty());
+}
+
 /// A single choice with its own alternative, as opposed to a second, independent text field. Its description
 /// carries the scope of the grant so the review can't get by with just the answer's label.
 fn access_question(blocking: bool) -> QuestionRequest {

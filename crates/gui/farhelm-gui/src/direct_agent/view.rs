@@ -1376,9 +1376,8 @@ enum HandOver {
 /// Why the editor refused the last submission or command, kept as its cause rather than as drawn text so that a later
 /// change can tell which refusal it answers: the agent becoming ready (or its run ending) and the app reconnecting
 /// retire the fixed notes that asked for exactly that, and a setting the agent advertises later retires the command
-/// refusal that said it was missing ([`slash::Refusal::settled`]). The room warning belongs to one draft.
-/// Every other refusal stays until a prompt sent, a
-/// command run or another refusal replaces it.
+/// refusal that said it was missing ([`slash::Refusal::settled`]). The room warning and the dictation note belong
+/// to one draft. Every other refusal stays until a prompt sent, a command run or another refusal replaces it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum ViewRefusal {
     /// One of the app's fixed sentences: not ready, not connected, the pane closed, too long, or a queue limit.
@@ -1386,12 +1385,38 @@ enum ViewRefusal {
     /// A value command's refusal (`/model`, `/effort`), which can quote what the user typed.
     Slash(slash::Refusal),
     Permission(HostText),
+    /// The draft received the recording. The next safe action depends on what is on screen now.
+    VoiceHeld,
 }
 
 impl ViewRefusal {
     /// The sentence drawn in the editor's refusal row.
-    fn sentence(&self) -> HostSentence {
+    fn sentence(&self, view: &DirectAgentView) -> HostSentence {
         match self {
+            ViewRefusal::VoiceHeld => {
+                // An open form owns Enter and Down. A permission request
+                // can hide Answer while the same draft stays put (R-YC4WY).
+                let text = if view.dock_open() {
+                    if view.blocking_question() {
+                        "Dictated prompt not sent. Answer the question first."
+                    } else if view.transcript.ask().is_some() {
+                        "Dictated prompt not sent. Check the permission request."
+                    } else {
+                        "Dictated prompt not sent. Minimize the question first."
+                    }
+                } else if view.history.is_some() {
+                    "Dictated prompt not sent. Press Down to return to your draft."
+                } else if view.blocking_question() && view.transcript.ask().is_some() {
+                    "Not sent. Answer the permission request, then the question."
+                } else if view.blocking_question() {
+                    "Dictated prompt not sent. Answer the question, then press Enter."
+                } else if view.transcript.ask().is_some() {
+                    "Not sent (permission request). Press Enter in the prompt box."
+                } else {
+                    "Dictated prompt added, not sent. Press Enter to send it."
+                };
+                refusal_sentence(text).announced(gpui::accesskit::Live::Polite)
+            }
             ViewRefusal::Static(words) => refusal_sentence(*words),
             ViewRefusal::Permission(reason) => HostSentence::new(REFUSAL_ID).host(reason),
             ViewRefusal::Slash(refusal) => refusal.sentence(REFUSAL_ID),
@@ -4358,7 +4383,10 @@ impl DirectAgentView {
         // Whatever kept `/clear` from running went with the agent, and so did the editor to follow the line's advice in
         // and to dismiss it with. The advice to make room for a setting's choices has no editor to try again in either.
         if self.closed().is_some() {
-            if self.refusal == Some(ViewRefusal::Static(CHOICES_ROOM_TEXT)) {
+            if matches!(
+                self.refusal,
+                Some(ViewRefusal::Static(CHOICES_ROOM_TEXT) | ViewRefusal::VoiceHeld)
+            ) {
                 self.refusal = None;
             }
             self.offline_stop = OfflineStop::default();
@@ -5677,6 +5705,7 @@ impl DirectAgentView {
                 let shown = self.visible_draft(cx);
                 self.invalidate_voice_steer();
                 state.set_text("", window, cx);
+                self.clear_voice_note();
                 self.end_history_walk(HistoryExit::Interrupt(Box::new(shown)), cx);
                 // set_text raises no edit. A menu left open here would take the next Escape
                 // even though the cleared editor has no rows for it to show.
@@ -6663,7 +6692,10 @@ impl DirectAgentView {
         let (shown, selections, history) = walk.show(&entries);
         self.history = history;
         self.show_draft(shown);
-        if self.refusal == Some(ViewRefusal::Static(CHOICES_ROOM_TEXT)) {
+        if matches!(
+            self.refusal,
+            Some(ViewRefusal::Static(CHOICES_ROOM_TEXT) | ViewRefusal::VoiceHeld)
+        ) {
             self.refusal = None;
         }
         // Clear Undo across prompts. A completion would let Undo bring back another entry's text
@@ -6702,6 +6734,7 @@ impl DirectAgentView {
         self.editor_used(cx);
         self.invalidate_voice_steer();
         self.apply_draft_edit(start, cx);
+        self.clear_voice_note();
         self.offline_warning = None;
         self.clear_refusal = None;
         self.late_paste = false;
@@ -7878,6 +7911,7 @@ impl DirectAgentView {
                 };
                 append_instruction(&mut draft.draft, preamble, &mut record);
                 draft.recordings.push(record);
+                self.refusal = Some(ViewRefusal::VoiceHeld);
             }
             // A recalled entry is a copy. Add its file chip without disturbing the caret.
             if shown {
@@ -8005,6 +8039,15 @@ impl DirectAgentView {
                 window,
                 cx,
             );
+        } else {
+            self.refusal = Some(ViewRefusal::VoiceHeld);
+        }
+    }
+
+    /// Editing retires the dictation advice but says nothing about other refusals.
+    fn clear_voice_note(&mut self) {
+        if self.refusal == Some(ViewRefusal::VoiceHeld) {
+            self.refusal = None;
         }
     }
 
@@ -8060,6 +8103,9 @@ impl DirectAgentView {
             .update(cx, |attachments, cx| attachments.attach(offered, cx));
         // A batch refused in full (e.g. unsupported paths) edits nothing.
         if !voice && self.history.is_some() && self.attachments.read(cx).draft_uploads() > pending {
+            // Enter now belongs to the recalled prompt. The recording
+            // follows the displaced draft into history.
+            self.clear_voice_note();
             self.clear_answer_pick();
             self.replace_draft(HistoryExit::Edit, pending, cx);
             cx.notify();
@@ -8403,6 +8449,7 @@ impl DirectAgentView {
             return;
         }
         if let Some(index) = self.chips.iter().position(|chip| chip.id == id) {
+            self.clear_voice_note();
             self.invalidate_voice_steer();
             self.clear_answer_pick();
             self.chips.remove(index);
@@ -13076,9 +13123,13 @@ impl DirectAgentView {
                 .into_any_element(),
             );
         }
-        if let Some(refusal) = &self.refusal {
+        // Replace locks the editor. Keep the draft's advice for when the
+        // keys it offers work again, without hiding other refusals.
+        if let Some(refusal) = &self.refusal
+            && !(*refusal == ViewRefusal::VoiceHeld && self.replace_locked(cx))
+        {
             rows.push(
-                warning(REFUSAL_ROW_ID, refusal.sentence())
+                warning(REFUSAL_ROW_ID, refusal.sentence(self))
                     .line_clamp(2)
                     .text_ellipsis()
                     .into_any_element(),

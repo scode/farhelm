@@ -225,7 +225,7 @@ pub(crate) fn indicator(
     placement: Placement<'_>,
     window: &mut Window,
     cx: &mut App,
-) -> Div {
+) -> Stateful<Div> {
     let terminal = matches!(placement, Placement::Terminal);
     let moving = ticker::is_active(window, cx) && !ticker::reduced_motion(cx);
     let mut opacity = 1.;
@@ -281,6 +281,12 @@ pub(crate) fn indicator(
             }
         })
     });
+    // GPUI can pair a press with the next frame's listener. Give each
+    // message its own subtree even when the words are identical (R-G9KB0).
+    let pill = status.dismiss.map_or_else(
+        || SharedString::from("voice-pill"),
+        |id| SharedString::from(format!("voice-pill-{id}")),
+    );
     draw(
         &status.phase,
         dismiss,
@@ -292,6 +298,7 @@ pub(crate) fn indicator(
         status.not_saved,
         cx,
     )
+    .id(pill)
 }
 
 /// The golden scenes use this same compact button without a live controller.
