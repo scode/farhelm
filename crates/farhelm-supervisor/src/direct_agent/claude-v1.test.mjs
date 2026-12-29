@@ -73,6 +73,27 @@ export function query({ prompt, options }) {
           yield {type:"user",message:{content:[result,{...result,tool_use_id:"u"}]},tool_use_result:{interrupted:true}};
           continue;
         }
+        if (message.message.content === "tasks") {
+          const common = {type:"system",task_id:"child",run_id:"r2"};
+          yield {...common,subtype:"task_started",task_type:"local_agent",parent_task_id:"parent",
+            subagent_type:"reader",spawn_depth:2,description:"review",prompt:"private"};
+          yield {...common,subtype:"task_updated",patch:{description:"",error:"private"}};
+          yield {...common,subtype:"task_progress",description:"review",last_tool_name:"Read",
+            summary:"reading",usage:{tool_uses:0,duration_ms:12,total_tokens:30}};
+          yield {...common,subtype:"task_notification",status:"stopped",reason:"worker_restart",
+            summary:"stopped",output_file:"private",resource_links:["private"]};
+          yield {type:"system",subtype:"task_notification",task_id:"shell",status:"failed",
+            summary:"private",duration_ms:5,output_file:"private"};
+          const origin = {kind:"task-notification",runId:"r1",sender:"private"};
+          yield {type:"user",origin,message:{content:[]}};
+          yield {type:"result",origin};
+          yield {type:"system",subtype:"background_tasks_changed",tasks:Array.from({length:70},(_,i)=>({
+            task_id:String(i),run_id:"r",prompt:"private",
+            ...(i === 0 ? {task_type:"local_agent",subagent_type:"reader",description:"x".repeat(1022)+"𐐀tail"}
+                       : {task_type:"local_bash",description:"x".repeat(2000)})
+          }))};
+          continue;
+        }
         if (message.message.content === "events") {
           yield {type:"system",subtype:"task_updated",task_id:"t",patch:{status:"paused",is_backgrounded:false,error:"private"}};
           yield {type:"system",subtype:"model_refusal_fallback",retracted_message_uuids:["old"]};
@@ -364,6 +385,39 @@ test("unreadable saved conversation", { timeout: 5000 }, async (t) => {
   f.child.stdin.end();
   assert.equal(await f.closed, 0);
   assert.equal(f.stderr(), "");
+});
+
+// A queued follow-up can refer to an older run. Keep that distinction
+// and the complete membership even when the descriptions don't fit.
+test("task identity, sparse patches and bounded progress", { timeout: 5000 }, async (t) => {
+  const f = await scenario(t, "tasks");
+  const common = { type: "system", task_id: "child", run_id: "r2" };
+  assert.deepEqual((await f.next()).event, {
+    ...common, subtype: "task_started", task_type: "local_agent", parent_task_id: "parent",
+    subagent_type: "reader", spawn_depth: 2, description: "review",
+  });
+  assert.deepEqual((await f.next()).event, { ...common, subtype: "task_updated", description: "" });
+  assert.deepEqual((await f.next()).event, {
+    ...common, subtype: "task_progress", description: "review", last_tool_name: "Read",
+    summary: "reading", tool_uses: 0, duration_ms: 12,
+  });
+  assert.deepEqual((await f.next()).event, {
+    ...common, subtype: "task_notification", status: "stopped", reason: "worker_restart", summary: "stopped",
+  });
+  // The shell duration survives even when the failure text is private.
+  assert.deepEqual((await f.next()).event, {
+    type: "system", subtype: "task_notification", task_id: "shell", status: "failed", duration_ms: 5,
+  });
+  const delivery = { origin: "task-notification", origin_run_id: "r1" };
+  assert.deepEqual((await f.next()).event, { type: "user", ...delivery, blocks: [] });
+  assert.deepEqual((await f.next()).event, { type: "result", ...delivery });
+  const { tasks } = (await f.next()).event;
+  assert.equal(tasks.length, 70);
+  assert.equal(tasks[0].subagent_type, "reader");
+  assert.equal(tasks[0].description, "x".repeat(1022) + "…");
+  assert.equal(tasks[1].description, "x".repeat(1023) + "…");
+  assert.deepEqual(tasks.at(-1), { task_id: "69", run_id: "r", task_type: "local_bash" });
+  assert.ok(!JSON.stringify(tasks).includes("private"));
 });
 
 // A task patch can clear a bit. Keep that evidence and the fields needed
