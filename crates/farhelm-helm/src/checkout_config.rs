@@ -537,8 +537,14 @@ mod spare_tests {
                 .unwrap();
             let text = String::from_utf8_lossy(&body);
             assert!(
-                text.contains(phase) && text.contains("nothing was queued"),
+                text.contains("this machine") && text.contains("nothing was queued"),
                 "{text}"
+            );
+            // Cache clear must use the same explanation as a session
+            // operation against this exact state.
+            assert_eq!(
+                text,
+                crate::sessions::session_refusal_for_test(&h.manager, local)
             );
             assert_eq!(h.fleet.dials(local), dials);
         }

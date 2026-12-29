@@ -2180,7 +2180,13 @@ impl HostSettingsDialog {
                 format!("host-settings-{key}-input"),
                 input.input(),
                 placeholder,
-                HoverHelp::tooltip(format!("{placeholder} (press Enter to save)")),
+                HoverHelp::tooltip(match field {
+                    Field::Destination => format!(
+                        "{} Press Enter to save.",
+                        super::add::destination_help(view.tailscale)
+                    ),
+                    Field::Alias => format!("{placeholder} (press Enter to save)"),
+                }),
             );
             if field == Field::Destination {
                 text = text.monospace();
@@ -2218,6 +2224,9 @@ impl HostSettingsDialog {
                 .gap(px(6.))
                 .text_size(metrics::TEXT_SM)
                 .child(text)
+                .when(field == Field::Destination, |open| {
+                    open.child(help(super::add::destination_help(view.tailscale), palette))
+                })
                 .child(div().flex().gap(px(8.)).child(save).child(cancel))
                 .when(field == Field::Destination, |open| {
                     open.children(self.sign_in_part(palette))

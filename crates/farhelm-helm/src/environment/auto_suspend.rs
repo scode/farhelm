@@ -103,7 +103,8 @@ impl Idle {
         let activity = state.manager.activity().snapshot(self.host);
         (status.incarnation == self.incarnation
             && status
-                .provider
+                .kind
+                .environment_provider()
                 .is_some_and(ProviderKind::auto_suspend_when_idle)
             && healthy(&status.state, status.list_truncated)
             && !activity.listing_blocked

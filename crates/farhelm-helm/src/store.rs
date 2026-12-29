@@ -2793,19 +2793,12 @@ pub enum HostStoreError {
     /// beyond an agent's name.
     #[error("{0}")]
     InvalidCredentials(String),
-    /// A destination that cannot be handed to `ssh` as a destination at
-    /// all: empty, or shaped like an option (a leading `-`).
-    ///
-    /// The option-shaped case is a security refusal wearing a usability
-    /// coat. `crate::ssh::ssh_base_args` already terminates ssh's option parsing
-    /// before the destination, which is what actually stops
-    /// `-oProxyCommand=...` from executing; refusing it HERE means a user
-    /// who pastes such a string gets told what is wrong with it at the
-    /// moment they register it, instead of a host that permanently fails
-    /// to connect with ssh's own usage message. Defense in depth in the
-    /// literal sense: neither layer is load-bearing alone.
-    #[error("{0:?} is not a usable ssh destination")]
-    InvalidDestination(String),
+    /// Fixed guidance for the particular mistake. The registry refuses SSH
+    /// options so the user finds out before dialing. The actual security
+    /// boundary is the option terminator in `crate::ssh::ssh_base_args`,
+    /// which covers callers that never go through the registry (R-J37MS).
+    #[error("{0}")]
+    InvalidDestination(&'static str),
     /// A registered remote Farhelm value is not an absolute path or a bare
     /// program name: see [`remote_farhelm_is_usable`].
     #[error(
@@ -3319,35 +3312,46 @@ fn check_remote_path_lengths(
 /// entries may already be registered ([`HelmStore::ensure_ssh_hosts`]).
 pub(crate) fn require_usable_destination(destination: &str) -> Result<(), HostStoreError> {
     check_host_value_length("SSH destination", destination)?;
-    if !destination_is_usable(destination) {
-        return Err(HostStoreError::InvalidDestination(destination.to_string()));
-    }
-    Ok(())
+    destination_is_usable(destination)
 }
 
-/// Whether `destination` is something `ssh` can be handed as a
-/// destination — see [`HostStoreError::InvalidDestination`] for why the
-/// leading-`-` half of this exists.
-///
-/// Visible to the crate, not just to this module, because
-/// [`crate::ensure`] validates an entire `--ensure-hosts` file BEFORE
-/// writing any of it: the alternative is discovering the bad entry halfway
-/// through, having already registered the good ones. The write paths below
-/// still apply this themselves — this is a pre-check for a caller that
-/// wants all-or-nothing, never a substitute for the store's own refusal.
-///
-/// The NUL clause is not a stylistic third case. A destination becomes ssh
-/// ARGV, and argv is NUL-terminated by the kernel: an embedded NUL either
-/// fails the spawn with an opaque error or — worse, depending on how the
-/// value travels — silently truncates the destination to everything before
-/// it, so `good.example\0evil.example` registers as one thing and dials
-/// another. Refusing it at the registry boundary means the string that is
-/// stored is the string that will be dialed.
-pub(crate) fn destination_is_usable(destination: &str) -> bool {
-    if destination.starts_with("podman:") {
-        return false;
+/// The shape check shared by saved and newly entered addresses. An SSH
+/// argument cannot carry a NUL, and the store reserves `podman:` for
+/// synthetic container destinations that must never reach SSH.
+fn destination_is_usable(destination: &str) -> Result<(), HostStoreError> {
+    let reason = if destination.is_empty() {
+        "The SSH destination is empty. Enter a host name or user@host."
+    } else if destination.starts_with('-') {
+        "An SSH destination can't start with '-'. Leave out SSH options and enter user@host. \
+         For a custom port, set Port in a Host entry in ~/.ssh/config."
+    } else if destination.contains('\0') {
+        "The SSH destination contains a NUL byte. Retype the address, for example user@host."
+    } else if destination.starts_with("podman:") {
+        "Farhelm reserves the podman: prefix for containers. Enter an SSH address such as user@host."
+    } else {
+        return Ok(());
+    };
+    Err(HostStoreError::InvalidDestination(reason))
+}
+
+/// Catch a bare port only on a new address. Earlier versions could save
+/// one, so reusing that address must still work (R-X2H20). A URI has
+/// its own port syntax and IPv6 has more than one colon after the login.
+pub(crate) fn check_new_destination_port(destination: &str) -> Result<(), HostStoreError> {
+    let address = destination
+        .rsplit_once('@')
+        .map_or(destination, |(_, host)| host);
+    if !destination.contains("://")
+        && let Some((host, port)) = address.split_once(':')
+        && !host.is_empty()
+        && !port.is_empty()
+        && port.bytes().all(|byte| byte.is_ascii_digit())
+    {
+        return Err(HostStoreError::InvalidDestination(
+            "SSH reads host:port as a host name. Use ssh://user@host:2222 or set Port in a Host entry in ~/.ssh/config.",
+        ));
     }
-    !destination.is_empty() && !destination.starts_with('-') && !destination.contains('\0')
+    Ok(())
 }
 
 /// Whether a remote executable value names what the host will actually run:
@@ -8938,11 +8942,8 @@ impl HelmStore {
     /// express: it always inserts `kind = 'ssh'`, so the reserved row's
     /// uniqueness needs no enforcement on this path at all.
     ///
-    /// A destination that is not usable AS a destination — empty, or
-    /// option-shaped — is refused as
-    /// [`HostStoreError::InvalidDestination`] before anything is written;
-    /// see that variant's docs for why the registry, and not only the ssh
-    /// argv builder, takes a position on this. One that is too long is
+    /// An unusable destination or a bare `host:port` is refused as
+    /// [`HostStoreError::InvalidDestination`]. One that is too long is
     /// refused as [`HostStoreError::HostValueTooLong`], like either path.
     ///
     /// `remote_farhelm` and `remote_state_dir` are checked before the write
@@ -9020,6 +9021,9 @@ impl HelmStore {
                     destination,
                 )));
             }
+            // Let the unique index report a duplicate even for a saved
+            // host:port. A new one rolls back with the transaction.
+            check_new_destination_port(&destination)?;
             let host = tx.last_insert_rowid();
             tx.commit().context("committing new ssh host")?;
             Ok(host)
@@ -9566,6 +9570,7 @@ impl HelmStore {
                                 ));
                             }
                         }
+                        check_new_destination_port(&destination)?;
                         // Only a host without an alias is shown by its destination, so only then can the
                         // destination clash with another host's name.
                         if alias.is_none()
@@ -9628,8 +9633,8 @@ impl HelmStore {
     /// looser rule, because it changes nothing and a file accepted before the
     /// full rule existed must not stop the helm from starting (`ensure`
     /// warns about such entries instead). The length limit on the destination
-    /// and both paths ([`HOST_VALUE_MAX_BYTES`]) works the same way: only an
-    /// entry this call inserts is held to it.
+    /// and both paths ([`HOST_VALUE_MAX_BYTES`]) and the bare port check
+    /// work the same way. Only an entry this call inserts is held to them.
     ///
     /// An entry that is ACTUALLY NEW (not already registered) is refused as
     /// [`HostStoreError::AliasTaken`], aborting the WHOLE batch, if its
@@ -9645,18 +9650,12 @@ impl HelmStore {
             let repeated = entries[..index]
                 .iter()
                 .any(|earlier| earlier.destination == entry.destination);
-            if !usable || repeated {
-                // The refusals below repeat the value, so one that is also
-                // too long gets the refusal that does not.
+            if usable.is_err() || repeated {
+                // Keep length errors first, in particular before quoting a duplicate.
                 check_host_value_length("SSH destination", &entry.destination)
                     .with_context(|| format!("checking entry {index}"))?;
             }
-            anyhow::ensure!(
-                usable,
-                "entry {index} names {:?}, which is not a usable ssh destination (it must be \
-                 non-empty, must not start with '-', and must contain no NUL byte)",
-                entry.destination
-            );
+            usable.with_context(|| format!("checking entry {index}"))?;
             anyhow::ensure!(
                 !repeated,
                 "entry {index} repeats destination {:?}; a destination may appear once, since \
@@ -9734,6 +9733,8 @@ impl HelmStore {
                                         format!("entry {index} names {:?}, which Tailscale cannot use", entry.destination)
                                     })?;
                             }
+                            check_new_destination_port(&entry.destination)
+                                .with_context(|| format!("checking entry {index}"))?;
                             require_usable_remote_paths(
                                 entry.remote_farhelm.as_deref(),
                                 entry.remote_state_dir.as_deref(),
@@ -9793,11 +9794,9 @@ impl HelmStore {
     /// a `WHERE ... destination = ?2` sub-select would have to guard
     /// against.
     ///
-    /// Shares [`Self::add_ssh_host`]'s
-    /// [`HostStoreError::InvalidDestination`] refusal: an edit is exactly
-    /// as capable of introducing an unusable destination as an add, and a
-    /// registry that validated only one of the two paths would be
-    /// validating nothing.
+    /// A changed destination gets the same bare port check as a new host.
+    /// Saving the same address again must work even if an older version
+    /// accepted a bare port there (R-X2H20).
     ///
     /// ## What a retarget leaves alone
     ///
@@ -9930,6 +9929,9 @@ impl HelmStore {
                     Err(anyhow::Error::new(HostStoreError::DestinationManaged))
                 }
                 Some((HostKind::Ssh, alias, retargeted)) => {
+                    if retargeted {
+                        check_new_destination_port(&destination)?;
+                    }
                     // What the host's containers and images were created on has
                     // to stay reachable, so an address nobody confirmed is
                     // refused while anything refers to it. The refusal asks for
@@ -12823,6 +12825,22 @@ impl HelmStore {
 
 #[cfg(test)]
 impl HelmStore {
+    /// Stand in for an entry saved before the registry caught bare ports.
+    /// Use an ordinary registration for everything except the old spelling.
+    pub(crate) async fn plant_host_with_port_for_tests(&self) -> HostId {
+        let host = self.add_ssh_host("build", None, None).await.unwrap();
+        let changed = self
+            .conn
+            .lock()
+            .execute(
+                "UPDATE hosts SET destination = 'build:2222' WHERE id = ?1",
+                [host],
+            )
+            .unwrap();
+        assert_eq!(changed, 1);
+        host
+    }
+
     /// Overwrite a row's remote paths directly, bypassing every rule, so a
     /// test can stand in a row stored before the current rule existed.
     pub(crate) async fn plant_remote_paths_for_tests(
@@ -26222,47 +26240,50 @@ mod tests {
         );
     }
 
-    /// The registry half of the ssh argv-injection fix: a destination that
-    /// OpenSSH would read as an option (`-oProxyCommand=...` executes a
-    /// local command) never becomes a registry row in the first place, and
-    /// neither does an empty one. `crate::ssh::ssh_base_args`' terminator placement
-    /// is the real guard — it protects callers that never touch this
-    /// module — so what this pins is the OTHER half: the user finds out at
-    /// registration time, with a typed error naming the value, instead of
-    /// owning a host that fails to connect for reasons ssh explains in its
-    /// own usage message.
-    ///
-    /// Both entry points, because an edit introduces a destination exactly
-    /// as an add does.
+    /// Add and Edit both introduce addresses. Each must explain the particular
+    /// mistake and give a valid example before the user has to decipher an SSH
+    /// failure. The typed error lets both routes return a client error.
     #[farhelm_testtrace::test]
     async fn option_shaped_destinations_are_refused_at_both_entry_points() {
         let (_dir, store) = fresh_store().await;
         let existing = store.add_ssh_host("real@host", None, None).await.unwrap();
 
-        for rejected in ["-oProxyCommand=touch /tmp/pwned", "-4", ""] {
-            let err = store
-                .add_ssh_host(rejected, None, None)
-                .await
-                .expect_err("an unusable destination must be refused at add");
-            assert!(
-                matches!(
-                    err.downcast_ref::<HostStoreError>(),
-                    Some(HostStoreError::InvalidDestination(d)) if d == rejected
-                ),
-                "must name the rejected destination: {err:#}"
-            );
-
-            let err = store
-                .update_ssh_destination(existing, rejected)
-                .await
-                .expect_err("an unusable destination must be refused at update");
-            assert!(
-                matches!(
-                    err.downcast_ref::<HostStoreError>(),
-                    Some(HostStoreError::InvalidDestination(d)) if d == rejected
-                ),
-                "must name the rejected destination: {err:#}"
-            );
+        for (rejected, reason, needs_port_help) in [
+            ("-p 2222", "SSH options", true),
+            ("-oProxyCommand=touch /tmp/pwned", "SSH options", true),
+            ("", "empty", false),
+            ("bad\0host", "NUL", false),
+            ("podman:container", "podman:", false),
+            ("build:2222", "ssh://user@host:2222", true),
+            ("user@build:22", "ssh://user@host:2222", true),
+        ] {
+            for err in [
+                store.add_ssh_host(rejected, None, None).await.unwrap_err(),
+                store
+                    .check_ssh_destination(existing, rejected)
+                    .await
+                    .unwrap_err(),
+                store
+                    .update_ssh_destination(existing, rejected)
+                    .await
+                    .unwrap_err(),
+            ] {
+                assert!(
+                    matches!(
+                        err.downcast_ref::<HostStoreError>(),
+                        Some(HostStoreError::InvalidDestination(_))
+                    ),
+                    "{rejected:?}: {err:#}"
+                );
+                let message = err.to_string();
+                assert!(
+                    message.contains(reason) && message.contains("user@host"),
+                    "{message}"
+                );
+                if needs_port_help {
+                    assert!(message.contains("~/.ssh/config"), "{message}");
+                }
+            }
         }
 
         let hosts = store.list_hosts().await.unwrap();
@@ -26281,6 +26302,56 @@ mod tests {
             Some("real@host"),
             "no refused edit may have rewritten the existing row"
         );
+    }
+
+    /// The port hint catches one common spelling mistake. It must not
+    /// turn into a parser that narrows the other addresses SSH can try.
+    #[farhelm_testtrace::test]
+    async fn the_bare_port_check_leaves_ipv6_uris_and_other_suffixes_alone() {
+        let (_dir, store) = fresh_store().await;
+        for destination in [
+            "::1",
+            "2001:db8::1",
+            "user@[::1]",
+            "[::1]:2222",
+            "ssh://user@build:2222",
+            "ssh://build:2222",
+            "build:",
+            ":22",
+            "build:１２",
+        ] {
+            store.add_ssh_host(destination, None, None).await.unwrap();
+        }
+    }
+
+    /// A bare port already on file still names the same entry. A save
+    /// that leaves it alone succeeds, and another Add reports a duplicate
+    /// so the user knows which problem to fix first.
+    #[farhelm_testtrace::test]
+    async fn a_saved_bare_port_can_stay_but_cannot_be_added_again() {
+        let (_dir, store) = fresh_store().await;
+        let host = store.plant_host_with_port_for_tests().await;
+        let before = store.list_hosts().await.unwrap();
+        store
+            .check_ssh_destination(host, "build:2222")
+            .await
+            .unwrap();
+        store
+            .update_ssh_destination(host, "build:2222")
+            .await
+            .unwrap();
+        let duplicate = store
+            .add_ssh_host("build:2222", None, None)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(
+                duplicate.downcast_ref::<HostStoreError>(),
+                Some(HostStoreError::DuplicateDestination(destination)) if destination == "build:2222"
+            ),
+            "{duplicate:#}"
+        );
+        assert_eq!(store.list_hosts().await.unwrap(), before);
     }
 
     /// Why: a helm must not save a host value its own configuration export

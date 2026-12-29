@@ -1659,14 +1659,14 @@ async fn recipe_session_task_reports_settled_connection_failures_before_cleanup(
         (
             false,
             farhelm_proto::PROTOCOL_VERSION,
-            "unreachable-reprobing",
+            "is unreachable",
             "scripted host",
         ),
         (
             true,
             farhelm_proto::PROTOCOL_VERSION + 1,
-            "version-skew",
-            "speaks protocol",
+            "uses protocol",
+            "this helm uses protocol",
         ),
     ] {
         let mut f = fixture(false).await;
@@ -1698,9 +1698,7 @@ async fn recipe_session_task_reports_settled_connection_failures_before_cleanup(
         assert_eq!(outcome.status, RunStatus::Failed, "{phase}: {outcome:?}");
         let error = outcome.message.as_deref().unwrap_or_default();
         assert!(
-            error.starts_with("Not launched.")
-                && error.contains(&format!("is {phase},"))
-                && error.contains(detail),
+            error.starts_with("Not launched.") && error.contains(phase) && error.contains(detail),
             "{error}"
         );
         assert!(!f.service.memory.lock().await.busy.contains(&host));

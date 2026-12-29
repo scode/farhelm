@@ -9537,7 +9537,10 @@ async fn replace_on_an_unreachable_host_is_refused_before_anything_is_created() 
     )
     .await;
     assert_eq!(status, axum::http::StatusCode::CONFLICT, "{body}");
-    assert!(body.contains("unreachable-reprobing"), "{body}");
+    assert!(
+        body.contains("user@breaks") && body.contains("is unreachable"),
+        "{body}"
+    );
 
     let (_, value) = get_json(&harness, "/api/sessions").await;
     assert_eq!(
@@ -13174,15 +13177,8 @@ async fn a_session_operation_routes_to_the_host_that_owns_it() {
 /// helm that special-cased one of them would pass a test written per
 /// state and fail this one.
 ///
-/// The other three states — `connecting`, `duplicate`, `retired` — are
-/// covered by `refusal_text_names_every_non_connected_state` rather than
-/// here. Reaching them through the integration path is either
-/// impractical (a connecting host has to be caught mid-ladder) or
-/// meaningless for a SESSION operation (a duplicate entry and a retired
-/// one connect nothing, so they can never have cached a session to
-/// operate on). What actually has to hold for all six is that the
-/// refusal names the state, and that is what the sibling test pins —
-/// against the same function this path uses.
+/// The direct refusal tests cover the remaining states, including ones
+/// that can be hard to catch between retries or have no cached sessions.
 ///
 /// Each host CONNECTS first, so its session is genuinely in the merged
 /// view before the host breaks — otherwise there would be nothing to
@@ -13192,15 +13188,17 @@ async fn every_non_connected_state_refuses_a_session_operation_naming_itself() {
     struct Case {
         /// How the far side changes under the host's feet.
         break_it: fn(&rest_harness::ScriptedFleet, store::HostId),
-        /// The phase label the refusal must carry — the same
-        /// vocabulary `/api/hosts` chips and the log lines use.
+        /// The stable phase is a readiness oracle. Only the description
+        /// belongs in the refusal.
         phase: &'static str,
+        words: &'static str,
     }
 
     let cases = [
         Case {
             break_it: |fleet, host| fleet.take_down(host),
             phase: "unreachable-reprobing",
+            words: "is unreachable",
         },
         Case {
             break_it: |fleet, host| {
@@ -13210,6 +13208,7 @@ async fn every_non_connected_state_refuses_a_session_operation_naming_itself() {
                 fleet.kill_connection(host);
             },
             phase: "version-skew",
+            words: "uses protocol",
         },
         Case {
             break_it: |fleet, host| {
@@ -13219,6 +13218,7 @@ async fn every_non_connected_state_refuses_a_session_operation_naming_itself() {
                 fleet.kill_connection(host);
             },
             phase: "identity-mismatch",
+            words: "identity of",
         },
     ];
 
@@ -13255,7 +13255,7 @@ async fn every_non_connected_state_refuses_a_session_operation_naming_itself() {
             case.phase
         );
         assert!(
-            body.contains(case.phase),
+            body.contains("user@breaks") && body.contains(case.words) && !body.contains(case.phase),
             "the refusal must name the host's state ({}): {body}",
             case.phase
         );
@@ -13353,20 +13353,68 @@ async fn a_stop_refused_on_a_down_host_is_not_delivered_when_it_returns() {
     peer.await.unwrap();
 }
 
-/// Every one of the six non-connected states must name itself in the
-/// refusal, including the three the integration path above cannot
-/// practically reach.
-///
-/// Asserted against `refusal_text` directly — the single function every
-/// refusal in this crate is built from — because what matters is that
-/// no state falls through to a generic message. A seventh state added
-/// later without a case here fails this test rather than silently
-/// refusing operations with nothing a user can act on.
+/// Even states with no cached session need a useful refusal for creates.
+/// Check the words and evidence separately from the diagnostic phase. The
+/// stopped and suspended cases below also exercise each kind of machine.
 #[farhelm_testtrace::test]
-fn refusal_text_names_every_non_connected_state() {
+async fn refusal_text_names_every_non_connected_state() {
     use crate::manager::{HostState, UnreachableCause};
 
+    let h = rest_harness::idle_helm().await;
+    assert!(h.manager.status(7).is_none(), "the duplicate lost its twin");
     let cases = [
+        (HostState::SignInNeeded, "needs SSH sign-in", "Sign in"),
+        (
+            HostState::Unreachable {
+                cause: UnreachableCause::LocalSupervisorNotRunning,
+                last_error: "socket refused".into(),
+            },
+            "supervisor isn't running",
+            "Quit and reopen Farhelm",
+        ),
+        (
+            HostState::IdentityUnverified {
+                recorded: "identity-old".into(),
+            },
+            "didn't report its identity",
+            "identity-old",
+        ),
+        (
+            HostState::OwnedElsewhere {
+                host_identity: "identity-old".into(),
+                owner: farhelm_proto::HelmOwnerRefusal {
+                    tag: "other-helm".into(),
+                    owner_revision: "revision".into(),
+                    connected: true,
+                    last_connected_at: 0,
+                },
+                suspending_observed_at: None,
+            },
+            "other-helm",
+            "Take over",
+        ),
+        (
+            HostState::EnvironmentChanging {
+                direction: farhelm_proto::LifecycleDirection::Suspending,
+                requested_at: Some(1),
+                observed_at: None,
+                starting: false,
+            },
+            "suspending",
+            "Resume it",
+        ),
+        (
+            HostState::Deleting { failure: None },
+            "deleting",
+            "sandbox or container",
+        ),
+        (
+            HostState::Deleting {
+                failure: Some("provider refused".into()),
+            },
+            "couldn't delete",
+            "provider refused",
+        ),
         (
             HostState::Connecting {
                 attempt: 2,
@@ -13377,11 +13425,20 @@ fn refusal_text_names_every_non_connected_state() {
             "timed out",
         ),
         (
+            HostState::Connecting {
+                attempt: 1,
+                stage: crate::manager::ConnectionStage::WaitingForSignIn,
+                last_error: None,
+            },
+            "waiting for SSH sign-in",
+            "Answer the prompt",
+        ),
+        (
             HostState::Unreachable {
                 cause: UnreachableCause::TransportFailure,
                 last_error: "no route to host".to_string(),
             },
-            "unreachable-reprobing",
+            "is unreachable",
             "no route to host",
         ),
         (
@@ -13394,43 +13451,56 @@ fn refusal_text_names_every_non_connected_state() {
                 known_manager: None,
                 identity_unexpected: false,
             },
-            "version-skew",
-            "update this helm",
+            "uses protocol 9, while this helm uses protocol 8",
+            "8 — update this helm.",
         ),
         (
             HostState::IdentityMismatch {
                 recorded: "identity-old".to_string(),
                 reported: "identity-new".to_string(),
             },
-            "identity-mismatch",
-            "identity-new",
+            "identity of",
+            "Compare the identities in Hosts",
         ),
         (
             HostState::Duplicate {
                 twin: 7,
                 identity: "identity-shared".to_string(),
             },
-            "duplicate",
-            "host 7",
+            "same machine",
+            "another entry",
         ),
         (
             HostState::Retired {
                 reason: "its connection actor panicked".to_string(),
             },
-            "retired",
+            "disconnected",
             "panicked",
         ),
     ];
-    assert_eq!(
-        cases.len(),
-        6,
-        "all six non-connected states are covered; a seventh needs a case here"
-    );
-    for (state, phase, detail) in cases {
-        let text = super::refusal_text(42, None, &state);
+    for (state, words, detail) in cases {
+        let text = super::refusal_text(&h.manager, "Build box", store::HostKind::Ssh, &state);
+        if matches!(state, HostState::IdentityMismatch { .. }) {
+            assert!(
+                !text.contains("identity-old") && !text.contains("identity-new"),
+                "{text}"
+            );
+        }
+        if matches!(
+            state,
+            HostState::IdentityUnverified { .. } | HostState::IdentityMismatch { .. }
+        ) {
+            assert!(text.contains("SSH destination"), "{text}");
+        }
+        assert!(text.contains(words), "{text}");
+        let phase = state.phase();
+        assert!(!phase.contains('-') || !text.contains(phase), "{text}");
         assert!(
-            text.contains(phase),
-            "the refusal must name the phase {phase:?}: {text}"
+            !text
+                .split("host ")
+                .skip(1)
+                .any(|tail| tail.starts_with(|c: char| c.is_ascii_digit())),
+            "{text}"
         );
         assert!(
             text.contains(detail),
@@ -13441,7 +13511,7 @@ fn refusal_text_names_every_non_connected_state() {
             "every refusal must say nothing was deferred: {text}"
         );
         assert!(
-            text.contains("host 42"),
+            text.contains("Build box"),
             "every refusal must name the host: {text}"
         );
     }
@@ -13450,90 +13520,84 @@ fn refusal_text_names_every_non_connected_state() {
 /// A suspended host's refusal names what its provider made, since a paused
 /// container is not a Tensorlake sandbox and the GUI shows this detail as it
 /// is (a real container run read "Tensorlake sandbox" for a paused container).
-///
-/// Specified: a suspended sandbox reads "the host's Tensorlake sandbox is
-/// suspended; it runs again once it is resumed", a suspended container "the
-/// host's container is paused; it runs again once it is resumed", each with
-/// "and its last resume failed: <reason>" in place of the remedy after a
-/// failed resume; a host no provider made says only that its environment is
-/// suspended; every one keeps the host and the phase.
+/// A failed resume replaces the generic remedy with the actual failure.
 #[farhelm_testtrace::test]
-fn a_suspended_hosts_refusal_is_worded_by_its_provider() {
+async fn a_suspended_hosts_refusal_is_worded_by_its_provider() {
     use crate::manager::HostState;
-    use farhelm_proto::ProviderKind;
+    use store::HostKind;
+    let h = rest_harness::idle_helm().await;
 
     let suspended = |resume_failed: Option<&str>| HostState::Suspended {
         observed_at: 0,
         suspension: None,
         resume_failed: resume_failed.map(str::to_owned),
     };
-    let refused = |detail: &str| {
-        format!(
-            "host 42 is suspended, so this operation is refused and nothing was queued: {detail}"
-        )
-    };
-    for (provider, resumable, failed) in [
+    let refused = |detail: &str| format!("Request refused, so nothing was queued. {detail}");
+    for (kind, resumable, failed) in [
         (
-            Some(ProviderKind::Tensorlake),
-            "the host's Tensorlake sandbox is suspended; it runs again once it is resumed",
-            "the host's Tensorlake sandbox is suspended and its last resume failed: quota",
+            HostKind::Tensorlake,
+            "The Tensorlake sandbox for \"Build box\" is suspended. Resume it to continue.",
+            "The Tensorlake sandbox for \"Build box\" is suspended. The last resume failed — quota",
         ),
         (
-            Some(ProviderKind::Podman),
-            "the host's container is paused; it runs again once it is resumed",
-            "the host's container is paused and its last resume failed: quota",
+            HostKind::Podman,
+            "The container for \"Build box\" is paused. Resume it to continue.",
+            "The container for \"Build box\" is paused. The last resume failed — quota",
         ),
         (
-            None,
-            "the host's environment is suspended; it runs again once it is resumed",
-            "the host's environment is suspended and its last resume failed: quota",
+            HostKind::Local,
+            "The sandbox or container for \"Build box\" is suspended. Resume it to continue.",
+            "The sandbox or container for \"Build box\" is suspended. The last resume failed — quota",
         ),
     ] {
         assert_eq!(
-            super::refusal_text(42, provider, &suspended(None)),
+            super::refusal_text(&h.manager, "Build box", kind, &suspended(None)),
             refused(resumable),
-            "{provider:?}"
+            "{kind:?}"
         );
         assert_eq!(
-            super::refusal_text(42, provider, &suspended(Some("quota"))),
+            super::refusal_text(&h.manager, "Build box", kind, &suspended(Some("quota"))),
             refused(failed),
-            "{provider:?}, resume failed"
+            "{kind:?}, resume failed"
         );
     }
 }
 
 /// A stopped host needs a start, even though the button says Resume. Name
 /// the right machine without losing the cause of a failed automatic start.
-#[test]
-fn a_stopped_hosts_refusal_names_the_machine_remedy_and_start_failure() {
+#[farhelm_testtrace::test]
+async fn a_stopped_hosts_refusal_names_the_machine_remedy_and_start_failure() {
     use crate::manager::HostState;
-    use farhelm_proto::ProviderKind;
+    use store::HostKind;
+    let h = rest_harness::idle_helm().await;
 
-    for (provider, machine) in [
-        (Some(ProviderKind::Tensorlake), "Tensorlake sandbox"),
-        (Some(ProviderKind::Podman), "container"),
-        (None, "environment"),
+    for (kind, machine) in [
+        (HostKind::Tensorlake, "Tensorlake sandbox"),
+        (HostKind::Podman, "container"),
+        (HostKind::Local, "sandbox or container"),
     ] {
-        let refusal =
-            |start_failed| super::refusal_text(42, provider, &HostState::Stopped { start_failed });
+        let refusal = |start_failed| {
+            super::refusal_text(
+                &h.manager,
+                "Build box",
+                kind,
+                &HostState::Stopped { start_failed },
+            )
+        };
         let prefix = format!(
-            "host 42 is stopped, so this operation is refused and nothing was queued: the host's {machine} is stopped."
+            "Request refused, so nothing was queued. The {machine} for \"Build box\" is stopped."
         );
-        assert_eq!(refusal(None), format!("{prefix} Use Resume to start it"));
+        assert_eq!(refusal(None), format!("{prefix} Use Resume to start it."));
         assert_eq!(
             refusal(Some("start refused".into())),
-            format!("{prefix} Use Resume to try again. Automatic start failed (start refused)")
+            format!("{prefix} Use Resume to try again. Automatic start failed — start refused")
         );
     }
 }
 
-/// The refusal's provider comes from the status the router reads
-/// (`HostStatus::provider`), so a status that dropped it would word a paused
-/// container as a generic environment with nothing else failing.
-///
-/// Specified: once the registry holds a pending container and a session
-/// sandbox beside the local host, the manager's status names Podman for the
-/// container, Tensorlake for the sandbox, and no provider for the local host.
+/// The routing snapshot must name the entry as Hosts does and keep the
+/// kind that determines which remedies actually exist. A duplicate should
+/// still name its twin without assuming deleting it is safe.
 #[farhelm_testtrace::test]
 async fn a_hosts_status_names_the_provider_its_kind_records() {
     use farhelm_proto::ProviderKind;
@@ -13561,15 +13625,55 @@ async fn a_hosts_status_names_the_provider_its_kind_records() {
         .await
         .unwrap();
     h.manager.sync_registry().await.unwrap();
-    let provider = |host| {
-        h.manager
-            .status(host)
-            .unwrap_or_else(|| panic!("host {host} has an actor"))
-            .provider
-    };
-    assert_eq!(provider(container), Some(ProviderKind::Podman));
-    assert_eq!(provider(sandbox), Some(ProviderKind::Tensorlake));
-    assert_eq!(provider(local), None);
+    for (host, name, provider) in [
+        (container, "farhelm-sess-paused", Some(ProviderKind::Podman)),
+        (sandbox, "Status sandbox", Some(ProviderKind::Tensorlake)),
+        (local, "this machine", None),
+    ] {
+        let status = h.manager.status(host).unwrap();
+        assert_eq!(status.name, name);
+        assert_eq!(status.kind.environment_provider(), provider);
+        // None of these entries has an editable SSH destination.
+        for state in [
+            crate::manager::HostState::IdentityMismatch {
+                recorded: "old".into(),
+                reported: "new".into(),
+            },
+            crate::manager::HostState::IdentityUnverified {
+                recorded: "old".into(),
+            },
+        ] {
+            let refusal = super::refusal_text(&h.manager, &status.name, status.kind, &state);
+            assert!(
+                refusal.contains(name) && !refusal.contains("destination"),
+                "{refusal}"
+            );
+        }
+    }
+
+    // Removing a sandbox host can destroy the sandbox. Only Hosts can
+    // give advice specific to the current pair of entries.
+    let refusal = super::refusal_text(
+        &h.manager,
+        "Build box",
+        store::HostKind::Ssh,
+        &crate::manager::HostState::Duplicate {
+            twin: sandbox,
+            identity: "shared".into(),
+        },
+    );
+    for expected in ["Build box", "Status sandbox", "Hosts"] {
+        assert!(refusal.contains(expected), "{refusal}");
+    }
+    for unexpected in [
+        "remove",
+        "delete",
+        "destination",
+        "farhelm-sess-sandbox",
+        &format!("host {sandbox}"),
+    ] {
+        assert!(!refusal.to_lowercase().contains(unexpected), "{refusal}");
+    }
 }
 
 /// Creating on a non-connected host is a PRECONDITION FAILURE: a
@@ -13624,7 +13728,7 @@ async fn creating_on_a_non_connected_host_is_refused_with_no_session() {
         "a create against a down host fails as a precondition: {body}"
     );
     assert!(
-        body.contains("unreachable-reprobing"),
+        body.contains("user@down") && body.contains("is unreachable"),
         "the error must name the host's state: {body}"
     );
 
@@ -13987,7 +14091,7 @@ async fn a_terminal_socket_on_a_down_host_is_refused_with_the_hosts_state() {
         assert!(notice.get("tab_unavailable").is_none(), "{path}: {notice}");
         let reason = notice["reason"].as_str().unwrap();
         assert!(
-            reason.contains("unreachable-reprobing"),
+            reason.contains("user@breaks") && reason.contains("is unreachable"),
             "the notice must name the host's state: {reason}"
         );
         assert!(
@@ -14783,7 +14887,7 @@ async fn the_stale_list_survives_a_helm_restart_from_helm_db_alone() {
     .await;
     assert_eq!(status, axum::http::StatusCode::CONFLICT);
     assert!(
-        body.contains("unreachable-reprobing") && body.contains(&host.to_string()),
+        body.contains("is unreachable") && body.contains("user@remembered"),
         "stop must name the stale owner's host and current state: {body}"
     );
 

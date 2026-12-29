@@ -16,7 +16,7 @@ the helm's cache can describe a launch the session no longer has. In the app, "C
 suspended (R-HE14H).
 
 Fix, keeping the live read: "this session's sandbox is suspended; ask the user to resume it, or to use Clone in
-Farhelm". The host's number in the present message is `offline-host-refusal-names-number.md`.
+Farhelm".
 
 Suggested bucket: `other`, because the app offers a way round.
 

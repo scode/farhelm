@@ -5688,10 +5688,8 @@ fn agent_host(view: &crate::hosts::HostView, asking: HostId) -> AgentHost {
         id: view.entry_uuid.clone(),
         name: view.name.clone(),
         kind: view.kind.to_string(),
-        // The helm's own stable phase label, not a re-derivation: the
-        // serialized `phase` tag, the UI's chip, the diagnostic trail and
-        // this reply are one vocabulary, which is what lets an agent quote
-        // a state word back to a user who is looking at the panel.
+        // Scripts read the same stable tag as the diagnostic log. The UI
+        // and refusal text can change wording without breaking those scripts.
         state: view.state.phase().to_string(),
         current: view.id == asking,
         tailscale: view.tailscale,
@@ -9823,18 +9821,8 @@ mod tests {
         match outcome {
             AgentOutcome::Err { kind, message } => {
                 assert_eq!(kind, ErrorKind::Conflict);
-                // NOT a check for the specific phase word ("unreachable-
-                // reprobing"): `take_down` marks the host permanently
-                // unreachable, but the manager still cycles it through a
-                // brief `connecting` re-dial attempt on every retry
-                // interval before it settles back to unreachable, and
-                // asserting the exact phase would make this test flaky
-                // against whichever one it happened to land on. What
-                // `refusal_text` actually promises — and what this checks
-                // — is the shared phrase EVERY non-connected state
-                // produces, which is the very contract that lets a caller
-                // treat them uniformly (see `sessions::route_session`'s
-                // module docs).
+                // A retry can briefly put the host back in Connecting. In
+                // either state the refusal must rule out delayed delivery.
                 assert!(
                     message.contains("nothing was queued"),
                     "every non-connected state must refuse with the shared refusal shape: \
@@ -11105,12 +11093,9 @@ mod tests {
     /// (R-SD8RV), and what SSH printed after a sign-in question is left out
     /// (R-9AFPY).
     ///
-    /// Why: `sessions::refusal_text` builds the refusal from the same state the
-    /// app shows, so a sentence written for the Hosts panel reaches agents too.
-    /// Specified, for an action on a session of an aliased host: when the host
-    /// runs another Farhelm version, the refusal says so and names the alias;
-    /// when sign-in failed after a question, it is the fixed sentence, although
-    /// Hosts has SSH's text. The address is in neither.
+    /// The remediation for version skew can name the host a second time.
+    /// Both mentions must use the alias. After a sign-in question the
+    /// refusal still names the host, but only Hosts gets the SSH evidence.
     #[farhelm_testtrace::test]
     async fn a_refusal_about_an_aliased_host_keeps_its_address_and_sign_in_output_back() {
         let (builder, remote) = FleetBuilder::new()
@@ -11172,7 +11157,8 @@ mod tests {
         .await;
         let skewed = refusal().await;
         assert!(
-            skewed.contains("update the farhelm binary on Build box"),
+            skewed.contains("\"Build box\" uses protocol")
+                && skewed.contains("update the farhelm binary on Build box"),
             "{skewed}"
         );
         assert!(!skewed.contains("user@builder"), "{skewed}");
@@ -11198,7 +11184,10 @@ mod tests {
             shown.detail
         );
         let unsigned = refusal().await;
-        assert!(unsigned.contains("SSH sign-in needed"), "{unsigned}");
+        assert!(
+            unsigned.contains("Build box") && unsigned.contains("needs SSH sign-in"),
+            "{unsigned}"
+        );
         assert!(!unsigned.contains("private"), "{unsigned}");
         assert!(!unsigned.contains("user@builder"), "{unsigned}");
     }

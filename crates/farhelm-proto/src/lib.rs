@@ -3621,9 +3621,8 @@ pub struct AgentHost {
     /// The registry host kind, including the environment provider where applicable.
     pub kind: String,
     /// The helm's own stable phase word for this host (`connected`,
-    /// `unreachable-reprobing`, `version-skew`, …) — the same vocabulary
-    /// the UI's chip and the helm's diagnostic trail use, so an agent, a
-    /// log line, and a screen cannot describe one host three ways.
+    /// `unreachable-reprobing`, `version-skew`, …). It matches the diagnostic
+    /// log. The UI and operation refusals describe the state in prose.
     pub state: String,
     /// True for the host the ASKING session runs on. Computed by the helm
     /// from the connection the upcall arrived on, which is by construction

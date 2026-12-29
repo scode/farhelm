@@ -144,6 +144,18 @@ const ALIAS_MAX_CHARS: usize = 64;
 /// button), the old buttons' words. One copy, so the entry points cannot drift apart.
 pub(crate) use environment_ui::ADD_HOST_HELP;
 
+/// Add and Host settings share the port guidance. Tailor the example
+/// to the Tailscale lookup (R-8NGCK).
+pub(super) fn destination_help(tailscale: bool) -> &'static str {
+    if tailscale {
+        "Enter a Tailscale node name, full DNS name or IP address, optionally with a login (user@host). \
+         With Tailscale, set a custom port only in a Host entry in ~/.ssh/config."
+    } else {
+        "Enter user@host or a Host name from ~/.ssh/config. For a custom port, use ssh://user@host:2222 \
+         or set Port in the Host entry."
+    }
+}
+
 /// What the dialog adds, as its kind choice says (the module docs): the kind choice's values.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Kind {
@@ -1809,17 +1821,14 @@ impl AddHostDialog {
                     "add-host-destination",
                     self.destination.input(),
                     "SSH destination",
-                    HoverHelp::tooltip("user@host, a Tailscale node name, or a Host name from your ssh config"),
+                    HoverHelp::tooltip(destination_help(self.tailscale)),
                 )
                 .monospace()
                 .height(px(FIELD_HEIGHT)),
                 palette,
             ))
-            .child(help(
-                "user@host, a Tailscale node name, or a Host name from your ssh config. Farhelm checks that it can reach the destination \
-                 before adding it.",
-                palette,
-            ))
+            .child(help(destination_help(self.tailscale), palette))
+            .child(help("Farhelm checks that it can reach the destination before adding it.", palette))
             .child(div().flex().flex_col().gap(px(LABEL_GAP))
                 .child(Checkbox::new(
                     "add-host-tailscale", "Tailscale host", HoverHelp::tooltip(TAILSCALE_HELP), Role::CheckBox,

@@ -1045,10 +1045,9 @@ where
 ///
 /// Always registers (module docs); the reply's `state` is where "there was
 /// nothing there" shows up, as an ordinary connecting-then-unreachable
-/// host rather than as a failed request. The one refusal is a destination
-/// that is not usable AS a destination — empty, option-shaped, or carrying
-/// a NUL — which the store rejects before writing anything (400), and a
-/// destination another row already holds (409).
+/// host rather than as a failed request. The registry refuses unusable
+/// destinations and bare ports (400). A destination another row already
+/// holds still gets a conflict (409), even if it has a bare port.
 ///
 /// Reconciles before replying so the new row already has an actor and
 /// therefore a state to report. That is a synchronous reconcile, not a
@@ -3450,12 +3449,14 @@ mod tests {
         .await;
         let taken = first["id"].as_i64().unwrap();
 
-        // An option-shaped destination is refused at registration rather
-        // than becoming a host that can never connect.
+        // The registry's address checks surface as client errors before
+        // the helm tries to connect to a newly entered address.
         for unusable in [
             // Option-shaped: ssh's own getopt would read it as an option.
             "-oProxyCommand=touch /tmp/pwned",
             "",
+            "podman:container",
+            "user@build:2222",
             // Embedded NUL: argv is NUL-terminated, so a destination
             // carrying one is either an opaque spawn failure or — worse —
             // silently truncated, registering one address and dialing

@@ -815,11 +815,12 @@ pub(crate) async fn route_session(
     key: &store::SessionKey,
 ) -> anyhow::Result<(manager::SessionClaim, Arc<SupervisorClient>)> {
     let (host, status) = resolve_owner(state, key).await?;
-    connected_session(host, status)
+    connected_session(&state.manager, host, status)
 }
 
 /// Bind the client and claim to the same connection that established membership.
 fn connected_session(
+    manager: &manager::ConnectionManager,
     host: store::HostId,
     status: manager::HostStatus,
 ) -> anyhow::Result<(manager::SessionClaim, Arc<SupervisorClient>)> {
@@ -837,7 +838,7 @@ fn connected_session(
     let client = status.client.ok_or_else(|| {
         anyhow::Error::new(SupervisorError::helm(
             ErrorKind::Conflict,
-            refusal_text(host, status.provider, &status.state),
+            refusal_text(manager, &status.name, status.kind, &status.state),
         ))
     })?;
     Ok((claim, client))
@@ -846,8 +847,11 @@ fn connected_session(
 /// Exercise a session refusal with the failed dial's public state.
 /// Only the Hosts snapshot carries the private diagnostic.
 #[cfg(test)]
-pub(crate) fn session_refusal_for_test(host: store::HostId, status: manager::HostStatus) -> String {
-    let error = connected_session(host, status)
+pub(crate) fn session_refusal_for_test(
+    manager: &manager::ConnectionManager,
+    host: store::HostId,
+) -> String {
+    let error = connected_session(manager, host, manager.status(host).unwrap())
         .err()
         .expect("the host has no connected client");
     // Agent replies include every cause, so a leak anywhere in the chain matters.
@@ -868,7 +872,7 @@ async fn restart_source(
 )> {
     let (host, status) = resolve_owner(state, key).await?;
     let live = status.live_sessions.clone();
-    let (claim, client) = connected_session(host, status)?;
+    let (claim, client) = connected_session(&state.manager, host, status)?;
     let launch = if let Some(rows) = live {
         let row = rows
             .iter()
@@ -913,90 +917,127 @@ pub(crate) async fn resolve_owner(
     Ok((key.host, status))
 }
 
-/// The refusal sentence a non-connected host produces, for a session
-/// operation and for a create alike.
-///
-/// Written once because R-85V5V requires the host's state to be IN the
-/// error and R-0GZCQ requires errors to be actionable: two hand-written versions
-/// would drift, and the one that drifted would be the one a user actually
-/// read. The phase label is the same vocabulary the hosts list chips and
-/// the log lines use ([`manager::HostState::phase`]), so a user comparing
-/// an error against the hosts panel sees the same word in both. `provider`
-/// is the provider that made the host's machine ([`manager::HostStatus::provider`]),
-/// which words a suspended host's detail.
+/// Give session operations and creates the same actionable refusal (R-85V5V).
+/// The name and kind belong to the routing snapshot. Only a duplicate needs
+/// a second lookup, for the other entry's display name. Keep the stable
+/// phase words for logs and agent listings.
 fn refusal_text(
-    host: store::HostId,
-    provider: Option<farhelm_proto::ProviderKind>,
+    manager: &manager::ConnectionManager,
+    name: &str,
+    kind: store::HostKind,
     state: &manager::HostState,
 ) -> String {
+    use farhelm_proto::LifecycleDirection;
+    use manager::{HostState, UnreachableCause};
+
+    let host = manager::peer_text(name);
+    let address_hint = if kind.destination_is_editable() {
+        " If the address is wrong, change the SSH destination in Host settings."
+    } else {
+        ""
+    };
     let detail = match state {
-        manager::HostState::SignInNeeded => {
-            "SSH sign-in needed. Retry the host to sign in again".into()
+        HostState::SignInNeeded => {
+            format!("{host} needs SSH sign-in. Open Hosts and choose Sign in.")
         }
-        manager::HostState::Connecting { last_error, .. } => last_error
-            .clone()
-            .unwrap_or_else(|| "the first connection attempt has not finished yet".to_string()),
-        manager::HostState::Unreachable { last_error, .. } => last_error.clone(),
-        manager::HostState::VersionSkew {
+        HostState::Connecting {
+            stage: manager::ConnectionStage::WaitingForSignIn,
+            ..
+        } => format!(
+            "{host} is waiting for SSH sign-in. Answer the prompt in Farhelm, then try again."
+        ),
+        HostState::Connecting { last_error, .. } => match last_error {
+            Some(error) => {
+                format!("Farhelm is still connecting to {host}. The last attempt failed — {error}")
+            }
+            None => format!("Farhelm is still connecting to {host}. Try again once it connects."),
+        },
+        HostState::Unreachable { cause, last_error } => match cause {
+            UnreachableCause::TransportFailure => {
+                format!(
+                    "{host} is unreachable. Check the connection in Hosts. Last error — {last_error}"
+                )
+            }
+            UnreachableCause::LocalSupervisorNotRunning => format!(
+                "The supervisor isn't running on {host}. Quit and reopen Farhelm to start it. Details — {last_error}"
+            ),
+        },
+        HostState::VersionSkew {
             peer_protocol,
             our_protocol,
             remediation,
             ..
         } => format!(
-            "the host speaks protocol {peer_protocol} and this helm speaks {our_protocol}; \
-             {remediation}"
+            "{host} uses protocol {peer_protocol}, while this helm uses protocol {our_protocol} — {}.",
+            remediation.trim_end_matches('.')
         ),
-        manager::HostState::IdentityMismatch { recorded, reported } => format!(
-            "the host now reports identity {reported} where {recorded} was recorded; adopt the \
-             new identity or fix the destination"
+        // Leave comparison to Hosts. The bounded refusal could hide the
+        // only difference between two installation IDs (R-ZTSHZ).
+        HostState::IdentityMismatch { .. } => format!(
+            "The identity of {host} changed. Compare the identities in Hosts before choosing Adopt.{address_hint}"
         ),
-        manager::HostState::OwnedElsewhere { owner, .. } => format!(
-            "another Farhelm ({}) manages this host; use Take over in Hosts",
-            owner.tag
+        HostState::OwnedElsewhere { owner, .. } => format!(
+            "Another Farhelm ({}) manages {host}. Choose Take over in Hosts to manage it here.",
+            manager::peer_text(&owner.tag)
         ),
-        manager::HostState::IdentityUnverified { recorded } => format!(
-            "the host answered without an identity, so this helm cannot confirm it is still the \
-             install recorded as {recorded}; fix the host so it reports its identity, or \
-             retarget or remove this entry"
+        HostState::IdentityUnverified { recorded } => format!(
+            "{host} didn't report its identity, so Farhelm can't verify the saved identity {}. Fix or update Farhelm on that host.{address_hint}",
+            manager::peer_text(recorded)
         ),
-        // The other entry is named by id, not display name: this text is
-        // built without a registry read, and the UI, which holds the host
-        // list, names it properly in its own host details. The other entry's
-        // kind isn't known here either, and it decides whether that entry may
-        // be removed (R-JWFRY), so the advice, Retry included, is left to
-        // Hosts.
-        manager::HostState::Duplicate { twin, .. } => format!(
-            "this entry reaches the machine host {twin} already holds, so nothing is connected; \
-             open Hosts to see what you can do about it"
-        ),
-        manager::HostState::Stopped { start_failed } => {
-            crate::environment::stopped_refusal(provider, start_failed.as_deref())
+        // Which entry can be removed depends on both kinds (R-JWFRY).
+        // The twin can disappear between the routing decision and this lookup.
+        HostState::Duplicate { twin, .. } => {
+            let other = manager
+                .status(*twin)
+                .map(|row| manager::peer_text(&row.name))
+                .unwrap_or_else(|| "another entry".into());
+            format!("{host} reaches the same machine as {other}. Open Hosts to see your options.")
         }
-        manager::HostState::EnvironmentChanging { .. } => "the host's environment is \
-            changing its running state; wait for that operation to finish"
-            .to_string(),
-        manager::HostState::Suspended { resume_failed, .. } => {
-            crate::environment::suspended_refusal(provider, resume_failed.as_deref())
+        HostState::Stopped { start_failed } => crate::environment::stopped_refusal(
+            kind.environment_provider(),
+            &host,
+            start_failed.as_deref(),
+        ),
+        HostState::EnvironmentChanging {
+            direction,
+            starting,
+            ..
+        } => match direction {
+            LifecycleDirection::Suspending => {
+                format!("{host} is suspending. Resume it once it finishes, then try again.")
+            }
+            LifecycleDirection::Resuming => {
+                let action = if *starting { "starting" } else { "resuming" };
+                format!("{host} is {action}. Try again when it finishes.")
+            }
+        },
+        HostState::Suspended { resume_failed, .. } => crate::environment::suspended_refusal(
+            kind.environment_provider(),
+            &host,
+            resume_failed.as_deref(),
+        ),
+        HostState::Retired { reason } => {
+            format!("{host} disconnected. Choose Retry in Hosts to reconnect. Details — {reason}")
         }
-        manager::HostState::Retired { reason } => reason.clone(),
-        // Neutral about the provider: the helm names no provider in shared
-        // text, and the UI words this state per provider.
-        manager::HostState::Deleting { failure: None } => {
-            "the host's environment is being deleted".to_string()
+        HostState::Deleting { failure: None } => {
+            format!(
+                "Farhelm is deleting the {} for {host}.",
+                crate::environment::refusal_noun(kind.environment_provider())
+            )
         }
-        manager::HostState::Deleting {
+        HostState::Deleting {
             failure: Some(reason),
-        } => format!("deleting the host's environment failed and waits for Retry: {reason}"),
-        // Unreachable in practice — a connected host has a client and
-        // never reaches this function — but stated rather than
-        // `unreachable!()`: a panic on the refusal path would turn a
-        // routing race into a dropped connection.
-        manager::HostState::Connected { .. } => "the host connected while this was decided".into(),
+        } => format!(
+            "Farhelm couldn't delete the {} for {host}. Choose Retry in Hosts to try deleting it again. Details — {reason}",
+            crate::environment::refusal_noun(kind.environment_provider())
+        ),
+        // A connected host always has a client. If that invariant breaks,
+        // refuse the request instead of panicking on the routing path.
+        HostState::Connected { .. } => {
+            format!("{host} is connected but can't accept the request. Try again.")
+        }
     };
-    format!(
-        "host {host} is {phase}, so this operation is refused and nothing was queued: {detail}",
-        phase = state.phase()
-    )
+    format!("Request refused, so nothing was queued. {detail}")
 }
 
 /// The create-body fields launch kinds retired, decoded only to refuse them
@@ -1651,32 +1692,7 @@ pub(crate) fn host_client(
         .manager
         .status(host)
         .ok_or_else(|| no_such_host(host))?;
-    // The claim is taken from the SAME read that produced the client, so
-    // the seed that follows can prove it is still talking about this
-    // connection — see `manager::SessionClaim`.
-    let identity = match &status.state {
-        manager::HostState::Connected { identity, .. } => identity.clone(),
-        // Unreachable in practice: a client is published exactly while the
-        // state is `Connected`, and the `ok_or_else` below is what turns
-        // every other state into a refusal. Written as a value rather than
-        // `unreachable!()` because a panic on the create path would be a
-        // far worse answer than a seed that later declines itself.
-        _ => None,
-    };
-    let claim = manager::SessionClaim {
-        host,
-        is_session_owned: status.is_session_owned,
-        entry_uuid: status.entry_uuid.clone(),
-        incarnation: status.incarnation,
-        identity,
-    };
-    let client = status.client.ok_or_else(|| {
-        anyhow::Error::new(SupervisorError::helm(
-            ErrorKind::Conflict,
-            refusal_text(host, status.provider, &status.state),
-        ))
-    })?;
-    Ok((claim, client))
+    connected_session(&state.manager, host, status)
 }
 
 /// A create and its notice must agree on the host even when no routing

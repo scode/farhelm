@@ -30,8 +30,7 @@ error. Neither says why the user should be asked first. Some actions rightly sta
 Replace with open the launcher, and the Delete of a session's own sandbox or container goes through its provider.
 
 Already planned: `plans/queue/host-settings-keep-edits.md` corrects the open session's card, which claims that the
-session is still running on a machine that does not answer. `offline-host-refusal-names-number.md` is about the words of
-the refusal.
+session is still running on a machine that does not answer.
 
 Fix: give Restart, Replace and Delete on an ordinary host the reason Stop has while the host is not connected. For
 Delete, add the way out: "To clear the sessions of a machine that is gone, remove it in Hosts." Say in the Remove

@@ -99,7 +99,11 @@ starts "Beyond R-..." adds only what the client does past that product rule.
   config; the minimum OpenSSH is the supported client's (R-8VFFN).
 - R-J37MS: Every ssh argv puts `--` before the destination; that placement is the security boundary against
   option-shaped destinations, for callers that never go through the registry too.
-- R-X2H20: The host registry refuses option-shaped destinations at registration with a clear error.
+- R-X2H20: The host registry never takes an SSH host destination that is empty, starts with `-`, contains a NUL byte or
+  starts with `podman:`, whether typed, listed in an ensure-hosts file or imported. A newly entered one written as
+  `host:port` is refused too, because SSH would read it as a host name. Refusals where a destination is entered say what
+  to enter instead. The `host:port` refusal explains how to give a port. Destinations saved earlier as `host:port` keep
+  working (detail).
 - R-QT6FT: The supervisor is reached by running `farhelm internal stdio` on the remote side, which proxies stdio to the
   supervisor's Unix socket, its connection doorway.
 - R-FY6S1: The protocol's innermost command is `farhelm internal stdio`; Podman argv is never put into the configured
@@ -317,12 +321,18 @@ enforced_by: test:/crates/farhelm-helm/src/ssh.rs::ssh_args_terminate_options_be
 test:/crates/farhelm-helm/src/ssh.rs::oneshot_args_never_share_and_keep_the_terminator_before_the_destination,
 test:/crates/farhelm-helm/src/ssh.rs::both_shared_connections_build_the_same_argv_apart_from_the_socket
 
-### R-X2H20: Option-shaped destinations are refused at registration
+### R-X2H20: Destinations the registry refuses
 
-The registry refuses option-shaped destinations when they are registered, so the user gets a clear error rather than a
-puzzling ssh failure.
+The registry refuses these destinations up front, so the user gets a clear error rather than a puzzling ssh failure. The
+`host:port` check applies to Add host, to a changed destination in Host settings and to a new ensure-hosts entry, and
+its refusal explains how to give a port. IPv6 addresses aren't mistaken for it. Earlier versions could save such a
+destination, so configuration export and import, unchanged saves, Set up again, Update and already-registered
+ensure-hosts entries don't apply that check. An import's refusal stays a fixed sentence that doesn't repeat the value
+(R-XQSR9).
 
-enforced_by: test:/crates/farhelm-helm/src/store.rs::option_shaped_destinations_are_refused_at_both_entry_points
+enforced_by: test:/crates/farhelm-helm/src/store.rs::option_shaped_destinations_are_refused_at_both_entry_points,
+test:/crates/farhelm-helm/src/store.rs::the_bare_port_check_leaves_ipv6_uris_and_other_suffixes_alone,
+test:/crates/farhelm-helm/src/store.rs::a_saved_bare_port_can_stay_but_cannot_be_added_again
 
 ### R-QT6FT: The remote end is `farhelm internal stdio`
 

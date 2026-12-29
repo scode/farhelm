@@ -443,16 +443,17 @@ pub(crate) fn plain_stop_refusal(row: &HostRow) -> Option<&'static str> {
 #[warn(clippy::wildcard_enum_match_arm)]
 pub(crate) fn suspended_refusal(
     provider: Option<ProviderKind>,
+    host: &str,
     resume_failed: Option<&str>,
 ) -> String {
-    let what = match provider {
-        Some(ProviderKind::Tensorlake) => "the host's Tensorlake sandbox is suspended",
-        Some(ProviderKind::Podman) => "the host's container is paused",
-        None => "the host's environment is suspended",
+    let state = match provider {
+        Some(ProviderKind::Tensorlake) | None => "suspended",
+        Some(ProviderKind::Podman) => "paused",
     };
+    let what = format!("The {} for {host} is {state}", refusal_noun(provider));
     match resume_failed {
-        None => format!("{what}; it runs again once it is resumed"),
-        Some(details) => format!("{what} and its last resume failed: {details}"),
+        None => format!("{what}. Resume it to continue."),
+        Some(details) => format!("{what}. The last resume failed — {details}"),
     }
 }
 
@@ -527,23 +528,29 @@ pub(crate) fn launch_left_behind(
     message
 }
 
-/// Why an operation on a stopped environment is refused, with the Resume that
-/// starts it. A failed automatic start keeps its diagnostic verbatim.
+/// Session refusals name the resource separately from the host alias.
+/// Without a known provider, avoid guessing which resource the user owns.
 #[warn(clippy::wildcard_enum_match_arm)]
-pub(crate) fn stopped_refusal(
-    provider: Option<ProviderKind>,
-    start_failed: Option<&str>,
-) -> String {
-    let what = match provider {
+pub(crate) fn refusal_noun(provider: Option<ProviderKind>) -> &'static str {
+    match provider {
         Some(ProviderKind::Tensorlake) => "Tensorlake sandbox",
         Some(ProviderKind::Podman) => "container",
-        None => "environment",
-    };
-    let stopped = format!("the host's {what} is stopped");
+        None => "sandbox or container",
+    }
+}
+
+/// Why an operation on a stopped environment is refused, with the Resume that
+/// starts it. A failed automatic start keeps its diagnostic verbatim.
+pub(crate) fn stopped_refusal(
+    provider: Option<ProviderKind>,
+    host: &str,
+    start_failed: Option<&str>,
+) -> String {
+    let stopped = format!("The {} for {host} is stopped", refusal_noun(provider));
     match start_failed {
-        None => format!("{stopped}. Use Resume to start it"),
+        None => format!("{stopped}. Use Resume to start it."),
         Some(reason) => {
-            format!("{stopped}. Use Resume to try again. Automatic start failed ({reason})")
+            format!("{stopped}. Use Resume to try again. Automatic start failed — {reason}")
         }
     }
 }

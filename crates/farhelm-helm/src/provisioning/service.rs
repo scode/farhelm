@@ -1399,11 +1399,21 @@ impl ProvisioningService {
         // all of it again in its own transaction.
         if let ProbeRegistration::Ssh {
             destination,
-            new_entry: Some(entry),
+            new_entry,
             ..
         } = &registration
         {
-            self.store.check_new_entry(destination, entry).await?;
+            if let Some(entry) = new_entry {
+                self.store.check_new_entry(destination, entry).await?;
+            }
+            // An Add must name a duplicate even if its address predates
+            // the port check. An unmarked probe can reuse that address
+            // only while it belongs to a registered host.
+            if new_entry.is_some() || stored.is_none() {
+                crate::store::check_new_destination_port(destination).map_err(|refusal| {
+                    ProvisioningRequestError::InvalidProbe(refusal.to_string())
+                })?;
+            }
         }
         // Pinned before anything contacts the host, so the sign-in check, the probe, the inspection and the plan all
         // describe one machine (R-HG9BC).
