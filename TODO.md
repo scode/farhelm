@@ -245,6 +245,181 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   background-service log path and reinstall steps. Effort: `efforts/user-experience-tweaks.md`. Plan:
   `plans/queue/installer-startup-guidance.md`.
 
+- - **Session list row actions, groups, ordering, and hover cards.** Keep marked sessions selected when New group… is
+    refused, give disabled Restart/Replace accurate single-cause and mixed-cause help, give skipped bulk Suspend, Stop
+    and suspend, and Resume sessions plain state-specific reasons, explain why held row-menu metadata items and the held
+    mute bell are unavailable, label Pin in group for grouped sessions, hide drag grips when no valid drop destination
+    exists (while keeping an active grip drag's grip), sort Title A–Z naturally over ASCII numbers, scroll newly opened
+    sessions (or their collapsed group header) into view when opened outside a row activation, and include ended details
+    and stale, suspended, or deleting host state in the session hover summary card. Effort:
+    `efforts/user-experience-tweaks.md`. Plan: `plans/queue/session-list-row-and-menu-polish.md`.
+
+- **Polish quick switcher, macOS title band, waiting notices, and session pane wording.** Distinguish empty session and
+  template catalogs from unmatched searches in the quick switcher and launcher, truncate switcher folders from the start
+  with host and full path on hover, honor macOS's title-bar double-click setting, call plain command sessions commands
+  without mentioning a conversation, state waiting-detection limits under the Session waiting sound and empty Waiting
+  filter, and add an Open Hosts button beside Hosts-naming remedies on unavailable session cards. Effort:
+  `efforts/user-experience-tweaks.md`. Plan: `plans/queue/switcher-shortcuts-and-pane-copy.md`.
+
+- - **Clarify supervisor checkout, shell, cleanup, reporter, and Grok diagnostics.** Name checkout paths and settings in
+    checkout refusals and vanished-folder Restart errors, use accurate trash or disposable-environment wording in Delete
+    checkout notices, remove "agent" misnaming from shell startup, Stop, Delete, and Restart wording, replace raw
+    systemd cleanup jargon with plain operation-specific retry advice, surface Pi/OMP reporter setup causes and
+    actionable mismatch steps, report concrete Grok version-check failures, and explain undeclared-command Restart
+    limits in the session view and launcher. Effort: `efforts/user-experience-tweaks.md`. Plan:
+    `plans/queue/supervisor-session-and-checkout-copy.md`.
+
+- - **Improve rail notice context, retry progress, and Checkout Trash diagnostics.** Add recovery remedies and
+    hidden-running-session wording to host and fleet session-limit notices, show live "Retrying…" progress (mirrored in
+    Checkout Trash) and specific unavailable reasons on Trash Retry now, add ticking relative ages with full local
+    timestamps and session context to rail notices, show host and session context plus Copy path for left-behind folders
+    in the Delete notice band and rail bell, label unmeasured Trash checkouts and totals "Size unknown" instead of blank
+    or "0 B measured · partial", and name blocking sessions when Trash refuses to delete a folder. Effort:
+    `efforts/user-experience-tweaks.md`. Plan: `plans/queue/rail-notices-and-checkout-trash.md`.
+
+- - **Launcher search matching, dropdown focus, and app-switch list preservation.** Reopen focused Folder and Repository
+    dropdowns on click (and Repository on Up/Down), keep open launcher search results and dropdown lists intact across
+    app switches, explain missing controls in empty search messages, match displayed words and `~/` paths under
+    `recent:` and folders, match full agent product names and `shell`/`terminal` aliases, offer new environments under
+    `host:`, show sandbox recipe size on hover without a label, wrap long Host picker names in New and Clone so state
+    stays visible, and fix the managed-checkout guide's repository suggestions description. Effort:
+    `efforts/user-experience-tweaks.md`. Plan: `plans/queue/launcher-search-and-lists-polish.md`.
+
+- - **Clarify launcher form controls, refusal diagnostics, and YOLO confirmation wording.** Keep Restart with… controls
+    from shifting under a click when a typed model settles, let users edit or copy an applied custom model ID in place,
+    name and mark the exact unsupported saved model, effort, or permission choice, explain why a custom command agent
+    locks YOLO on (and dim disabled plain-radio text), give agent-specific Restart with… conversation guidance with a
+    Replace fallback, mark template rows disabled with a reason while Save as template is open (clearing the refusal on
+    close), use neutral setup-changed wording for canceled launches, and match YOLO confirmation answer labels and help
+    to Start, Restart, or Replace. Effort: `efforts/user-experience-tweaks.md`. Plan:
+    `plans/queue/launcher-form-and-confirm-copy.md`.
+
+- - **Clarify conversation-tracking setup prompts, Replace answers, and shell alias notices.** Explain up front in the
+    Grok Build and Antigravity setup prompt and Settings that Restart needs conversation tracking (without claiming
+    declining always prevents resuming), use conversation tracking consistently across the prompt, session hint, and
+    Settings, match the setup prompt's action labels and hover help (including deletion and background-job warnings) to
+    Replace with, and note in Settings' post-clone command help and the launcher's Agent command and Wrapper prefix
+    tooltips that login-shell aliases and unexported shell functions are not available. Effort:
+    `efforts/user-experience-tweaks.md`. Plan: `plans/queue/agent-hook-and-alias-guidance.md`.
+
+- **Polish template editor keyboard, host list, field focus, and shortcut-key labels** — Explain missing model
+  suggestions and add Retry on failed catalog reads, never open an empty + Add field menu, show unavailable hosts with
+  accurate phase-based reasons in the editor's Host list, support fresh Enter-to-save in editable one-line editor
+  fields, keep typing focus on empty-space clicks in Templates and Rename, scroll the number-key menu in short windows,
+  show platform shortcut chords on launcher template rows, and name the unassigned key in shortcut hints and refusals.
+  Effort: `efforts/user-experience-tweaks.md`. Plan: `plans/queue/template-editor-and-shortcut-polish.md`.
+
+- - **Host refusals, version-mismatch advice, local-supervisor state, and SSH diagnostics.** Replace internal host
+    numbers, raw debug text, and planning or probe jargon in host refusals; name the existing host when adding a
+    duplicate machine; point version-mismatch advice to Update in Hosts or updating this computer; align the local
+    no-supervisor state with stopped-host status and remedy-first layout; replace removed-duplicate host numbers with
+    Retry advice for SSH and non-SSH hosts alike; and surface missing `ssh`, broken `~/.ssh/config`, offline Tailscale
+    peer hints, and dropped-connection reasons. Effort: `efforts/user-experience-tweaks.md`. Plan:
+    `plans/queue/host-connection-and-ssh-diagnostics.md`.
+
+- - **Hosts panel diagnostics, upload progress, and menu states.** Stop repeating identical connection errors inside
+    Hosts details, explain connected Too new hosts in details for keyboard and mouse users, clean up failed-deletion
+    lines and menu Retry advice, drop frozen tunnel retry countdowns, disambiguate hosts sharing a short name in
+    attention rows and session filters, explain why busy host menu commands are unavailable, show Saving… and held-close
+    feedback during Host settings saves, report live received/total bytes during remote binary uploads, and list
+    concrete Linux and macOS service-stop commands on separate numbered lines when a host is too old to update in place.
+    Effort: `efforts/user-experience-tweaks.md`. Plan: `plans/queue/hosts-panel-status-and-actions.md`.
+
+- - **Container and sandbox settings progress, failure times, and missing recipe names.** Name container hosts by
+    display name and list blocking containers when recipe deletion is refused, show Deleting… on the confirmed leftover
+    container or sandbox row during deletion, show Checking…, last-checked times, and a local Refresh beside leftover
+    containers, add timestamps to failed preparation and snapshot build lines, and show the missing recipe's name in the
+    launcher and template editor without misreporting loading or unreadable catalogs. Effort:
+    `efforts/user-experience-tweaks.md`. Plan: `plans/queue/container-and-sandbox-settings-ux.md`.
+
+- **Container host and base checks, preparation name clashes, and Tensorlake capacity waits.** Report container images
+  that lack systemd clearly and use "container" in container readiness checks, add actionable next steps to container
+  host check failures, name the blocking sandbox when a Tensorlake snapshot preparation hits a name clash, and explain
+  Tensorlake busy waits, capacity codes, and termination reasons across host creation, snapshot builds, and snapshot
+  preparations. Effort: `efforts/user-experience-tweaks.md`. Plan: `plans/queue/environment-provider-diagnostics.md`.
+
+- **Direct-agent chat scrollbar, drag stability, table controls, headings, thoughts, and drawer notices** — Add a
+  vertical scrollbar and Jump-to-latest button to overflowing direct-agent conversations, pause tail-following while
+  dragging a selection, show timed Copy table confirmation and make wide-table scroll arrows clickable, distinguish
+  Markdown heading levels, skip blank lines and format inline emphasis and code in thoughts, explain when earlier
+  transcript history was omitted for size, and show accurate empty tool drawer notes and unshown ACP part counts.
+  Effort: `efforts/user-experience-tweaks.md`. Plan: `plans/queue/chat-transcript-layout-and-copy.md`.
+
+- - **Plain direct-agent supervisor errors, permission-cancel notices, and setting refusals.** Rewrite direct-agent
+    startup-failure errors and closed-stream notices in plain wording with Restart/Replace advice, update the
+    lost-connection status line to name Restart where offered or Replace otherwise, replace ACP protocol-jargon notices
+    with plain per-part and once-per-run notices and treat pre-initialize non-protocol stdout as startup output, name
+    the action and next step in supervisor-cancelled permission warnings, show human setting and choice labels in
+    refused or retired setting warnings, and keep refused or unconfirmed model/effort changes visible beside the editor
+    (refusing submitted setting values locally while a blocking form waits). Effort:
+    `efforts/user-experience-tweaks.md`. Plan: `plans/queue/chat-supervisor-notices-copy.md`.
+
+- - **Direct-agent prompt refusals, permission waits, slash command help, and question forms.** Name the refused
+    prompt's approximate size, limit, and platform paste-as-file shortcut when a prompt is too long; say nothing was
+    attached and why when dropping files onto a closed session; explain below queued prompts when they wait on a
+    main-agent permission request; make long agent slash-command names and descriptions readable via paragraph hover
+    help and bounded wrapping on the highlighted row; place the caret at the end when a question-form text box opens
+    with text; and trim leading and trailing whitespace on formatted question-form text fields while leaving plain text
+    untouched. Effort: `efforts/user-experience-tweaks.md`. Plan: `plans/queue/chat-prompt-and-form-polish.md`.
+
+- - **Terminal file-path linking, cursor/text-size chrome, reconnect/tab feedback, and file/tunnel errors.** Link
+    bracketed, table-bordered, option-assigned, and line-ranged terminal file paths; swap the theme's cursor colors for
+    contrast over light backgrounds and disable text-size buttons at 9 and 28 with limit tooltips; explain signal exits
+    and stop annotations, show a neutral Reconnecting… band during manual Reconnect, make tab-close refusal and waiting
+    lines dismissible, and rewrite New terminal failures without internal IDs or terminal-host jargon; and fix
+    direct-agent interrupted attachment wording, show the file name on failed contents copies, identify this computer's
+    Downloads folder on local save failures, and name the port and host on failed tunnel opens without helm jargon.
+    Effort: `efforts/user-experience-tweaks.md`. Plan: `plans/queue/terminal-links-and-chrome-polish.md`.
+
+- - **Settings refusal scrolling, error reasons, search targets, editor focus, and ntfy guidance.** Keep refused
+    Settings controls scrolled into view after departing-page focus recovery, show the helm's actual refusal reason
+    beside failed Settings switches and pickers (keeping the session-confirmation warning intact), jump Settings search
+    results for choice groups and catalog/leftover lists to their controls or groups (and reveal the Credentials
+    overview when an editor is open), return focus cleanly when closing a credential or recipe editor, and add visible
+    ntfy app subscription guidance and Send test wording. Effort: `efforts/user-experience-tweaks.md`. Plan:
+    `plans/queue/settings-navigation-and-validation.md`.
+
+- - **Clarify offline credential saves, endpoint URL errors, SSH agent forwarding, and second sign-ins.** Report offline
+    SSH host credential saves distinctly from unconfirmed deliveries (while avoiding any future-delivery promise after
+    an identity change), name the actual host, port, or whitespace fault in endpoint base URL validation refusals
+    without relaxing accepted URLs, explain in Add host and Host settings → Credentials that Farhelm disables SSH agent
+    forwarding and how to authenticate Git, and clarify in the SSH sign-in popover that Farhelm signs in separately for
+    setup/updates and sessions. Effort: `efforts/user-experience-tweaks.md`. Plan:
+    `plans/queue/credentials-and-signin-clarity.md`.
+
+- **Uninstall retained-spares note, clearer Mac installer outcomes/failures, and update-check failure causes:** Mention
+  hidden .farhelm-spares checkout folders in local and remote uninstall output without deleting them, distinguish
+  same-version Mac reinstalls from real updates, make failed Mac installer runs say honestly whether Farhelm still opens
+  and what to fix next, and include the concrete cause and next step when a desktop update check fails. Effort:
+  `efforts/user-experience-tweaks.md`. Plan: `plans/queue/uninstall-and-updater-diagnostics.md`.
+
+- **Prompt-file line endings, duplicate-supervisor refusal, and listing timeout advice.** Normalize Windows (`\r\n`) and
+  bare `\r` line endings when reading `--prompt-file` input so saved files are not rejected as control characters,
+  refuse a second `farhelm supervisor run` in one plain line without read-only noise or an obsolete spec-file citation,
+  and give timed-out read-only agent listings retry-safe advice instead of warning about repeating the request. Effort:
+  `efforts/user-experience-tweaks.md`. Plan: `plans/queue/agent-cli-errors-and-help.md`.
+
+- - **Support Home, End, and type-ahead navigation in menus and dropdowns**: Make unmodified Home and End work
+    consistently across all standard open menus and choice dropdowns (keeping End on the last tab row rather than its
+    Close button in the all-tabs list and keeping explanation scrolling in prompt setting menus), and let keyboard users
+    jump to choice dropdown options by typing their leading characters. Effort: `efforts/user-experience-tweaks.md`.
+    Plan: `plans/queue/shared-menu-keyboard-nav.md`.
+
+- - **Distinguish waiting approval headers and show friendly environment names.** Include the asking session and a short
+    labelled target alongside the action and host on collapsed waiting approval headers (with complete session IDs in
+    accessible text), and name session-owned sandboxes and containers with their friendly environment labels on hover
+    cards and unavailable-host card explanations — and alongside their exact resource name or alias on approval
+    requesting hosts (restarting the 700 ms answer pause if the displayed host label changes), bulk confirmations,
+    Replace/Replace with/Restart with skip-permissions questions, and Notifications. Effort:
+    `efforts/user-experience-tweaks.md`. Plan: `plans/queue/approval-waiting-headers.md`.
+
+- - **Name the default microphone and warn before the ten-minute dictation cap.** Show the active macOS default
+    microphone's name in the dictation pill (reflecting the input opened after permission), microphone menu, and
+    Settings while keeping the device separately pinnable; highlight elapsed time in amber with the 10:00 limit during
+    the final minute (keeping Cancel and Send stationary and preserving the narrow compact layout); and note the
+    ten-minute limit in Settings help. Effort: `efforts/user-experience-tweaks.md`. Plan:
+    `plans/queue/voice-dictation-cap-and-mic.md`.
+
 ## Linux support
 
 - **Tunnels from remote sessions on Linux.** The desktop app opens Cmd/Ctrl-click tunnels (and approval cards' Tunnel
