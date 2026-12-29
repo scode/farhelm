@@ -13,9 +13,6 @@ consequences.
 
 ## Highest priority: security or data loss
 
-- [`rename-reverts-status-loss.md`](rename-reverts-status-loss.md) — With Skip enabled, a late rename reply can let
-  Delete stop a running agent without the required question after Farhelm loses its status.
-
 - [`cross-project-pending-host-name.md`](cross-project-pending-host-name.md) — A rare name collision after forgetting a
   host can delete that old sandbox and its sessions while leaving the intended sandbox untracked.
 

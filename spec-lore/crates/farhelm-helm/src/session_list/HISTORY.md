@@ -99,3 +99,7 @@ nothing here is a current rule.
 - 2026-12-27 (R-PR742, R-DGZFS) A later launch of a directly integrated agent awaiting its first state is a third cause
   of authoritative unknown. A provisional reply would leave the backup's status on screen. This case clears as soon as
   the agent reports, without restarting the supervisor.
+- 2026-12-29 (R-PR742, R-DGZFS) A late rename can carry a status sampled before the supervisor reported permanent status
+  loss. A provisional mutation reply now keeps that mark so Delete and Replace still ask before stopping a session. A
+  provisional listing can clear the mark after a supervisor restart. Source is the 2026-12-28 triage decision on
+  `rename-reverts-status-loss.md`.

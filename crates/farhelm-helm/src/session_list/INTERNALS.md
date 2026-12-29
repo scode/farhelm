@@ -41,8 +41,9 @@ Rules for changing the session cache, the list builder (`crates/farhelm-helm/src
   never moves backward.
 - R-FPCJ7: Old helm cache JSON without the work-start field is not migrated: its decode default and the creation-time
   fallback apply until an authoritative refresh.
-- R-DGZFS: A mutation reply's provisional `unknown` status preserves the cached status, restart and background work
-  flags and the failed run's identity on a direct Error. An authoritative `unknown` replaces them (R-PR742).
+- R-DGZFS: A mutation reply's provisional `unknown` status preserves the cached status, a cached authoritative `unknown`
+  mark, restart and background work flags and the failed run's identity on a direct Error. An authoritative `unknown`
+  replaces them (R-PR742).
 - R-2WM17: A write that keeps a definite status over `unknown` wakes that host's refresh, after the write's epoch bump.
 
 **Building the list**
@@ -282,13 +283,18 @@ This applies when recording a mutation reply. Create replies and a terminal's Re
 `unknown`: it means "not yet known" (the terminal exists but the agent's exec inside it has not been observed), not "not
 running". List and rename replies, and a direct agent's Restart reply, compute a fresh status, which can be a
 provisional `unknown` too, as while a direct agent's new runtime is still connecting (R-N0Z5E). No provisional `unknown`
-overwrites a definite status, its `restart_settling`, `has_background_work` and `background_work_unknown` flags or a
-direct Error's failed run. Only an authoritative `unknown` does (R-PR742). Keeping a direct Error also keeps the failed
-run that produced it. Substituting the identity of a Restart's new run could authorize stopping that run from the
-previous one's Error.
+mutation reply overwrites a definite status, its `restart_settling`, `has_background_work` and `background_work_unknown`
+flags, a direct Error's failed run, or a cached authoritative `unknown` mark. Only a definite status or an authoritative
+`unknown` replaces them all. A whole-host listing carrying provisional `unknown` clears only a cached authoritative
+`unknown` mark while still keeping a cached definite status and its flags (R-PR742). Keeping a direct Error also keeps
+the failed run that produced it. Substituting the identity of a Restart's new run could authorize stopping that run from
+the previous one's Error.
 
 enforced_by: test:crates/farhelm-helm/src/session_cache.rs::only_a_provisional_unknown_keeps_the_previous_status,
 test:crates/farhelm-helm/src/session_cache.rs::provisional_reply_preserves_background_work_and_gaps,
+test:crates/farhelm-helm/src/session_cache.rs::only_a_provisional_mutation_keeps_cached_authoritative_unknown,
+test:crates/farhelm-helm/src/store.rs::a_late_rename_preserves_durable_status_loss_until_a_provisional_listing,
+test:crates/farhelm-helm/src/manager.rs::a_late_rename_preserves_identity_less_status_loss_until_a_provisional_listing,
 test:crates/farhelm-helm/src/store.rs::an_authoritative_unknown_replaces_a_cached_exit_through_both_writers,
 test:crates/farhelm-helm/src/sessions_tests.rs::a_reply_carrying_unknown_never_erases_a_known_status
 

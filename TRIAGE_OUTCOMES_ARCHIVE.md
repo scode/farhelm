@@ -85968,3 +85968,24 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: change `tptqxkyouurqxzqzlurtnovzmqzmznwy`, bookmark
   `plan/quit-tunnel-warning-timer/03-first-uncovered-frame-discard-flip`,
   [#7267](https://github.com/scode/farhelm/pull/7267/changes).
+
+## rename-reverts-status-loss.md
+
+- Outcome: `fix spec+code`
+- Assessment: Confirmed on main (`2f226eacb`) by reading
+  `crates/farhelm-supervisor/src/service/handlers.rs:515-520, 2830-2899`,
+  `crates/farhelm-helm/src/sessions.rs:4446-4460`, `manager.rs:2998-3157`, `store.rs:11649-11652`,
+  `session_cache.rs:141-195` (`retain_provisional_status` copies status/background flags but omits
+  `unknown_authoritative`), and `crates/gui/farhelm-gui/src/session_list/delete.rs:422-460`, not reproduced. A delayed
+  rename reply sampled while status was provisional `Unknown` can commit after a concurrent session-list refresh reports
+  permanent status loss (`unknown_authoritative: true`), clearing the flag until the next refresh and letting Delete or
+  Replace run unconfirmed with Skip session confirmations on. Bucket: `highest`.
+- Decision: Maintainer chose "Preserve the permanent status-loss mark across late rename replies" (`fix spec+code`) on
+  2026-12-28. Keep the fix small and simple; update `crates/farhelm-helm/src/session_list/CONTRACT.md` R-PR742.
+- Completion criteria: Preserve `unknown_authoritative` when merging same-connection provisional-`Unknown` mutation
+  replies in both durable and in-memory helm session caches (or avoid overwriting status on title-only rename updates),
+  while still clearing it on a fresh supervisor restart per R-A2A3P. Update R-PR742 and add tests covering both cache
+  paths and supervisor restart.
+- Execution: change `kzklqkmonsyqwxkstqsxuopxsqrrvlzn`, bookmark
+  `plan/rename-preserves-status-loss/01-preserve-unknown-authoritative-on-mutation-merge`,
+  [#7274](https://github.com/scode/farhelm/pull/7274/changes).
