@@ -174,11 +174,14 @@ parts it implements; this file holds the boundary facts and the gaps a caller or
 - R-GR8HA: The guarded Replace answer reads the source's title and directory from the session's current entry when
   answered, also while a filter leaves the open session's row out (R-4J40Y): a concurrent rename can carry over, and the
   directory stays fixed for that session.
-- R-WCVME: If, before a one-time, permanent or guarded answer to Replace's YOLO question, the helm no longer lists or
+- R-WCVME: While Replace's inline YOLO question is open on a chat session, its prompt box stays read-only with a Cancel
+  action beside it that cancels the question and unlocks editing (busy while an answer's host write is in flight,
+  R-GYPW2). If, before a one-time, permanent or guarded answer to Replace's YOLO question, the helm no longer lists or
   carries the source (a filter alone does not remove the open session, R-4J40Y), the source moves to another host, its
-  saved launch changes or it gains draft or recovery text covered by R-WP6AH that the user was not warned about, the
-  desktop sends no Replace and records the note asking the user to choose Replace again; a permanent answer checks this
-  before it saves the host setting (accepted gap for a source that is no longer listed in detail).
+  saved launch changes or it gains a draft or a failed or unconfirmed message recovery copy (R-WP6AH) the user was not
+  warned about, the desktop sends no Replace and asks the user to choose Replace again. A permanent answer checks before
+  and after saving the host setting. Report a saved change with any Replace failure (timeout and unlisted-source cases
+  in detail).
 - R-GX1XF: The desktop app's Replace with sends no `intent_key`.
 - R-HTBMC: A single ordinary Delete from a row, the header or its shortcut can ask once on either override marker, even
   when the first question was skipped. Keep the refusal. Ask only if the user hasn't moved on and the session still
@@ -635,6 +638,11 @@ test:lifecycle_tests.rs::a_moved_yolo_questions_guarded_answer_sends_the_frozen_
 
 ### R-WCVME: A source that changed before the answer gets a note, not a Replace
 
+The read-only prompt box (R-DEXZZ) prevents typing a new draft while the question waits. A message already sent can
+still fail or go unconfirmed. Check each recovery copy against what the original warning covered, including the initial
+message and interrupted queued prompts (R-WP6AH). A warning about an earlier draft or another recovery copy never covers
+a new one. Cancelling the question leaves no refusal note.
+
 A permanent answer checks again after the host has saved the setting. Because the listing can lag behind the host, the
 one-time and the permanent answer also send the launch that the question showed, and the helm refuses the Replace, with
 nothing created, if the session's launch on the host differs (`crates/farhelm-helm/src/sessions/INTERNALS.md`, R-QT4W7).
@@ -645,6 +653,8 @@ setting, and a later failure in the notices bell does not mention it. Accepted g
 session nor has it open, that message is not shown, and only the host's settings show the saved change.
 
 enforced_by: test:lifecycle_tests.rs::an_answer_leaves_a_note_if_the_source_left_the_listing,
+test:lifecycle_tests.rs::yolo_answers_recheck_each_recovery_source,
+test:lifecycle_tests.rs::replace_yolo_cancel_from_chat, test:lifecycle_tests.rs::replace_yolo_busy_cancel,
 test:lifecycle_tests.rs::a_new_draft_refuses_an_unwarned_replace_and_its_yolo_retry,
 test:lifecycle_tests.rs::a_moved_yolo_questions_guarded_answer_sends_the_frozen_replace_once,
 test:lifecycle_tests.rs::an_approving_answer_sends_nothing_once_the_source_changed,

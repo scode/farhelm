@@ -80,7 +80,9 @@ links are found and followed.
   (R-2ZY9Q). An open form (R-YC4WY) is one more named stop that scrolls, with its steps, text field and buttons as
   ordinary stops. Page Up, Page Down, Home and End scroll the upload strip from Copy and Dismiss (R-4QMTF). Queue adds
   one stop after the editor and answers during a steerable turn. A consequential review opens with focus in its
-  scrolling body.
+  scrolling body. While Replace's inline YOLO confirmation waits, its status row's Cancel button adds one stop in the
+  prompt area before the draft's attachment chips and read-only editor (or after an open form when a form stands in the
+  editor's place, R-DEXZZ).
 
 **The slash-command menu**
 
@@ -739,16 +741,22 @@ line. With neither up it leaves the transcript a compact line (17 px) and the sl
 to one line. Where even that line doesn't leave so much, the transcript yields before the draft or Queue does.
 
 GPUI orders tab stops as they are drawn. From the prompt editor, Shift+Tab (repeated as needed) passes any attachment
-buttons, the "Missing attachments" stop while that reminder shows (R-A70GF) and any permission buttons in the tab order,
-then the "Permission details" stop when a request is pending, the voice indicator's controls while it shows, and the
-upload strip's buttons and stop while they show, before reaching "Transcript". This works even with the slash-command
-menu open. Plain Tab from the editor then completes the highlighted row (R-Y35VV, R-51AQN). With several permission
-choices listed, it completes only one the user picked. With the menu closed and no composition in progress, plain Tab
-from the editor visibly focuses the first answer on an uncovered permission bar, even on macOS and during the answer
-guard. This is local to the chat. Further presses walk the answers, then continue past the editor so Tab cannot trap the
-user in the bar. With no answers, or after the last one, go to Queue when shown, then to the named scroll stop for the
-escaped copy of the draft (R-67S0N) when shown, otherwise to whatever the window draws next. Return focus to the editor
-on Queue or when a focused Queue disappears at turn end.
+buttons, Replace's Cancel button while YOLO confirmation waits, the "Missing attachments" stop while that reminder shows
+(R-A70GF) and any permission buttons in the tab order, then the "Permission details" stop when a request is pending, the
+voice indicator's controls while it shows, and the upload strip's buttons and stop while they show, before reaching
+"Transcript". This works even with the slash-command menu open. Plain Tab from the editor then completes the highlighted
+row (R-Y35VV, R-51AQN). With several permission choices listed, it completes only one the user picked. With the menu
+closed and no composition in progress, plain Tab from the editor visibly focuses the first answer on an uncovered
+permission bar, even on macOS and during the answer guard. This is local to the chat. Further presses walk the answers,
+then continue past the editor so Tab cannot trap the user in the bar. With no answers, or after the last one, go to
+Queue when shown, then to the named scroll stop for the escaped copy of the draft (R-67S0N) when shown, otherwise to
+whatever the window draws next. Return focus to the editor on Queue or when a focused Queue disappears at turn end.
+
+In forward Tab order put Replace's Cancel button in `prompt_area` before the read-only editor and its attachment chips.
+The chips keep their Tab stops even while unavailable (`.busy(true)`) so the keyboard can still scroll `chip_list`
+(R-1S9PD). When an engaged form takes the editor's place, put Cancel after the form. Activating Cancel returns focus to
+the editor or the engaged form. If Cancel disappears while focused, follow R-40VYY to recover focus (R-8GH0R). On a
+closed session focus goes to the transcript. An inert view keeps no focus.
 
 On a closed surface the read-only draft is a named stop whenever it is drawn, short text included. It comes after the
 attachment chips and before Copy draft. An inert surface draws neither.
@@ -772,6 +780,10 @@ On a consequential review, put focus on the scrolling part so an extra Enter aft
 Submit stays reachable by Tab. The pinned subagent rows introduce no new tab stops.
 
 enforced_by: test:tests/draft_kind.rs::an_ended_draft_scrolls_and_copies_the_original_text,
+test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::replace_yolo_cancel_from_chat,
+test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::replace_yolo_cancel_after_form,
+test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::replace_yolo_row_cancel_restores_chat,
+test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::replace_yolo_cancel_loses_its_chat,
 test:tests/questions.rs::consent_requires_a_choice_and_an_explicit_submit, test:tests.rs::queue_is_a_busy_turn_action,
 test:tests.rs::a_closed_surfaces_chips_are_hidden_while_it_is_inert,
 test:tests/questions.rs::the_buttons_stay_in_view_whatever_the_form_holds,

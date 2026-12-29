@@ -42,6 +42,8 @@
 //! interrupted card (`session_pane/card.rs`), inline and without the quoted title. Each names its [`Surface`], which
 //! decides where a YOLO question for its Replace shows.
 
+use std::rc::Rc;
+
 use farhelm_helm_client::{ApiPath, Method, PathError};
 use farhelm_proto::notices::LateAction;
 use farhelm_proto::session_requests::{CreateSessionBody, ReplaceSessionBody};
@@ -67,6 +69,8 @@ use crate::{local_state, session};
 pub(crate) enum ReplaceLock {
     InFlight,
     TimedOut,
+    /// The question itself controls when its Cancel buttons are available.
+    YoloQuestion,
 }
 
 /// Plain Replace, Replace with and even a queued bulk Replace hold the same
@@ -76,6 +80,9 @@ pub(crate) enum ReplaceLock {
 pub(crate) fn lock_state(key: &str, cx: &App) -> Option<ReplaceLock> {
     if in_flight(key, cx) {
         return Some(ReplaceLock::InFlight);
+    }
+    if replace_yolo::open(key, cx) {
+        return Some(ReplaceLock::YoloQuestion);
     }
     match outcome::current_line(key, cx)?.tone {
         Tone::ReplyBound(wait) if wait.action == LateAction::Replace => Some(ReplaceLock::TimedOut),
@@ -259,7 +266,7 @@ fn question(
 
 /// What the user's answer to the YOLO question adds to the Replace that is then sent again.
 ///
-/// Kept beside [`Sent`] rather than in it: a question freezes the `Sent` of the refused Replace, a small `Copy` value,
+/// Kept beside [`Sent`] because a question freezes the `Sent` of the refused Replace,
 /// while these belong to one answer.
 pub(super) enum YoloAnswer {
     /// Start the source's saved launch in YOLO mode, once or for good.
@@ -427,13 +434,13 @@ pub(crate) fn confirm(frozen: Frozen, window: &mut Window, cx: &mut App) {
 
 /// A YOLO answer can outlive the batch that prompted it. Keep the original guard and batch marker here so
 /// the retry still has both after the batch clears its marks.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(crate) struct Sent {
     guard: DeleteGuard,
     bulk: bool,
     /// The permission question cannot authorize a new loss. A draft or the only copy of a
     /// failed message can appear between the original request and the YOLO answer.
-    pub(super) had_draft: bool,
+    pub(super) baseline: Rc<crate::drafts::ReplacementLoss>,
     /// Where to draw the question if the host asks for YOLO consent.
     pub(super) surface: Surface,
     /// Which press to count focus movement from, including across a host setting write.
@@ -447,7 +454,7 @@ impl Sent {
         Self {
             guard,
             bulk: false,
-            had_draft: false,
+            baseline: Rc::default(),
             surface,
             mark,
         }
@@ -466,7 +473,7 @@ pub(crate) fn send(
     cx: &mut App,
 ) {
     let sent = Sent {
-        had_draft: crate::drafts::replacement_loss(key, cx),
+        baseline: Rc::new(crate::drafts::replacement_baseline(key, cx)),
         ..Sent::single(guard, surface, Mark::take(cx))
     };
     send_as(key, sent, None, window, cx);
@@ -558,7 +565,7 @@ pub(super) fn start(
         bulk: true,
         // The batch checks queued rows for a new draft before dispatch. Keep that decision
         // through any later YOLO question, just as for an individual Replace.
-        had_draft: crate::drafts::replacement_loss(key, cx),
+        baseline: Rc::new(crate::drafts::replacement_baseline(key, cx)),
         surface: Surface::Row,
         mark,
     };

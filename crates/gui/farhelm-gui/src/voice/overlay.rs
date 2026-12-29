@@ -137,7 +137,10 @@ impl Refusal {
             Self::AgentEnded => "Restart the agent first".to_owned(),
             Self::Disconnected => "Wait for Farhelm to reconnect, or resume the host".to_owned(),
             Self::Full => crate::direct_agent::view::slots_full(),
-            Self::Replacing => "Wait for Replace to finish. This chat is read-only.".to_owned(),
+            Self::Replacing => {
+                "The session's prompt box is read-only until Replace finishes or is canceled."
+                    .to_owned()
+            }
         }
     }
 

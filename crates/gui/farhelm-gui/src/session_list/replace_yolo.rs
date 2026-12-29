@@ -57,8 +57,8 @@
 //! - **One UI session, and pruned once closed.** The questions are kept with the UI session they were asked under and
 //!   are neither drawn nor open under another; the next question asked after a reset, or the list's next frame, starts
 //!   the map over. A reset drops the host write's reply, so a question in flight then would otherwise stay open,
-//!   refusing its session's actions, for good. A closed question draws nothing and refuses nothing, and the next
-//!   question asked prunes it.
+//!   refusing its session's actions, for good. The prompt notifies the question store when an answer starts or
+//!   settles. The store drops closed questions and wakes the chat and voice notice even when the row is offscreen.
 //!
 //! NOTE: A question about a session that is not open waits unseen while the sidebar does not draw its row, as any refusal
 //! on that row would. Opening the session shows it.
@@ -114,6 +114,8 @@ pub(crate) enum Surface {
 struct Asked {
     surface: Surface,
     question: Inline<YoloAsk>,
+    /// Even a row scrolled offscreen must release the editor on cancellation.
+    _changes: gpui::Subscription,
     reveal: u8,
 }
 
@@ -139,10 +141,9 @@ fn asked<'a>(key: &str, cx: &'a App) -> Option<&'a Asked> {
     questions.asked.read(cx)?.get(key)
 }
 
-/// Change the current UI session's questions with `change`, after starting them over if they were kept for another
-/// UI session and pruning the closed ones, and redraw whoever draws them.
-fn update(cx: &mut App, change: impl FnOnce(&mut HashMap<String, Asked>)) {
-    let questions = match cx.try_global::<Kept>().and_then(|kept| kept.0.clone()) {
+/// A chat or a recording notice can start observing before the first Replace.
+fn questions(cx: &mut App) -> Entity<Questions> {
+    match cx.try_global::<Kept>().and_then(|kept| kept.0.clone()) {
         Some(questions) => questions,
         None => {
             let questions = cx.new(|_| Questions {
@@ -151,14 +152,22 @@ fn update(cx: &mut App, change: impl FnOnce(&mut HashMap<String, Asked>)) {
             cx.set_global(Kept(Some(questions.clone())));
             questions
         }
-    };
-    questions.update(cx, |questions, cx| {
-        let asked = questions.asked.current(cx);
-        // A closed question draws nothing and refuses nothing, so it goes at the next change.
-        asked.retain(|_, asked| asked.question.is_open(cx));
-        change(asked);
-        cx.notify();
-    });
+    }
+}
+
+/// Controls that depend on a question without drawing it need both busy and closure notifications.
+pub(crate) fn observe<V: 'static>(
+    cx: &mut gpui::Context<V>,
+    changed: impl Fn(&mut V, &mut gpui::Context<V>) + 'static,
+) -> gpui::Subscription {
+    let questions = questions(cx);
+    cx.observe(&questions, move |view, _, cx| changed(view, cx))
+}
+
+/// The chat can show the question's Cancel even when the row is offscreen.
+pub(crate) fn open_question<'a>(key: &str, cx: &'a App) -> Option<&'a Inline<YoloAsk>> {
+    let question = &asked(key, cx)?.question;
+    question.is_open(cx).then_some(question)
 }
 
 /// `key`'s question for drawing on `surface`, if it shows there (R-1QBY8). `row_listed` says whether the sidebar draws
@@ -192,7 +201,7 @@ pub(crate) fn shown(
 /// permanent answer has not succeeded. While it is, the session's other lifecycle actions are refused (see the module
 /// docs). Read from the prompt's own `Inline::is_open`, not from whether an entry is kept: entries go only once closed.
 pub(crate) fn open(key: &str, cx: &App) -> bool {
-    asked(key, cx).is_some_and(|asked| asked.question.is_open(cx))
+    open_question(key, cx).is_some()
 }
 
 /// The key of a row whose question took focus and still needs scrolling into view, counting this frame against it.
@@ -267,7 +276,7 @@ pub(crate) fn ask(
     let expected_incarnation = host_view.map(|host| host.incarnation);
     let shown = Rc::new(ShownSource {
         key: source.to_owned(),
-        had_draft: sent.had_draft,
+        baseline: sent.baseline.clone(),
         host,
         host_name: host_name.clone(),
         launch,
@@ -300,7 +309,7 @@ pub(crate) fn ask(
             };
             replace::send_after_yolo_question(
                 &sending.key,
-                sent,
+                sent.clone(),
                 mark,
                 answer,
                 window.window_handle(),
@@ -324,15 +333,24 @@ pub(crate) fn ask(
     } else {
         0
     };
-    update(cx, |asked| {
-        asked.insert(
+    questions(cx).update(cx, |questions, cx| {
+        let changes = question.observe(cx, |questions, cx| {
+            questions
+                .asked
+                .current(cx)
+                .retain(|_, asked| asked.question.is_open(cx));
+            cx.notify();
+        });
+        questions.asked.current(cx).insert(
             source.to_owned(),
             Asked {
                 surface,
                 question,
+                _changes: changes,
                 reveal,
             },
         );
+        cx.notify();
     });
     true
 }
@@ -340,7 +358,7 @@ pub(crate) fn ask(
 /// The source as its question shows it, which is what an answer covers.
 struct ShownSource {
     key: String,
-    had_draft: bool,
+    baseline: Rc<crate::drafts::ReplacementLoss>,
     host: i64,
     host_name: HostText,
     launch: SessionLaunch,
@@ -350,7 +368,7 @@ struct ShownSource {
 /// filter that leaves the open session's row out does not count as a change, since the helm still carries that
 /// session's entry (R-4J40Y). The one check behind every answer that starts a session (R-WCVME).
 fn as_asked<'a>(shown: &ShownSource, cx: &'a App) -> Option<&'a SessionRow> {
-    if !shown.had_draft && crate::drafts::replacement_loss(&shown.key, cx) {
+    if crate::drafts::has_unwarned_replacement_loss(&shown.key, &shown.baseline, cx) {
         return None;
     }
     session::current_store(cx)?

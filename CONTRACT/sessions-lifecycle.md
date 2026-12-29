@@ -24,9 +24,10 @@ the environments-sandbox-sessions and environments-containers parts.
 - R-NJQ00: A pending Stop, Restart, Replace or Delete does not block opening other sessions, marking, clearing marks, or
   acting on other sessions.
 - R-DEXZZ: While a session has an open lifecycle confirmation or pending request, another lifecycle action, New terminal
-  or Clone on it is refused; opening it stays possible, even while its Delete is pending. While Replace runs or has
-  timed out waiting for the host, the source chat's prompt box stays read-only with its text copyable and a short note
-  explaining why.
+  or Clone on it is refused; opening it stays possible, even while its Delete is pending. While Replace runs, has timed
+  out waiting for the host or waits for inline YOLO confirmation, the source chat's prompt box stays read-only with its
+  text copyable and a short note explaining why. While YOLO confirmation waits, offer Cancel beside the box to unlock
+  editing (busy while an answer is in flight, R-GYPW2).
 - R-FYHV7: Lifecycle actions and their results survive switching sessions. A failure or partial result shows on the
   source row and at the top when reopened. Past the 20-second host reply bound, a neutral waiting line shows there until
   the action settles (exceptions in detail). Failures and unconfirmed outcomes of plain Stop, Restart, Rename, Replace
@@ -204,7 +205,13 @@ Ctrl+C or send. Other sessions stay usable (R-NJQ00).
 Explain the wait in a short, calm note directly above the box. Reaching the 20-second host reply bound changes the note
 to explain the timeout. Keep the box read-only for as long as Replace's waiting line lasts (R-FYHV7).
 
-enforced_by:
+Keep the box read-only through Replace's inline YOLO question (R-1QBY8). Say what Replace is waiting for and put a
+compact Cancel button beside that note. It cancels the same question shown on the row, header or card. Cancelling from
+any of those places restores editing immediately without a refusal note. Cancel is busy and unavailable while the host
+saves a permanent answer (R-GYPW2).
+
+enforced_by: test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::replace_yolo_row_cancel_restores_chat,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_replace_cancelling_yolo_on_the_row_restores_send_from_a_gone_session,
 test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::replace_locks_only_its_chat_across_switches_until_a_late_failure,
 test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::bulk_replace_locks_a_queued_session_before_dispatch,
 test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::a_timed_out_replace_with_settles_its_row_before_the_launcher_returns,

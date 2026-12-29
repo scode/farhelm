@@ -5632,11 +5632,9 @@ mod voice {
         }
     }
 
-    /// A recording whose session is gone can only be sent through the window notice.
-    /// It must follow the open chat's Replace even without a new listing or a tab switch.
-    #[gpui::test]
-    fn voice_replace_disables_send_from_a_gone_session(cx: &mut TestAppContext) {
-        let (cx, _view, _mic, _agent, mut helm, mut transfers) = live_chat(cx);
+    /// The complete listing in `live_chat` proves this recording's session is gone.
+    /// Check that its notice offers to send to the open chat before Replace changes that.
+    fn gone_recording(cx: &mut VisualTestContext) -> (recordings::RecordingId, String, Vec<u8>) {
         let (id, wav) = cx.update(|_, cx| {
             let (id, wav) = recordings::six_seconds("gone", "Listen.", cx);
             recordings::keep(id, Stopped::Switched, cx);
@@ -5645,6 +5643,15 @@ mod voice {
         settle(cx);
         let button = format!("voice-notice-send-a-{id}");
         assert!(!node(&frame(cx), &button).unwrap().disabled);
+        (id, button, wav)
+    }
+
+    /// A recording whose session is gone can only be sent through the window notice.
+    /// It must follow the open chat's Replace even without a new listing or a tab switch.
+    #[gpui::test]
+    fn voice_replace_disables_send_from_a_gone_session(cx: &mut TestAppContext) {
+        let (cx, _view, _mic, _agent, mut helm, mut transfers) = live_chat(cx);
+        let (id, button, wav) = gone_recording(cx);
         let replace = replace_chat(cx, &mut helm);
         assert!(node(&frame(cx), &button).unwrap().disabled);
         let words = kept_notices(cx);
@@ -5661,6 +5668,33 @@ mod voice {
         settle(cx);
         assert!(!node(&frame(cx), &button).unwrap().disabled);
         assert!(!kept_notices(cx)[0].contains("Replace"));
+        press_notice(cx, "send");
+        assert_eq!(one_upload(&mut transfers), ("a".to_owned(), wav));
+    }
+
+    /// The helm has already replied when the YOLO question opens. The notice must keep
+    /// Send disabled until the user cancels on the row, then offer it again without
+    /// waiting for another reply or a change of session.
+    #[gpui::test]
+    fn voice_replace_cancelling_yolo_on_the_row_restores_send_from_a_gone_session(
+        cx: &mut TestAppContext,
+    ) {
+        use crate::session_list::lifecycle_tests::{drawn_inside, refuse_for_yolo};
+
+        let (cx, _view, _mic, _agent, mut helm, mut transfers) = live_chat(cx);
+        let (_, button, wav) = gone_recording(cx);
+        let replace = replace_chat(cx, &mut helm);
+        refuse_for_yolo(&mut helm, cx, replace);
+        assert!(drawn_inside(cx, "prompt-cancel", "session-item-a"));
+        assert!(node(&frame(cx), &button).unwrap().disabled);
+        assert!(kept_notices(cx)[0].contains("Replace"));
+
+        click(cx, "prompt-cancel");
+        settle(cx);
+        assert!(!cx.update(|_, cx| crate::session_list::replace_yolo::open("a", cx)));
+        assert!(!node(&frame(cx), &button).unwrap().disabled);
+        assert!(!kept_notices(cx)[0].contains("Replace"));
+        assert!(transfers.take().is_empty());
         press_notice(cx, "send");
         assert_eq!(one_upload(&mut transfers), ("a".to_owned(), wav));
     }

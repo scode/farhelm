@@ -51,10 +51,6 @@ consequences.
   A file upload finishing while the user composes text after a returned /clear message can make Enter start a new
   conversation after the user cancels composition. That can erase other undelivered prompts.
 
-- [`trailing-earlier-draft-consent-covers-completely.md`](trailing-earlier-draft-consent-covers-completely.md) — After
-  confirming loss of a draft, the user can clear it and compose another before answering the permission question. That
-  answer can discard the new writing without a fresh loss warning.
-
 ## High priority: material UX degradation
 
 - [`cjk-punctuation-joins-printed-links.md`](cjk-punctuation-joins-printed-links.md) — `URLS` and `SENTENCE_END`

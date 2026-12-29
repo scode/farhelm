@@ -2252,6 +2252,109 @@ fn answer_requests(fake: &mut FakeHelm) -> Vec<String> {
     found
 }
 
+/// Dispatch b's Replace after seeing the loss warning. Leave the request out so the test can distinguish
+/// consent at dispatch from a fresh snapshot taken when the YOLO refusal comes back.
+fn replace_warned_chat(fake: &mut FakeHelm, cx: &mut VisualTestContext) -> u64 {
+    choose(cx, "session-menu-b", "session-menu-replace");
+    assert!(texts(cx).iter().any(|line| line.contains("unsent draft")));
+    test_support::click(cx, "prompt-confirm");
+    let [(id, path, _)] = &pending(fake)[..] else {
+        panic!("expected one Replace");
+    };
+    assert_eq!(path, "/api/sessions/b/replace");
+    *id
+}
+
+/// A loss warning covers only the messages at risk when Replace starts. More can arrive even in a read-only chat.
+/// Each approving YOLO answer must refuse a new recovery copy, and Stop asking must check both before and
+/// after saving the setting. Once the user confirms a fresh warning, those same messages allow the write.
+#[gpui::test]
+fn yolo_answers_recheck_each_recovery_source(cx: &mut TestAppContext) {
+    use crate::drafts;
+    use farhelm_proto::direct_agent::{QueuedPrompt, queued_prompt_bytes};
+
+    let b = session("b")
+        .agent_kind("codex-direct")
+        .status(json!({"state": "interrupted"}));
+    let mut launch = b.entry().value["launch"].take();
+    launch["selection"]["harness"] = json!("codex-direct");
+    let rows = [(session("a"), 0), (b.launch(launch), 0)];
+    let (mut fake, cx) = open_main(cx, snapshot(&rows, false));
+    assert_eq!(selected(cx).as_deref(), Some("a"));
+    pending(&mut fake);
+    let waiting = cx.update(|_, cx| {
+        let mut draft = drafts::PromptDraft::default();
+        draft.draft.text = "unfinished".into();
+        drafts::keep_prompt("b", draft, cx);
+        drafts::waiting("b", cx)
+    });
+    let queue = |id: &str| {
+        waiting.borrow_mut().replace_messages(&[QueuedPrompt {
+            prompt_id: id.into(),
+            text: "private return".into(),
+            attachments: vec![],
+            recordings: vec![],
+            checkpoint_bytes: queued_prompt_bytes("private return", &[], &[], Some(id)),
+        }]);
+    };
+    let reject = |fake: &mut FakeHelm, cx: &mut VisualTestContext, answer: &'static str| {
+        assert_eq!(label_of(cx, "session-outcome-b"), None);
+        assert!(drawn(cx, answer));
+        test_support::click(cx, answer);
+        test_support::settle(cx);
+        assert!(answer_requests(fake).is_empty(), "{answer}");
+        assert!(!drawn(cx, answer));
+        assert_eq!(label_of(cx, "session-outcome-b").as_deref(), Some(CHANGED));
+    };
+
+    // The first warning covered only a draft. The interrupted queue arrives before the YOLO question.
+    let id = replace_warned_chat(&mut fake, cx);
+    queue("first");
+    refuse_for_yolo(&mut fake, cx, id);
+    reject(&mut fake, cx, "prompt-confirm");
+
+    // From here on the warning is for recovery alone. A send fails while the question waits.
+    cx.update(|_, cx| drafts::keep_prompt("b", drafts::PromptDraft::default(), cx));
+    let id = replace_warned_chat(&mut fake, cx);
+    refuse_for_yolo(&mut fake, cx, id);
+    assert!(drawn(cx, "prompt-alternative-0"));
+    cx.update(|_, cx| {
+        let outbox = drafts::outbox("b", cx);
+        assert!(!outbox.has_recovery(false));
+        outbox.refuse_before_draw();
+        assert!(outbox.has_recovery(false));
+    });
+    reject(&mut fake, cx, "prompt-alternative-0");
+
+    let id = replace_warned_chat(&mut fake, cx);
+    refuse_for_yolo(&mut fake, cx, id);
+    assert!(drawn(cx, PERMANENT_REPLACE_ANSWER));
+    cx.update(|_, cx| drafts::keep_initial("b", "launch message".into(), cx));
+    assert_eq!(waiting.borrow().initial().unwrap().0, "launch message");
+    reject(&mut fake, cx, PERMANENT_REPLACE_ANSWER);
+
+    // The interrupted queue can show the same message as refuse_before_draw's outbox entry.
+    // Seeing that ID from a second source must still let Stop asking write the setting.
+    let id = replace_warned_chat(&mut fake, cx);
+    refuse_for_yolo(&mut fake, cx, id);
+    queue("pending");
+    test_support::click(cx, PERMANENT_REPLACE_ANSWER);
+    let [write] = &fake.commands()[..] else {
+        panic!("only the host write is out");
+    };
+    assert_eq!(write.path, "/api/hosts/2/yolo-without-asking");
+    // A different ID with identical text during the write does require another warning.
+    assert_eq!(waiting.borrow().messages[0].prompt_id, "pending");
+    queue("second");
+    fake.reply(write.id, 200, Some(json!({})));
+    test_support::settle(cx);
+    assert!(answer_requests(&mut fake).is_empty());
+    assert_eq!(
+        label_of(cx, "session-outcome-b"),
+        Some(format!("{CHANGED}{NOW_ALLOWED}"))
+    );
+}
+
 /// a's permanent answer given, and its write of the host's setting out: the window, the fake and the write's id. For
 /// tests of what can still happen before the Replace goes.
 fn permanent_answer_out(cx: &mut TestAppContext) -> (FakeHelm, &mut VisualTestContext, u64) {
@@ -3953,4 +4056,299 @@ fn a_row_that_is_only_scrolled_away_keeps_its_yolo_question(cx: &mut TestAppCont
     assert!(!drawn(cx, "prompt-confirm"), "the question stayed with it");
     scroll_list(cx, px(-5_000.));
     assert!(drawn_inside(cx, "prompt-confirm", "session-item-s001"));
+}
+
+// ---- Cancelling a row's YOLO question from the open chat ------------------------------------------------------------
+
+use crate::direct_agent::view::{
+    COMPOSER_ID, DirectAgentView, REPLACE_CANCEL_ID as CANCEL, REPLACE_STATUS_ID as STATUS,
+};
+use farhelm_proto::direct_agent::DirectAgentOutput;
+
+const CHIP: &str = "direct-agent-chip-0";
+
+/// Start with b's attachment already on the host. Mount b only after saving the draft so
+/// its chip is a real keyboard stop between the editor and the new Cancel button.
+fn chat_awaiting_yolo(
+    cx: &mut TestAppContext,
+) -> (FakeHelm, gpui::Entity<MainView>, &mut VisualTestContext) {
+    let (mut fake, main, cx) = open_chats(cx);
+    let reach = std::rc::Rc::new(std::cell::Cell::new(crate::focus::TabReach::EveryControl));
+    test_support::follow(cx, &reach);
+    cx.update(|_, cx| {
+        crate::drafts::keep_prompt(
+            "b",
+            crate::drafts::PromptDraft {
+                attachments: vec![(
+                    crate::host_text::HostText::from_host("a.txt"),
+                    "/srv/a.txt".into(),
+                )],
+                ..Default::default()
+            },
+            cx,
+        );
+    });
+    test_support::click(cx, "session-row-b");
+    type_in_chat(&main, cx, "b", "x", "x");
+    choose(cx, "session-menu-b", "session-menu-replace");
+    assert!(texts(cx).iter().any(|line| line.contains("unsent draft")));
+    test_support::click(cx, "prompt-confirm");
+    let [(id, path, _)] = &pending(&mut fake)[..] else {
+        panic!("one Replace expected");
+    };
+    assert_eq!(path, "/api/sessions/b/replace");
+    assert!(!drawn(cx, CANCEL));
+    refuse_for_yolo(&mut fake, cx, *id);
+    assert!(drawn_inside(cx, "prompt-confirm", "session-item-b"));
+    assert_eq!(
+        label_of(cx, STATUS).as_deref(),
+        Some("Replace is waiting for YOLO confirmation. The prompt box is read-only.")
+    );
+    assert_eq!(label_of(cx, CANCEL).as_deref(), Some("Cancel"));
+    assert!(!chat_control(cx, CANCEL).disabled);
+    assert!(chat_control(cx, CHIP).disabled);
+    (fake, main, cx)
+}
+
+/// Read the state exposed to assistive technology. The fixture turns on GPUI's
+/// driver before the YOLO reply. Read the last frame so a test-triggered redraw
+/// can't hide a missed notification when the host write starts or finishes.
+fn chat_control(cx: &mut VisualTestContext, id: &str) -> gpui::DriverNode {
+    cx.update(|window, _| {
+        window
+            .driver_nodes()
+            .iter()
+            .find(|node| node.element_id.as_deref() == Some(id))
+            .cloned()
+            .unwrap_or_else(|| panic!("expected {id} in the chat"))
+    })
+}
+
+/// Start on the editor to make sure the busy chip stays reachable and Cancel is
+/// immediately before it, even while the permanent answer is saving.
+fn focus_chat_cancel(cx: &mut VisualTestContext) {
+    let editor = node_bounds(cx, COMPOSER_ID).center();
+    cx.simulate_click(editor, Modifiers::none());
+    test_support::settle(cx);
+    assert!(test_support::focus_in(cx, COMPOSER_ID));
+    for id in [CHIP, CANCEL] {
+        test_support::keys(cx, "shift-tab");
+        assert_eq!(focused_id(cx).as_deref(), Some(id));
+    }
+}
+
+/// The session row and the chat must agree on cancellation. No refusal replaces the
+/// question and the next letter goes into the same draft, with the attachment intact.
+fn assert_chat_cancelled(
+    fake: &mut FakeHelm,
+    main: &gpui::Entity<MainView>,
+    cx: &mut VisualTestContext,
+) {
+    assert!(!drawn(cx, "prompt-confirm"));
+    assert!(!drawn(cx, CANCEL));
+    assert_eq!(label_of(cx, STATUS), None);
+    assert_eq!(label_of(cx, "session-outcome-b"), None);
+    assert!(answer_requests(fake).is_empty());
+    assert!(!chat_control(cx, CHIP).disabled);
+    type_in_chat(main, cx, "b", "right y", "xy");
+}
+
+/// A second click can land on a button that has only just appeared. Ignore it, then
+/// allow either a fresh click or a keyboard activation to cancel and resume typing.
+#[gpui::test]
+fn replace_yolo_cancel_from_chat(mouse: &mut TestAppContext, keyboard: &mut TestAppContext) {
+    for (app, by_mouse) in [(mouse, true), (keyboard, false)] {
+        let (mut fake, main, cx) = chat_awaiting_yolo(app);
+        let at = node_bounds(cx, CANCEL).center();
+        test_support::click_again(cx, at);
+        assert!(drawn(cx, "prompt-confirm"));
+        focus_chat_cancel(cx);
+        test_support::keys(cx, "tab");
+        assert_eq!(focused_id(cx).as_deref(), Some(CHIP));
+        test_support::keys(cx, "tab");
+        type_in_chat(&main, cx, "b", "z enter", "x");
+        if by_mouse {
+            test_support::click(cx, CANCEL);
+        } else {
+            focus_chat_cancel(cx);
+            test_support::keys(cx, "enter");
+        }
+        assert_chat_cancelled(&mut fake, &main, cx);
+    }
+}
+
+/// The chat's second Cancel is outside the row question. Escape there
+/// must cancel Replace and return to typing in the same draft.
+#[gpui::test]
+fn replace_yolo_escape_from_chat_cancel(cx: &mut TestAppContext) {
+    let (mut fake, main, cx) = chat_awaiting_yolo(cx);
+    focus_chat_cancel(cx);
+    test_support::keys(cx, "escape");
+    assert_chat_cancelled(&mut fake, &main, cx);
+}
+
+/// Cancelling on the original row must release the mounted editor. Switching away
+/// and back would let an editor that only checks on mount pass.
+#[gpui::test]
+fn replace_yolo_row_cancel_restores_chat(cx: &mut TestAppContext) {
+    let (mut fake, main, cx) = chat_awaiting_yolo(cx);
+    test_support::click(cx, "prompt-cancel");
+    assert_eq!(test_support::last_label(cx, STATUS), None);
+    let editor = node_bounds(cx, COMPOSER_ID).center();
+    cx.simulate_click(editor, Modifiers::none());
+    test_support::settle(cx);
+    assert_chat_cancelled(&mut fake, &main, cx);
+}
+
+/// The currently mounted chat lets the test place an agent event exactly while
+/// the user is deciding what to do about Replace.
+fn waiting_chat(
+    main: &gpui::Entity<MainView>,
+    cx: &mut VisualTestContext,
+) -> gpui::Entity<DirectAgentView> {
+    cx.update(|_, cx| {
+        let (key, set) = main.read(cx).session_pane().read(cx).voice_set(cx).unwrap();
+        assert_eq!(key, "b");
+        set.read(cx).main().direct_agent().unwrap().clone()
+    })
+}
+
+/// An engaged agent question takes the editor's place. The next stop after its
+/// Submit is Replace's Cancel, and cancelling Replace must leave that question open
+/// and ready for input instead of focusing an editor the user can't see.
+#[gpui::test]
+fn replace_yolo_cancel_after_form(cx: &mut TestAppContext) {
+    use crate::direct_agent::question::tests::coffee;
+    use crate::direct_agent::view::question_dock::{DOCK_ACT_ID, DOCK_BODY_ID};
+
+    let (mut fake, main, cx) = chat_awaiting_yolo(cx);
+    let chat = waiting_chat(&main, cx);
+    cx.update(|_, cx| {
+        chat.update(cx, |chat, cx| {
+            chat.deliver_now(DirectAgentOutput::QuestionRequested(coffee("drink")), cx);
+        })
+    });
+    test_support::settle(cx);
+    test_support::click(cx, "direct-agent-question-answer");
+    assert_eq!(focused_id(cx).as_deref(), Some(DOCK_BODY_ID));
+    assert!(
+        frame(cx)
+            .iter()
+            .all(|node| node.element_id.as_deref() != Some(COMPOSER_ID))
+    );
+    let submit = format!("{DOCK_ACT_ID}-submit-");
+    for _ in 0..8 {
+        if focused_id(cx).is_some_and(|id| id.starts_with(&submit)) {
+            break;
+        }
+        test_support::keys(cx, "tab");
+    }
+    assert!(focused_id(cx).is_some_and(|id| id.starts_with(&submit)));
+    test_support::keys(cx, "tab");
+    assert_eq!(focused_id(cx).as_deref(), Some(CANCEL));
+    test_support::click(cx, CANCEL);
+    assert_eq!(focused_id(cx).as_deref(), Some(DOCK_BODY_ID));
+    assert!(!drawn(cx, "prompt-confirm"));
+    assert_eq!(label_of(cx, "session-outcome-b"), None);
+    assert!(answer_requests(&mut fake).is_empty());
+    test_support::click(cx, "direct-agent-question-minimize");
+    type_in_chat(&main, cx, "b", "right y", "xy");
+}
+
+/// Cancel shares the question's busy state. Failure re-enables it. Success removes
+/// it while focused, so focus must return to the still read-only editor until the
+/// second Replace itself settles. While busy, Escape dismisses the button's
+/// keyboard help without answering the question or moving focus.
+#[gpui::test]
+fn replace_yolo_busy_cancel(cx: &mut TestAppContext) {
+    let (mut fake, main, cx) = chat_awaiting_yolo(cx);
+    for status in [500, 200] {
+        test_support::click(cx, PERMANENT_REPLACE_ANSWER);
+        test_support::settle(cx);
+        let [write] = &fake.commands()[..] else {
+            panic!("only the host write is out");
+        };
+        assert_eq!(write.path, "/api/hosts/2/yolo-without-asking");
+        assert!(chat_control(cx, CANCEL).disabled);
+        test_support::click(cx, CANCEL);
+        assert!(drawn(cx, "prompt-confirm"));
+        focus_chat_cancel(cx);
+        test_support::keys(cx, "enter");
+        test_support::advance(cx, layers::HOVER_DELAY);
+        assert_eq!(
+            cx.update(|window, cx| layers::shown_tooltip(window, cx))
+                .map(|shown| shown.text.to_string()),
+            Some("Cancel Replace and unlock the prompt box".into())
+        );
+        test_support::keys(cx, "escape");
+        test_support::advance(cx, layers::HOVER_DELAY);
+        assert!(cx.update(|window, cx| layers::shown_tooltip(window, cx).is_none()));
+        assert!(chat_control(cx, CANCEL).disabled);
+        assert_eq!(focused_id(cx).as_deref(), Some(CANCEL));
+        assert!(answer_requests(&mut fake).is_empty());
+        if status == 500 {
+            fake.reply(write.id, status, Some(json!("could not save")));
+            test_support::settle(cx);
+            assert!(!chat_control(cx, CANCEL).disabled);
+            assert_eq!(focused_id(cx).as_deref(), Some(CANCEL));
+        } else {
+            fake.reply(write.id, status, Some(json!({})));
+            test_support::settle(cx);
+            assert_eq!(answer_requests(&mut fake), ["/api/sessions/b/replace"]);
+            assert!(!drawn(cx, CANCEL));
+            assert!(
+                label_of(cx, STATUS)
+                    .unwrap()
+                    .starts_with("Replacing this session.")
+            );
+            type_in_chat(&main, cx, "b", "z", "x");
+        }
+    }
+}
+
+/// The agent can exit or its host can disconnect while Replace waits. The focused
+/// shortcut goes away in either case, even though the original question stays open.
+#[gpui::test]
+fn replace_yolo_cancel_loses_its_chat(closed: &mut TestAppContext, offline: &mut TestAppContext) {
+    use crate::direct_agent::view::TRANSCRIPT_STOP_ID;
+    use crate::session_pane::unavailable::CARD_ID;
+
+    let (_fake, main, cx) = chat_awaiting_yolo(closed);
+    let chat = waiting_chat(&main, cx);
+    focus_chat_cancel(cx);
+    cx.update(|_, cx| {
+        chat.update(cx, |chat, cx| {
+            chat.deliver_now(
+                DirectAgentOutput::Exited {
+                    code: Some(0),
+                    signal: None,
+                },
+                cx,
+            );
+        })
+    });
+    test_support::settle(cx);
+    assert!(!drawn(cx, CANCEL));
+    assert!(drawn(cx, "prompt-confirm"));
+    assert_eq!(focused_id(cx).as_deref(), Some(TRANSCRIPT_STOP_ID));
+
+    let (mut fake, _main, cx) = chat_awaiting_yolo(offline);
+    focus_chat_cancel(cx);
+    let row = session("b").agent_kind("antigravity-acp").stale();
+    let mut launch = row.entry().value["launch"].take();
+    launch["selection"]["harness"] = json!("antigravity-acp");
+    push(
+        &mut fake,
+        &["a", "b", "c", "d", "e", "f"],
+        &[(row.launch(launch), 0)],
+        cx,
+    );
+    assert!(!drawn(cx, CANCEL));
+    assert!(drawn(cx, "prompt-confirm"));
+    // As in unavailable_tests::settled_focus, the coordinator can rest on the
+    // root for a frame between losing the old handle and reaching the card.
+    for _ in 0..3 {
+        test_support::redraw(cx);
+    }
+    assert_eq!(focused_id(cx).as_deref(), Some(CARD_ID));
 }
