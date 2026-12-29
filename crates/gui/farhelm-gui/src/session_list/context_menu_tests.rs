@@ -300,6 +300,177 @@ fn a_right_press_on_a_group_header_opens_the_groups_menu(cx: &mut TestAppContext
 
 // ---- Marked rows ---------------------------------------------------------------------------------------------------
 
+/// Leave room for the whole menu, but too little to open it below the pointer even after it loses an item.
+/// Measure first so that a change to the descriptions or how they wrap still leaves the menu at the bottom.
+fn open_at_bottom(cx: &mut VisualTestContext, row: &'static str) -> Point<Pixels> {
+    cx.simulate_resize(gpui::size(px(1280.), px(1600.)));
+    test_support::settle(cx);
+    let at = test_support::center(cx, row);
+    right_press(cx, at);
+    let height = test_support::bounds(cx, MENU_ID).size.height;
+    keys(cx, "escape");
+
+    let chrome = cx.update(|window, _| {
+        window.viewport_size().height
+            - crate::desktop::linux_title_bar::content_area(window)
+                .size
+                .height
+    });
+    cx.simulate_resize(gpui::size(px(1280.), height + chrome + px(32.)));
+    test_support::settle(cx);
+    let at = test_support::center(cx, row);
+    right_press(cx, at);
+    // The lifecycle action must already have been presented. Otherwise it would refuse even a correctly aimed click.
+    test_support::show_next_frame(cx);
+    let menu = test_support::bounds(cx, MENU_ID);
+    let bottom =
+        cx.update(|window, _| crate::desktop::linux_title_bar::content_area(window).bottom());
+    assert_eq!(menu.size.height, height, "the whole menu fits");
+    assert!(!opens_at(cx, MENU_ID, at) && menu.top() < at.y);
+    assert!(
+        (menu.bottom() - bottom).abs() < px(1.),
+        "{menu:?}, bottom {bottom:?}"
+    );
+    at
+}
+
+/// Deliver both edges of the click to the changed frame before the deferred close runs. Once the menu
+/// disappears, its old location can reach the page behind it. Only the menu's actions are forbidden.
+fn click_while_closing(
+    fake: &mut FakeHelm,
+    cx: &mut VisualTestContext,
+    order: &[&str],
+    changed: super::tests::Fixture,
+    click: Point<Pixels>,
+) {
+    use super::tests::{change, listing_meta};
+    use farhelm_helm_client::Method;
+
+    requests(fake);
+    let change = change(
+        listing_meta(order, order.len() as u64, false),
+        &[changed],
+        &[],
+    );
+    let change = farhelm_helm_client::collections::decode_changes(change).unwrap();
+    cx.update(|window, cx| {
+        let store = crate::session::current_store(cx).unwrap();
+        store.update(cx, |store, cx| store.apply(&change, cx));
+        window.draw(cx).clear(cx);
+        assert!(window.driver_nodes().iter().all(|node| {
+            !matches!(
+                node.element_id.as_deref(),
+                Some(MENU_START_ID | MENU_DELETE_ID)
+            )
+        }));
+        // Nothing changes on the next draw. The menu must stay empty until the deferred close runs.
+        window.draw(cx).clear(cx);
+        test_support::click_before_redraw(click, window, cx);
+    });
+    test_support::settle(cx);
+    assert!(!any_layer(cx), "the menu closed without asking a question");
+    for (method, path, _) in requests(fake) {
+        assert!(
+            method != Method::Delete
+                && !["/pin", "/restart", "/replace", "/stop"]
+                    .iter()
+                    .any(|&suffix| path.ends_with(suffix)),
+            "a click on the closing menu sent {method:?} {path}"
+        );
+    }
+}
+
+/// Once both marked sessions have unread output, Mark unread goes. Delete must not take a click on Pin
+/// as the menu shrinks from the top. Keep a third session open so neither mark is read automatically.
+#[test]
+fn a_closing_marked_menu_cannot_move_delete_under_pin() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let (mut fake, cx) = open_main(
+            cx,
+            super::menu_tests::plain_snapshot(
+                &[
+                    (session("a"), 0),
+                    (session("b").activity(100).seen(Some(100)), 0),
+                    (session("c").activity(200).seen(Some(100)), 0),
+                ],
+                true,
+            ),
+        );
+        mark(cx, &["session-row-b", "session-row-c"]);
+        let at = open_at_bottom(cx, "session-row-c");
+        assert!(drawn(cx, "session-marked-menu-unread"));
+        assert!(drawn(cx, "session-marked-menu-read"));
+        assert!(drawn(cx, MENU_DELETE_ID));
+        // The divider above Pin takes up part of the distance Delete moves.
+        let pin = test_support::bounds(cx, "session-marked-menu-pin");
+        let click = point(pin.right() - px(20.), pin.top() + pin.size.height / 4.);
+        click_while_closing(
+            &mut fake,
+            cx,
+            &["a", "b", "c"],
+            session("b").activity(250).seen(Some(100)),
+            click,
+        );
+
+        right_press(cx, at);
+        assert!(!drawn(cx, "session-marked-menu-unread"));
+        assert!(
+            test_support::bounds(cx, MENU_DELETE_ID).contains(&click),
+            "the shorter menu puts Delete where Pin was"
+        );
+        // A disabled item at the same coordinates would make the negative assertion pass for free.
+        test_support::show_next_frame(cx);
+        cx.simulate_click(click, Modifiers::none());
+        test_support::settle(cx);
+        assert!(
+            requests(&mut fake)
+                .iter()
+                .any(|(method, _, _)| *method == farhelm_helm_client::Method::Delete)
+        );
+    });
+}
+
+/// A timed mute can end while the menu is open. Losing Unmute must not turn Stop into Restart/Replace,
+/// which could replace both ended sessions without a question when confirmations are skipped.
+#[test]
+fn a_closing_marked_menu_cannot_move_restart_under_stop() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let deadline = (super::tests::TEST_NOW + 120) * 1_000;
+        let (mut fake, cx) = open_main(
+            cx,
+            super::menu_tests::plain_snapshot(
+                &[
+                    (ended("a").pinned(1), 0),
+                    (ended("b").pinned(2).muted(Some(deadline)), 0),
+                ],
+                true,
+            ),
+        );
+        mark(cx, &["session-row-a", "session-row-b"]);
+        let at = open_at_bottom(cx, "session-row-b");
+        assert!(drawn(cx, "session-marked-menu-unmute"));
+        assert!(drawn(cx, MENU_START_ID));
+        let stop = test_support::bounds(cx, MENU_STOP_ID);
+        let click = point(stop.right() - px(20.), stop.center().y);
+        click_while_closing(&mut fake, cx, &["a", "b"], ended("b").pinned(2), click);
+
+        right_press(cx, at);
+        assert!(!drawn(cx, "session-marked-menu-unmute"));
+        assert!(
+            test_support::bounds(cx, MENU_START_ID).contains(&click),
+            "the shorter menu puts Restart/Replace where Stop was"
+        );
+        test_support::show_next_frame(cx);
+        cx.simulate_click(click, Modifiers::none());
+        test_support::settle(cx);
+        assert!(
+            requests(&mut fake)
+                .iter()
+                .any(|(_, path, _)| path.ends_with("/restart"))
+        );
+    });
+}
+
 /// A host probe holds Restart and Replace back without removing the action. Closing on every change of help
 /// would throw away a menu the user is still navigating.
 #[gpui::test]

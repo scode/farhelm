@@ -84982,3 +84982,20 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   late second press and two slow, separate clicks. Update the vendored patch file (`vendor/README.md`).
 - Execution: change `pmuxsqvzmnzrpsrmpnlosqzoqzlyqmpn`, bookmark `plan/ignore-stray-clicks/02-wayland-click-time`,
   [#7227](https://github.com/scode/farhelm/pull/7227/changes).
+
+## trailing-marked-menu-shift-before-close.md
+
+- Outcome: `fix spec+code`
+- Assessment: The menu for several marked sessions sits at the bottom of the window and loses an item. For one frame it
+  is drawn lower, so a click meant for Pin can hit Delete. Partly correct: running sessions and Replace now ask first
+  unless confirmations are skipped, so what remains unasked by default is Delete of ended sessions without tabs. Press
+  and release must both fall within that frame. Checked on main (`18aa078e2`) by reading the code
+  (`session_list/marking.rs`), not reproduced. Bucket: `highest`, for Delete.
+- Decision: One question settled 9 findings: "Which remaining stray clicks and key presses should Farhelm ignore?" The
+  maintainer chose "Fix items 1-5, drop 6-9" on 2026-12-28. For this finding that means `fix spec+code`. Rule to change:
+  R-2805S.
+- Completion criteria: On the frame where the marked menu closes because its actions changed, no item can be chosen, as
+  the single-session menu already does. Tests cover Delete (a session becoming unread) and Restart/Replace (a mute
+  running out) in a menu at the window's bottom edge. R-2805S says so for the marked menu.
+- Execution: change `kqrqxnluvwlvtlqppuwrtzyznyqzzprw`, bookmark `plan/ignore-stray-clicks/03-closing-marked-menu`,
+  [#7229](https://github.com/scode/farhelm/pull/7229/changes).

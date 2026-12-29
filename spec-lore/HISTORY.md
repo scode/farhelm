@@ -2359,6 +2359,10 @@ retired: R-976QA
 - 2026-12-24 (R-2805S): the maintainer took the council's opinion on the stray-input findings, which extends the
   exception for a sidebar menu whose items change to a host's menu; source: the triage outcome for
   `host-menu-items-move-under-click`. R-KR9GC, R-PZA4M and R-V4P1S name host menus too, because they follow from it.
+- 2026-12-28 (R-2805S): the maintainer decided that a press on the marked-session menu chooses nothing once its actions
+  have changed, or too few marks remain, and it is closing. Until then the menu drew its new items for one frame, and at
+  the bottom of the window Delete could move under a click meant for Pin. Source: triage outcome
+  `trailing-marked-menu-shift-before-close.md`, plan `ignore-stray-clicks`.
 - 2026-12-24 (R-G2CDR): the maintainer decided that a waiting launch form comes back only for the same action on the
   same session, and that a form for one session is kept when "Replace with…" opens on another. This replaces the
   2026-12-08 decision, in which New and Clone brought back whatever waited. The app did so for "Replace with…" as well,
