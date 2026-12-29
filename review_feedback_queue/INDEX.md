@@ -50,10 +50,6 @@ consequences.
   investigation. A retry after restoring a backup might lose a restarted session if the supervisor could not settle the
   original create request. Actual replacement has not been established.
 
-- [`trailing-dismissed-save-failure.md`](trailing-dismissed-save-failure.md) — Farhelm can tell someone their
-  interrupted recording is saved, learn that the save failed after they dismiss the notice, and let them quit without
-  warning that the speech will be lost.
-
 - [`rename-reverts-status-loss.md`](rename-reverts-status-loss.md) — With Skip enabled, a late rename reply can let
   Delete stop a running agent without the required question after Farhelm loses its status.
 

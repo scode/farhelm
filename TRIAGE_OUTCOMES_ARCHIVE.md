@@ -85054,3 +85054,18 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: change `loywwpkynqlotylxrrslxlyprzsoxyvy`, bookmark
   `plan/protect-dictated-speech/03-unsaved-others-warning`,
   [#7220](https://github.com/scode/farhelm/pull/7220/changes).
+
+## trailing-dismissed-save-failure.md
+
+- Outcome: `fix spec+code`
+- Assessment: The user switches sessions while dictating, is told the recording is saved, and hides the notice. Saving
+  then fails and nothing tells them. Confirmed. Needs a disk that is slow for seconds and then fails. Checked on main
+  (`18aa078e2`) by reading the code (`voice/recordings.rs`, `not_saved`), not reproduced. Bucket: `highest`.
+- Decision: One question settled 4 findings: "Should Farhelm fix misleading messages about whether dictated speech is
+  safe?" The maintainer chose "Fix items 10, 11, 13, drop 12" on 2026-12-28. For this finding that means
+  `fix spec+code`. Rule to change: R-3J7J9 (how long Hide notice lasts).
+- Completion criteria: A failed save brings a hidden notice back with the warning. Hiding the notice that already says
+  so still works. A test covers hiding first and failing later, with another session open.
+- Execution: change `ztnqntyszltnlrltlykxkmxoquwszqrp`, bookmark
+  `plan/protect-dictated-speech/04-failed-save-notice`,
+  [#7221](https://github.com/scode/farhelm/pull/7221/changes).

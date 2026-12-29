@@ -79,7 +79,8 @@ struct Recording {
     /// Has a place in the waiting order. Continue reserves that place while the pill hides the bar.
     /// Send gives it up, since the user can already be looking at the next recording if this one comes back.
     placed: bool,
-    /// The user doesn't want the window notice for this stop. In memory only, so the next start shows it again.
+    /// The user hid this stop's notice. The first failed save clears that choice. In memory only,
+    /// so the next start shows the notice again.
     dismissed: bool,
     /// Its reason is still news, for [`Kept::announce`]. Set by every stop and cleared by [`dictating_again`].
     news: bool,
@@ -652,7 +653,8 @@ pub(crate) fn session_gone(id: RecordingId, cx: &mut App) {
     change(id, cx, |recording| recording.description.gone = true);
 }
 
-/// Hide the window notice of a recording until it stops again or Farhelm restarts. The recording stays.
+/// Hide the notice until the recording stops again, saving it first fails or Farhelm restarts.
+/// The recording stays. If its session goes away, the notice is the only way back and can't be hidden.
 pub(crate) fn dismiss(id: RecordingId, cx: &mut App) {
     change(id, cx, |recording| recording.dismissed = true);
 }
@@ -948,9 +950,12 @@ impl Recordings {
         cx.notify();
     }
 
+    /// The user may have hidden a notice that said the recording was saved. The writer reports only
+    /// the first failure per recording, so hiding the warning itself still works.
     fn not_saved(&mut self, id: Uuid, cx: &mut Context<Self>) {
         if let Some(recording) = self.get_mut(id) {
             recording.saved = false;
+            recording.dismissed = false;
             cx.notify();
         }
     }
