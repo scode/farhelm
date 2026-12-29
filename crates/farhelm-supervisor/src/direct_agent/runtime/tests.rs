@@ -2603,6 +2603,7 @@ fn a_transcript_replay_ends_the_viewers_attached_before_it() {
         viewers,
         install: CoreInstall::default(),
         closed: false,
+        stopping: false,
         checkpoint_stored: false,
         host: None,
         child: None,
@@ -4789,6 +4790,39 @@ mod permission_tests {
         );
     }
 
+    /// Stop can intervene after the viewer checks the offer. Neither a
+    /// fresh preflight nor a change using the old binding may get through.
+    /// A failed Stop leaves that same choice available for a retry.
+    #[test]
+    fn stop_refuses_permission_changes_after_preflight() {
+        let (handle, offer) = offering();
+        let (_, _, seen, _) = handle.attach().unwrap();
+        let binding = with_core(&handle, |core| {
+            core.recorded_through(core.input_mark());
+            core.live_offer().unwrap().binding.unwrap()
+        });
+        handle.permission_offer(seen, binding).unwrap();
+        let change = || PermissionChange {
+            request: [4; 16],
+            binding,
+            target: PermissionTarget::Choose("full".into()),
+        };
+        let (_, guard) = handle.begin_stop(|_| true);
+        let guard = guard.expect("live agent");
+        assert_eq!(
+            handle.permission_offer(seen, binding).unwrap_err(),
+            STOPPING
+        );
+        assert_eq!(
+            handle.change_permission(seen, change()).unwrap_err(),
+            STOPPING
+        );
+        assert!(offer.lock().unwrap().pending.is_none());
+        drop(guard);
+        let _receipt = handle.change_permission(seen, change()).unwrap();
+        assert!(offer.lock().unwrap().pending.is_some());
+    }
+
     /// Closing ends the wait for an answer. Even when the driver has
     /// dispatched the request, the last save must cover the user's input.
     #[test]
@@ -5006,10 +5040,154 @@ fn stop_sees_a_turn_before_the_runtime_publishes_it() {
         assert!(core.status().turn.is_some(), "the new turn started");
     });
     assert_eq!(handle.status().session_status(), SessionStatus::Idle);
-    let reading = handle.status_for_stop();
+    let (reading, guard) = handle.begin_stop(|status| {
+        !status
+            .session_status()
+            .reports_work(status.has_background_work())
+    });
     assert_eq!(reading.agent_running(), Some(true));
     assert_eq!(reading.session_status(), SessionStatus::Running);
+    assert!(guard.is_none());
     assert!(!handle.is_closed());
+    handle.input(identified("another")).expect("Stop refused");
+}
+
+/// A service test cannot time the gap between the sweep and the exit
+/// event. The committed reservation survives both and records which
+/// decision the handler made even if the event arrived first.
+#[cfg(target_os = "linux")]
+pub(crate) fn stop_committed(handle: &DirectAgentHandle) -> bool {
+    handle.shared.state.lock().unwrap().stopping
+}
+
+/// A prompt arriving after the idle check would otherwise start work
+/// under a Stop that never asked to interrupt it. The decision and the
+/// reservation share the input lock. Until a failed Stop lets go, neither
+/// input path can accept a prompt, but viewers can still read the run.
+#[test]
+fn stop_reserves_input_without_closing_the_transcript() {
+    let handle = serving(idle_with_history());
+    let (_, mut viewer, seen, _) = handle.attach().unwrap();
+    let (tx, _rx) = mpsc::channel(1);
+    let (reading, guard) = handle.begin_stop(|status| {
+        // No runtime task in this fixture can hold the lock for us.
+        assert!(matches!(
+            handle.shared.state.try_lock(),
+            Err(std::sync::TryLockError::WouldBlock)
+        ));
+        status.session_status() == SessionStatus::Idle
+    });
+    assert_eq!(reading.agent_running(), Some(true));
+    assert_eq!(reading.session_status(), SessionStatus::Idle);
+    let guard = guard.expect("an idle run can stop");
+    let refusal = "The session is stopping, so nothing was sent.";
+    assert_eq!(
+        handle.viewer_input_with_refusals(seen, identified("viewer"), tx.downgrade()),
+        Err(refusal.into())
+    );
+    assert_eq!(handle.input(identified("remote")), Err(refusal.into()));
+    with_core(&handle, |core| {
+        assert!(core.record.get("viewer").is_none());
+        assert!(core.record.get("remote").is_none());
+        assert!(core.intents.is_empty());
+    });
+    let (DirectAgentOutput::Snapshot(snapshot), _, _, _) = handle.attach().unwrap() else {
+        panic!("expected the transcript during Stop");
+    };
+    assert!(said(&snapshot.transcript).contains("old reply"));
+    assert!(!viewer_ended(&mut viewer));
+
+    drop(guard);
+    handle
+        .input(identified("remote"))
+        .expect("retry after failure");
+    assert_eq!(handle.status().session_status(), SessionStatus::Running);
+}
+
+/// Reaping the child can finish before the runtime sees its exit. A
+/// retry must leave the first Stop's reservation in place. Once the exit
+/// arrives, both the original viewer and a new reader can see the end of
+/// the run, and the refusal tells the sender that the agent has ended.
+#[test]
+fn a_committed_stop_keeps_input_blocked_until_exit() {
+    let handle = serving(idle_with_history());
+    let (_, mut viewer, seen, _) = handle.attach().unwrap();
+    let (_, guard) = handle.begin_stop(|status| status.session_status() == SessionStatus::Idle);
+    guard.expect("idle run").commit();
+    let (reading, retry) = handle.begin_stop(|_| true);
+    assert_eq!(reading.agent_running(), Some(true));
+    assert!(retry.is_none());
+    drop(retry);
+    assert_eq!(
+        handle.viewer_input(seen, identified("late")),
+        Err("The session is stopping, so nothing was sent.".into())
+    );
+    handle.attach().expect("a reader before Exit");
+    with_core(&handle, |core| core.on_exited(ChildExit::Signal(15), 6));
+    publish(&handle);
+    let exited = |event: &DirectAgentOutput| matches!(event, DirectAgentOutput::Exited { .. });
+    assert!(viewer.try_recv().expect("live exit").iter().any(exited));
+    let (DirectAgentOutput::Snapshot(snapshot), _, _, _) = handle.attach().unwrap() else {
+        panic!("expected the final transcript");
+    };
+    assert!(said(&snapshot.transcript).contains("old reply"));
+    assert!(snapshot.transcript.iter().any(exited));
+    assert_eq!(
+        handle.input(identified("after")),
+        Err("the agent is no longer running".into())
+    );
+}
+
+/// A waiting prompt can be taken back even after a committed Stop.
+/// A key that could cancel the active turn must stay blocked. Reusing
+/// the prompt ID across installs must never let a stale viewer retract it.
+#[test]
+fn a_stop_reservation_allows_only_queue_local_stops() {
+    for committed in [false, true] {
+        for retract in [
+            take_back("held"),
+            stop_send("held", Some(IfWaiting::TakeBack)),
+        ] {
+            let mut core = idle_with_history();
+            queue_behind_question(&mut core);
+            let turn = core.status().turn.unwrap().turn;
+            let pending = core.intents.len();
+            let handle = serving(core);
+            let (_, _, seen, _) = handle.attach().unwrap();
+            let (_, guard) =
+                handle.begin_stop(|status| status.session_status() == SessionStatus::Waiting);
+            let mut guard = Some(guard.expect("Stop allowed while waiting"));
+            if committed {
+                guard.take().unwrap().commit();
+            }
+
+            let stale = CoreInstall(seen.0.wrapping_sub(1));
+            handle.viewer_input(stale, take_back("held")).unwrap();
+            handle.viewer_input(seen, stop_send("held", None)).unwrap();
+            with_core(&handle, |core| assert_eq!(oldest_held_id(core), "held"));
+            for cancel in [
+                stop(turn),
+                stop_send("working", Some(IfWaiting::TakeBack)),
+                stop_send("held", Some(IfWaiting::Turn(turn))),
+            ] {
+                assert_eq!(
+                    handle.viewer_input(seen, cancel),
+                    Err("The session is stopping, so nothing was sent.".into())
+                );
+            }
+            handle.viewer_input(seen, retract).unwrap();
+            with_core(&handle, |core| {
+                assert!(snapshot_queue(core).is_empty());
+                assert_eq!(
+                    core.record.get("held").unwrap().state,
+                    PromptState::TakenBack
+                );
+                assert_eq!(core.intents.len(), pending, "nothing sent to the agent");
+                assert_eq!(core.status().turn.unwrap().turn, turn);
+            });
+            drop(guard);
+        }
+    }
 }
 
 /// Why: a switch the agent accepted moments before its host died was lost
@@ -6453,6 +6631,7 @@ fn shared_with_history() -> SharedState {
         viewers,
         install: CoreInstall::default(),
         closed: false,
+        stopping: false,
         checkpoint_stored: false,
         host: None,
         child: None,

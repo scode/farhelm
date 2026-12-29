@@ -6609,6 +6609,313 @@ async fn background_changes_refresh_a_waiting_session() {
     assert!(!disconnected.has_background_work);
 }
 
+/// Model a Stop from an idle listing. A Stop from a failed run must
+/// additionally prove it still names that run before interrupting input.
+fn guarded_stop(id: &str, failed_run: Option<farhelm_proto::FailedRun>) -> ControlMsg {
+    ControlMsg::StopSession {
+        req_id: 1,
+        session_id: id.into(),
+        failed_run,
+        refuse_if_tabs_open: true,
+        refuse_if_agent_running: false,
+        refuse_if_working: true,
+    }
+}
+
+/// The shell agent waits for permission on "ask". That gives an accepted
+/// prompt a lasting, observable effect even if the reply writer stalls.
+fn ask_during_stop() -> DirectAgentInput {
+    DirectAgentInput::SendPrompt {
+        intent: Default::default(),
+        steer_turn: None,
+        text: "ask".into(),
+        prompt_id: "racing-prompt".into(),
+        attachments: vec![],
+        recordings: vec![],
+    }
+}
+
+/// Once Stop has admitted an idle run, accepting a prompt would lose it
+/// to the sweep. Hold the intent write open until the viewer gets back
+/// the very ID it needs to recover the draft. Reattach after the exit to
+/// check that the rejected prompt never entered the conversation.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test]
+async fn guarded_stop_refuses_a_racing_prompt() {
+    use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
+
+    let state = StateDir::new();
+    let stored = stored_unscoped_direct_session(&state, SH_AGENT, None).await;
+    let runtime = adopted_unscoped_runtime(&stored).await;
+    until(&runtime, "the agent to be idle", |s| {
+        s.session_status() == SessionStatus::Idle
+    })
+    .await;
+    let mut peer = attached_viewer(&stored.sup, &stored.id).await;
+    assert_eq!(runtime.status().agent_running(), Some(true));
+
+    // This session is already Running. The first outcome write is Stop's
+    // intent, on the store's blocking thread. Let the final outcome pass.
+    let (intent, writing) = tokio::sync::oneshot::channel();
+    let mut intent = Some(intent);
+    let (release, resume) = std::sync::mpsc::channel();
+    stored
+        .sup
+        .store
+        .conn
+        .lock()
+        .authorizer(Some(move |ctx: AuthContext<'_>| {
+            if let AuthAction::Update {
+                table_name: "sessions",
+                column_name: "outcome_state",
+            } = ctx.action
+                && let Some(intent) = intent.take()
+                && (intent.send(()).is_err() || resume.recv_timeout(WAIT).is_err())
+            {
+                return Authorization::Deny;
+            }
+            Authorization::Allow
+        }))
+        .unwrap();
+    let sup = Arc::clone(&stored.sup);
+    let stop = guarded_stop(&stored.id, None);
+    let reply = tokio::spawn(async move { super::host_terminals::control_reply(&sup, stop).await });
+    tokio::time::timeout(WAIT, writing)
+        .await
+        .unwrap_or_else(|_| panic!("no Stop intent with status {:?}", runtime.status()))
+        .unwrap();
+    assert_eq!(runtime.status().session_status(), SessionStatus::Idle);
+    peer.input(2, &ask_during_stop()).await;
+    peer.until("the viewer's prompt to be accepted or refused", |p| {
+        p.on(2).iter().any(|e| {
+            matches!(e,
+                DirectAgentOutput::PromptRefused { prompt_id, .. }
+                    | DirectAgentOutput::UserPrompt { prompt_id: Some(prompt_id), .. }
+                    if prompt_id == "racing-prompt"
+            )
+        })
+    })
+    .await;
+    assert!(
+        peer.on(2).iter().any(|e| matches!(e,
+            DirectAgentOutput::PromptRefused { prompt_id, text }
+                if prompt_id == "racing-prompt" && text == "The session is stopping, so nothing was sent."
+        )),
+        "expected a recoverable refusal, got {:?}", peer.on(2)
+    );
+    assert!(peer.detached.is_empty());
+    release.send(()).unwrap();
+    let reply = reply.await.unwrap();
+    assert!(
+        matches!(reply, ControlMsg::SessionStopped { .. }),
+        "{reply:?}"
+    );
+    assert!(crate::direct_agent::runtime::tests::stop_committed(
+        &runtime
+    ));
+    until(&runtime, "the agent to exit", |s| {
+        s.agent_running() == Some(false)
+    })
+    .await;
+    let reopened = attached_viewer(&stored.sup, &stored.id).await;
+    assert!(
+        !transcript_of(&reopened.on(2)[0])
+            .iter()
+            .any(|e| matches!(e, DirectAgentOutput::UserPrompt { text, .. } if text == "ask"))
+    );
+}
+
+/// Exercise input while Stop is blocked sending its error. On the
+/// current-thread executor, releasing the only slot hands it straight
+/// to a queued sender, but that sender cannot finish until we yield.
+/// An empty channel with no capacity distinguishes that handoff from
+/// both a Stop still running and an error already sent.
+async fn input_before_stop_reply(
+    sup: &Arc<Supervisor>,
+    stop: ControlMsg,
+    runtime: &DirectAgentHandle,
+    input: DirectAgentInput,
+) -> ControlMsg {
+    let (tx, mut rx) = mpsc::channel(1);
+    let mut slot = tx.try_reserve().unwrap();
+    let mut tasks = tokio::task::JoinSet::new();
+    handle_control(
+        sup,
+        stop,
+        ConnectionCtx {
+            panics: &mpsc::channel(1).0,
+            tx: &tx,
+            priority: &tx,
+            channels: &mut ConnectionChannels::default(),
+            tasks: &mut tasks,
+        },
+    )
+    .await;
+    tokio::time::timeout(WAIT, async {
+        loop {
+            tokio::task::yield_now().await;
+            drop(slot);
+            if tx.capacity() == 0 {
+                break;
+            }
+            slot = tx.try_reserve().unwrap();
+        }
+        assert!(rx.is_empty());
+        runtime
+            .input(input)
+            .expect("input remains available while Stop waits to reply");
+        parse_control(&rx.recv().await.unwrap()).unwrap()
+    })
+    .await
+    .unwrap_or_else(|_| panic!("no Stop reply with status {:?}", runtime.status()))
+}
+
+/// A failed outcome write can make Stop report an error after it has
+/// already ended the agent. Input must stay blocked until the exit,
+/// just as on success, regardless of when the runtime learns of it.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test]
+async fn failed_outcome_write_keeps_the_stop_committed() {
+    let state = StateDir::new();
+    let stored = stored_unscoped_direct_session(&state, SH_AGENT, None).await;
+    let runtime = adopted_unscoped_runtime(&stored).await;
+    until(&runtime, "the agent to be idle", |s| {
+        s.session_status() == SessionStatus::Idle
+    })
+    .await;
+    stored
+        .sup
+        .store
+        .conn
+        .lock()
+        .execute_batch(
+            "CREATE TEMP TRIGGER refuse_outcome BEFORE UPDATE OF outcome_state ON sessions \
+         WHEN OLD.outcome_state = 'stop_requested' AND NEW.outcome_state = 'exited' \
+         BEGIN SELECT RAISE(FAIL, 'injected outcome failure'); END;",
+        )
+        .unwrap();
+    let reply =
+        super::host_terminals::control_reply(&stored.sup, guarded_stop(&stored.id, None)).await;
+    assert!(
+        matches!(&reply, ControlMsg::Error { kind: ErrorKind::Internal, message, .. }
+            if message.contains("injected outcome failure")),
+        "{reply:?}"
+    );
+    assert!(crate::direct_agent::runtime::tests::stop_committed(
+        &runtime
+    ));
+}
+
+/// A failed intent means no sweep. Another client can send work as
+/// soon as the write fails, even if the caller never reads its error.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test]
+async fn failed_stop_reopens_input_before_its_error_reply() {
+    let state = StateDir::new();
+    let stored = stored_unscoped_direct_session(&state, SH_AGENT, None).await;
+    let runtime = adopted_unscoped_runtime(&stored).await;
+    until(&runtime, "the agent to be idle", |s| {
+        s.session_status() == SessionStatus::Idle
+    })
+    .await;
+    stored
+        .sup
+        .store
+        .conn
+        .lock()
+        .execute_batch(
+            "CREATE TEMP TRIGGER refuse_stop BEFORE UPDATE OF outcome_state ON sessions \
+             WHEN NEW.outcome_state = 'stop_requested' \
+             BEGIN SELECT RAISE(FAIL, 'injected intent failure'); END;",
+        )
+        .unwrap();
+    let reply = input_before_stop_reply(
+        &stored.sup,
+        guarded_stop(&stored.id, None),
+        &runtime,
+        ask_during_stop(),
+    )
+    .await;
+    assert!(
+        matches!(&reply, ControlMsg::Error { kind: ErrorKind::Internal, message, .. }
+        if message.contains("injected intent failure")),
+        "{reply:?}"
+    );
+    until(&runtime, "the accepted prompt's permission request", |s| {
+        s.session_status() == SessionStatus::Waiting
+    })
+    .await;
+}
+
+/// A Stop for an old failure must leave both an idle prompt and the
+/// answer to its permission question deliverable on the current run.
+#[farhelm_testtrace::test]
+async fn stale_stop_leaves_live_input_open() {
+    let (_state, sup, runtime, _host) = direct_fixture().await;
+    let mut peer = attached_viewer(&sup, "s1").await;
+    let stale = || guarded_stop("s1", Some(farhelm_proto::FailedRun::Id([1; 16])));
+    let check = |reply: ControlMsg| {
+        assert!(
+            matches!(&reply, ControlMsg::Error { kind: ErrorKind::Conflict, message, .. }
+            if message.contains("different agent run")),
+            "{reply:?}"
+        );
+    };
+    assert_eq!(runtime.status().session_status(), SessionStatus::Idle);
+    check(input_before_stop_reply(&sup, stale(), &runtime, ask_during_stop()).await);
+    let answer = |p: &DirectPeer| {
+        p.on(2).iter().find_map(|e| match e {
+            DirectAgentOutput::PermissionRequested(request) => {
+                Some(DirectAgentInput::RespondPermission {
+                    request_id: request.request_id.clone(),
+                    option_id: request.options[0].id.clone(),
+                })
+            }
+            _ => None,
+        })
+    };
+    peer.until("the permission request", |p| answer(p).is_some())
+        .await;
+    until(&runtime, "the permission request to list as waiting", |s| {
+        s.session_status() == SessionStatus::Waiting
+    })
+    .await;
+    check(input_before_stop_reply(&sup, stale(), &runtime, answer(&peer).unwrap()).await);
+    peer.until("the answer reaching the agent", |p| {
+        said(p.on(2)).contains("chose yes")
+    })
+    .await;
+}
+
+/// A failed-run mismatch is less useful than the host's recovery
+/// advice when the supervisor cannot even read the current run.
+#[farhelm_testtrace::test]
+async fn unreadable_stop_precedes_stale_run() {
+    let state = StateDir::new();
+    let sup = Supervisor::new_with_exe(state.path(), dummy_exe())
+        .await
+        .unwrap();
+    let status = link_only(crate::direct_agent::runtime::Link::Connecting);
+    let runtime = DirectAgentHandle::reporting(status.clone());
+    let expected = crate::service::core::unreadable_direct_stop_refusal(&status, runtime.socket());
+    let mut entry = entry_with(None, LastOutcome::Running);
+    entry.snapshot.kind = AgentKind::AntigravityAcp;
+    entry.info.agent_kind = AgentKind::AntigravityAcp;
+    entry.direct = Some(runtime);
+    let stale = farhelm_proto::FailedRun::Id([1; 16]);
+    assert!(crate::service::core::check_failed_run(&entry, stale).is_err());
+    sup.sessions
+        .lock()
+        .await
+        .insert("s1".into(), Arc::new(entry));
+    let reply = super::host_terminals::control_reply(&sup, guarded_stop("s1", Some(stale))).await;
+    assert!(
+        matches!(&reply, ControlMsg::Error { kind: ErrorKind::Conflict, message, .. }
+            if message == &expected),
+        "{reply:?}"
+    );
+}
+
 /// The parent's status stays Waiting while a child starts work. Stop
 /// must see the new background activity even when neither the old nor
 /// the new listing says Running. Refusal must leave the runtime open.
