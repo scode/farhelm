@@ -4,5 +4,4 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 
 - [in-flight 65d846] `prompt-setting-help.md` — Choose Model, Effort and Permissions in the prompt strip and by command.
 - [complete] `keep-replace-warnings-visible.md` — Keep what a Replace would lose in view while its question is answered, and name the session a Replace is about.
-- [landing 0281e1] `credential-copy-cleanup.md` — Don't leave copies of sign-ins and tokens behind after an interrupted upload, a failed export or a removal.
 - [complete] `chat-sessions-after-failures.md` — Don't lose a chat with unread output in a bulk Replace, or start a second agent when a create is repeated after a restore.
