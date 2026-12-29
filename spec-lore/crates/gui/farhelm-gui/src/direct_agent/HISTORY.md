@@ -875,3 +875,7 @@ retired: R-89Q4W
   the same group. When a command succeeds, the preview control can move to the other end of the output, so anchor on the
   adjacent body line instead of following the control. See `showing-more-lines-jumps-to-end` in the
   `chat-transcript-ergonomics` plan.
+- 2026-12-29 (R-7Q1B1, R-9AFFA) Long conversations put one or two stops per table between the top bar and the prompt.
+  The earlier rule included every table without a recorded reason. Keep the 2026-12-25 choice to draw the tools, heading
+  and scrollbar even offscreen. Only controls on visible tables and the focused control stay in Tab order. See the
+  `chat-transcript-ergonomics` plan.

@@ -6,13 +6,13 @@
 - [Agent setup and restart](#agent-setup-and-restart) (12)
 - [Checkouts and trash](#checkouts-and-trash) (10)
 - [Containers and sandboxes](#containers-and-sandboxes) (26)
-- [Conversations and agent activity](#conversations-and-agent-activity) (25)
+- [Conversations and agent activity](#conversations-and-agent-activity) (24)
 - [Credentials and sign-in](#credentials-and-sign-in) (11)
 - [Dictation](#dictation) (6)
 - [Files and attachments](#files-and-attachments) (7)
 - [Host setup and connections](#host-setup-and-connections) (39)
 - [Installation and updates](#installation-and-updates) (20)
-- [Keyboard and accessibility](#keyboard-and-accessibility) (9)
+- [Keyboard and accessibility](#keyboard-and-accessibility) (8)
 - [Launch templates](#launch-templates) (16)
 - [Launcher](#launcher) (43)
 - [Notifications and feedback](#notifications-and-feedback) (7)
@@ -306,10 +306,6 @@
 - [`edits-shown-without-line-numbers.md`](edits-shown-without-line-numbers.md) — An edit is shown, and put up for
   approval, as bare changed lines with no line number or surrounding line, so the user can't see which part of the file
   it changes.
-
-- [`session-switch-loses-reading-place.md`](session-switch-loses-reading-place.md) — Switching to another session and
-  back puts an agent's conversation at its newest line again, with every work row and output the user had opened closed
-  and nothing marking what arrived meanwhile.
 
 - [`enter-promises-reconnect-that-needs-button.md`](enter-promises-reconnect-that-needs-button.md) — When a chat
   session's connection has stopped for good and waits for the Reconnect button, pressing Enter still says 'Try again
@@ -721,10 +717,6 @@
 
 - [`notices-window-not-keyboard-scrollable.md`](notices-window-not-keyboard-scrollable.md) — On a Mac, Escape and Cmd+W
   do nothing in the Open-Source Notices window, and Cmd+Q quits all of Farhelm (`R-W8J6F`).
-
-- [`transcript-tables-crowd-tab-order.md`](transcript-tables-crowd-tab-order.md) — In a session with many tables, a
-  keyboard user tabbing to the prompt stops at each table in the history, one or two presses per table, and the
-  transcript scrolls away from the newest output each time.
 
 - [`settings-section-leaves-focus-far-away.md`](settings-section-leaves-focus-far-away.md) — A keyboard user who picks a
   section in Settings stays on its button and has to tab past every section below it, 22 presses from Appearance, to

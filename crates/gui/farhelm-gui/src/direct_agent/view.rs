@@ -266,7 +266,8 @@
 //!
 //! A pipe table in a reply is drawn as a grid ([`super::grid`] has its layout and why it is no scrolling region of its
 //! own). The view adds what a grid needs from the pane: the row of tools over it, wheel events, links, Tab stops and
-//! focus.
+//! focus. Tab order follows the visible part of the transcript, but the tools stay drawn
+//! so scrolling a focused control away doesn't strand focus (R-7Q1B1, R-9AFFA).
 //!
 //! A heading that stays at the top of the view covers what would be there, and so does a scrollbar at the bottom. So
 //! those rows don't count as read: a page is shorter where it has to be, and the reader's place is the first row below
@@ -294,8 +295,9 @@
 //! Group headings, drawer heads, body previews, label disclosures and shortened paths toggle by click only.
 //! None adds a tab stop between the editor and transcript.
 //!
-//! Tables do have tab stops: a wide one itself, where Left and Right pan it and the other scroll keys scroll the
-//! transcript (R-2ZY9Q), and every finished one's Copy table. In the Tab order they come before the transcript's stop,
+//! A visible table has a Copy table stop when finished and a pan stop when wide. The pan stop uses the shared
+//! split scroll handler (R-2ZY9Q). A focused stop stays in the order even if scrolled
+//! out of view, until focus moves away. The table stops come before the transcript's stop,
 //! so Shift+Tab from the editor goes to the transcript first however many tables there are. When the focused one goes
 //! away, because the table fits now or its reply was trimmed, focus goes to the transcript.
 //!
@@ -10393,8 +10395,8 @@ impl DirectAgentView {
     }
 
     /// The transcript rows of table `grid` as one block: a line with its size and Copy table, the rows, and a scrollbar
-    /// if the table is wider than the pane. Such a table is a Tab stop too. Left and Right pan it there and every other
-    /// scroll key scrolls the transcript (R-2ZY9Q).
+    /// if the table is wider than the pane. A wide table keeps its split scroll handler even when it leaves
+    /// the Tab order (R-2ZY9Q).
     ///
     /// The heading's `timing`, the reply's when the table leads it, goes on that line with the reply's mark. In the
     /// grid it would take room from every row. The rows' links are added to `links`. `nth` is the table's number in the
@@ -10466,8 +10468,12 @@ impl DirectAgentView {
             })
             .w_full()
             .child(block);
-        if self.inert || !grid.overflows() {
+        if self.inert {
             return stop.into_any_element();
+        }
+        let copy = grid.complete.then_some(&grid.copy);
+        if !grid.overflows() {
+            return focus::table_tab_stops(stop, copy, None).into_any_element();
         }
         let (view, table) = (cx.weak_entity(), grid.id);
         let stop = split_scroll_stop_on(
@@ -10492,7 +10498,7 @@ impl DirectAgentView {
         );
         // Copy table is drawn above the rows. Going back from the transcript, the table has to come first: revealing the
         // button scrolls to the table's top, and a reader halfway down would lose their place on the way to the table.
-        focus::stop_after_contents(stop, &grid.stop).into_any_element()
+        focus::table_tab_stops(stop, copy, Some(&grid.stop)).into_any_element()
     }
 
     /// What is left of a table's rows: the gutter, with the reply's mark where that is the caller's to draw, the bar of
@@ -10590,7 +10596,8 @@ impl DirectAgentView {
                                     .tier(Tier::Ghost)
                                     .on_dark(true)
                                     .compact()
-                                    .focus(&grid.copy)
+                                    // The whole table determines reach, even when only its last row is visible.
+                                    .focus(&grid.copy.clone().tab_stop(false))
                                     .on_click(cx.listener(
                                         move |view, _: &gpui::ClickEvent, _, cx| {
                                             view.copy_table(table, cx)

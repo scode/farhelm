@@ -76,14 +76,14 @@ links are found and followed.
   closed surface's read-only draft (R-F8PMQ) each have a named scroll stop; Shift+Tab from the editor reaches the
   transcript (even with the slash menu open); Shift+PageUp/PageDown scroll from the editor. Fold rows, group headers,
   body toggles, link labels, shortened paths and the surface handle are not tab stops. Overflowing answers scroll from
-  their buttons even while busy. Only fully visible, presented options can answer. A reply table's controls come before
-  the transcript in forward Tab order and hand focus back to it when they disappear, and a table's stop splits its axes
-  (R-2ZY9Q). An open form (R-YC4WY) is one more named stop that scrolls, with its steps, text field and buttons as
-  ordinary stops. Page Up, Page Down, Home and End scroll the upload strip from Copy and Dismiss (R-4QMTF). Queue adds
-  one stop after the editor and answers during a steerable turn. A consequential review opens with focus in its
-  scrolling body. While Replace's inline YOLO confirmation waits, its status row's Cancel button adds one stop in the
-  prompt area before the draft's attachment chips and read-only editor (or after an open form when a form stands in the
-  editor's place, R-DEXZZ).
+  their buttons even while busy. Only fully visible, presented options can answer. The controls of a reply table in
+  view, and a focused one until focus leaves it, come before the transcript in forward Tab order and hand focus back to
+  it when they disappear, and a table's stop splits its axes (R-2ZY9Q). An open form (R-YC4WY) is one more named stop
+  that scrolls, with its steps, text field and buttons as ordinary stops. Page Up, Page Down, Home and End scroll the
+  upload strip from Copy and Dismiss (R-4QMTF). Queue adds one stop after the editor and answers during a steerable
+  turn. A consequential review opens with focus in its scrolling body. While Replace's inline YOLO confirmation waits,
+  its status row's Cancel button adds one stop in the prompt area before the draft's attachment chips and read-only
+  editor (or after an open form when a form stands in the editor's place, R-DEXZZ).
 
 **The slash-command menu**
 
@@ -622,11 +622,12 @@ rows that stayed. A view that is made again starts without any height. A height 
 same text, index or length.
 
 A row is left out of a frame when it is out of reach, prose and a table's body alike. A table's tools, heading and
-scrollbar are always drawn, and no other row has a Tab stop, so every one is there in its place (R-7Q1B1). One element
-with the exact height of the rows it stands for takes their place. It draws nothing, has no meaning to a screen reader
-and takes no pointer event. Leave a row out only if its height is known. That makes the first frame of a snapshot, and
-one after a new text size, display scale or column width, draw every row it has no height for. Only the first frame of a
-pane with another width goes by the old width's heights, and only for rows out of view (below).
+scrollbar are always drawn, in view or not, and no other row can have a Tab stop, so a focused one is always there in
+its place (R-7Q1B1). One element with the exact height of the rows it stands for takes their place. It draws nothing,
+has no meaning to a screen reader and takes no pointer event. Leave a row out only if its height is known. That makes
+the first frame of a snapshot, and one after a new text size, display scale or column width, draw every row it has no
+height for. Only the first frame of a pane with another width goes by the old width's heights, and only for rows out of
+view (below).
 
 Choose the rows before the layout, from the one place the frame holds still: the end while following, else the reader's
 row and its inset (R-Q76YA). Everything that moves the transcript (the wheel, the scroll keys, End, a focus reveal) sets
@@ -716,12 +717,13 @@ test:tests.rs::a_closed_surfaces_chips_are_hidden_while_it_is_inert, review
 Permission details have no focusable content. The upload strip keeps its named stop beside its Dismiss button and the
 Copy button of an uploaded path, and Page Up, Page Down, Home and End scroll it from those (R-4QMTF). Put the prompt
 settings' shared stop immediately before Transcript when available (R-QHC43). Keep the named Transcript stop even with
-controls inside. In forward Tab order put table controls in reading order before Transcript, with a named stop for each
-overflowing table (R-2ZY9Q) and a Copy table button for each complete table. Reveal keyboard focus clear of sticky
-content. Return to Transcript if the focused table control disappears and the surface still owns focus. Omit these stops
-and controls while inert. "Permission details" scrolls the title and details together, leaving the answers in place.
-That way the user can read the whole request before answering, even when the editor and its warnings leave room for only
-part of it.
+controls inside. In forward Tab order put the controls of the reply tables in view in reading order before Transcript,
+with a named stop for each overflowing one (R-2ZY9Q) and a Copy table button for each complete one. A table is in view
+while any part of it is. A focused control stays a stop until focus leaves it, even once its table is out of view.
+Scrolling the transcript brings the others into the order. Reveal keyboard focus clear of sticky content. Return to
+Transcript if the focused table control disappears and the surface still owns focus. Omit these stops and controls while
+inert. "Permission details" scrolls the title and details together, leaving the answers in place. That way the user can
+read the whole request before answering, even when the editor and its warnings leave room for only part of it.
 
 When shrinking the details still leaves too many answers to fit, the buttons scroll in their own region
 (`focus::scroll_region` with `scroll_from_controls`). Start a new request at the top. Tab and Shift+Tab reveal the
@@ -820,6 +822,10 @@ test:tests.rs::the_ask_bar_shows_the_whole_call_it_asks_about,
 test:tests.rs::a_reader_scrolled_up_stays_put_and_the_pill_counts_what_arrived,
 test:tests.rs::tab_completes_the_open_menus_row_and_shift_tab_still_reaches_the_transcript,
 test:tests/tables.rs::the_keyboard_reaches_and_pans_a_wide_table,
+test:tests/tables.rs::tab_skips_tables_above_the_reader_in_both_directions,
+test:tests/tables.rs::shift_tab_reaches_the_table_end_just_revealed,
+test:tests/tables.rs::restricted_tab_skips_copy_table_but_reaches_the_pan_stop,
+test:tests/tables.rs::a_focused_copy_button_survives_scrolling_but_not_withdrawal,
 test:tests/tables.rs::reaching_a_table_from_the_editor_keeps_the_readers_place,
 test:tests/tables.rs::focus_returns_to_the_transcript_when_a_table_fits,
 test:tests/draft_kind.rs::the_whole_draft_is_readable_beside_a_request,

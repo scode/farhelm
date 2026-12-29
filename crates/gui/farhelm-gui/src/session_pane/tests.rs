@@ -10019,6 +10019,101 @@ mod recent {
         assert_eq!(writes[0].1, json!(15));
     }
 
+    /// Keeping a stream alive alone wouldn't preserve the reader's place. Return to
+    /// the oldest of five conversations and check its open work, scroll offset and
+    /// count of unread lines together, before a sixth visit could evict it (R-SXBM3).
+    #[gpui::test]
+    fn the_fifth_most_recent_chat_keeps_open_work_and_the_readers_place(cx: &mut TestAppContext) {
+        use crate::direct_agent::view::{DRAWER_ID, NEW_LINES_ID};
+
+        let (mut fleet, agents) = conversations(cx, &["a", "b", "c", "d", "e"].map(direct));
+        fleet.ready_agent(&agents, 0);
+        let a = fleet.conversation();
+        {
+            let mut streams = agents.borrow_mut();
+            let agent = &mut streams[0].0;
+            agent.output(reply(&"earlier line\n".repeat(150)));
+            agent.output(DirectAgentOutput::ThoughtDelta {
+                item_id: "thinking".into(),
+                revision: crate::direct_agent::tests::next_revision(),
+                replace: false,
+                text: "which\nway".into(),
+            });
+        }
+        settle(fleet.cx);
+
+        // The lone work group starts folded at the bottom. Use the visible
+        // heading so the pane handles the opening click just as it would in use.
+        let heading = frame(fleet.cx)
+            .into_iter()
+            .find(|node| {
+                node.element_id
+                    .as_deref()
+                    .is_some_and(|id| id.starts_with(DRAWER_ID))
+            })
+            .expect("the folded work heading");
+        fleet
+            .cx
+            .simulate_click(heading.bounds.center(), gpui::Modifiers::none());
+        settle(fleet.cx);
+        // Reacquire the mounted view at each observation. Holding it across
+        // the visits could keep the conversation alive after the pane let go.
+        let reading = |fleet: &mut Fleet<'_>| {
+            test_support::redraw(fleet.cx);
+            let view = fleet.conversation().upgrade().unwrap();
+            fleet.cx.update(|_, cx| {
+                let view = view.read(cx);
+                let folds: Vec<_> = view
+                    .transcript()
+                    .rows()
+                    .into_iter()
+                    .filter_map(|row| row.drawer.map(|head| head.open))
+                    .collect();
+                assert_eq!(
+                    folds,
+                    [true, false],
+                    "open work with the thought still folded"
+                );
+                view.scroll_offset()
+            })
+        };
+        let before = reading(&mut fleet);
+        assert!(
+            fleet
+                .cx
+                .update(|window, cx| a.upgrade().unwrap().read(cx).voice_focused(window, cx))
+        );
+        keys(fleet.cx, "shift-pageup");
+        let up = reading(&mut fleet);
+        assert!(
+            before < up && up < px(0.),
+            "partway up the reply, {before:?} to {up:?}"
+        );
+        assert!(!fleet.drawn(NEW_LINES_ID));
+        agents.borrow_mut()[0].0.output(DirectAgentOutput::Notice {
+            kind: farhelm_proto::direct_agent::NoticeKind::Info,
+            text: "one\ntwo\nthree".into(),
+        });
+        settle(fleet.cx);
+        assert_eq!(reading(&mut fleet), up);
+        assert_eq!(
+            test_support::label(fleet.cx, NEW_LINES_ID).as_deref(),
+            Some("↓ 3 new lines")
+        );
+
+        for key in ["b", "c", "d", "e"] {
+            fleet.visit(key);
+        }
+        assert_eq!(fleet.recent_visits(), ["a", "b", "c", "d", "e"]);
+        fleet.visit("a");
+        assert_eq!(fleet.conversation().entity_id(), a.entity_id());
+        assert_eq!(reading(&mut fleet), up);
+        assert_eq!(
+            test_support::label(fleet.cx, NEW_LINES_ID).as_deref(),
+            Some("↓ 3 new lines")
+        );
+    }
+
     /// A visit counts even before the first byte. With five open streams, switching to a terminal
     /// leaves all five alone. Returning to a twice promotes it once, so opening f evicts only b
     /// despite b's new output. Coming back to b needs a fresh lease and a fresh replay.

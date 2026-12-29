@@ -466,23 +466,30 @@ fn a_frame_builds_the_prose_rows_in_reach() {
 
 /// Why this matters: blank space that fills a frame later is what a reader sees of rows that were left out by mistake.
 ///
-/// Specified: Home, End, a turn of the wheel over most of the transcript and Tab to a table far away each draw what
-/// they go to in the first frame they cause. Each row of that frame is as tall as it was counted.
+/// Specified: Home, End, a turn of the wheel over most of the transcript and Tab to the top of a tall visible table
+/// each draw their destination in the first frame. Each row is as tall as it was counted.
 #[test]
 fn a_jump_draws_what_it_goes_to_at_once() {
     with_real_text_system(|cx| {
         let mut h = harness(cx);
         h.attach(snapshot(Fixture::TwoTables.transcript(), None, Vec::new()));
+        // At this width the first Shift+Tab from Transcript reaches the pan stop.
+        // The next reaches Copy and must reveal the header hundreds of rows above.
+        h.pane_width(400.);
         h.choose();
         keys(h.cx, "shift-tab");
         let (_, max) = h.scroll();
         let steps: [(_, fn(&mut Harness)); 5] = [
             ("Home", |h| h.cx.simulate_keystrokes("home")),
             ("End", |h| h.cx.simulate_keystrokes("end")),
-            ("the wheel", |h| h.turn_wheel(1e4)),
+            ("the wheel", |h| {
+                // The usual wheel position is outside this narrow pane.
+                let center = h.read(|view, _| view.scroll_view().center());
+                h.cx.simulate_event(wheel_at(center, 1e4));
+            }),
             ("End again", |h| h.cx.simulate_keystrokes("end")),
-            ("a table far away", |h| {
-                h.cx.simulate_keystrokes("shift-tab shift-tab shift-tab shift-tab");
+            ("the top of the visible table", |h| {
+                h.cx.simulate_keystrokes("shift-tab shift-tab");
             }),
         ];
         for (what, step) in steps {
@@ -540,7 +547,8 @@ fn a_screen_reader_that_connects_late_gets_every_row() {
             }),
             ("focus", |h| {
                 h.choose();
-                keys(h.cx, "shift-tab shift-tab shift-tab shift-tab");
+                // Only visible tables participate, so bring the first back before reaching its Copy button.
+                keys(h.cx, "shift-tab home shift-tab shift-tab");
             }),
             ("a wider pane", |h| h.pane_width(620.)),
             ("a narrower pane", |h| h.pane_width(480.)),
@@ -582,6 +590,15 @@ fn a_screen_reader_that_connects_late_gets_every_row() {
         };
         assert_eq!(named("#: 0"), 2, "{what}: the first row of each");
         assert_eq!(named("#: 149"), 2, "{what}: the last row of each");
+        if *what == "focus" {
+            // Read the existing tree. Enabling the test driver would force every row to draw.
+            let focus = tree.last().expect("the accessibility focus");
+            assert!(
+                tree.iter()
+                    .any(|node| &node["id"] == focus && node["aria"]["label"] == "Copy table"),
+                "the premise: focus on the only finished table's Copy button"
+            );
+        }
         if ["a pan", "focus"].contains(what) {
             let both = named("Table columns");
             assert_eq!(both, 2, "the premise, {what}: both tables can be panned");
