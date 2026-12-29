@@ -11,7 +11,7 @@
 - [Dictation](#dictation) (3)
 - [Files and attachments](#files-and-attachments) (4)
 - [Host setup and connections](#host-setup-and-connections) (33)
-- [Installation and updates](#installation-and-updates) (10)
+- [Installation and updates](#installation-and-updates) (8)
 - [Keyboard and accessibility](#keyboard-and-accessibility) (6)
 - [Launch templates](#launch-templates) (14)
 - [Launcher](#launcher) (33)
@@ -455,10 +455,6 @@
   the steps and the terminal command are shown only while hovering the version. They can't be selected or copied, and
   one variant says to quit Farhelm first, which removes them.
 
-- [`startup-alert-names-no-way-out.md`](startup-alert-names-no-way-out.md) — A failed start shows 'farhelm-desktop
-  cannot start' with text such as 'embedded helm did not become ready within 30 seconds' and no next step. Such a
-  version can't update itself either, and the alert never mentions the installer.
-
 - [`uninstall-refusals-hide-the-way-out.md`](uninstall-refusals-hide-the-way-out.md) — Uninstall on a host that is
   reachable but not connected says only to try again once it is connected, not that Update starts its stopped service,
   or that Remove drops the host.
@@ -478,10 +474,6 @@
 - [`failed-install-leaves-user-guessing.md`](failed-install-leaves-user-guessing.md) — When an update fails partway, for
   example on a full disk, the installer names an internal step such as 'flushing MacOS' and says only to run it again.
   It doesn't say that Farhelm still opens or what to fix first.
-
-- [`unsupported-login-shell-not-mentioned.md`](unsupported-login-shell-not-mentioned.md) — Farhelm supports only bash
-  and zsh as login shells. The installer doesn't mention it, and the alert that can follow tells the user to check
-  startup files that are fine.
 
 - [`slow-startup-shows-nothing.md`](slow-startup-shows-nothing.md) — Farhelm waits up to 30 seconds for the login shell,
   and longer for its background service, before any window opens. With slow shell startup files it looks at every launch

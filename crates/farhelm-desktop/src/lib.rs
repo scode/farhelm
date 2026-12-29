@@ -20,6 +20,7 @@
 //! GUI clock times.
 
 use anyhow::{Context, bail};
+use farhelm_gui::update_readout::REINSTALL_COMMAND;
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
 use std::ffi::OsStr;
@@ -254,10 +255,12 @@ pub unsafe fn run() -> anyhow::Result<()> {
         // Exits the process: no window opened, so the refusal is the only way the user hears why (a machine with no
         // usable graphics driver is the realistic case). The helm dies with the process, as on any other refusal.
         on_startup_failure: Box::new(|error| {
-            refuse_and_exit(
-                CANNOT_START,
-                &format!("farhelm-desktop: the window could not open: {error}"),
-            )
+            let message = internal_startup_failure(
+                "Farhelm couldn't open its window.",
+                &error,
+                cfg!(target_os = "macos"),
+            );
+            refuse_and_exit(CANNOT_START, &format!("farhelm-desktop: {message}"))
         }),
         tab_reach: Box::new(tab_reach::current),
         helm: Some(desktop.helm_endpoint()),
@@ -761,18 +764,14 @@ impl DesktopBootstrap {
             ensure_managed_supervisor_running(&mut supervisor)?;
             let remaining = helm_deadline.saturating_duration_since(std::time::Instant::now());
             if remaining.is_zero() {
-                bail!("embedded helm did not become ready within 30 seconds");
+                return Err(startup_error(
+                    "the helm didn't finish starting within 30 seconds",
+                ));
             }
             match ready_rx.recv_timeout(std::cmp::min(remaining, Duration::from_millis(100))) {
                 Ok(ready) => break ready,
                 Err(mpsc::RecvTimeoutError::Disconnected) => {
-                    return match helm.join() {
-                        Ok(Err(error)) => {
-                            Err(error).context("embedded helm failed before readiness")
-                        }
-                        Ok(Ok(())) => bail!("embedded helm stopped before readiness"),
-                        Err(_) => bail!("embedded helm panicked during startup"),
-                    };
+                    return Err(helm_ended_before_readiness(helm.join()));
                 }
                 Err(mpsc::RecvTimeoutError::Timeout) => continue,
             }
@@ -1548,7 +1547,9 @@ impl StartedSupervisor {
                 };
                 bail!("{exited} — {error}{end} Log: {log}")
             }
-            None => bail!("{exited}. Log: {log}"),
+            // A supervisor that gave its own reason may already have told
+            // the user how to fix it. Only offer generic steps without one.
+            None => Err(startup_error(&format!("{exited}. Log: {log}"))),
         }
     }
 
@@ -1697,13 +1698,19 @@ where
             // It may have exited during the pause, which explains more than
             // the time that ran out.
             supervisor.ensure_running()?;
-            let cause = last_error.map_or_else(String::new, |error| {
-                format!(". The last error while checking it: {error:#}")
-            });
-            bail!(
-                "the managed local supervisor did not start serving within {} seconds{cause}",
-                wait.as_secs()
-            );
+            let mut cause = String::new();
+            if let Some(error) = last_error {
+                cause = format!(
+                    " The last error while checking it: {}",
+                    format!("{error:#}").trim_end()
+                );
+                finish_sentence(&mut cause);
+            }
+            return Err(startup_error(&format!(
+                "the managed local supervisor did not start serving within {} seconds.{cause} Log: {}",
+                wait.as_secs(),
+                supervisor.log.display()
+            )));
         }
     }
 }
@@ -1720,12 +1727,17 @@ fn local_supervisor_label(spawned: bool) -> &'static str {
     }
 }
 
-/// The local row neither connected nor reached a state the user can resolve in Hosts.
-fn not_connected_in_time(spawned: bool) -> anyhow::Error {
-    anyhow::anyhow!(
-        "{} did not connect within 30 seconds",
-        local_supervisor_label(spawned)
-    )
+/// Only this launch's own child is known to write to the app's log. An
+/// existing supervisor may have been started by hand or by a service.
+fn not_connected_in_time(supervisor: Option<&StartedSupervisor>) -> anyhow::Error {
+    let mut detail = format!(
+        "the {} did not connect within 30 seconds",
+        local_supervisor_label(supervisor.is_some())
+    );
+    if let Some(started) = supervisor {
+        detail.push_str(&format!(". Log: {}", started.log.display()));
+    }
+    startup_error(&detail)
 }
 
 /// Give manual steps only for an older supervisor the app found already
@@ -1944,14 +1956,14 @@ async fn await_local_supervisor_until(
                 .send(),
         )
         .await
-        .map_err(|_| not_connected_in_time(spawned))?
+        .map_err(|_| not_connected_in_time(supervisor.as_ref()))?
         .context("checking the local supervisor")?;
         let status = response.status();
         if status.is_success() {
             let hosts =
                 tokio::time::timeout_at(deadline, crate::local_host::decode_hosts(response))
                     .await
-                    .map_err(|_| not_connected_in_time(spawned))?
+                    .map_err(|_| not_connected_in_time(supervisor.as_ref()))?
                     .map_err(anyhow::Error::msg)?;
             if let Some(refusal) = local_supervisor_refusal(&hosts, state_dir, spawned) {
                 bail!(refusal);
@@ -1971,7 +1983,7 @@ async fn await_local_supervisor_until(
         } else {
             let body = tokio::time::timeout_at(deadline, response.text())
                 .await
-                .map_err(|_| not_connected_in_time(spawned))?
+                .map_err(|_| not_connected_in_time(supervisor.as_ref()))?
                 .context("reading the local supervisor check's refusal")?;
             let detail = body.trim();
             bail!(
@@ -1985,7 +1997,7 @@ async fn await_local_supervisor_until(
             );
         }
         if tokio::time::Instant::now() >= deadline {
-            return Err(not_connected_in_time(spawned));
+            return Err(not_connected_in_time(supervisor.as_ref()));
         }
         tokio::time::sleep_until(std::cmp::min(
             deadline,
@@ -2004,8 +2016,56 @@ fn loopback_client() -> anyhow::Result<reqwest::Client> {
         .context("building proxy-free desktop HTTP client")
 }
 
-/// The alert title of a refusal to start: nothing is open yet, and nothing will open.
-const CANNOT_START: &str = "farhelm-desktop cannot start";
+/// The startup alert names the app as it appears in Finder. Only stderr
+/// and Console identify the executable (R-8A7GJ).
+const CANNOT_START: &str = "Farhelm can't start";
+
+/// A probe or window error can already end in punctuation. Separate it
+/// from the log path or the next step without adding a second period.
+fn finish_sentence(text: &mut String) {
+    if !text.ends_with(['.', '…', '?', '!']) {
+        text.push('.');
+    }
+}
+
+/// Keep the technical cause on the same line as the remedy. The Mac
+/// installer command comes last so copying it can't pick up punctuation
+/// or another sentence. Omit the command on Linux (R-8QWNH).
+fn internal_startup_failure(opening: &str, detail: &str, mac: bool) -> String {
+    let flat = detail.trim_end().replace(['\r', '\n'], " ");
+    let mut message = format!("{opening} Details: {flat}");
+    finish_sentence(&mut message);
+    message.push_str(" Open Farhelm again.");
+    if mac {
+        message.push_str(
+            " If this keeps happening, install the latest version by running this in a terminal: ",
+        );
+        message.push_str(REINSTALL_COMMAND);
+    }
+    message
+}
+
+/// Opt in only where bootstrap has no more specific remedy (R-8A7GJ).
+/// The refusal path also carries actionable errors such as a version mismatch.
+fn startup_error(detail: &str) -> anyhow::Error {
+    anyhow::Error::msg(internal_startup_failure(
+        "Farhelm couldn't start.",
+        detail,
+        cfg!(target_os = "macos"),
+    ))
+}
+
+/// Losing the helm before readiness is a failure to start. After readiness
+/// the monitor tells the user their sessions keep running ([`helm_ended_message`]).
+fn helm_ended_before_readiness(
+    completion: std::thread::Result<anyhow::Result<()>>,
+) -> anyhow::Error {
+    match completion {
+        Ok(Err(error)) => startup_error(&format!("the helm failed while starting — {error:#}")),
+        Ok(Ok(())) => startup_error("the helm stopped while starting"),
+        Err(_) => startup_error("the helm crashed while starting"),
+    }
+}
 
 /// The alert title when the embedded helm ended after it was ready, with or without a window yet
 /// ([`helm_ended_message`]).
@@ -2031,7 +2091,8 @@ fn helm_ended_message(completion: std::thread::Result<anyhow::Result<()>>) -> St
 
 /// Report a fatal refusal — a startup failure before any window exists, or the
 /// embedded helm dying out from under one — then terminate with the historical
-/// status and stderr contract. `title` heads the native alert and nothing else:
+/// status and stderr contract (R-8A7GJ). Console keeps the program prefix
+/// and the alert drops it. Only the alert gets a title, either
 /// [`CANNOT_START`] or [`HELM_ENDED`].
 ///
 /// Finder and Spotlight launches have no terminal, so stderr alone makes a
@@ -2065,10 +2126,10 @@ fn refuse_and_exit(title: &str, message: &str) -> ! {
 /// Build the detached macOS helper invocations for a refusal, with `title` as the alert's bold first line. The title
 /// is one of the app's own constants and is quoted as it is; the message can hold anything.
 ///
-/// The logger gets one single-line representation because Console's message
-/// field is line-oriented. The alert keeps literal newlines, but escapes only
-/// backslashes and double quotes so the refusal remains the text the operator
-/// would have seen in a terminal. Keeping this pure lets every host test the
+/// The logger gets one line including the program name. The alert already
+/// names the app in its title, so drop just the leading program prefix.
+/// Preserve literal newlines in the body and quote backslashes and double
+/// quotes for AppleScript. Keeping this pure lets every host test the
 /// exact macOS argv without requiring either macOS helper to be installed.
 ///
 /// Both helpers are named by absolute path: a GUI launch's `PATH` is not the
@@ -2076,7 +2137,11 @@ fn refuse_and_exit(title: &str, message: &str) -> ! {
 /// resolve to whatever a writable directory ahead of it happens to hold.
 fn native_refusal_commands(title: &str, message: &str) -> Vec<Vec<String>> {
     let logger_message = message.replace('\n', " ");
-    let alert_message = message.replace('\\', "\\\\").replace('"', "\\\"");
+    let alert_message = message
+        .strip_prefix("farhelm-desktop: ")
+        .unwrap_or(message)
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"");
     let script = format!("display alert \"{title}\" message \"{alert_message}\" as critical");
 
     vec![
@@ -2101,44 +2166,63 @@ mod tests {
     /// Even the failure paths that never started a shell must stop before
     /// bootstrap can replace a supervisor. Show the full OS error and
     /// remedy without echoing the inherited PATH. Only a real timeout should
-    /// tell the user that Farhelm waited the full 30 seconds.
+    /// tell the user that Farhelm waited the full 30 seconds. A shell
+    /// outside the supported pair needs a new login, even after a timeout.
     #[test]
     fn login_path_failures_refuse_before_bootstrap() {
         use login_path::{Failure, LookupError};
         assert_eq!(login_path::TIMEOUT, Duration::from_secs(30));
-        for (failure, reason) in [
-            (
-                Failure::Start(io::Error::other("missing\nfile")),
-                "missing<U+000A>file",
-            ),
-            (
-                Failure::Start(io::Error::from_raw_os_error(libc::ECHILD)),
-                "os error",
-            ),
-            (Failure::NoPath, "usable PATH"),
-            (Failure::Timeout, "wait for input"),
+        for (shell, shown, supported) in [
+            ("/bad\ndir/zsh", "/bad<U+000A>dir/zsh", true),
+            ("bash", "bash", true),
+            ("/bin/fish", "/bin/fish", false),
+            ("nu", "nu", false),
         ] {
-            let timed_out = matches!(failure, Failure::Timeout);
-            let error = LookupError {
-                failure,
-                shell: "/bin/test\nshell".into(),
-                status: None,
-                stderr: String::new(),
-            };
-            let message =
-                bootstrap_with_login_path::<()>(Err(error), Some(OsStr::new("private")), |_, _| {
-                    panic!("bootstrap ran")
-                })
+            for (failure, reason) in [
+                (
+                    Failure::Start(io::Error::other("missing\nfile")),
+                    "missing<U+000A>file",
+                ),
+                (
+                    Failure::Start(io::Error::from_raw_os_error(libc::ECHILD)),
+                    "os error",
+                ),
+                (Failure::NoPath, "usable PATH"),
+                (Failure::Timeout, "didn't return PATH"),
+            ] {
+                let timed_out = matches!(failure, Failure::Timeout);
+                let error = LookupError {
+                    failure,
+                    shell: shell.into(),
+                    status: None,
+                    stderr: String::new(),
+                };
+                let message = bootstrap_with_login_path::<()>(
+                    Err(error),
+                    Some(OsStr::new("private")),
+                    |_, _| panic!("bootstrap ran"),
+                )
                 .unwrap_err()
                 .to_string();
-            assert!(message.contains(reason), "{message}");
-            assert!(message.contains("/bin/test<U+000A>shell"), "{message}");
-            assert_eq!(message.contains("30 seconds"), timed_out, "{message}");
-            assert!(message.contains("reopen Farhelm"), "{message}");
-            assert!(
-                !message.contains("private") && !message.contains('\n'),
-                "{message}"
-            );
+                assert!(message.contains(reason), "{message}");
+                assert!(message.contains(&format!("Shell: {shown}.")), "{message}");
+                assert_eq!(
+                    message.contains("log out and back in"),
+                    !supported,
+                    "{message}"
+                );
+                assert_eq!(
+                    message.contains("wait for input"),
+                    supported && timed_out,
+                    "{message}"
+                );
+                assert_eq!(message.contains("30 seconds"), timed_out, "{message}");
+                assert!(message.contains("reopen Farhelm"), "{message}");
+                assert!(
+                    !message.contains("private") && !message.contains('\n'),
+                    "{message}"
+                );
+            }
         }
     }
 
@@ -2613,28 +2697,78 @@ mod tests {
         );
     }
 
+    /// Check both sides of R-8QWNH on every host. Keep the Mac command
+    /// last so the user can copy it as is, even after a multiline error.
+    #[farhelm_testtrace::test]
+    fn internal_startup_failures_offer_reinstall_only_on_mac() {
+        let opening = "Farhelm couldn't open its window.";
+        for (detail, expected) in [
+            ("driver\nerror\rdetails", "driver error details."),
+            ("driver failed.\n", "driver failed."),
+            ("driver failed…", "driver failed…"),
+        ] {
+            let retry = format!("{opening} Details: {expected} Open Farhelm again.");
+            assert_eq!(internal_startup_failure(opening, detail, false), retry);
+            assert_eq!(
+                internal_startup_failure(opening, detail, true),
+                format!(
+                    "{retry} If this keeps happening, install the latest version by running this in a terminal: {REINSTALL_COMMAND}"
+                )
+            );
+        }
+    }
+
+    /// An exit before readiness never gets the running app's crash message.
+    /// Preserve the full error chain when one exists, even across line breaks.
+    #[farhelm_testtrace::test]
+    fn an_early_helm_exit_reports_the_startup_failure() {
+        for (completion, detail) in [
+            (
+                Ok(Err(anyhow::anyhow!("port\nbusy").context("binding"))),
+                "the helm failed while starting — binding: port busy",
+            ),
+            (Ok(Ok(())), "the helm stopped while starting"),
+            (
+                Err(Box::new("panic") as Box<dyn std::any::Any + Send>),
+                "the helm crashed while starting",
+            ),
+        ] {
+            let message = helm_ended_before_readiness(completion).to_string();
+            assert!(
+                message.starts_with(&format!(
+                    "Farhelm couldn't start. Details: {detail}. Open Farhelm again."
+                )),
+                "{message}"
+            );
+            assert_eq!(
+                message.ends_with(REINSTALL_COMMAND),
+                cfg!(target_os = "macos")
+            );
+        }
+    }
+
     /// The macOS refusal surface must preserve the multiline diagnostic in
     /// its alert while making the Console record one line, and must quote
     /// shell-looking text without changing either command's fixed argv. The
     /// caller's title heads the alert, since a helm that ends in a running app
-    /// is not an app that cannot start; Console gets only the message.
+    /// is not an app that cannot start. Only Console gets the program prefix.
     #[farhelm_testtrace::test]
     fn native_refusal_commands_escape_each_surface_exactly() {
-        let message = "quote \"here\"\\path\nnext line";
+        let message = "farhelm-desktop: quote \"here\"\\path\nnext line";
         assert_eq!(
-            native_refusal_commands("A title", message),
+            native_refusal_commands(CANNOT_START, message),
             vec![
                 vec![
                     "/usr/bin/logger".to_string(),
                     "-t".to_string(),
                     "farhelm-desktop".to_string(),
                     "--".to_string(),
-                    "quote \"here\"\\path next line".to_string(),
+                    "farhelm-desktop: quote \"here\"\\path next line".to_string(),
                 ],
                 vec![
                     "/usr/bin/osascript".to_string(),
                     "-e".to_string(),
-                    "display alert \"A title\" message \"quote \\\"here\\\"\\\\path\nnext line\" as critical".to_string(),
+                    "display alert \"Farhelm can't start\" message \"quote \\\"here\\\"\\\\path\nnext line\" as critical".to_string(),
                 ],
             ]
         );
@@ -2679,36 +2813,39 @@ mod tests {
     /// An unanswered request must consume the readiness deadline rather than
     /// parking desktop startup indefinitely. The listener never accepts or
     /// replies; the paused clock checks the budget independently of scheduler
-    /// load, without claiming which socket phase timed out.
+    /// load, without claiming which socket phase timed out. Point to the
+    /// child's log only when we started it and know where its stderr went.
     #[farhelm_testtrace::test(start_paused = true)]
     async fn supervisor_readiness_deadline_bounds_a_server_that_never_answers() {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let root = tempfile::tempdir().unwrap();
-        let started = tokio::time::Instant::now();
-        let mut supervisor = None;
+        for mut supervisor in [None, Some(stand_in_supervisor("exec sleep 60"))] {
+            let started = tokio::time::Instant::now();
+            let error = await_local_supervisor_until(
+                &format!("http://{addr}"),
+                root.path(),
+                "device-secret",
+                &mut supervisor,
+                tokio::time::Instant::now() + Duration::from_millis(100),
+            )
+            .await
+            .unwrap_err();
 
-        let error = await_local_supervisor_until(
-            &format!("http://{addr}"),
-            root.path(),
-            "device-secret",
-            &mut supervisor,
-            tokio::time::Instant::now() + Duration::from_millis(100),
-        )
-        .await
-        .unwrap_err();
-
-        assert!(started.elapsed() >= Duration::from_millis(100));
-        assert!(started.elapsed() < Duration::from_secs(1));
-        assert!(
-            error
-                .to_string()
-                .contains("did not connect within 30 seconds")
-        );
-        assert!(
-            !error.to_string().contains("managed"),
-            "the app spawned nothing here, so nothing it reports is managed: {error}"
-        );
+            assert!(started.elapsed() >= Duration::from_millis(100));
+            assert!(started.elapsed() < Duration::from_secs(1));
+            let message = error.to_string();
+            let detail = if let Some(started) = supervisor {
+                end(started.child);
+                format!(
+                    "the managed local supervisor did not connect within 30 seconds. Log: {}",
+                    started.log.display()
+                )
+            } else {
+                "the local supervisor did not connect within 30 seconds".into()
+            };
+            assert_eq!(message, startup_error(&detail).to_string());
+        }
         drop(listener);
     }
 
@@ -3144,9 +3281,7 @@ mod tests {
             assert_eq!(argv[0][4], expected.replace('\n', " "));
             assert_eq!(
                 argv[1][2],
-                format!(
-                    "display alert \"farhelm-desktop cannot start\" message \"{expected}\" as critical"
-                )
+                format!("display alert \"Farhelm can't start\" message \"{expected}\" as critical")
             );
         }
 
@@ -3174,9 +3309,7 @@ mod tests {
         assert_eq!(argv[0][4], reused);
         assert_eq!(
             argv[1][2],
-            format!(
-                "display alert \"farhelm-desktop cannot start\" message \"{reused}\" as critical"
-            )
+            format!("display alert \"Farhelm can't start\" message \"{reused}\" as critical")
         );
 
         // Identity evidence exposes spaces and keeps actual controls distinct
@@ -3737,7 +3870,8 @@ mod tests {
     /// a plain folder passes, as does one whose own file name holds the colon; and in the versioned Mac layout the
     /// folder checked is the app forwarder's (`Contents/MacOS`), so a colon in the bundle's path refuses naming it
     /// while one only in the version's folder passes. The ordering against the stop is `run`'s (this check comes first
-    /// in both plans), not shown here.
+    /// in both plans), not shown here. Retrying or reinstalling in the
+    /// same folder cannot fix it, so neither suggestion belongs here.
     #[farhelm_testtrace::test]
     fn a_program_folder_holding_a_colon_fails_the_desktops_prerequisites() {
         let dir = tempfile::tempdir().expect("dir");
@@ -3760,6 +3894,11 @@ mod tests {
             let named = format!("the Farhelm program folder, {},", folder.display());
             assert!(text.contains(&named), "{text}");
             assert!(text.contains("cannot be used as one PATH entry"), "{text}");
+            assert!(
+                !text.contains("Open Farhelm again") && !text.contains(REINSTALL_COMMAND),
+                "{text}"
+            );
+            assert!(!text.contains(['\n', '\r']), "{text}");
         };
         let folder = dir.path().join("replace:refused");
         refused(&folder.join("farhelm"), &folder);
@@ -4028,9 +4167,10 @@ mod tests {
     /// `Error: ` and all that follows it, on one line, with its causes after
     /// colons and without the numbers and heading they are printed with, control
     /// characters spelled out, and with one period at its end. Without such a line
-    /// in what this start wrote, or with nothing after the marker, it names only
-    /// the log; an error of an earlier start is never quoted, nor is a line
-    /// that merely contains the marker. A backtrace after the error is left
+    /// in what this start wrote, or with nothing after the marker, it gives
+    /// the log and generic recovery steps. An error of an earlier start is
+    /// never quoted, nor is a line that merely contains the marker.
+    /// A backtrace after the error is left
     /// out, a long error is shortened, and one that starts further back than is
     /// read is left out. A log moved aside at this start does not hide what the
     /// supervisor writes to the new one.
@@ -4052,10 +4192,12 @@ mod tests {
                 log_path.display()
             )
         };
-        let named = format!(
+        let named = startup_error(&format!(
             "the managed local supervisor exited during startup (exit status: 3). Log: {}",
             log_path.display()
-        );
+        ))
+        .to_string();
+        assert!(named.contains("Open Farhelm again."), "{named}");
 
         assert_eq!(
             refusal(
@@ -4165,10 +4307,19 @@ mod tests {
     /// which gives the last failed check's whole error, also when a later check
     /// only found nothing listening, and nothing about checks when none failed;
     /// a check that never finishes is cut off, so the wait still ends near its
-    /// deadline. The clock is paused, so how many checks fit is exact.
+    /// deadline. Each refusal names the child's log, the only diagnostic
+    /// left if no probe failed. The paused clock fixes how many checks fit.
     #[farhelm_testtrace::test]
     fn waiting_for_the_managed_supervisor_gives_up_after_the_wait() {
         let mut supervisor = stand_in_supervisor("exec sleep 60");
+        let expected = |cause: &str| {
+            startup_error(&format!(
+                "the managed local supervisor did not start serving within 0 seconds{cause}. Log: {}",
+                supervisor.log.display()
+            )).to_string()
+        };
+        let no_cause = expected("");
+        let failed_check = expected(". The last error while checking it: check 2: no hello");
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_time()
             .start_paused(true)
@@ -4181,10 +4332,7 @@ mod tests {
                 || async { Ok(false) },
             ))
             .expect_err("a child that never serves must fail startup");
-        assert!(
-            format!("{error:#}").ends_with("did not start serving within 0 seconds"),
-            "{error:#}"
-        );
+        assert_eq!(format!("{error:#}"), no_cause);
 
         let probes = std::cell::Cell::new(0);
         let error = runtime
@@ -4195,19 +4343,15 @@ mod tests {
                     probes.set(probes.get() + 1);
                     let answer = match probes.get() {
                         3 => Ok(false),
-                        nth => Err(anyhow::anyhow!("no hello").context(format!("check {nth}"))),
+                        // The log path must follow the probe's own period without adding another.
+                        nth => Err(anyhow::anyhow!("no hello.").context(format!("check {nth}"))),
                     };
                     async move { answer }
                 },
             ))
             .expect_err("a child whose checks all fail must fail startup");
         assert_eq!(probes.get(), 3, "a failure did not end the wait");
-        assert!(
-            format!("{error:#}").ends_with(
-                "did not start serving within 0 seconds. The last error while checking it: check 2: no hello"
-            ),
-            "{error:#}"
-        );
+        assert_eq!(format!("{error:#}"), failed_check);
 
         let now = || runtime.block_on(async { tokio::time::Instant::now() });
         let started = now();
@@ -4218,10 +4362,7 @@ mod tests {
                 std::future::pending::<anyhow::Result<bool>>,
             ))
             .expect_err("a check that never finishes must fail startup");
-        assert!(
-            format!("{error:#}").ends_with("did not start serving within 0 seconds"),
-            "{error:#}"
-        );
+        assert_eq!(format!("{error:#}"), no_cause);
         assert!(
             now() - started < Duration::from_secs(1),
             "a check that never finishes stretched the wait"
