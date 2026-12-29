@@ -16,7 +16,7 @@
 - [Launch templates](#launch-templates) (8)
 - [Launcher](#launcher) (32)
 - [Notifications and feedback](#notifications-and-feedback) (1)
-- [Prompts and forms](#prompts-and-forms) (13)
+- [Prompts and forms](#prompts-and-forms) (11)
 - [Requests and approvals](#requests-and-approvals) (4)
 - [Sessions and window controls](#sessions-and-window-controls) (37)
 - [Settings and configuration transfer](#settings-and-configuration-transfer) (1)
@@ -567,14 +567,6 @@
 - [`agent-command-descriptions-unreadable.md`](agent-command-descriptions-unreadable.md) — The slash menu cuts an agent
   command's name and description to about 40 characters, and hovering shows only "Send this command to the agent as a
   prompt", so users can't read what the command does.
-
-- [`refused-setting-reported-out-of-sight.md`](refused-setting-reported-out-of-sight.md) — Choosing a model or effort
-  empties the editor as if it worked; if the host or agent refuses, the reason appears only at the end of the
-  conversation, unseen by anyone who has scrolled up.
-
-- [`refused-setting-warning-shows-raw-ids.md`](refused-setting-warning-shows-raw-ids.md) — When an agent refuses a
-  `/effort` or `/model` change, the warning names the setting and the choice by internal IDs such as `thought_level`,
-  not by the words the menu used.
 
 - [`permission-mode-shown-not-changeable.md`](permission-mode-shown-not-changeable.md) — An Antigravity (Farhelm)
   session shows Permissions beside Model and Effort, but unlike those it has no command to change it, and nothing says

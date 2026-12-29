@@ -287,15 +287,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   transcript history was omitted for size, and show accurate empty tool drawer notes and unshown ACP part counts.
   Effort: `efforts/user-experience-tweaks.md`. Plan: `plans/queue/chat-transcript-layout-and-copy.md`.
 
-- - **Plain direct-agent supervisor errors, permission-cancel notices, and setting refusals.** Rewrite direct-agent
-    startup-failure errors and closed-stream notices in plain wording with Restart/Replace advice, update the
-    lost-connection status line to name Restart where offered or Replace otherwise, replace ACP protocol-jargon notices
-    with plain per-part and once-per-run notices and treat pre-initialize non-protocol stdout as startup output, name
-    the action and next step in supervisor-cancelled permission warnings, show human setting and choice labels in
-    refused or retired setting warnings, and keep refused or unconfirmed model/effort changes visible beside the editor
-    (refusing submitted setting values locally while a blocking form waits). Effort:
-    `efforts/user-experience-tweaks.md`. Plan: `plans/queue/chat-supervisor-notices-copy.md`.
-
 - - **Direct-agent prompt refusals, permission waits, slash command help, and question forms.** Name the refused
     prompt's approximate size, limit, and platform paste-as-file shortcut when a prompt is too long; say nothing was
     attached and why when dropping files onto a closed session; explain below queued prompts when they wait on a

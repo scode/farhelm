@@ -420,7 +420,7 @@ fn giving_up_on_setting_changes_lets_a_clear_through() {
         warnings(&agent),
         [
             "Farhelm stopped waiting for confirmation and cannot tell whether the agent made \
-             these changes: setting model to pro, switching to mode auto"
+             these changes: setting model to Pro, setting permissions to Auto"
         ]
     );
     assert_eq!(pending(&agent), None);
@@ -460,7 +460,7 @@ fn giving_up_on_a_change_leaves_a_later_one_alone() {
     agent.input(stop_pending(next)).expect("stop");
     let warned = warnings(&agent);
     assert!(
-        warned.len() == 1 && warned[0].ends_with("setting model to flash"),
+        warned.len() == 1 && warned[0].ends_with("setting model to Flash"),
         "{warned:?}"
     );
     assert_eq!(pending_id(&agent, PendingKind::Settings), later);
@@ -510,8 +510,8 @@ fn giving_up_on_a_switch_that_does_not_ask_counts_it_as_made() {
         warnings(&agent),
         [
             "Farhelm stopped waiting for confirmation and cannot tell whether the agent made \
-             this change: switching to mode yolo",
-            "Farhelm treats mode yolo as current in case the agent switched. \
+             this change: setting permissions to Bypass permissions",
+            "Farhelm treats mode Bypass permissions as current in case the agent switched. \
              It may bypass permission checks.",
         ]
     );

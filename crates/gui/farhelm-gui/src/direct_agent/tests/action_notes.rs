@@ -1,7 +1,7 @@
 //! What survived a broken attachment (R-A70GF). Exercise the real input path
 //! and the complete catch-up. A note alone would not prove we didn't retry.
 
-use super::super::view::ACTION_NOTE_ID;
+use super::super::view::{ACTION_NOTE_ID, SETTING_UNCONFIRMED_TEXT};
 use super::*;
 use farhelm_proto::direct_agent::DirectAgentOutput as Event;
 
@@ -880,8 +880,175 @@ fn a_switch_preserves_only_interrupted_actions(cx: &mut TestAppContext) {
     }
 }
 
+/// Start a model change on a transcript long enough that the editor can
+/// stay in view while the agent's answer lands off screen (R-Q76YA).
+fn changing_model(cx: &mut TestAppContext, above: bool) -> Harness<'_> {
+    let mut h = opened(
+        cx,
+        advertising(snapshot(vec![long_reply(100)], None, vec![]), settings()),
+    );
+    if above {
+        keys(h.cx, "shift-pageup");
+    }
+    h.submit("/model carbon");
+    assert_eq!(h.sent(), [set_config("model", "carbon")]);
+    let (offset, extent) = h.scroll();
+    assert!(extent > px(0.));
+    assert_eq!(offset > -extent, above);
+    assert_eq!(h.read(|v, _| v.following()), !above);
+    h
+}
+
+/// Finishing a recording can race the end of a setting wait. The two
+/// messages must survive the same frame even if no refusal came by name.
+#[gpui::test]
+fn a_recording_keeps_the_unconfirmed_setting_note(cx: &mut TestAppContext) {
+    let mut h = changing_model(cx, true);
+    h.type_in("draft");
+    let upload = h.voice_upload("Listen");
+    h.send(Event::PendingChanged {
+        pending: Some(PendingChange {
+            id: 5,
+            kind: PendingKind::Settings,
+        }),
+    });
+    assert!(!h.read(|v, _| v.following()));
+    h.send(Event::PendingChanged { pending: None });
+    upload.answer(Ok("/srv/one.wav".into()));
+    h.present();
+    assert_eq!(
+        test_support::label(h.cx, REFUSAL_ID).as_deref(),
+        Some(SETTING_UNCONFIRMED_TEXT)
+    );
+    assert!(h.has_element(VOICE_NOTE_ID));
+}
+
+/// A lone setting is removed when refused. Its escaped reason must still
+/// reach the editor, even above the fold. General warnings have no such
+/// connection to our input, and a new run has none to the old refusal.
+#[gpui::test]
+fn a_setting_refusal_reaches_the_editor_without_moving_the_reader(cx: &mut TestAppContext) {
+    for above in [false, true] {
+        let mut app = cx.new_app();
+        let mut h = changing_model(&mut app, above);
+        let offset = h.scroll().0;
+        let warning = || Event::Notice {
+            kind: NoticeKind::Warning,
+            text: "unrelated".into(),
+        };
+        h.send(warning());
+        h.present();
+        assert_eq!(test_support::label(h.cx, REFUSAL_ID), None);
+        h.send(Event::Notice {
+            kind: NoticeKind::InputRefused,
+            text: "busy\u{202e}".into(),
+        });
+        h.present();
+        assert_eq!(
+            test_support::label(h.cx, REFUSAL_ID).as_deref(),
+            Some("busy<U+202E>")
+        );
+        h.send(warning());
+        h.present();
+        assert_eq!(
+            test_support::label(h.cx, REFUSAL_ID).as_deref(),
+            Some("busy<U+202E>")
+        );
+        if above {
+            assert_eq!(h.scroll().0, offset);
+        }
+        cut(&mut h, false);
+        h.attach(of_run(FailedRun::Id([8; 16]), idle()));
+        assert_eq!(test_support::label(h.cx, REFUSAL_ID), None);
+        note(&mut h, None);
+        app.quit();
+    }
+}
+
+/// Ending the wait, even with Escape, doesn't establish whether the change
+/// took effect. Only a reader away from the latest output needs the hint.
+/// A fresh run must not direct them to the previous one's warnings.
+#[gpui::test]
+fn a_setting_wait_can_end_out_of_sight(cx: &mut TestAppContext) {
+    for (above, escape) in [(false, false), (true, false), (true, true)] {
+        let mut app = cx.new_app();
+        let mut h = changing_model(&mut app, above);
+        h.send(Event::PendingChanged {
+            pending: Some(PendingChange {
+                id: 5,
+                kind: PendingKind::Settings,
+            }),
+        });
+        advance(h.cx, Duration::from_secs(2));
+        h.present();
+        assert_eq!(
+            test_support::label(h.cx, ACTIVITY_LINE_ID).as_deref(),
+            Some("Waiting for the agent to confirm a setting")
+        );
+        if escape {
+            assert!(h.editor_focused());
+            keys(h.cx, "escape");
+            assert_eq!(
+                h.sent(),
+                [(
+                    DirectAgentInput::Stop {
+                        target: StopTarget::Pending { id: 5 }
+                    },
+                    true
+                )]
+            );
+        }
+        let offset = h.scroll().0;
+        assert_eq!(test_support::label(h.cx, REFUSAL_ID), None);
+        h.send(Event::PendingChanged { pending: None });
+        h.present();
+        assert_eq!(
+            test_support::label(h.cx, REFUSAL_ID).as_deref(),
+            above.then_some(SETTING_UNCONFIRMED_TEXT)
+        );
+        if above {
+            assert_eq!(h.scroll().0, offset);
+        }
+        cut(&mut h, false);
+        h.attach(of_run(FailedRun::Id([8; 16]), idle()));
+        assert_eq!(test_support::label(h.cx, REFUSAL_ID), None);
+        app.quit();
+    }
+}
+
+/// A switch back to the displayed model does not need a warning when the
+/// wait ends. Neither does a switch the agent confirmed during the wait.
+#[gpui::test]
+fn the_displayed_model_needs_no_hint_after_the_wait(cx: &mut TestAppContext) {
+    for switch_back in [false, true] {
+        let mut app = cx.new_app();
+        let mut h = changing_model(&mut app, true);
+        if switch_back {
+            h.submit("/model neon");
+            assert_eq!(h.sent(), [set_config("model", "neon")]);
+        }
+        h.send(Event::PendingChanged {
+            pending: Some(PendingChange {
+                id: 5,
+                kind: PendingKind::Settings,
+            }),
+        });
+        if !switch_back {
+            let mut meta = settings();
+            meta.config_options[0].current = "carbon".into();
+            h.send(Event::SessionMetaUpdated(meta));
+        }
+        assert!(!h.read(|v, _| v.following()));
+        h.send(Event::PendingChanged { pending: None });
+        h.present();
+        assert_eq!(test_support::label(h.cx, REFUSAL_ID), None);
+        app.quit();
+    }
+}
+
 /// A refused clear names the action. A generic refusal names neither
 /// outstanding setting. Keep the host's words escaped and after our own.
+/// On reconnect the note takes over, so the editor must retire its copy.
 #[gpui::test]
 fn refusal_text_survives_the_rebuilt_transcript(cx: &mut TestAppContext) {
     let mut h = opened(cx, idle());
@@ -910,8 +1077,18 @@ fn refusal_text_survives_the_rebuilt_transcript(cx: &mut TestAppContext) {
         kind: NoticeKind::InputRefused,
         text: "unsafe\u{202e}".into(),
     });
+    h.present();
+    assert_eq!(
+        test_support::label(h.cx, REFUSAL_ID).as_deref(),
+        Some("unsafe<U+202E>")
+    );
     cut(&mut h, false);
     h.attach(running());
+    assert_eq!(
+        test_support::label(h.cx, REFUSAL_ID),
+        None,
+        "only the reconnect note quotes it"
+    );
     note(
         &mut h,
         Some(
@@ -1254,6 +1431,12 @@ fn a_refusal_may_answer_a_permission(cx: &mut TestAppContext) {
             kind: NoticeKind::InputRefused,
             text: "busy".into(),
         });
+        h.present();
+        assert_eq!(
+            test_support::label(h.cx, REFUSAL_ID),
+            None,
+            "the permission answer could have been refused"
+        );
         cut(&mut h, false);
         h.attach(running());
         note(

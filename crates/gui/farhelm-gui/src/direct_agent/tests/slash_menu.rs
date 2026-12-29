@@ -72,6 +72,33 @@ fn permission_reply_must_confirm_this_request() {
     }
 }
 
+/// A permission reply names the command that failed. Unlike an unnamed
+/// stream refusal, it has no transcript copy to fall back on after a restart.
+#[test]
+fn a_permission_refusal_survives_a_new_run() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        h.open_menu(live_permission(), "/permission Full access");
+        h.menu_stands_still();
+        keys(h.cx, "enter");
+        let (id, _) = test_support::one_command(
+            &mut h.helm,
+            farhelm_helm_client::Method::Post,
+            "/api/sessions/s1/permissions",
+        );
+        h.helm.reply(id, 409, Some(serde_json::json!("refused")));
+        settle(h.cx);
+        h.present();
+        let reason = test_support::label(h.cx, REFUSAL_ID).expect("the command was refused");
+        reattach_undrawn(
+            &mut h,
+            of_run(FailedRun::Id([8; 16]), snapshot(vec![], None, vec![])),
+        );
+        h.present();
+        assert_eq!(test_support::label(h.cx, REFUSAL_ID), Some(reason));
+    });
+}
+
 /// A reconnect retires the command channel. An old answer cannot
 /// clear the draft or silence the notice on the replacement viewer.
 #[test]
@@ -2038,6 +2065,41 @@ fn a_fragment_after_a_cover_goes_as_text_without_room() {
         assert_eq!(h.sent(), [send_prompt("/cl")]);
         assert!(!h.menu_open());
     });
+}
+
+/// The text alone would ask for choices. If a question arrives between
+/// Down and Enter, keep the chosen row too so a retry still names that model.
+#[gpui::test]
+fn a_blocking_form_preserves_the_model_pick(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let meta = models_with("Pro", &[("Pro", "Pro"), ("Lite", "Lite")]);
+    h.attach(advertising(snapshot(vec![], turn_one(), vec![]), meta));
+    h.choose();
+    h.attach_file(real_file(), "/srv/keep");
+    assert!(h.editor_focused());
+    h.type_in("/model ");
+    h.present();
+    assert_eq!(
+        h.read(|v, _| v.presented_highlight("/model ")),
+        Some(choice_row("Pro"))
+    );
+    keys(h.cx, "down");
+    h.send(DirectAgentOutput::QuestionRequested(questions::drink("q1")));
+    h.present();
+    assert!(h.control(questions::ANSWER_ID).is_some());
+    assert!(h.editor_focused());
+    assert_eq!(h.read(|v, _| v.slash_pick()), Some(choice_row("Lite")));
+    assert_eq!(h.read(|v, _| v.chips()), ["/srv/keep"]);
+    keys(h.cx, "enter");
+    h.present();
+    assert_eq!(
+        test_support::label(h.cx, REFUSAL_ID).as_deref(),
+        Some(QUESTION_FIRST_TEXT)
+    );
+    assert!(h.sent().is_empty());
+    assert_eq!(h.draft_text(), "/model ");
+    assert_eq!(h.read(|v, _| v.slash_pick()), Some(choice_row("Lite")));
+    assert_eq!(h.read(|v, _| v.chips()), ["/srv/keep"]);
 }
 
 /// Refusing a bare command must preserve the exact draft and its files.

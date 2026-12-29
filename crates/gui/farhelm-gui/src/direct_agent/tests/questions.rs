@@ -2033,6 +2033,57 @@ fn a_form_goes_with_its_agent(cx: &mut TestAppContext) {
     assert_eq!(h.chosen(), Vec::<String>::new());
 }
 
+/// A submitted setting used to leave the editor before the agent refused it.
+/// A blocking question takes precedence over the value and even over a missing
+/// menu. Keep the exact draft and its file for a deliberate retry (R-P8XKC).
+#[gpui::test]
+fn a_blocking_form_keeps_typed_setting_values(cx: &mut TestAppContext) {
+    for (meta, draft) in [
+        (settings(), "/model carbon"),
+        (settings(), "/model unknown"),
+        (settings(), "/effort high"),
+        (SessionMeta::default(), "/model carbon"),
+        (models_with("neon", &[]), "/model carbon"),
+    ] {
+        let mut app = cx.new_app();
+        let mut h = harness(&mut app);
+        h.attach(advertising(snapshot(vec![], turn_one(), vec![]), meta));
+        h.choose();
+        h.attach_file(real_file(), "/srv/keep");
+        assert!(h.editor_focused());
+        h.type_in(draft);
+        h.present();
+        if h.menu_open() {
+            keys(h.cx, "escape");
+        }
+        let form = coffee("q1");
+        h.ask(form.clone());
+        assert!(h.control(ANSWER_ID).is_some());
+        assert!(h.editor_focused());
+        assert!(!h.menu_open());
+        assert_eq!(h.read(|v, _| v.chips()), ["/srv/keep"]);
+        keys(h.cx, "enter");
+        h.present();
+        assert_eq!(
+            h.send_refusal().as_deref(),
+            Some(QUESTION_FIRST_TEXT),
+            "{draft}"
+        );
+        assert_eq!(h.draft_text(), draft);
+        assert_eq!(h.read(|v, _| v.chips()), ["/srv/keep"]);
+        assert!(h.sent().is_empty());
+        h.send(settled(&form, QuestionOutcome::Withdrawn));
+        h.present();
+        assert_eq!(h.send_refusal(), None);
+        assert_eq!(h.draft_text(), draft);
+        assert!(
+            h.sent().is_empty(),
+            "settling the form cannot submit the setting"
+        );
+        app.quit();
+    }
+}
+
 /// Why: R-QHC43. The agent can't read a prompt before the answer, and a new conversation would take the question away
 /// unanswered. The reason has to say that a question waits, since its form can be put away.
 ///
@@ -2129,7 +2180,7 @@ fn voice_advice_follows_a_question(cx: &mut TestAppContext) {
     upload.answer(Ok("/srv/voice-1.wav".into()));
     h.present();
     assert_eq!(
-        test_support::announced(h.cx, REFUSAL_ID),
+        test_support::announced(h.cx, VOICE_NOTE_ID),
         Some((
             "Dictated prompt not sent. Answer the question, then press Enter.".into(),
             gpui::accesskit::Live::Polite
@@ -2140,14 +2191,14 @@ fn voice_advice_follows_a_question(cx: &mut TestAppContext) {
     h.present();
     assert!(h.control(ANSWER_ID).is_none());
     assert_eq!(
-        test_support::label(h.cx, REFUSAL_ID).as_deref(),
+        test_support::label(h.cx, VOICE_NOTE_ID).as_deref(),
         Some("Not sent. Answer the permission request, then the question.")
     );
     h.send(resolved("r1", "o-no"));
     h.send(settled(&form, QuestionOutcome::Withdrawn));
     h.present();
     assert_eq!(
-        test_support::announced(h.cx, REFUSAL_ID),
+        test_support::announced(h.cx, VOICE_NOTE_ID),
         Some((
             "Dictated prompt added, not sent. Press Enter to send it.".into(),
             gpui::accesskit::Live::Polite
@@ -2171,12 +2222,12 @@ fn voice_advice_tracks_an_open_optional_form(cx: &mut TestAppContext) {
     h.click_control(ANSWER_ID);
     assert!(h.dock_drawn());
     assert_eq!(
-        test_support::label(h.cx, REFUSAL_ID).as_deref(),
+        test_support::label(h.cx, VOICE_NOTE_ID).as_deref(),
         Some("Dictated prompt not sent. Minimize the question first.")
     );
     h.click_control(MINIMIZE_ID);
     assert_eq!(
-        test_support::label(h.cx, REFUSAL_ID).as_deref(),
+        test_support::label(h.cx, VOICE_NOTE_ID).as_deref(),
         Some("Dictated prompt added, not sent. Press Enter to send it.")
     );
     assert!(h.sent().is_empty());

@@ -102,7 +102,11 @@ links are found and followed.
   scroll an overflowing choice menu with a note without moving the highlight. An unverified pair never settles a setting
   on reconnect. Clicks and `/clear` require the conversation shown uncovered. `/clear` keeps chips. For live permissions
   require a fresh activation of a fully visible, unchanged offer. Where the foot fits with one whole row, it shows the
-  key hint under R-P8XKC and how many lines remain out of view below.
+  key hint under R-P8XKC and how many lines remain out of view below. Refuse clears and setting submissions locally
+  while a blocking form waits (R-P8XKC). While a model or effort change is unanswered, also show this viewer's escaped
+  input refusal beside the editor without attribution unless a permission answer is in flight. If the setting wait ends
+  without the requested value while scrolled up and no refusal shows, warn of uncertainty and point to the bottom. Keep
+  the reader's place and clear either copy on reconnect.
 
 **Keys, attachments, drafts and copy**
 
@@ -930,9 +934,28 @@ is present or Replace holds the editor read-only, R-DEXZZ). `/clear` keeps chips
 alone never set following (R-Q76YA). Keep uncertain-send and upload notices apart across refreshes.
 
 Forms arriving over the menu wait on the activity line (R-YC4WY). Typing `/` puts away automatically opened forms. While
-a blocking one waits refuse `/clear` and bare requests for choices locally. The host refuses submitted setting values.
+a blocking one waits refuse `/clear`, `/model` and `/effort` locally, with or without a value. The host keeps its own
+check (R-QHC43).
+
+While a `/model` or `/effort` change is unanswered, show a refusal of this viewer's input (`InputRefused`) beside the
+editor as well as in the transcript, unless a permission answer is on its way. The host doesn't say what the refusal
+answered, so show its escaped words (R-67S0N, R-TVR0D) without attributing them to the setting change. While scrolled
+up, if the wait ends without the session showing the requested value and no other refusal is showing, show a calm static
+note beside the editor. Say that the change may not have gone through and point to the bottom of the conversation. On
+reconnect, clear either setting refusal beside the editor so a stale copy cannot outlive its run or duplicate R-A70GF's
+note. Leave the scroll position alone (R-Q76YA).
 
 enforced_by: test:tests.rs::ime_upload_cancel_keeps_returned_clear_literal,
+test:tests/questions.rs::a_blocking_form_keeps_typed_setting_values,
+test:tests/slash_menu.rs::a_blocking_form_preserves_the_model_pick,
+test:tests/action_notes.rs::a_setting_refusal_reaches_the_editor_without_moving_the_reader,
+test:tests.rs::a_late_setting_refusal_keeps_dictation_advice,
+test:tests/action_notes.rs::a_recording_keeps_the_unconfirmed_setting_note,
+test:tests/action_notes.rs::a_setting_wait_can_end_out_of_sight,
+test:tests/action_notes.rs::the_displayed_model_needs_no_hint_after_the_wait,
+test:tests/action_notes.rs::refusal_text_survives_the_rebuilt_transcript,
+test:tests/action_notes.rs::a_refusal_may_answer_a_permission,
+test:tests/slash_menu.rs::a_permission_refusal_survives_a_new_run,
 test:tests/slash_menu.rs::the_menu_foot_leaves_room_for_a_whole_row,
 test:tests/slash_menu.rs::the_menu_counts_down_to_the_last_line,
 test:tests.rs::ime_upload_commit_edits_the_returned_word,

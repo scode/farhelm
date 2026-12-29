@@ -50,7 +50,7 @@ use super::view::{
     ENDED_ID, ENDED_TEXT, EXPERIMENTAL_NOTICE, FAILED_TEXT, HandedBack, LATE_PASTE_ID,
     LATE_PASTE_TEXT, LOST_REPLACE_TEXT, LOST_RESTART_TEXT, NOT_READY_TEXT, NOT_SHOWN_TEXT, NOTE_ID,
     POSSIBLE_TEXT, REFUSAL_ID, RETRACTED_TEXT, STATUS_ID, TRANSCRIPT_STOP_ID, UNSENT_TEXT, VIEW_ID,
-    elapsed,
+    VOICE_NOTE_ID, elapsed,
 };
 use super::{DirectAgentTarget, DirectAgentView, DraftKind, OpenDirectAgent};
 use crate::session::Connection;
@@ -13326,13 +13326,13 @@ fn voice_held_advice_follows_permission() {
         h.present();
         let advice = |h: &mut Harness<'_>, words: &str| {
             assert_eq!(
-                test_support::announced(h.cx, REFUSAL_ID),
+                test_support::announced(h.cx, VOICE_NOTE_ID),
                 Some((words.into(), gpui::accesskit::Live::Polite))
             );
             check_warning(
                 &test_support::frame(h.cx),
-                super::view::REFUSAL_ROW_ID,
-                REFUSAL_ID,
+                super::view::VOICE_NOTE_ROW_ID,
+                VOICE_NOTE_ID,
                 words,
                 words,
             );
@@ -13350,15 +13350,15 @@ fn voice_held_advice_follows_permission() {
         // The editor can't act on Enter during Replace. Once unlocked
         // the same draft still needs its explanation.
         h.hold_replace();
-        assert!(!h.has_element(REFUSAL_ID));
+        assert!(!h.has_element(VOICE_NOTE_ID));
         h.release_replace();
-        assert!(h.has_element(REFUSAL_ID));
+        assert!(h.has_element(VOICE_NOTE_ID));
         h.send(DirectAgentOutput::Exited {
             code: Some(0),
             signal: None,
         });
         h.present();
-        assert!(!h.has_element(REFUSAL_ID));
+        assert!(!h.has_element(VOICE_NOTE_ID));
     });
 }
 
@@ -13382,10 +13382,102 @@ fn voice_held_until_a_command_runs(cx: &mut TestAppContext) {
     assert_eq!(h.draft_text(), "/model carbon");
     upload.answer(Ok("/srv/one.wav".into()));
     h.present();
-    assert!(h.has_element(REFUSAL_ID));
+    assert!(h.has_element(VOICE_NOTE_ID));
     keys(h.cx, "enter");
     assert_eq!(h.sent(), [set_config("model", "carbon")]);
-    assert!(!h.has_element(REFUSAL_ID));
+    assert!(!h.has_element(VOICE_NOTE_ID));
+}
+
+/// The upload and the agent's answer can finish in either order. The editor must explain
+/// both the unsent recording and the refused input. An edit retires only the first, a reconnect only the second.
+#[gpui::test]
+fn a_late_setting_refusal_keeps_dictation_advice(cx: &mut TestAppContext) {
+    for (upload_first, composing) in [(true, false), (false, false), (true, true), (false, true)] {
+        let mut app = cx.new_app();
+        let mut h = harness(&mut app);
+        let ready = || advertising(snapshot(Vec::new(), None, Vec::new()), settings());
+        h.attach(ready());
+        h.choose();
+        h.submit("/model carbon");
+        assert_eq!(h.sent(), [set_config("model", "carbon")]);
+        h.type_in("draft");
+        assert_eq!(h.draft_text(), "draft");
+        let upload = h.voice_upload("Listen");
+        let editor = h.read(|v, _| v.composer_state()).unwrap();
+        if composing {
+            h.cx.update(|window, cx| editor.compose_for_test(Some("日"), window, cx));
+            settle(h.cx);
+        }
+        let refuse = |h: &mut Harness<'_>| {
+            h.send(DirectAgentOutput::Notice {
+                kind: NoticeKind::InputRefused,
+                text: "busy\u{202e}".into(),
+            });
+            h.present();
+        };
+        if !upload_first {
+            refuse(&mut h);
+        }
+        upload.answer(Ok("/srv/one.wav".into()));
+        h.present();
+        assert_eq!(h.read(|view, _| view.chips()), ["/srv/one.wav"]);
+        if upload_first {
+            refuse(&mut h);
+        }
+        let advice = if composing {
+            assert!(h.cx.update(|window, cx| editor.is_composing(window, cx)));
+            "Audio attached without a preamble. Finish typing."
+        } else {
+            "Dictated prompt added, not sent. Press Enter to send it."
+        };
+        assert_eq!(
+            test_support::announced(h.cx, VOICE_NOTE_ID),
+            Some((advice.into(), gpui::accesskit::Live::Polite))
+        );
+        if !composing {
+            h.hold_replace();
+            assert!(!h.has_element(VOICE_NOTE_ID));
+        }
+        assert_eq!(
+            test_support::label(h.cx, REFUSAL_ID).as_deref(),
+            Some("busy<U+202E>")
+        );
+        if composing {
+            app.quit();
+            continue;
+        }
+        h.release_replace();
+        assert_eq!(
+            test_support::label(h.cx, VOICE_NOTE_ID).as_deref(),
+            Some(advice)
+        );
+        assert_eq!(
+            test_support::label(h.cx, REFUSAL_ID).as_deref(),
+            Some("busy<U+202E>")
+        );
+        if upload_first {
+            h.fake().drop_proven_link();
+            settle(h.cx);
+            h.attach(ready());
+            assert_eq!(
+                test_support::label(h.cx, VOICE_NOTE_ID).as_deref(),
+                Some(advice)
+            );
+            assert!(!h.has_element(REFUSAL_ID));
+        } else {
+            h.choose();
+            assert!(h.editor_focused());
+            keys(h.cx, "x");
+            assert_eq!(
+                test_support::label(h.cx, REFUSAL_ID).as_deref(),
+                Some("busy<U+202E>")
+            );
+        }
+        if !upload_first {
+            assert!(!h.has_element(VOICE_NOTE_ID));
+        }
+        app.quit();
+    }
 }
 
 /// Editing a draft says nothing about an unavailable setting. The keys
@@ -13430,9 +13522,9 @@ fn voice_held_behind_a_dialog(cx: &mut TestAppContext) {
         assert!(h.sent().is_empty());
         h.cx.update(|window, cx| crate::layers::close(layer, window, cx));
         settle(h.cx);
-        assert!(h.has_element(REFUSAL_ID));
+        assert!(h.has_element(VOICE_NOTE_ID));
         keys(h.cx, key);
-        assert!(!h.has_element(REFUSAL_ID));
+        assert!(!h.has_element(VOICE_NOTE_ID));
     }
 }
 
@@ -13449,14 +13541,14 @@ fn voice_during_an_ask_only_prepares_the_draft(cx: &mut TestAppContext) {
     assert!(h.sent().is_empty());
     assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("/clear"));
     assert_eq!(h.read(|view, _| view.chips()), ["/srv/one.wav"]);
-    assert!(h.has_element(REFUSAL_ID));
+    assert!(h.has_element(VOICE_NOTE_ID));
     // An empty draft had its caret at zero when the recording arrived.
     assert_eq!(
         h.read(|v, cx| v.composer_state().unwrap().selected_range(cx)),
         0..0
     );
     keys(h.cx, "enter");
-    assert!(!h.has_element(REFUSAL_ID));
+    assert!(!h.has_element(VOICE_NOTE_ID));
     assert_eq!(
         h.sent(),
         [recorded_prompt("/clear", "/srv/one.wav", Some(0..6))]
@@ -13479,9 +13571,9 @@ fn voice_appends_to_a_late_draft(cx: &mut TestAppContext) {
     assert!(h.sent().is_empty());
     assert_eq!(h.read(|_, cx| editor.selected_range(cx)), 4..4);
     assert_eq!(h.read(|view, _| view.chips()), ["/srv/one.wav"]);
-    assert!(h.has_element(REFUSAL_ID));
+    assert!(h.has_element(VOICE_NOTE_ID));
     click(h.cx, "direct-agent-chip-0");
-    assert!(!h.has_element(REFUSAL_ID));
+    assert!(!h.has_element(VOICE_NOTE_ID));
     assert!(h.read(|view, _| view.chips()).is_empty());
     assert_eq!(
         h.read(|view, cx| view.draft(cx)).as_deref(),
@@ -13574,7 +13666,7 @@ fn voice_leaves_marked_text_alone(cx: &mut TestAppContext) {
     assert_eq!(h.draft_text(), "日");
     assert_eq!(h.read(|v, _| v.chips()), ["/srv/one.wav"]);
     assert_eq!(
-        test_support::label(h.cx, REFUSAL_ID).as_deref(),
+        test_support::label(h.cx, VOICE_NOTE_ID).as_deref(),
         Some("Audio attached without a preamble. Finish typing.")
     );
     assert!(h.sent().is_empty());
@@ -13606,10 +13698,10 @@ fn voice_preserves_the_draft_set_aside_during_a_walk(cx: &mut TestAppContext) {
         Some("previous")
     );
     assert!(h.read(|v, _| v.chips()).is_empty());
-    let words = test_support::label(h.cx, REFUSAL_ID).unwrap();
+    let words = test_support::label(h.cx, VOICE_NOTE_ID).unwrap();
     assert!(words.contains("Down") && !words.contains("Enter"));
     keys(h.cx, "down");
-    assert!(!h.has_element(REFUSAL_ID));
+    assert!(!h.has_element(VOICE_NOTE_ID));
     assert_eq!(h.read(|_, cx| editor.selections(cx)), [(2..4, true)]);
     assert_eq!(
         h.read(|view, cx| view.draft(cx)).as_deref(),
@@ -13636,7 +13728,7 @@ fn voice_drop_on_recalled_prompt_retires_advice(cx: &mut TestAppContext) {
     upload.answer(Ok("/srv/one.wav".into()));
     h.present();
     assert!(
-        test_support::label(h.cx, REFUSAL_ID)
+        test_support::label(h.cx, VOICE_NOTE_ID)
             .unwrap()
             .contains("Down")
     );
@@ -13644,17 +13736,17 @@ fn voice_drop_on_recalled_prompt_retires_advice(cx: &mut TestAppContext) {
     h.drop_files(&vec![file.clone(); 33]);
     h.assert_attachment_note("33 files not attached. 32/32 slots free.");
     assert!(
-        test_support::label(h.cx, REFUSAL_ID)
+        test_support::label(h.cx, VOICE_NOTE_ID)
             .unwrap()
             .contains("Down")
     );
     h.drop_file(&file);
-    assert!(!h.has_element(REFUSAL_ID));
+    assert!(!h.has_element(VOICE_NOTE_ID));
     h.finish_upload(&file, "/srv/other");
     assert!(h.history().iter().any(|text| text == "Listen"));
     assert_eq!(h.draft_text(), "previous");
     assert_eq!(h.read(|view, _| view.chips()), ["/srv/other"]);
-    assert!(!h.has_element(REFUSAL_ID));
+    assert!(!h.has_element(VOICE_NOTE_ID));
     assert!(h.sent().is_empty());
 }
 

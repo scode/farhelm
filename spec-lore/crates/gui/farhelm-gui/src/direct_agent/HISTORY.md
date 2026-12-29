@@ -4,6 +4,11 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## Chat diagnostics
 
+- 2026-12-29 (R-P8XKC, R-51AQN) A submitted setting could look successful while the refusal was off screen. Keep the
+  draft when a blocking form prevents the change. Show live refusals beside the editor while waiting for a setting. When
+  the reader has scrolled up and the wait ends without confirmation, point to the latest messages. Clear both notes on
+  reconnect. See plan `chat-supervisor-notices-copy`.
+
 - 2026-12-29 (R-F20D9) "Lost connection" sounded like a temporary network drop. The agent link cannot recover, so the
   line now names Restart where available and Replace otherwise. The December 11 rule against promising a way back still
   applies when the agent ended or setup failed. See plan `chat-supervisor-notices-copy`.
