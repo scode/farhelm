@@ -1528,20 +1528,34 @@ impl Drop for StateDirOwnership {
     }
 }
 
+/// Both the directory lock and the in-process right to serve can turn
+/// away a second supervisor. The remedy is the same in either case.
+fn already_running_error(state_dir: &Path) -> anyhow::Error {
+    // A user-supplied directory can itself contain a line break.
+    let path = state_dir
+        .to_string_lossy()
+        .replace('\r', "\\r")
+        .replace('\n', "\\n");
+    anyhow::anyhow!(
+        "Farhelm is already running on this machine ({path}), so there is nothing to start. \
+         If this host shows as unreachable, check its connection in the Farhelm app."
+    )
+}
+
 impl StateDirOwnership {
     /// Claim `state_dir` for this process, reusing the claim if this
     /// process already holds one.
     ///
-    /// `Ok(None)` means another PROCESS holds it. That is not fatal here:
-    /// a `Supervisor` without the claim can still be constructed and can
-    /// still answer requests (which is what a handoff's brief overlap
-    /// looks like) — it simply may not migrate the schema or write any
-    /// reconciliation, and its `serve` will refuse.
+    /// `Ok(None)` means another process holds it. Construction then
+    /// refuses `farhelm supervisor run`. In-process harnesses that pass
+    /// no claim slot can still construct a read-only supervisor to answer
+    /// requests. It may neither migrate the schema nor write reconciliation,
+    /// and its `serve` will refuse.
     ///
     /// One benign race is left deliberately: a claim being DROPPED
     /// concurrently with this call can leave the registry entry already
     /// dead while its lock file has not finished closing, so the
-    /// `try_lock` below fails and this caller starts read-only as though
+    /// `try_lock` below fails and this caller gets `Ok(None)` as though
     /// another process held the directory. It resolves itself on the next
     /// construction, and it fails in the safe direction (no migration, no
     /// reconciliation) — the only direction worth being sure of.
@@ -1606,8 +1620,9 @@ impl StateDirOwnership {
     /// A holder that ANSWERS on the socket is not waited for. That is a
     /// supervisor already serving the directory, which no amount of waiting
     /// will make go away, and a second instance must still be refused
-    /// promptly: the result is the usual `Ok(None)`, and `serve` refuses
-    /// with its usual message. A holder that never answers and never lets
+    /// promptly. The usual `Ok(None)` stops `farhelm supervisor run` at
+    /// construction. Only a caller without a claim slot can continue
+    /// read-only. A holder that never answers and never lets
     /// go (a predecessor stuck in shutdown, or one still constructing)
     /// gets an error naming that after `wait`.
     ///
@@ -5653,12 +5668,11 @@ pub struct Supervisor {
     /// `Option` — NOT `String` — because minting (`SessionStore::
     /// ensure_host_identity`, a durable write) is only ever performed by a
     /// construction that holds the state directory's exclusivity
-    /// (`StateDirOwnership`); a claimless construction (a losing racer in a
-    /// handoff, or a corrupted-lock edge case — see `StateDirOwnership::
-    /// claim`'s docs) has no standing to write and instead only READS
-    /// whatever identity already exists (`SessionStore::
-    /// read_host_identity`). On a genuinely fresh install raced by two
-    /// processes, the loser can therefore legitimately see `None` here —
+    /// (`StateDirOwnership`). Without ownership, `farhelm supervisor run`
+    /// is refused during construction. An in-process harness that passes
+    /// no claim slot can still build a read-only supervisor. It reads
+    /// whatever identity already exists (`SessionStore::read_host_identity`).
+    /// If the owner has yet to mint one, that reader sees `None` here —
     /// there is nothing durable yet for it to read, and it must not be the
     /// one to create it. `None` propagates as `Hello::host_identity: None`,
     /// the same shape every identity-less test double and the helm's own
@@ -7209,10 +7223,9 @@ impl Supervisor {
         // reconciliation) or decides something on its basis, and none of
         // it may happen to a state directory another supervisor owns. See
         // [`StateDirOwnership`] for the two concrete harms — a bricked
-        // incumbent and a predecessor's live sessions recorded as ended —
-        // and for why an unclaimed supervisor is still constructible
-        // rather than fatal here. `farhelm supervisor run` waits here for
-        // a predecessor that is still shutting down (`claim_waiting`).
+        // incumbent and a predecessor's live sessions recorded as ended.
+        // `farhelm supervisor run` waits here for a predecessor that is
+        // still shutting down (`claim_waiting`).
         let ownership =
             StateDirOwnership::claim_waiting(&state_dir, seams.state_dir_claim_wait).await?;
         if let (Some(claim), Some(ownership)) = (claim, &ownership) {
@@ -7234,6 +7247,12 @@ impl Supervisor {
             );
         }
         if ownership.is_none() {
+            // `farhelm supervisor run` supplies a slot and needs to serve.
+            // Refuse it before a read-only open can mask the reason. Only
+            // the in-process harnesses without a slot can use a reader.
+            if claim.is_some() {
+                return Err(already_running_error(&state_dir));
+            }
             warn!(
                 state_dir = %state_dir.display(),
                 "another supervisor holds this state directory; starting read-only \
@@ -9809,11 +9828,7 @@ impl Supervisor {
             .as_ref()
             .is_some_and(|owned| owned.begin_serving())
         {
-            anyhow::bail!(
-                "a supervisor is already running against {} \n\
-                 (SPEC.md allows at most one supervisor per user per host)",
-                self.state_dir.display()
-            );
+            return Err(already_running_error(&self.state_dir));
         }
         // The Running record next, as soon as the right to serve is held and
         // well before the socket exists: until it names this version, the
@@ -19636,11 +19651,6 @@ async fn serve_until_stopped(
         "stopping: closing terminal-output clients in order before exit"
     );
     sup.stop_in_order().await;
-    // A stop signal can win the select before a claimless supervisor's
-    // serve future refuses. Its connection still belongs to the incumbent.
-    if sup.ownership.is_none() {
-        return stopped.map(|()| None);
-    }
     Ok(Some((sup.store.conn.clone(), stopped)))
 }
 
@@ -19868,6 +19878,7 @@ pub(crate) mod tests {
     #[cfg(target_os = "linux")]
     mod failed_creates;
     pub(crate) mod host_terminals;
+    mod ownership;
     mod persistent_hooks;
     mod quiet_predecessor;
     mod report_retry;
@@ -30536,7 +30547,7 @@ exit 1
     /// answers on the socket is a supervisor already serving the
     /// directory, and waiting would only delay the refusal by the whole
     /// wait. Pinned: the claim reports the directory as someone else's
-    /// (`None`, which `serve` turns into its usual refusal) without ever
+    /// (`None`, which stops CLI startup during construction) without ever
     /// entering the waiting branch; `on_busy` panics if it does.
     #[farhelm_testtrace::test]
     async fn a_waiting_claim_does_not_wait_for_a_holder_that_answers() {
@@ -30650,6 +30661,35 @@ exit 1
         );
     }
 
+    /// Answer the lock probe as an incumbent supervisor would. The version
+    /// lets the same fixture stand in for a matching or older installation.
+    async fn answer_claim_probe(stream: UnixStream, protocol_version: u32) {
+        let (read, write) = tokio::io::split(stream);
+        let mut reader = farhelm_proto::io::FrameReader::new(read);
+        let mut writer = farhelm_proto::io::FrameWriter::new(write);
+        reader
+            .read_frame()
+            .await
+            .expect("fixture: reading the probe's hello")
+            .expect("fixture: the probe sends its hello first");
+        writer
+            .write_control(&ControlMsg::Hello {
+                database_schema: None,
+                protocol_version,
+                build_version: "stand-in".into(),
+                role: "supervisor".into(),
+                host_identity: None,
+                auth: None,
+                helm: None,
+                helm_owner_refusal: None,
+            })
+            .await
+            .expect("fixture: sending the stand-in's hello");
+        // Until the probe hangs up, so that closing first cannot
+        // turn the answer into a reset on the probe's side.
+        while let Ok(Some(_)) = reader.read_frame().await {}
+    }
+
     /// A holder that completes the hello, or refuses it for a protocol
     /// mismatch, is an incumbent, and the claim gives the directory up at
     /// once.
@@ -30674,31 +30714,8 @@ exit 1
         ] {
             let dir = tempfile::tempdir().expect("state dir");
             let _incumbent = hold_state_dir_lock(dir.path());
-            let (accepted, holder) = stand_in_holder(dir.path(), move |stream| async move {
-                let (read, write) = tokio::io::split(stream);
-                let mut reader = farhelm_proto::io::FrameReader::new(read);
-                let mut writer = farhelm_proto::io::FrameWriter::new(write);
-                reader
-                    .read_frame()
-                    .await
-                    .expect("fixture: reading the probe's hello")
-                    .expect("fixture: the probe sends its hello first");
-                writer
-                    .write_control(&ControlMsg::Hello {
-                        database_schema: None,
-                        protocol_version,
-                        build_version: "stand-in".into(),
-                        role: "supervisor".into(),
-                        host_identity: None,
-                        auth: None,
-                        helm: None,
-                        helm_owner_refusal: None,
-                    })
-                    .await
-                    .expect("fixture: sending the stand-in's hello");
-                // Until the probe hangs up, so that closing first cannot
-                // turn the answer into a reset on the probe's side.
-                while let Ok(Some(_)) = reader.read_frame().await {}
+            let (accepted, holder) = stand_in_holder(dir.path(), move |stream| {
+                answer_claim_probe(stream, protocol_version)
             });
             let claim =
                 StateDirOwnership::claim_waiting_observed(dir.path(), Duration::from_secs(60), || {
@@ -31118,40 +31135,6 @@ exit 1
         assert!(
             rendered.contains(&blocked.display().to_string()),
             "the unlink error must name the socket path: {rendered}"
-        );
-    }
-
-    /// `serve` is what enforces "at most one supervisor per user per
-    /// host": the file lock alone cannot tell two `Supervisor`s in ONE
-    /// process apart (they share the claim by design — see
-    /// `StateDirOwnership`), so the serving flag has to. Pinned here at
-    /// the unit level because the e2e suite exercises the cross-process
-    /// shape but constructs both supervisors in one process, which is
-    /// exactly the case this flag covers.
-    #[farhelm_testtrace::test]
-    async fn a_second_serve_on_the_same_state_dir_is_refused() {
-        let state = StateDir::new();
-        let first = Supervisor::new_with_exe(state.path(), dummy_exe())
-            .await
-            .expect("supervisor");
-        let second = Supervisor::new_with_exe(state.path(), dummy_exe())
-            .await
-            .expect("supervisor");
-        assert!(
-            first
-                .ownership
-                .as_ref()
-                .expect("the first construction claims the dir")
-                .begin_serving(),
-            "nothing is serving yet"
-        );
-        let err = second
-            .serve()
-            .await
-            .expect_err("a second serve must be refused");
-        assert!(
-            err.to_string().contains("already running"),
-            "the refusal must say why: {err:#}"
         );
     }
 

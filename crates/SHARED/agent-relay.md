@@ -34,8 +34,9 @@ agent-cli parts, and in open-url-and-tunnels for links.
 
 - R-8K281: `ErrorKind::Unavailable` means nothing holds the request, so a retry is free (cases, the mutating-verb
   exception and the accepted second opening of a link in detail).
-- R-56C4C: A `Timeout` for an expired relay budget means only that the request was queued and no answer came within that
-  budget; the message must not claim delivery (other `Timeout` endings in detail).
+- R-56C4C: A `Timeout` on relay answer expiry means the request was queued and no answer came in time. Never claim
+  delivery. For listings say nothing changed and how to retry (steps in detail). For every other verb warn that a retry
+  may repeat the request. For mutations also tell the caller to check first. Other `Timeout` endings are in the detail.
 - R-JMKA8: No per-frame transmission receipt exists, so a queued-but-unsent request reads as `Timeout` (accepted gap).
 - R-PR9D0: Both the relay and the helm emit `Unavailable` and `Timeout`.
 
@@ -212,9 +213,12 @@ review
 
 `ErrorKind::Timeout` means the opposite of `Unavailable` and only that: the request was queued for delivery on the
 helm's connection and no answer arrived within the supervisor's budget. It may or may not have reached the helm, because
-the supervisor observes its own writer queue accepting the frame, never the writer transmitting it. So a retry is
-neither provably free nor provably duplicative, and the message says exactly that rather than claiming a delivery nobody
-watched.
+the supervisor observes its own writer queue accepting the frame, never the writer transmitting it, so the message never
+claims a delivery nobody watched. For read-only listings (`Hosts`, `Sessions`, `Agents`, `Templates`), nothing can be
+changed by repeating the call, so the message states that nothing was changed and tells the caller to make sure
+Farhelm's computer is awake, open Farhelm, and check that this host is connected before trying again. For every other
+verb (a link request, a notify and the mutating verbs), a retry is neither provably free nor provably duplicative, so
+the message says so, and mutating verbs add the look-before-retrying remedy.
 
 This is the case of the supervisor's answer budget running out. `Timeout` also reports a mutation's connection lost
 after queueing (R-66SF7), the other outcome-unknown endings of the phase rule (R-MBTTZ), the helm's own bound on an
@@ -222,6 +226,7 @@ approved environment launch (R-GX2TV), and a browser opener that has not accepte
 each of those has its own rule.
 
 enforced_by: test:crates/farhelm/tests/e2e/agent_relay.rs::a_helm_that_never_answers_times_the_request_out,
+test:crates/farhelm-supervisor/src/service/agent_relay.rs::an_unanswered_listing_says_nothing_changed_and_other_verbs_keep_the_doubt,
 test:crates/farhelm-helm/src/tunnels.rs::an_opener_that_blocks_is_given_up_and_the_tunnel_stays_open
 
 ### R-JMKA8: No transmission receipt

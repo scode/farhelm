@@ -192,10 +192,9 @@ impl HelmLink {
     /// budget over both was the original shape and reported the wrong thing
     /// in the case that matters most: a queue that stayed full for the
     /// whole budget means the helm never received the request, yet the
-    /// answer was `Timeout` — whose contract is specifically "it arrived
-    /// and may still be running". That inverts the one distinction protocol
-    /// 13 exists to make, since an undelivered request is free to retry and
-    /// a delivered one is not. Splitting them also stops queue time being
+    /// answer was `Timeout`. Protocol 13 distinguishes a request that
+    /// never entered the queue from one whose delivery is uncertain
+    /// (R-56C4C). Splitting the budgets also stops queue time being
     /// silently deducted from the helm's own budget.
     ///
     /// The queue is bounded and shared with terminal output, so parking
@@ -208,12 +207,10 @@ impl HelmLink {
     /// `deliver` bounds getting the frame into the connection's writer
     /// QUEUE. `mpsc::Sender::send` resolving means the queue accepted the
     /// item — not that the writer transmitted it, and certainly not that
-    /// the helm received it. So the precise reading of a `Timeout` from
-    /// this method is: **the request was queued for delivery on the helm's
-    /// connection and no answer arrived within the budget; it may or may
-    /// not have reached the helm.** A retry is therefore neither provably
-    /// free nor provably duplicative, which is exactly what the kind says
-    /// and why the message says it in those words.
+    /// the helm received it. When the answer budget expires here, the
+    /// caller can safely repeat a listing even if the helm received it
+    /// (R-56C4C). A lost connection and a timeout returned by the helm
+    /// have their own rules (R-66SF7, R-PR9D0).
     ///
     /// The gap is real rather than pedantic. That queue is shared with
     /// terminal traffic, so a connection making slow but steady progress —
@@ -292,9 +289,9 @@ impl HelmLink {
     /// the budget-shaped release this method's docs reject, merely with a
     /// longer budget, and it would still be a guess that the mutation
     /// ended. Retiring guesses nothing — it makes connection loss the
-    /// terminal event it was always documented to be, so every pending
-    /// upcall (this one included) ends as the honest
-    /// "delivered, outcome unknown". See
+    /// terminal event it was always documented to be. `fail_all` then
+    /// resolves each pending request according to the connection loss
+    /// rule for its verb (R-66SF7). See
     /// [`super::core::AGENT_FENCE_RETAIN_TIMEOUT`] for the value and why it
     /// is deliberately far past any real mutation.
     ///
@@ -310,6 +307,7 @@ impl HelmLink {
         fence: Option<KeyedGuard>,
     ) -> AgentOutcome {
         let mutating = request.is_mutating();
+        let listing = is_listing(&request);
         let req_id = self.next_req.fetch_add(1, Ordering::Relaxed);
         let (tx, mut rx) = oneshot::channel();
         {
@@ -352,7 +350,7 @@ impl HelmLink {
                 Ok(Err(_)) => connection_lost_after_queueing("before it answered", mutating),
                 Err(_) => {
                     retain_entry = mutating;
-                    answer_budget_expired(answer, mutating)
+                    answer_budget_expired(answer, mutating, listing)
                 }
             },
             // The writer queue is gone: the connection is closing.
@@ -488,20 +486,51 @@ impl HelmLink {
     }
 }
 
-/// The ending for a request the helm was given and did not answer inside
-/// its budget, in the two vocabularies that situation has.
-///
-/// The kind is [`ErrorKind::Timeout`] for both classes — the request was
-/// queued for delivery either way, which is the whole of what that kind
-/// claims — and the shared sentence says so. What a MUTATION adds is the
-/// remedy, for the same reason [`connection_lost_after_queueing`] adds it:
-/// the neutral "a retry may or may not repeat the request" is an accurate
-/// description of the ambiguity and no advice at all, and the two normal
-/// post-queue endings of a MUTATION must not answer the "what do
-/// I do now?" question differently depending on whether the link died or
-/// merely went quiet. A listing keeps the bare sentence, having nothing to
-/// double-apply.
-fn answer_budget_expired(answer: std::time::Duration, mutating: bool) -> AgentOutcome {
+/// Only a listing is safe to repeat regardless of delivery. Neither
+/// opening a link nor sending an alert needs the mutation fence, but
+/// retrying can open a second page or send a second alert (R-56C4C).
+fn is_listing(verb: &AgentVerb) -> bool {
+    match verb {
+        AgentVerb::Hosts {}
+        | AgentVerb::Sessions {}
+        | AgentVerb::Agents {}
+        | AgentVerb::Templates {} => true,
+        AgentVerb::OpenUrl { .. }
+        | AgentVerb::Notify { .. }
+        | AgentVerb::Rename { .. }
+        | AgentVerb::Stop { .. }
+        | AgentVerb::Prompt { .. }
+        | AgentVerb::Delete { .. }
+        | AgentVerb::Restart { .. }
+        | AgentVerb::Create { .. }
+        | AgentVerb::Clone { .. }
+        | AgentVerb::CreateEnvironment { .. }
+        | AgentVerb::TemplateCreate { .. }
+        | AgentVerb::TemplateEdit { .. }
+        | AgentVerb::TemplateDelete { .. }
+        | AgentVerb::HostAdd { .. }
+        | AgentVerb::HostEdit { .. }
+        | AgentVerb::HostRemove { .. } => false,
+    }
+}
+
+/// A listing can offer retry advice even when we cannot tell whether
+/// the helm got the request (R-56C4C). A mutation needs the same advice
+/// as [`connection_lost_after_queueing`] whether the link died or went quiet.
+fn answer_budget_expired(
+    answer: std::time::Duration,
+    mutating: bool,
+    listing: bool,
+) -> AgentOutcome {
+    if listing {
+        return AgentOutcome::Err {
+            kind: ErrorKind::Timeout,
+            message: format!(
+                "Farhelm did not answer within {answer:?}. Nothing was changed. \
+                 Make sure its computer is awake, {AGENT_UNAVAILABLE_REMEDY}."
+            ),
+        };
+    }
     let shared = format!(
         "the request was queued for delivery to the helm and it did not answer within \
          {answer:?}; it may or may not have reached the helm, and if it did the helm may still \
@@ -819,6 +848,66 @@ mod tests {
     /// at each call site that the number is deliberately inert, instead of
     /// having to work out whether it could be reached.
     const RETAIN_FOREVER: Duration = Duration::from_secs(86_400);
+
+    /// A listing can reassure its caller after a timeout. Treating every
+    /// unfenced request that way could invite a second alert or browser
+    /// page, while only mutations need the advice to check before retrying.
+    #[farhelm_testtrace::test]
+    fn an_unanswered_listing_says_nothing_changed_and_other_verbs_keep_the_doubt() {
+        for (verb, listing) in [
+            (AgentVerb::Hosts {}, true),
+            (AgentVerb::Sessions {}, true),
+            (AgentVerb::Agents {}, true),
+            (AgentVerb::Templates {}, true),
+            (
+                AgentVerb::Notify {
+                    reason: "waiting".into(),
+                },
+                false,
+            ),
+            (
+                AgentVerb::OpenUrl {
+                    url: "https://example.org/".into(),
+                },
+                false,
+            ),
+            (AgentVerb::Stop { session_id: None }, false),
+        ] {
+            let outcome = answer_budget_expired(
+                Duration::from_secs(5),
+                verb.is_mutating(),
+                is_listing(&verb),
+            );
+            let AgentOutcome::Err { kind, message } = outcome else {
+                panic!("expected a timeout for {verb:?}");
+            };
+            assert_eq!(kind, ErrorKind::Timeout, "{verb:?}");
+            assert!(
+                message.contains("did not answer within"),
+                "{verb:?}: {message}"
+            );
+            assert_eq!(
+                message.contains("Nothing was changed."),
+                listing,
+                "{verb:?}: {message}"
+            );
+            assert_eq!(
+                message.contains(AGENT_UNAVAILABLE_REMEDY),
+                listing,
+                "{verb:?}: {message}"
+            );
+            assert_eq!(
+                message.contains("may or may not repeat"),
+                !listing,
+                "{verb:?}: {message}"
+            );
+            assert_eq!(
+                message.contains(AGENT_MUTATION_UNKNOWN_REMEDY),
+                verb.is_mutating(),
+                "{verb:?}: {message}"
+            );
+        }
+    }
 
     /// A bare link with nothing behind it but a channel, so the endings can
     /// be produced directly rather than by staging a helm that dies.
