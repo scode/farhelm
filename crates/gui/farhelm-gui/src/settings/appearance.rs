@@ -18,6 +18,7 @@ use gpui::{App, Div, ParentElement as _, Role, Styled as _, Window, div, px, rel
 use super::{Refused, card, choices};
 use crate::components::{HoverHelp, RadioGroup, RadioOption};
 use crate::drafts::Draft;
+use crate::host_text::HostSentence;
 use crate::operations::Command;
 use crate::theme::{self, Preference};
 use crate::{agent_startup, session};
@@ -37,8 +38,8 @@ const FIELD: &str = "appearance";
 pub(super) const HELP: &str =
     "System follows each device's own appearance. The terminal stays dark.";
 
-/// The line under the group after the helm refused a save.
-const FAILURE: &str = "Could not save the color theme. Try again.";
+/// The lead before the helm's reason for refusing the save.
+const FAILURE: &str = "Could not save the color theme: ";
 
 /// The three choices in the old order, each with its label and hover help.
 pub(super) const CHOICES: [(Preference, &str, &str); 3] = [
@@ -138,11 +139,13 @@ pub(super) fn section(
         .gap(px(8.))
         .child(card::heading(LABEL, Some(HELP), None, cx))
         .child(card::rows([group.on_change(on_change)], cx))
-        .children(
-            draft
-                .refusal()
-                .map(|_| choices::failure_line(ERROR_ID.to_owned(), FAILURE, cx)),
-        )
+        .children(draft.refusal().map(|reason| {
+            choices::host_failure_line(
+                ERROR_ID,
+                HostSentence::new(ERROR_ID).text(FAILURE).host(reason),
+                cx,
+            )
+        }))
         .children(choices::busy_line(refused, ID, cx))
 }
 

@@ -71,8 +71,8 @@ const FIELD: &str = "terminal_link_click";
 /// The help above the group: the old line, with "when they reload" made live (see the module docs).
 pub(super) const HELP: &str = "This choice does not change file downloads.";
 
-/// The line under the group after the helm refused a save, the old app's words.
-const FAILURE: &str = "Could not save the terminal link setting. Try again.";
+/// The lead before the helm's reason for refusing the save.
+const FAILURE: &str = "Could not save the terminal link setting: ";
 
 /// The failure line's gap under the group: a description's gap under its own label (`.setting-group`), so the line
 /// reads as the group's.
@@ -171,11 +171,13 @@ pub(super) fn links(
         .gap(px(8.))
         .child(card::heading("Web links", Some(HELP), None, cx))
         .child(group.on_change(on_change))
-        .children(
-            draft
-                .refusal()
-                .map(|_| choices::failure_line(ERROR_ID.to_owned(), FAILURE, cx)),
-        )
+        .children(draft.refusal().map(|reason| {
+            choices::host_failure_line(
+                ERROR_ID,
+                HostSentence::new(ERROR_ID).text(FAILURE).host(reason),
+                cx,
+            )
+        }))
         .children(choices::busy_line(refused, ID, cx))
 }
 

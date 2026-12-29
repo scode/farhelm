@@ -417,12 +417,23 @@ fn a_close_waits_for_the_check_and_stops_at_its_question(cx: &mut TestAppContext
     for asks in [true, false] {
         click(cx, TENSORLAKE_SAVE);
         let (check, _) = one_key_check(&mut helm);
+        if asks {
+            // Losing focus on the departing page must leave the warning above Cancel in view.
+            cx.simulate_resize(gpui::size(gpui::px(720.), gpui::px(560.)));
+            settle(cx);
+            click_section(cx, Section::Sessions);
+            super::tests::reach(cx, super::choices::Choice::NameSessionsOnQuickLaunch.id());
+        }
         keys(cx, "escape");
         assert!(any_open(cx) && !drawn(cx, "prompt"), "the close waits");
         if asks {
             ask(&mut helm, cx, check);
             assert_eq!(label_of(cx, "prompt").as_deref(), Some(QUESTION));
             assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+            crate::test_support::show_next_frame(cx);
+            for shown in ["prompt", "prompt-cancel"] {
+                assert!(shows_whole(cx, shown, DIALOG_BODY), "{shown} is on screen");
+            }
             keys(cx, "escape");
             assert!(any_open(cx) && !drawn(cx, "prompt"), "Escape is Cancel");
         } else {

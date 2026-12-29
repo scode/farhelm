@@ -77,7 +77,8 @@ the attention list show this work is in part `hosts-ui`; Tensorlake sandboxes ad
 - R-TJ142: **Update remote hosts automatically** starts on for new and upgraded installations, even ones that turned it
   off before automatic updates became the default; turning it off after that saves a persistent opt-out.
 - R-CST9V: The switch's help says the helm updates remote hosts as soon as updates are available while Farhelm is open
-  and never updates its own machine this way; the choice survives helm restarts and takes effect at once.
+  and never updates its own machine this way; the choice survives helm restarts and takes effect at once. A failed save
+  restores the last known value and shows an adjacent error.
 - R-1JVBZ: While on, the helm starts the same authorized Update for every host the update badge marks, except those
   R-39HEM skips, protocol updates included, while Farhelm is open, even in the background.
 - R-39HEM: Automatic updates exclude the local host, busy hosts, hosts with newer builds, hosts running a development
