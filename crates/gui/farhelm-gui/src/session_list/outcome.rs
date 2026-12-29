@@ -251,7 +251,7 @@ pub(crate) fn recovery(
         )
         .disabled(!suspend.is_available())
         .on_click(move |_, window, cx| {
-            let Some(target) = captured.shown() else {
+            let Some(target) = captured.shown_before_press(cx) else {
                 return;
             };
             if current_line(&target.key, cx)

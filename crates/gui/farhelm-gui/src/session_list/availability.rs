@@ -144,21 +144,6 @@ impl Blocker {
     }
 }
 
-/// The drawn session, Stop verb, environment toggle and Delete lane travel in [`menu::Actionable`]. The frame
-/// also compares these facts that can change independently of it, including the header's open question.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) struct OfferSnapshot {
-    availability: SessionAvailability,
-    asking: Option<SessionAction>,
-}
-
-impl OfferSnapshot {
-    /// Even with every action held, switching which button owns the question changes the shown control.
-    pub(crate) fn with_question(self, asking: Option<SessionAction>) -> Self {
-        Self { asking, ..self }
-    }
-}
-
 /// Read the store and launcher once per set of controls. All choices, including the ones made on a live recheck,
 /// are pure functions of these inputs. No handle here keeps a store or a window alive.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -262,14 +247,6 @@ impl SessionAvailability {
             wait,
             cx,
         ))
-    }
-
-    /// Pair with the drawn `Actionable` on a multi-action frame. A single-action site uses just `get`.
-    pub(crate) fn snapshot(self) -> OfferSnapshot {
-        OfferSnapshot {
-            availability: self,
-            asking: None,
-        }
     }
 
     /// A disabled main choice can have a usable edited choice. Even when neither works, the menu explains why.
@@ -440,7 +417,7 @@ mod tests {
             offline_stop: Some(OFFLINE_STOP),
             ..running
         };
-        assert!(running.snapshot() != offline.snapshot());
+        assert!(running != offline);
         let unresolved = SessionAvailability {
             stop: StopDisposition::Unresolved("unknown"),
             ..offline

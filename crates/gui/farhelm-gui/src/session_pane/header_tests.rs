@@ -141,7 +141,12 @@ fn without_hosts(entries: Vec<KeyedEntry>, skip: bool) -> Vec<CollectionState> {
 }
 
 /// Push the preferences with Skip session confirmations as `skip`, `order`'s first session the last visited.
-fn push_skip(fake: &mut FakeHelm, order: &[&str], skip: bool, cx: &mut VisualTestContext) {
+pub(super) fn push_skip(
+    fake: &mut FakeHelm,
+    order: &[&str],
+    skip: bool,
+    cx: &mut VisualTestContext,
+) {
     fake.push(CollectionChanges {
         collection: Collection::Preferences,
         meta: meta(&[PREFERENCES_KEY]),
@@ -192,6 +197,18 @@ fn two_ended_sessions(
     test_support::show_next_frame(cx);
     pending(&mut fake);
     (fake, pane, cx)
+}
+
+/// A tab opening while Stop is held must not strip the header's no-tabs guard.
+/// With confirmations skipped, only a fresh click can close the new tab.
+#[gpui::test]
+fn a_held_header_stop_cannot_close_the_first_tab(cx: &mut TestAppContext) {
+    let (mut fake, cx) = open_main(cx, snapshot_of(vec![entry(&session("a"), 0)], true));
+    crate::session_list::menu_tests::hold_stop_across_first_tab(
+        &mut fake,
+        cx,
+        "session-header-stop",
+    );
 }
 
 /// A selection may change before the associated redraw. The pointer still hits the previous frame's Stop button,
@@ -1811,6 +1828,46 @@ fn header_answers_without_an_anchor_keep_the_refusal(cx: &mut TestAppContext) {
         refuse_centered_answer(&mut fake, cx, "a", "prompt-confirm", action);
         retry_centered_answer(&mut fake, cx, "a", "prompt-confirm", path, body);
     }
+}
+
+/// A press on the expanded anchor is inert even if Escape dismisses its question
+/// and the button becomes available again before release.
+#[gpui::test]
+fn holding_replace_during_escape_cannot_reopen_its_question(cx: &mut TestAppContext) {
+    let (mut fake, cx) = open_main(cx, snapshot_of(vec![entry(&session("a"), 0)], false));
+    test_support::click(cx, "session-header-replace");
+    test_support::show_next_frame(cx);
+    let at = test_support::center(cx, "session-header-replace");
+    cx.simulate_mouse_down(at, gpui::MouseButton::Left, Modifiers::none());
+    test_support::show_next_frame(cx);
+    assert!(drawn(cx, "prompt-confirm"));
+    test_support::keys(cx, "escape");
+    test_support::show_next_frame(cx);
+    assert!(!drawn(cx, "prompt"));
+    assert!(test_support::bounds(cx, "session-header-replace").contains(&at));
+    cx.simulate_mouse_up(at, gpui::MouseButton::Left, Modifiers::none());
+    test_support::settle(cx);
+    assert!(!drawn(cx, "prompt"));
+    assert!(pending(&mut fake).is_empty());
+}
+
+/// Pressing Delete dismisses Replace's question on mouse-down. Showing that dismissal
+/// before release must not cost a second click when Delete's own offer stayed the same.
+#[gpui::test]
+fn dismissing_replace_on_mouse_down_still_lets_delete_ask(cx: &mut TestAppContext) {
+    let (mut fake, cx) = open_main(cx, snapshot_of(vec![entry(&session("a"), 0)], false));
+    test_support::click(cx, "session-header-replace");
+    test_support::show_next_frame(cx);
+    assert!(drawn(cx, "prompt-confirm"));
+    let at = test_support::center(cx, "session-header-delete");
+    cx.simulate_mouse_down(at, gpui::MouseButton::Left, Modifiers::none());
+    test_support::show_next_frame(cx);
+    assert!(!drawn(cx, "prompt"));
+    assert!(test_support::bounds(cx, "session-header-delete").contains(&at));
+    cx.simulate_mouse_up(at, gpui::MouseButton::Left, Modifiers::none());
+    test_support::settle(cx);
+    assert!(pending(&mut fake).is_empty());
+    assert!(drawn(cx, "prompt-confirm"));
 }
 
 /// The open question's button reads as pressed and does not answer or reopen it on a second click, as the row's menu

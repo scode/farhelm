@@ -85729,3 +85729,21 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: change `rqpswsqmmpqplvmysvrwxwountmmpnkp`, bookmark
   `plan/held-click-consent-changes/01-restart-with-held-click`,
   [#7260](https://github.com/scode/farhelm/pull/7260/changes).
+
+## trailing-held-stop-acquire-consent-close.md
+
+- Outcome: `fix code`
+- Assessment: Confirmed on main (`2f226eacb`) by reading
+  `crates/gui/farhelm-gui/src/session_pane/header.rs:640-645, 1190-1203` and `session_list/stop.rs:108-114`, not
+  reproduced. `action_button` (shared by header Stop, Restart, Replace, Delete) calls `captured.shown()` instead of
+  `captured.shown_before_press(cx)`, so with Skip session confirmations on, a click begun on **Stop** with zero tabs and
+  released after a late tab appears closes that tab too. Bucket: `highest`.
+- Decision: One question settled 4 findings: "Holding the mouse button down on Restart, Replace, Stop, or Save again
+  while what it acts on changes: should releasing that click be ignored?" The maintainer chose "Ignore held clicks
+  across changes in all four places" on 2026-12-28. For this finding that means `fix code`.
+- Completion criteria: Change `session_pane/header.rs` `action_button` from `captured.shown()` to
+  `captured.shown_before_press(cx)` (covering Stop, Restart, Replace, and Delete in the header; verify row menu parity)
+  and add a held-click test covering a late terminal tab appearing while **Stop** is held with confirmations skipped.
+- Execution: change `plrtytyspzqkyxnzllptwlxsywpvpxnp`, bookmark
+  `plan/held-click-consent-changes/02-header-stop-held-click`,
+  [#7261](https://github.com/scode/farhelm/pull/7261/changes).

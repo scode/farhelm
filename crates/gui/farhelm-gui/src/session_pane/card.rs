@@ -659,7 +659,7 @@ pub(crate) fn draw(
         // the launcher opens, Sessions shows in place of the Hosts panel, as the old card's did through the header's
         // path.
         .on_click(move |_, window, cx| {
-            if let Some(target) = captured.as_ref().and_then(ShownAction::shown)
+            if let Some(target) = captured.as_ref().and_then(|action| action.shown_before_press(cx))
                 && local_state::selected(cx).as_deref() == Some(target.key.as_str())
                 && target.allows_action(SessionAction::ReplaceWith, cx)
                 // The launcher can still open from the header after this card swaps back to Replace.
@@ -696,7 +696,11 @@ pub(crate) fn draw(
         .discards(discards)
         .expanded(asking)
         .on_click(move |_, window, cx| {
-            if !asking && let Some(target) = action.as_ref().and_then(ShownAction::shown) {
+            if !asking
+                && let Some(target) = action
+                    .as_ref()
+                    .and_then(|action| action.shown_before_press(cx))
+            {
                 let mark = Mark::take(cx);
                 let _ = pane.update(cx, |pane, cx| {
                     pane.replace_from_card(target, &mark, window, cx)
@@ -797,7 +801,7 @@ fn restart_from_card(
     window: &mut Window,
     cx: &mut App,
 ) {
-    if let Some(target) = snapshot.and_then(ShownAction::shown)
+    if let Some(target) = snapshot.and_then(|action| action.shown_before_press(cx))
         && local_state::selected(cx).as_deref() == Some(target.key.as_str())
         && shows(&target.key, cx)
         && target.allows_action(SessionAction::Restart, cx)

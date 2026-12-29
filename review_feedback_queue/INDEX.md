@@ -48,9 +48,6 @@ consequences.
 - [`trailing-first-uncovered-frame-leave-focus.md`](trailing-first-uncovered-frame-leave-focus.md) — A change while
   dismissing an approval warning can leave Enter on an action that now drops unfinished work.
 
-- [`trailing-held-stop-acquire-consent-close.md`](trailing-held-stop-acquire-consent-close.md) — With confirmations
-  skipped, pressing Stop when no shell tab is listed and releasing after a late tab appears can stop that shell too.
-
 - [`trailing-held-save-again-overwrite-newly.md`](trailing-held-save-again-overwrite-newly.md) — Someone pressing Save
   again to restore a deleted custom agent can overwrite a different registration that arrived while the button was down,
   losing its command and options.
