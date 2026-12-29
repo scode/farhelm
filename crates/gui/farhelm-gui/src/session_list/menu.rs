@@ -612,7 +612,10 @@ impl SessionList {
         if let Some(editor) = rename::group(
             id,
             sessions,
-            None,
+            Some(rename::GroupMenu {
+                list: cx.weak_entity(),
+                clear_marks: false,
+            }),
             focus::ReturnTo::Opener,
             &mark,
             window,
@@ -1013,8 +1016,7 @@ pub(super) fn send_for(key: &OpKey, command: Result<Command, PathError>, cx: &mu
     send_with(key, command, cx, |_, _| {});
 }
 
-/// A cross-area drop uses the same request path, and its successful reply
-/// also moves the held display slot in the initiating window.
+/// Drops and menu group changes also update the initiating window's order hold on success.
 pub(super) fn send_with(
     key: &OpKey,
     command: Result<Command, PathError>,
@@ -1639,7 +1641,10 @@ impl RowMenu {
             let (list, key) = (self.list.clone(), self.key.clone());
             move |_, window, cx| {
                 let _ = list.update(cx, |list, cx| list.close_menu(&key, window, cx));
-                send_for(&operation, groups::ungroup(id), cx);
+                let list = list.clone();
+                send_with(&operation, groups::ungroup(id), cx, move |settled, cx| {
+                    groups::after_menu_change(&list, settled, cx);
+                });
             }
         });
         let moves = super::pins::group_move_items(&self.list, &self.key, busy, cx);

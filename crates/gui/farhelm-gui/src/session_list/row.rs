@@ -23,7 +23,7 @@
 //! on it marks the session read or unread without opening it ([`super::seen`]). A pending Delete shows its spinner and
 //! words in place of the title, which stays the row's accessible name ([`super::delete`]); a pending Stop shows its
 //! spinner and "Stopping…" before the title, which stays on screen, since the session stays too ([`super::stop`]); a
-//! Restart or Replace that has waited two seconds says so on a line under the row, whichever surface sent it
+//! queued or slow Restart or Replace gets a line under the row, whichever surface started it
 //! ([`super::outcome::row_wait_line`]). The refusal of the row's last request, or the notice its last success left,
 //! shows under the row for as long as [`super::outcome`] says, and below that the YOLO question a Replace of the session
 //! met, while the row is that question's place ([`super::replace_yolo`]).

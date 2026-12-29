@@ -205,12 +205,20 @@ fn open_returning(
     )
 }
 
+/// Both menus end their list's order hold when Create succeeds. Only the marked menu clears marks, and it
+/// does so earlier, when the request goes out. An editor opened directly for a test has no menu.
+#[derive(Clone)]
+pub(super) struct GroupMenu {
+    pub(super) list: WeakEntity<SessionList>,
+    pub(super) clear_marks: bool,
+}
+
 /// Open the same editor for a named group or for one new group containing
 /// the selected sessions. The helm owns group-name validation.
 pub(super) fn group(
     id: Option<i64>,
     sessions: Vec<String>,
-    marked: Option<WeakEntity<SessionList>>,
+    menu: Option<GroupMenu>,
     returns_to: ReturnTo,
     mark: &Mark,
     window: &mut Window,
@@ -220,7 +228,7 @@ pub(super) fn group(
         || Subject::NewGroup {
             asked: sessions.len(),
             sessions,
-            marked,
+            menu,
         },
         Subject::Group,
     );
@@ -342,7 +350,7 @@ enum Subject {
         sessions: Vec<String>,
         /// How many sessions the dialog was opened for.
         asked: usize,
-        marked: Option<WeakEntity<SessionList>>,
+        menu: Option<GroupMenu>,
     },
 }
 
@@ -615,6 +623,12 @@ impl RenameEditor {
             window,
             cx,
             move |editor, settled, cx| {
+                if let Subject::NewGroup {
+                    menu: Some(menu), ..
+                } = &editor.subject
+                {
+                    groups::after_menu_change(&menu.list, settled, cx);
+                }
                 if let Outcome::Done(_) = settled.outcome {
                     editor.close_later(handle, cx);
                 } else if let Outcome::Refused(refusal) = &settled.outcome
@@ -642,10 +656,11 @@ impl RenameEditor {
                 // A marked metadata choice clears its marks when it sends
                 // the write. Cancel before dispatch leaves them available.
                 if let Subject::NewGroup {
-                    marked: Some(list), ..
+                    menu: Some(menu), ..
                 } = &self.subject
+                    && menu.clear_marks
                 {
-                    let _ = list.update(cx, |list, cx| list.clear_marks(cx));
+                    let _ = menu.list.update(cx, |list, cx| list.clear_marks(cx));
                 }
             }
             Err(not_started) => {

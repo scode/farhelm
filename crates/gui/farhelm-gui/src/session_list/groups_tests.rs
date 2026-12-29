@@ -11,6 +11,7 @@ use serde_json::json;
 
 use super::host_rail::tests::filtered;
 use super::menu_tests::{any_layer, drawn, label_of, snapshot};
+use super::pins_tests::over;
 use super::row_tests::node;
 use super::tests::{Fixture, change, listing_meta, open_main, painted_frame, row_order, session};
 use crate::operations::{OpKey, Work};
@@ -223,7 +224,8 @@ fn grouped_layout_and_collapse_queue_follow_the_latest_choice(cx: &mut TestAppCo
 }
 
 /// The full roster drives a menu even if this list has no matching member
-/// of the destination. The same destination is offered by its stored ID.
+/// of the destination. The menu uses its stored ID and the reply reveals its first visible member and header
+/// even when the pointer holds the old layout.
 #[gpui::test]
 fn row_menu_can_move_to_a_group_with_no_displayed_members(cx: &mut TestAppContext) {
     let state = grouped_snapshot(&[session("a")], vec![group(10, "Offscreen", 2, false)]);
@@ -242,6 +244,248 @@ fn row_menu_can_move_to_a_group_with_no_displayed_members(cx: &mut TestAppContex
     assert_eq!(written.len(), 1);
     assert_eq!(written[0].path, "/api/sessions/a/group");
     assert_eq!(written[0].body, Some(json!({"target": {"group": 10}})));
+    over(cx, "session-row-a");
+    push_membership(
+        &mut fake,
+        cx,
+        &["a"],
+        vec![group(10, "Offscreen", 3, false)],
+        &[session("a").grouped(10)],
+    );
+    assert!(!drawn(cx, "session-group-10-toggle"));
+    fake.reply(written[0].id, 200, None);
+    test_support::settle(cx);
+    assert!(drawn(cx, "session-group-10-toggle"));
+}
+
+/// Push a group edit in a separate frame before the reply (R-6XCCZ). Seeing the old layout in this frame
+/// establishes that the pointer really holds it and that a push alone can't release it.
+fn push_membership(
+    fake: &mut FakeHelm,
+    cx: &mut gpui::VisualTestContext,
+    order: &[&str],
+    groups: Vec<SessionGroup>,
+    changed: &[Fixture],
+) {
+    let mut meta = listing_meta(order, order.len() as u64, false);
+    meta.session_groups = groups;
+    fake.push(change(meta, changed, &[]));
+    test_support::settle(cx);
+}
+
+/// A pin can change areas without losing its pin. In either direction the menu sends no drag guard, and the
+/// reply puts the pin last among its new neighbors even with the pointer still over the rows (R-4WMYZ).
+#[gpui::test]
+fn a_menu_move_and_global_pins_end_the_hold(cx: &mut TestAppContext) {
+    let roster = |members| vec![group(10, "Project", members, false)];
+    let rows = [
+        session("a").pinned(1),
+        session("b").pinned(2),
+        session("c").pinned(1).grouped(10),
+    ];
+    let (mut fake, cx) = open_main(cx, grouped_snapshot(&rows, roster(1)));
+    let _ = group_commands(&mut fake);
+    let order = ["a", "b", "c"];
+    assert_eq!(row_order(&frame(cx)), order);
+    test_support::click(cx, "session-menu-a");
+    test_support::click(cx, "session-menu-group");
+    test_support::click(cx, "session-menu-group-10");
+    let [into] = &group_commands(&mut fake)[..] else {
+        panic!("one move")
+    };
+    assert_eq!(into.path, "/api/sessions/a/group");
+    assert_eq!(into.body, Some(json!({"target": {"group": 10}})));
+    over(cx, "session-row-b");
+    push_membership(
+        &mut fake,
+        cx,
+        &order,
+        roster(2),
+        &[session("a").pinned(2).grouped(10)],
+    );
+    assert_eq!(row_order(&frame(cx)), order);
+    fake.reply(into.id, 200, None);
+    test_support::settle(cx);
+    assert_eq!(row_order(&frame(cx)), ["b", "c", "a"]);
+    assert!(cx.debug_bounds("session-group-guide-a").is_some());
+
+    test_support::click(cx, "session-menu-a");
+    test_support::click(cx, "session-menu-group");
+    assert_eq!(
+        label_of(cx, "session-menu-group-remove").as_deref(),
+        Some("Global pins")
+    );
+    test_support::click(cx, "session-menu-group-remove");
+    let [out] = &group_commands(&mut fake)[..] else {
+        panic!("one move back")
+    };
+    assert_eq!(out.path, "/api/sessions/a/group");
+    assert_eq!(out.body, Some(json!({"target": "ungrouped"})));
+    over(cx, "session-row-c");
+    push_membership(&mut fake, cx, &order, roster(1), &[session("a").pinned(3)]);
+    assert_eq!(row_order(&frame(cx)), ["b", "c", "a"]);
+    fake.reply(out.id, 200, None);
+    test_support::settle(cx);
+    assert_eq!(row_order(&frame(cx)), ["b", "a", "c"]);
+    assert!(cx.debug_bounds("session-group-guide-a").is_none());
+}
+
+/// The pointer can start a fresh hold while the rest of the batch waits. Remove from group must release each
+/// hold on that row's own reply, including for an unpinned row emptying the group.
+#[gpui::test]
+fn each_marked_menu_move_ends_its_own_hold(cx: &mut TestAppContext) {
+    use super::marking::{Gesture, MENU_TOGGLE_ID};
+    let roster = |members| vec![group(10, "Project", members, false)];
+    let rows = [
+        session("loose"),
+        session("a").pinned(1).grouped(10),
+        session("b").grouped(10),
+    ];
+    let order = ["loose", "a", "b"];
+    let (mut fake, list, cx) =
+        super::marking_tests::open_list(cx, grouped_snapshot(&rows, roster(2)));
+    let _ = group_commands(&mut fake);
+    cx.update(|_, cx| {
+        list.update(cx, |list, cx| {
+            for key in ["a", "b"] {
+                list.row_clicked(key, Gesture::Toggle, cx);
+            }
+        })
+    });
+    test_support::settle(cx);
+    assert_eq!(row_order(&frame(cx)), ["a", "b", "loose"]);
+    test_support::click(cx, MENU_TOGGLE_ID);
+    test_support::click(cx, "session-marked-menu-group");
+    test_support::click(cx, "session-marked-menu-group-remove");
+    let [pin] = &group_commands(&mut fake)[..] else {
+        panic!("one move at a time")
+    };
+    assert_eq!(pin.path, "/api/sessions/a/group");
+    assert_eq!(pin.body, Some(json!({"target": "ungrouped"})));
+    over(cx, "session-row-loose");
+    push_membership(&mut fake, cx, &order, roster(1), &[session("a").pinned(1)]);
+    assert!(cx.debug_bounds("session-group-guide-a").is_some());
+    fake.reply(pin.id, 200, None);
+    test_support::settle(cx);
+    assert!(cx.debug_bounds("session-group-guide-a").is_none());
+    let [loose] = &group_commands(&mut fake)[..] else {
+        panic!("the second move")
+    };
+    assert_eq!(loose.path, "/api/sessions/b/group");
+    assert_eq!(loose.body, Some(json!({"target": "ungrouped"})));
+    over(cx, "session-row-a");
+    push_membership(&mut fake, cx, &order, vec![], &[session("b")]);
+    assert!(drawn(cx, "session-group-10-toggle"));
+    assert_eq!(row_order(&frame(cx)), ["a", "b", "loose"]);
+    fake.reply(loose.id, 200, None);
+    test_support::settle(cx);
+    assert!(!drawn(cx, "session-group-10-toggle"));
+    assert_eq!(row_order(&frame(cx)), ["a", "loose", "b"]);
+}
+
+/// A closing editor can count as pointer movement over the list. It must not revive the old layout after
+/// Create succeeds, or the new header and the move that populated it would both be invisible.
+#[gpui::test]
+fn new_group_shows_its_header_when_the_dialog_closes_over_the_rows(cx: &mut TestAppContext) {
+    let state = grouped_snapshot(&[session("loose"), session("a")], vec![]);
+    let (mut fake, list, cx) = super::marking_tests::open_list(cx, state);
+    let _ = group_commands(&mut fake);
+    // GPUI's test window on Linux always reports the pointer outside (see Hold's menu close rule).
+    cx.update(|_, cx| list.update(cx, |list, _| list.pointer_in_window_reads(|_| true)));
+    over(cx, "session-row-a");
+    test_support::click(cx, "session-menu-a");
+    test_support::click(cx, "session-menu-group");
+    test_support::click(cx, "session-menu-group-new");
+    assert!(drawn(cx, "rename-field"));
+    over(cx, "session-row-loose");
+    test_support::keys(cx, "w o r k enter");
+    let (create, sessions) = created_with(&mut fake);
+    assert_eq!(sessions, json!(["a"]));
+    push_membership(
+        &mut fake,
+        cx,
+        &["loose", "a"],
+        vec![group(10, "work", 1, false)],
+        &[session("a").grouped(10)],
+    );
+    assert!(!drawn(cx, "session-group-10-toggle"));
+    assert_eq!(row_order(&frame(cx)), ["loose", "a"]);
+    fake.reply(create, 200, None);
+    test_support::settle(cx);
+    assert!(!drawn(cx, "rename-field"));
+    assert!(drawn(cx, "session-group-10-toggle"));
+    assert_eq!(row_order(&frame(cx)), ["a", "loose"]);
+}
+
+/// Keyboard Ungroup returns focus to the opening button. The pushed roster takes the button away before the
+/// held header goes, so check focus recovery across that frame too (R-60DWB, R-8GH0R, R-C6Q1P).
+#[gpui::test]
+fn keyboard_ungroup_returns_focus_home_and_releases_the_header(cx: &mut TestAppContext) {
+    let state = grouped_snapshot(
+        &[session("loose"), session("a").grouped(10)],
+        vec![group(10, "Project", 1, false)],
+    );
+    let (mut fake, cx) = open_main(cx, state);
+    let _ = group_commands(&mut fake);
+    let home = cx
+        .update(|window, cx| crate::focus::drawn_home(window, cx))
+        .expect("a drawn home");
+    cx.update(|_, cx| crate::focus::set_click_focuses_controls(true, cx));
+    test_support::click(cx, "session-menu-group/10");
+    test_support::keys(cx, "escape");
+    assert_eq!(focused_id(cx).as_deref(), Some("session-menu-group/10"));
+    over(cx, "session-row-loose");
+    test_support::keys(cx, "shift-f10");
+    assert_eq!(focused_id(cx).as_deref(), Some("session-group-rename"));
+    test_support::keys(cx, "down");
+    assert_eq!(focused_id(cx).as_deref(), Some("session-group-ungroup"));
+    test_support::keys(cx, "enter");
+    assert_eq!(focused_id(cx).as_deref(), Some("session-menu-group/10"));
+    let [ungroup] = &group_commands(&mut fake)[..] else {
+        panic!("one Ungroup")
+    };
+    assert_eq!(ungroup.method, Method::Delete);
+    assert_eq!(ungroup.path, "/api/session-groups/10");
+    push_membership(&mut fake, cx, &["loose", "a"], vec![], &[session("a")]);
+    assert!(drawn(cx, "session-group-10-toggle"));
+    assert_eq!(row_order(&frame(cx)), ["a", "loose"]);
+    assert!(test_support::focused(cx, &home));
+    fake.reply(ungroup.id, 200, None);
+    test_support::settle(cx);
+    assert!(!drawn(cx, "session-group-10-toggle"));
+    assert_eq!(row_order(&frame(cx)), ["loose", "a"]);
+    assert!(test_support::focused(cx, &home));
+}
+
+/// A refusal must not release an unrelated reorder the pointer is holding back. Leaving the list afterwards
+/// shows that the pushed order did reach the client.
+#[gpui::test]
+fn a_refused_menu_move_keeps_the_hold(cx: &mut TestAppContext) {
+    let roster = || vec![group(10, "Project", 1, false)];
+    let rows = [session("m").grouped(10), session("a"), session("b")];
+    let (mut fake, cx) = open_main(cx, grouped_snapshot(&rows, roster()));
+    let _ = group_commands(&mut fake);
+    assert_eq!(row_order(&frame(cx)), ["m", "a", "b"]);
+    test_support::click(cx, "session-menu-a");
+    test_support::click(cx, "session-menu-group");
+    test_support::click(cx, "session-menu-group-10");
+    let [request] = &group_commands(&mut fake)[..] else {
+        panic!("one menu move")
+    };
+    assert_eq!(request.path, "/api/sessions/a/group");
+    over(cx, "session-row-b");
+    push_membership(&mut fake, cx, &["m", "b", "a"], roster(), &[]);
+    assert_eq!(row_order(&frame(cx)), ["m", "a", "b"]);
+    fake.reply(request.id, 409, Some(json!("move refused")));
+    test_support::settle(cx);
+    assert!(
+        label_of(cx, "session-outcome-a")
+            .unwrap()
+            .contains("move refused")
+    );
+    assert_eq!(row_order(&frame(cx)), ["m", "a", "b"]);
+    super::pins_tests::away(cx);
+    assert_eq!(row_order(&frame(cx)), ["m", "b", "a"]);
 }
 
 /// Ungroup asks nothing and cannot be undone, and it is drawn right below Move down. When the group below goes, Move

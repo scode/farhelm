@@ -53,7 +53,7 @@
 //!   view before answering for it.
 //! - **A batch paces itself per host.** Every target is admitted at acceptance: one whose commands are refused now
 //!   ([`super::menu::refused`]) gets its not-started line, and every other one is held in the operation store as its
-//!   Stop or Delete ([`crate::operations::Operations::hold`]), so the row shows that work pending and its own menu, the
+//!   intended work ([`crate::operations::Operations::hold_queued`]), so the row shows it pending and its own menu, the
 //!   header and the shortcuts refuse it until it finishes, as the old app's reservation at acceptance did. Each host
 //!   sends one request at a time, its next row's hold giving way to the request when the last one settles; hosts
 //!   progress independently, and a second batch has queues of its own. Filtering, a failed listing, Clear and new marks
@@ -91,8 +91,8 @@
 //!   sessions (R-HEN3Y).
 //! - **Paced as Stop and Delete are**, in the same per-host queues ([`Queued`]): one request at a time per host, hosts
 //!   independently, each row held in the operation store until its turn and a refusal on its own row.
-//!   A row shows "Restarting…" or "Replacing…" once its request has waited two seconds
-//!   ([`super::outcome::row_wait_line`]), and a Replace's YOLO question asks on its row or, for the
+//!   [`super::outcome::row_wait_line`] distinguishes the queue (R-E517W) from a slow request (R-N3XXK,
+//!   R-4WWSV). A Replace's YOLO question asks on its row or, for the
 //!   open session while that row is not drawn, in the pane ([`super::replace_yolo`]).
 //! - **What it leaves out.** A retired containerized session, silently and keeping its mark, as Stop leaves it.
 //!   A session that needs a launch edit keeps its mark too but gets a line pointing to Replace with. An environment
@@ -775,7 +775,7 @@ pub(super) fn hold(key: &str, work: Work, cx: &mut App) -> Result<(), NotStarted
         return Err(NotStarted::Retired);
     };
     operations.update(cx, |operations, cx| {
-        operations.hold(&OpKey::session(key), work, cx)
+        operations.hold_queued(&OpKey::session(key), work, cx)
     })?;
     outcome::forget_clock(key, cx);
     Ok(())

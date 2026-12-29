@@ -22,9 +22,11 @@
 //!   served order stay authoritative. While held, rows keep updating in place (they draw from the store); a session
 //!   that disappears goes at once, since a deleted session must not stay clickable; a new session joins at the bottom,
 //!   below every held row, until the hold ends ([`display`]).
-//! - **A manual move takes effect at once.** Original groups and pins still eligible in their bands use the shared
+//! - **Menu group changes end the hold.** On success this window shows the helm's layout, including headers the
+//!   move created or removed (R-4WMYZ). The next pointer activity takes a fresh snapshot.
+//! - **A manual reorder takes effect at once.** Original groups and pins still eligible in their bands use the shared
 //!   manual order within the slots they already hold. An accepted cross-area drop moves a held slot in the window
-//!   that sent it. Other membership and pin changes keep their slots. A pin made during the hold offers Move after
+//!   that sent it. Membership pushes alone leave slots in place. A pin made during the hold offers Move after
 //!   the hold ends ([`super::pins`]). Collapse is applied after reconciliation.
 //! - **A pin drag is activity.** While a pinned row is dragged by its grip, a move the drag captures over the rows
 //!   counts as the pointer moving over them, and a move outside the rows counts as leaving the list, as a Shift-sweep's
@@ -176,8 +178,14 @@ impl Hold {
     /// End the hold after a leave or [`STILLNESS`], unless a row's menu, its question or a sweep still needs it.
     pub(super) fn release_if_due(&mut self, keeps_order: bool) {
         if !keeps_order && (!self.pointer_over || self.still) {
-            self.held = None;
+            self.clear();
         }
+    }
+
+    /// Discard the snapshot even if a menu or sweep would keep it. Simulating stillness instead would let the
+    /// New group dialog closing over the rows restart the deadline before the frame checks for release.
+    pub(super) fn clear(&mut self) {
+        self.held = None;
     }
 
     /// The original pins while the hold is on, which the Move items read ([`pins::neighbors`]); `None` with no hold.

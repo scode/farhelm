@@ -36,7 +36,7 @@ use super::retired_tests::retired;
 use super::tests::{Fixture, carrying, change, listing_meta, painted_frame, selected, session};
 use crate::environment_ui::ProviderUi;
 use crate::launcher::launch_tests::{HostChange, start_host_change};
-use crate::session_list::outcome::PROGRESS_SHOWS_AFTER;
+use crate::session_list::outcome::{self, PROGRESS_SHOWS_AFTER};
 use crate::test_support::{self, focused_id, show_next_frame};
 
 // ---- Helpers ---------------------------------------------------------------------------------------------------------
@@ -1695,6 +1695,77 @@ fn an_answer_that_beats_the_reword_drops_a_changed_run(cx: &mut TestAppContext) 
 
 // ---- Pacing and progress ---------------------------------------------------------------------------------------------
 
+/// While a owns the host's turn, b must show that the press took effect (R-E517W). Its row and pane
+/// both draw the queue message but only the pane gives it the status role. Time behind a must not
+/// count toward b's progress threshold, even when a itself has started showing a spinner.
+#[gpui::test]
+fn an_open_queued_session_shows_one_status_until_dispatch(cx: &mut TestAppContext) {
+    for (fixture, surface, action) in [
+        (ended("b"), "session-header", "restart"),
+        (
+            unresumable("b").status(json!({"state": "interrupted"})),
+            "session-card",
+            "replace",
+        ),
+    ] {
+        let mut app = cx.new_app();
+        let (mut fake, _list, cx) =
+            open_list(&mut app, snapshot(&[(ended("a"), 0), (fixture, 0)], false));
+        test_support::click(cx, "session-row-b");
+        test_support::settle(cx);
+        assert_eq!(selected(cx).as_deref(), Some("b"));
+        requests(&mut fake);
+        mark(cx, &["session-row-a", "session-row-b"]);
+        press(cx);
+        if action == "replace" {
+            assert_eq!(listed(cx), ["a", "b"]);
+            confirm(cx);
+        }
+        let first = settle_queries(&mut fake);
+        assert_eq!(paths(&first), ["/api/sessions/a/restart"]);
+        assert_eq!(cx.update(|_, cx| outcome::kept(cx)), Some((false, 1)));
+
+        let waiting = format!("Waiting to {action}");
+        let row = format!("session-{action}-queued-b");
+        let pane = format!("{surface}-{action}-queued-b");
+        let progress = format!("{surface}-{action}-progress-label-b");
+        for slow in [false, true] {
+            if slow {
+                test_support::advance(cx, PROGRESS_SHOWS_AFTER);
+            }
+            assert_eq!(cx.update(|_, cx| outcome::spins("a", cx)), slow);
+            assert!(!cx.update(|_, cx| outcome::spins("b", cx)));
+            let nodes = test_support::frame(cx);
+            let line = |id: &str| {
+                nodes
+                    .iter()
+                    .find(|node| node.element_id.as_deref() == Some(id))
+            };
+            assert_eq!(line(&row).expect("row").role, None);
+            let status = line(&pane).expect("pane");
+            assert_eq!(status.role, Some(gpui::Role::Status));
+            assert_eq!(test_support::spoken(status), Some(waiting.as_str()));
+            for id in [&row, &pane] {
+                let text = super::tests::texts_within(&nodes, id);
+                assert_eq!(text.len(), 1, "{id} has no elapsed count");
+                assert_eq!(&*text[0].text, waiting.as_str());
+            }
+            assert!(line(&progress).is_none());
+        }
+
+        fake.reply(first[0].id, 409, Some(json!("restart refused")));
+        test_support::settle(cx);
+        let next = settle_queries(&mut fake);
+        assert_eq!(paths(&next), [format!("/api/sessions/b/{action}")]);
+        assert!(!painted_frame(cx).contains(&waiting));
+        assert_eq!(label_of(cx, &progress), None);
+        assert!(!cx.update(|_, cx| outcome::spins("b", cx)));
+        test_support::advance(cx, PROGRESS_SHOWS_AFTER);
+        assert!(label_of(cx, &progress).is_some());
+        assert!(cx.update(|_, cx| outcome::spins("b", cx)));
+    }
+}
+
 /// Why this matters: R-YRP81: "Each bulk Stop, Delete or Restart/Replace batch sends one request at a time per host",
 /// hosts independently; a fleet restarted at once would trip the supervisor's management limit. And a row whose Restart
 /// waits says so, so the user can see which sessions are still starting. Specified: with a and b exited on one host and
@@ -2215,8 +2286,8 @@ fn the_button_is_unavailable_while_no_marked_session_could_start(cx: &mut TestAp
 
 /// A restart-only batch runs immediately. A second click that started another batch over rows the first holds
 /// would leave each a false "another operation was in progress" line and clear the marks while the first still runs.
-/// Specified: with a and b exited on one host and marked, two presses send a's Restart once; b's row has no line while
-/// it waits; once a's is answered b's Restart goes, and nothing else.
+/// With a and b exited on one host and marked, two presses send a's Restart once. Only b's queued
+/// line shows on its row, with no outcome line. Once a is answered b's Restart goes, and nothing else.
 #[gpui::test]
 fn a_second_press_leaves_the_rows_already_starting_alone(cx: &mut TestAppContext) {
     let (mut fake, list, cx) = open_list(cx, snapshot(&[(ended("a"), 0), (ended("b"), 0)], false));
@@ -2229,9 +2300,13 @@ fn a_second_press_leaves_the_rows_already_starting_alone(cx: &mut TestAppContext
     let first = settle_queries(&mut fake);
     assert_eq!(paths(&first), ["/api/sessions/a/restart"]);
     assert_eq!(
+        label_of(cx, "session-restart-queued-b").as_deref(),
+        Some("Waiting to restart")
+    );
+    assert_eq!(
         label_of(cx, "session-outcome-b"),
         None,
-        "b waits with no line"
+        "no skip or refusal"
     );
     assert!(
         super::marking_tests::stored(&list, "b", cx),

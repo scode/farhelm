@@ -187,13 +187,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   resets, reconnects, and session switches. Effort: `efforts/user-experience-tweaks.md`. Plan:
   `plans/queue/terminal-input-and-scroll.md`.
 
-- **Session list scroll, filter visibility, and quick switcher.** Reset list scroll to the top when changing host,
-  status filter, or sort order; clear filters hiding a newly opened launched session and note when a non-navigating
-  launch is hidden by a filter; let the quick switcher combine multiple words and host:path without matching hidden home
-  folders; show menu group moves, New group, and Ungroup right away by ending the pointer order hold; and label sessions
-  waiting their turn in a bulk Restart/Replace. Effort: `efforts/user-experience-tweaks.md`. Plan:
-  `plans/queue/session-list-nav-switcher.md`.
-
 - **Dismissible session errors, unreachable-host Try now, and clearer Restart/Replace refusals.** Let users dismiss
   session error and notice lines from rows and open sessions, stop cancelled renames from leaving unlabelled errors
   behind, show full launch errors in compact and details-bar tooltips, replace "Waiting for supervisor" with

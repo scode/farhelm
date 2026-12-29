@@ -707,8 +707,8 @@ impl SessionPane {
         .into_any_element()
     }
 
-    /// The lines between the top row and the terminal for `key`: a Restart's or Replace's wait once it has lasted two
-    /// seconds, then the session's refusal or notice, as the old header's progress and error lines were, then the YOLO
+    /// The lines between the top row and the terminal for `key`: a queued or slow Restart or Replace
+    /// ([`outcome::wait_line`]), then the session's refusal or notice, then the YOLO
     /// question a Replace met, if its place is this pane ([`replace_yolo::shown`]; `row_listed` says whether the sidebar
     /// draws the session's row). The wait sits below the row, never in it, so a long host name cannot push an action out
     /// of the 650-pixel floor; the question sits there for the same reason. None while the recovery card is drawn
