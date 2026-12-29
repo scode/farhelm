@@ -546,7 +546,7 @@ fn delete_asks_then_deletes_under_the_recipes_key(cx: &mut TestAppContext) {
     );
     assert_eq!(
         recipe_key(cx, "rust-dev").0,
-        Some(Work::Save),
+        Some(Work::DeleteRecipe),
         "under the recipe's key"
     );
     // Asked of the drawn controls rather than by typing, which would move focus and so count as moving on.
@@ -620,7 +620,7 @@ fn an_unconfirmed_recipe_capture_requires_delete_anyway(cx: &mut TestAppContext)
             "/api/tensorlake/recipes/rust-dev?forget_missing_captures=true"
         )
     );
-    assert_eq!(recipe_key(cx, "rust-dev").0, Some(Work::Save));
+    assert_eq!(recipe_key(cx, "rust-dev").0, Some(Work::DeleteRecipe));
     helm.reply(delete.id, 204, None);
     settle(cx);
     assert!(!drawn(cx, "recipe-editor"));

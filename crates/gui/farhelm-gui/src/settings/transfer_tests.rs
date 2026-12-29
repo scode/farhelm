@@ -2296,44 +2296,129 @@ fn both_transfers_refuse_while_a_save_is_out(cx: &mut TestAppContext) {
     }
 }
 
-/// Independent work can start after inspection. Recheck the launch guard when the user confirms,
-/// showing the reason on the question and page. A preference write started outside Settings also
-/// blocks a fresh import before the picker opens.
+/// The helm's inspection can't see a recipe Delete still waiting behind the editor's credential read. An import
+/// could get there first and lose a recipe of the same name. Even after reopening Settings, refuse the press
+/// before the file panel until Delete answers. Once it answers, the helm can report ongoing cleanup at inspection.
+#[gpui::test]
+fn a_queued_recipe_delete_refuses_import_after_reopening_settings(cx: &mut TestAppContext) {
+    use super::recipe_editor_tests::one_command;
+    use super::recipe_place_tests::{account_place, places_state};
+    use super::recipe_tests::{answer_account, catalog, entry, idle};
+    use farhelm_helm_client::{Lane, Method};
+    use serde_json::{Value, json};
+
+    let recipe = entry("rust-dev", idle(), Value::Null);
+    let collections = vec![
+        places_state(vec![account_place(&recipe)]),
+        catalog(vec![recipe]),
+    ];
+    let (mut fake, served) = FakeTransfers::new();
+    let (mut helm, cx, _gear) =
+        open_rail_serving(cx, &Preferences::default(), collections, Some(served));
+    open_settings(cx);
+    click_section(cx, Section::Recipes);
+    answer_account(&mut helm, cx, true);
+    click(cx, "recipe-edit-rust-dev");
+    let read = one_command(&mut helm);
+    assert_eq!(
+        (read.method, read.path.as_str()),
+        (Method::Get, "/api/credentials")
+    );
+    assert_eq!(read.lane, Lane::Ordered);
+
+    click(cx, "recipe-delete");
+    click(cx, "prompt-confirm");
+    let delete = one_command(&mut helm);
+    assert_eq!(
+        (delete.method, delete.path.as_str()),
+        (Method::Delete, "/api/tensorlake/recipes/rust-dev")
+    );
+    assert_eq!(delete.lane, Lane::Ordered);
+    assert!(!Work::DeleteRecipe.creates_a_session());
+    assert!(!Work::DeleteRecipe.changes_host_registry());
+    click(cx, "settings-close");
+    assert!(!any_open(cx), "a recipe Delete doesn't hold Settings open");
+    open_settings(cx);
+    click_section(cx, Section::Transfer);
+    let asked = answer_panels(cx, Some(bundle_file()));
+    click(cx, IMPORT_ID);
+    settle(cx);
+    assert_eq!(
+        label_of(cx, IMPORT_OUTCOME_ID).as_deref(),
+        Some(DELETE_PENDING)
+    );
+    assert!(asked.borrow().is_empty(), "no file panel");
+    assert!(fake.take().is_empty(), "no inspection");
+
+    helm.reply(read.id, 200, Some(json!([])));
+    helm.reply(delete.id, 504, Some(json!("the deletion carries on")));
+    settle(cx);
+    click(cx, IMPORT_ID);
+    settle(cx);
+    assert_eq!(*asked.borrow(), ["Open"]);
+    one_inspection(&mut fake).answer(Ok(inspection("1", "1")));
+    settle(cx);
+    assert_eq!(
+        label_of(cx, "prompt-confirm").as_deref(),
+        Some("Replace configuration")
+    );
+}
+
+const DELETE_PENDING: &str =
+    "Not imported: a recipe is being deleted. Wait for it to finish, then import again.";
+
+/// Independent work can start after inspection. Recheck launches and recipe Deletes when the user confirms,
+/// showing the reason on the question and page. A preference write also blocks a fresh import before the picker
+/// opens. A recipe build shares the Delete's key but leaves the decision to the helm's inspection.
 #[gpui::test]
 fn an_import_is_refused_at_the_answer_and_at_the_press_while_other_work_is_out(
     cx: &mut TestAppContext,
 ) {
     let (mut fake, cx) = open_transfer(cx);
-    import_and_inspect(&mut fake, cx, inspection("1.2.3", "1.2.3"));
-    let launch = OpKey::new_launch();
-    let held = launch.clone();
-    let hold = move |key: OpKey, work: Work, cx: &mut VisualTestContext| {
+    let hold = |key: &OpKey, work: Work, cx: &mut VisualTestContext| {
         cx.update(|_, cx| {
             session::current_operations(cx)
                 .expect("a UI session")
-                .update(cx, |operations, cx| operations.hold(&key, work, cx))
+                .update(cx, |operations, cx| operations.hold(key, work, cx))
                 .expect("the work is held");
         });
     };
-    hold(held, Work::Launch, cx);
-    click(cx, "prompt-confirm");
-    settle(cx);
-    assert!(fake.take().is_empty(), "nothing is sent");
-    let reason = label_of(cx, "settings-import-refusal").expect("the question's reason");
-    assert!(reason.starts_with("Not imported: "), "{reason}");
-    assert!(reason.contains("a session is starting"), "{reason}");
-    let line = label_of(cx, IMPORT_OUTCOME_ID).expect("the page's line");
-    assert!(line.starts_with("Not imported: "), "{line}");
-    assert!(line.contains("a session is starting"), "{line}");
-    click(cx, "prompt-cancel");
-    settle(cx);
-    cx.update(|_, cx| {
-        session::current_operations(cx)
-            .expect("a UI session")
-            .update(cx, |operations, cx| operations.release(&launch, cx));
-    });
+    let finish = |key: &OpKey, cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            session::current_operations(cx)
+                .expect("a UI session")
+                .update(cx, |operations, cx| operations.release(key, cx));
+        });
+    };
+    for (key, work, reason) in [
+        (
+            OpKey::new_launch(),
+            Work::Launch,
+            "Not imported: a session is starting. Wait for it to start, then import again.",
+        ),
+        (
+            OpKey::recipe("rust-dev"),
+            Work::DeleteRecipe,
+            DELETE_PENDING,
+        ),
+    ] {
+        import_and_inspect(&mut fake, cx, inspection("1.2.3", "1.2.3"));
+        hold(&key, work, cx);
+        click(cx, "prompt-confirm");
+        settle(cx);
+        assert!(fake.take().is_empty(), "nothing is sent");
+        assert_eq!(
+            label_of(cx, "settings-import-refusal").as_deref(),
+            Some(reason)
+        );
+        assert_eq!(label_of(cx, IMPORT_OUTCOME_ID).as_deref(), Some(reason));
+        click(cx, "prompt-cancel");
+        settle(cx);
+        finish(&key, cx);
+    }
 
-    hold(OpKey::preferences(), Work::Save, cx);
+    let preferences = OpKey::preferences();
+    hold(&preferences, Work::Save, cx);
     let asked = answer_panels(cx, Some(bundle_file()));
     click(cx, IMPORT_ID);
     settle(cx);
@@ -2346,6 +2431,14 @@ fn an_import_is_refused_at_the_answer_and_at_the_press_while_other_work_is_out(
         line.contains("another action in Settings is still running"),
         "{line}"
     );
+    finish(&preferences, cx);
+
+    hold(&OpKey::recipe("rust-dev"), Work::Save, cx);
+    import_and_inspect(&mut fake, cx, inspection("1", "1"));
+    click(cx, "prompt-confirm");
+    settle(cx);
+    one_import(&mut fake).2.answer(Ok(imported()));
+    settle(cx);
 }
 
 /// R-4PAGG: a stray Enter on the question must keep the configuration, since an import cannot be undone. Specified:

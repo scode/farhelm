@@ -43,7 +43,8 @@
 //!   The work is [`Work::Save`]: the store treats it like an editor's save (busy only on its own key, never
 //!   superseded), and a kind of its own would need an arm in other areas' exhaustive matches over work for no
 //!   difference in behavior. The key is shared with the recipe's editor, whose own refusals it clears
-//!   ([`OpKey::recipe`]).
+//!   ([`OpKey::recipe`]). Delete shares that key too, but has its own kind (`Work::DeleteRecipe`) because an
+//!   unanswered Delete blocks configuration import and a build does not (R-818J3).
 //! - **One editor in place.** New recipe and a row's Edit replace the list with an [`Editor`] (its own module docs
 //!   have its rules), with focus on its Back; Back, Cancel or a done save close it and put focus on New recipe. A
 //!   created or changed recipe needs no read: the helm pushes the catalog's change before it answers the save. A reply

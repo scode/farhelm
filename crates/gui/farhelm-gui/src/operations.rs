@@ -114,6 +114,9 @@ pub enum Work {
     /// settings. One kind for every editor, because the store treats them alike: none is supersedable, and each is
     /// busy only on its own key.
     Save,
+    /// A confirmed recipe Delete. It shares the recipe's key with saves and builds, but only an unanswered
+    /// Delete on that key keeps a configuration import from going ahead after Settings closes (R-818J3).
+    DeleteRecipe,
     /// The session's Stop, with the preconditions of the row it was asked from (`session_list::stop`). Not
     /// supersedable: a second Stop of the same session waits for the first to settle.
     Stop,
@@ -291,6 +294,7 @@ impl Work {
             Self::TabOpen => Some(LateAction::OpenTab),
             Self::TabClose => Some(LateAction::CloseTab),
             Self::Save
+            | Self::DeleteRecipe
             | Self::Seen { .. }
             | Self::Probe
             | Self::Setup
@@ -329,6 +333,7 @@ impl Work {
             Work::Rename => Lane::Ordered,
             Work::Delete(_) => Lane::Unordered,
             Work::Save => Lane::Ordered,
+            Work::DeleteRecipe => Lane::Ordered,
             Work::Stop => Lane::Unordered,
             Work::Replace => Lane::Ordered,
             Work::Seen { .. } => Lane::Ordered,
@@ -374,6 +379,7 @@ impl Work {
             Work::Rename => false,
             Work::Delete(_) => false,
             Work::Save => false,
+            Work::DeleteRecipe => false,
             Work::Stop => false,
             Work::Replace => true,
             Work::Seen { .. } => false,
@@ -419,6 +425,7 @@ impl Work {
             Work::Rename => false,
             Work::Delete(_) => false,
             Work::Save => false,
+            Work::DeleteRecipe => false,
             Work::Stop => false,
             Work::Replace => false,
             Work::Seen { .. } => false,
@@ -1536,7 +1543,7 @@ impl Operations {
         users: Vec<RecipeHost>,
         cx: &mut Context<Operations>,
     ) {
-        self.note(key, Work::Save, message, cx);
+        self.note(key, Work::DeleteRecipe, message, cx);
         if let Some(failure) = self.failures.get_mut(key) {
             failure.recipe_users = users;
         }
