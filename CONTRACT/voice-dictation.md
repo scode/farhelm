@@ -47,12 +47,13 @@ connection for dictation.
 - R-3J7J9: A recording kept after it stopped stays, across switching, quitting and crashes, until it is delivered (the
   host has the file, and it is in the agent's terminal or the session's chat draft) or the user discards it. Its session
   shows why it was kept, its length, Send, Continue and Discard, and warns plainly if it was recovered and audio may be
-  missing. While that isn't shown, a window notice names it and gives the same warning. Hide notice lasts until the
-  recording stops again (including a cancelled continuation) or Farhelm restarts, unless the session is gone. If the
-  session is gone, the notice still warns and offers to send it to the open session. A kept recording is never sent
-  unasked. Later clicks of a double-click cannot operate kept Discard, Continue or Send, or live Send or Cancel while
-  opening the microphone or listening. A continued recording also stays local at ten minutes of audio, with no further
-  continuation (R-MC1DX). Farhelm saves it privately on this computer until delivery or discard.
+  missing. With several, the one shown stays until the user deals with it, and later ones wait behind it. While that
+  isn't shown, a window notice names it and gives the same warning. Hide notice lasts until the recording stops again
+  (including a cancelled continuation) or Farhelm restarts, unless the session is gone. If the session is gone, the
+  notice still warns and offers to send it to the open session. A kept recording is never sent unasked. Later clicks of
+  a double-click cannot operate kept Discard, Continue or Send, or live Send or Cancel while opening the microphone or
+  listening. A continued recording also stays local at ten minutes of audio, with no further continuation (R-MC1DX).
+  Farhelm saves it privately on this computer until delivery or discard.
 - R-MC1DX: Send closes the microphone and uploads a WAV as a temporary prompt attachment. Until delivery, keep the local
   recording under R-3J7J9. If a listening microphone doesn't close within ten seconds of Send, send nothing, keep the
   recording and say so (R-3J7J9). If the upload fails, keep the recording with the reason, Send to retry and Discard. If
@@ -299,7 +300,10 @@ there. No window notice shows it.
 Show it on its session's main surface where the recording status goes (R-EF4P7), without taking focus. Say why it was
 kept, how long it is and that it is saved on this computer. Offer Discard, a microphone choice, Continue and Send. Only
 Discard deletes it. Escape leaves it alone, since the user is not dictating (R-Y35VV). A session can have several. Show
-the oldest first, with how many there are. A new dictation starts another one.
+one at a time, with how many there are. The one shown stays until the user sends, continues or discards it, so that
+another can't slide under a press on Discard. One that starts waiting meanwhile, for example because its upload failed
+or a start has just found it, waits behind it. A continued one that stops without a Send keeps its place. A start offers
+the oldest first. A new dictation starts another one.
 
 Send and Continue need a running agent on a connected host. Until then disable them and say what to do. Continue adds to
 the same recording within its ten minutes. Choosing a microphone on its bar continues it too, but only if a microphone
@@ -352,6 +356,9 @@ test:crates/gui/farhelm-gui/src/voice/tests.rs::quit_waits_for_neither_writes_no
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_cancel_announces_the_restored_reason,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_new_dictation_leaves_a_kept_recording_alone,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_a_press_on_one_recordings_bar_spares_the_next,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_a_failed_close_after_continue_leaves_the_next_recording_on_screen,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_a_late_read_leaves_the_recording_on_screen,
+test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::a_refused_voice_upload_waits_behind_the_recording_on_screen,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_double_click_on_the_kept_bar_acts_once,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_double_click_on_continue_leaves_the_microphone_open,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_double_click_on_a_notice_spares_the_next_recording,

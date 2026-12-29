@@ -85018,3 +85018,22 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   changelog fragment), block and bring it back.
 - Execution: change `lylnupwnppxlklqzkurxknpqomkyvrup`, bookmark `plan/protect-dictated-speech/01-keep-queued-audio`,
   [#7218](https://github.com/scode/farhelm/pull/7218/changes).
+
+## trailing-upload-failure-shifts-discard.md
+
+- Outcome: `fix spec+code`
+- Assessment: You sent one dictated recording and are looking at a second. The first upload fails, and that recording
+  takes the second's place under the same buttons just before you click Discard. The first recording, possibly the only
+  copy, is deleted at once. Confirmed, and wider than the finding: the swap only has to beat the user's reaction time,
+  not a single frame. Old recordings that finish loading at startup can cause the same swap. Checked on main
+  (`18aa078e2`) by reading the code (`voice/recordings.rs`, `kept` and `offer`), not reproduced. Bucket: `highest`.
+- Decision: One question settled 9 findings: "Which remaining stray clicks and key presses should Farhelm ignore?" The
+  maintainer chose "Fix items 1-5, drop 6-9" on 2026-12-28. For this finding that means `fix spec+code`. The option's
+  explanation said that the recording on screen stays in place until the user deals with it. Rule to change: R-3J7J9
+  ("Show the oldest first").
+- Completion criteria: A recording shown in its session's bar stays there until the user deals with it. One that comes
+  back or is loaded meanwhile waits behind it, and the count updates. Tests cover a failed upload and a late startup
+  load.
+- Execution: change `numwpnukomssqwkxznxyxvlulmozuvnp`, bookmark
+  `plan/protect-dictated-speech/02-steady-recording-bar`,
+  [#7219](https://github.com/scode/farhelm/pull/7219/changes).

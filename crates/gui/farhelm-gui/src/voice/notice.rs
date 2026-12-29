@@ -362,7 +362,7 @@ fn follow_sessions(cx: &mut App) {
     }
 }
 
-/// The notices the kept recordings need right now, oldest recording first.
+/// The notices the kept recordings need right now, in the order the recordings wait.
 fn wanted(cx: &App) -> Vec<KeptRecording> {
     let waiting = recordings::waiting(cx);
     if waiting.is_empty() {

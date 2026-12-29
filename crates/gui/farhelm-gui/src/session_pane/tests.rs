@@ -7862,10 +7862,38 @@ mod voice {
         assert_eq!(one_upload(&mut transfers).0, "b");
     }
 
-    /// The next recording's bar draws the same buttons in the same place. If
-    /// it takes over while Discard is held down (the older recording was
-    /// delivered, or its upload just failed), the release must not throw away
-    /// a recording the user never pressed on (R-G9KB0).
+    /// Send hides the pill before the microphone has closed. The next recording is already on the
+    /// bar then, so even a failure before the upload starts must leave its Discard button alone.
+    #[gpui::test]
+    fn voice_a_failed_close_after_continue_leaves_the_next_recording_on_screen(
+        cx: &mut TestAppContext,
+    ) {
+        let (mut fleet, mic, mut transfers) = live(cx);
+        let [first, second] = queued_recordings::<2>(fleet.cx);
+        assert_eq!(kept(&mut fleet).unwrap().id, first);
+        click(fleet.cx, "voice-continue");
+        ready(&mut fleet, &mic, 0);
+        click(fleet.cx, "voice-send");
+        settle(fleet.cx);
+        assert_draining(&mut fleet, &mic, 0, &mut transfers);
+        assert_eq!(kept(&mut fleet).unwrap().id, second);
+        assert!(test_support::label(fleet.cx, "voice-kept-status").is_some());
+        mic.starts.borrow()[0]
+            .events
+            .try_send(VoiceEvent::Failed("Unplugged.".into()))
+            .unwrap();
+        settle(fleet.cx);
+        let shown = kept(&mut fleet).unwrap();
+        assert_eq!((shown.id, shown.count), (second, 2));
+        click(fleet.cx, "voice-discard");
+        settle(fleet.cx);
+        assert_kept(&mut fleet, "Unplugged.");
+        assert_eq!(kept(&mut fleet).unwrap().id, first);
+    }
+
+    /// The next recording's bar draws the same buttons in the same place. If the first recording
+    /// goes away while Discard is held down, the release must not throw away a recording the user
+    /// never pressed on (R-G9KB0).
     #[gpui::test]
     fn voice_a_press_on_one_recordings_bar_spares_the_next(cx: &mut TestAppContext) {
         let (mut fleet, mic, _transfers) = live(cx);
@@ -8128,11 +8156,9 @@ mod voice {
         );
     }
 
-    /// The files are read in the background, usually after the window has drawn
-    /// its first frame. The bar has to appear by itself then, and a later continuation and ordinary stop
-    /// can change the reason but can't fill in what the crash may have lost.
-    #[gpui::test]
-    fn voice_a_late_read_puts_the_bar_on_screen(cx: &mut TestAppContext) {
+    /// One sample saved before a crash. Hand the folder to the app only once the test has established
+    /// which recording, if any, is on screen when the background read finishes.
+    fn crashed_recording() -> tempfile::TempDir {
         use farhelm_common::files::{RealFs, overwrite_private_file_sync};
 
         let folder = tempfile::tempdir().unwrap();
@@ -8143,6 +8169,39 @@ mod voice {
             let path = folder.path().join(format!("{name}.{kind}"));
             overwrite_private_file_sync(&path, bytes, &RealFs).unwrap();
         }
+        folder
+    }
+
+    /// An older recording discovered at startup must wait behind one already shown. Otherwise the
+    /// user could discard the recovered audio without ever seeing the warning about the crash.
+    #[gpui::test]
+    fn voice_a_late_read_leaves_the_recording_on_screen(cx: &mut TestAppContext) {
+        let folder = crashed_recording();
+        let (mut fleet, mic, _transfers) = live(cx);
+        lose_the_microphone(&mut fleet, &mic, 0);
+        let first = kept(&mut fleet).unwrap().id;
+        fleet
+            .cx
+            .update(|_, cx| recordings::open(folder.path().to_owned(), cx));
+        settle(fleet.cx);
+        assert_kept(&mut fleet, "Unplugged.");
+        assert_eq!(kept(&mut fleet).unwrap().id, first);
+        let words = test_support::label(fleet.cx, "voice-kept-status").unwrap();
+        assert!(words.contains("1 of 2 recordings"), "{words}");
+        click(fleet.cx, "voice-discard");
+        settle(fleet.cx);
+        assert_kept(
+            &mut fleet,
+            "Farhelm closed while you were recording, so the end may be missing.",
+        );
+    }
+
+    /// The files are read in the background, usually after the window has drawn
+    /// its first frame. The bar has to appear by itself then, and a later continuation and ordinary stop
+    /// can change the reason but can't fill in what the crash may have lost.
+    #[gpui::test]
+    fn voice_a_late_read_puts_the_bar_on_screen(cx: &mut TestAppContext) {
+        let folder = crashed_recording();
         let (mut fleet, mic, _transfers) = live(cx);
         assert!(test_support::label(fleet.cx, "voice-kept-status").is_none());
         fleet
