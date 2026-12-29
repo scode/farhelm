@@ -585,8 +585,9 @@ async fn with_only_non_declaring_connections_the_request_is_refused() {
 /// the supervisor can tell "nobody to ask" from "asked, still waiting" —
 /// so this bound is the only thing between a wedged helm and an agent's
 /// shell command blocked forever. `Timeout` rather than `Unavailable`
-/// because the request WAS delivered: the far side may still be working,
-/// which is exactly the distinction that decides whether a retry is free.
+/// because the request was queued and may have reached the helm
+/// (R-56C4C). A listing changes nothing, so its message still says that
+/// trying again is safe.
 #[farhelm_testtrace::test]
 async fn a_helm_that_never_answers_times_the_request_out() {
     let h = harness_with_timeouts(SupervisorTimeouts {
@@ -609,6 +610,7 @@ async fn a_helm_that_never_answers_times_the_request_out() {
                 message.contains("did not answer"),
                 "the timeout must say what did not happen, got: {message}"
             );
+            assert!(message.contains("Nothing was changed."), "{message}");
         }
         other => panic!("expected a timeout refusal, got {other:?}"),
     }

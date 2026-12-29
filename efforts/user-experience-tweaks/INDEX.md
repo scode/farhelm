@@ -2,7 +2,7 @@
 
 [Effort brief](../user-experience-tweaks.md)
 
-- [Agent commands](#agent-commands) (3)
+- [Agent commands](#agent-commands) (1)
 - [Agent setup and restart](#agent-setup-and-restart) (8)
 - [Checkouts and trash](#checkouts-and-trash) (6)
 - [Containers and sandboxes](#containers-and-sandboxes) (18)
@@ -28,14 +28,6 @@
 - [`agent-host-states-use-internal-words.md`](agent-host-states-use-internal-words.md) — `farhelm agent hosts` prints
   "version-skew" or "unreachable-reprobing" where the app says "Needs update", "Too new" or "Unreachable, retrying", so
   an agent cannot say what to do and the user cannot match its answer.
-
-- [`second-supervisor-refusal-cites-spec-file.md`](second-supervisor-refusal-cites-spec-file.md) — Running
-  `farhelm supervisor run` where Farhelm's service already runs warns about "starting read-only" and fails by citing a
-  specification file that users do not have, instead of saying that nothing needs doing.
-
-- [`listing-timeout-warns-against-harmless-retry.md`](listing-timeout-warns-against-harmless-retry.md) — A read-only
-  agent command that times out, for example because the laptop running Farhelm is asleep, warns that "a retry may or may
-  not repeat the request" and gives no next step.
 
 ## Agent setup and restart
 

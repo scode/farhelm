@@ -348,12 +348,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   and what to fix next, and include the concrete cause and next step when a desktop update check fails. Effort:
   `efforts/user-experience-tweaks.md`. Plan: `plans/queue/uninstall-and-updater-diagnostics.md`.
 
-- **Prompt-file line endings, duplicate-supervisor refusal, and listing timeout advice.** Normalize Windows (`\r\n`) and
-  bare `\r` line endings when reading `--prompt-file` input so saved files are not rejected as control characters,
-  refuse a second `farhelm supervisor run` in one plain line without read-only noise or an obsolete spec-file citation,
-  and give timed-out read-only agent listings retry-safe advice instead of warning about repeating the request. Effort:
-  `efforts/user-experience-tweaks.md`. Plan: `plans/queue/agent-cli-errors-and-help.md`.
-
 - - **Support Home, End, and type-ahead navigation in menus and dropdowns**: Make unmodified Home and End work
     consistently across all standard open menus and choice dropdowns (keeping End on the last tab row rather than its
     Close button in the all-tabs list and keeping explanation scrolling in prompt setting menus), and let keyboard users

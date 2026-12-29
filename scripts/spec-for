@@ -488,10 +488,6 @@ OLD_CITATION_ALLOWLIST: frozenset[tuple[str, str]] = frozenset(
         ),
         ('crates/farhelm-supervisor/src/launch.rs', '             environment (SPEC.md\'s environment contract)"'),
         (
-            'crates/farhelm-supervisor/src/service/core.rs',
-            '                 (SPEC.md allows at most one supervisor per user per host)",'
-        ),
-        (
             'crates/gui/farhelm-gui/src/actions.rs',
             '        "Escape (Dismiss\'s, which would close a tooltip instead; SPEC_impl.md: '
             'Escape from a focused terminal goes to \\'
