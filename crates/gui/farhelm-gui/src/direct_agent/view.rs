@@ -77,7 +77,7 @@
 //! record's window go under Up as possibly delivered. The transcript may be truncated,
 //! replaced or cleared and never decides delivery.
 //!
-//! A prompt handed back (taken back, refused, or cut off as above) goes into the editor only when the editor is empty:
+//! A prompt handed back (taken back, refused, or cut off as above) goes into the editor only when editable and empty:
 //! no text, no chips, no upload under way, and no history walk, since the editor then shows an entry, not the draft the
 //! walk set aside. Otherwise Up recalls the returned message with its own files and recordings, even if it
 //! had no text. A separate row reports files a truncated recovery record cannot restore.
@@ -107,6 +107,11 @@
 //!
 //! Enter submits and Shift+Enter breaks the line (the shared text input's composer).
 //!
+//! During Replace the live editor stays mounted so the user can select and copy the draft (R-DEXZZ).
+//! Restore the draft and its selections if walking history, and keep the slash picks but close the menu.
+//! The editor takes no edits or submissions, including Ctrl+C over a nonempty draft. An empty editor
+//! still lets Ctrl+C stop the turn.
+//!
 //! Escape, pressed again and again, gets the agent idle from any state, and never touches the draft
 //! ([`DirectAgentView::escape`], R-ATSYP). A user who can't clear a busy conversation needs one key that always leads
 //! to an idle one. Each press does one thing: puts an open form away, takes back the newest prompt the supervisor
@@ -131,8 +136,8 @@
 //! walking from there until the user moves the caret or selects text. Then Up needs the first displayed row again
 //! and Down the last. Down past the newest entry restores the original draft and its selections. A walk
 //! whose entries have all gone (a held prompt taken back by another viewer, or dropped by a failed run) ends on either
-//! arrow, back to that draft. Leaving a walk any other way (sending the entry, running a built-in, Ctrl+C over it,
-//! typing or a paste that ends it) keeps that draft in the prompt history instead, as Ctrl+C keeps a draft it clears
+//! arrow, back to that draft. Replace also returns to it. Leaving a walk to use the entry (sending it, running a
+//! built-in, Ctrl+C over it, typing or pasting) keeps the draft in history instead, as Ctrl+C keeps a draft it clears
 //! (`DirectAgentView::end_history_walk`, R-F8PMQ).
 //! A prompt that went out comes back as a prompt, which Enter sends again until its leading name is edited, even when
 //! it reads as a built-in. A kept draft comes back with its own meaning (`slash::DraftKind`, R-51AQN). The draft,
@@ -218,6 +223,7 @@
 //! `SendPrompt.attachments`. A disconnected or inert surface refuses files visibly (R-ZQQ17), as does one whose
 //! agent takes no more prompts, even if the attachment stays live. Unless inert, that surface still draws the draft's
 //! chips beside its closed line, removable, among them those of uploads that finish after it closed (R-1S9PD).
+//! Replace also refuses new files and keeps the chips in view, but locks removal until editing resumes.
 //!
 //! Each chip and each outstanding upload occupies one of the prompt's 32 slots (R-1S9PD, R-MQ6EB). A drop or paste
 //! that does not fit is refused whole, before any of its uploads start. Its warning stays beside the note about an
@@ -226,13 +232,12 @@
 //! ## A paste that comes too late
 //!
 //! On Wayland a paste of another program's text waits for that program, twice: for the view's own read, which looks for
-//! files and images first, and then for the editor's own paste, which reads the text again. The agent can close (see
-//! [`Closed`]) while either is on its way. The text then stays out of the kept draft, which nobody can see any more, and
-//! a note says that it was not added ([`LATE_PASTE_TEXT`], R-5W6NH). [`WaitingPaste`] is what the view remembers of
-//! such a paste. A closed surface holds its editor read-only, so the editor drops what its own read brings, and a read
-//! still on its way when a restarted run brings the editor back is given up as well ([`TextInputState::abandon_paste`]).
+//! files and images first, and then for the editor's own paste, which reads the text again. The agent can close or
+//! Replace can start while either read waits. Both make the editor read-only. The text stays out of the draft and
+//! a note says that it was not added ([`LATE_PASTE_TEXT`], R-5W6NH). [`WaitingPaste`] tracks the paste for the note.
+//! Even if editing resumes before the read answers, the editor gives it up ([`TextInputState::abandon_paste`]).
 //!
-//! Only a paste the closing itself cut off gets the note: one that would still have landed at that moment. A paste the
+//! Only a paste the lock itself cut off gets the note, one that would still have landed at that moment. A paste the
 //! user had already given up, by typing or moving the caret, is dropped silently as in an open editor, and so is one
 //! whose read failed or found nothing (R-3FK26).
 //!
@@ -484,7 +489,10 @@ use crate::host_text::{Emphasis, HostSentence, HostText, TextProbe};
 use crate::main_view::reveal_main_pane;
 use crate::prompt::{ActionFrame, ShownAction};
 use crate::session::{self, UiSession};
-use crate::session_list::age;
+use crate::session_list::{
+    age,
+    replace::{self, ReplaceLock},
+};
 use crate::terminal::attached::{BATCH, yield_now};
 use crate::terminal::attachments::{
     self, Attachments, Offered, Paste, Unready, UploadTarget, Uploaded,
@@ -1420,6 +1428,7 @@ pub(crate) const ASK_TITLE_ID: &str = "direct-agent-ask-title";
 pub(crate) const ASK_OPTION_ID: &str = "direct-agent-ask-option";
 pub(crate) const ASK_OPTIONS_ID: &str = "direct-agent-answers";
 pub(crate) const COMPOSER_ID: &str = "direct-agent-composer";
+pub(crate) const REPLACE_STATUS_ID: &str = "direct-agent-replace-status";
 pub(crate) const SENDING_ID: &str = "direct-agent-sending";
 pub(crate) const HELD_ID: &str = "direct-agent-held";
 pub(crate) const TRANSCRIPT_STOP_ID: &str = "direct-agent-transcript-stop";
@@ -1438,10 +1447,10 @@ pub(crate) const ATTACHMENT_NOTE_ID: &str = "direct-agent-attachment-note";
 pub(crate) const ATTACHMENT_NOTE_ROW_ID: &str = "direct-agent-attachment-note-row";
 pub(crate) const LATE_PASTE_ID: &str = "direct-agent-late-paste";
 pub(crate) const LATE_PASTE_ROW_ID: &str = "direct-agent-late-paste-row";
-/// Text pasted into the prompt editor reached it only after the agent had closed (R-5W6NH). It does not say that the
+/// Text pasted into the prompt editor reached it only after it became read-only (R-5W6NH). It does not say that the
 /// text is still on the clipboard, since the user may have copied something else meanwhile.
 pub(crate) const LATE_PASTE_TEXT: &str =
-    "The prompt editor closed before your paste finished, so the text wasn't added.";
+    "The prompt box became read-only before your paste finished, so the text wasn't added.";
 pub(crate) const STATUS_ID: &str = "direct-agent-status";
 pub(crate) const NEW_LINES_ID: &str = "direct-agent-new-lines";
 pub(crate) const ENDED_ID: &str = "direct-agent-ended";
@@ -2232,11 +2241,13 @@ pub(super) enum Rendering {
 /// Reopening the editor invalidates a refusal about the agent's state. It says nothing about a refused batch.
 enum AttachmentRefusal {
     Closed,
+    Replacing,
+    ReadOnlyPaste,
     Limit(String),
 }
 
-/// An ordinary paste into the prompt editor whose text may still be on its way, remembered so that the agent closing
-/// meanwhile can be told to the user (the module docs, "A paste that comes too late"). Only the newest is kept: pasting
+/// An ordinary paste whose text may still be on its way. Keep it so the user can be told when the editor turns
+/// read-only meanwhile (the module docs, "A paste that comes too late"). Only the newest is kept. Pasting
 /// again gives up the older paste's claim to a note. So when the agent closes with two pastes on their way and the newer
 /// one brings no text, nothing says that the older one's text was dropped.
 struct WaitingPaste {
@@ -2244,10 +2255,10 @@ struct WaitingPaste {
     /// The view has handed the text back, and the editor's own read is the one still waiting. The task watches for that
     /// read's turn ([`DirectAgentView::editor_read_answered`]). `None` while the view's own read waits.
     with_editor: Option<Task<()>>,
-    /// The agent closed while the view's own read was waiting and the paste would still have landed, or it had closed
-    /// already when the user pasted, into an editor still on screen until the next frame. What that read brings is not
+    /// The editor turned read-only while the view's own read was waiting and the paste would still have landed,
+    /// or the agent had closed already with its editor still on screen until the next frame. What that read brings is not
     /// known yet, so the note waits for it: text gets the note, even if the surface has opened again by then, while
-    /// files and images are offered as ever.
+    /// files and images from a read-only editor are refused even if it has reopened.
     cut_off: bool,
     /// The surface went inert after that, which ends every paste ([`DirectAgentView::set_inert`]). Files and images are
     /// then dropped, and the read goes on only to learn whether it was text, which still gets the note.
@@ -2726,6 +2737,8 @@ impl Selection {
 /// The prompt editor keeps its Enter and edit subscriptions for as long as it holds the draft.
 struct Composer {
     state: TextInputState,
+    /// Replace can restore a history walk's draft from an operation notification with no window of its own.
+    window: AnyWindowHandle,
     /// Kit asks for a redraw even if told the same cap again.
     max_rows: usize,
     /// Whether there's room to keep the menu's minimum height above a permission request.
@@ -2861,13 +2874,13 @@ pub struct DirectAgentView {
     paste: Option<Task<()>>,
     /// The newest ordinary paste whose text may still be on its way, to the view or to the editor's own paste.
     waiting_paste: Option<WaitingPaste>,
-    /// The window of the newest ordinary paste since the surface last closed. Agent output arrives without a window, and
+    /// The window of the newest ordinary paste since the last lock. An operation or agent update has no window, and
     /// only one can say whether the editor still holds focus, or give up what the editor is still reading. Kept apart
     /// from [`Self::waiting_paste`], because the editor can still wait for a paste the view no longer remembers.
     paste_window: Option<AnyWindowHandle>,
-    /// The agent closed before a paste's text arrived, so the text was not added ([`LATE_PASTE_TEXT`]). Apart from
+    /// The editor turned read-only before a paste's text arrived ([`LATE_PASTE_TEXT`]). Apart from
     /// [`Self::attachment_refusal`], because only a later offer or a submission may replace that one (R-1S9PD). Goes
-    /// once the surface opens again, and with the next edit, paste or prompt when the text came after that.
+    /// on Restart or the next edit, paste or prompt. Replace can fail before the user sees the note.
     late_paste: bool,
     /// The selected transcript rows.
     selection: Option<Selection>,
@@ -2936,6 +2949,8 @@ pub struct DirectAgentView {
     context_clearance: Option<Rc<crate::components::HelpClearance>>,
     /// Made at the first draw, which has the window a text input needs.
     composer: Option<Composer>,
+    /// Previous write access for paste cancellation. Read the live operation for every decision (R-DEXZZ).
+    editor_was_locked: bool,
     scroll: ScrollHandle,
     /// The transcript follows its newest rows (see "Following the newest rows" in the module docs).
     following: bool,
@@ -2987,7 +3002,7 @@ pub struct DirectAgentView {
     drawn_at: SystemTime,
     /// Invalidates a deferred fit even if the same view is back on screen before the callback runs.
     showing: u64,
-    _session: [Subscription; 3],
+    _session: [Subscription; 4],
     _store: session::ObservingCurrent,
     _size_steps: Subscription,
     _tunnels: Subscription,
@@ -2997,7 +3012,7 @@ pub struct DirectAgentView {
     /// Installed when the editor takes over the kept draft. A recording's instruction needs the window to edit it.
     upload_subscription: Option<Subscription>,
     /// Changes when a recording already sent may no longer submit itself: the view was lost, even for a moment (a
-    /// parked set stays live), or the user ran `/clear` (R-27FD6). A steer also loses permission when
+    /// parked set stays live), Replace started, or the user ran `/clear` (R-27FD6). A steer also loses permission when
     /// the target turn or draft changes during upload, even if the editor ends up empty again.
     voice_generation: u64,
     /// Nothing has drawn this view since [`Self::tab_hidden`]. A recording that lands now would go into a draft that the
@@ -3017,6 +3032,7 @@ impl DirectAgentView {
     ) -> Self {
         let retired = session.read(cx).is_retired();
         let id = cx.entity_id();
+        let operations = session.read(cx).operations().clone();
         // A retiring session notifies its observers. One dropped outright never does, hence both.
         let subscriptions = [
             cx.observe(session, |view, session, cx| {
@@ -3025,6 +3041,12 @@ impl DirectAgentView {
                 }
             }),
             cx.observe_release(session, |view, _, cx| view.retire(cx)),
+            // This view retires with its UI session. Its operation store outlives every visit to this chat.
+            cx.observe(&operations, |view, _, cx| {
+                view.sync_editor_lock(cx);
+                // The timeout changes the explanation without changing the write lock.
+                cx.notify();
+            }),
             cx.on_release(move |view, cx| {
                 view.links.owner_released(cx);
                 view.attachments
@@ -3145,6 +3167,7 @@ impl DirectAgentView {
             strip_fit: prompt_strip::StripFit::default(),
             context_clearance: None,
             composer: None,
+            editor_was_locked: false,
             scroll: ScrollHandle::new(),
             following: true,
             seen_end: 0,
@@ -3177,6 +3200,7 @@ impl DirectAgentView {
             voice_generation: 0,
             hidden: false,
         };
+        view.sync_editor_lock(cx);
         view.open(cx);
         view
     }
@@ -4252,24 +4276,19 @@ impl DirectAgentView {
                 self.refusal = Some(ViewRefusal::Static(PERMISSION_CHANGED));
             }
         }
-        match (was_open, self.closed().is_none()) {
-            (true, false) => {
+        if was_open != self.closed().is_none() {
+            if was_open {
                 self.interrupt_voice(Stopped::AgentEnded, cx);
-                self.close_editor(cx);
+            } else {
+                self.late_paste = false;
             }
-            (false, true) => self.reopen_editor(cx),
-            _ => {}
+            self.sync_editor_lock(cx);
         }
         self.release_rendered_ask();
         if let Some((turn, at)) = stopped {
             self.stopping = Some((turn, at));
         }
         self.settle_stops();
-        if matches!(self.attachment_refusal, Some(AttachmentRefusal::Closed))
-            && self.closed().is_none()
-        {
-            self.attachment_refusal = None;
-        }
         // The still-starting refusal is stale once the agent is ready or the pane has closed (it exited, or its setup
         // failed or lost its session), by a live change or a reattach's snapshot: left up, it would contradict the
         // activity line and the failure line beside it.
@@ -4824,6 +4843,68 @@ impl DirectAgentView {
         }
     }
 
+    /// Replace belongs to the source session, including when a new view opens after the host reply bound.
+    fn replace_lock(&self, cx: &App) -> Option<ReplaceLock> {
+        replace::lock_state(&self.target.session, cx)
+    }
+
+    /// A closed chat already has its own status line and removable chips (R-1S9PD).
+    fn replace_locked(&self, cx: &App) -> bool {
+        self.closed().is_none() && self.replace_lock(cx).is_some()
+    }
+
+    /// Both transitions must cut off clipboard reads, even if the other one ends first.
+    fn editor_locked(&self, cx: &App) -> bool {
+        self.closed().is_some() || self.replace_locked(cx)
+    }
+
+    /// Change Kit's write access once per transition. A Restart can bring back the editor while Replace
+    /// still owns the session, and a failed Replace must never unlock a chat that ended in the meantime.
+    fn sync_editor_lock(&mut self, cx: &mut Context<Self>) {
+        let locked = self.editor_locked(cx);
+        let replacing = locked && self.closed().is_none();
+        if matches!(self.attachment_refusal, Some(AttachmentRefusal::Closed))
+            && self.closed().is_none()
+            || matches!(self.attachment_refusal, Some(AttachmentRefusal::Replacing)) && !replacing
+        {
+            self.attachment_refusal = None;
+        }
+        if locked != self.editor_was_locked {
+            self.editor_was_locked = locked;
+            if locked {
+                self.close_editor(cx);
+                if replacing {
+                    self.slash.interrupt(cx);
+                    // Only interrupt the microphone. An existing upload still belongs to this view.
+                    // At completion it may join the draft if Replace failed, but never send itself.
+                    self.voice_generation = self.voice_generation.wrapping_add(1);
+                    crate::voice::controller::interrupt_target(
+                        cx.entity_id(),
+                        Stopped::Microphone(Stopped::REPLACING.into()),
+                        cx,
+                    );
+                }
+            } else {
+                self.reopen_editor(cx);
+            }
+        }
+        // Also handle a walk that survived an ended run. Restore after checking whether a pending paste
+        // would have landed, since changing the selection first would silently cancel that paste.
+        if replacing && let Some(walk) = self.history.take() {
+            self.show_draft(walk.draft);
+            if let Some(composer) = &self.composer {
+                let _ = composer.window.update(cx, |_, window, cx| {
+                    composer.state.replace_prompt(
+                        self.slash.draft.text.clone(),
+                        walk.selections,
+                        window,
+                        cx,
+                    );
+                });
+            }
+        }
+    }
+
     /// Judge capacity from the queue shown and each submission's position among those
     /// still on their way. An echo or refusal can change that estimate for later sends.
     fn takes_at(&self, index: usize, intent: PromptIntent) -> bool {
@@ -4977,6 +5058,9 @@ impl DirectAgentView {
     /// Queue uses the same draft and slash-menu checks as Enter. It never
     /// answers a question or executes a built-in, even on an empty draft.
     fn submit_as(&mut self, intent: PromptIntent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.replace_locked(cx) {
+            return;
+        }
         if intent == PromptIntent::Queue {
             if self.busy_steer().is_none() || self.dock_open() {
                 return;
@@ -5511,7 +5595,7 @@ impl DirectAgentView {
         }
     }
 
-    /// With nothing selected Ctrl+C clears the draft. In an empty editor it asks [`Self::stop_shown`] to stop the turn,
+    /// With nothing selected Ctrl+C clears an editable draft. In an empty editor it asks [`Self::stop_shown`] to stop the turn,
     /// even before the turn shows up, leaving the queue alone (R-DBDAA). It doesn't while a blocking form waits:
     /// stopping would withdraw the question, which nobody means by the key that clears a draft (R-ATSYP). Escape gets
     /// there one visible step at a time.
@@ -5522,6 +5606,8 @@ impl DirectAgentView {
             .filter(|composer| !composer.state.text(cx).is_empty())
             .map(|composer| composer.state.clone());
         match draft {
+            // A locked draft still takes precedence over stopping the turn (R-ATSYP).
+            Some(_) if self.replace_locked(cx) => return,
             Some(state) => {
                 self.sync_draft(cx);
                 self.invalidate_voice_steer();
@@ -6448,6 +6534,9 @@ impl DirectAgentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        if self.replace_locked(cx) {
+            return false;
+        }
         let entries = self.history_entries(cx);
         if entries.is_empty() && self.history.is_none() {
             return false;
@@ -6760,7 +6849,7 @@ impl DirectAgentView {
     ) -> Option<Target> {
         // The menu can still show the last committed rows during composition.
         // Even the same spelling under a mark belongs to the input method.
-        if self.composer.as_ref()?.state.holds_marked_text(window, cx) {
+        if self.replace_locked(cx) || self.composer.as_ref()?.state.holds_marked_text(window, cx) {
             self.slash.pressed = None;
             return None;
         }
@@ -7333,7 +7422,7 @@ impl DirectAgentView {
         }
     }
 
-    /// A refused /clear comes back as the same command, even when an occupied
+    /// A refused /clear comes back as the same command, even when an occupied or locked
     /// editor sends it to history. It can land beside chips since it never takes them.
     fn put_clear_back(
         &mut self,
@@ -7346,7 +7435,7 @@ impl DirectAgentView {
             kind: std::mem::take(&mut self.clear_kind),
             reopen: false,
         };
-        if self.history.is_some() || !state.text(cx).is_empty() {
+        if self.replace_locked(cx) || self.history.is_some() || !state.text(cx).is_empty() {
             drafts::prompt_history_mut(&self.target.session, cx).push(command.into());
             return;
         }
@@ -7361,7 +7450,7 @@ impl DirectAgentView {
     /// Hand back the oldest known unsent prompt. A possibly delivered prompt
     /// always stays in history, even if the editor is empty.
     ///
-    /// It goes into the editor, attachments as chips, only when the editor is empty: no text, no chips, no upload
+    /// It goes into the editor, attachments as chips, only when editable and empty. No text, no chips, no upload
     /// under way and no history walk, since the editor then shows an entry, not the draft the walk set aside. Text
     /// landing beside files added meanwhile would go out with them on the next Enter, as one prompt the user never
     /// wrote, and anything the user started is theirs (R-RBT5F). Otherwise the editor is left as the user
@@ -7372,7 +7461,8 @@ impl DirectAgentView {
     fn put_back(&mut self, state: &TextInputState, window: &mut Window, cx: &mut Context<Self>) {
         // A walk counts as an occupied editor: it shows an entry, not the draft it set aside, so what the editor reads
         // says nothing about that draft.
-        let empty = self.history.is_none()
+        let empty = !self.replace_locked(cx)
+            && self.history.is_none()
             && state.text(cx).is_empty()
             && self.chips.is_empty()
             && self.attachments.read(cx).draft_uploads() == 0;
@@ -7505,6 +7595,9 @@ impl DirectAgentView {
     /// Check before opening the mic so the user doesn't dictate a prompt we already know won't fit.
     /// This reserves nothing. A paste during recording can take the last slot, so `offer` checks again.
     pub(crate) fn voice_ready(&self, _window: &Window, cx: &App) -> Result<(), String> {
+        if self.replace_locked(cx) {
+            return Err(Refusal::Replacing.help());
+        }
         if let Some(closed) = self.closed() {
             return Err(closed.line().into());
         }
@@ -7545,6 +7638,9 @@ impl DirectAgentView {
 
     /// Whether a kept recording can be attached. Continue also checks the model.
     pub(crate) fn voice_accepts_kept(&self, cx: &App) -> Result<(), Refusal> {
+        if self.replace_locked(cx) {
+            return Err(Refusal::Replacing);
+        }
         if self.closed().is_some() {
             return Err(Refusal::AgentEnded);
         }
@@ -7600,14 +7696,19 @@ impl DirectAgentView {
     /// file is on the host, so a refusal must say that it was uploaded.
     ///
     /// A recording counts as delivered once the draft has it. Out of the user's sight, or without an editor to take its
-    /// instruction because the agent has ended, it waits at its bar instead. Files get their chip either way,
-    /// even in a parked editor. With no editor attached the queue writes directly to the kept draft (R-1S9PD).
+    /// instruction because the agent has ended or Replace holds the editor, it waits at its bar instead.
+    /// Files get their chip either way, even in a parked editor. With no editor attached the queue writes
+    /// directly to the kept draft (R-1S9PD).
     fn uploaded(&mut self, uploaded: &Uploaded, window: &mut Window, cx: &mut Context<Self>) {
         // The last frame can still hold a subscriber for the same queue after another editor took over.
         if !self.attachments.read(cx).is_attached(cx.entity_id()) {
             return;
         }
         if let Some(id) = uploaded.recording() {
+            if self.replace_locked(cx) {
+                recordings::not_sent_stopped(id, Refusal::Replacing.stopped(), cx);
+                return;
+            }
             if self.closed().is_some() || self.composer.is_none() {
                 recordings::not_sent(id, Undelivered::AgentEnded, cx);
                 return;
@@ -7818,6 +7919,10 @@ impl DirectAgentView {
     /// closed, stay drawn beside the closed line, where the user can see and remove them ([`Self::closed_chips`],
     /// R-1S9PD). A starting agent still takes attachments, since the editor is there and the prompt waits for it.
     fn offer(&mut self, offered: Vec<Offered>, cx: &mut Context<Self>) {
+        if self.replace_locked(cx) {
+            self.refuse_attachment(AttachmentRefusal::Replacing, cx);
+            return;
+        }
         if self.closed().is_some() {
             self.refuse_attachment(AttachmentRefusal::Closed, cx);
             return;
@@ -7890,9 +7995,10 @@ impl DirectAgentView {
         }
         self.editor_used(cx);
         // The closed editor's hook stays until the next frame is drawn, so a Paste can still arrive here. Its text is
-        // too late from the start, and a note an earlier paste has earned stays.
+        // too late from the start. During Replace the user can see the lock. Read for files and images, but
+        // drop text quietly without clearing a note an earlier paste earned.
         let cut_off = self.closed().is_some();
-        if !cut_off {
+        if !self.editor_locked(cx) {
             self.late_paste = false;
         }
         self.paste_window = Some(window.window_handle());
@@ -7962,14 +8068,12 @@ impl DirectAgentView {
         self.editor_read_answered(&target, found, window, cx);
     }
 
-    /// The agent closed: the editor takes nothing more, a paste still on its way included (the module docs, "A paste
-    /// that comes too late"). Whether that paste would have landed is judged before the editor turns read-only, since a
-    /// read-only field takes no paste at all. Whatever the answer, the editor's own read is given up for good: a
-    /// restarted run can make the editor editable again before the text arrives, and Kit then takes text the user had
-    /// walked away from, since it does not remember that the field lost focus meanwhile. Read-only ends Undo in the kept
-    /// draft, which is accepted for a closed session.
+    /// Lock the editor when the agent closes or Replace starts. Judge whether a pending paste would have
+    /// landed before making the editor read-only. Afterwards Kit refuses all text pastes. Also give up the
+    /// editor's own read for good. Kit could still take the text if Restart or a failed Replace makes the
+    /// editor editable before the clipboard answers. Read-only ends Undo in the kept draft.
     ///
-    /// A paste an earlier closing has already cut off keeps waiting for its text, and so for its note.
+    /// A paste an earlier lock has already cut off keeps waiting for its text, and so for its note.
     fn close_editor(&mut self, cx: &mut Context<Self>) {
         if let Some(window) = self.paste_window.take()
             && let Some(composer) = &self.composer
@@ -8060,10 +8164,8 @@ impl DirectAgentView {
         self.waiting_paste.is_some()
     }
 
-    /// The surface takes prompts again (a restarted run's snapshot): the editor is back, and a note about what never
-    /// reached it is history.
+    /// Restore editing once neither Replace nor the agent's exit holds the lock.
     fn reopen_editor(&mut self, cx: &mut Context<Self>) {
-        self.late_paste = false;
         if let Some(composer) = &self.composer {
             composer.state.set_read_only(false, cx);
         }
@@ -8079,7 +8181,7 @@ impl DirectAgentView {
     /// On Wayland the user can still move the caret and cancel this paste while Kit reads.
     /// [`Self::composer_changed`] sees even a word pasted over itself (R-51AQN, R-A70GF).
     ///
-    /// Text that finds the agent closed, or that was on its way as the agent closed, goes nowhere, and the user is told
+    /// Text that finds the editor locked, or that was on its way when the lock began, goes nowhere. Tell the user
     /// if the paste would otherwise have landed (the module docs, "A paste that comes too late").
     fn composer_pasted(
         &mut self,
@@ -8092,12 +8194,12 @@ impl DirectAgentView {
         let text_only = waiting.as_ref().is_some_and(|waiting| waiting.text_only);
         match attachments::classify(item) {
             Paste::Attach(_) if text_only => return,
-            Paste::Attach(offered) => return self.offer(offered, cx),
+            Paste::Attach(offered) => return self.offer_paste(offered, target.was_read_only(), cx),
             Paste::Nothing => return,
             Paste::Text(_) => {}
         }
         let cut_off = waiting.as_ref().is_some_and(|waiting| waiting.cut_off);
-        if cut_off || self.closed().is_some() {
+        if cut_off || self.editor_locked(cx) {
             if cut_off {
                 self.late_paste = true;
                 cx.notify();
@@ -8129,6 +8231,16 @@ impl DirectAgentView {
         }
     }
 
+    /// A clipboard read started on a read-only editor can't add files after Replace fails.
+    /// The live refusal would now be misleading, so explain what happened to this particular paste.
+    fn offer_paste(&mut self, offered: Vec<Offered>, read_only: bool, cx: &mut Context<Self>) {
+        if read_only && !self.editor_locked(cx) {
+            self.refuse_attachment(AttachmentRefusal::ReadOnlyPaste, cx);
+        } else {
+            self.offer(offered, cx);
+        }
+    }
+
     /// Paste via file upload (its key or the Mac Edit menu item): files and an image upload as a paste's do, and text
     /// is uploaded as a file rather than typed (R-E2PP7). The clipboard is read asynchronously, as the terminal's paste
     /// reads it (R-4YZ96), and each waits for the one before it, ordinary pastes included ([`Self::composer_paste`]).
@@ -8136,6 +8248,7 @@ impl DirectAgentView {
         if self.retired || self.inert {
             return;
         }
+        let read_only = self.editor_locked(cx);
         let read = cx.read_from_clipboard_payload_async();
         let earlier = self.paste.take();
         self.paste = Some(cx.spawn(async move |view, cx| {
@@ -8147,8 +8260,8 @@ impl DirectAgentView {
                 return;
             };
             let _ = view.update(cx, |view, cx| match attachments::classify(&item) {
-                Paste::Text(text) => view.offer(vec![Offered::Text(text)], cx),
-                Paste::Attach(offered) => view.offer(offered, cx),
+                Paste::Text(text) => view.offer_paste(vec![Offered::Text(text)], read_only, cx),
+                Paste::Attach(offered) => view.offer_paste(offered, read_only, cx),
                 Paste::Nothing => {}
             });
         }));
@@ -8173,6 +8286,9 @@ impl DirectAgentView {
 
     /// Remove just the chip the user saw, if still there. The upload stays on the host (R-1S9PD).
     fn remove_chip(&mut self, id: usize, cx: &mut Context<Self>) {
+        if self.replace_locked(cx) {
+            return;
+        }
         if self.closed().is_some()
             && let Some(walk) = &mut self.history
         {
@@ -11661,10 +11777,11 @@ impl DirectAgentView {
                 self.show_draft(draft);
                 state.set_text(self.slash.draft.text.clone(), window, cx);
             }
-            // The first draw can come after the agent closed (`close_editor`).
-            state.set_read_only(self.closed().is_some(), cx);
+            // The first draw can come after the agent closed or partway through Replace.
+            state.set_read_only(self.editor_locked(cx), cx);
             self.composer = Some(Composer {
                 state,
+                window: window.window_handle(),
                 max_rows: TextInputState::COMPOSER_MAX_ROWS,
                 room_for_menu: true,
                 room_for_padding: false,
@@ -11695,6 +11812,7 @@ impl DirectAgentView {
         // Under a form that opened by itself the editor takes no room but goes on taking what is typed, so that a
         // prompt begun as the form came up loses nothing (`question_dock`).
         let hidden = self.dock_open();
+        let replacing = self.replace_locked(cx);
         let (escape, interrupt, vertical, paste) = (
             cx.weak_entity(),
             cx.weak_entity(),
@@ -11705,7 +11823,9 @@ impl DirectAgentView {
             COMPOSER_ID,
             &composer.state,
             "Prompt",
-            HoverHelp::tooltip(if self.busy_steer().is_some() {
+            HoverHelp::tooltip(if replacing {
+                "The prompt box is read-only during Replace. You can select and copy your draft."
+            } else if self.busy_steer().is_some() {
                 "Enter steers the current turn, Ctrl+Enter queues, Shift+Enter adds a new line"
             } else {
                 "Enter sends, Shift+Enter adds a new line"
@@ -11713,7 +11833,7 @@ impl DirectAgentView {
         )
         .monospace()
         .line_text_size(self.metrics.font_size())
-        .ink(tone_color(Tone::Plain))
+        .ink(tone_color(if replacing { Tone::Dim } else { Tone::Plain }))
         .on_escape(move |window, cx| {
             escape
                 .update(cx, |view, cx| view.escape(window, cx))
@@ -11730,7 +11850,7 @@ impl DirectAgentView {
         .on_paste(move |target, window, cx| {
             let _ = paste.update(cx, |view, cx| view.composer_paste(target, window, cx));
         });
-        let input = if hidden {
+        let input = if hidden || replacing {
             input
         } else {
             input.block_caret(theme::color(theme::PROMPT_ACCENT))
@@ -11955,6 +12075,7 @@ impl DirectAgentView {
 
     /// Leave room for the editor and its warnings even when the chips wrap to 32 rows (R-1S9PD). The buttons are
     /// the list's tab stops. Tab reveals the button it reaches and the page keys scroll the list from there.
+    /// Keep those stops during Replace. With no way to remove an attachment, none of them discards writing.
     fn chip_list(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let buttons: Vec<_> = if self.closed().is_some()
             && let Some(walk) = &self.history
@@ -11975,26 +12096,43 @@ impl DirectAgentView {
         }
         let scroll = scroll_handle(format!("{CHIPS_ID}-scroll"), window, cx);
         // Measure the escaped spelling at the compact button's text size (R-44AXK). The chip's width
-        // includes both 8 px pads, the borders, the gap and the ×, which stays outside the ellipsis.
+        // includes both 8 px pads, the borders and, when removable, the gap and × outside the ellipsis.
+        let locked = self.replace_locked(cx);
         let measure = |text| compact_width(window, text);
-        let controls = px(2. * (8. + 1.) + 4.) + measure("×".into());
+        let controls = px(2. * (8. + 1.))
+            + if locked {
+                px(0.)
+            } else {
+                px(4.) + measure("×".into())
+            };
         let chips = buttons.into_iter().map(|(id, name)| {
             let label =
                 HostSentence::new(ElementId::named_usize("direct-agent-chip-label", id)).host(name);
             let view = cx.weak_entity();
             let width = measure(label.accessible_name()).min(px(224.));
+            let words = HostSentence::new(ElementId::named_usize("direct-agent-chip-name", id));
+            let (words, help) = if locked {
+                let help = "Can't remove attachments during Replace.";
+                (
+                    words.text("Attachment ").host(name).text(". ").text(help),
+                    help,
+                )
+            } else {
+                (
+                    words.text("Remove attachment ").host(name),
+                    "Remove attachment from the next prompt",
+                )
+            };
             let button = Button::new(
                 format!("{CHIP_ID}-{id}"),
-                HostSentence::new(ElementId::named_usize("direct-agent-chip-name", id))
-                    .text("Remove attachment ")
-                    .host(name)
-                    .accessible_name(),
-                HoverHelp::tooltip("Remove attachment from the next prompt"),
+                words.accessible_name(),
+                HoverHelp::tooltip(help),
                 Role::Button,
             )
+            .busy(locked)
             // Removing a chip edits the kept draft, even on the closed line.
             // Only the live history walk shows a recalled copy instead.
-            .discards(self.history.is_none() || self.closed().is_some())
+            .discards(!locked && (self.history.is_none() || self.closed().is_some()))
             // Leave the × visible even at the pane's 320 px floor, with room for the gutter and button padding.
             .on_dark(true)
             .content(
@@ -12008,7 +12146,7 @@ impl DirectAgentView {
                             .truncate()
                             .child(label.named_by_parent()),
                     )
-                    .child("×"),
+                    .when(!locked, |label| label.child("×")),
             )
             .tier(Tier::Neutral)
             .compact()
@@ -12048,6 +12186,34 @@ impl DirectAgentView {
             .map(|mode| HostText::from_host(shown_name(&mode.name, current)))
     }
 
+    /// This line belongs to the chat even when a form occupies the editor's place.
+    /// A closed or unavailable chat has its own explanation instead.
+    fn replace_status(&self, cx: &App) -> Option<impl IntoElement + use<>> {
+        if self.inert || self.closed().is_some() {
+            return None;
+        }
+        let text = match self.replace_lock(cx)? {
+            ReplaceLock::InFlight => "Replacing this session. The prompt box is read-only.",
+            ReplaceLock::TimedOut => {
+                "Host reply timed out. Replace may still finish. The prompt box is read-only."
+            }
+        };
+        Some(
+            div()
+                .id(REPLACE_STATUS_ID)
+                .debug_selector(|| REPLACE_STATUS_ID.into())
+                .role(Role::Status)
+                .aria_label(text)
+                .flex_none()
+                .px(px(PANE_PADDING))
+                .py(px(3.))
+                .text_size(theme::metrics::TEXT_SM)
+                .line_height(px(17.))
+                .text_color(tone_color(Tone::Dim))
+                .child(text),
+        )
+    }
+
     /// Keep the two destinations visible even when the settings and queue
     /// count fill the strip. Announce just the shortcuts, under a stable id
     /// so updates to the turn don't repeat them. Only the button takes a
@@ -12059,7 +12225,7 @@ impl DirectAgentView {
     ) -> Option<gpui::Div> {
         if self.busy_steer().is_none()
             || !self.conversation_uncovered()
-            || self.closed().is_some()
+            || self.editor_locked(cx)
             || self.blocking_question()
             || self.dock_open()
         {
@@ -12425,7 +12591,8 @@ impl DirectAgentView {
         }
         let hint = if recallable == 0 || closed || self.dock_open() {
             HistoryHint::Hidden(recallable)
-        } else if self.slash_shown_open(window, cx).is_some()
+        } else if self.replace_locked(cx)
+            || self.slash_shown_open(window, cx).is_some()
             || self.guards_history_repeats(self.transcript.ask().is_some(), cx)
         {
             HistoryHint::Location(recallable)
@@ -12757,6 +12924,10 @@ impl DirectAgentView {
             );
         }
         let attachment_words = match &self.attachment_refusal {
+            Some(AttachmentRefusal::ReadOnlyPaste) => {
+                Some("Nothing attached. The prompt box was read-only when you pasted.".into())
+            }
+            Some(AttachmentRefusal::Replacing) => Some("Can't attach files during Replace.".into()),
             Some(AttachmentRefusal::Closed) => self
                 .closed()
                 .map(|reason| SharedString::from(reason.line())),
@@ -13643,6 +13814,9 @@ impl Render for DirectAgentView {
             (None, Some(_)) => crate::voice::overlay::kept_room(compact_kept),
             (None, None) => 0.,
         };
+        let replace_status = self.replace_status(cx);
+        // Allow for wrapping to two lines at the pane's minimum width, plus padding.
+        let replace_room = if replace_status.is_some() { 40. } else { 0. };
         let prompt_area = div()
             // The same id with and without an editor. A click on an open question form can be what takes the editor
             // away, and GPUI pairs a press with its release by the ids above the control: if one of them came or went
@@ -13688,7 +13862,8 @@ impl Render for DirectAgentView {
             .children(self.ask_bar(wait, window, cx))
             .children(self.question_dock(window, cx))
             .children(warnings)
-            .children(self.clear_notes());
+            .children(self.clear_notes())
+            .children(replace_status);
         let steering = self.steering_controls(window, cx);
         // The compact Queue button's line, padding and border sit below the editor.
         let steering_room = if steering.is_some() { 23. } else { 0. };
@@ -13739,7 +13914,7 @@ impl Render for DirectAgentView {
                         };
                         if view.still_shown(&measured) {
                             let height = bounds.size.height
-                                - px(voice_room + spelling_room + steering_room)
+                                - px(voice_room + spelling_room + steering_room + replace_room)
                                 - pin_room;
                             view.fit_composer(bounds.size.width, height, window, cx);
                             // By now the anchor has its new bounds. Refresh

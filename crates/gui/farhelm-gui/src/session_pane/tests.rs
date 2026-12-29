@@ -5343,12 +5343,7 @@ mod voice {
             if sent {
                 send_from_chat(cx, &mic, index);
             } else {
-                assert!(cx.update(controller::press));
-                cx.update(controller::release);
-                for event in [VoiceEvent::Ready, VoiceEvent::Samples(vec![1, 2])] {
-                    mic.starts.borrow()[index].events.try_send(event).unwrap();
-                }
-                settle(cx);
+                speak_in_chat(cx, &mic, index);
             }
             clear_chat(cx, &mut agent);
             assert_eq!(
@@ -5452,17 +5447,222 @@ mod voice {
         assert!(notices[0].ends_with("Not sent to the agent because you switched away."));
     }
 
-    /// Dictate two samples into the open chat and press Send. The recorder
-    /// still owes its last buffer.
-    fn send_from_chat(cx: &mut VisualTestContext, mic: &Mic, index: usize) {
+    /// Leave the microphone open with enough audio to keep even if the recorder never finishes.
+    fn speak_in_chat(cx: &mut VisualTestContext, mic: &Mic, index: usize) {
         assert!(cx.update(controller::press));
         cx.update(controller::release);
         for event in [VoiceEvent::Ready, VoiceEvent::Samples(vec![1, 2])] {
             mic.starts.borrow()[index].events.try_send(event).unwrap();
         }
         settle(cx);
+    }
+
+    /// Dictate two samples into the open chat and press Send. The recorder
+    /// still owes its last buffer.
+    fn send_from_chat(cx: &mut VisualTestContext, mic: &Mic, index: usize) {
+        speak_in_chat(cx, mic, index);
         click(cx, "voice-send");
         settle(cx);
+    }
+
+    /// Dispatch the confirmed Replace without moving focus out of the editor. The fake helm
+    /// waits for the test to answer so the upload can finish before or after that reply.
+    fn replace_chat(cx: &mut VisualTestContext, helm: &mut FakeHelm) -> u64 {
+        answer_everything(helm);
+        cx.update(|window, cx| {
+            crate::session_list::replace::send(
+                "a",
+                farhelm_proto::DeleteGuard::NoTabs,
+                crate::session_list::replace_yolo::Surface::Row,
+                window.window_handle(),
+                cx,
+            )
+        });
+        settle(cx);
+        let sent = helm.commands();
+        let [replace] = sent.as_slice() else {
+            panic!("expected one Replace, got {sent:?}");
+        };
+        assert_eq!(replace.path, "/api/sessions/a/replace");
+        replace.id
+    }
+
+    /// Replace keeps both a live recording and one closing after Send for a new Send.
+    /// Treating the latter as leaving the chat would upload it behind the user's back.
+    #[test]
+    fn voice_replace_stops_recording_before_and_after_send() {
+        for sent in [false, true] {
+            crate::launcher::view_tests::with_real_text_system(|cx| {
+                let (cx, _view, mic, _agent, mut helm, mut transfers) = live_chat(cx);
+                let folder = save_recordings(cx);
+                if sent {
+                    send_from_chat(cx, &mic, 0);
+                } else {
+                    speak_in_chat(cx, &mic, 0);
+                }
+                assert_eq!(mic.starts.borrow()[0].stopped.get(), sent);
+                assert!(!mic.starts.borrow()[0].events.is_closed());
+                assert!(helm.recording_host().is_some());
+                let replace = replace_chat(cx, &mut helm);
+                assert!(mic.starts.borrow()[0].events.is_closed());
+                assert_eq!(helm.recording_host(), None);
+                let kept = cx.update(|_, cx| recordings::kept("a", cx).unwrap());
+                assert_eq!(
+                    kept.reason,
+                    Some(Stopped::Microphone(Stopped::REPLACING.into()))
+                );
+                let words = test_support::label(cx, "voice-kept-status").unwrap();
+                assert!(words.starts_with(Stopped::REPLACING), "{words}");
+                assert_eq!(saved_audio(&folder, kept.id), [1, 0, 2, 0]);
+                assert!(transfers.take().is_empty());
+
+                helm.reply(replace, 409, None);
+                settle(cx);
+                assert!(transfers.take().is_empty());
+                click(cx, "voice-kept-send");
+                settle(cx);
+                assert_eq!(
+                    one_upload(&mut transfers),
+                    ("a".to_owned(), voice::wav(&[1, 2]))
+                );
+            });
+        }
+    }
+
+    /// The shortcut must explain the lock even though the editor still has focus.
+    /// A kept recording's controls and a press from the preceding frame must respect it too.
+    #[gpui::test]
+    fn voice_replace_refuses_new_and_kept_recordings(cx: &mut TestAppContext) {
+        let (cx, view, mic, _agent, mut helm, mut transfers) = live_chat(cx);
+        interrupt_chat_mic(cx, &mic);
+        let kept = cx.update(|_, cx| recordings::kept("a", cx).unwrap());
+        let buttons = ["voice-kept-send", "voice-continue"];
+        for button in buttons {
+            assert!(!node(&frame(cx), button).unwrap().disabled);
+        }
+        replace_chat(cx, &mut helm);
+        let help = voice::overlay::Refusal::Replacing.help();
+        assert!(help.contains("Replace"), "{help}");
+        for button in buttons {
+            assert!(node(&frame(cx), button).unwrap().disabled);
+            assert_eq!(hover_help(cx, button).as_ref(), Some(&help));
+        }
+        assert!(cx.update(|window, cx| view.read(cx).voice_focused(window, cx)));
+        assert!(cx.update(controller::press));
+        cx.update(controller::release);
+        settle(cx);
+        assert_eq!(test_support::label(cx, "voice-message"), Some(help));
+
+        // Exercise both callbacks directly. A disabled button alone can't reject a stale press.
+        cx.update(|window, cx| {
+            controller::resume(kept.id, cx);
+            controller::send_kept(kept.id, window, cx);
+        });
+        settle(cx);
+        assert_eq!(mic.starts.borrow().len(), 1);
+        assert!(transfers.take().is_empty());
+        assert_eq!(
+            cx.update(|_, cx| recordings::stopped(kept.id, cx)),
+            kept.reason
+        );
+    }
+
+    /// Replace doesn't cancel an upload. If the upload finishes while locked, the recording
+    /// keeps its host path for the next Send. If Replace already failed, the draft takes it
+    /// immediately. Neither case is a switch away from the chat. Even an otherwise empty draft
+    /// then waits for the user, since the lock withdrew the earlier Send (R-27FD6).
+    #[test]
+    fn voice_replace_keeps_an_upload_that_finishes_while_locked() {
+        for (locked, draft) in [(true, "draft"), (false, "draft"), (false, "")] {
+            crate::launcher::view_tests::with_real_text_system(|cx| {
+                let (cx, view, mic, mut agent, mut helm, mut transfers) = live_chat(cx);
+                cx.simulate_input(draft);
+                settle(cx);
+                assert_eq!(
+                    view.read_with(cx, |v, cx| v.draft(cx)).as_deref(),
+                    Some(draft)
+                );
+                send_from_chat(cx, &mic, 0);
+                mic.starts.borrow()[0]
+                    .events
+                    .try_send(VoiceEvent::Finished {
+                        samples: vec![3],
+                        capped: false,
+                    })
+                    .unwrap();
+                settle(cx);
+                let (session, bytes, answer) = recording_upload(&mut transfers);
+                assert_eq!((session.as_str(), bytes), ("a", voice::wav(&[1, 2, 3])));
+                let id = cx.update(|_, cx| recordings::kept("a", cx).unwrap().id);
+                let replace = replace_chat(cx, &mut helm);
+                assert!(cx.update(|_, cx| recordings::uploading(id, cx)));
+                if !locked {
+                    helm.reply(replace, 409, None);
+                    settle(cx);
+                }
+                answer.answer(Ok("/srv/voice.wav".into()));
+                settle(cx);
+                if locked {
+                    let words = test_support::label(cx, "voice-kept-status").unwrap();
+                    assert!(words.starts_with(Stopped::NOT_SENT_REPLACING), "{words}");
+                    assert_eq!(
+                        cx.update(|_, cx| recordings::stopped(id, cx)),
+                        Some(Stopped::Microphone(Stopped::NOT_SENT_REPLACING.into()))
+                    );
+                    assert_eq!(
+                        cx.update(|_, cx| recordings::host_path(id, cx)).as_deref(),
+                        Some("/srv/voice.wav")
+                    );
+                    assert!(view.read_with(cx, |v, _| v.chips()).is_empty());
+                    assert_eq!(
+                        view.read_with(cx, |v, cx| v.draft(cx)).as_deref(),
+                        Some("draft")
+                    );
+                    helm.reply(replace, 409, None);
+                    settle(cx);
+                    assert!(view.read_with(cx, |v, _| v.chips()).is_empty());
+                    click(cx, "voice-kept-send");
+                    settle(cx);
+                }
+                assert!(transfers.take().is_empty());
+                assert_eq!(view.read_with(cx, |v, _| v.chips()), ["/srv/voice.wav"]);
+                assert!(dictated_prompts(&mut agent).is_empty());
+                assert_eq!(cx.update(|_, cx| recordings::kept("a", cx)), None);
+            });
+        }
+    }
+
+    /// A recording whose session is gone can only be sent through the window notice.
+    /// It must follow the open chat's Replace even without a new listing or a tab switch.
+    #[gpui::test]
+    fn voice_replace_disables_send_from_a_gone_session(cx: &mut TestAppContext) {
+        let (cx, _view, _mic, _agent, mut helm, mut transfers) = live_chat(cx);
+        let (id, wav) = cx.update(|_, cx| {
+            let (id, wav) = recordings::six_seconds("gone", "Listen.", cx);
+            recordings::keep(id, Stopped::Switched, cx);
+            (id, wav)
+        });
+        settle(cx);
+        let button = format!("voice-notice-send-a-{id}");
+        assert!(!node(&frame(cx), &button).unwrap().disabled);
+        let replace = replace_chat(cx, &mut helm);
+        assert!(node(&frame(cx), &button).unwrap().disabled);
+        let words = kept_notices(cx);
+        assert!(words[0].contains("Replace"), "{words:?}");
+        press_notice(cx, "send");
+        cx.update(|window, cx| controller::send_to_open(id, "a", window, cx));
+        settle(cx);
+        assert!(transfers.take().is_empty());
+        assert_eq!(
+            cx.update(|_, cx| recordings::subject(id, cx).unwrap().session),
+            "gone"
+        );
+        helm.reply(replace, 409, None);
+        settle(cx);
+        assert!(!node(&frame(cx), &button).unwrap().disabled);
+        assert!(!kept_notices(cx)[0].contains("Replace"));
+        press_notice(cx, "send");
+        assert_eq!(one_upload(&mut transfers), ("a".to_owned(), wav));
     }
 
     /// Quitting asks nothing and saves nothing extra, so what is on disk during

@@ -4025,3 +4025,59 @@ fn an_upload_in_history_does_not_hold_back_a_question(cx: &mut TestAppContext) {
     assert!(h.dock_drawn());
     assert!(h.read(|v, _| v.chips()).is_empty());
 }
+
+/// An idle, empty editor would normally give way to this form. Replace leaves it on
+/// the activity line, but the user can still open it without losing the Replace status.
+#[gpui::test]
+fn replace_leaves_a_blocking_form_on_the_activity_line(cx: &mut TestAppContext) {
+    let mut h = Harness::waiting(cx);
+    h.hold_replace();
+    advance(h.cx, IDLE_AFTER);
+    assert!(h.editor_focused());
+    assert_eq!(h.draft_text(), "");
+    h.ask(coffee("q1"));
+    assert!(!h.dock_drawn());
+    assert!(h.status().starts_with("◆ Waiting for your answer"));
+    assert!(h.has_element(COMPOSER_ID));
+    h.click_control(ANSWER_ID);
+    assert!(h.dock_drawn());
+    assert!(!h.has_element(COMPOSER_ID));
+    h.assert_replacing();
+    // Also enter Replace with a form already engaged, so a redraw that builds the
+    // status only when the editor is present can't pass on a previously drawn line.
+    h.release_replace();
+    assert!(h.dock_drawn());
+    h.hold_replace();
+    assert!(h.dock_drawn());
+    assert!(!h.has_element(COMPOSER_ID));
+    assert!(h.sent().is_empty());
+}
+
+/// A read-only field reports no Enter of its own, so the key could go dead on a question that opened just before
+/// Replace while arrows and digits still worked. Replace can wait indefinitely, and the user would see no reason.
+///
+/// Spec: with a form open over the empty editor and Replace holding it, Enter within the guard does nothing. After the
+/// guard it takes the form up, as it does without Replace, and the question can be answered with the keyboard. No
+/// prompt goes out.
+#[gpui::test]
+fn enter_takes_up_an_open_form_during_replace(cx: &mut TestAppContext) {
+    let mut h = Harness::waiting(cx);
+    h.ask(coffee("q1"));
+    assert!(h.dock_drawn(), "the premise: the form opened by itself");
+    h.hold_replace();
+    assert!(h.editor_focused(), "the premise: it isn't taken up yet");
+    keyboard(&mut h, "enter", false);
+    assert!(h.editor_focused(), "nothing happens within the guard");
+    advance(h.cx, ASK_GUARD);
+    keyboard(&mut h, "enter", false);
+    assert!(h.dock_drawn());
+    assert!(!h.editor_focused(), "the form has the keys now");
+    assert!(h.sent().is_empty());
+    keyboard(&mut h, "1", false);
+    keyboard(&mut h, "enter", false);
+    assert_eq!(
+        h.responses().0,
+        [submitted("q1", vec![answer("drink", chose(0))])]
+    );
+    h.assert_replacing();
+}

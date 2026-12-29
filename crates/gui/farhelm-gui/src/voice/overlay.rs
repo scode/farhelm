@@ -126,24 +126,29 @@ pub(crate) enum Refusal {
     Disconnected,
     /// The chat's draft holds as many attachments as it can.
     Full,
+    /// Replace holds the prompt read-only even if the agent is still running.
+    Replacing,
 }
 
 impl Refusal {
-    /// Help on the bar's disabled buttons.
+    /// A refused shortcut and the disabled buttons on the bar or notice share the same advice.
     pub(crate) fn help(self) -> String {
         match self {
             Self::AgentEnded => "Restart the agent first".to_owned(),
             Self::Disconnected => "Wait for Farhelm to reconnect, or resume the host".to_owned(),
             Self::Full => crate::direct_agent::view::slots_full(),
+            Self::Replacing => "Wait for Replace to finish. This chat is read-only.".to_owned(),
         }
     }
 
-    /// The reason on a recording that the user had already sent.
-    pub(super) fn undelivered(self) -> Undelivered {
+    /// The reason on a recording that the user had already sent. The same refusal can
+    /// arrive as the microphone closes or after the host has the file.
+    pub(crate) fn stopped(self) -> Stopped {
         match self {
-            Self::AgentEnded => Undelivered::AgentEnded,
-            Self::Disconnected => Undelivered::Disconnected,
-            Self::Full => Undelivered::Full,
+            Self::AgentEnded => Stopped::NotSent(Undelivered::AgentEnded),
+            Self::Disconnected => Stopped::NotSent(Undelivered::Disconnected),
+            Self::Full => Stopped::NotSent(Undelivered::Full),
+            Self::Replacing => Stopped::Microphone(Stopped::NOT_SENT_REPLACING.into()),
         }
     }
 }

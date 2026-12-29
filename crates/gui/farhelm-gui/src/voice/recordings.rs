@@ -494,8 +494,14 @@ pub(crate) fn delivered(id: RecordingId, cx: &mut App) {
 /// The view that sent it can't or mustn't type the prompt. Only a new Send tries again (R-D30DP). Does nothing for a
 /// recording that no longer is on its way, so a late answer can't replace a truer reason.
 pub(crate) fn not_sent(id: RecordingId, why: Undelivered, cx: &mut App) {
+    not_sent_stopped(id, Stopped::NotSent(why), cx);
+}
+
+/// Replace has no tag in [`Undelivered`]. Keep its reason under the same late-answer guard
+/// and leave the uploaded path intact so a new Send can use it (R-27FD6).
+pub(crate) fn not_sent_stopped(id: RecordingId, why: Stopped, cx: &mut App) {
     if uploading(id, cx) {
-        keep(id, Stopped::NotSent(why), cx);
+        keep(id, why, cx);
     }
 }
 

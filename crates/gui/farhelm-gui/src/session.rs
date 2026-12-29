@@ -686,6 +686,12 @@ impl UiSession {
         &self.store
     }
 
+    /// A chat belongs to one UI session for its whole lifetime. Observe that
+    /// session's operations so even a Replace started elsewhere locks the draft.
+    pub(crate) fn operations(&self) -> &Entity<Operations> {
+        &self.operations
+    }
+
     /// Whether a reset retired this session. A retired session runs nothing and delivers nothing.
     pub fn is_retired(&self) -> bool {
         self.retired.get()

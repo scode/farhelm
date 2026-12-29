@@ -1142,6 +1142,47 @@ fn a_confirm_that_beats_the_draft_warning_cannot_replace(cx: &mut TestAppContext
     assert_eq!(markers(cx), ["a"]);
 }
 
+/// A batch waits for the first reply before sending the second request to the same host. Check the
+/// lock on the session key even for an ended chat, since it could reopen before its turn. Only the
+/// Replace takes this lock, and a refusal must release it even if the row stays marked.
+#[gpui::test]
+fn bulk_replace_locks_a_queued_session_before_dispatch(cx: &mut TestAppContext) {
+    use super::replace::{ReplaceLock, lock_state};
+
+    let run = "ab".repeat(16);
+    let restart = session("a").ended_failed_direct(&run);
+    let replace = session("b")
+        .ended_failed_direct(&run)
+        .restart_offer("not_captured");
+    let (mut fake, _list, cx) = open_list(cx, snapshot(&[(restart, 0), (replace, 0)], false));
+    requests(&mut fake);
+    mark(cx, &["session-row-a", "session-row-b"]);
+    press(cx);
+    assert_eq!(listed(cx), ["a", "b"]);
+    assert_eq!(cx.update(|_, cx| lock_state("b", cx)), None);
+    confirm(cx);
+    let first = settle_queries(&mut fake);
+    assert_eq!(paths(&first), ["/api/sessions/a/restart"]);
+    assert_eq!(cx.update(|_, cx| lock_state("a", cx)), None);
+    assert_eq!(
+        cx.update(|_, cx| lock_state("b", cx)),
+        Some(ReplaceLock::InFlight)
+    );
+
+    fake.reply(first[0].id, 409, Some(json!("restart refused")));
+    test_support::settle(cx);
+    let next = settle_queries(&mut fake);
+    assert_eq!(paths(&next), ["/api/sessions/b/replace"]);
+    assert_eq!(field(&next[0], "bulk"), json!(true));
+    assert_eq!(
+        cx.update(|_, cx| lock_state("b", cx)),
+        Some(ReplaceLock::InFlight)
+    );
+    fake.reply(next[0].id, 409, Some(json!("replace refused")));
+    test_support::settle(cx);
+    assert_eq!(cx.update(|_, cx| lock_state("b", cx)), None);
+}
+
 /// A draft on the Restart must not make Skip ask. A new one on the queued Replace
 /// invalidates that press even though the host's listing and guards haven't changed.
 #[gpui::test]

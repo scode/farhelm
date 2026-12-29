@@ -42,7 +42,8 @@ cut off. It also covers when the desktop asks before quitting and what happens t
 - R-5VAXZ: Under Paste via file upload, files and images upload as for an ordinary paste, and an empty clipboard does
   nothing.
 - R-ZQQ17: A terminal or directly integrated agent's surface that is not connected, or whose program has ended, refuses
-  Paste via file upload visibly, as it refuses files and images, rather than dropping the text.
+  Paste via file upload visibly, as it refuses files and images, rather than dropping the text. The same applies while
+  Replace holds a live chat's prompt box read-only (R-DEXZZ).
 
 **Where attachments live**
 
@@ -214,6 +215,7 @@ test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::paste_via_file_up
 ### R-ZQQ17: A terminal that can't take input refuses visibly
 
 enforced_by:
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::replace_refuses_new_attachments_and_keeps_admitted_uploads,
 test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::paste_via_file_upload_into_a_terminal_that_is_not_live_is_refused_visibly,
 test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::a_terminal_whose_program_has_ended_refuses_files,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_file_dropped_on_a_closed_surface_is_refused, review

@@ -200,24 +200,6 @@
   followed by cancelling composition and pressing Enter.
 - Execution: planned in `plans/queue/ime-cancel-upload-returned-clear.md`
 
-## trailing-replace-silently-strand-writing-added.md
-
-- Outcome: `fix spec+code`
-- Assessment: Confirmed on main (`2f226eacb`) by reading
-  `crates/gui/farhelm-gui/src/session_list/replace.rs:381-403, 559-575, 618-648`, `session_pane.rs:854-863`,
-  `direct_agent/view.rs:6381-6398`, and `drafts.rs:873-882, 1244-1305`, not run live. While Replace is in flight on an
-  open chat with an empty prompt box, the old editor stays editable and anything typed or pasted is silently discarded
-  when Replace finishes. Bucket: `highest`.
-- Decision: One question settled 2 findings: "Typing a new message in a chat session while Replace is running or waiting
-  on its YOLO question: should Farhelm block editing or warn again?" The maintainer chose "Make the old prompt box
-  read-only through both Replace and its waiting YOLO question" on 2026-12-28. For this finding that means
-  `fix spec+code` (update `CONTRACT/sessions-lifecycle.md` / `crates/gui/farhelm-gui/src/direct_agent/CONTRACT.md`).
-- Completion criteria: Make a chat session's prompt box read-only from the moment Replace (plain, launcher, or bulk) is
-  confirmed until it finishes, fails, or is cancelled — blocking typing, pasting, dictation, attachments, and sending
-  while keeping existing text selectable/copyable and showing a short status note explaining why (preserving the lock
-  across session switches and showing a clear note if Replace times out). Update the spec and add tests.
-- Execution: planned in `plans/queue/replace-readonly-prompt-box.md`
-
 ## trailing-earlier-draft-consent-covers-completely.md
 
 - Outcome: `fix spec+code`

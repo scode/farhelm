@@ -1270,6 +1270,164 @@ pub(crate) fn late_problem(
 /// Use identical words for both 504s. Only the helm's marker distinguishes the ongoing request.
 const WAIT: &str = "Waiting for buildbox.";
 
+/// Keep only the fake host ends alive. Returning to a chat outside the pane's five recent visits must
+/// create a new editor, and the host must be ready to replay the conversation for that editor too.
+fn open_chats(
+    cx: &mut TestAppContext,
+) -> (FakeHelm, gpui::Entity<MainView>, &mut VisualTestContext) {
+    use crate::direct_agent::tests::{deliver, snapshot as conversation};
+    use farhelm_helm_client::fake::terminal::FakeDirectAgent;
+
+    let (mut fake, connection) = started(cx);
+    cx.update(|cx| {
+        connection.update(cx, |connection, _| {
+            let streams = std::cell::RefCell::new(Vec::new());
+            connection.serve_direct_agents(move |attach| {
+                let (mut agent, handle, events) = FakeDirectAgent::open(&attach);
+                agent.attach();
+                deliver(&mut agent, conversation(vec![], None, vec![]));
+                agent.replay_complete();
+                streams.borrow_mut().push(agent);
+                (handle, events)
+            });
+        });
+    });
+    let rows = ["a", "b", "c", "d", "e", "f"].map(|key| {
+        let row = session(key).agent_kind("antigravity-acp");
+        let mut launch = row.entry().value["launch"].take();
+        launch["selection"]["harness"] = json!("antigravity-acp");
+        (row.launch(launch), 0)
+    });
+    let mut state = snapshot(&rows, false);
+    state.push(CollectionState {
+        collection: Collection::Notices,
+        meta: test_support::meta(&[]),
+        entries: vec![],
+    });
+    fake.connect(state);
+    cx.run_until_parked();
+    let (main, cx) = test_support::open_view(cx, MainView::new);
+    assert!(pending(&mut fake).is_empty());
+    (fake, main, cx)
+}
+
+/// Send a real keystroke to the mounted editor. A missing editor or a focus move could otherwise
+/// look like a successful lock. Return only the view's identity so a switch can evict it.
+#[track_caller]
+fn type_in_chat(
+    main: &gpui::Entity<MainView>,
+    cx: &mut VisualTestContext,
+    key: &str,
+    keys: &str,
+    expected: &str,
+) -> gpui::EntityId {
+    let chat = cx.update(|_, cx| {
+        let (mounted, set) = main.read(cx).session_pane().read(cx).voice_set(cx).unwrap();
+        assert_eq!(mounted, key);
+        set.read(cx).main().direct_agent().unwrap().clone()
+    });
+    assert!(cx.update(|_, cx| chat.read(cx).is_live()));
+    let editor = cx.update(|_, cx| chat.read(cx).composer_state().unwrap());
+    assert!(cx.update(|window, cx| editor.focus_handle(cx).is_focused(window)));
+    test_support::keys(cx, keys);
+    assert_eq!(cx.update(|_, cx| editor.text(cx)).as_ref(), expected);
+    chat.entity_id()
+}
+
+/// Two identical 504s differ only by the helm's marker. An ordinary refusal unlocks immediately. At
+/// the reply bound the lock must follow the session even into a new view, then lift there when a late
+/// failure reaches Notifications.
+#[gpui::test]
+fn replace_locks_only_its_chat_across_switches_until_a_late_failure(cx: &mut TestAppContext) {
+    use crate::direct_agent::view::{COMPOSER_ID, REPLACE_STATUS_ID as STATUS};
+
+    let (mut fake, main, cx) = open_chats(cx);
+    let first = type_in_chat(&main, cx, "a", "x", "x");
+    let confirm = |fake: &mut FakeHelm, cx: &mut VisualTestContext, draft: &str| {
+        choose(cx, "session-menu-a", "session-menu-replace");
+        assert!(texts(cx).iter().any(|line| line.contains("unsent draft")));
+        assert_eq!(label_of(cx, STATUS), None);
+        test_support::click(cx, "prompt-confirm");
+        let [(id, path, _)] = &pending(fake)[..] else {
+            panic!("one Replace expected");
+        };
+        assert_eq!(path, "/api/sessions/a/replace");
+        assert!(
+            label_of(cx, STATUS)
+                .unwrap()
+                .starts_with("Replacing this session.")
+        );
+        let editor = node_bounds(cx, COMPOSER_ID).center();
+        cx.simulate_click(editor, Modifiers::none());
+        test_support::settle(cx);
+        type_in_chat(&main, cx, "a", "z", draft);
+        *id
+    };
+
+    let id = confirm(&mut fake, cx, "x");
+    fake.reply(id, 504, Some(json!(WAIT)));
+    test_support::settle(cx);
+    assert_eq!(label_of(cx, STATUS), None);
+    type_in_chat(&main, cx, "a", "right y", "xy");
+
+    let id = confirm(&mut fake, cx, "xy");
+    test_support::click(cx, "session-row-b");
+    assert_eq!(label_of(cx, STATUS), None);
+    type_in_chat(&main, cx, "b", "z", "z");
+    test_support::click(cx, "session-row-a");
+    assert!(
+        label_of(cx, STATUS)
+            .unwrap()
+            .starts_with("Replacing this session.")
+    );
+    assert_eq!(type_in_chat(&main, cx, "a", "z", "xy"), first);
+    fake.reply_marked(id, 504, vec![HelmMarker::HostReplyBound], Some(json!(WAIT)));
+    test_support::settle(cx);
+    assert_eq!(label_of(cx, "session-outcome-a").as_deref(), Some(WAIT));
+    assert!(
+        label_of(cx, STATUS)
+            .unwrap()
+            .starts_with("Host reply timed out.")
+    );
+    type_in_chat(&main, cx, "a", "z", "xy");
+
+    // Evict a so an editor that learned the lock only from the original dispatch can't pass.
+    for row in [
+        "session-row-b",
+        "session-row-c",
+        "session-row-d",
+        "session-row-e",
+        "session-row-f",
+        "session-row-a",
+    ] {
+        test_support::click(cx, row);
+    }
+    assert!(
+        label_of(cx, STATUS)
+            .unwrap()
+            .starts_with("Host reply timed out.")
+    );
+    let second = type_in_chat(&main, cx, "a", "z", "xy");
+    assert_ne!(first, second, "the pane remounted the source");
+    fake.push(CollectionChanges {
+        collection: Collection::Notices,
+        meta: test_support::meta(&["1"]),
+        upsert: vec![late_problem(
+            1,
+            "a",
+            LateAction::Replace,
+            LateOutcome::Failed,
+            "replace failed",
+        )],
+        remove: vec![],
+    });
+    test_support::settle(cx);
+    assert_eq!(label_of(cx, "session-outcome-a"), None);
+    assert_eq!(label_of(cx, STATUS), None);
+    // Move to the end without assuming where a remount put the caret.
+    assert_eq!(type_in_chat(&main, cx, "a", "right right z", "xyz"), second);
+}
+
 /// A lost answer before the deadline is the final result the window gets (R-N3XXK). The user can switch
 /// away, read it on the source row and come back to the same warning in the header. Only another explicit
 /// action clears it here. A retry or a second notice would be misleading.
@@ -1322,7 +1480,8 @@ fn an_unconfirmed_restart_stays_on_its_source(cx: &mut TestAppContext) {
 }
 
 /// The row and header must agree on a supervisor timeout and a wait at the helm. A live-to-live Restart
-/// can leave the whole row unchanged except for its late-success number (R-S3ZQR).
+/// can leave the whole row unchanged except for its late-success number (R-S3ZQR). Neither timeout
+/// risks replacing the session, so neither should take Replace's prompt lock.
 #[gpui::test]
 fn only_the_helms_timeout_waits_for_a_late_restart(cx: &mut TestAppContext) {
     let (mut fake, cx) = open_main(cx, snapshot(&[(session("a"), 0)], true));
@@ -1341,6 +1500,7 @@ fn only_the_helms_timeout_waits_for_a_late_restart(cx: &mut TestAppContext) {
         };
         fake.reply_marked(restart.id, 504, markers, Some(json!(WAIT)));
         test_support::settle(cx);
+        assert_eq!(cx.update(|_, cx| super::replace::lock_state("a", cx)), None);
         let tone = cx
             .update(|_, cx| super::outcome::current_line("a", cx))
             .unwrap()
