@@ -1188,10 +1188,9 @@ impl RowMenu {
     /// closes the menu, and the caller draws nothing, so that a press aimed at an item the user saw never lands on the
     /// one that took its place (R-2805S).
     ///
-    /// The close waits until the frame is done ([`RowMenu::close_after_drawing`]), as the marked menu's does
-    /// ([`SessionList::marks_projected`]). The empty frame covers the time until then: it has no items, so none of
-    /// their handlers needs a check of its own. The close takes an open submenu with it (R-9B0KF) and guards
-    /// the return to a session (R-7W585).
+    /// The close waits until the frame is done ([`RowMenu::close_after_drawing`]). Both this menu and the marked
+    /// menu ([`SessionList::marks_projected`]) draw an empty panel until then, so no item handler needs a check of
+    /// its own. The close takes an open submenu with it (R-9B0KF) and guards the return to a session (R-7W585).
     fn unchanged(
         &mut self,
         groups: &[Vec<MenuEntry>],

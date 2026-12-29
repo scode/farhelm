@@ -701,6 +701,9 @@ pub(super) struct Kept {
     /// its opener rather than the bar's ⋯ ([`SessionList::apply_metadata`]). Never reset on close, so it still names
     /// the menu an item was chosen from after that item has closed it.
     menu_lifecycle: bool,
+    /// Once the list has asked for the menu to close, keep it empty until the next opening. Another draw
+    /// before the deferred close would compare the new offers with themselves and find no change.
+    menu_closing: bool,
 }
 
 impl Kept {
@@ -761,6 +764,7 @@ impl Kept {
             anchor: None,
             projection: None,
             menu_lifecycle: false,
+            menu_closing: false,
         }
     }
 
@@ -839,8 +843,8 @@ impl Kept {
 
 impl SessionList {
     /// Take in what the frame just projected ([`project`]; `None` while marks do not count): keep it for the rows, the
-    /// bar and the menu, and close an open marked menu whose actions on offer changed, as the old one closed when its
-    /// eligibility changed under it. The close waits for the frame, since a layer is not closed while the window draws.
+    /// bar and the menu. When the actions change or too few marks remain for a context menu, drop the menu's
+    /// items in this very frame (R-2805S). Only the close waits, since a layer is not closed while the window draws.
     /// Targets that only change their drawn values (a new activity stamp) leave the menu open.
     pub(super) fn marks_projected(
         &mut self,
@@ -871,6 +875,7 @@ impl SessionList {
         if (changed || lifecycle_changed)
             && let Some(menu) = self.marked_menu_open(window, cx)
         {
+            self.marking.menu_closing = true;
             window.defer(cx, move |window, cx| layers::close_auto(menu, window, cx));
         }
         // A button that disappears has to present its action again when it returns.
@@ -1409,6 +1414,7 @@ impl SessionList {
         self.marking.menu_lifecycle = lifecycle && opened.is_some();
         let current = self.current.current(cx);
         if opened.is_some() {
+            self.marking.menu_closing = false;
             current.marks.touch();
         }
         current.marked_menu = opened;
@@ -1537,8 +1543,9 @@ impl SessionList {
 /// The open marked menu: the shared header ("N marked", "Session actions"), then the actions that apply to a marked
 /// row shown, each with its description. Drawn from the list's projection of the same frame: the list draws before
 /// the overlay the menu sits in on every frame (the row menu reads the list's Move neighbors the same way), and no view
-/// in the window is cached, so a listing that changes under the open menu redraws both. The list closes it when the
-/// actions on offer change ([`SessionList::marks_projected`]).
+/// in the window is cached, so a listing that changes under the open menu redraws both. When
+/// [`SessionList::marks_projected`] calls for a close, draw no items. At the bottom of the window a shorter menu
+/// moves down, and its Delete could otherwise take the click meant for Pin (R-2805S).
 ///
 /// Opened by a right press or Shift+F10 on a marked row ([`SessionList::open_marked_context_menu`]; R-3VDST), it also
 /// offers the marked bar's lifecycle actions, above the metadata ones and a separator, in the order Restart/Replace,
@@ -1718,6 +1725,9 @@ impl Render for MarkedMenu {
         };
         let (count, offers) = {
             let kept = &list.read(cx).marking;
+            if kept.menu_closing {
+                return focus::scroll_region(panel, &self.scroll);
+            }
             (kept.shown().len(), kept.offers().to_vec())
         };
         let lifecycle = self.lifecycle_items(window, cx);
