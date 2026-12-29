@@ -354,13 +354,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
     Replace/Replace with/Restart with skip-permissions questions, and Notifications. Effort:
     `efforts/user-experience-tweaks.md`. Plan: `plans/queue/approval-waiting-headers.md`.
 
-- - **Name the default microphone and warn before the ten-minute dictation cap.** Show the active macOS default
-    microphone's name in the dictation pill (reflecting the input opened after permission), microphone menu, and
-    Settings while keeping the device separately pinnable; highlight elapsed time in amber with the 10:00 limit during
-    the final minute (keeping Cancel and Send stationary and preserving the narrow compact layout); and note the
-    ten-minute limit in Settings help. Effort: `efforts/user-experience-tweaks.md`. Plan:
-    `plans/queue/voice-dictation-cap-and-mic.md`.
-
 ## Linux support
 
 - **Tunnels from remote sessions on Linux.** The desktop app opens Cmd/Ctrl-click tunnels (and approval cards' Tunnel

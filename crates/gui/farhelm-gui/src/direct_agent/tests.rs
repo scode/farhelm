@@ -10083,6 +10083,123 @@ fn the_recording_save_warning_fits_before_and_during_a_request() {
     }
 }
 
+/// The final minute must leave room for a draft and permission answers.
+/// At widths where only some buttons wrap, even a small shift could turn
+/// a click on Send into Cancel. Check the whole button rectangles.
+#[test]
+fn voice_final_minute_fits_above_the_draft() {
+    for asking in [false, true] {
+        crate::launcher::view_tests::with_real_text_system(|cx| {
+            let mut h = harness(cx);
+            let requests = asking
+                .then(|| three_way_ask("r1", None))
+                .into_iter()
+                .collect();
+            h.attach(snapshot(Vec::new(), turn_one(), requests));
+            h.choose();
+            assert_eq!(h.has_element(ASK_BAR_ID), asking);
+
+            // Jump just the wall clock between frames. Driving ten minutes
+            // of meter animation for every layout would test the scheduler.
+            let clock =
+                h.cx.executor()
+                    .dispatcher()
+                    .as_test()
+                    .unwrap()
+                    .scheduler()
+                    .clock();
+            for width in [PANE.0, 480., 320.] {
+                if width == 320. {
+                    h.minimum_pane();
+                } else {
+                    h.cx.update(|_, cx| {
+                        h.pane.update(cx, |pane, cx| {
+                            pane.width = px(width);
+                            cx.notify();
+                        });
+                    });
+                    h.present();
+                }
+                assert_eq!(test_support::bounds(h.cx, VIEW_ID).size.width, px(width));
+                for mode in [
+                    Recording::Held,
+                    Recording::HandsFree,
+                    Recording::UnsavedHold,
+                    Recording::UnsavedHandsFree,
+                ] {
+                    h.show_recording(mode);
+                    let start = h.read(|_, cx| crate::ticker::wall_now(cx));
+                    let short = asking
+                        && matches!(mode, Recording::UnsavedHold | Recording::UnsavedHandsFree);
+                    let buttons =
+                        matches!(mode, Recording::HandsFree | Recording::UnsavedHandsFree);
+                    let mut before = None;
+                    for (seconds, elapsed, label) in [
+                        (539, "8:59", "8:59"),
+                        (540, "9:00", "9:00 / 10:00"),
+                        (600, "10:00", "10:00 / 10:00"),
+                        (601, "10:00", "10:00 / 10:00"),
+                    ] {
+                        clock.set_utc_now(start + Duration::from_secs(seconds));
+                        let nodes = test_support::frame(h.cx);
+                        h.assert_recording_fits(&nodes, asking);
+                        let timer =
+                            crate::session_list::host_rail::tests::node(&nodes, "voice-elapsed")
+                                .unwrap();
+                        let lines =
+                            crate::session_list::tests::texts_within(&nodes, "voice-elapsed");
+                        assert_eq!(lines.len(), 1);
+                        let line = &lines[0];
+                        assert_eq!(line.text.as_ref(), if short { elapsed } else { label });
+                        assert!(
+                            line.bounds.size.width <= timer.bounds.size.width,
+                            "{line:?}"
+                        );
+                        assert_eq!(timer.role, Some(gpui::Role::Label));
+                        assert_eq!(test_support::spoken(timer), Some(label));
+                        let meter = node_bounds(&nodes, "voice-level");
+                        assert_eq!(meter.size.width, px(if short { 20. } else { 52. }));
+                        if buttons {
+                            let positions =
+                                ["voice-cancel", "voice-send"].map(|id| node_bounds(&nodes, id));
+                            assert_eq!(
+                                positions,
+                                *before.get_or_insert(positions),
+                                "{width} {label}"
+                            );
+                        }
+                    }
+                    if short && width == 320. {
+                        let timer = node_bounds(&test_support::frame(h.cx), "voice-elapsed");
+                        h.rest_on(timer.center());
+                        advance(h.cx, crate::layers::HOVER_DELAY);
+                        let help =
+                            h.cx.update(|window, cx| crate::layers::shown_tooltip(window, cx))
+                                .unwrap();
+                        assert_eq!(help.text.as_ref(), "Recording stops after 10 minutes");
+                        // Cross the boundary again with the timer in the same spot. A new pointer
+                        // entry would mask a lost hover listener during the frame without help.
+                        for (seconds, expected) in
+                            [(539, None), (540, Some("Recording stops after 10 minutes"))]
+                        {
+                            clock.set_utc_now(start + Duration::from_secs(seconds));
+                            assert_eq!(
+                                node_bounds(&test_support::frame(h.cx), "voice-elapsed"),
+                                timer
+                            );
+                            advance(h.cx, crate::layers::HOVER_DELAY);
+                            let shown =
+                                h.cx.update(|window, cx| crate::layers::shown_tooltip(window, cx));
+                            assert_eq!(shown.as_ref().map(|help| help.text.as_ref()), expected);
+                        }
+                        h.rest_on(gpui::point(px(1.), px(1.)));
+                    }
+                }
+            }
+        });
+    }
+}
+
 /// A kept recording stays until the user deals with it, which can be long after the question came.
 /// It has to leave the answers and the menu as much room as a live one.
 #[test]

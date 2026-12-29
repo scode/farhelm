@@ -5,6 +5,8 @@
 //! A kept recording's bar takes the same place whenever no recording pill is there. The pill follows the surface that
 //! took the gesture. The bar follows the session, because a Restart replaces the surface and must not hide it.
 
+use std::time::Duration;
+
 use farhelm_proto::ui_channel::{PREFERENCES_KEY, Preferences};
 use gpui::{
     App, AppContext as _, Context, Div, EntityId, FocusHandle, FontWeight, InteractiveElement,
@@ -206,6 +208,63 @@ impl RenderOnce for SaveWarning {
     }
 }
 
+/// Keep the timer outside the live regions. A screen reader can read the
+/// limit on demand without announcing a new warning every second.
+#[derive(IntoElement)]
+struct Elapsed {
+    seconds: u64,
+    terminal: bool,
+    beside_meter: bool,
+    warn: theme::Token,
+}
+
+impl RenderOnce for Elapsed {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        // The wall clock can run ahead of the last buffer. Only the recorder
+        // decides when to stop, based on the number of samples it has.
+        let limit = recordings::length(super::MAX_SAMPLES);
+        let shown = Duration::from_secs(self.seconds).min(limit);
+        let final_minute = shown >= limit.saturating_sub(Duration::from_secs(60));
+        let elapsed = recordings::clock(shown);
+        let label = if final_minute {
+            format!("{elapsed} / {}", recordings::clock(limit))
+        } else {
+            elapsed.clone()
+        };
+
+        // Reserve both times from the first tick. Otherwise the suffix can
+        // put Cancel under a pointer aimed at Send. The compact failed-save
+        // row fits just the elapsed time alongside the meter and "Not saved".
+        // In Inter the longest reading takes about 80 px at TEXT_MD, 74 at
+        // TEXT_SM and 31 at TEXT_SM without the suffix.
+        let width = if self.beside_meter {
+            34.
+        } else if self.terminal {
+            82.
+        } else {
+            76.
+        };
+        let id = SharedString::from("voice-elapsed");
+        let timer = div()
+            .id(id.clone())
+            .role(Role::Label)
+            .aria_label(label.clone())
+            .flex_none()
+            .w(px(width))
+            .font_family(crate::assets::UI_FONT)
+            .when(!self.terminal, |timer| timer.text_size(metrics::TEXT_SM))
+            .when(final_minute, |timer| {
+                timer.text_color(theme::color(self.warn))
+            })
+            .child(if self.beside_meter { elapsed } else { label });
+        // An ask can come and go under a resting pointer. Keep tracking the timer even when
+        // the limit fits on screen and there's no help to show (R-KYSGE).
+        let help = (final_minute && self.beside_meter)
+            .then(|| HoverHelp::tooltip("Recording stops after 10 minutes"));
+        components::with_hover_help(timer, &id, help.as_ref(), false, None, window, cx)
+    }
+}
+
 /// A held modifier and the hands-free buttons are mutually exclusive.
 /// Other triggers need neither.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -387,7 +446,6 @@ pub(crate) fn draw(
         pill.child(readiness)
     };
     if let Some((elapsed, rms)) = audio {
-        let elapsed = format!("{}:{:02}", elapsed / 60, elapsed % 60);
         // Keep the slot even when the meter is off. An activation click must
         // release over the same Send or Cancel button it pressed.
         let slot = div()
@@ -411,14 +469,19 @@ pub(crate) fn draw(
         } else {
             slot.into_any_element()
         };
-        pill = pill.child(meter).child(
-            div()
-                .id("voice-elapsed")
-                .role(Role::Label)
-                .aria_label(elapsed.clone())
-                .flex_none()
-                .child(elapsed),
-        );
+        // A hold needs a whole line for the cancel hint. Use the compact
+        // horizontal gaps to keep readiness, meter and time together at 320 px.
+        pill = pill
+            .when(!terminal && controls == Controls::Hint, |bar| {
+                bar.gap_x(px(4.))
+            })
+            .child(meter)
+            .child(Elapsed {
+                seconds: elapsed,
+                terminal,
+                beside_meter,
+                warn: palette.warn,
+            });
     }
     if beside_meter {
         pill = pill.child(warning());

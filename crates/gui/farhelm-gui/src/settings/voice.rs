@@ -20,7 +20,7 @@ use gpui::{
 
 pub(super) const SHORTCUT: &str = "settings-voice-shortcut";
 pub(super) const SHORTCUT_LABEL: &str = "Voice shortcut";
-pub(super) const SHORTCUT_HELP: &str = "Hold to talk or tap to start and stop. Wait for Listening before you speak. Escape cancels a recording.";
+pub(super) const SHORTCUT_HELP: &str = "Hold to talk or tap to start and stop. Wait for Listening before you speak. Escape cancels a recording. Recordings stop after 10 minutes.";
 pub(super) const DEVICE: &str = "settings-voice-device";
 pub(super) const DEVICE_LABEL: &str = "Microphone";
 pub(super) const DEVICE_HELP: &str = "System Default follows your Mac's input setting. If you choose a microphone while recording, Farhelm switches to it right away.";
