@@ -53,8 +53,10 @@ fn file_change(change: &Value, status: PatchStatus) -> Option<(ToolBody, Option<
 #[serde(deny_unknown_fields)]
 struct Call {
     sdk: String,
-    /// A fallback retracts whole assistant messages, possibly several calls at once.
-    owner: String,
+    /// An early approval can reserve the ID before the assistant
+    /// message arrives. Only that message creates a transcript row
+    /// and gives a fallback something to retract.
+    owner: Option<String>,
     number: u64,
     name: String,
     /// Only a receipt from this root call establishes which task
@@ -76,7 +78,7 @@ impl Call {
     /// A child can name an unrelated root tool. Only keep a pending
     /// match if that tool can actually return a task ID.
     fn accepts_receipt(&self) -> bool {
-        matches!(self.name.as_str(), "Bash" | "Monitor" | "Agent" | "Task")
+        self.owner.is_some() && matches!(self.name.as_str(), "Bash" | "Monitor" | "Agent" | "Task")
     }
 
     /// A saved row can outlive this process and several later
@@ -87,6 +89,9 @@ impl Call {
 
     /// Losing track of a call doesn't tell us when the work ended.
     fn retire(self, run: u64, out: &mut Effects) {
+        if self.owner.is_none() {
+            return;
+        }
         out.event(Event::ToolCallFinished {
             id: self.id(run),
             outcome: ToolOutcome::Cancelled,
@@ -130,7 +135,7 @@ impl Tools {
         }
         for c in &self.open {
             if !valid(&c.sdk)
-                || !valid(&c.owner)
+                || c.owner.as_deref().is_some_and(|id| !valid(id))
                 || !valid(&c.name)
                 || c.task.as_ref().is_some_and(|receipt| {
                     matches!(receipt, Receipt::Task(s) if !valid(s)) || !c.accepts_receipt()
@@ -166,7 +171,11 @@ impl Tools {
         if let Some(ids) = withdrawn {
             let ids: HashSet<_> = ids.iter().filter_map(Value::as_str).collect();
             for i in (0..self.open.len()).rev() {
-                if ids.contains(self.open[i].owner.as_str()) {
+                if self.open[i]
+                    .owner
+                    .as_deref()
+                    .is_some_and(|id| ids.contains(id))
+                {
                     self.open.remove(i).expect("in range").retire(run, out);
                 }
             }
@@ -215,25 +224,11 @@ impl Tools {
         }
         let sdk = b["id"].as_str().filter(|s| valid(s)).ok_or(INVALID)?;
         let name = b["name"].as_str().filter(|s| valid(s)).ok_or(INVALID)?;
-        if let Some(c) = self.open.iter().find(|c| c.sdk == sdk) {
-            return if c.name == name { Ok(()) } else { Err(INVALID) };
+        let call = self.reserve(run, sdk, name, out)?;
+        if call.owner.is_some() {
+            return Ok(());
         }
-        self.last = self.last.checked_add(1).ok_or(INVALID)?;
-        if self.open.len() == LIMIT {
-            self.open.pop_front().unwrap().retire(run, out);
-            out.notice(
-                NoticeKind::Warning,
-                "Farhelm lost track of an earlier Claude tool call. It may still be running."
-                    .into(),
-            );
-        }
-        let call = Call {
-            sdk: sdk.into(),
-            owner: owner.into(),
-            number: self.last,
-            name: name.into(),
-            task: None,
-        };
+        call.owner = Some(owner.into());
         let input = &b["input"];
         let (kind, detail) = match name {
             "Bash" => (ToolKind::Execute, "command"),
@@ -268,8 +263,44 @@ impl Tools {
             diff_totals: None,
             omitted_parts: 0,
         });
-        self.open.push_back(call);
         Ok(())
+    }
+
+    /// Either a complete start or a permission request can be the
+    /// first reference to a root call (R-5B6V2). They share the same
+    /// retention limit even if the other half never arrives.
+    fn reserve(
+        &mut self,
+        run: u64,
+        sdk: &str,
+        name: &str,
+        out: &mut Effects,
+    ) -> Result<&mut Call, &'static str> {
+        if let Some(i) = self.open.iter().position(|c| c.sdk == sdk) {
+            let call = &mut self.open[i];
+            return if call.name == name {
+                Ok(call)
+            } else {
+                Err(INVALID)
+            };
+        }
+        self.last = self.last.checked_add(1).ok_or(INVALID)?;
+        if self.open.len() == LIMIT {
+            self.open.pop_front().unwrap().retire(run, out);
+            out.notice(
+                NoticeKind::Warning,
+                "Farhelm lost track of an earlier Claude tool call. It may still be running."
+                    .into(),
+            );
+        }
+        self.open.push_back(Call {
+            sdk: sdk.into(),
+            owner: None,
+            number: self.last,
+            name: name.into(),
+            task: None,
+        });
+        Ok(self.open.back_mut().expect("just inserted"))
     }
 
     /// A task launch can return before the work finishes. Only
@@ -290,6 +321,12 @@ impl Tools {
             return Ok(());
         };
         let c = &self.open[index];
+        // If the result comes first, release the ID without
+        // publishing a finish for a nonexistent row.
+        if c.owner.is_none() {
+            self.open.remove(index);
+            return Ok(());
+        }
         let failed = match b.get("is_error") {
             None => false,
             Some(v) => v.as_bool().ok_or(INVALID)?,
@@ -461,6 +498,51 @@ impl Tools {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// A request can precede its assistant block across adoption.
+    /// Only the block starts the row, and a later request for the
+    /// same running call must still point to that row.
+    #[farhelm_testtrace::test]
+    fn early_request_keeps_the_call_id() {
+        let mut tools = Tools::default();
+        let mut out = Effects::observed(10);
+        let id = tools.reserve(7, "sdk", "Write", &mut out).unwrap().id(7);
+        assert_ne!(id, "sdk");
+        assert!(out.events.is_empty());
+        let mut tools: Tools =
+            serde_json::from_value(serde_json::to_value(tools).unwrap()).unwrap();
+        tools.validate().unwrap();
+        assert!(tools.reserve(7, "sdk", "Read", &mut out).is_err());
+        let block = json!({"id":"sdk","name":"Write","input":{"file_path":"/work/a"}});
+        for owner in ["first", "duplicate"] {
+            tools.start(7, owner, &block, &mut out).unwrap();
+        }
+        assert_eq!(
+            tools.reserve(7, "sdk", "Write", &mut out).unwrap().id(7),
+            id
+        );
+        assert_eq!(tools.open[0].owner.as_deref(), Some("first"));
+        assert!(
+            matches!(out.events.as_slice(), [Event::ToolCallStarted { id: row, .. }] if row == &id)
+        );
+    }
+
+    /// Neither task evidence nor a result can create a row in
+    /// place of a missing start. After a result the same SDK ID
+    /// names a new call, even if the first call never appeared.
+    #[farhelm_testtrace::test]
+    fn unstarted_call_has_no_transcript() {
+        let mut tools = Tools::default();
+        let mut out = Effects::default();
+        let first = tools.reserve(1, "sdk", "Bash", &mut out).unwrap().id(1);
+        let result = json!({"tool_use_id":"sdk","is_error":true});
+        assert_eq!(tools.notified_call(&result), None);
+        tools.result(1, &result, false, &mut out).unwrap();
+        let next = tools.reserve(1, "sdk", "Write", &mut out).unwrap().id(1);
+        assert_ne!(first, next);
+        tools.end(1, &mut out);
+        assert!(tools.open.is_empty() && out.events.is_empty());
+    }
 
     /// A staged write never claims the file changed. Only the
     /// matching file tool gets a patch, and even a short excerpt
@@ -778,8 +860,8 @@ mod tests {
                 &mut out,
             )
             .unwrap();
-        assert_eq!(tools.open[0].owner, "b");
-        assert_eq!(tools.open[1].owner, "c");
+        assert_eq!(tools.open[0].owner.as_deref(), Some("b"));
+        assert_eq!(tools.open[1].owner.as_deref(), Some("c"));
         tools
             .observe(
                 1,
@@ -789,7 +871,7 @@ mod tests {
             )
             .unwrap();
         assert_eq!(tools.open.len(), 1);
-        assert_eq!(tools.open[0].owner, "c");
+        assert_eq!(tools.open[0].owner.as_deref(), Some("c"));
         assert!(matches!(out.events.as_slice(), [
             Event::ToolCallStarted { id: a, .. }, Event::ToolCallStarted { id: b, .. },
             Event::ToolCallFinished { id: x, finished_at_ms: None, .. },
@@ -840,9 +922,9 @@ mod tests {
         assert_eq!(tools.results.len(), LIMIT);
         assert_eq!(tools.results[0], "1");
         tools.validate().unwrap();
-        tools.open[0].owner = "a".repeat(257);
+        tools.open[0].owner = Some("a".repeat(257));
         assert!(tools.validate().is_err());
-        tools.open[0].owner = "a".into();
+        tools.open[0].owner = Some("a".into());
         tools.open[0].sdk = tools.open[1].sdk.clone();
         assert!(tools.validate().is_err());
     }
