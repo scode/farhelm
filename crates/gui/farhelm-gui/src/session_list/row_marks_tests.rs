@@ -87,14 +87,14 @@ fn decoded(launch: Value) -> SessionLaunch {
 
 /// The description's accessible name: the old row's text exactly, which is what a screen reader hears.
 fn described(launch: Value, screen_yolo: bool) -> String {
-    Description::of(&decoded(launch), screen_yolo, None)
+    Description::of(&decoded(launch), screen_yolo, None, false, None)
         .name()
         .to_string()
 }
 
 /// The description's hover help as its paragraphs' accessible names, each host value escaped.
 fn hovered(launch: Value, screen_yolo: bool) -> Vec<String> {
-    Description::of(&decoded(launch), screen_yolo, None)
+    Description::of(&decoded(launch), screen_yolo, None, false, None)
         .help("test-help")
         .iter()
         .map(|paragraph| paragraph.accessible_name().to_string())
@@ -625,7 +625,7 @@ fn the_hover_help_is_the_descriptions_paragraphs() {
             "Launched with: codex --approve-for-me"
         ]
     );
-    for paragraph in Description::of(&decoded(launch), false, None).help("help") {
+    for paragraph in Description::of(&decoded(launch), false, None, false, None).help("help") {
         let parts = format!("{paragraph:?}");
         if let Some(value) = parts.find("Mono(") {
             assert!(!parts[..value].contains("\\n"), "{parts}");
@@ -679,7 +679,7 @@ fn the_description_escapes_the_command_it_quotes() {
         described(launch.clone(), false),
         "Command — Marked Not YOLO at launch (not verified by Farhelm) — /opt/bin/<U+202E>evil-agent --some-flag"
     );
-    let help = Description::of(&decoded(launch), false, None).help("help");
+    let help = Description::of(&decoded(launch), false, None, false, None).help("help");
     let plain = HostSentence::new("help-0").text(help[0].accessible_name());
     assert_ne!(help, [plain], "the command is a host part of its own");
 }
@@ -772,85 +772,96 @@ fn status_line_evidence_escalates_the_shield_and_keeps_the_launch_described() {
     }
 }
 
-/// The observation paragraph a directly integrated agent's description opens with once its protocol reported a switch
-/// to a mode without asking, or Farhelm never received confirmation of one the user asked for (R-2G0T3, R-3CZP5).
-/// Written out here rather than read from the description code, so a reworded or swapped paragraph (the status-line
-/// wording, which this agent has no status line for) fails the tests below.
-const PROTOCOL_OBSERVED: &str = "YOLO observed: the agent switched to a mode where it can act without asking (or was asked to switch, and Farhelm never received confirmation).";
-
-/// R-X3YRS, R-XK5ZE, R-P951M: a directly integrated agent has no status line; "a switch to an unrestricted mode during
-/// the run latches the same evidence", which the supervisor publishes as the same `screen_yolo` flag. The desktop once
-/// ignored that flag for Antigravity (Farhelm), so a session that left Guarded mid-run kept the green Guarded shield
-/// and a hover that still read as protected. Specified, for a Guarded Antigravity (Farhelm) launch: without the latch
-/// the plain shield and the launch's own description; with it the YOLO shield, an accessible name of exactly
-/// [`PROTOCOL_OBSERVED`], a blank line, `Launched as:` and the unchanged launch description (so it still says the
-/// launch was Guarded and keeps its stored command, the launch help's caveat and the protocol settings paragraph),
-/// never the status-line wording, and hover help whose paragraphs say the same. A YOLO Antigravity (Farhelm) launch
-/// keeps its YOLO shield and still names the observation, since choosing a mode and seeing one are different facts
-/// (R-XJB4D).
+/// Only fresh positive evidence can earn a green shield. The same
+/// launch on a stale row, with a legacy latch or with a pending change
+/// must warn without claiming a switch was observed.
 #[test]
 fn protocol_evidence_escalates_a_direct_agents_shield_and_keeps_its_launch_described() {
-    let guarded = agent("antigravity-acp", json!("guarded"), &["agy", "acp"]);
+    use crate::permission::session_shield;
+    use farhelm_proto::direct_agent::permissions::*;
+    let launch = decoded(agent("antigravity-acp", json!("guarded"), &["agy", "acp"]));
+    let safe = PermissionSummary {
+        risk: PermissionRisk::Restricted,
+        source: PermissionEvidence::Reported,
+        ..Default::default()
+    };
     assert_eq!(
-        permission(&decoded(guarded.clone()), false),
+        session_shield(&launch, false, Some(safe), false),
         Some(Shield::Shielded)
     );
+    for (summary, latch, stale, reason) in [
+        (None, false, false, "Current permissions are unknown"),
+        (Some(safe), false, true, "Current permissions are unknown"),
+        (None, true, false, "The agent may have run"),
+        (
+            Some(PermissionSummary {
+                launch_bypass: true,
+                ..safe
+            }),
+            false,
+            false,
+            "Skip permissions is on",
+        ),
+        (
+            Some(PermissionSummary {
+                possible_bypass: true,
+                ..safe
+            }),
+            false,
+            false,
+            "The agent may have run",
+        ),
+        (
+            Some(PermissionSummary {
+                pending_elevation: true,
+                ..safe
+            }),
+            false,
+            false,
+            "A request for broader access",
+        ),
+        (
+            Some(PermissionSummary {
+                accepted_unrestricted: true,
+                ..safe
+            }),
+            false,
+            false,
+            "The agent accepted unrestricted access",
+        ),
+        (
+            Some(PermissionSummary {
+                observed_unrestricted: true,
+                ..safe
+            }),
+            true,
+            false,
+            "YOLO observed",
+        ),
+    ] {
+        assert_eq!(
+            session_shield(&launch, latch, summary, stale),
+            Some(Shield::Yolo)
+        );
+        let description = Description::of(&launch, latch, summary, stale, None);
+        let text = description.name().to_string();
+        assert!(text.starts_with(reason), "{text}");
+        assert_eq!(text.contains("YOLO observed"), reason == "YOLO observed");
+        assert!(text.contains("Launched as: Antigravity (Farhelm) — Guarded"));
+        assert!(text.contains("Launched with: agy acp"));
+        assert!(text.contains(CAVEAT));
+        assert!(text.ends_with(", permissions Guarded"));
+        assert!(
+            description.help("test-help")[0]
+                .accessible_name()
+                .to_string()
+                .starts_with(reason)
+        );
+    }
+    let yolo = decoded(agent("antigravity-acp", json!("yolo"), &["agy", "acp"]));
     assert_eq!(
-        permission(&decoded(guarded.clone()), true),
+        session_shield(&yolo, false, Some(safe), false),
         Some(Shield::Yolo)
-    );
-    let launch_only = described(guarded.clone(), false);
-    assert!(
-        launch_only.starts_with("Antigravity (Farhelm) — Guarded"),
-        "{launch_only}"
-    );
-    let observed = described(guarded.clone(), true);
-    assert_eq!(
-        observed,
-        format!("{PROTOCOL_OBSERVED}\n\nLaunched as: {launch_only}")
-    );
-    assert!(!observed.contains("status line"), "{observed}");
-
-    let paragraphs = hovered(guarded.clone(), true);
-    assert_eq!(paragraphs[0], PROTOCOL_OBSERVED, "{paragraphs:?}");
-    assert!(
-        paragraphs[1].starts_with("Launched as: Antigravity (Farhelm) — Guarded"),
-        "{paragraphs:?}"
-    );
-    assert!(
-        paragraphs
-            .iter()
-            .any(|paragraph| paragraph.starts_with("Launched with: agy acp")),
-        "{paragraphs:?}"
-    );
-    // The protocol sentence drops the status line's best-effort caveat; the launch help's own caveat, which warns that
-    // switching modes inside the session can loosen the launch, must still be there.
-    assert!(
-        paragraphs.iter().any(|paragraph| paragraph == CAVEAT),
-        "{paragraphs:?}"
-    );
-    assert!(
-        paragraphs
-            .last()
-            .is_some_and(|last| last.ends_with(", permissions Guarded")),
-        "{paragraphs:?}"
-    );
-
-    let row = marks_of(&session("a").launch(guarded).screen_yolo(), false, false);
-    assert_eq!(row.permission.map(|(shield, _)| shield), Some(Shield::Yolo));
-
-    let yolo = agent(
-        "antigravity-acp",
-        json!("yolo"),
-        &["agy", "acp", "--dangerously-skip-permissions"],
-    );
-    assert_eq!(permission(&decoded(yolo.clone()), true), Some(Shield::Yolo));
-    assert_eq!(
-        described(yolo.clone(), true),
-        format!(
-            "{PROTOCOL_OBSERVED}\n\nLaunched as: {}",
-            described(yolo, false)
-        )
     );
 }
 
@@ -865,8 +876,22 @@ fn a_pushed_protocol_switch_redraws_a_direct_agents_row_as_yolo(cx: &mut TestApp
     use super::tests::{change, listing_meta};
 
     let launch = agent("antigravity-acp", json!("guarded"), &["agy", "acp"]);
+    use farhelm_proto::direct_agent::permissions::*;
     let fixture = || session("a").launch(launch.clone());
-    let (mut fake, cx) = open_main(cx, vec![listing(&["a"], &[fixture()])]);
+    let safe = PermissionSummary {
+        risk: PermissionRisk::Restricted,
+        source: PermissionEvidence::Reported,
+        ..Default::default()
+    };
+    let switched = PermissionSummary {
+        risk: PermissionRisk::Unrestricted,
+        observed_unrestricted: true,
+        ..safe
+    };
+    let (mut fake, cx) = open_main(
+        cx,
+        vec![listing(&["a"], &[fixture().permission_summary(safe)])],
+    );
     let track = format!("{ROW_ID_PREFIX}a{AGENT_ID_SUFFIX}");
     let shielded = "session-row-a-permission:icons/permission-shielded.svg";
     let yolo = "session-row-a-permission:icons/permission-yolo.svg";
@@ -874,18 +899,25 @@ fn a_pushed_protocol_switch_redraws_a_direct_agents_row_as_yolo(cx: &mut TestApp
     let nodes = frame(cx);
     assert_eq!(
         node(&nodes, &track).and_then(|track| track.label.as_deref()),
-        Some(described(launch.clone(), false).as_str())
+        Some(
+            Description::of(&decoded(launch.clone()), false, Some(safe), false, None)
+                .name()
+                .to_string()
+                .as_str()
+        )
     );
 
     fake.push(change(
         listing_meta(&["a"], 1, false),
-        &[fixture().screen_yolo()],
+        &[fixture().screen_yolo().permission_summary(switched)],
         &[],
     ));
     crate::test_support::settle(cx);
     assert!(cx.debug_bounds(shielded).is_none());
     let shield = cx.debug_bounds(yolo).expect("the YOLO shield is drawn");
-    let observed = described(launch, true);
+    let observed = Description::of(&decoded(launch), true, Some(switched), false, None)
+        .name()
+        .to_string();
     let nodes = frame(cx);
     assert_eq!(
         node(&nodes, &track).and_then(|track| track.label.as_deref()),

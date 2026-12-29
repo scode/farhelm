@@ -62,6 +62,7 @@
 //! command name literally, even if it contains `<U+`. Choice IDs have no such restrictions,
 //! so Tab writes those escaped. The pick supplies the agent's raw IDs on Enter (R-3K9DF).
 
+use farhelm_proto::direct_agent::permissions::{PermissionBinding, PermissionOffer};
 use farhelm_proto::direct_agent::{
     CommandInfo, ConfigCategory, ConfigChoice, ConfigOption, SelectionPhase, SessionMeta,
 };
@@ -71,6 +72,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Instant;
 
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, Context, FontWeight, InteractiveElement as _,
     IntoElement, ParentElement as _, Pixels, Render, ScrollHandle, SharedString,
@@ -183,11 +185,17 @@ pub(crate) enum Builtin {
     Clear,
     Model,
     Effort,
+    Permission,
 }
 
 impl Builtin {
     /// Every built-in, in the menu's order.
-    pub(crate) const ALL: [Builtin; 3] = [Builtin::Model, Builtin::Effort, Builtin::Clear];
+    pub(crate) const ALL: [Builtin; 4] = [
+        Builtin::Model,
+        Builtin::Effort,
+        Builtin::Permission,
+        Builtin::Clear,
+    ];
 
     /// The command's name, without the slash.
     pub(crate) fn name(self) -> &'static str {
@@ -195,6 +203,7 @@ impl Builtin {
             Builtin::Clear => "clear",
             Builtin::Model => "model",
             Builtin::Effort => "effort",
+            Builtin::Permission => "permission",
         }
     }
 
@@ -204,13 +213,14 @@ impl Builtin {
             Builtin::Clear => "Start a new conversation",
             Builtin::Model => "Choose the agent's model",
             Builtin::Effort => "Choose the agent's reasoning effort",
+            Builtin::Permission => "Review and change what the agent can do",
         }
     }
 
     /// The configuration option a value command sets, by its advertised category; `None` for `/clear`.
     fn category(self) -> Option<ConfigCategory> {
         match self {
-            Builtin::Clear => None,
+            Builtin::Clear | Builtin::Permission => None,
             Builtin::Model => Some(ConfigCategory::Model),
             Builtin::Effort => Some(ConfigCategory::Effort),
         }
@@ -220,6 +230,7 @@ impl Builtin {
     fn setting(self) -> &'static str {
         match self {
             Builtin::Clear => "conversation",
+            Builtin::Permission => "permission",
             Builtin::Model => "model",
             Builtin::Effort => "effort",
         }
@@ -234,7 +245,7 @@ impl Builtin {
 
     /// The value command named `name` exactly, if any.
     fn valued(name: &str) -> Option<Builtin> {
-        [Builtin::Model, Builtin::Effort]
+        [Builtin::Model, Builtin::Effort, Builtin::Permission]
             .into_iter()
             .find(|builtin| builtin.name() == name)
     }
@@ -302,6 +313,10 @@ pub(crate) enum Entry {
     Choice {
         command: Builtin,
         option_id: String,
+        /// A completed permission name may outlive the viewer that
+        /// chose it. Keep its entire disclosure for comparison, never
+        /// resolve it against a new offer by label alone.
+        permission: Option<std::sync::Arc<PermissionOffer>>,
         id: HostText,
         name: HostText,
         /// The agent's current value.
@@ -412,7 +427,7 @@ impl Catalog {
                 let id = match command {
                     Builtin::Model => pick.model,
                     Builtin::Effort => pick.effort,
-                    Builtin::Clear => None,
+                    Builtin::Clear | Builtin::Permission => None,
                 }?;
                 Some((id, pick.pill))
             });
@@ -425,6 +440,7 @@ impl Catalog {
                 choices.push(Entry::Choice {
                     command,
                     option_id: option.id.clone(),
+                    permission: None,
                     id: HostText::from_host(choice.id.as_str()),
                     name: HostText::from_host(choice.name.as_str()),
                     // Even "Unknown" can be an offered ID. When the pair is unverified, the placeholder
@@ -436,8 +452,40 @@ impl Catalog {
                 });
             }
         }
+        if let Some(offer) = meta.permissions.as_deref().filter(|o| o.validate().is_ok()) {
+            let offer = std::sync::Arc::new(offer.clone());
+            for choice in &offer.choices {
+                choices.push(Entry::Choice {
+                    command: Builtin::Permission,
+                    option_id: String::new(),
+                    permission: Some(offer.clone()),
+                    id: HostText::from_host(choice.id.as_str()),
+                    name: HostText::from_host(choice.name.as_str()),
+                    active: offer.current.as_ref() == Some(&choice.id),
+                    selection: offer
+                        .pending
+                        .as_ref()
+                        .filter(|p| p.choice == choice.id)
+                        .map(|_| {
+                            if next_turn(&offer) {
+                                "next turn"
+                            } else {
+                                "pending"
+                            }
+                        }),
+                });
+            }
+        }
         let mut catalog = Self {
-            commands: Builtin::ALL.into_iter().map(Entry::Builtin).collect(),
+            commands: Builtin::ALL
+                .into_iter()
+                .filter(|c| {
+                    *c != Builtin::Permission
+                        || meta.permissions.is_some()
+                        || listed_commands(meta).any(|cmd| cmd.name == "permission")
+                })
+                .map(Entry::Builtin)
+                .collect(),
             choices,
             note: selection.and_then(|pick| {
                 let mut note = HostSentence::new("direct-agent-pick-words");
@@ -461,8 +509,19 @@ impl Catalog {
     /// Startup and a fresh conversation can leave the commands missing for a
     /// while. Fill that section once, even if the filter hides all the additions.
     fn add_commands(&mut self, meta: &SessionMeta) -> bool {
-        if self.commands.len() > Builtin::ALL.len() {
+        if self
+            .commands
+            .iter()
+            .any(|row| matches!(row, Entry::Agent { .. }))
+        {
             return false;
+        }
+        // A delayed command list can introduce a collision after
+        // startup. The reserved command must still precede the agent.
+        if listed_commands(meta).any(|cmd| cmd.name == "permission")
+            && !self.commands.contains(&Entry::Builtin(Builtin::Permission))
+        {
+            self.commands.insert(2, Entry::Builtin(Builtin::Permission));
         }
         let mut seen: Vec<&str> = Vec::new();
         for command in listed_commands(meta) {
@@ -508,6 +567,11 @@ impl Catalog {
                         else {
                             return false;
                         };
+                        if command == Builtin::Permission {
+                            return *setting == command
+                                && (name.raw().to_lowercase().contains(&filter)
+                                    || escaped(name.raw()).to_lowercase().contains(&filter));
+                        }
                         *setting == command
                             && [id.raw(), name.raw()].iter().any(|word| {
                                 word.to_lowercase().contains(&filter)
@@ -547,6 +611,12 @@ pub(crate) fn default_highlight(query: Query<'_>, entries: &[Entry]) -> usize {
             Entry::Agent { name, .. } => name.raw() == filter,
             Entry::Choice { .. } => false,
         }),
+        Query::Choices {
+            command: Builtin::Permission,
+            filter,
+        } => entries.iter().position(
+            |row| matches!(row, Entry::Choice {name,..} if name.raw().eq_ignore_ascii_case(filter)),
+        ),
         Query::Choices { filter, .. } if !filter.is_empty() => entries
             .iter()
             .enumerate()
@@ -716,7 +786,7 @@ fn heading_before(entries: &[Entry], index: usize) -> Option<Origin> {
 /// list's scroll and its laid-out bounds are by child, so whatever scrolls to a row or asks where it was laid out
 /// translates through this.
 fn child_indexes(entries: &[Entry]) -> Vec<usize> {
-    let mut headers = 0;
+    let mut headers = usize::from(entries.first().and_then(Entry::permission_offer).is_some());
     (0..entries.len())
         .map(|index| {
             headers += usize::from(heading_before(entries, index).is_some());
@@ -739,6 +809,12 @@ pub(crate) enum Run {
     Prompt(String),
     /// Set the agent's configuration option `option_id` to `value` (`DirectAgentInput::SetConfigOption`).
     SetConfig { option_id: String, value: String },
+    /// A candidate only. The view must still establish that this
+    /// precise choice and its risk were visible before dispatch.
+    Permission {
+        binding: PermissionBinding,
+        id: String,
+    },
     /// Send nothing and say why in the editor's refusal row.
     Refuse(Refusal),
 }
@@ -771,6 +847,8 @@ pub(crate) enum Refusal {
     /// The typed value matches none of the option's choices; it carries what the user typed. Only for an option that
     /// has choices, since its sentence sends the user to them.
     NoChoice(Builtin, String),
+    /// The offer remains readable while the agent is busy.
+    PermissionUnavailable(Option<String>),
 }
 
 impl Refusal {
@@ -789,6 +867,13 @@ impl Refusal {
                 "This agent doesn't list any {} choices.",
                 command.setting(),
             )),
+            Refusal::PermissionUnavailable(Some(reason)) => {
+                HostSentence::new(id).host(&HostText::from_host(reason.as_str()))
+            }
+            Refusal::PermissionUnavailable(None) => HostSentence::new(id)
+                .text("Can't change permissions right now. Reopen Permissions to try again."),
+            Refusal::NoChoice(Builtin::Permission, _) => HostSentence::new(id)
+                .text("Enter a complete mode name or use the arrow keys to choose one."),
             Refusal::NoChoice(command, typed) => HostSentence::new(id)
                 .text(format!("Unknown {} '", command.setting()))
                 .host(&HostText::from_host(typed.as_str()))
@@ -805,10 +890,19 @@ impl Refusal {
     /// and a later list that happens to hold it says nothing about what they meant (R-0GZCQ).
     pub(crate) fn settled(&self, meta: &SessionMeta) -> bool {
         match self {
+            Refusal::NoOption(Builtin::Permission) | Refusal::EmptyChoices(Builtin::Permission) => {
+                meta.permissions
+                    .as_ref()
+                    .is_some_and(|o| !o.choices.is_empty() && o.binding.is_some())
+            }
             Refusal::NoOption(command) => option_for(*command, meta).is_some(),
             Refusal::EmptyChoices(command) => {
                 option_for(*command, meta).is_some_and(|option| !option.choices.is_empty())
             }
+            Refusal::PermissionUnavailable(_) => meta
+                .permissions
+                .as_ref()
+                .is_some_and(|offer| offer.binding.is_some() && offer.unavailable.is_none()),
             Refusal::NoChoice(..) => false,
         }
     }
@@ -819,6 +913,27 @@ impl Entry {
     pub(crate) fn run(&self, meta: &SessionMeta) -> Run {
         match self {
             Entry::Builtin(Builtin::Clear) => Run::NewConversation,
+            Entry::Builtin(Builtin::Permission) => permission_run("", meta),
+            Entry::Choice {
+                command: Builtin::Permission,
+                id,
+                permission,
+                ..
+            } => {
+                match permission
+                    .as_ref()
+                    .filter(|o| self.offered(meta) && o.unavailable.is_none())
+                    .and_then(|o| o.binding)
+                {
+                    Some(binding) => Run::Permission {
+                        binding,
+                        id: id.raw().to_owned(),
+                    },
+                    None => Run::Refuse(Refusal::PermissionUnavailable(
+                        permission.as_ref().and_then(|o| o.unavailable.clone()),
+                    )),
+                }
+            }
             Entry::Builtin(command) => match option_for(*command, meta) {
                 None => Run::Refuse(Refusal::NoOption(*command)),
                 Some(option) if option.choices.is_empty() => {
@@ -848,10 +963,168 @@ impl Entry {
                 format!("/{}", name.raw())
             }
             Entry::Agent { name, .. } => format!("/{} ", name.raw()),
+            Entry::Choice {
+                command: Builtin::Permission,
+                name,
+                ..
+            } => format!("/permission {}", escaped(name.raw())),
             Entry::Choice { command, id, .. } => {
                 format!("/{} {}", command.name(), escaped(id.raw()))
             }
         }
+    }
+}
+
+/// IDs name the wire target. Prefer the same readable name on the
+/// strip and in the attribution below the choices.
+pub(super) fn permission_label<'a>(offer: &'a PermissionOffer, id: &'a str) -> &'a str {
+    offer
+        .choices
+        .iter()
+        .find(|choice| choice.id == id)
+        .map_or(id, |choice| choice.name.as_str())
+}
+
+/// An estimate of a choice's risk is separate from evidence of the
+/// current setting. Acceptance alone is never an agent report.
+pub(super) fn permission_note(offer: &PermissionOffer) -> HostSentence {
+    use farhelm_proto::direct_agent::permissions::PermissionEvidence;
+    let mut words = HostSentence::new("permission-evidence");
+    if let Some(reason) = &offer.unavailable {
+        words = words.host(&HostText::from_host(reason.as_str())).text(" ");
+    } else if !permission_available(offer) {
+        words = words.text("Permission changes are unavailable. ");
+    }
+    if let Some(reason) = crate::permission::permission_warning(offer.summary, false) {
+        words = words.text(reason).text(". ");
+    }
+    words = words.text(match offer.summary.source {
+        PermissionEvidence::Reported => "Agent reported ",
+        PermissionEvidence::Accepted => "Last accepted choice was ",
+        PermissionEvidence::Unknown => {
+            "Current permissions unverified. Treat access as unrestricted. "
+        }
+    });
+    if offer.summary.source != PermissionEvidence::Unknown {
+        words = words
+            .host(&HostText::from_host(
+                offer
+                    .current
+                    .as_deref()
+                    .map(|id| permission_label(offer, id))
+                    .unwrap_or("unknown"),
+            ))
+            .text(". ");
+    }
+    if offer.summary.launch_bypass {
+        words = words.text("Start a new session without Skip permissions to restore checks. ");
+    }
+    words.text("Actual access can vary. See the session shield for launch details.")
+}
+
+/// The launch flag survives native mode changes. Keep this warning in
+/// the heading so it never counts as a selectable or scroll-target row.
+pub(super) fn bypass_warning(palette: &Palette) -> impl IntoElement {
+    div()
+        .mt(px(5.))
+        .text_size(px(13.))
+        .text_color(theme::color(palette.warn))
+        .child("YOLO · Skip permissions is on. Changing modes won’t turn it off.")
+}
+
+/// Replacement is possible only before dispatch. Keep the hints and
+/// both sets of rows in agreement while a reply is outstanding.
+pub(super) fn permission_available(offer: &PermissionOffer) -> bool {
+    offer.binding.is_some()
+        && offer.unavailable.is_none()
+        && !offer.pending.as_ref().is_some_and(|p| p.dispatched)
+}
+
+/// Only this viewer can start the turn that consumes a staged choice.
+/// Later turns inherit it regardless of who sent the prompt.
+const NEXT_PERMISSION: &str = "Your next new prompt, then everyone’s later turns in this conversation. Expires on disconnect or intervening work.";
+
+/// Saving precedes dispatch even when the change takes effect immediately.
+pub(super) fn next_turn(offer: &PermissionOffer) -> bool {
+    offer.scope == farhelm_proto::direct_agent::permissions::PermissionScope::NextTurn
+        && offer
+            .pending
+            .as_ref()
+            .is_some_and(|change| !change.dispatched)
+}
+
+/// Unverified access warrants the same caution as the amber session shield.
+pub(super) fn warn_about_permissions(offer: &PermissionOffer) -> bool {
+    offer.summary.source == farhelm_proto::direct_agent::permissions::PermissionEvidence::Unknown
+        || crate::permission::permission_warning(offer.summary, false).is_some()
+}
+
+/// Give the shortcuts their own line so the command never wraps into
+/// the evidence about which mode is in effect.
+pub(super) fn permission_keys(
+    palette: &Palette,
+    slash: bool,
+    enter_selects: bool,
+) -> impl IntoElement {
+    // Enter still submits the editor's draft during a hover preview.
+    let keys = if slash && !enter_selects {
+        "↑ ↓ Choose · Tab Complete · Esc Close"
+    } else if slash {
+        "↑ ↓ Choose · Tab Complete · Enter Select · Esc Close"
+    } else if enter_selects {
+        "↑ ↓ Choose · Enter Select · Esc Close · /permission"
+    } else {
+        "Click to choose · /permission"
+    };
+    div()
+        .id("permission-keys")
+        .role(Role::Label)
+        .aria_label(keys)
+        .text_color(theme::color(palette.fg_dim))
+        .mt(px(7.))
+        .pt(px(7.))
+        .border_t_1()
+        .border_color(theme::color(palette.border))
+        .text_size(px(12.))
+        .child(keys)
+}
+
+/// Label the source of the estimate separately from native modes.
+pub(super) fn permission_title(agent: AgentOrigin) -> String {
+    format!(
+        "{} settings · Farhelm risk estimate",
+        agent.short_name().unwrap_or("Agent")
+    )
+}
+
+/// A typed permission names a display label, never a native ID. A
+/// partial or ambiguous label stays a filter until an explicit pick.
+fn permission_run(value: &str, meta: &SessionMeta) -> Run {
+    let command = Builtin::Permission;
+    let Some(offer) = meta.permissions.as_ref().filter(|o| o.validate().is_ok()) else {
+        return Run::Refuse(Refusal::NoOption(command));
+    };
+    if (offer.binding.is_none() || offer.unavailable.is_some())
+        && (!value.is_empty() || offer.choices.is_empty())
+    {
+        return Run::Refuse(Refusal::PermissionUnavailable(offer.unavailable.clone()));
+    }
+    if offer.choices.is_empty() {
+        return Run::Refuse(Refusal::EmptyChoices(command));
+    }
+    if value.is_empty() {
+        return Run::Fill(command.drill_down());
+    }
+    let mut matches = offer
+        .choices
+        .iter()
+        .filter(|c| c.name.eq_ignore_ascii_case(value));
+    match (matches.next(), matches.next(), offer.binding) {
+        (Some(choice), None, Some(binding)) => Run::Permission {
+            binding,
+            id: choice.id.clone(),
+        },
+        _ => Run::Refuse(Refusal::NoChoice(command, value.into())),
     }
 }
 
@@ -884,6 +1157,9 @@ pub(crate) fn typed(text: &str, meta: &SessionMeta) -> Run {
     let Some(command) = Builtin::valued(name) else {
         return prompt();
     };
+    if command == Builtin::Permission {
+        return permission_run(value, meta);
+    }
     let Some(option) = option_for(command, meta) else {
         return Run::Refuse(Refusal::NoOption(command));
     };
@@ -947,12 +1223,220 @@ pub(crate) fn message(text: &str) -> Kept {
     }
 }
 
+/// A startup bypass overrides even a normally restricted choice.
+/// The visible badge and the spoken estimate must agree about that.
+fn permission_risk(
+    offer: &PermissionOffer,
+    risk: farhelm_proto::direct_agent::permissions::PermissionRisk,
+) -> (crate::permission::Shield, &'static str, &'static str) {
+    use crate::permission::Shield;
+    use farhelm_proto::direct_agent::permissions::PermissionRisk;
+    match (offer.summary.launch_bypass, risk) {
+        (true, _) => (
+            Shield::Yolo,
+            "YOLO at launch",
+            "YOLO at launch. Start a new session without the bypass to remove it.",
+        ),
+        (_, PermissionRisk::Restricted) => (
+            Shield::Shielded,
+            "Guarded",
+            "Farhelm estimates restricted access",
+        ),
+        (_, PermissionRisk::Unrestricted) => {
+            (Shield::Yolo, "Unrestricted", "Warning! Unrestricted access")
+        }
+        (_, PermissionRisk::Unknown) => (
+            Shield::Yolo,
+            "Unknown risk",
+            "Warning! Access may be unrestricted",
+        ),
+    }
+}
+
 impl Entry {
+    /// Permission choices authorize the exact disclosed target. Both menus
+    /// keep the identity, timing and warning together in the scrollable row.
+    pub(super) fn permission_words(&self, words: HostSentence) -> Option<HostSentence> {
+        use farhelm_proto::direct_agent::permissions::PermissionScope;
+        let Self::Choice {
+            permission: Some(offer),
+            name,
+            id,
+            ..
+        } = self
+        else {
+            return None;
+        };
+        let choice = offer.choices.iter().find(|c| c.id == id.raw())?;
+        let mut words = choice_words(words, id, name);
+        let (_, _, estimate) = permission_risk(offer, choice.risk);
+        if let Some(reason) = &choice.explanation {
+            words = words
+                .text(" — ")
+                .host(&HostText::from_host(reason.as_str()));
+        }
+        Some(
+            words
+                .text(" · ")
+                .text(estimate)
+                .text(" · ")
+                .text(match offer.scope {
+                    PermissionScope::Immediately => "Applies now for this conversation",
+                    PermissionScope::NextTurn => NEXT_PERMISSION,
+                }),
+        )
+    }
+
+    /// The risk column belongs to Farhelm. Agent text stays below or
+    /// beside it so a long description cannot displace the warning.
+    pub(super) fn permission_content(
+        &self,
+        palette: &Palette,
+        inverse: bool,
+    ) -> Option<AnyElement> {
+        use farhelm_proto::direct_agent::permissions::PermissionScope;
+        let Self::Choice {
+            id,
+            name,
+            active,
+            selection,
+            ..
+        } = self
+        else {
+            return None;
+        };
+        let offer = self.permission_offer()?;
+        let choice = offer.choices.iter().find(|c| c.id == id.raw())?;
+        let (shield, risk, _) = permission_risk(offer, choice.risk);
+        let ink = if inverse {
+            palette.on_fill
+        } else {
+            shield.ink(palette)
+        };
+        let key = row_id(self);
+        // Native IDs distinguish duplicate labels. Keep them in the
+        // accessible name even when the visible label is unambiguous.
+        let title = HostSentence::new(SharedString::from(format!("{key}-target")));
+        let mut title = if offer
+            .choices
+            .iter()
+            .any(|other| other.id != choice.id && other.name.eq_ignore_ascii_case(&choice.name))
+        {
+            choice_words(title, id, name)
+        } else {
+            title.host(name)
+        };
+        if let Some(mark) = selection {
+            title = title.text(" · ").text(*mark);
+        }
+        let mut detail = HostSentence::new(SharedString::from(format!("{key}-scope")));
+        if let Some(reason) = &choice.explanation {
+            detail = detail.host(&HostText::from_host(reason.as_str())).text(" ");
+        }
+        if offer.summary.launch_bypass {
+            detail = detail.text("Skip permissions stays on. ");
+        }
+        detail = detail.text(match offer.scope {
+            PermissionScope::Immediately => "Applies now for this conversation.",
+            PermissionScope::NextTurn => NEXT_PERMISSION,
+        });
+        let mark = if *active {
+            "✓"
+        } else if selection.is_some() {
+            "→"
+        } else {
+            ""
+        };
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .w_full()
+                .min_w_0()
+                .flex_none()
+                .text_size(px(12.))
+                .line_height(px(17.))
+                .child(
+                    div()
+                        .flex()
+                        .items_start()
+                        .gap(px(6.))
+                        .w_full()
+                        .child(
+                            div()
+                                .flex_none()
+                                .w(px(14.))
+                                .text_color(theme::color(if inverse {
+                                    palette.on_fill
+                                } else if *active {
+                                    palette.ok
+                                } else {
+                                    palette.warn
+                                }))
+                                .child(mark),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .font_family(crate::assets::TERMINAL_FONT)
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(title.named_by_parent()),
+                        )
+                        .child(
+                            div()
+                                .flex_none()
+                                .flex()
+                                .items_center()
+                                .gap(px(4.))
+                                .text_size(px(11.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(theme::color(ink))
+                                .child(command_glyph(shield.icon(), ink))
+                                .child(risk),
+                        ),
+                )
+                .child(
+                    div()
+                        .ml(px(20.))
+                        .font_weight(FontWeight::NORMAL)
+                        .text_color(theme::color(if inverse {
+                            palette.on_fill
+                        } else {
+                            palette.fg_dim
+                        }))
+                        .child(detail.named_by_parent()),
+                )
+                .into_any_element(),
+        )
+    }
+
+    /// Keep the reasons and risks readable when the viewer cannot act.
+    /// Both menus expose the same disabled state to assistive technology.
+    pub(super) fn permission_disabled(&self) -> bool {
+        self.permission_offer()
+            .is_some_and(|offer| !permission_available(offer))
+    }
+
+    pub(super) fn permission_offer(&self) -> Option<&PermissionOffer> {
+        match self {
+            Self::Choice { permission, .. } => permission.as_deref(),
+            _ => None,
+        }
+    }
+
     /// Descriptions, labels and choice marks can change independently of the action.
     /// A choice's ID is local to its setting, so matching just the ID could change another option.
     pub(crate) fn same_action(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::Builtin(a), Self::Builtin(b)) => a == b,
+            (
+                Self::Choice {
+                    command: Builtin::Permission,
+                    ..
+                },
+                _,
+            ) => self == other,
             (Self::Agent { name: a, .. }, Self::Agent { name: b, .. }) => a == b,
             (
                 Self::Choice {
@@ -977,6 +1461,15 @@ impl Entry {
     pub(crate) fn offered(&self, meta: &SessionMeta) -> bool {
         match self {
             Self::Builtin(_) => true,
+            Self::Choice {
+                command: Builtin::Permission,
+                permission,
+                id,
+                ..
+            } => permission.as_deref().is_some_and(|offer| {
+                Some(offer) == meta.permissions.as_deref()
+                    && offer.choices.iter().any(|c| c.id == id.raw())
+            }),
             Self::Agent { name, .. } => listed_commands(meta).any(|c| c.name == name.raw()),
             Self::Choice {
                 command,
@@ -1107,7 +1600,11 @@ pub(crate) fn incomplete(run: &Run, text: &str, meta: &SessionMeta) -> bool {
         }
         Run::Refuse(Refusal::NoChoice(..)) => true,
         // A bare setting is a complete request for choices, even after Escape.
-        Run::Fill(_) | Run::Refuse(_) | Run::NewConversation | Run::SetConfig { .. } => false,
+        Run::Fill(_)
+        | Run::Refuse(_)
+        | Run::NewConversation
+        | Run::SetConfig { .. }
+        | Run::Permission { .. } => false,
     }
 }
 
@@ -1146,6 +1643,9 @@ pub(crate) struct Shown {
     pub(crate) entries: Vec<Entry>,
     pub(super) highlighted: Option<Highlight>,
     children: Vec<usize>,
+    launch_bypass: bool,
+    permission_warning: bool,
+    permission_available: bool,
     note: Option<HostSentence>,
 }
 
@@ -1171,20 +1671,39 @@ impl Shown {
     /// leave the highlight empty, even with a built-in of exactly the same name.
     fn filtered(catalog: &Catalog, draft: &Kept, query: Query<'_>) -> Option<Self> {
         let entries = catalog.matching(query);
-        if entries.is_empty() {
+        // An empty permission filter result still needs the evidence
+        // and Escape affordance, but has no actionable default.
+        let permission = matches!(
+            query,
+            Query::Choices {
+                command: Builtin::Permission,
+                ..
+            }
+        )
+        .then(|| catalog.choices.iter().find_map(Entry::permission_offer))
+        .flatten();
+        if entries.is_empty() && permission.is_none() {
             return None;
         }
         let highlighted = match draft.kind.highlight(query) {
             Some(pick) => entries.iter().position(|row| row.same_action(pick)),
+            None if entries.is_empty() => None,
             None => Some(default_highlight(query, &entries)),
         };
         Some(Self {
             draft: draft.text.clone(),
             children: child_indexes(&entries),
-            note: catalog
-                .note
-                .clone()
-                .filter(|_| matches!(query, Query::Choices { .. })),
+            launch_bypass: permission.is_some_and(|offer| offer.summary.launch_bypass),
+            permission_warning: permission.is_some_and(warn_about_permissions),
+            permission_available: permission.is_some_and(permission_available),
+            note: match query {
+                Query::Choices {
+                    command: Builtin::Permission,
+                    ..
+                } => permission.map(permission_note),
+                Query::Choices { .. } => catalog.note.clone(),
+                _ => None,
+            },
             entries,
             highlighted: highlighted.map(Highlight::Ordinary),
         })
@@ -1220,6 +1739,24 @@ pub(crate) enum Target {
 }
 
 impl Slash {
+    /// Check the frozen catalog even when the filter hid every row. An offer
+    /// can also expire while the user is still typing the command word.
+    pub(super) fn obsolete_permissions(&self, meta: &SessionMeta) -> bool {
+        matches!(
+            self.draft.kind.query(&self.draft.text),
+            Some(Query::Choices {
+                command: Builtin::Permission,
+                ..
+            })
+        ) && self.opening.as_ref().is_some_and(|menu| {
+            menu.catalog
+                .choices
+                .iter()
+                .find_map(Entry::permission_offer)
+                != meta.permissions.as_deref()
+        })
+    }
+
     /// Escape and an outside press can take the layer away before the next render.
     pub(crate) fn is_open(&self, window: &Window, cx: &App) -> bool {
         self.opening
@@ -1243,6 +1780,10 @@ impl Slash {
         let tracker = anchor.track();
         self.anchor = Some(anchor);
         tracker
+    }
+
+    pub(super) fn anchor_width(&self) -> Option<Pixels> {
+        Some(self.anchor.as_ref()?.drawn_bounds()?.size.width)
     }
 
     pub(crate) fn lacks_room(&self, window: &Window) -> bool {
@@ -1287,6 +1828,7 @@ impl Slash {
             return;
         };
         if self.is_open(window, cx)
+            && !self.obsolete_permissions(meta)
             && let Some(menu) = &mut self.opening
             && let Some(shown) = Shown::filtered(&menu.catalog, &self.draft, query)
         {
@@ -1511,6 +2053,7 @@ impl Slash {
     pub(crate) fn target(
         &mut self,
         click: Option<&Entry>,
+        completing: bool,
         window: &Window,
         cx: &mut Context<DirectAgentView>,
     ) -> Option<Target> {
@@ -1552,8 +2095,12 @@ impl Slash {
             return Some(Target::Unhighlighted);
         };
         // An arrow can pick a row and the user can then scroll it away.
-        // That pick still runs (R-P2EH0). Tab writes a new draft instead.
-        if !matches!(shown.highlighted, Some(Highlight::Arrow(_))) {
+        // Only ordinary settings keep that shortcut (R-P2EH0).
+        // Permission choices need a visible warning even after an arrow.
+        // Tab can only edit the draft. The next Enter still needs to
+        // see that completed text and the same fully disclosed choice.
+        let permission = !completing && row.permission_offer().is_some();
+        if permission || !matches!(shown.highlighted, Some(Highlight::Arrow(_))) {
             // A fast key after typing can have only its own draw (R-5NHH8).
             // After a wheel scroll, check both it and the last shown frame.
             let id = row_id(row);
@@ -1564,7 +2111,13 @@ impl Slash {
                     .is_some_and(|entry| entry.same_action(row))
                     && frame.in_view.contains(&id)
             };
-            if seen.is_some_and(|frame| !visible(frame))
+            if (permission
+                && (seen.is_none()
+                    || !self.drawn_rows_shown()
+                    || frames.moved.get().is_some_and(|at| {
+                        cx.background_executor().now().saturating_duration_since(at) < ASK_GUARD
+                    })))
+                || seen.is_some_and(|frame| !visible(frame))
                 || frames
                     .drawn
                     .borrow()
@@ -1646,23 +2199,30 @@ const IN_VIEW_SLACK: f32 = 0.5;
 
 impl Frame {
     /// A row taller than the viewport can't be made wholly visible. In that
-    /// case scrolling it to the top is enough to let the user choose it.
+    /// case scrolling it to the top suffices only for ordinary choices.
+    /// Permission changes need the entire disclosure on screen.
     fn laid_out(rows: Rc<Shown>, frames: &MenuFrames) -> Self {
         let scroll = &frames.scroll;
         let viewport = scroll.bounds();
         let offset = scroll.offset().y;
         let slack = px(IN_VIEW_SLACK);
-        let whole = |bounds: Bounds<Pixels>| {
+        let whole = |entry: &Entry, bounds: Bounds<Pixels>| {
             let top = bounds.top() + offset;
             top >= viewport.top() - slack
                 && (bounds.bottom() + offset <= viewport.bottom() + slack
-                    || (bounds.size.height > viewport.size.height && top < viewport.bottom()))
+                    || (entry.permission_offer().is_none()
+                        && bounds.size.height > viewport.size.height
+                        && top < viewport.bottom()))
         };
         let in_view = rows
             .entries
             .iter()
             .zip(&rows.children)
-            .filter(|(_, child)| scroll.bounds_for_item(**child).is_some_and(whole))
+            .filter(|(entry, child)| {
+                scroll
+                    .bounds_for_item(**child)
+                    .is_some_and(|b| whole(entry, b))
+            })
             .map(|(entry, _)| row_id(entry))
             .collect();
         Self {
@@ -1775,15 +2335,22 @@ impl SlashMenu {
 }
 
 impl Render for SlashMenu {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(view) = self.view.upgrade() else {
             return div().into_any_element();
         };
         let Some(shown) = view.read(cx).slash_shown(cx) else {
             return div().into_any_element();
         };
+        let permission = shown.entries.is_empty()
+            || shown
+                .entries
+                .first()
+                .and_then(Entry::permission_offer)
+                .is_some();
         let connection = view.read(cx).connection();
         let agent = view.read(cx).slash_agent();
+        let palette = theme::palette(cx);
         let surface = layers::surface(cx).on_children_prepainted(self.recorder(shown.clone()));
         // Where not one row fits above the anchor the layer manager draws none of this ([`MENU_MIN_ROOM`]); where it
         // fits, it caps the height to the room. Both against the frame being drawn, so nothing here measures.
@@ -1795,9 +2362,25 @@ impl Render for SlashMenu {
             .flex()
             .flex_col()
             .gap(px(ROW_GAP))
-            .p(px(MENU_PAD))
-            .w(px(MENU_WIDTH))
-            .max_h(px(MENU_MAX_HEIGHT))
+            .p(px(if permission { 12. } else { MENU_PAD }))
+            .when(permission, |el| {
+                el.ml(px(8.))
+                    .rounded(px(8.))
+                    .when(palette.dark, |el| el.bg(theme::color(palette.bg_1)))
+            })
+            .w(if permission {
+                px(390.).min(
+                    (view
+                        .read(cx)
+                        .slash_width()
+                        .unwrap_or(window.viewport_size().width)
+                        - px(16.))
+                    .max(px(0.)),
+                )
+            } else {
+                px(MENU_WIDTH)
+            })
+            .max_h(px(if permission { 460. } else { MENU_MAX_HEIGHT }))
             // Shrinkable below its rows' height, so the layer manager's cap to the room above the anchor
             // (`Anchor::capped_to_room_above`) shortens the list, which then scrolls, rather than being cut off. The
             // cap clips nothing outside this surface, so its drop shadow is drawn at every height.
@@ -1820,8 +2403,29 @@ impl Render for SlashMenu {
             let _ = pressing.update(cx, |view, cx| view.press_slash_menu(&drawn_in, window, cx));
         });
         // Each run of rows of one origin under its quiet header ([`heading_before`]), which [`child_indexes`] counts.
-        let palette = theme::palette(cx);
         let mut children: Vec<AnyElement> = Vec::with_capacity(shown.entries.len() + 2);
+        if permission {
+            children.push(
+                div()
+                    .flex_none()
+                    .px(px(8.))
+                    .font_weight(FontWeight::BOLD)
+                    .child(permission_title(agent))
+                    .when(shown.launch_bypass, |title| {
+                        title.child(bypass_warning(palette))
+                    })
+                    .into_any_element(),
+            );
+        }
+        if shown.entries.is_empty() {
+            children.push(
+                div()
+                    .flex_none()
+                    .px(px(8.))
+                    .child("No matching mode. Edit the name or press Esc.")
+                    .into_any_element(),
+            );
+        }
         for (index, entry) in shown.entries.iter().enumerate() {
             if let Some(origin) = heading_before(&shown.entries, index) {
                 children.push(heading(origin, agent, palette));
@@ -1839,11 +2443,32 @@ impl Render for SlashMenu {
                     .role(Role::Label)
                     .aria_label(note.accessible_name())
                     .flex_none()
-                    .w(px(TEXT_WIDTH))
+                    .when(!permission, |d| d.w(px(TEXT_WIDTH)))
+                    .when(permission, |d| {
+                        d.border_t_1()
+                            .border_color(theme::color(palette.border))
+                            .pt(px(7.))
+                    })
                     .mx(px(8.))
                     .text_size(metrics::TEXT_SM)
-                    .text_color(theme::color(palette.fg_dim))
+                    .text_color(theme::color(if shown.permission_warning {
+                        palette.warn
+                    } else {
+                        palette.fg_dim
+                    }))
                     .child(note.clone().named_by_parent())
+                    .when(
+                        shown.permission_available && !shown.entries.is_empty(),
+                        |d| {
+                            d.child(permission_keys(
+                                palette,
+                                true,
+                                shown.selected().is_some_and(|entry| {
+                                    view.read(cx).permission_enter_selects(entry)
+                                }),
+                            ))
+                        },
+                    )
                     .into_any_element(),
             );
         }
@@ -1988,7 +2613,12 @@ fn row(
                 choice,
                 name,
             );
-            (choice_words(words, choice, name), HoverHelp::sentence(help))
+            (
+                entry
+                    .permission_words(words.clone())
+                    .unwrap_or_else(|| choice_words(words, choice, name)),
+                HoverHelp::sentence(help),
+            )
         }
     };
     let origin = entry.origin();
@@ -2015,43 +2645,48 @@ fn row(
         label = label.prepend_text(origin_prefix(agent.name(origin)));
     }
     let label = label.accessible_name();
-    let content = match origin {
-        Some(origin) => {
-            let (icon, ink) = agent.mark(origin, selected, palette);
-            div()
+    let content = if let Some(content) = entry.permission_content(palette, selected) {
+        div().w_full().child(content)
+    } else {
+        match origin {
+            Some(origin) => {
+                let (icon, ink) = agent.mark(origin, selected, palette);
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(PART_GAP))
+                    .child(command_glyph(icon, ink))
+                    .child(
+                        div()
+                            .flex_none()
+                            .w(px(COMMAND_TEXT_WIDTH))
+                            .truncate()
+                            .child(words.named_by_parent()),
+                    )
+                    .child(pill_slot(
+                        ORIGIN_WIDTH,
+                        row_pill(origin_pill_id(&id), agent.name(origin), selected, palette),
+                    ))
+            }
+            None => div()
                 .flex()
                 .items_center()
                 .gap(px(PART_GAP))
-                .child(command_glyph(icon, ink))
                 .child(
                     div()
                         .flex_none()
-                        .w(px(COMMAND_TEXT_WIDTH))
-                        .truncate()
+                        .w(px(width))
+                        .when(entry.permission_offer().is_none(), |el| el.truncate())
                         .child(words.named_by_parent()),
                 )
-                .child(pill_slot(
-                    ORIGIN_WIDTH,
-                    row_pill(origin_pill_id(&id), agent.name(origin), selected, palette),
-                ))
+                .children(pills),
         }
-        None => div()
-            .flex()
-            .items_center()
-            .gap(px(PART_GAP))
-            .child(
-                div()
-                    .flex_none()
-                    .w(px(width))
-                    .truncate()
-                    .child(words.named_by_parent()),
-            )
-            .children(pills),
     };
     let view = view.clone();
     OptionRow::new(id, label, help, Role::ListBoxOption)
         .in_popover()
         .compact()
+        .disabled(entry.permission_disabled())
         .selected(selected)
         .child(content)
         .on_click(move |_, window, cx| {

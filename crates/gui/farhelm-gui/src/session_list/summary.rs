@@ -9,8 +9,8 @@
 //! - **A header**: the title, bold and cut at eight lines, with the status beside it (a live status's mark and word,
 //!   or an ended status's word alone, `Exited` without its code, since the card is no place for a long failure message
 //!   to crowd out the title), and under them the agent line: the agent, its stored permission and the choices it set
-//!   explicitly (`Codex · Guarded · Model: gpt-6 · Effort: High`), or a command's program, then `, YOLO observed` when
-//!   the shield has observed evidence: a status line, or a direct agent's protocol evidence ([`agent_line`]). A stale
+//!   explicitly (`Codex · Guarded · Model: gpt-6 · Effort: High`), or a command's program. Direct agents add permission
+//!   evidence as a separate field. A terminal's status line can add `, YOLO observed` ([`agent_line`]). A stale
 //!   row's status is grey and still, as on its row.
 //! - **The facts**, each under its label and only when the session has it ([`Fact`]): Host (the host's mark in its own
 //!   color, never the selected row's inverse ink, and the helm's full name for it), Checkout (the repository and the
@@ -248,11 +248,12 @@ impl Summary {
 /// launcher does (`Claude`, not the row's `Claude Code`), its effective saved permission and the
 /// choices it set explicitly before the permission (its model, effort and a retired container, as the launcher's
 /// recent setups name them, [`explicit_before_permissions`]), joined by ` · `. Any
-/// other launch names the program its recorded command line runs, in the monospace face. Then `, YOLO observed` when
+/// other launch names the program its recorded command line runs, in the monospace face. Append `YOLO observed` when
 /// the supervisor observed a mode without checks (the agent's status line, or a direct agent's protocol evidence: a
 /// reported switch, or one Farhelm never received confirmation of, R-3CZP5), even for a launch that was YOLO already:
 /// seeing a mode and choosing it are different facts. The launch facts before it stay, so a Guarded launch that
-/// switched reads `… · Guarded …, YOLO observed`. The actions menu's header describes only the stored launch; this line is where the
+/// switched reads `… · Guarded · YOLO observed` for a direct agent. A terminal keeps the comma before the observation.
+/// The actions menu's header describes only the stored launch. This line is where the
 /// observation shows besides the shield.
 pub(crate) fn agent_line(
     id: SharedString,
@@ -294,7 +295,14 @@ pub(crate) fn agent_line(
             )));
         }
     }
-    if observed_yolo(launch, row.info.screen_yolo).is_some() {
+    if let Some(reason) = crate::permission::direct_evidence(
+        launch,
+        row.info.screen_yolo,
+        row.info.permission_summary,
+        row.stale || row.info.unknown_authoritative,
+    ) {
+        line = line.text(" · ").text(reason);
+    } else if observed_yolo(launch, row.info.screen_yolo).is_some() {
         line = line.text(", YOLO observed");
     }
     line

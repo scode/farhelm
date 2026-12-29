@@ -1,0 +1,63 @@
+{
+  "snapshot": {
+    "conversation": 0,
+    "meta": {
+      "config_options": [
+        {
+          "category": "model",
+          "choices": [],
+          "current": "first",
+          "id": "model",
+          "name": "Model"
+        },
+        {
+          "category": "effort",
+          "choices": [],
+          "current": "low",
+          "id": "effort",
+          "name": "Effort"
+        }
+      ],
+      "context": {
+        "size": 100000,
+        "used": 42000
+      },
+      "current_mode": "Guarded",
+      "mid_turn_behavior": "steer",
+      "modes": [
+        {
+          "id": "Guarded",
+          "name": "Guarded"
+        }
+      ]
+    },
+    "phase": "ready",
+    "queued_prompts": [
+      {
+        "checkpoint_bytes": 66,
+        "prompt_id": "held",
+        "text": "go"
+      }
+    ],
+    "run": "unknown",
+    "t": "snapshot",
+    "transcript": [
+      {
+        "started_at_ms": 1000,
+        "t": "turn_started",
+        "turn": 1
+      },
+      {
+        "prompt_id": "switch",
+        "t": "user_prompt",
+        "text": "go"
+      }
+    ],
+    "turn": {
+      "started_at_ms": 1000,
+      "turn": 1,
+      "uncertain": false
+    }
+  },
+  "status": "CoreStatus { run_id: None, phase: Ready, turn: Some(ActiveTurn { turn: 1, started_at_ms: 1000, uncertain: false }), waiting: false, exit: None, error: None, last_activity_ms: 1200, conversation: Some(\"019435b7-ae5c-7be2-b081-dc2e37731aa7\"), yolo_latched: false, ended_before_opening: false, restart_settling: false, has_background_work: false, background_work_unknown: false }"
+}

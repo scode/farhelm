@@ -17,7 +17,7 @@ pub(super) struct Controls {
     fields: Vec<Builtin>,
     selected: Option<Builtin>,
     area: Option<Anchor>,
-    anchors: [Option<Anchor>; 2],
+    anchors: [Option<Anchor>; 3],
     /// A single move can enter the panel before the strip reports its leave.
     hovered: Option<(Builtin, bool)>,
     dismissed: Rc<Cell<Option<Builtin>>>,
@@ -53,6 +53,7 @@ fn slot(command: Builtin) -> usize {
     match command {
         Builtin::Model => 0,
         Builtin::Effort => 1,
+        Builtin::Permission => 2,
         Builtin::Clear => unreachable!(),
     }
 }
@@ -64,7 +65,7 @@ impl Controls {
             fields: Vec::new(),
             selected: None,
             area: None,
-            anchors: [None, None],
+            anchors: [None, None, None],
             hovered: None,
             dismissed: Rc::default(),
             dragging: Rc::default(),
@@ -128,7 +129,7 @@ pub(super) struct Targets {
     fields: Vec<Builtin>,
     active: Option<Builtin>,
     expanded: Option<Builtin>,
-    anchors: [Option<Anchor>; 2],
+    anchors: [Option<Anchor>; 3],
 }
 
 impl Targets {
@@ -206,12 +207,11 @@ impl Targets {
                     return;
                 }
                 if matches!(k, "left" | "right") {
-                    controls.selected = controls
-                        .fields
-                        .iter()
-                        .copied()
-                        .find(|c| *c != command)
-                        .or(Some(command));
+                    let count = controls.fields.len();
+                    let step = if k == "left" { count - 1 } else { 1 };
+                    if let Some(i) = controls.fields.iter().position(|field| *field == command) {
+                        controls.selected = Some(controls.fields[(i + step) % count]);
+                    }
                     v.close_settings(false, window, cx);
                     cx.notify();
                 } else {
@@ -243,8 +243,9 @@ impl DirectAgentView {
         if self.settings_available(window, cx) {
             let meta = self.transcript.meta();
             let selection = slash::Selection::from_meta(meta, self.transcript.turn().is_none());
-            for field in [Builtin::Model, Builtin::Effort] {
+            for field in [Builtin::Model, Builtin::Effort, Builtin::Permission] {
                 let present = match (field, selection) {
+                    (Builtin::Permission, _) => meta.permissions.is_some(),
                     (Builtin::Effort, Some(pick)) => pick.effort.is_some(),
                     (Builtin::Model, Some(pick)) if pick.model.is_some() => true,
                     _ => slash::option_for(field, meta).is_some(),
@@ -425,10 +426,11 @@ impl DirectAgentView {
             self.transcript.meta(),
             self.transcript.turn().is_none(),
         );
-        let width = px(if command == Builtin::Model {
-            298.
-        } else {
-            252.
+        let width = px(match command {
+            Builtin::Model => 298.,
+            Builtin::Effort => 252.,
+            Builtin::Permission => 390.,
+            Builtin::Clear => unreachable!(),
         });
         let anchor = area.aligned_over(pair.clone(), self.scroll.clone(), width);
         if anchor.lacks_room_above(window) {
@@ -521,6 +523,9 @@ struct Panel {
     stops: Vec<FocusHandle>,
     scroll: ScrollHandle,
     frame: Rc<RefCell<ActionFrame<Placement>>>,
+    /// An arrow can move focus without changing the layout. Geometry
+    /// alone cannot tell whether the user saw this highlight.
+    shown_focus: Rc<Cell<Option<usize>>>,
     pressed: Option<(usize, Point<Pixels>)>,
     last_bottom: Rc<Cell<Option<Pixels>>>,
     moved: Rc<Cell<Option<Instant>>>,
@@ -548,6 +553,7 @@ impl Panel {
             stops,
             scroll: ScrollHandle::new(),
             frame: Rc::default(),
+            shown_focus: Rc::default(),
             pressed: None,
             last_bottom: Rc::default(),
             moved: Rc::default(),
@@ -588,7 +594,8 @@ impl Panel {
     }
 
     /// A held press cannot follow a scroll or a moving activity line. Like
-    /// slash rows, a row taller than the viewport can be picked at its top.
+    /// slash rows, an ordinary setting can be picked at its top. For
+    /// permissions the entire warning must fit before activation.
     fn visible(&self, index: usize, cx: &App) -> bool {
         let scroll = &self.scroll;
         let viewport = scroll.bounds();
@@ -603,7 +610,9 @@ impl Panel {
             cx.background_executor().now().saturating_duration_since(at) >= ASK_GUARD
         }) && top >= viewport.top() - px(0.5)
             && (row.bottom() + offset.y <= viewport.bottom() + px(0.5)
-                || (row.size.height > viewport.size.height && top < viewport.bottom()))
+                || (self.command != Builtin::Permission
+                    && row.size.height > viewport.size.height
+                    && top < viewport.bottom()))
     }
 
     /// Check the opening, attachment and live choice again, even for a
@@ -611,6 +620,13 @@ impl Panel {
     fn pick(&mut self, index: usize, pointer: bool, window: &mut Window, cx: &mut Context<Self>) {
         let this = cx.entity();
         let row = self.rows[index].clone();
+        if self.command == Builtin::Permission
+            && (!self.visible(index, cx) || (!pointer && self.shown_focus.get() != Some(index)))
+        {
+            self.scroll.scroll_to_item(index + 1);
+            cx.notify();
+            return;
+        }
         let _ = self.owner.update(cx, |v, cx| {
             let Some(menu) = &v.settings_menu.opening else {
                 return;
@@ -636,16 +652,29 @@ impl Panel {
                 v.close_settings(true, window, cx);
                 return;
             }
-            let Run::SetConfig { option_id, value } = row.run(v.transcript.meta()) else {
-                return;
-            };
+            let run = row.run(v.transcript.meta());
             let mark = focus::Mark::take(cx);
             v.close_settings(false, window, cx);
-            if v.dispatch_command(
-                Some(DirectAgentInput::SetConfigOption { option_id, value }),
-                cx,
-            ) && let Some(editor) = v.composer_focus(cx)
-            {
+            let sent = match run {
+                Run::Permission { binding, id } => {
+                    v.change_permission(binding, id, false, window, cx)
+                }
+                Run::Refuse(reason @ slash::Refusal::PermissionUnavailable(_)) => {
+                    v.refusal = Some(ViewRefusal::Slash(reason));
+                    cx.notify();
+                    false
+                }
+                Run::SetConfig { option_id, value } => v.dispatch_command(
+                    Some(DirectAgentInput::SetConfigOption { option_id, value }),
+                    cx,
+                ),
+                _ => {
+                    v.refusal = Some(ViewRefusal::Static(PICK_WITHDRAWN_TEXT));
+                    cx.notify();
+                    false
+                }
+            };
+            if sent && let Some(editor) = v.composer_focus(cx) {
                 focus::focus_control(&editor, &mark, window, cx)
             }
         });
@@ -675,6 +704,7 @@ impl Panel {
         let palette = theme::palette(cx);
         let selected = self.stops.get(index);
         let lit = selected.is_some_and(|s| s.is_focused(window));
+        let disabled = entry.permission_disabled();
         let key = format!("strip-{}", slash::row_id(entry));
         let label = HostSentence::new(format!("setting-label-{key}"));
         let duplicate = self
@@ -682,7 +712,9 @@ impl Panel {
             .iter()
             .enumerate()
             .any(|(i, row)| i != index && matches!(row,Entry::Choice{name:n,..} if n==name));
-        let label = if duplicate || name.raw().trim().is_empty() {
+        let label = if let Some(words) = entry.permission_words(label.clone()) {
+            words
+        } else if duplicate || name.raw().trim().is_empty() {
             slash::choice_words(label, id, name)
         } else {
             label.host(name)
@@ -708,7 +740,11 @@ impl Panel {
             .id(ElementId::Name(key.into()))
             .debug_selector(move || format!("prompt-setting-choice-{index}"))
             .role(Role::MenuItem)
-            .aria_label(label.clone().text(format!(" {status}")).accessible_name())
+            .aria_label(if status.is_empty() {
+                label.clone().accessible_name()
+            } else {
+                label.clone().text(" · ").text(status).accessible_name()
+            })
             .flex()
             .flex_row()
             .flex_none()
@@ -720,30 +756,39 @@ impl Panel {
             .line_height(px(17.))
             .font_weight(gpui::FontWeight::SEMIBOLD)
             .rounded(px(5.))
-            .cursor_pointer()
-            .when(lit, |r| r.bg(theme::color(palette.control_hover)))
-            .hover(|r| r.bg(theme::color(palette.control_hover)))
-            .child(
-                div()
-                    .flex_none()
-                    .w(px(14.))
-                    .text_color(theme::color(ink))
-                    .child(symbol),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .font_family(TERMINAL_FONT)
-                    .child(label.named_by_parent()),
-            )
-            .child(
-                div()
-                    .flex_none()
-                    .text_size(px(11.))
-                    .text_color(theme::color(ink))
-                    .child(status),
-            )
+            .aria_disabled(disabled)
+            .when(disabled, |r| r.opacity(0.65))
+            .when(!disabled, |r| {
+                r.cursor_pointer()
+                    .when(lit, |r| r.bg(theme::color(palette.control_hover)))
+                    .hover(|r| r.bg(theme::color(palette.control_hover)))
+            })
+            .map(|row| {
+                if let Some(content) = entry.permission_content(palette, false) {
+                    return row.child(content);
+                }
+                row.child(
+                    div()
+                        .flex_none()
+                        .w(px(14.))
+                        .text_color(theme::color(ink))
+                        .child(symbol),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .font_family(TERMINAL_FONT)
+                        .child(label.named_by_parent()),
+                )
+                .child(
+                    div()
+                        .flex_none()
+                        .text_size(px(11.))
+                        .text_color(theme::color(ink))
+                        .child(status),
+                )
+            })
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |panel, event: &MouseDownEvent, window, cx| {
@@ -752,6 +797,15 @@ impl Panel {
                         .then_some((index, event.position));
                 }),
             );
+        // Keep the focus stop for Escape and keyboard scrolling while the
+        // choices explain a temporary refusal. A press cannot activate them.
+        if disabled {
+            return row
+                .when_some(selected, |r, stop| {
+                    focus::track_button(r, stop, OnPress::KeepControl, keyboard_choice())
+                })
+                .into_any_element();
+        }
         let row = crate::components::activate_on_click(
             row,
             Some(Rc::new(cx.listener(
@@ -799,6 +853,9 @@ impl Render for Panel {
         let meta = v.transcript.meta();
         let steers = v.steers();
         let header = match self.command {
+            Builtin::Permission => {
+                HostSentence::new("prompt-setting-title").text(slash::permission_title(v.agent))
+            }
             Builtin::Model => HostSentence::new("prompt-setting-title")
                 .text("Model · ")
                 .text(v.agent.short_name().unwrap_or("Agent")),
@@ -847,7 +904,10 @@ impl Render for Panel {
         if steers && !self.rows.is_empty() {
             hint.push_str(" Steering keeps the current settings. Your pick applies to the next new turn, including a queued prompt. Restart or a successful /clear discards an unsent pick.")
         }
-        let mut note = HostSentence::new("prompt-setting-help").text(hint);
+        let mut note = match (self.command, meta.permissions.as_deref()) {
+            (Builtin::Permission, Some(offer)) => slash::permission_note(offer),
+            _ => HostSentence::new("prompt-setting-help").text(hint),
+        };
         if !separate_current
             && meta.unverified.is_none()
             && let Some(option) = slash::option_for(self.command, meta)
@@ -866,6 +926,11 @@ impl Render for Panel {
         let bottom = self.last_bottom.clone();
         let moved = self.moved.clone();
         let count = self.rows.len();
+        if field == Builtin::Permission {
+            let focus = self.stops.iter().position(|stop| stop.is_focused(window));
+            let shown = self.shown_focus.clone();
+            crate::prompt::when_shown(window, move |_, _| shown.set(focus));
+        }
         let list = layers::surface(cx)
             .on_children_prepainted(move |_, window, _| {
                 let placement = Placement::read(&scroll, count);
@@ -914,6 +979,14 @@ impl Render for Panel {
                     .font_weight(gpui::FontWeight::BOLD)
                     .text_color(theme::color(palette.fg_0))
                     .child(header)
+                    .when(
+                        field == Builtin::Permission
+                            && meta
+                                .permissions
+                                .as_ref()
+                                .is_some_and(|offer| offer.summary.launch_bypass),
+                        |title| title.child(slash::bypass_warning(palette)),
+                    )
                     .when(separate_current, |title| {
                         title.child(
                             div()
@@ -938,13 +1011,40 @@ impl Render for Panel {
                 div()
                     .flex_none()
                     .id("setting-menu-note")
+                    .when(field == Builtin::Permission, |d| {
+                        d.text_size(theme::metrics::TEXT_SM)
+                    })
                     .mt(px(8.))
                     .px(px(7.))
                     .pt(px(9.))
                     .border_t_1()
                     .border_color(theme::color(palette.border))
-                    .text_color(theme::color(palette.fg_dim))
-                    .child(note),
+                    .text_color(theme::color(
+                        if field == Builtin::Permission
+                            && meta
+                                .permissions
+                                .as_deref()
+                                .is_some_and(slash::warn_about_permissions)
+                        {
+                            palette.warn
+                        } else {
+                            palette.fg_dim
+                        },
+                    ))
+                    .child(note)
+                    .when(
+                        field == Builtin::Permission
+                            && meta.permissions.as_ref().is_some_and(|offer| {
+                                slash::permission_available(offer) && !offer.choices.is_empty()
+                            }),
+                        |d| {
+                            d.child(slash::permission_keys(
+                                palette,
+                                false,
+                                !self.stops.is_empty(),
+                            ))
+                        },
+                    ),
             );
         if self.rows.is_empty()
             && let Some(stop) = self.stops.first()

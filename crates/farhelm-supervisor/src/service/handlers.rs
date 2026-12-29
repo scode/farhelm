@@ -724,6 +724,7 @@ enum LifecycleMutation {
     Stop,
     Restart,
     InspectResumeGoal,
+    ChangePermission,
     Prompt,
 }
 
@@ -737,6 +738,9 @@ impl LifecycleMutation {
             Self::Restart => format!(
                 "the session restart task failed, so it is unknown whether the old agent was stopped or a new one started: {join}"
             ),
+            Self::ChangePermission => {
+                format!("the permission change could not be confirmed: {join}")
+            }
             Self::Prompt => {
                 format!("the prompt delivery task failed, so delivery may be partial: {join}")
             }
@@ -2598,6 +2602,102 @@ struct RestartSessionRequest {
     expected_launch: Option<SessionLaunch>,
 }
 
+/// The command channel has no reason to open another viewer. Resolve
+/// the main attachment only on the connection that owns it, and perform
+/// admission before takeover can replace it. Never await the receipt here.
+async fn with_permission_viewer<T>(
+    sup: &Supervisor,
+    tx: &mpsc::Sender<Frame>,
+    session: &str,
+    check: impl FnOnce(&super::direct_stream::DirectInput) -> Result<T, String>,
+) -> Result<T, String> {
+    let key = AttachmentKey::new(session, TerminalId::Agent);
+    let attachments = sup.attachments.lock().await;
+    if let Some(active) = attachments.get(&key)
+        && active.notify.same_channel(tx)
+        && let AttachInput::Direct(input) = &active.input
+    {
+        return check(input);
+    }
+    Err("This window is no longer connected to the session. Reopen the session.".into())
+}
+
+/// Admission transfers responsibility to the runtime. A disconnected
+/// caller can lose its receipt, but cannot cancel a checkpoint or cause
+/// a replacement session to be reported as the origin of that receipt.
+async fn handle_permission_change(
+    sup: &Arc<Supervisor>,
+    tx: &mpsc::Sender<Frame>,
+    tasks: &mut tokio::task::JoinSet<()>,
+    req_id: u64,
+    session_id: String,
+    change: farhelm_proto::direct_agent::permissions::PermissionChange,
+) {
+    let Some(permit) = admit_or_refuse(&sup.admission, tx, req_id).await else {
+        return;
+    };
+    let sup = Arc::clone(sup);
+    let waiter = tx.clone();
+    let tx = tx.clone();
+    let mutation = tokio::spawn(async move {
+        let _permit = permit;
+        if let Some(panic) = sup.seams.faults.lifecycle_mutation_panic() {
+            panic();
+        }
+        let request = change.request;
+        let Some(entry) = sup.sessions.lock().await.get(&session_id).cloned() else {
+            return reply_error(&tx, req_id, ErrorKind::NotFound, "The session closed.").await;
+        };
+        let receipt = with_permission_viewer(&sup, &tx, &session_id, |input| {
+            input.change_permission(change)
+        })
+        .await;
+        let receipt = match receipt {
+            Ok(receipt) => receipt,
+            Err(reason) => return reply_error(&tx, req_id, ErrorKind::Conflict, reason).await,
+        };
+        // A stalled host must not occupy an admission slot indefinitely.
+        // Timing out abandons only this reply. The runtime still owns the
+        // change and its checkpoint, so the client must consult live state.
+        let saved = matches!(
+            tokio::time::timeout(Duration::from_secs(30), receipt).await,
+            Ok(Ok(()))
+        );
+        // A rename replaces the entry while retaining the run. Return
+        // the new name without crediting a replacement run for the save.
+        let current = sup.sessions.lock().await.get(&session_id).cloned();
+        let Some(entry) = current.filter(|now| saved && now.generation == entry.generation) else {
+            return reply_error(
+                &tx,
+                req_id,
+                ErrorKind::Conflict,
+                "Farhelm couldn't confirm the change. Check Permissions.",
+            )
+            .await;
+        };
+        match session_info_now(&sup, &entry).await {
+            Ok(session) => {
+                send_reply(
+                    &tx,
+                    &ControlMsg::PermissionRecorded {
+                        req_id,
+                        request,
+                        session,
+                    },
+                )
+                .await
+            }
+            Err(error) => reply_failure(&tx, req_id, &error).await,
+        }
+    });
+    tasks.spawn(wait_for_mutation_reply(
+        mutation,
+        waiter,
+        req_id,
+        LifecycleMutation::ChangePermission,
+    ));
+}
+
 /// Snapshot authoritative target facts for an approval card. Any attachment
 /// this supervisor holds for the session counts, terminal tabs included: the
 /// supervisor's attachment table is the authority on which terminals are held,
@@ -3290,6 +3390,31 @@ pub(crate) async fn handle_control(sup: &Arc<Supervisor>, msg: ControlMsg, ctx: 
                 LifecycleMutation::InspectResumeGoal,
             ));
         }
+        ControlMsg::ReadPermissionOffer {
+            req_id,
+            session_id,
+            binding,
+        } => {
+            let owner = Arc::clone(sup);
+            spawn_admitted(&sup.admission, ctx.tasks, ctx.tx, req_id, |tx| async move {
+                match with_permission_viewer(&owner, &tx, &session_id, |input| {
+                    input.permission_offer(binding)
+                })
+                .await
+                {
+                    Ok(offer) => {
+                        send_reply(&tx, &ControlMsg::PermissionOffered { req_id, offer }).await
+                    }
+                    Err(reason) => reply_error(&tx, req_id, ErrorKind::Conflict, reason).await,
+                }
+            })
+            .await;
+        }
+        ControlMsg::ChangePermission {
+            req_id,
+            session_id,
+            change,
+        } => handle_permission_change(sup, ctx.tx, ctx.tasks, req_id, session_id, change).await,
         ControlMsg::PromptTargetInfo { req_id, session_id } => {
             handle_prompt_target_info(sup, ctx.tx, ctx.tasks, req_id, session_id).await
         }
@@ -3767,6 +3892,8 @@ pub(crate) async fn handle_control(sup: &Arc<Supervisor>, msg: ControlMsg, ctx: 
         | ControlMsg::SessionDeletedOrSealed { .. }
         | ControlMsg::ResumeGoalInspected { .. }
         | ControlMsg::SessionRestarted { .. }
+        | ControlMsg::PermissionOffered { .. }
+        | ControlMsg::PermissionRecorded { .. }
         | ControlMsg::PromptTarget { .. }
         | ControlMsg::SessionPrompted { .. }
         | ControlMsg::SessionRenamed { .. }
@@ -4703,6 +4830,109 @@ mod tests {
             .expect("a message within the wait")
             .expect("the queue is open");
         parse_control(&frame).expect("a control message")
+    }
+
+    /// Possession of the exact binding is insufficient on a different
+    /// connection. Try the nonowner first so revision consumption cannot
+    /// mask an ownership bug. A lost receipt must never look like success.
+    #[farhelm_testtrace::test]
+    async fn permission_commands_require_the_viewers_connection_and_save() {
+        use crate::direct_agent::runtime::tests::{finish_permission_save, permission_runtime};
+        use crate::service::direct_stream::DirectInput;
+        use farhelm_proto::direct_agent::permissions::{PermissionChange, PermissionTarget};
+        for saved in [true, false] {
+            let state = StateDir::new();
+            let sup = Supervisor::new_with_exe(state.path(), dummy_exe())
+                .await
+                .unwrap();
+            let entry = entry_with(None, LastOutcome::Running);
+            let session = entry.info.id.clone();
+            sup.sessions
+                .lock()
+                .await
+                .insert(session.clone(), Arc::new(entry));
+            let handle = permission_runtime();
+            let (farhelm_proto::direct_agent::DirectAgentOutput::Snapshot(snapshot), _, seen, _) =
+                handle.attach().unwrap()
+            else {
+                unreachable!()
+            };
+            let binding = snapshot.meta.permissions.unwrap().binding.unwrap();
+            let (input, _refusals) = DirectInput::new(handle.clone(), seen);
+            let (owner, mut replies) = mpsc::channel(4);
+            let (other, mut refusals) = mpsc::channel(4);
+            let key = AttachmentKey::new(&session, TerminalId::Agent);
+            sup.attachments.lock().await.insert(
+                key,
+                ActiveAttach {
+                    channel: 1,
+                    lease: "owner".into(),
+                    notify: owner.clone(),
+                    input: AttachInput::Direct(input),
+                    forwarder_shutdown: tokio::sync::watch::channel(false).0,
+                    pause: tokio::sync::watch::channel(None).0,
+                    forwarder: tokio::spawn(async {}),
+                },
+            );
+            let mut tasks = tokio::task::JoinSet::new();
+            for (tx, rx) in [(&other, &mut refusals), (&owner, &mut replies)] {
+                let owns = tx.same_channel(&owner);
+                let mut channels = ConnectionChannels::default();
+                let request = [7; 16];
+                for msg in [
+                    ControlMsg::ReadPermissionOffer {
+                        req_id: 1,
+                        session_id: session.clone(),
+                        binding,
+                    },
+                    ControlMsg::ChangePermission {
+                        req_id: 2,
+                        session_id: session.clone(),
+                        change: PermissionChange {
+                            binding,
+                            request,
+                            target: PermissionTarget::Choose("full".into()),
+                        },
+                    },
+                ] {
+                    let read = matches!(msg, ControlMsg::ReadPermissionOffer { .. });
+                    handle_control(
+                        &sup,
+                        msg,
+                        ConnectionCtx {
+                            panics: &mpsc::channel(1).0,
+                            tx,
+                            priority: tx,
+                            channels: &mut channels,
+                            tasks: &mut tasks,
+                        },
+                    )
+                    .await;
+                    if owns && !read {
+                        finish_permission_save(&handle, saved).await;
+                    }
+                    let reply = next_control(rx).await;
+                    if !owns {
+                        assert!(
+                            matches!(reply, ControlMsg::Error {kind: ErrorKind::Conflict, message, ..}
+                            if message.contains("no longer connected"))
+                        );
+                    } else if read {
+                        assert!(matches!(reply, ControlMsg::PermissionOffered {offer, ..}
+                            if offer.binding == Some(binding)));
+                    } else if saved {
+                        assert!(
+                            matches!(reply, ControlMsg::PermissionRecorded {request: id, ..} if id == request)
+                        );
+                    } else {
+                        assert!(
+                            matches!(reply, ControlMsg::Error {kind: ErrorKind::Conflict, message, ..}
+                            if message.contains("couldn't confirm"))
+                        );
+                    }
+                }
+            }
+        }
     }
 
     /// Why: a file dropped on one of a session's shell tabs while the agent
@@ -11005,6 +11235,7 @@ mod tests {
                     persistent_hook_setup: Default::default(),
                     terminal_missing: false,
                     screen_yolo: false,
+                    permission_summary: None,
                     claude_trust_prompt: false,
                     unknown_authoritative: false,
                     workspace_trust_prompt: false,
@@ -11212,6 +11443,7 @@ mod tests {
                 persistent_hook_setup: Default::default(),
                 terminal_missing: false,
                 screen_yolo: false,
+                permission_summary: None,
                 claude_trust_prompt: false,
                 unknown_authoritative: false,
                 workspace_trust_prompt: false,

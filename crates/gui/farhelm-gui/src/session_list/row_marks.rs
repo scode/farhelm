@@ -46,7 +46,7 @@ use crate::host_text::{HostSentence, HostText};
 use crate::hosts::identity;
 use crate::marks::HarnessGlyph;
 use crate::permission::words;
-use crate::permission::{ObservedYolo, Shield, observed_yolo, permission};
+use crate::permission::{ObservedYolo, Shield, direct_evidence, observed_yolo, session_shield};
 use crate::theme::{self, Palette, Token, metrics};
 
 /// The id suffix of a row's host mark, after the row's open control id (`session-row-<key>-host`).
@@ -173,28 +173,28 @@ impl Description {
     pub(super) fn of(
         launch: &SessionLaunch,
         screen_yolo: bool,
+        summary: Option<farhelm_proto::direct_agent::permissions::PermissionSummary>,
+        stale: bool,
         registration: Option<HostText>,
     ) -> Description {
         let said = |text: String| vec![Piece::Words(text)];
         let command = Piece::Value(HostText::from_host(launch.display_command()));
         let mut paragraphs = Vec::new();
-        match observed_yolo(launch, screen_yolo) {
-            Some(ObservedYolo::StatusLine(mode)) => paragraphs.push(said(format!(
-                "YOLO observed on the agent's status line: {mode}. Best effort; allow rules, hooks and managed policy \
-                 are not visible."
-            ))),
-            // A direct agent's latch comes from its protocol, not a screen reading: a mode switch it reported, or one
-            // the user asked for that Farhelm never received confirmation of, which the supervisor counts as made
-            // (R-2G0T3, R-3CZP5). The text says where the evidence came from instead of claiming a status line it never
-            // had (R-X3YRS), and covers both cases since the listing carries only the flag; for the same reason it
-            // names no mode. The status line's best-effort caveat is left out because a protocol report is not a sampled
-            // reading; the launch help that follows still warns that in-session switches can loosen a launch.
-            Some(ObservedYolo::Protocol) => paragraphs.push(said(
-                "YOLO observed: the agent switched to a mode where it can act without asking (or was asked to \
-                 switch, and Farhelm never received confirmation)."
-                    .to_owned(),
-            )),
-            None => {}
+        if let Some(reason) = direct_evidence(launch, screen_yolo, summary, stale) {
+            paragraphs.push(said(format!("{reason}.")));
+        } else {
+            match observed_yolo(launch, screen_yolo) {
+                Some(ObservedYolo::StatusLine(mode)) => paragraphs.push(said(format!(
+                    "YOLO observed on the agent's status line: {mode}. Best effort; allow rules, hooks and managed policy \
+                     are not visible."
+                ))),
+                // A command can declare a direct agent without an agent
+                // launch selection. Preserve its older warning too.
+                Some(ObservedYolo::Protocol) => paragraphs.push(said(
+                    "The agent may have run without permission checks.".to_owned(),
+                )),
+                None => {}
+            }
         }
         let launched_as = if paragraphs.is_empty() {
             ""
@@ -366,7 +366,12 @@ impl RowMarks {
         palette: &Palette,
     ) -> RowMarks {
         let launch = &row.info.launch;
-        let shield = permission(launch, row.info.screen_yolo);
+        let shield = session_shield(
+            launch,
+            row.info.screen_yolo,
+            row.info.permission_summary,
+            row.stale || row.info.unknown_authoritative,
+        );
         let ink = |own: Token| if selected { palette.on_fill } else { own };
         RowMarks {
             host: HostMark::of(row, collections, selected.then_some(palette.on_fill)),
@@ -375,6 +380,8 @@ impl RowMarks {
             description: Description::of(
                 launch,
                 row.info.screen_yolo,
+                row.info.permission_summary,
+                row.stale || row.info.unknown_authoritative,
                 launch
                     .custom_agent()
                     .map(|id| harness::custom_name(id, collections)),

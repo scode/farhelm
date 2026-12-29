@@ -48,6 +48,7 @@ pub(super) fn approval_yolo_actions(_: &SceneState, _: &mut Window, cx: &mut App
         target,
         launch,
         screen_yolo: true,
+        permission_summary: None,
         attached: false,
         prompt: "Summarize the draft update.".to_owned(),
     };

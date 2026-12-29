@@ -106,6 +106,10 @@
 //! readers would refuse the entire session on seeing the new field.
 //! An unusable reading in format 13 costs only that reading.
 //!
+//! Format 14 records the last permission command and run-long warnings.
+//! The adapter owns the native request and its dispatch state. Neither
+//! record grants a new viewer permission to repeat a command.
+//!
 //! ## Restored blobs are untrusted
 //!
 //! The blob comes back from a process on the same machine that the
@@ -180,6 +184,9 @@ pub(crate) const FORMAT_V12: u16 = 12;
 /// The first format that can resume a Codex context reading.
 pub(crate) const FORMAT_V13: u16 = 13;
 
+/// The first format to remember a live permission operation.
+pub(crate) const FORMAT_V14: u16 = 14;
+
 /// The most a checkpoint this build writes may hold. Well under the agent
 /// host's `MAX_CHECKPOINT` (16 MiB): the budgets below keep a checkpoint
 /// far smaller in practice. An encoder that exceeds it sheds context,
@@ -212,12 +219,12 @@ pub(crate) const MAX_INTENT_BYTES: usize = 2 * 1024 * 1024;
 /// The most stderr lines kept for an error excerpt.
 pub(crate) const MAX_STDERR_TAIL: usize = 5;
 
-// ---- Formats 1 to 13 --------------------------------------------------------------
+// ---- Formats 1 to 14 --------------------------------------------------------------
 //
 // Frozen: R-AE47K. Fields are never renamed, retyped or removed, and none
 // is added without a new format. The outer body keeps format 1's shape.
 
-/// The common body, as this build writes it (in format 13).
+/// The common body, as this build writes it (in format 14).
 #[derive(Debug, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct CheckpointV1Out {
@@ -238,10 +245,24 @@ struct CheckpointV1In<'a> {
     runtime: RuntimeV1In,
 }
 
+/// Only negative evidence and correlation survive independently of the
+/// native state. Even a perfectly intact record cannot establish that
+/// the agent is restricted or that an operation should be dispatched.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct PermissionHistory {
+    pub(crate) last_request: Option<[u8; 16]>,
+    pub(crate) observed_unrestricted: bool,
+    pub(crate) accepted_unrestricted: bool,
+    pub(crate) possible_bypass: bool,
+}
+
 /// The runtime's part of the body, written. The transcript is written in
 /// the stream's own encoding, the one [`RuntimeV1In`] reads back as values.
 #[derive(Debug, Serialize)]
 pub(crate) struct RuntimeV1Out {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) permission_history: Option<PermissionHistory>,
     pub(crate) transcript: Vec<DirectAgentOutput>,
     pub(crate) earlier_omitted: bool,
     pub(crate) set_aside: Option<Vec<DirectAgentOutput>>,
@@ -277,6 +298,8 @@ pub(crate) struct RuntimeV1Out {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RuntimeV1In {
+    #[serde(default, deserialize_with = "present")]
+    permission_history: Option<PermissionHistory>,
     transcript: Vec<Value>,
     earlier_omitted: bool,
     set_aside: Option<Vec<Value>>,
@@ -352,6 +375,7 @@ pub(crate) struct ExitV1 {
 /// in: checked, bounded and fitted.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Restored {
+    pub(crate) permission_history: Option<PermissionHistory>,
     /// The format the checkpoint was written in. The driver needs it because
     /// some of what older builds saved can't be trusted, and the state
     /// itself doesn't say which (R-AE47K).
@@ -423,12 +447,12 @@ impl Unreadable {
     /// newer build that writes a format this one knows keeps its frozen
     /// fields as they were (R-AE47K), so this build still reads it.
     pub(crate) fn is_newer_format(&self) -> bool {
-        matches!(self, Self::Format(format) if *format > FORMAT_V13)
+        matches!(self, Self::Format(format) if *format > FORMAT_V14)
     }
 }
 
 /// Encode a body as a checkpoint of the format this build writes,
-/// [`FORMAT_V13`]. Over [`CHECKPOINT_BUDGET`], omit the optional context
+/// [`FORMAT_V14`]. Over [`CHECKPOINT_BUDGET`], omit the optional context
 /// reading, then the set-aside transcript of an interrupted history load,
 /// then the oldest transcript events, marking the drop.
 ///
@@ -437,7 +461,7 @@ pub(crate) fn encode(mut body: CheckpointV1Out) -> Vec<u8> {
     loop {
         let mut blob = Vec::with_capacity(64 * 1024);
         blob.extend_from_slice(&MAGIC);
-        blob.extend_from_slice(&FORMAT_V13.to_be_bytes());
+        blob.extend_from_slice(&FORMAT_V14.to_be_bytes());
         serde_json::to_writer(&mut blob, &body).expect("a checkpoint body always encodes");
         if blob.len() <= CHECKPOINT_BUDGET {
             return blob;
@@ -492,7 +516,7 @@ pub(crate) fn decode(blob: &[u8]) -> Result<Restored, Unreadable> {
             .and_then(only_format_one)
             .and_then(|restored| intents_fit(FORMAT_V1, restored))
             .and_then(|restored| driver_fits(FORMAT_V1, restored)),
-        FORMAT_V2..=FORMAT_V13 => decode_body(version, &blob[6..])
+        FORMAT_V2..=FORMAT_V14 => decode_body(version, &blob[6..])
             .and_then(|restored| intents_fit(version, restored))
             .and_then(|restored| driver_fits(version, restored)),
         other => Err(Unreadable::Format(other)),
@@ -615,6 +639,11 @@ fn decode_body(format: u16, body: &[u8]) -> Result<Restored, Unreadable> {
         ));
     }
     let runtime = body.runtime;
+    if format < FORMAT_V14 && runtime.permission_history.is_some() {
+        return Err(Unreadable::Body(
+            "permission history requires format 14".into(),
+        ));
+    }
     let (record, undelivered, conversation) =
         match (runtime.record, runtime.undelivered, runtime.conversation) {
             (Some(record), Some(list), Some(number))
@@ -752,6 +781,7 @@ fn decode_body(format: u16, body: &[u8]) -> Result<Restored, Unreadable> {
         .unwrap_or(0);
     let transcript = restore_events(format, runtime.transcript, run_tag, 0);
     Ok(Restored {
+        permission_history: runtime.permission_history,
         record,
         undelivered,
         conversation,

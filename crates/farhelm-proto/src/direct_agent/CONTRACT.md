@@ -43,7 +43,8 @@ than a grid is R-HJEGZ.
   clears the reading. Omit it before displacing other data. Metadata distinguishes waiting, splitting and steering,
   advertises audio support and keeps pending next-turn choices separate from current settings. A prompt can explicitly
   queue or target a turn. Selection phase and an unverified model and effort are optional and for display only. An
-  unverified pair leaves current model and effort unknown.
+  unverified pair leaves current model and effort unknown. A bounded live permission offer carries exact choices,
+  timing, evidence and a viewer binding. Correlate typed changes and refusals by request ID.
 - R-5B6V2: Replies and thoughts have supervisor-minted item IDs and increasing revisions for appends, atomic
   replacements and withdrawals. Each tool call gets a unique supervisor-minted `id` across `/clear`, Restart, and lost
   output (pre-format-3 checkpoints and lost-output cases in detail); a start matching a running call's agent ID keeps
@@ -63,7 +64,8 @@ than a grid is R-HJEGZ.
   and space permits without displacing other data. Absence clears any prior reading, regardless of transcript history. A
   steer joins an open turn without another start. An agent can start a turn without a prompt. Codex echoes starts and
   steers only on acceptance, inside the turn. The record identifies prompts in the open turn and distinguishes a refusal
-  from uncertain delivery. The snapshot carries current child activity. Its updates never enter the transcript.
+  from uncertain delivery. The snapshot carries current child activity. Its updates never enter the transcript. Include
+  current permission evidence, eligibility and pending request state.
 - R-BGGMT: A viewer shows a supplied patch with its file operation and proposed, applied or failed status. For a pair of
   file versions it draws changed lines only. The supervisor drops only byte-identical surrounding lines so both draw
   identically (R-2G0T3), and shortens a tool call's diff, never a permission request's, only within its changed lines,
@@ -97,6 +99,11 @@ than a grid is R-HJEGZ.
 ## Rules
 
 ### R-MG4R6: Protocol-neutral events
+
+Validate the whole offer before display filtering. Limit it to 32 choices and 16 KiB encoded. Reject missing or
+duplicate IDs. Duplicate labels need an explicit pick. Carry pending identity and dispatch state separately from current
+evidence. Only the typed helm route can apply a live permission choice. Generic mode or configuration input conveys no
+such consent.
 
 The direct-agent stream carries keyed reply and thought changes, tool calls with a coarse kind and a diff, patch or text
 body, where an event with a body can mark its diffs as shortened and carry the whole edit's line counts and the number
@@ -207,7 +214,8 @@ if still open. If the prompt waits instead, `if_waiting` says to take it back or
 no `if_waiting`, a waiting prompt and the older turn are both left alone. When `if_waiting` names the open turn of an
 unanswered steer, stop that turn regardless of whether the steer is accepted.
 
-enforced_by: test:crates/farhelm-proto/src/direct_agent/tests.rs::every_output_variant_round_trips,
+enforced_by: test:crates/farhelm-proto/src/direct_agent/tests.rs::permission_choices_belong_to_one_live_offer,
+test:crates/farhelm-proto/src/direct_agent/tests.rs::every_output_variant_round_trips,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::selection_labels_are_optional_on_snapshots_and_live_updates,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::ask_content_excludes_only_the_observation,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::command_completion_preserves_unknown_exit,
@@ -312,6 +320,9 @@ enforced_by: test:crates/farhelm-proto/src/direct_agent/tests.rs::json_shape_is_
 test:crates/farhelm-proto/src/direct_agent/tests.rs::unknown_fields_are_tolerated
 
 ### R-6A50T: The catch-up snapshot
+
+The bounded permission offer belongs to this attachment. Omit authority rather than trim away ambiguity. Never replay
+permission changes or their request-specific refusals as conversation history.
 
 The snapshot identifies the run across reattachments and distinguishes a replacement even without transcript history.
 The run is the same value a direct Error carries as its failed run (R-399SH), or `unknown` when the supervisor cannot

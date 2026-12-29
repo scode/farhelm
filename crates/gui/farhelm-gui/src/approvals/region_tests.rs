@@ -797,6 +797,7 @@ fn every_kind() -> Vec<PendingApproval> {
             target: session("target"),
             launch: long_command(),
             screen_yolo: false,
+            permission_summary: None,
             attached: true,
             prompt: prompt.clone(),
         },

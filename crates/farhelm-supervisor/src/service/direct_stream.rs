@@ -344,10 +344,19 @@ pub(crate) struct DirectInput {
     /// The core this attachment's snapshot came from. Every input carries
     /// it, so the runtime can refuse one made before it rebuilt its state.
     core: CoreInstall,
+    viewer: Option<[u8; 16]>,
     // The runtime keeps a weak sender for a prompt the agent may
     // refuse later. Dropping this input ends the return path, even
     // if the output task is still winding down.
     refusals: mpsc::Sender<DirectAgentOutput>,
+}
+
+impl Drop for DirectInput {
+    fn drop(&mut self) {
+        if let Some(viewer) = self.viewer {
+            self.handle.detach_viewer(viewer);
+        }
+    }
 }
 
 impl DirectInput {
@@ -361,12 +370,29 @@ impl DirectInput {
         let (refusals, receiver) = mpsc::channel(REFUSAL_BACKLOG);
         (
             DirectInput {
+                viewer: handle.permission_viewer(core),
                 handle,
                 core,
                 refusals,
             },
             receiver,
         )
+    }
+
+    /// Both checks run while the service still holds the attachment
+    /// lock. The checkpoint receipt, unlike admission, can wait for I/O.
+    pub(super) fn permission_offer(
+        &self,
+        binding: farhelm_proto::direct_agent::permissions::PermissionBinding,
+    ) -> Result<Box<farhelm_proto::direct_agent::permissions::PermissionOffer>, String> {
+        self.handle.permission_offer(self.core, binding)
+    }
+
+    pub(super) fn change_permission(
+        &self,
+        change: farhelm_proto::direct_agent::permissions::PermissionChange,
+    ) -> Result<tokio::sync::oneshot::Receiver<()>, String> {
+        self.handle.change_permission(self.core, change)
     }
 
     /// Bad input and an undeliverable refusal both end the attachment.

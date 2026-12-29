@@ -9,6 +9,12 @@ where a later entry describes one of those decisions at more length, it repeats 
 
 ## Maintainer-confirmed decisions
 
+- 2026-12-28 (R-QHC43, R-51AQN, R-P2EH0, R-G9FHQ, R-YA7TT, R-QJB3P, R-X3YRS, R-P951M) The maintainer chose one explicit
+  selection of a disclosed native permission change. Even an arrow pick needs the whole choice and warning on screen. An
+  early Enter only reveals them. A second press after presentation may apply the choice. Launch consent stays separate.
+  Unrestricted root reports survive clear and supervisor recovery for the run. An accepted choice or a possible bypass
+  warrants a warning without becoming an observation.
+
 - 2026-12-28 (R-9JKB8, R-G2CDR): the maintainer chose to identify an untitled original session by folder and host, and
   to have Open launcher and Dismiss act on the failed launch shown when the press began. Before, a newer failure could
   take over the notice under a held click. Source: triage outcome `trailing-shared-replace-notice-changes-target.md`.

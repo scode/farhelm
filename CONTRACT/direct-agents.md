@@ -178,30 +178,30 @@ session-creation and agent-cli-launch parts cover launching them. Their alerts a
   Labels and controls keep the size of the app's controls (detail). The surface counts as an open terminal for the text
   size shortcut.
 - R-QHC43: Typing `/` at the start of a single-line prompt opens a non-focusing menu above the editor and ask bar with
-  built-ins (`/model`, `/effort`, `/clear`) and agent commands (excluded names, Escape, fragment reopening and setting
-  choices in detail), visibly and accessibly distinguished by origin (Farhelm's mark vs. the session's harness mark,
-  quiet section headers, truncation-safe origin labels, and screen-reader origin prefixes); on duplicate names such as
-  `/clear`, Farhelm's built-in always lists first and runs on a typed name plus Enter unless an agent command was
-  explicitly picked, completed or recalled. A picked agent command or choice the agent isn't listing is refused, never
-  replaced. A nonblocking form leaves slash commands available. Farhelm's `/clear` starts a fresh conversation only when
-  the agent is ready, no turn, permission request, blocking form or waiting message stands in the way and the connected
-  conversation has been on screen. Opening one removes the old conversation's undelivered messages from Up (R-ATSYP).
-  Otherwise it changes nothing, keeps the draft where the app can tell, and says what is in the way. When the app
-  refuses `/clear` because of work, a message, a permission request, a question, a setting change or another clear,
-  remove that explanation once its reason changes or ends, even if something else still blocks the command. Leave other
-  warnings alone and never retry the command. Background work alone allows `/clear`. Warn in the new conversation what
-  keeps running and how to end it with Restart or, when unavailable, Stop. A `/clear` or setting change interrupted by a
-  reconnect leaves a note if the refreshed session shows it neither done nor pending. The note stays until the user acts
-  or the session shows otherwise. Nothing is retried (exceptions in R-A70GF). The app can ask for a clear after Escape
-  targeted a message on its way (the host still checks). If a reconnect leaves delivery uncertain, say so and keep the
-  text under Up (R-A70GF). The prompt strip shows a pill naming a pick when the menu isn't drawn. After any pill, lead
-  with the session's short agent name when known, even before settings arrive. Keep that identity accessible once in
-  full even if hidden (mark and fit in detail). Show reported settings only, except that Codex (Farhelm) shows the
-  host-accepted Model and Effort together immediately. Hover Model or Effort to preview choices, or click or use the
-  keyboard to choose without disturbing the draft. Leave a known unsent idle pick unqualified. Show other pending and
-  unconfirmed picks with a muted status where it fits (detail). Keep confirmed values available during work, explain
-  when idle picks expire and give retry advice once if verification fails. Refuse `/clear` while checking a switch after
-  a turn (timing in detail).
+  built-ins (`/model`, `/effort`, `/permission`, `/clear`) and agent commands (excluded names, Escape, fragment
+  reopening and setting choices in detail), visibly and accessibly distinguished by origin (Farhelm's mark vs. the
+  session's harness mark, quiet section headers, truncation-safe origin labels, and screen-reader origin prefixes); on
+  duplicate names such as `/clear`, Farhelm's built-in always lists first and runs on a typed name plus Enter unless an
+  agent command was explicitly picked, completed or recalled. A picked agent command or choice the agent isn't listing
+  is refused, never replaced. A nonblocking form leaves slash commands available. Farhelm's `/clear` starts a fresh
+  conversation only when the agent is ready, no turn, permission request, blocking form or waiting message stands in the
+  way and the connected conversation has been on screen. Opening one removes the old conversation's undelivered messages
+  from Up (R-ATSYP). Otherwise it changes nothing, keeps the draft where the app can tell, and says what is in the way.
+  When the app refuses `/clear` because of work, a message, a permission request, a question, a setting change or
+  another clear, remove that explanation once its reason changes or ends, even if something else still blocks the
+  command. Leave other warnings alone and never retry the command. Background work alone allows `/clear`. Warn in the
+  new conversation what keeps running and how to end it with Restart or, when unavailable, Stop. A `/clear` or setting
+  change interrupted by a reconnect leaves a note if the refreshed session shows it neither done nor pending. The note
+  stays until the user acts or the session shows otherwise. Nothing is retried (exceptions in R-A70GF). The app can ask
+  for a clear after Escape targeted a message on its way (the host still checks). If a reconnect leaves delivery
+  uncertain, say so and keep the text under Up (R-A70GF). The prompt strip shows a pill naming a pick when the menu
+  isn't drawn. After any pill, lead with the session's short agent name when known, even before settings arrive. Keep
+  that identity accessible once in full even if hidden (mark and fit in detail). Show reported settings only, except
+  that Codex (Farhelm) shows the host-accepted Model and Effort together immediately. Hover Model, Effort or available
+  Permissions to preview choices, or click or use the keyboard to choose without disturbing the draft. Leave a known
+  unsent idle pick unqualified. Show other pending and unconfirmed picks with a muted status where it fits (detail).
+  Keep confirmed values available during work, explain when idle picks expire and give retry advice once if verification
+  fails. Refuse `/clear` while checking a switch after a turn (timing in detail).
 - R-3VV6W: While connected, ready and still open, Antigravity (Farhelm) and Codex (Farhelm) show the last available
   context reading for this run, conversation and model on the prompt strip, even when idle or waiting for an answer
   (resets and size limits in detail). Use spare space only, dropping the eight segments before the percentage (rounding
@@ -1207,6 +1207,20 @@ review
 
 ### R-QHC43: The slash-command menu
 
+Reserve `/permission` before `/clear`, even when changes are unavailable. List it when supported or when distinguishing
+an agent command of that name. A deliberate agent command stays a prompt. A bare built-in opens the available choices.
+Filter by the trimmed remainder as one display name, retaining interior spaces and punctuation. Accept only a unique
+whole label ignoring ASCII case or an explicit choice by identity. Never infer an ID from a label. Tab completes a sole
+result or explicit pick without applying it.
+
+When available, Permissions shares the strip stop with Model and Effort. Both menus show the same ordered native
+choices, current and pending marks, explanations where known, Farhelm risk estimates and scope including persistence.
+Warn on unknown risk. Attribute evidence separately and keep a launch bypass visible. A fresh selection authorizes that
+change alone (R-YA7TT). An early Enter or one with any part of the choice hidden only reveals it or explains why it
+cannot. Require a fresh press after presentation, including after an arrow, paste, dismissal or reconnect. Reject stale
+choices. Keep text and attachments on refusal. On acknowledgment consume only the unchanged built-in draft. Never put
+the change in chat, prompt history or the queue.
+
 While the agent starts, has an open turn, waits on a permission request or blocking form or holds messages, while a
 message is on its way (except one Escape already asked to stop, R-51AQN), while a setting change is unanswered, while
 another clear is under way, while the app is not connected, or, after each connect or reconnect, until the conversation
@@ -1258,12 +1272,12 @@ the permissions are never inferred from the session's shield. The agent's mode c
 modes are about permissions. A harness whose modes mean something else has to say what they are through its adapter. The
 agent name and mark take no input.
 
-Model and Effort share one Tab stop just before Transcript, including on macOS with Keyboard navigation off. Left and
-Right switch settings. Hover a label or its value for about 300 ms to preview choices without taking focus. Allow the
-same time to cross to the preview. Switching previews is immediate. Click a choice directly or click the setting or
-press Enter to open the keyboard menu at the pick, current choice or first available row. Up and Down move and reveal
-the highlight. Escape returns to the previous focus. A successful pick focuses the editor without changing its contents,
-selection, history, files or voice input. The reply takes no focus.
+Model, Effort and available Permissions share one Tab stop just before Transcript, including on macOS with Keyboard
+navigation off. Left and Right switch settings. Hover a label or its value for about 300 ms to preview choices without
+taking focus. Allow the same time to cross to the preview. Switching previews is immediate. Click a choice directly or
+click the setting or press Enter to open the keyboard menu at the pick, current choice or first available row. Up and
+Down move and reveal the highlight. Escape returns to the previous focus. A successful pick focuses the editor without
+changing its contents, selection, history, files or voice input. The reply takes no focus.
 
 Offer the same live choices as the slash commands, preserving their order and disambiguating identical labels. Never
 query the launch catalog. Explain missing choices. Keep the menu above the prompt controls and inside the pane. Do not
@@ -1306,7 +1320,8 @@ as `/clear`), Farhelm's built-in always lists first and is highlighted by defaul
 (with the menu open or closed) runs Farhelm's built-in. Picking the agent's command runs only that command. A submitted
 prompt that comes back stays a message until its first word is edited (R-51AQN).
 
-enforced_by: test:crates/gui/farhelm-gui/src/direct_agent/tests/strip.rs::hovering_and_picking_a_model_keeps_the_editor,
+enforced_by: test:crates/gui/farhelm-gui/src/direct_agent/tests/slash_menu.rs::permission_waits_for_the_helm,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/strip.rs::hovering_and_picking_a_model_keeps_the_editor,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/strip.rs::the_settings_share_a_stop_before_transcript,
 test:crates/farhelm/tests/e2e/direct_agents.rs::taking_back_and_stopping_clears_the_way_for_a_clear,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/slash_menu.rs::the_menu_distinguishes_the_pick_from_the_current_choice,

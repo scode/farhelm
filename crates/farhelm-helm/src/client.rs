@@ -511,6 +511,31 @@ pub enum SupervisorTransportError {
     },
 }
 
+/// The writer took the request and no usable answer came back. Losing
+/// the connection mid-write counts too, since the helm has no delivery
+/// receipt. A timeout the supervisor reports is itself an answer.
+pub(crate) fn sent_without_answer(error: &anyhow::Error) -> bool {
+    use crate::SupervisorTransportError as Lost;
+    match crate::find_cause::<Lost>(error) {
+        Some(
+            Lost::SentUnanswered | Lost::SentWrongReply { .. } | Lost::SentInvalidReply { .. },
+        ) => true,
+        Some(Lost::NotSent) | None => false,
+    }
+}
+
+/// Only losing the write's answer makes the mode uncertain. The
+/// preceding offer read cannot have authorized a change on its own.
+fn permission_write_error(error: anyhow::Error) -> anyhow::Error {
+    if sent_without_answer(&error) {
+        error.context(
+            "The host didn't confirm the permission change. Check Permissions before trying again",
+        )
+    } else {
+        error
+    }
+}
+
 /// Bound and sanity-check a session a supervisor says it just created,
 /// before it is cached, projected, or printed.
 ///
@@ -3872,6 +3897,59 @@ impl SupervisorClient {
         }
     }
 
+    /// Check the displayed grant on this connection, then submit exactly
+    /// that choice on the same connection. A reconnect between the two
+    /// calls must fail the request instead of finding a new target.
+    pub(crate) async fn change_permission(
+        &self,
+        id: &str,
+        change: farhelm_proto::direct_agent::permissions::PermissionChange,
+    ) -> anyhow::Result<SessionInfo> {
+        let req_id = self.req_id();
+        let reply = self
+            .request(
+                req_id,
+                ControlMsg::ReadPermissionOffer {
+                    req_id,
+                    session_id: id.into(),
+                    binding: change.binding,
+                },
+            )
+            .await?;
+        let ControlMsg::PermissionOffered { offer, .. } = reply else {
+            return Err(wrong_reply("ReadPermissionOffer", &reply));
+        };
+        if !offer.permits(&change) {
+            return Err(anyhow::Error::new(SupervisorError::helm(
+                ErrorKind::Conflict,
+                "The permission choices changed. Open Permissions again.".into(),
+            )));
+        }
+
+        let request_id = change.request;
+        let req_id = self.req_id();
+        match self
+            .request(
+                req_id,
+                ControlMsg::ChangePermission {
+                    req_id,
+                    session_id: id.into(),
+                    change,
+                },
+            )
+            .await
+            .map_err(permission_write_error)?
+        {
+            ControlMsg::PermissionRecorded {
+                request, session, ..
+            } if request == request_id && session.id == id => Ok(session),
+            other => Err(permission_write_error(wrong_reply(
+                "ChangePermission",
+                &other,
+            ))),
+        }
+    }
+
     /// Read the target's current display and attachment facts before approval.
     /// This observation does not reserve a run or authorize later delivery;
     /// the supervisor checks eligibility again when the approved prompt arrives.
@@ -5135,6 +5213,35 @@ mod tests {
     use std::task::Poll;
     use tokio::time::timeout;
 
+    /// A refusal and a lost write have different remedies. Keep the
+    /// original transport phase available to callers in either case.
+    #[test]
+    fn permission_write_uncertainty_only_after_dispatch() {
+        use SupervisorTransportError as Lost;
+        for (phase, uncertain) in [
+            (Lost::NotSent, false),
+            (Lost::SentUnanswered, true),
+            (
+                Lost::SentWrongReply {
+                    request: "ChangePermission",
+                    reply: "PermissionOffered",
+                },
+                true,
+            ),
+        ] {
+            let error = permission_write_error(anyhow::Error::new(phase));
+            assert_eq!(error.to_string().contains("Check Permissions"), uncertain);
+            // The UI receives the entire error chain, including the
+            // separator that anyhow inserts before the underlying cause.
+            assert!(!format!("{error:#}").contains(".:"));
+            assert!(error.downcast_ref::<Lost>().is_some());
+        }
+        let refused = SupervisorError::helm(ErrorKind::Conflict, "Choose again.".into());
+        let error = anyhow::Error::new(refused);
+        let before = error.to_string();
+        assert_eq!(permission_write_error(error).to_string(), before);
+    }
+
     /// A write half whose next frame can fail while its read peer stays
     /// open, matching the asymmetric failure possible over ssh.
     struct ToggleWriteFailure<W> {
@@ -5308,6 +5415,7 @@ mod tests {
             terminal_missing: false,
             unsaved_conversation: None,
             screen_yolo: false,
+            permission_summary: None,
             claude_trust_prompt: false,
             unknown_authoritative: false,
             workspace_trust_prompt: false,

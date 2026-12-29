@@ -853,6 +853,7 @@ impl Actionable {
             workspace_trust_prompt: _,
             claude_trust_prompt: _,
             screen_yolo: _,
+            permission_summary: _,
         } = info;
         let other = &next.row;
         let new = &other.info;

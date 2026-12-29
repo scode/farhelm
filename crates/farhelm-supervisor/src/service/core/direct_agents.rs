@@ -1650,7 +1650,7 @@ fn listed_status(status: &DirectStatus) -> impl PartialEq + use<> {
         // field unchanged. While reconnecting, the listing withholds
         // the previous launch's conversation (R-MQYER).
         super::super::status::can_name_gone_conversation(status),
-        status.yolo_latched(),
+        (status.yolo_latched(), status.permission_summary()),
         status.restart_settling(),
         // A child can start or finish while the root stays Waiting.
         status.has_background_work(),
@@ -5599,6 +5599,7 @@ mod listed_status_tests {
                 last_activity_ms: 0,
                 conversation: None,
                 yolo_latched: false,
+                permission_summary: None,
                 ended_before_opening: false,
                 restart_settling: true,
                 has_background_work: false,
@@ -5611,6 +5612,19 @@ mod listed_status_tests {
         assert_eq!(starting.session_status(), SessionStatus::Running);
         assert_eq!(working.session_status(), SessionStatus::Running);
         assert!(listed_status(&starting) != listed_status(&working));
+
+        // A staged elevation alone must also wake a helm whose session
+        // is still Running. No observed switch has taken place yet.
+        let mut pending = working.clone();
+        pending.core.as_mut().unwrap().permission_summary = Some(
+            farhelm_proto::direct_agent::permissions::PermissionSummary {
+                pending_elevation: true,
+                ..Default::default()
+            },
+        );
+        assert_eq!(working.session_status(), pending.session_status());
+        assert_eq!(working.yolo_latched(), pending.yolo_latched());
+        assert!(listed_status(&working) != listed_status(&pending));
     }
 
     /// Why: the status watch hints connected helms only when what this
@@ -5641,6 +5655,7 @@ mod listed_status_tests {
             last_activity_ms: 0,
             conversation: None,
             yolo_latched: false,
+            permission_summary: None,
             ended_before_opening: false,
             restart_settling: false,
             has_background_work: false,
@@ -5745,6 +5760,7 @@ mod listed_status_tests {
             last_activity_ms: 0,
             conversation: None,
             yolo_latched: false,
+            permission_summary: None,
             ended_before_opening: false,
             restart_settling: false,
             has_background_work: false,

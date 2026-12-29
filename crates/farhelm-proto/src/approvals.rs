@@ -339,6 +339,10 @@ pub enum ApprovalAction {
         target: ApprovalSession,
         launch: SessionLaunch,
         screen_yolo: bool,
+        /// Evidence from the same target read as the launch. An older
+        /// card without it cannot attest to a direct agent's restrictions.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        permission_summary: Option<crate::direct_agent::permissions::PermissionSummary>,
         /// Informational snapshot: a client may attach or leave during the wait.
         attached: bool,
         prompt: String,
@@ -1039,6 +1043,7 @@ mod tests {
                 resume: None,
             }),
             screen_yolo: true,
+            permission_summary: None,
             attached: true,
             prompt: "first\nsecond\t<script>".into(),
         };

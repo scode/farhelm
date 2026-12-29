@@ -56,6 +56,7 @@
 //! supplies its own ownership.
 
 use crate::approvals::LaunchWaits;
+use crate::client::sent_without_answer;
 use crate::custom_agents::missing_agent;
 use crate::manager;
 use crate::workspace_trust::{
@@ -3506,6 +3507,70 @@ pub(crate) async fn do_stop_session(
     Ok(outcome)
 }
 
+/// A list, rename or restart can overtake the supervisor's answer.
+/// Merge only warnings under the connection's cache lock. Never replace
+/// unrelated fields or restore a positive reading from an older reply.
+/// A later authoritative listing can clear a pending warning.
+fn record_permission_warning(
+    cached: &mut farhelm_proto::SessionInfo,
+    reply: &farhelm_proto::SessionInfo,
+) {
+    if cached.creation_seq != reply.creation_seq || cached.created_at != reply.created_at {
+        return;
+    }
+    cached.screen_yolo |= reply.screen_yolo;
+    let current = cached.permission_summary.get_or_insert_default();
+    let incoming = reply.permission_summary.unwrap_or_default();
+    current.observed_unrestricted |= incoming.observed_unrestricted;
+    current.accepted_unrestricted |= incoming.accepted_unrestricted;
+    current.possible_bypass |= incoming.possible_bypass;
+    current.launch_bypass |= incoming.launch_bypass;
+    current.pending_elevation |= incoming.pending_elevation;
+    if current.risk != incoming.risk || current.source != incoming.source {
+        current.risk = Default::default();
+        current.source = Default::default();
+    }
+}
+
+/// The attachment relay never decodes offers. This authenticated command
+/// checks the viewer's binding against the owner instead. Keep the activity
+/// guard and cache update inside the task so a late answer still changes
+/// the shield and the host cannot suspend in the middle of a write.
+pub(crate) async fn change_permission(
+    State(state): State<Arc<AppState>>,
+    AxPath(id): AxPath<String>,
+    axum::Json(change): axum::Json<farhelm_proto::direct_agent::permissions::PermissionChange>,
+) -> axum::response::Response {
+    let key = match resolve_session_ref(&state, &id).await {
+        Ok(key) => key,
+        Err(error) => return http_error(error),
+    };
+    within_host_reply_bound_marked(
+        async move {
+            let _mutation = state.manager.activity().mutation(key.host);
+            let result = async {
+                let (claim, client) = route_active_session(&state, &key).await?;
+                let request = change.request;
+                let session = client.change_permission(&key.session_id, change).await?;
+                record_change(&state, &claim, &key.session_id, |cached| {
+                    record_permission_warning(cached, &session);
+                })
+                .await;
+                // A fresh list settles transient warnings and can establish
+                // a safer state. A delayed mutation reply cannot do either.
+                state.manager.refresh_now(claim.host);
+                Ok(axum::Json(request).into_response())
+            }
+            .await;
+            result.unwrap_or_else(http_error)
+        },
+        "The host hasn't confirmed the permission change. Check Permissions before trying again."
+            .into(),
+        HelmMarker::HostReplyBound,
+    )
+    .await
+}
+
 /// `POST /api/sessions/{id}/stop` — return Stop's partial-cleanup notice,
 /// or an empty object when every terminal tab closed. An empty request body
 /// remains accepted, including with a JSON content type, for older callers.
@@ -5267,19 +5332,6 @@ fn outcome_is_unconfirmed(error: &anyhow::Error) -> bool {
         return false;
     }
     sent_without_answer(error)
-}
-
-/// The writer took the request and no usable answer came back. Losing
-/// the connection mid-write counts too, since the helm has no delivery
-/// receipt. A timeout the supervisor reports is itself an answer.
-fn sent_without_answer(error: &anyhow::Error) -> bool {
-    use crate::SupervisorTransportError as Lost;
-    match crate::find_cause::<Lost>(error) {
-        Some(
-            Lost::SentUnanswered | Lost::SentWrongReply { .. } | Lost::SentInvalidReply { .. },
-        ) => true,
-        Some(Lost::NotSent) | None => false,
-    }
 }
 
 /// A late problem is best effort, independent of any cleanup notice the

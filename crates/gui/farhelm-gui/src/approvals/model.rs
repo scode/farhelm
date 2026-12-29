@@ -688,13 +688,17 @@ pub fn facts(action: &ApprovalAction) -> Vec<Fact> {
             target,
             launch,
             screen_yolo,
+            permission_summary,
             attached,
             prompt,
         } => {
             session_facts(Role::Target, target, &mut facts);
             // The target's shield as the session list draws it, observed bypass included; display evidence only, never
             // a launch this request would run.
-            facts.extend(Chips::of(launch, *screen_yolo, Detail::Prompt).map(Fact::Permission));
+            facts.extend(
+                Chips::of(launch, *screen_yolo, Detail::Prompt(*permission_summary))
+                    .map(Fact::Permission),
+            );
             // The card "says when the target session is open in the window"
             // (spec-lore/crates/farhelm-helm/src/agent_requests/HISTORY.md), the one client a helm accepts (R-JF0J0).
             if *attached {
@@ -1268,7 +1272,7 @@ pub enum ChipKind {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Detail {
     Launch(Runs),
-    Prompt,
+    Prompt(Option<farhelm_proto::direct_agent::permissions::PermissionSummary>),
 }
 
 /// The chip explains what the recorded trust choice allows. Directory scope depends on the harness.
@@ -1289,7 +1293,12 @@ const CODEX_RESTART_TRUST_WARNING: &str = "Farhelm left folder trust to Codex wh
 impl Chips {
     /// The card has a Permissions row only for launches with a shield.
     fn of(launch: &SessionLaunch, screen_yolo: bool, detail: Detail) -> Option<Self> {
-        let shield = permission::permission(launch, screen_yolo)?;
+        let shield = match detail {
+            Detail::Launch(_) => permission::permission(launch, screen_yolo),
+            Detail::Prompt(summary) => {
+                permission::session_shield(launch, screen_yolo, summary, false)
+            }
+        }?;
         let kind = ChipKind::of(shield, launch);
         let selection = launch
             .agent_selection()
@@ -1323,7 +1332,7 @@ impl Chips {
             (ChipKind::Yolo, Detail::Launch(Runs::Restart)) => {
                 Some("Restarting doesn't check the host's YOLO setting")
             }
-            (ChipKind::Yolo, Detail::Prompt) => {
+            (ChipKind::Yolo, Detail::Prompt(_)) => {
                 Some("Sends a prompt to the existing session without starting an agent")
             }
             _ => None,

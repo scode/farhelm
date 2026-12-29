@@ -17,6 +17,9 @@
 
 pub(crate) mod words;
 
+use farhelm_proto::direct_agent::permissions::{
+    PermissionEvidence, PermissionRisk, PermissionSummary,
+};
 use farhelm_proto::{SessionLaunch, StreamKind};
 
 use crate::assets::Icon;
@@ -141,7 +144,89 @@ pub(crate) fn observed_yolo(launch: &SessionLaunch, screen_yolo: bool) -> Option
     }
 }
 
-/// The shield the row draws: the YOLO shield when the supervisor observed the agent in a mode without checks (its
+/// Evidence about a running session never changes the proposed settings
+/// on a launch or restart card. A disconnected row retains its warnings
+/// but can no longer establish that the agent checks before acting.
+pub(crate) fn session_shield(
+    launch: &SessionLaunch,
+    screen_yolo: bool,
+    summary: Option<PermissionSummary>,
+    stale: bool,
+) -> Option<Shield> {
+    let original = permission(launch, screen_yolo)?;
+    if direct_launch(launch)
+        && (stale || !summary.is_some_and(|s| s.guarded(launch.yolo() != Some(false))))
+    {
+        return Some(Shield::Yolo);
+    }
+    Some(original)
+}
+
+/// A command can name an agent without using its direct protocol.
+fn direct_launch(launch: &SessionLaunch) -> bool {
+    launch.agent_selection().is_some_and(|selection| {
+        selection.harness.agent_kind().stream_kind() == StreamKind::DirectAgent
+    })
+}
+
+/// Both menus and the shield explain the strongest warning first.
+/// A restrictive mode today cannot undo earlier unrestricted access.
+pub(crate) fn permission_warning(
+    evidence: PermissionSummary,
+    screen_yolo: bool,
+) -> Option<&'static str> {
+    Some(
+        if evidence.launch_bypass && evidence.observed_unrestricted {
+            "Skip permissions is on for this session. YOLO observed"
+        } else if evidence.launch_bypass {
+            "Skip permissions is on for this session"
+        } else if evidence.observed_unrestricted {
+            "YOLO observed"
+        } else if evidence.accepted_unrestricted {
+            "The agent accepted unrestricted access"
+        } else if evidence.possible_bypass || screen_yolo {
+            "The agent may have run without permission checks"
+        } else if evidence.pending_elevation {
+            "A request for broader access is pending"
+        } else {
+            return None;
+        },
+    )
+}
+
+/// Explain the strongest evidence first. Older supervisors combined
+/// inferred switches and observations in one flag. Only a separate
+/// root report warrants calling a bypass observed.
+pub(crate) fn direct_evidence(
+    launch: &SessionLaunch,
+    screen_yolo: bool,
+    summary: Option<PermissionSummary>,
+    stale: bool,
+) -> Option<&'static str> {
+    if !direct_launch(launch) {
+        return None;
+    }
+    let evidence = summary.unwrap_or_default();
+    if let Some(reason) = permission_warning(evidence, screen_yolo) {
+        return Some(reason);
+    }
+    Some(if stale || evidence.source == PermissionEvidence::Unknown {
+        "Current permissions are unknown"
+    } else {
+        match (evidence.risk, evidence.source) {
+            (PermissionRisk::Restricted, PermissionEvidence::Reported) => {
+                "The agent reports restricted access"
+            }
+            (PermissionRisk::Restricted, PermissionEvidence::Accepted) => {
+                "The agent accepted restricted access"
+            }
+            (PermissionRisk::Unrestricted, _) => "The agent has unrestricted access",
+            _ => "Current permissions are unknown",
+        }
+    })
+}
+
+/// The shield for a launch or terminal session. The YOLO shield when the supervisor observed the agent in a mode without checks (its
 /// status line, or a direct agent's reported switch), else what the launch earns. R-X3YRS and R-P951M: a definite
 /// reading turns "any shield other than YOLO or asserted-YOLO into the YOLO shield", and "never makes a shield safer",
 /// which holds by construction, since an observation only ever yields the loudest shield. Display only (R-9K96Q): the

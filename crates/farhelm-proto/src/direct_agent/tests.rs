@@ -248,6 +248,7 @@ fn meta() -> SessionMeta {
         context: ContextUsage::new(42, 100),
         selection_phase: None,
         unverified: None,
+        permissions: None,
     }
 }
 
@@ -2936,5 +2937,129 @@ fn a_held_prompt_is_measured_as_the_checkpoint_encodes_it() {
     for invalid in [0, DIRECT_AGENT_MAX_QUEUED_PROMPT_BYTES + 1] {
         held.checkpoint_bytes = invalid;
         assert!(held.validate().is_err());
+    }
+}
+
+/// A typed label need not identify a single setting. Even in that case a
+/// viewer can select the exact row, but never reuse it across a takeover,
+/// a different run, a clear or a newer offer with the same labels.
+#[farhelm_testtrace::test]
+fn permission_choices_belong_to_one_live_offer() {
+    use permissions::*;
+    let binding = PermissionBinding {
+        viewer: [1; 16],
+        run: [2; 16],
+        conversation: 3,
+        revision: 4,
+    };
+    let mut offer = PermissionOffer {
+        binding: Some(binding),
+        scope: PermissionScope::NextTurn,
+        choices: ["a", "b"]
+            .map(|id| PermissionChoice {
+                id: id.into(),
+                name: "Shared".into(),
+                explanation: None,
+                risk: PermissionRisk::Unknown,
+            })
+            .into(),
+        current: Some("a".into()),
+        pending: None,
+        summary: PermissionSummary::default(),
+
+        restore_on_clear: None,
+        unavailable: None,
+    };
+    let mut change = PermissionChange {
+        request: [5; 16],
+        binding,
+        target: PermissionTarget::Choose("b".into()),
+    };
+    let message = |offer: &PermissionOffer| {
+        DirectAgentOutput::SessionMetaUpdated(SessionMeta {
+            permissions: Some(Box::new(offer.clone())),
+            ..Default::default()
+        })
+    };
+    let update = message(&offer);
+    assert_eq!(
+        DirectAgentOutput::decode(&update.encode().unwrap()).unwrap(),
+        update
+    );
+    assert!(offer.permits(&change));
+    for other in [
+        PermissionBinding {
+            viewer: [6; 16],
+            ..binding
+        },
+        PermissionBinding {
+            run: [7; 16],
+            ..binding
+        },
+        PermissionBinding {
+            conversation: 4,
+            ..binding
+        },
+        PermissionBinding {
+            revision: 5,
+            ..binding
+        },
+    ] {
+        change.binding = other;
+        assert!(!offer.permits(&change));
+    }
+    change.binding = binding;
+    offer.pending = Some(PendingPermissionChange {
+        request: [8; 16],
+        choice: "b".into(),
+        dispatched: false,
+    });
+    assert!(!offer.permits(&change));
+    change.target = PermissionTarget::Choose("a".into());
+    assert!(offer.permits(&change));
+    offer.pending.as_mut().unwrap().dispatched = true;
+    assert!(!offer.permits(&change));
+    offer.pending = None;
+    offer.choices.push(offer.choices[0].clone());
+    assert!(message(&offer).encode().is_err());
+    let bytes = serde_json::to_vec(&message(&offer)).unwrap();
+    assert!(DirectAgentOutput::decode(&bytes).is_err());
+}
+
+/// A restricted current setting cannot make the shield green when a
+/// bypass, a run-long warning or an outstanding elevation still applies.
+#[farhelm_testtrace::test]
+fn a_restriction_alone_does_not_establish_guarded_permissions() {
+    use permissions::*;
+    let known = PermissionSummary {
+        risk: PermissionRisk::Restricted,
+        source: PermissionEvidence::Reported,
+        ..Default::default()
+    };
+    assert!(known.guarded(false));
+    assert!(!known.guarded(true));
+    for unsafe_summary in [
+        PermissionSummary {
+            source: PermissionEvidence::Unknown,
+            ..known
+        },
+        PermissionSummary {
+            observed_unrestricted: true,
+            ..known
+        },
+        PermissionSummary {
+            accepted_unrestricted: true,
+            ..known
+        },
+        PermissionSummary {
+            possible_bypass: true,
+            ..known
+        },
+        PermissionSummary {
+            pending_elevation: true,
+            ..known
+        },
+    ] {
+        assert!(!unsafe_summary.guarded(false));
     }
 }

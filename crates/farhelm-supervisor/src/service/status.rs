@@ -780,6 +780,7 @@ fn project_entry(
     // A directly integrated agent has no footer to sample; its runtime's
     // latch stands in for it (R-3CZP5).
     info.screen_yolo = activity.screen_yolo || direct.is_some_and(DirectStatus::yolo_latched);
+    info.permission_summary = direct.and_then(DirectStatus::permission_summary);
     info.claude_trust_prompt = activity.claude_trust_prompt;
     info.workspace_trust_prompt = activity.workspace_trust_prompt;
     info.restart_settling =
@@ -1847,6 +1848,7 @@ mod tests {
                     last_activity_ms: 0,
                     conversation: None,
                     yolo_latched: false,
+                    permission_summary: None,
                     ended_before_opening: false,
                     restart_settling: false,
                     has_background_work: false,
@@ -1939,6 +1941,7 @@ mod tests {
             last_activity_ms: 0,
             conversation: None,
             yolo_latched: false,
+            permission_summary: None,
             ended_before_opening: false,
             restart_settling: false,
             has_background_work: false,
@@ -2112,6 +2115,7 @@ mod tests {
             last_activity_ms: 0,
             conversation: None,
             yolo_latched: false,
+            permission_summary: None,
             ended_before_opening,
             restart_settling: false,
             has_background_work: false,
@@ -2247,6 +2251,7 @@ mod tests {
                 last_activity_ms: 0,
                 conversation: None,
                 yolo_latched: false,
+                permission_summary: None,
                 ended_before_opening: false,
                 restart_settling: false,
                 has_background_work: false,
@@ -2476,6 +2481,7 @@ mod tests {
                     last_activity_ms: 0,
                     conversation: None,
                     yolo_latched: false,
+                    permission_summary: None,
                     ended_before_opening: error.starts_with(ENDED_BEFORE_OPENING),
                     restart_settling: false,
                     has_background_work: false,

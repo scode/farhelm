@@ -655,6 +655,7 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
   Format 13 adds optional Codex context for the current run, conversation and model. Refuse the field under earlier
   headers even if null. Discard an unusable reading without losing the session. Preserve whether lost output or an early
   resumed goal could hide a turn-only reroute. Refuse this flag under earlier headers even if false or null (detail).
+  Write format 14 with optional run-scoped permission history. Keep all previous readers.
 - R-HADPJ: Refuse an unreadable checkpoint (one a newer supervisor wrote, or a malformed, truncated or hostile blob)
   without a panic and leave its host untouched (authoritative Unknown unless Error applies under R-BDDCN); an unreadable
   or unfittable event in a readable checkpoint becomes one notice, never a silent gap.
@@ -676,7 +677,8 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
   checkpoint holds it. Announce the first checkpoint holding a prompt as waiting or sent and the first holding its
   undelivered entry. Warn on broken-stdin loss (which fails a start whose agent outlives it by five seconds) and
   uncheckpointed loss after reconnect (detail). On a Codex protocol failure withdraw unsafe writes still in the
-  runtime's hands. Hold the old root's unsubscribe and the new one's first prompt until capture withdrawal.
+  runtime's hands. Hold the old root's unsubscribe and the new one's first prompt until capture withdrawal. Publish live
+  permission changes only after durable acceptance.
 - R-2G0T3: Pending permission requests survive viewer disconnects and supervisor restarts with their fixed arrival
   action and options independent of trimmed history. On Codex allow only exact pending edits and explicit turn-scoped
   access, including for verified child turns. Decline commands. Withdraw a changed proposal. After lost output use
@@ -731,7 +733,8 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
   cannot be guarded, or a Guarded clear that loses output after its new conversation opened and before its setup
   finished, fails before the first turn or cleared conversation's first (detail). Codex also fails if it loses the
   agreed permissions during a session, withholding prompts and grants and interrupting the active root turn. A refused
-  candidate leaves the existing root in place.
+  candidate leaves the existing root in place. Preserve run-long warnings across adoption even after a later
+  restriction.
 - R-BWGME: `/clear` opens a fresh conversation (resetting the transcript and detaching viewers to attach again) only on
   a ready run with an idle root and no held prompt, never resending the initial prompt. A refusal gives the reason and
   changes nothing. Background work can continue across the switch, with a warning. Until the agent names the new
@@ -756,7 +759,8 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
   uncertain turn's start for identity and omit elapsed time through its end. Pass over stdout and gaps after the exit,
   or once the protocol stream closed or was given up on with an Error (ordering in detail). In snapshots and live
   metadata, drop context before it costs any other data. Omit it from both and skip usage-only updates unless the full
-  metadata fits a live update with the largest pair (detail).
+  metadata fits a live update with the largest pair (detail). Withhold viewer events and refuse attachment for retry
+  during live permission publication.
 - R-HCKBW: Hold the attachments lock from ownership check through delivery, and refuse input from an attachment made
   before the runtime last rebuilt its state from a checkpoint or a clear last opened a conversation (a stop aimed at a
   queued prompt from one does nothing, silently). Runtime refusals go to that viewer alone, naming the prompt, the
@@ -768,7 +772,8 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
   root stop leaves child requests alone. While an ACP form waits mode and setting changes are refused. One attachment's
   inputs are handled, and the events they cause reach viewers, in the order they arrive (refusals excepted, detail). For
   Codex, check each file against this session's completed uploads at acceptance and again at handoff, even after
-  adoption. Check the model's media support at dispatch.
+  adoption. Check the model's media support at dispatch. Only a typed command from the current viewer can change live
+  permissions.
 - R-D4659: (Dormant: R-JWP00) Delivered prompts go immediately to sessions that split turns unless held (R-S4ME6,
   R-BWGME), else wait in the runtime's prompt queue (R-ACCKR) unless retracted, and refuse past its bounds or while
   waiting, ended, backpressured, or unreadable (detail).
@@ -918,14 +923,17 @@ test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_stderr_line_
 
 ### R-AE47K: Checkpoints are read for good
 
+Format 14 records the last request identity and run-long permission warnings separately from the viewer binding. Earlier
+formats cannot supply this history. Never reconstruct live authorization from storage alone.
+
 A running agent host outlives releases and holds only its latest checkpoint, so whichever supervisor adopts it next must
 read what an older one wrote. A checkpoint starts with a magic and a format number; a format's frozen fields are never
 renamed, retyped or removed, and a change that cannot keep that is a new format number with the old one still read. The
 golden blobs are adopted by a real runtime against a real host, not only decoded, and are never regenerated: a new
 format adds its own beside them.
 
-This build writes format 13. The launch kind selects the driver. Its protocol must match the checkpoint's, and only
-formats 11 through 13 can name `codex`. Keep the run tag, request counter and outstanding calls with their absolute
+This build writes format 14. The launch kind selects the driver. Its protocol must match the checkpoint's, and only
+formats 11 through 14 can name `codex`. Keep the run tag, request counter and outstanding calls with their absolute
 deadlines, provider ID, root and confirmation state, active turn ID, initial prompt ID, failure and warning state and
 YOLO latch across adoption. Refuse inconsistent setup phases and repeated outstanding request IDs. Continue from the
 saved step, even partway through an opening reply. Never initialize an established connection again.
@@ -1368,6 +1376,11 @@ test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::an_older_ch
 
 ### R-650Q4: Write-ahead delivery
 
+Persist the intent, replacement or cancellation and dispatch boundary before reporting success. Bind dispatch to one
+live conversation. Invalidate undispatched requests when authority expires. Reconcile a dispatched request by ID and
+authoritative evidence on recovery. Withhold unsafe work while an outcome is uncertain. Never resend an ambiguous
+change. Stop remains available.
+
 Each Codex prompt write carries the submission ID and a separate supervisor-minted ID for `clientUserMessageId`
 (R-QEZRK). Only the second goes to Codex. It must fit a stream ID and be unique among the outstanding writes. A reply
 timeout never authorizes a second attempt.
@@ -1433,7 +1446,9 @@ that ends within that time, as a user's Stop during startup ordinarily does, end
 still reads Exited (R-BDDCN, R-158VX). An adoption that finds the host's stdin closed during startup counts the same,
 whether or not the lost message is still in its record.
 
-enforced_by: test:runtime/tests/codex.rs::a_candidate_and_its_first_prompt_survive_both_commit_boundaries,
+enforced_by:
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::permission_receipt_waits_for_the_covering_checkpoint,
+test:runtime/tests/codex.rs::a_candidate_and_its_first_prompt_survive_both_commit_boundaries,
 test:codex/tests.rs::recovery_never_leaves_an_unsent_mutation_in_flight,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_restart_sees_each_handoff_atomically,
 test:checkpoint/tests.rs::codex_prompt_writes_require_distinct_client_message_ids,
@@ -2255,6 +2270,10 @@ test:crates/farhelm-supervisor/src/service/direct_stream.rs::a_broken_frame_is_r
 
 ### R-3CZP5: The YOLO latch and Guarded
 
+Keep actual unrestricted root reports, accepted unrestricted use and possible bypass separate across adoption and clear.
+A child report never establishes root access. The legacy latch recovery below applies only to the old evidence, never to
+erase these warnings.
+
 **Codex (Farhelm).** Keep `experimentalApi` false. Guarded requests `on-request` approvals, `auto_review` and
 `workspace-write`. Refuse human review. Never substitute one reviewer for another. Rule out managed permission profiles
 in the requirements and named defaults in the effective and project configurations before opening. A legacy sandbox
@@ -2314,16 +2333,17 @@ while the agent lists it (R-QHC43).
 The latch fires whether the agent or the user changed the mode (R-X3YRS), or lost output left a switch the user asked
 for unanswered (R-2G0T3), or the user stopped waiting for its answer (R-HCKBW), and holds for the rest of the run, a
 switch back included (R-P951M). The checkpoint saves it, and adopting the host again keeps it as saved: after a lost
-connection, and in the runtime a refused Restart reopens on a host this supervisor already drove. Only a supervisor
-restart may clear it, until a new definite sample: the starting supervisor's first adoption of the host (its startup
-reload's, or a keyed create retry's recovery of a launch an earlier supervisor left unconfirmed, R-1PMHJ, or a refused
-Restart's reconnection to a host this supervisor had not driven, R-BQ832, or launch-directory recovery's, R-WQRM7) keeps
-it as saved only when the mode the checkpoint records as current is one of the agent's modes and unrestricted, and
-clears it otherwise (that mode asks, or none is recorded that the agent lists, so there is no definite sample). A
-reconnect before the host has stored a checkpoint that supervisor took clears it again the same way, so the cleared
-latch does not come back. A restart never sets a latch the run did not, since the run latches only on a switch, never on
-the mode its agent opened in. After a checkpoint with unreadable metadata, a later switch can latch as soon as an
-opening reply, configuration update or setting reply supplies the modes again. A Restart's run starts with no latch.
+connection, and in the runtime a refused Restart reopens on a host this supervisor already drove. Only for the legacy
+latch, a supervisor restart may clear it, until a new definite sample: the starting supervisor's first adoption of the
+host (its startup reload's, or a keyed create retry's recovery of a launch an earlier supervisor left unconfirmed,
+R-1PMHJ, or a refused Restart's reconnection to a host this supervisor had not driven, R-BQ832, or launch-directory
+recovery's, R-WQRM7) keeps it as saved only when the mode the checkpoint records as current is one of the agent's modes
+and unrestricted, and clears it otherwise (that mode asks, or none is recorded that the agent lists, so there is no
+definite sample). A reconnect before the host has stored a checkpoint that supervisor took clears it again the same way,
+so the cleared latch does not come back. A restart never sets a latch the run did not, since the run latches only on a
+switch, never on the mode its agent opened in. After a checkpoint with unreadable metadata, a later switch can latch as
+soon as an opening reply, configuration update or setting reply supplies the modes again. A Restart's run starts with no
+latch.
 
 Apply Guarded (R-QJB3P) first. For Antigravity (Farhelm), prefer `auto`, then `default`. Only those exact lowercase IDs,
 explicitly listed and free of the conflict above, count as asking modes. A missing, null or invalid `currentValue`
@@ -2549,6 +2569,10 @@ test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_request_with_an_
 
 ### R-ZE9PQ: Serving viewers
 
+Include bounded permission evidence, eligibility and pending request identity in snapshots. Reissue viewer authority on
+attachment. Live changes and refusals stay outside replay. Withhold viewer events and refuse new attachments for retry
+while durable publication is pending (R-650Q4).
+
 The snapshot, prompt record, undelivered list and receiver for live events are taken under one lock, so nothing falls
 between them. The record (R-ACCKR) lets the viewer settle each prompt it sent. The record and list follow the snapshot
 in one or more `Prompts` messages, through the one marked `last`, before `ReplayComplete` and any live event. Further
@@ -2729,6 +2753,10 @@ test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_clear_stays_
 
 ### R-HCKBW: Viewer input
 
+Apply the same ownership and rebuild checks to the typed permission route. Validate the immutable offer under the prompt
+admission lock. Send refusals only to the initiating viewer, correlated by request ID. Generic mode and configuration
+writes cannot change live permissions.
+
 The ownership check and the delivery happen under one hold of the attachments lock, so a viewer displaced by a takeover
 cannot answer the winner's permission request. Input from an attachment made before the runtime last rebuilt its state
 from a checkpoint is refused under that same hold, even when the run is the same, since the viewer acted on what the
@@ -2797,8 +2825,10 @@ asked can return it to the editor. Viewers get the update only once a checkpoint
 aimed at the queue, or one aimed at a prompt still waiting that asks for no cancellation, sends the agent nothing. It is
 taken even while backpressure or an ended agent refuses other input.
 
-enforced_by: test:codex/tests.rs::a_root_stop_cancels_its_requests_only,
-test:codex/tests.rs::stop_waits_for_start_ownership, test:codex/tests.rs::stop_by_steer_waits_for_its_answer,
+enforced_by:
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::permission_authority_ends_with_its_own_viewer,
+test:codex/tests.rs::a_root_stop_cancels_its_requests_only, test:codex/tests.rs::stop_waits_for_start_ownership,
+test:codex/tests.rs::stop_by_steer_waits_for_its_answer,
 test:codex/tests.rs::ctrl_c_stops_the_turn_before_the_steer_answer,
 test:codex/tests.rs::a_failed_interrupt_allows_one_explicit_retry,
 test:codex/tests.rs::a_late_interrupt_error_cannot_rearm_a_new_turn,

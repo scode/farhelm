@@ -61,8 +61,9 @@ maps them onto replies.
 
 - R-FFRWB: A definite YOLO footer or a direct agent's switch to unrestricted permissions latches `screen_yolo`,
   including a Guarded Codex (Farhelm) run that fails over that switch. Later readings cannot clear it. Hint on change.
-- R-30RW7: Rename keeps the latch. Restart starts it false. A supervisor restart clears it until definite evidence. Keep
-  a saved latch for Codex (Farhelm) or, for ACP, only with a listed unrestricted current mode (R-3CZP5).
+  Hint on direct permission evidence changes even without a status change.
+- R-30RW7: Rename preserves the run latch. A new run resets it. Retain direct run warnings across adoption, handling
+  legacy records separately.
 - R-CB51Q: `screen_yolo` is an additive wire bool omitted when false; helm cache merges take the incoming value as
   given, including a restart's false.
 - R-VJZ1J: The Claude trust-prompt flag starts false on reload or replacement, follows the sampled screen, is shared by
@@ -286,6 +287,9 @@ test:crates/farhelm-supervisor/src/service/ticker.rs::a_resize_s_redraw_does_not
 
 ### R-FFRWB: The YOLO latch
 
+Publish the direct permission summary separately from the legacy latch. Hint on any change, including a pending
+elevation, even if activity and the latch are unchanged.
+
 Beyond R-P951M (YOLO screen evidence holds for the run): the launch-harness reader returns an optional bool. The first
 definite YOLO reading of a run latches `ActivitySample::screen_yolo` to true, and connected helms are hinted only when
 that value changes. Later non-YOLO readings, unrecognized modes and covered footers cannot clear it.
@@ -299,6 +303,10 @@ enforced_by:
 test:crates/farhelm-supervisor/src/service/ticker.rs::permission_evidence_reaches_replies_and_resets_with_the_run
 
 ### R-30RW7: The latch lives in the run's sample cell
+
+A current-format checkpoint retains direct root warning history across adoption, including after a return to a
+restricted mode. Never use a restored warning record to prove current restrictions. Apply the legacy rules below only to
+the old latch.
 
 Beyond R-P951M (a new run starts with no evidence): the latch is held in the run's activity sample cell. Rename shares
 that cell, so it keeps the latch; a restart replaces it. After a supervisor restart the value is false until the next

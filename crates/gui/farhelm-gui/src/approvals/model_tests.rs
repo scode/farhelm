@@ -1549,6 +1549,7 @@ fn a_prompt_card_shows_the_message_the_targets_shield_and_its_caveats() {
             resume: None,
         }),
         screen_yolo,
+        permission_summary: None,
         attached: true,
         prompt: PROMPT.into(),
     };
@@ -1578,6 +1579,51 @@ fn a_prompt_card_shows_the_message_the_targets_shield_and_its_caveats() {
     assert_eq!(
         chips(&rows)[0].description(),
         "Sends a prompt to the existing session without starting an agent"
+    );
+}
+
+/// The permission chip for an existing agent needs current evidence.
+/// The stored Guarded choice still describes a proposed launch even
+/// when it cannot vouch for the running agent.
+#[test]
+fn a_direct_prompt_card_needs_current_permission_evidence() {
+    use farhelm_proto::direct_agent::permissions::*;
+    let launch = agent(
+        LaunchSelection {
+            permissions: Some(LaunchPermission::Guarded),
+            ..selection(LaunchHarness::AntigravityAcp)
+        },
+        &["agy", "acp"],
+    );
+    let shield = |permission_summary| {
+        let rows = facts(&ApprovalAction::Prompt {
+            target: unknown("target"),
+            launch: launch.clone(),
+            screen_yolo: false,
+            permission_summary,
+            attached: true,
+            prompt: "continue".into(),
+        });
+        chips(&rows)[0].shield()
+    };
+    let restricted = PermissionSummary {
+        risk: PermissionRisk::Restricted,
+        source: PermissionEvidence::Reported,
+        ..Default::default()
+    };
+    assert_eq!(
+        chips(&facts(&create(launch.clone())))[0].shield(),
+        Shield::Shielded
+    );
+    assert_eq!(shield(None), Shield::Yolo);
+    assert_eq!(shield(Some(PermissionSummary::default())), Shield::Yolo);
+    assert_eq!(shield(Some(restricted)), Shield::Shielded);
+    assert_eq!(
+        shield(Some(PermissionSummary {
+            pending_elevation: true,
+            ..restricted
+        })),
+        Shield::Yolo
     );
 }
 
@@ -2727,6 +2773,7 @@ fn every_kind_shows_exactly_the_old_cards_content() {
                 target: target.clone(),
                 launch: declared.clone(),
                 screen_yolo: false,
+                permission_summary: None,
                 attached: false,
                 prompt: "p".into(),
             },

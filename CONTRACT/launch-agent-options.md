@@ -43,9 +43,10 @@ cards in agent-cli-approvals, and each harness's own models, efforts and permiss
 
 **Permission words and their meaning**
 
-- R-BCYZQ: The visible permission vocabulary is Guarded, Custom, Approve, Smart approve, Chat and YOLO.
+- R-BCYZQ: The visible launch permission vocabulary is Guarded, Custom, Approve, Smart approve, Chat and YOLO.
 - R-QJB3P: Guarded requests a check that can refuse or escalate (classifier, AI reviewer, sandbox or asking). YOLO
-  requests bypassing those checks. Distinguish launch intent, native settings and observed risk (detail).
+  requests bypassing those checks. Distinguish launch intent, native settings and observed risk (detail). For direct
+  agents require current positive evidence for green.
 - R-53A55: Guarded is the default permission for every agent type that supports it when none is chosen; this does not
   change when defaults apply or override a remembered choice.
 - R-ANTM3: Guarded uses flags or a protocol mode. Terminal Codex also gets settings in a per-session profile (exceptions
@@ -129,7 +130,8 @@ cards in agent-cli-approvals, and each harness's own models, efforts and permiss
 
 - R-NDFEJ: A YOLO launch on a host that asks before YOLO launches needs explicit confirmation.
 - R-YA7TT: On a host that asks before YOLO launches, the helm refuses every YOLO create, clone, replace, replace with
-  and restart with that lacks the override, before it sends a launch or restart request to the supervisor.
+  and restart with that lacks the override, before it sends a launch or restart request to the supervisor. Live changes
+  require separate consent to one exact offer.
 - R-B42JS: On a host that asks before YOLO launches, an agent may not start a command launch or a YOLO launch at all.
 - R-XJ5AA: The `farhelm` command line has no YOLO override; a request from inside a session is an agent's and follows
   the agent rule.
@@ -289,7 +291,7 @@ enforced_by: review
 
 ### R-BCYZQ: The permission words
 
-The visible permission vocabulary is `Guarded`, `Custom`, `Approve`, `Smart approve`, `Chat` and `YOLO`.
+The visible launch permission vocabulary is `Guarded`, `Custom`, `Approve`, `Smart approve`, `Chat` and `YOLO`.
 
 enforced_by: test:crates/farhelm-proto/src/launch.rs::all_permissions_lists_every_variant_once,
 test:crates/farhelm-proto/src/launch.rs::permission_wire_words_match_serde
@@ -312,11 +314,12 @@ Keep three questions separate when adding a harness or a permission control.
   evidence establishes it. Otherwise use the same warning as for YOLO. Say when access is unknown. That uncertainty
   doesn't mean the user chose YOLO or the agent reported it.
 
-The current shield has narrower evidence rules and can miss changes (R-X3YRS, R-P951M, R-SGT28 in
-`CONTRACT/session-status-row.md`). Those rules still govern. A risk indication alone neither grants access nor replaces
-a harness's required checks before work starts.
+For a direct session show green only with current evidence of a recognized check and no launch bypass, pending
+elevation, unresolved risk or run-long warning (R-X3YRS, R-P951M). A restored or stale listing alone cannot establish
+this. A shield grants no authority. Keep terminal rules unchanged (R-SGT28).
 
-enforced_by: review
+enforced_by:
+test:crates/farhelm-proto/src/direct_agent/tests.rs::a_restriction_alone_does_not_establish_guarded_permissions
 
 ### R-53A55: Guarded is the default
 
@@ -639,11 +642,17 @@ test:crates/farhelm-helm/src/sessions_tests.rs::a_yolo_create_on_a_host_that_ask
 
 ### R-YA7TT: The helm enforces the confirmation
 
+A live permission change is independent of launch consent and never edits launch arguments. Bind the authenticated
+operation to the same host connection and identity, session, viewer, run, conversation, offer revision and native
+choice. Recheck eligibility at the helm and at the supervisor before dispatch. Reject stale, duplicate or alternate
+writes. A fresh choice after disclosure of scope, persistence and risk suffices without a second prompt. Keep the
+ordinary relay opaque (R-4DZA6).
+
 No client can skip it: on a host that asks before YOLO launches, every create, clone, replace, replace with and restart
 with that counts as YOLO and reaches the helm without the override is refused before the helm sends a launch or restart
 request to the supervisor.
 
-enforced_by:
+enforced_by: test:crates/farhelm-helm/src/sessions_tests.rs::a_late_permission_reply_survives_an_older_refresh,
 test:crates/farhelm-helm/src/sessions_tests.rs::a_yolo_create_on_a_host_that_asks_is_refused_until_confirmed,
 test:crates/farhelm-helm/src/sessions_tests.rs::restart_with_yolo_rejects_a_stale_connection_before_dispatch
 

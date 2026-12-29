@@ -514,6 +514,35 @@ pub(crate) trait DirectAgentDriver: Send {
         out: &mut Effects,
         end_offset: u64,
     );
+    /// Only an adapter with a live, verified mapping can offer a grant.
+    /// The runtime supplies the viewer binding. Driver checkpoints must
+    /// never contain one, even for an uninterrupted conversation.
+    fn permission_offer(
+        &self,
+        _plan: &LaunchPlan,
+    ) -> Option<Box<farhelm_proto::direct_agent::permissions::PermissionOffer>> {
+        None
+    }
+
+    /// Admit a choice after both the attachment and the live offer have
+    /// been checked. The adapter must check its native target again and
+    /// include the request in its next checkpoint before any dispatch.
+    fn change_permission(
+        &mut self,
+        _change: &farhelm_proto::direct_agent::permissions::PermissionChange,
+        _plan: &LaunchPlan,
+        _out: &mut Effects,
+    ) -> Result<(), String> {
+        Err("This agent doesn't offer permission changes.".into())
+    }
+
+    /// Expire a staged choice when its viewer leaves. A dispatched
+    /// change belongs to the process and must still be reconciled.
+    /// Return true if the expiry needs a checkpoint.
+    fn expire_permission(&mut self) -> bool {
+        false
+    }
+
     /// What the user did in the direct surface (or a prompt delivered for
     /// another agent). An `Err` is a refusal the viewer is told about, with
     /// nothing sent or changed. A fresh conversation (`/clear`) opens and

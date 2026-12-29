@@ -303,6 +303,22 @@ declare_execution_classes! {
             req_id: c.req_id, session_id: Some(c.session_id.into()), cwd: None, named_start: None, with: None,
             use_authorized_launch: false,
         };
+        ReadPermissionOffer => AdmittedConnectionTask => |c| ControlMsg::ReadPermissionOffer {
+            req_id: c.req_id, session_id: c.session_id.into(),
+            binding: farhelm_proto::direct_agent::permissions::PermissionBinding {
+                viewer: [1; 16], run: [2; 16], conversation: 0, revision: 1,
+            },
+        };
+        ChangePermission => OwnedMutation => |c| ControlMsg::ChangePermission {
+            req_id: c.req_id, session_id: c.session_id.into(),
+            change: farhelm_proto::direct_agent::permissions::PermissionChange {
+                request: [3; 16],
+                binding: farhelm_proto::direct_agent::permissions::PermissionBinding {
+                    viewer: [1; 16], run: [2; 16], conversation: 0, revision: 1,
+                },
+                target: farhelm_proto::direct_agent::permissions::PermissionTarget::Choose("choice".into()),
+            },
+        };
         PromptTargetInfo => AdmittedConnectionTask => |c| ControlMsg::PromptTargetInfo {
             req_id: c.req_id, session_id: c.session_id.into(),
         };
@@ -380,6 +396,8 @@ declare_execution_classes! {
         ControlMsg::SessionDeletedOrSealed { .. },
         ControlMsg::SessionRestarted { .. },
         ControlMsg::ResumeGoalInspected { .. },
+        ControlMsg::PermissionOffered { .. },
+        ControlMsg::PermissionRecorded { .. },
         ControlMsg::PromptTarget { .. },
         ControlMsg::SessionPrompted { .. },
         ControlMsg::SessionRenamed { .. },

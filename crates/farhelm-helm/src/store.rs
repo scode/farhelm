@@ -12962,6 +12962,7 @@ mod tests {
             terminal_missing: false,
             unsaved_conversation: None,
             screen_yolo: false,
+            permission_summary: None,
             claude_trust_prompt: false,
             unknown_authoritative: false,
             workspace_trust_prompt: false,
@@ -17360,6 +17361,7 @@ mod tests {
                     &SessionInfo {
                         terminal_missing: false,
                         screen_yolo: false,
+                        permission_summary: None,
                         claude_trust_prompt: false,
                         unknown_authoritative: false,
                         workspace_trust_prompt: false,
@@ -30128,6 +30130,7 @@ mod tests {
                         SessionInfo {
                             terminal_missing: false,
                             screen_yolo: false,
+                            permission_summary: None,
                             claude_trust_prompt: false,
                             unknown_authoritative: false,
                             workspace_trust_prompt: false,
@@ -30137,6 +30140,7 @@ mod tests {
                         SessionInfo {
                             terminal_missing: false,
                             screen_yolo: false,
+                            permission_summary: None,
                             claude_trust_prompt: false,
                             unknown_authoritative: false,
                             workspace_trust_prompt: false,
@@ -30146,6 +30150,7 @@ mod tests {
                         SessionInfo {
                             terminal_missing: false,
                             screen_yolo: false,
+                            permission_summary: None,
                             claude_trust_prompt: false,
                             unknown_authoritative: false,
                             workspace_trust_prompt: false,

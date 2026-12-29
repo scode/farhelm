@@ -30,7 +30,8 @@ reclaim do with agent hosts.
 
 - R-05KGH: Take a viewer's snapshot, prompt record, undelivered list and receiver in one lock, only while connected and
   while no conversation switch, root confirmation change, prompt return or queue removal awaits publication. Replace the
-  channel on re-adoption, transcript replay, checkpointed fresh conversation or a host refused for good or gone.
+  channel on re-adoption, transcript replay, checkpointed fresh conversation or a host refused for good or gone. Live
+  permission publication also bars attachment and viewer events.
 
 **The checkpoint body**
 
@@ -67,8 +68,8 @@ reclaim do with agent hosts.
 **Supervisor stop and start**
 
 - R-4TAK1: Orderly stop closes runtimes after the hold wait (ones published mid-stop at once), leaves agent hosts
-  running, and asks for a final checkpoint within its deadline only for unsaved input or changes to the undelivered
-  list.
+  running, and asks for a final checkpoint within its deadline only for unsaved input, permission changes or expiry, or
+  changes to the undelivered list.
 - R-45HRB: Startup reclaim ends only agent hosts tagged for unknown sessions; it also fences record-only launches and
   clears ended ones, leaving pending Restart cleanups to their retry (limits in detail).
 
@@ -170,6 +171,8 @@ capture to be withdrawn (R-K32D7).
 enforced_by: review
 
 ### R-05KGH: Consistent viewers
+
+Withhold events and refuse attachment for retry while a live permission change awaits durable publication (R-650Q4).
 
 A re-adoption rebuilds the state from the host's checkpoint, which may differ from what a viewer was shown; ending the
 old receivers is what makes every viewer attach again and get the rebuilt state. A `session/load` replay starting or
@@ -742,14 +745,15 @@ test:crates/farhelm/tests/e2e/direct_agents.rs::a_direct_agent_starts_streams_an
 Closing a runtime ends its connection only; the host keeps the agent running and its output in its journal for the next
 supervisor (R-1PMHJ). Every message the runtime sends is in an accepted checkpoint before its bytes go out (R-650Q4).
 The next runtime replays output after the stored checkpoint. It cannot recover a viewer's input or another agent's
-prompt that no checkpoint holds. If the runtime has unsaved input (including a take-back) or an unsaved change to the
-undelivered list, ask the host to save one more checkpoint before letting go, within the stop's deadline. During a
-reconnect do this only for prompts missing from the stored checkpoint, which become undelivered, and for changes that
-the replay makes to the undelivered list. A take-back the host had not stored is undone then, and the warning for other
-lost input can be lost with the supervisor (R-650Q4). Finish any necessary reconnect and replay within that same
-deadline. Hand no further input to the agent after the close. The next supervisor can assign any missing input positions
-before sending. If the host cannot accept the checkpoint in time or a crash cuts the save short, the app can still
-return a prompt it holds (R-A70GF). Another agent's unsaved prompt is lost.
+prompt that no checkpoint holds. If the runtime has unsaved input (including a take-back), a permission change or expiry
+awaiting a save, or an unsaved change to the undelivered list, ask the host to save one more checkpoint before letting
+go, within the stop's deadline. During a reconnect do this only for prompts missing from the stored checkpoint, which
+become undelivered, changes that the replay makes to the undelivered list, and the expiry of an undispatched permission
+choice during adoption. A take-back the host had not stored is undone then, and the warning for other lost input can be
+lost with the supervisor (R-650Q4). Finish any necessary reconnect and replay within that same deadline. Hand no further
+input to the agent after the close. The next supervisor can assign any missing input positions before sending. If the
+host cannot accept the checkpoint in time or a crash cuts the save short, the app can still return a prompt it holds
+(R-A70GF). Another agent's unsaved prompt is lost.
 
 Closing waits, up to the stop's deadline, for each runtime to let go of its host; one whose host has gone holds nothing
 already. The stop sets `stopping` under the session map's lock before it closes anything, so a create or Restart that
