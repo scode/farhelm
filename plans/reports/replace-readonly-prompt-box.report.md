@@ -81,3 +81,80 @@ between the two Cancel controls and clarified the keyboard shortcuts and the che
 review verified the fixes. The wording review led to eight changes, including clarifying that Replace may still finish
 after a host timeout and identifying the destination of a saved recording. I verified those edits locally and reran the
 GUI selection.
+
+### Landing
+
+From the moment you confirm Replace, the chat's prompt box stays visible but read-only, including while Farhelm asks
+about YOLO. If Replace fails or you cancel, you can write again.
+
+**A fix I made at landing.** If the agent's question had already opened over the empty prompt box when Replace started,
+Enter did nothing on it. The arrow keys, Tab, Space and numbers still worked, so it looked like the question had half
+stopped responding, and it could stay that way for as long as Replace was waiting. Enter now starts answering the
+question as usual. I added a test for it, and it fails without the fix.
+
+This landed in the same round as quit-tunnel-warning-timer, rename-preserves-status-loss, trash-delete-all-snapshot,
+cross-project-sandbox-name and reboot-during-chat-catch-up. One of them, reboot-during-chat-catch-up, saves the messages
+waiting in a chat earlier while it reconnects. Replace compares those messages with the ones its warning covered. If a
+new one turns up before you answer the YOLO question, Farhelm refuses the answer and you have to press Replace again.
+Since the work began, main had also gained clarified documentation, safer uninstall advice, a template editor fix and
+last round's five plans. One of last round's plans stops Ctrl+C from ending a turn while a blocking question is on
+screen. That still holds while the prompt box is read-only.
+
+Three independent reviewers checked the whole change again because it is about confirming an action that can lose text.
+Another reviewer compared it with the other plans and everything main had gained, and found no conflict. Besides the
+Enter problem they found two sentences in the specification that needed correcting:
+
+- One said no note appears if you paste text while the box is read-only. That is only true while Replace is what makes
+  it read-only. After the agent has ended, a note does appear.
+- The other left out that a dictation still uploading when Replace starts is never sent for you afterwards, even if
+  Replace fails. It joins the draft and waits for you to press Enter. The app already did this. I extended its test to a
+  draft with no other text, where Farhelm would otherwise have sent it.
+
+Because the Enter fix changes behavior, two new reviewers checked it and both corrections. They found nothing more to
+fix.
+
+The reviewers noted one more limit. If you paste text while a question covers the read-only box, the question closes and
+nothing is pasted. You can open it again with Answer. I left this alone because the text stays on the clipboard and the
+question isn't lost.
+
+**Run at landing.** I ran the tests and the lint on all six plans together, on Linux cloud machines because the test
+worker couldn't be reached.
+
+- All 7,768 unit tests of the desktop app passed (`ebb6f04d-38df-4a05-8251-e5531f6ab1d0`). Another 28 aren't part of a
+  normal run and were left out. This ran before I fixed the Enter key in replace-readonly-prompt-box and made small
+  comment, test and wording corrections in some of the other plans. After those changes I ran the 2,483 tests for chat,
+  dictation, hosts and Trash again, and they passed (`470a9c10-bee9-4958-a3e5-0cf8d8b20685`).
+- I added one test and extended another for replace-readonly-prompt-box. Both failed as they should when I took out the
+  behavior they check (`cf3004fd-32f8-43d3-9290-b445908345cd`).
+- The full screenshot comparison matched, also before the corrections, none of which changes what is drawn
+  (`37deb710-26d3-4ced-8c09-e27e7fb789d3`).
+- All 2,916 helm unit tests passed, with 2 left out of a normal run (`c48481b8-021a-4fd3-a8ec-001da5401b71`). The
+  corrections changed only one sentence of documentation there.
+- The 98 checks of the script that drives the app for testing passed on the final version
+  (`02ee6ec3-e73e-41f3-82bb-f7b0c9440a15`).
+- The lint passed for the desktop app and the helm on the final version. I allowed three kinds of warning that main
+  already had, because fixing them means changing code these plans don't touch.
+- The specification, changelog, instruction, test delay, formatting and whitespace checks passed on the final version.
+  The Markdown formatter complains only about older entries in the archive of triage outcomes, which must stay as they
+  are.
+
+```sh
+cargo nextest run --locked -p farhelm-gui --lib
+cargo nextest run --locked -p farhelm-gui --lib -E '<chat, session, hosts and Trash tests>'
+python3 scripts/check-gui-goldens.py
+cargo nextest run --locked -p farhelm-helm --lib
+python3 -B scripts/test-gui-agent.py
+cargo clippy --locked -p farhelm-gui -p farhelm-helm --all-targets -- -D warnings <3 older lints off>
+python3 -B scripts/spec-for check
+python3 releasing/check-changelog.py format
+python3 scripts/check-agents-md.py
+python -B scripts/check-test-sleeps.py
+rustfmt --edition 2024 --check <changed Rust files>
+dprint check <changed Markdown files>
+git diff --check
+```
+
+**Reused.** The screenshot comparison ran before the Enter fix. I reused it because that fix changes what a key does and
+nothing that is drawn.
+
+**Skipped.** I ran nothing on a Mac. This change is in the shared chat view and has no Mac-specific part.
