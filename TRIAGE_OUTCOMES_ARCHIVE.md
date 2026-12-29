@@ -85177,3 +85177,20 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: change `owsuzpqxxqzzqwslqxtuyxwwlrxrpstz`, bookmark
   `plan/chat-sessions-after-failures/02-later-launch-evidence`,
   [#7223](https://github.com/scode/farhelm/pull/7223/changes).
+
+## trailing-bulk-replace-warning-below-fold.md
+
+- Outcome: `fix spec+code`
+- Assessment: When many sessions are replaced at once, only each session's own row says that its terminal tabs close. If
+  a row out of view gains its first tab, nothing near the buttons changes. Even without such a change, a long list never
+  sums up the losses, as bulk Stop and Delete do. Confirmed. A late tab is rare, a long list is ordinary. Checked on
+  main (`18aa078e2`) by reading the code (`session_list/bulk.rs`, `warnings`), not reproduced. Bucket: `highest`.
+- Decision: One question settled 2 findings: "Must a warning about closing a terminal stay visible while you answer a
+  Replace question?" The maintainer chose "Keep the warning in view in both places" on 2026-12-28 and agreed with the
+  council's opinion. For this finding that means `fix spec+code`. Rule to change: R-MVW5B.
+- Completion criteria: The bulk Restart/Replace question has the same fixed summary above its list as Stop and Delete.
+  It counts sessions that lose terminal tabs, unsent text or an agent that may still run. A session gaining its first
+  tab changes the summary. Tests cover a long list and a late tab below the visible part.
+- Execution: change `lwzwpywnnuwlvmssquklrwpuwsxvzpor`, bookmark
+  `plan/keep-replace-warnings-visible/01-bulk-replace-warnings`,
+  [#7212](https://github.com/scode/farhelm/pull/7212/changes).

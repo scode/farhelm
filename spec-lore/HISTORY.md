@@ -9,6 +9,10 @@ where a later entry describes one of those decisions at more length, it repeats 
 
 ## Maintainer-confirmed decisions
 
+- 2026-12-28 (R-MVW5B): the maintainer chose to keep the warning in view while a Replace question is answered, so bulk
+  Restart/Replace gets the fixed summary that the 2026-12-26 decision gave bulk Delete and Stop. It also counts sessions
+  that lose unsent text. Source: triage outcome `trailing-bulk-replace-warning-below-fold.md`.
+
 - 2026-12-28 (R-22S1P, R-3J7J9): the maintainer accepted that quitting while Farhelm is behind on incoming audio can
   lose more than the last second. Every other ending except Cancel keeps audio already received. Source: triage outcome
   `trailing-interrupted-microphone-buffer-loss.md` and its planning page.

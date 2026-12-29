@@ -24,8 +24,8 @@
 //!   by the same policy ([`super::stop::asks`], [`super::delete::asks_row`]). This covers Stop with work or tabs
 //!   at risk and Delete of anything alive or interrupted unless confirmations are skipped. It always covers
 //!   the Deletes that switch never skips (R-CR7XB; "Environment sessions" below has more on theirs).
-//!   [`warnings`] keeps the risks of Stop and Delete visible above the rows in sidebar order. Restart/Replace
-//!   has a policy of its own ("Ask once before any replacement" below).
+//!   [`warnings`] keeps the risks of Stop, Delete and Restart/Replace visible above the rows in sidebar order.
+//!   Restart/Replace has a policy of its own ("Ask once before any replacement" below).
 //!   A row left out of the batch never makes the rest ask. Otherwise the batch starts at the press (R-BTHWQ).
 //!   Opening the question counts as a marking choice.
 //! - **The question's answer authorizes only what it drew.** One row per target with its
@@ -2167,9 +2167,26 @@ fn consequences(targets: &[Target]) -> impl Iterator<Item = BulkStatement> {
     })
 }
 
-/// What the user could lose even if the affected row is out of sight (R-MVW5B, R-FMMJV). Count sessions with
-/// tabs. An environment Delete covers all tabs and its row stays the same when a second tab opens, so a count
-/// of individual tabs would go stale without another reason to reword.
+/// Recover (program may still run, tabs will close) from the row frozen for Delete or Replace.
+/// [`DeleteGuard::for_session`] gives Unconditional only to a live or possibly live row with tabs.
+/// [`DeleteGuard::warned_about_tabs`] would miss that case.
+fn delete_risks(guard: DeleteGuard) -> (bool, bool) {
+    match guard {
+        DeleteGuard::Unconditional => (true, true),
+        DeleteGuard::AgentEnded => (false, true),
+        DeleteGuard::NoTabs => (true, false),
+        DeleteGuard::NothingAlive => (false, false),
+        DeleteGuard::FailedRun {
+            refuse_if_tabs_open,
+            ..
+        } => (true, !refuse_if_tabs_open),
+    }
+}
+
+/// What the user could lose even if the affected row is out of sight (R-MVW5B, R-FMMJV). Count
+/// affected sessions separately for each risk. Restart keeps tabs and drafts even when a Replace
+/// in the same batch loses both. An environment Delete covers all tabs and its row stays the same
+/// when a second tab opens, so a count of individual tabs would go stale without a reword.
 fn warnings(targets: &[Target]) -> Vec<String> {
     let mut lines = Vec::new();
     for lane in [Lane::Whole, Lane::Session] {
@@ -2184,24 +2201,20 @@ fn warnings(targets: &[Target]) -> Vec<String> {
         ));
     }
 
-    // Both guards freeze the row's answer to stop::shows_agent_ended. The status word can say Waiting
+    // The guards freeze the row's answer to stop::shows_agent_ended. The status word can say Waiting
     // for Unknown, and an Error can outlive its process. Neither word tells us whether the program ended.
-    let (mut running, mut tabs) = (0, 0);
+    let (mut running, mut tabs, mut drafts) = (0, 0, 0);
     for target in targets {
         let (may_run, has_tabs) = match target.guard {
             Guard::Stop(stop) => (!stop.refuse_if_agent_running, !stop.refuse_if_tabs_open),
-            Guard::Delete(guard) => match guard {
-                // DeleteGuard::for_session gives Unconditional only to a live or possibly live row with tabs.
-                DeleteGuard::Unconditional => (true, true),
-                DeleteGuard::AgentEnded => (false, true),
-                DeleteGuard::NoTabs => (true, false),
-                DeleteGuard::NothingAlive => (false, false),
-                DeleteGuard::FailedRun {
-                    refuse_if_tabs_open,
-                    ..
-                } => (true, !refuse_if_tabs_open),
-            },
-            Guard::Start(_) => continue,
+            Guard::Delete(guard) => delete_risks(guard),
+            Guard::Start(start) => {
+                drafts += usize::from(start.loses_draft);
+                match start.how {
+                    How::Restart { .. } => (!start.ended, false),
+                    How::Replace(guard) => delete_risks(guard),
+                }
+            }
         };
         running += usize::from(may_run);
         tabs += usize::from(has_tabs);
@@ -2226,6 +2239,12 @@ fn warnings(targets: &[Target]) -> Vec<String> {
         lines.push(format!(
             "Open terminal tabs in {tabs} {} will close.",
             session_noun(tabs)
+        ));
+    }
+    if drafts > 0 {
+        lines.push(format!(
+            "Unsent drafts or message copies in {drafts} {} will be lost.",
+            session_noun(drafts)
         ));
     }
     lines

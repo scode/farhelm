@@ -79,10 +79,11 @@ bulk bar and marks in the session-list part.
   on Stop targets go in the same question or trigger one on their own.
 - R-MVW5B: The bulk question lists one row per target with status, name, full host and what the action will do,
   including Delete's conditional managed-checkout consequence and loss of the old session and output on Replace. Bulk
-  Delete and Stop keep sidebar order and pin warnings above the scrolling list (whole-frame fallback per R-GN61V). Warn
-  of permanent environment loss (Delete) and count sessions that may still be running separately from those whose open
-  tabs will close. Warnings update or clear on reword. Environment lifecycle questions group by host, distinguishing
-  what stops, what freezes and what is skipped.
+  Delete, Stop and Restart/Replace keep sidebar order and pin warnings above the scrolling list (whole-frame fallback
+  per R-GN61V). Warn of permanent environment loss (Delete). Count separately the sessions that may still be running,
+  those whose open tabs will close and, for Restart/Replace, those whose unsent draft or recoverable message will be
+  lost (R-WP6AH). Warnings update or clear on reword. Environment lifecycle questions group by host, distinguishing what
+  stops, what freezes and what is skipped.
 - R-FMMJV: Environment rows in bulk Delete say which Delete they get and its consequences; a whole-resource Delete runs
   once per resource (details). For either Delete, the fixed warning names the affected kinds of environment, says
   checkouts skip Trash and explains when all files go with the sandbox or container. A reconnect requires a fresh answer
@@ -471,11 +472,13 @@ review
 
 ### R-MVW5B: The bulk question's rows
 
-Bulk Delete and Stop keep each row's details in sidebar order even when the only warning concerns the last row. Above
-the scrolling list, summarize the risks across the listed sessions. Count sessions that are or may still be running
-separately from sessions with open terminal tabs. A session whose program ended can still lose tabs. Include permanent
-loss for environment Deletes (R-FMMJV). Reword the warnings with the rows (R-G7ACS), removing the band when no warning
-applies. In a very short window the whole frame scrolls (R-GN61V).
+Bulk Delete, Stop and Restart/Replace keep each row's details in sidebar order even when the only warning concerns the
+last row. Above the scrolling list, summarize the risks across the listed sessions. Count sessions that are or may still
+be running separately from sessions with open terminal tabs. A session whose program ended can still lose tabs. For
+Restart/Replace, count tabs only in sessions that will be replaced, since a Restart keeps its tabs. Also count sessions
+whose unsent draft or recoverable message the replacement would lose (R-WP6AH). Include permanent loss for environment
+Deletes (R-FMMJV). Reword the warnings with the rows (R-G7ACS), removing the band when no warning applies. In a very
+short window the whole frame scrolls (R-GN61V).
 
 Repeat single Delete's conditional managed-checkout warning. A Restart/Replace question says for each row whether it
 restarts or is replaced, which open tabs a Replace closes, and whether an agent that may still be running is stopped.
@@ -485,7 +488,10 @@ For Suspend and Stop and suspend use one centered 620 px dialog. Per host list p
 freezing until Resume (including known unmarked sessions on quiet hosts), activity or uncertainty and billing or memory
 caveats. List skips separately with reasons and retained marks.
 
-enforced_by: test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::bulk_delete_tracks_hidden_programs_and_tabs,
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::bulk_restart_replace_counts_only_the_sessions_at_risk,
+test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::bulk_replace_pins_a_late_tab_below_the_fold,
+test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::bulk_delete_tracks_hidden_programs_and_tabs,
 test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::each_session_restarts_when_it_can_and_is_replaced_only_when_nothing_runs,
 test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::bulk_stop_pins_tab_loss_even_when_every_session_has_ended,
 test:crates/gui/farhelm-gui/src/session_list/bulk_environment_tests.rs::one_question_includes_quiet_hosts_and_skips,
