@@ -97,8 +97,10 @@ agent-integration part; the notice bell is in the notifications-notices part.
   to 07:00, half-open, may wrap past midnight), priority default Low; Save refuses a start equal to the end.
 - R-FN3SH: ntfy settings are explicitly saved shared helm configuration; the token is never returned except in an
   explicit opt-in configuration export, and a server change clears it unless replaced, as the form warns before saving.
-- R-YAFDH: **Send test** uses the saved configuration even while disabled, reports inline, and goes at the priority
-  alerts would have now (quiet-hours details in detail).
+- R-YAFDH: **Send test** uses the saved configuration even while disabled, reports inline, says that success means only
+  that the ntfy server accepted the test, and goes at the priority alerts would have now, naming that priority on
+  success. The ntfy alerts card tells users to install the app and subscribe to the topic. A success reminds them to
+  check the subscription (quiet-hours details in detail).
 - R-QW9BV: A line beside Send test says when the form has unsaved changes, the saved master switch is off or both saved
   alert switches are off. Only if none applies does it warn that saved blocked alerts are on while **Ask agents to
   notify when blocked** is off.
@@ -468,7 +470,12 @@ Send test reports success or failure inline. It goes at the priority alerts woul
 hours it says they chose that priority, and when they are set to Off it still sends, at the saved priority, and says
 that real alerts are silenced. The helm's side is R-SS16D.
 
-enforced_by:
+A success says that the ntfy server accepted the test, and to check that the ntfy app is subscribed to the topic if
+nothing arrived. The ntfy alerts card itself says to install the ntfy app and subscribe to the topic.
+
+enforced_by: test:crates/gui/farhelm-gui/src/settings/tests.rs::ntfy_explains_subscriptions_beside_the_topic,
+test:crates/gui/farhelm-gui/src/settings/tests.rs::quiet_hours_save_with_the_form_and_send_test_says_what_they_did,
+test:crates/gui/farhelm-gui/src/settings/ntfy.rs::quiet_hours_words_and_the_test_line,
 test:crates/gui/farhelm-gui/src/settings/tests.rs::send_test_sends_nothing_of_the_form_and_reports_how_it_went,
 test:crates/farhelm-helm/src/ntfy_tests.rs::send_test_reports_the_priority_quiet_hours_give_it
 

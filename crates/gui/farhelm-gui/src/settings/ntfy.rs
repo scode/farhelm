@@ -45,8 +45,9 @@
 //!   until the next save starts or Discard.
 //! - **Send test is not a save.** It asks the helm to send one alert with the settings it stores, even while alerts are
 //!   off, and sends nothing of the form (R-YAFDH: "Send test uses the saved configuration"). It changes nothing, so it
-//!   is no operation on a key: it goes out with [`crate::operations::send`] and its answer shows in place, "Test alert
-//!   sent" with the priority it went at and whether quiet hours decided it ([`tested_line`]), or the helm's reason,
+//!   is no operation on a key: it goes out with [`crate::operations::send`] and its answer shows in place. Acceptance by the
+//!   server cannot confirm a phone received it, so success includes a subscription check ([`tested_line`]). A
+//!   refusal shows the helm's reason. Either result stays
 //!   until the next edit, save or test. A refused save's words stay above it until the next
 //!   save or Discard, where the old form showed one outcome at a time. While it is out the form is
 //!   locked as for a save, as the old one was, so a Save cannot overtake it. It moves no focus and opens nothing.
@@ -173,24 +174,22 @@ pub(super) fn quiet_priority_label(priority: Option<Priority>) -> &'static str {
     priority.map_or("Off", Priority::display_label)
 }
 
-/// The line a sent test shows: the priority it went at and, inside quiet hours, that they decided it. A helm that
-/// answers without an outcome (one older than quiet hours) gets the plain line.
+/// Server acceptance says nothing about subscribers. Keep that distinction even when an older
+/// helm omits the outcome, in which case we also cannot say which priority the alert used.
 pub(super) fn tested_line(outcome: Option<TestOutcome>) -> String {
-    let Some(TestOutcome {
-        priority,
-        quiet_hours,
-    }) = outcome
-    else {
-        return "Test alert sent".to_owned();
-    };
-    let priority = priority.display_label();
-    match quiet_hours {
-        QuietHoursNow::Inactive => format!("Test alert sent ({priority})"),
-        QuietHoursNow::Active => format!("Test alert sent ({priority} \u{2014} quiet hours)"),
-        QuietHoursNow::Silenced => format!(
-            "Test alert sent ({priority} \u{2014} quiet hours are active and set to Off, so real alerts are silenced)"
-        ),
-    }
+    let detail = outcome.map_or_else(String::new, |outcome| {
+        let priority = outcome.priority.display_label();
+        match outcome.quiet_hours {
+            QuietHoursNow::Inactive => format!(" ({priority})"),
+            QuietHoursNow::Active => format!(" ({priority} — quiet hours)"),
+            QuietHoursNow::Silenced => format!(
+                " ({priority} — quiet hours are active and set to Off, so real alerts are silenced)"
+            ),
+        }
+    });
+    format!(
+        "The ntfy server accepted the test alert{detail}. If nothing arrived, check that your ntfy app is subscribed to this topic."
+    )
 }
 
 /// Every priority, in the order the old segments showed them.
@@ -1438,6 +1437,33 @@ impl Render for NtfyAlerts {
                     .child(self.field(Field::Server, None, palette))
                     .child(self.field(Field::Topic, None, palette)),
             )
+            // Keep setup guidance next to Topic, outside the introduction shared by all switch search entries.
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .child(
+                        card::help(
+                            "ntfy-subscribe",
+                            "Install the ntfy app on your phone and subscribe to this topic.",
+                            cx,
+                        )
+                        .min_w_0()
+                        .debug_selector(|| "ntfy-subscribe".to_owned()),
+                    )
+                    .child(
+                        Button::new(
+                            "ntfy-app-link",
+                            "ntfy.sh ↗",
+                            HoverHelp::tooltip("Open ntfy.sh in your browser"),
+                            Role::Link,
+                        )
+                        .tier(Tier::Link)
+                        .accessible_name("ntfy.sh (opens in your browser)")
+                        .on_click(|_, _, cx| cx.open_url("https://ntfy.sh/")),
+                    ),
+            )
             .children(topic_in_server_url(&form.server_url, &form.topic).then(|| {
                 card::help(
                     "ntfy-topic-in-server",
@@ -1788,7 +1814,7 @@ mod tests {
     /// The hour selects and the priority segments are how the user reads quiet hours, and the test line is how they
     /// learn what a test did, so their words are pinned. Specified: hours read `00:00` to `23:00`; the priorities are
     /// Off then Min to Urgent; a test line names the priority, adds "quiet hours" inside them and the silenced wording
-    /// when they are set to Off, and is the plain "Test alert sent" from a helm that answers with no outcome.
+    /// when they are set to Off, and reminds users to check their subscription even without an outcome.
     #[test]
     fn quiet_hours_words_and_the_test_line() {
         assert_eq!(hour_label(0), "00:00");
@@ -1802,18 +1828,21 @@ mod tests {
                 quiet_hours,
             }))
         };
-        assert_eq!(tested_line(None), "Test alert sent");
+        assert_eq!(
+            tested_line(None),
+            "The ntfy server accepted the test alert. If nothing arrived, check that your ntfy app is subscribed to this topic."
+        );
         assert_eq!(
             line(Priority::Default, QuietHoursNow::Inactive),
-            "Test alert sent (Default)"
+            "The ntfy server accepted the test alert (Default). If nothing arrived, check that your ntfy app is subscribed to this topic."
         );
         assert_eq!(
             line(Priority::Low, QuietHoursNow::Active),
-            "Test alert sent (Low \u{2014} quiet hours)"
+            "The ntfy server accepted the test alert (Low \u{2014} quiet hours). If nothing arrived, check that your ntfy app is subscribed to this topic."
         );
         assert_eq!(
             line(Priority::High, QuietHoursNow::Silenced),
-            "Test alert sent (High \u{2014} quiet hours are active and set to Off, so real alerts are silenced)"
+            "The ntfy server accepted the test alert (High \u{2014} quiet hours are active and set to Off, so real alerts are silenced). If nothing arrived, check that your ntfy app is subscribed to this topic."
         );
     }
 

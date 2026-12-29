@@ -334,14 +334,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
     Downloads folder on local save failures, and name the port and host on failed tunnel opens without helm jargon.
     Effort: `efforts/user-experience-tweaks.md`. Plan: `plans/queue/terminal-links-and-chrome-polish.md`.
 
-- - **Settings refusal scrolling, error reasons, search targets, editor focus, and ntfy guidance.** Keep refused
-    Settings controls scrolled into view after departing-page focus recovery, show the helm's actual refusal reason
-    beside failed Settings switches and pickers (keeping the session-confirmation warning intact), jump Settings search
-    results for choice groups and catalog/leftover lists to their controls or groups (and reveal the Credentials
-    overview when an editor is open), return focus cleanly when closing a credential or recipe editor, and add visible
-    ntfy app subscription guidance and Send test wording. Effort: `efforts/user-experience-tweaks.md`. Plan:
-    `plans/queue/settings-navigation-and-validation.md`.
-
 - **Uninstall retained-spares note, clearer Mac installer outcomes/failures, and update-check failure causes:** Mention
   hidden .farhelm-spares checkout folders in local and remote uninstall output without deleting them, distinguish
   same-version Mac reinstalls from real updates, make failed Mac installer runs say honestly whether Farhelm still opens
