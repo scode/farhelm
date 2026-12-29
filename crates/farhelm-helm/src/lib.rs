@@ -2071,6 +2071,9 @@ fn helm_status(kind: ErrorKind) -> axum::http::StatusCode {
         ErrorKind::DeleteNeedsUnconditional | ErrorKind::DeleteNeedsForce => {
             axum::http::StatusCode::CONFLICT
         }
+        // A valid Restart can conflict with work that began after the
+        // caller saw an idle session.
+        ErrorKind::RestartNeedsStopConsent => axum::http::StatusCode::CONFLICT,
         ErrorKind::Unauthorized => axum::http::StatusCode::UNAUTHORIZED,
         ErrorKind::Unavailable => axum::http::StatusCode::SERVICE_UNAVAILABLE,
         ErrorKind::Timeout => axum::http::StatusCode::GATEWAY_TIMEOUT,
@@ -2133,6 +2136,10 @@ fn supervisor_reply_status(kind: ErrorKind) -> axum::http::StatusCode {
         ErrorKind::DeleteNeedsUnconditional | ErrorKind::DeleteNeedsForce => {
             axum::http::StatusCode::CONFLICT
         }
+        // The supervisor refuses to stop its own working agent. Restart
+        // clients only display the text, so a lying supervisor can only
+        // block a Restart on itself.
+        ErrorKind::RestartNeedsStopConsent => axum::http::StatusCode::CONFLICT,
         // A sealed environment refusing a new session or run: a conflict
         // with the supervisor's own state like the arm above. Clients that
         // act on it (Replace, the environment Delete) read the kind from the
@@ -2682,6 +2689,32 @@ mod tests {
             "Conflict alone cannot prove an intent was never accepted"
         );
         assert_eq!(response.status(), axum::http::StatusCode::CONFLICT);
+    }
+
+    /// Only the agent command needs a different remedy. A Restart over
+    /// HTTP must still show the original refusal without a header that
+    /// would tell the app to act on it.
+    #[farhelm_testtrace::test]
+    async fn restart_needs_stop_consent_stays_a_plain_conflict() {
+        let kind = farhelm_proto::ErrorKind::RestartNeedsStopConsent;
+        let message = "the agent is working";
+        for error in [
+            SupervisorError::helm(kind, message.into()),
+            crate::client::supervisor_reply_error_for_test(kind, message.into()),
+        ] {
+            let response = super::http_error(anyhow::Error::new(error));
+            assert_eq!(response.status(), axum::http::StatusCode::CONFLICT);
+            assert!(
+                !response
+                    .headers()
+                    .keys()
+                    .any(|header| header.as_str().starts_with("x-farhelm-"))
+            );
+            let body = axum::body::to_bytes(response.into_body(), message.len())
+                .await
+                .unwrap();
+            assert_eq!(body.as_ref(), message.as_bytes());
+        }
     }
 
     /// A peer can put a Delete refusal on any reply. Neither the kind

@@ -123,7 +123,8 @@ here add the command-line surface on top of them. Agents are taught this surface
   (`renamed <id> to "<title>"`, `stopped <id>`, `restarted <id>`; self-stop and self-restart: R-FBN7Q).
 - R-K9R36: `farhelm agent restart` uses Restart's single resuming path (narrow exceptions in R-KFY26, R-X7AK4 and
   R-Q6EV7's older launches) and forwards the caller's consent unchanged to the owning supervisor, which rechecks
-  resumability and working state. The CLI never infers consent or grants permission to resume an active or unknown goal.
+  resumability and working state. Without `--stop-if-running` the helm refuses before any card if its session list shows
+  a resumable target working. The CLI never infers consent or grants permission to resume an active or unknown goal.
 - R-ZR5ST: For the self-restart warning (R-NBH5C), a target equal to the caller's own bare session ID wins before
   parsing; a full target whose bare component is the caller's bare ID is checked by read-only Hosts discovery before the
   restart is sent.
@@ -410,11 +411,17 @@ Beyond R-B9YFG (the supervisor revalidates resumability and status): the consent
 never infers it from discovery. Explain in the flag's help and the agent manual that a waiting agent with a running
 subagent or command still counts as working. Waiting alone doesn't require the flag (R-CRBR1).
 
+The helm's early refusal and its translation of the supervisor's later `ErrorKind::RestartNeedsStopConsent` refusal both
+name `--stop-if-running`. The early check uses the helm's cached row, which can briefly lag, for example just after a
+restart (R-DGZFS). It can refuse a restart the supervisor would have accepted, but never permits one.
+
 The manual explains that a resumed goal can start work and spend money before the first message. Neither
 `--stop-if-running` nor a standing command permission authorizes that work. If the goal is active or its state unknown,
 the owning helm requires the user's Allow on each Restart, create or spawn that would resume it (R-Q6W9B).
 
 enforced_by: test:crates/farhelm/src/main.rs::agent_restart_requires_its_explicit_target,
+test:crates/farhelm-helm/src/agent_requests.rs::working_restarts_need_stop_consent_before_approval,
+test:crates/farhelm-helm/src/agent_requests.rs::agent_restart_preserves_the_supervisors_consent_check,
 test:crates/farhelm/src/agent_instructions.rs::the_instructions_explain_the_approval_prompts, review
 
 ### R-ZR5ST: Resolving a self target

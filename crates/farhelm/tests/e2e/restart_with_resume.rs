@@ -981,7 +981,7 @@ async fn wait_for_resume_connections_to_drain(sup: &Arc<Supervisor>) {
 
 /// The other half of the confirm contract: without `stop_if_running`, a
 /// restart against an agent the supervisor finds WORKING is refused with
-/// `Conflict` and kills nothing at all. This harness runs no activity
+/// `RestartNeedsStopConsent` and kills nothing. This harness runs no activity
 /// sampler, so a freshly launched agent reads working for the whole test;
 /// the idle and waiting cases, which restart without consent, are covered
 /// by the supervisor's own unit test, where the reading can be set.
@@ -1023,7 +1023,7 @@ async fn restarting_a_working_session_without_consent_is_refused_and_kills_nothi
     let err = err
         .downcast_ref::<SupervisorError>()
         .expect("a refusal carries the supervisor's own classification");
-    assert_eq!(err.kind(), ErrorKind::Conflict);
+    assert_eq!(err.kind(), ErrorKind::RestartNeedsStopConsent);
     assert!(
         err.message().contains("is working"),
         "the refusal must say why, so a client can ask the user: {}",

@@ -78,7 +78,7 @@ agent-cli-launch, and what an agent inside a sandbox or container may do in agen
 - R-99JCN: Agent rename requires the title the caller observed; the owning supervisor compares and changes it
   atomically, and a mismatch changes nothing.
 - R-CRBR1: Agent restart needs an explicit `--session` target that can resume its conversation, and `--stop-if-running`
-  when the target is working, including confirmed background work while Waiting.
+  when the target is working or the helm's last record of it says so, including confirmed background work while Waiting.
 - R-B9YFG: Agent restart runs only the target's stored launch on its owning host; the supervisor revalidates
   resumability and status and refuses rather than launch anything else. Even with `--stop-if-running`, an active or
   unknown Codex (Farhelm) goal needs the user's own Allow (R-PQBQ7).
@@ -117,8 +117,10 @@ agent-cli-launch, and what an agent inside a sandbox or container may do in agen
   reinterpret a name as an ID.
 - R-6CH56: `farhelm agent create` and `clone` print only the new session id on stdout, with the human-readable
   confirmation on stderr.
-- R-K5YDV: Create and clone preconditions are the helm's ordinary ones; the target supervisor's refusal of a directory
-  that does not exist there is relayed verbatim, and an unreachable target is refused with its state named.
+- R-K5YDV: Create and clone preconditions are the helm's ordinary ones. Unless the request creates a new sandbox or
+  container, a folder that is not a full path, `~` or a path under `~/` is refused before any card. The target
+  supervisor's refusal of a directory that does not exist there is relayed verbatim, and an unreachable target is
+  refused with its state named.
 - R-FEWG9: A session an agent creates or clones appears in the window like any other create.
 
 **Telling the user an agent is blocked**
@@ -459,7 +461,13 @@ unknown is stopped without `--stop-if-running`. A directly integrated agent foun
 even if it was listed as unknown. A running subagent or a command still running after its turn requires the flag even if
 the parent waits for an answer.
 
-enforced_by:
+Two checks guard a restart without `--stop-if-running`. The helm refuses before any card when its last recorded status
+reads as working and the session offers Resume. It keeps a working status while the host's own reading is provisionally
+unknown (R-PR742), and its record can trail the host, so it may refuse a restart the supervisor would accept until the
+record catches up. Nothing is stopped. In every other case the supervisor's own check decides (R-2AHS7).
+
+enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::working_restarts_need_stop_consent_before_approval,
+test:crates/farhelm-helm/src/agent_requests.rs::agent_restart_preserves_the_supervisors_consent_check,
 test:crates/farhelm/tests/e2e/direct_agents.rs::agent_restart_keeps_the_choices_but_new_sessions_use_the_launch,
 test:crates/farhelm/src/main.rs::agent_restart_requires_its_explicit_target,
 test:crates/farhelm-supervisor/src/service/core.rs::unconfirmed_restart_is_refused_only_while_the_agent_is_working
@@ -603,10 +611,13 @@ test:crates/farhelm/tests/agent_cli.rs::a_clone_sends_every_option_and_escapes_c
 
 ### R-K5YDV: Create and clone preconditions
 
+The refusal says how to spell the folder. `farhelm spawn` resolves an ordinary relative folder itself before sending, so
+only `~user` reaches this check from its `--cwd`. A new sandbox or container has its own folder rule (R-9BKGJ).
+
 A directory that does not exist on the target is that supervisor's own refusal, reported verbatim rather than
 paraphrased on the way back.
 
-enforced_by:
+enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::invalid_launch_folders_are_refused_before_approval,
 test:crates/farhelm-helm/src/agent_requests.rs::a_create_refusal_from_the_target_reaches_the_agent_verbatim, review
 
 ### R-FEWG9: Agent-created sessions appear like any other

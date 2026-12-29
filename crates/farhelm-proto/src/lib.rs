@@ -564,6 +564,10 @@ pub enum ErrorKind {
     /// Neither Delete kind applies if a known blocker would still refuse
     /// the override. Environment Deletes can report both but never force.
     DeleteNeedsForce,
+    /// Restart would stop a working agent without the caller's consent.
+    /// The helm can name the CLI option that gives that consent even
+    /// when the supervisor uses different words to explain the refusal.
+    RestartNeedsStopConsent,
     /// A fresh checkout's preview or exclusive mkdir conflicted before this
     /// intent allocated any directory. For keyed creates, the refusal is
     /// durably settled before this is returned and replays with the same kind.
@@ -5223,13 +5227,8 @@ pub enum ControlMsg {
         /// dialog" and "the request actually arrives" (an agent's or the
         /// command line's action, the agent exiting or being launched in the
         /// interim).
-        /// The handler rechecks liveness and reads the agent's activity at
-        /// handling time and rejects with `Conflict` if the agent is live,
-        /// reads working, and this flag is false. An idle, merely waiting, or
-        /// unknown agent, or a row with no terminal to probe, is stopped
-        /// without it (protocol 34). Client-derived status is a UI hint
-        /// that decides whether to SHOW a confirm dialog, never the
-        /// authorization to skip it.
+        /// Missing consent returns [`ErrorKind::RestartNeedsStopConsent`]
+        /// (R-CVRP0). Cached status cannot supply consent (R-2AHS7).
         #[serde(default)]
         stop_if_running: bool,
         /// Restart with: the ordinary launch to store and resume under (R-2S4A6).
@@ -6738,6 +6737,17 @@ mod tests {
         );
     }
 
+    /// The helm recognizes missing stop consent by this wire spelling.
+    /// A rename would break that agreement even if both ends of a local
+    /// round trip picked up the same new spelling.
+    #[farhelm_testtrace::test]
+    fn restart_needs_stop_consent_round_trips_on_the_wire() {
+        let kind = ErrorKind::RestartNeedsStopConsent;
+        let wire = serde_json::to_value(kind).unwrap();
+        assert_eq!(wire, "restart_needs_stop_consent");
+        assert_eq!(serde_json::from_value::<ErrorKind>(wire).unwrap(), kind);
+    }
+
     /// A mixed-build pair must agree on the refusal even when only one end
     /// understands the hint. Use an unfamiliar spelling to exercise the
     /// actual decoder's handling of an additional field on this variant.
@@ -8197,7 +8207,8 @@ mod tests {
     /// started working since the user clicked Stop.
     /// Version 129 separates a permission choice from ordinary viewer
     /// input. An older supervisor accepts mode writes without checking
-    /// which viewer saw the offer.
+    /// which viewer saw the offer. Version 129 also adds the
+    /// `RestartNeedsStopConsent` error kind, which older peers cannot decode.
     /// Pinning the value here makes an accidental re-bump (or a forgotten
     /// one, if a later change needed it) a loud test failure rather than
     /// a silent drift discovered only by two builds refusing to talk to each other.

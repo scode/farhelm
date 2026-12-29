@@ -167,6 +167,10 @@ supervisor use the protocol; they live here because both ends must agree on them
 - R-BE18C: `DeleteSession.force_damaged_records` (false and omitted by default) requires an `unconditional` guard and
   skips only launch records that cannot be read or decoded. `DeleteNeedsUnconditional` and `DeleteNeedsForce` mark
   refusals that an ordinary Delete of one session can override.
+- R-CVRP0: `ErrorKind::RestartNeedsStopConsent` marks a Restart refused only because the target session's agent is
+  working and the request did not permit stopping it (R-2AHS7), rather than a message-matched `Conflict`. The helm maps
+  it to HTTP 409 for REST and GUI callers with the supervisor's text unchanged, and on the agent path turns it into a
+  `Conflict` naming `--stop-if-running` (R-1QASV).
 - R-6HNVR: Before resuming Codex (Farhelm), the owning helm gets the captured thread, goal state and launch from
   `InspectResumeGoal`. For an agent request the helm first authorizes the command, including any wrapper, and sets
   `use_authorized_launch` so inspection runs only that launch. On an agent Restart the supervisor refuses a stored
@@ -634,6 +638,18 @@ test:crates/farhelm-proto/src/lib.rs::stop_and_delete_roundtrip_through_frames,
 test:crates/farhelm-helm/src/agent_requests.rs::agent_delete_reports_override_refusals_as_conflicts,
 test:crates/farhelm-helm/src/sessions_tests.rs::a_replace_forwards_its_source_delete_precondition,
 test:crates/farhelm-helm/src/lib.rs::bare_delete_override_kinds_are_unmarked_conflicts, review
+
+### R-CVRP0: Restart needs permission to stop work
+
+The wire spelling is `restart_needs_stop_consent`. The agent remedy applies only to this refusal from the supervisor on
+a Restart sent without stop consent. A refusal of Stop itself still uses `Conflict` for a working agent.
+
+enforced_by: test:crates/farhelm-proto/src/lib.rs::restart_needs_stop_consent_round_trips_on_the_wire,
+test:crates/farhelm-helm/src/lib.rs::restart_needs_stop_consent_stays_a_plain_conflict,
+test:crates/farhelm-supervisor/src/service/core.rs::unconfirmed_restart_is_refused_only_while_the_agent_is_working,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::restart_rechecks_background_work_at_close,
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_restart_asks_again_for_consent_after_settling_earlier_starts,
+test:crates/farhelm-helm/src/agent_requests.rs::agent_restart_preserves_the_supervisors_consent_check
 
 ### R-6HNVR: Consent to work before the first prompt
 

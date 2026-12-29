@@ -580,6 +580,23 @@ fn other_agents_model(
     ))
 }
 
+/// Check a folder's spelling on template save and on the resolved agent
+/// launch. Only the target supervisor can expand a home directory (R-A9P49)
+/// or check that the folder exists. Keep older templates readable so a
+/// caller can override the folder or repair the template (R-A2R2Q).
+pub fn check_folder_spelling(folder: &str) -> Option<TemplateSaveIssue> {
+    use TemplateSaveIssue::*;
+    if folder.is_empty() {
+        Some(EmptyFolder)
+    } else if folder == "~" || folder.starts_with("~/") || folder.starts_with('/') {
+        None
+    } else if folder.starts_with('~') {
+        Some(NamedHome)
+    } else {
+        Some(RelativeFolder)
+    }
+}
+
 /// Judge the resulting template, including choices an edit left alone.
 /// Report at most one issue per field. A missing catalog defers only the
 /// checks that need it. Callers still have to trim the model before writing.
@@ -649,18 +666,8 @@ pub fn check_template_save_values(
         }
     }
 
-    // The destination belongs to the launch host. Its spelling is independent
-    // of the platform on which the editor happens to run.
     if let Some(TemplateDestination::Folder(folder)) = &fields.destination {
-        if folder.is_empty() {
-            issues.push(EmptyFolder);
-        } else if folder != "~" && !folder.starts_with("~/") && !folder.starts_with('/') {
-            issues.push(if folder.starts_with('~') {
-                NamedHome
-            } else {
-                RelativeFolder
-            });
-        }
+        issues.extend(check_folder_spelling(folder));
     }
     issues
 }

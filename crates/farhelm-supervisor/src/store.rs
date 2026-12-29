@@ -1143,10 +1143,11 @@ fn error_kind_column(kind: farhelm_proto::ErrorKind) -> &'static str {
         // A sealed supervisor's create refusal records nothing, so this is
         // never written today; spelled for the same no-panic reason.
         K::Sealed => "sealed",
-        // Delete never reserves a create key. Keep the column vocabulary
-        // exhaustive for the same reason as the relay errors above.
+        // Neither Delete nor Restart reserves a create key. Keep the column
+        // vocabulary exhaustive for the same reason as the relay errors above.
         K::DeleteNeedsUnconditional => "delete_needs_unconditional",
         K::DeleteNeedsForce => "delete_needs_force",
+        K::RestartNeedsStopConsent => "restart_needs_stop_consent",
     }
 }
 
@@ -1168,6 +1169,7 @@ fn error_kind_from_column(text: &str) -> anyhow::Result<farhelm_proto::ErrorKind
         "sealed" => K::Sealed,
         "delete_needs_unconditional" => K::DeleteNeedsUnconditional,
         "delete_needs_force" => K::DeleteNeedsForce,
+        "restart_needs_stop_consent" => K::RestartNeedsStopConsent,
         other => anyhow::bail!("reservation row has unrecognized error kind {other:?}"),
     })
 }
@@ -15711,6 +15713,7 @@ mod tests {
                 farhelm_proto::ErrorKind::Sealed,
                 farhelm_proto::ErrorKind::DeleteNeedsUnconditional,
                 farhelm_proto::ErrorKind::DeleteNeedsForce,
+                farhelm_proto::ErrorKind::RestartNeedsStopConsent,
             ]
             .into_iter()
             .enumerate()

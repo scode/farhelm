@@ -776,16 +776,9 @@ fn a_refusal_is_printed_escaped() {
     );
 }
 
-/// `~`-prefixed cwds cross the wire VERBATIM — never absolutized into
-/// `<cwd>/~...` — because expansion is the supervisor's contract
-/// (R-A9P49: `~` resolves against the supervisor user's home; `~user` is
-/// its refusal to give). The ordinary relative path in the same test pins
-/// that the tilde exception did not swallow the join-against-cwd rule.
-///
-/// Guarded by a test because the regression is silent and plausible: a
-/// future "simplification" back to unconditional absolutizing would make
-/// `~/x` a nonexistent local path at best, and at worst a real directory
-/// literally named `~user` that dodges the supervisor's refusal.
+/// Spawn forwards tilde paths unchanged and resolves ordinary relative
+/// paths locally (R-A9P49, R-K5YDV). Joining every path to the current
+/// directory could silently select a real folder named `~user`.
 #[farhelm_testtrace::test]
 fn tilde_cwds_cross_the_wire_verbatim() {
     let temp = farhelm_teststate::tempdir().expect("tempdir");
