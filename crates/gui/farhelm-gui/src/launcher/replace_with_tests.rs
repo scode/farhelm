@@ -82,6 +82,11 @@ fn pressed_across_a_frame(helm: &mut FakeHelm, cx: &mut VisualTestContext) -> Fa
         cx.simulate_mouse_move(at, None, gpui::Modifiers::none());
         cx.simulate_mouse_down(at, gpui::MouseButton::Left, gpui::Modifiers::none());
         test_support::show_next_frame(cx);
+        assert_eq!(
+            test_support::center(cx, "launcher-launch"),
+            at,
+            "Launch moved under the press"
+        );
         cx.simulate_mouse_up(at, gpui::MouseButton::Left, gpui::Modifiers::none());
         test_support::check(cx);
     })
@@ -1325,7 +1330,7 @@ fn a_refused_replace_with_falls_back_after_the_source_disappears(cx: &mut TestAp
 /// The YOLO question belongs to the launcher, not to the source: a host that asks before YOLO launches refuses the
 /// Replace with until the user answers, and that refusal must not show on the source's row and header as a failed
 /// Replace, before or after a Cancel (the old `nonblocking-launch.spec.ts` case "Replace with YOLO cancellation leaves
-/// no source failure"). Replace with's warning stays under the question, since its answers launch with the warning's
+/// no source failure"). Replace with's warning stays beside the question, since its answers launch with the warning's
 /// guard. Specified: the refusal brings the launcher back with the question and the warning; the store holds no line
 /// for a then, nor after Cancel.
 #[gpui::test]
@@ -1685,6 +1690,144 @@ fn a_locally_refused_replace_with_keeps_the_sources_stop_report(cx: &mut TestApp
         shown_refusal(cx)
     );
     assert!(reports_the_stop(cx), "a's row still reports its Stop");
+}
+
+// ---- The warning beside the answers ---------------------------------------------------------------------------------
+
+/// An ended source with no way back to the conversation has no warning until its first tab opens.
+fn list_exited(helm: &mut FakeHelm, cx: &mut VisualTestContext, tabs: usize) {
+    let row = session("a")
+        .host(9)
+        .status(json!({"state": "exited", "exit_code": 0}))
+        .restart_offer("not_captured")
+        .tabs(tabs);
+    helm.push(change(
+        listing_meta(&["a", "b", "c", "d"], 5, false),
+        &[row],
+        &[],
+    ));
+    settle(cx);
+}
+
+/// Open either confirmation before a tab appears. Scroll to the answers so a warning
+/// mistakenly left at the beginning of the question would be out of view.
+fn question_without_tabs(helm: &mut FakeHelm, cx: &mut VisualTestContext, hook: bool) {
+    assert!(replace_with(cx, "a"));
+    list_exited(helm, cx, 0);
+    assert!(replaces(helm, cx).is_empty());
+    if hook {
+        offer_grok_setup(helm, cx);
+    } else {
+        let refused = pressed(helm, cx);
+        ask_about_yolo(helm, cx, refused.id);
+    }
+    tab_to_chip(cx, "prompt-confirm");
+    keys(cx, "end");
+    assert_eq!(name_of(cx, "launcher-source-warning"), None);
+}
+
+/// Both questions authorize closing tabs. Even at minimum size, a newly opened tab
+/// must be visible beside the answers without moving the user's focus.
+#[test]
+fn a_late_tab_stays_in_view_beside_the_replace_answers() {
+    use super::view_tests::{paints_words_whole, with_real_text_system};
+    for hook in [false, true] {
+        with_real_text_system(|cx| {
+            let (mut helm, cx) = window_with(cx, Some("a"));
+            question_without_tabs(&mut helm, cx, hook);
+            cx.simulate_resize(crate::bootstrap::MIN_WINDOW_SIZE);
+            settle(cx);
+            keys(cx, "end");
+            let answers = |cx: &mut VisualTestContext| {
+                assert_eq!(focused_id(cx).as_deref(), Some("prompt-confirm"));
+                assert!(paints_words_whole(cx, "prompt-cancel", "Cancel"));
+                let answer = if hook {
+                    "Set up and launch"
+                } else {
+                    "Start YOLO session anyway"
+                };
+                assert!(paints_words_whole(cx, "prompt-confirm", answer), "{answer}");
+            };
+            answers(cx);
+            if !hook {
+                assert!(!paints_words_whole(cx, "yolo-consequence", "In YOLO mode"));
+            }
+            list_exited(&mut helm, cx, 1);
+            // Even if the setup question fits, the warning must stay outside its scroller.
+            assert!(
+                test_support::bounds(cx, "launcher-source-warning").bottom()
+                    <= test_support::bounds(cx, "launcher-notices").top()
+            );
+            assert!(paints_words_whole(
+                cx,
+                "launcher-source-warning",
+                "1 terminal tab"
+            ));
+            answers(cx);
+        });
+    }
+}
+
+/// In a window too short for the pinned parts the whole card scrolls. A change brings
+/// the warning into view once. Manual scrolling after that must stick.
+#[test]
+fn a_changed_replace_warning_reveals_the_footer_once() {
+    use super::view_tests::{paints_words_whole, with_real_text_system};
+    use gpui::{Modifiers, ScrollDelta, ScrollEvent, point, px, size};
+    with_real_text_system(|cx| {
+        let (mut helm, cx) = window_with(cx, Some("a"));
+        question_without_tabs(&mut helm, cx, false);
+        cx.simulate_resize(size(px(720.), px(210.)));
+        settle(cx);
+        let scroll_up = |cx: &mut VisualTestContext| {
+            let card = test_support::bounds(cx, "launcher");
+            cx.simulate_event(ScrollEvent {
+                position: point(card.left() + px(4.), card.center().y),
+                delta: ScrollDelta::Pixels(point(px(0.), px(1000.))),
+                modifiers: Modifiers::none(),
+                ..Default::default()
+            });
+            settle(cx);
+            assert!(test_support::bounds(cx, "launcher-notices").top() > card.bottom());
+        };
+        scroll_up(cx);
+        assert_eq!(focused_id(cx).as_deref(), Some("prompt-confirm"));
+        list_exited(&mut helm, cx, 1);
+        assert!(paints_words_whole(
+            cx,
+            "launcher-source-warning",
+            "1 terminal tab"
+        ));
+        assert_eq!(focused_id(cx).as_deref(), Some("prompt-confirm"));
+        scroll_up(cx);
+        assert!(!paints_words_whole(
+            cx,
+            "launcher-source-warning",
+            "1 terminal tab"
+        ));
+    });
+}
+
+/// Applying a typed model dismisses the question and unpins its warning on mouse down.
+/// Launch must stay under that same press until the release.
+#[gpui::test]
+fn applying_a_model_keeps_launch_still_over_a_pinned_warning(cx: &mut TestAppContext) {
+    let (mut helm, cx) = window_with(cx, Some("a"));
+    assert!(replace_with(cx, "a"));
+    answer_catalog(&mut helm, cx, Some(super::view_tests::model_catalog()));
+    let refused = pressed(&mut helm, cx);
+    ask_about_yolo(&mut helm, cx, refused.id);
+    click_in_body(cx, "launcher-model");
+    assert!(test_support::focus_in(cx, "launcher-model"));
+    cx.simulate_input("my-model");
+    settle(cx);
+    assert_running_warning(cx);
+    assert!(name_of(cx, "prompt-confirm").is_some());
+    let sent = pressed_across_a_frame(&mut helm, cx);
+    assert_eq!(
+        sent.body.unwrap()["with"]["launch"]["model"],
+        json!("my-model")
+    );
 }
 
 // ---- An open question keeps the failed run it was asked about -------------------------------------------------------

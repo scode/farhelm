@@ -4,6 +4,10 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## Decisions
 
+- 2026-12-28 (R-6DWQA; R-169ME follows): the maintainer chose to keep the launcher's warning about the original session
+  in view while an inline question is answered. In a window too small for that, a changed warning is brought into view.
+  Source: triage outcome `trailing-launcher-replace-hidden-tab-warning.md`.
+
 - 2026-12-28 (R-BTVHC) The maintainer kept Cancel as the starting answer on the two new-host confirmations in plan
   `safe-approval-return`. Returning from an approval card to Cancel could lose writing still recoverable after Continue.
   Back can restore a sandbox name, and a refusal can bring back an SSH destination and alias. The maintainer chose a

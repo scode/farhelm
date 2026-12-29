@@ -553,6 +553,7 @@ enum LauncherScene {
     HeldHostHelp,
     ShellHelp,
     Replace,
+    ReplaceYolo,
     Narrow,
     Yolo,
     YoloSavePanelRefusal,
@@ -948,6 +949,12 @@ pub(super) fn launcher_stale_choice_setup(state: &SceneState, window: &mut Windo
     setup(state, LauncherScene::StaleChoice, window, cx);
 }
 
+/// At the minimum size the question scrolls down to its answers. The warning about the
+/// terminal tab must still be visible above them.
+pub(super) fn launcher_replace_yolo_setup(state: &SceneState, window: &mut Window, cx: &mut App) {
+    setup(state, LauncherScene::ReplaceYolo, window, cx);
+}
+
 /// Ask the ordinary inline YOLO question, leaving the real launcher actions and both panes drawn around it.
 pub(super) fn launcher_yolo_setup(state: &SceneState, window: &mut Window, cx: &mut App) {
     setup(state, LauncherScene::Yolo, window, cx);
@@ -985,6 +992,19 @@ fn setup(state: &SceneState, scene: LauncherScene, window: &mut Window, cx: &mut
     state.keep.borrow_mut().push(Box::new(scene));
     window.set_driver_enabled(true);
     let mut rows = fleet();
+    if scene == LauncherScene::ReplaceYolo {
+        // Start with YOLO selected. At this height its chip can be below the fold.
+        rows[0] = session("a")
+            .host(1)
+            .title("Review the launch workflow")
+            .cwd("/home/user/src/api")
+            .status(json!({"state": "exited", "exit_code": 0}))
+            .tabs(1)
+            .launch(json!({
+                "kind": "agent", "selection": { "harness": "claude", "permissions": "yolo" },
+                "start": ["claude", "{farhelm_args}"], "resume": null
+            }));
+    }
     if matches!(scene, LauncherScene::Restart | LauncherScene::HeldHostHelp) {
         // The stored resume command makes Restart with available even before a conversation has been captured.
         let host_name = if scene == LauncherScene::HeldHostHelp {
@@ -1374,7 +1394,10 @@ fn open_new_with_claude(
     }
     if matches!(
         scene,
-        LauncherScene::Restart | LauncherScene::HeldHostHelp | LauncherScene::Replace
+        LauncherScene::Restart
+            | LauncherScene::HeldHostHelp
+            | LauncherScene::Replace
+            | LauncherScene::ReplaceYolo
     ) {
         let open = if matches!(scene, LauncherScene::Restart | LauncherScene::HeldHostHelp) {
             entry::open_restart_with
@@ -1841,11 +1864,16 @@ fn answer_new_reads(
     let shows_templates = !matches!(
         scene,
         LauncherScene::Narrow
+            | LauncherScene::ReplaceYolo
             | LauncherScene::StaleChoice
             | LauncherScene::RepositoryHistoryFailure
     );
     if !catalog_drawn || (shows_templates && !catalog_template) {
         state.after.set(Some(answer_new_reads));
+    } else if scene == LauncherScene::ReplaceYolo {
+        // Replace confirms the delete. Present the frame that carries the source warning first.
+        window.simulate_next_frame(cx);
+        state.after.set(Some(press_launch_for_yolo));
     } else if scene == LauncherScene::ContainerCheckoutRefusal {
         assert!(
             !nodes
@@ -2725,7 +2753,7 @@ fn press_launch_for_yolo(
     state.after.set(Some(answer_yolo_launch));
 }
 
-/// The launcher hides while the create is pending. The fake must give the refusal the real helm sends to
+/// The launcher hides while the create or replacement is pending. The fake must give the refusal the real helm sends to
 /// bring it back with its confirmation, and to let the operation release its handle to the launcher.
 fn answer_yolo_launch(_: &Entity<SessionList>, state: &SceneState, _: &mut Window, _: &mut App) {
     let scene = launcher_scene(state);
@@ -2735,10 +2763,18 @@ fn answer_yolo_launch(_: &Entity<SessionList>, state: &SceneState, _: &mut Windo
         .find_map(|kept| kept.downcast_mut::<FakeHelm>())
         .expect("the YOLO scene keeps its fake helm");
     let mut answered = false;
+    let replace = scene == LauncherScene::ReplaceYolo;
+    let launch_path = if replace {
+        "/api/sessions/a/replace"
+    } else {
+        "/api/sessions"
+    };
     for command in helm.commands() {
-        if command.path == "/api/sessions" {
+        if command.path == launch_path {
             let body = command.body.expect("the create sent its launch choices");
-            if scene == LauncherScene::CustomYolo {
+            if replace {
+                assert_eq!(body["with"]["launch"]["permissions"], json!("yolo"));
+            } else if scene == LauncherScene::CustomYolo {
                 assert_eq!(body["launch"]["custom_agent"], json!("acme-code"));
             } else {
                 assert_eq!(body["launch"]["permissions"], json!("yolo"));
@@ -2775,7 +2811,12 @@ fn wait_for_yolo_question(
             .iter()
             .any(|node| node.element_id.as_deref() == Some(id))
     };
-    if !shown("prompt-confirm") || !shown("launcher-command-pane") {
+    let companion = if launcher_scene(state) == LauncherScene::ReplaceYolo {
+        "launcher-source-warning"
+    } else {
+        "launcher-command-pane"
+    };
+    if !shown("prompt-confirm") || !shown(companion) {
         state.after.set(Some(wait_for_yolo_question));
     } else if launcher_scene(state) == LauncherScene::YoloSavePanelRefusal {
         assert!(click_control(window, cx, "launcher-save-template"));

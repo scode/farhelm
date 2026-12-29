@@ -13,9 +13,6 @@ consequences.
 
 ## Highest priority: security or data loss
 
-- [`trailing-launcher-replace-hidden-tab-warning.md`](trailing-launcher-replace-hidden-tab-warning.md) — Enter can close
-  a shell the user never saw mentioned, even after waiting for the screen to settle.
-
 - [`trailing-shared-replace-notice-changes-target.md`](trailing-shared-replace-notice-changes-target.md) — If a second
   replacement fails before you click Open launcher, the button can bring back that newer form. An untitled session can
   still leave it unclear which session will be deleted.

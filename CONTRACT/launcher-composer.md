@@ -40,7 +40,9 @@ launch in the templates and templates-quick-launch parts; focus rules shared by 
   footer (their controls, or the messages themselves when they hold none); New, Clone and Replace with open in the
   command field, Restart with on Cancel.
 - R-169ME: Refusals, destructive warnings and the YOLO question stay next to the actions in a bounded scroll region so
-  long content cannot displace them (the save-as-template panel, its Escape order and hover help in detail).
+  long content cannot displace them. While an inline question is open, the warning about the original session is pinned
+  beside the actions, outside that region (R-6DWQA) (the save-as-template panel, its Escape order and hover help in
+  detail).
 - R-QXVGM: In the launcher, input refusals, request errors, and experimental-agent badges and callouts use yellow
   warning colors (except Experimental badges on accent-filled selected chips or highlighted rows, which use inverse
   contrast styling); loading messages and typing hints use ordinary text; permission danger stays red.
@@ -232,10 +234,14 @@ test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::restart_with_starts_on_c
 ### R-169ME: Messages stay beside the actions
 
 Refusals, destructive warnings and the inline YOLO question remain adjacent to the actions in a bounded scroll region.
-The save-as-template panel remains inline in the scrolling body, and Escape closes open search results before closing
-that panel. Hover help shows the held host's name.
+While an inline question is open, the warning about the original session is pinned beside the actions, outside that
+region (R-6DWQA). The save-as-template panel remains inline in the scrolling body, and Escape closes open search results
+before closing that panel. Hover help shows the held host's name.
 
-enforced_by: review
+enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::a_late_tab_stays_in_view_beside_the_replace_answers,
+test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::a_changed_replace_warning_reveals_the_footer_once,
+review
 
 ### R-QXVGM: Message colors
 

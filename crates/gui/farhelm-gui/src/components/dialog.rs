@@ -23,7 +23,8 @@
 //! status line, a colored phase dot beside the build. It draws its own heading in their place
 //! ([`DialogFrame::heading`]), and its title, "Host settings · <name>", stays the dialog's accessible name.
 //! The session launcher's footer gives a press of its main action room for a confirmation or refusal
-//! ([`DialogFrame::notices`], placed under the row by [`DialogFrame::notices_below`]). Settings pins the
+//! ([`DialogFrame::notices`], placed under the row by [`DialogFrame::notices_below`]). A warning about the
+//! original session can stay in view as the user scrolls the question ([`DialogFrame::footer_band`]). Settings pins the
 //! recipe editor's messages above its answers so scrolling through a refusal leaves the buttons in view.
 //! Every body scrolls on Page Up, Page Down, Home and End from a control inside it that has no use for the key
 //! ([`scroll_from_controls`]), as the old app's browser scrolled the container around a focused control, so a long
@@ -37,6 +38,9 @@
 //!
 //! NOTE: The old Close changed only its color on hover; here it is a ghost icon button, which gets the ghost tier's
 //! hover fill. The old one was a 20-pixel "×" character; here it is the close icon at the icon buttons' size.
+
+use std::cell::Cell;
+use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, BoxShadow, ClickEvent, Div, ElementId, FontWeight, InteractiveElement,
@@ -88,7 +92,7 @@ const COMPACT_FOOTER_PAD: (Pixels, Pixels) = (px(8.), px(14.));
 /// words, or a [`HostSentence`](crate::host_text::HostSentence) when they name a host value. The summary is always a
 /// labelled node of its own inside the dialog, and the title only as such a sentence. The answers are drawn
 /// right-aligned in the order given, the old footer's order (Cancel first, the main action last). A frame with no
-/// answers, note, lead or notices draws no footer at all, and one with notices alone draws them without an answers row.
+/// footer content draws no footer at all, and one with notices alone draws them without an answers row.
 #[derive(IntoElement)]
 pub struct DialogFrame {
     id: SharedString,
@@ -106,6 +110,9 @@ pub struct DialogFrame {
     split_body: bool,
     footer_lead: Option<AnyElement>,
     footer_actions: Option<AnyElement>,
+    footer_band: Option<AnyElement>,
+    footer_height: Option<(Rc<Cell<Pixels>>, bool)>,
+    reveal_footer: bool,
     separate_close: bool,
     notices: Option<AnyElement>,
     top_band: Option<AnyElement>,
@@ -158,6 +165,9 @@ impl DialogFrame {
             split_body: false,
             footer_lead: None,
             footer_actions: None,
+            footer_band: None,
+            footer_height: None,
+            reveal_footer: false,
             separate_close: false,
             notices: None,
             top_band: None,
@@ -359,6 +369,23 @@ impl DialogFrame {
         self
     }
 
+    /// Keep a short warning between the actions and the notices. Scrolling a long question down to
+    /// its answers must leave the warning in view. In a window too short even for the pinned parts,
+    /// pass `reveal` on the first draw of a changed warning to bring the footer back into view once.
+    pub(crate) fn footer_band(mut self, warning: impl IntoElement, reveal: bool) -> Self {
+        self.footer_band = Some(warning.into_any_element());
+        self.reveal_footer = reveal;
+        self
+    }
+
+    /// Record the footer's actual height, including any pinned warning and the capped notices.
+    /// While a press can dismiss those messages, reserve at least that space so the action above
+    /// them stays under the pointer. The launcher passes the same cell on every draw.
+    pub(crate) fn footer_height(mut self, height: Rc<Cell<Pixels>>, hold: bool) -> Self {
+        self.footer_height = Some((height, hold));
+        self
+    }
+
     /// Reveal a new message at the top of an already scrolled notices region without moving focus.
     /// Request this only for the first draw after the press so the user can scroll back to the answers.
     pub(crate) fn notices_from_start(mut self) -> Self {
@@ -523,6 +550,9 @@ impl RenderOnce for DialogFrame {
         // they do not fit. Their scroll handles live in keyed element state, since a frame is rebuilt on every draw.
         let body_scroll = scroll_handle(format!("{}-body-scroll", self.id), window, cx);
         let card_scroll = scroll_handle(format!("{}-card-scroll", self.id), window, cx);
+        if self.reveal_footer {
+            card_scroll.scroll_to_bottom();
+        }
         let body_slot = if self.split_body { "panes" } else { "body" };
         let body = div()
             .id(ElementId::Name(format!("{}-{body_slot}", self.id).into()))
@@ -579,7 +609,7 @@ impl RenderOnce for DialogFrame {
             || self.note.is_some()
             || self.footer_lead.is_some()
             || self.footer_actions.is_some();
-        let has_footer = has_row || self.notices.is_some();
+        let has_footer = has_row || self.notices.is_some() || self.footer_band.is_some();
         let mut buttons = self.answers;
         let close = self.separate_close.then(|| buttons.pop()).flatten();
         let answers = div()
@@ -691,6 +721,21 @@ impl RenderOnce for DialogFrame {
         });
         let footer = div()
             .debug_selector(|| format!("{}-answers", self.id))
+            .when_some(self.footer_height, |footer, (height, hold)| {
+                // Measure the footer itself. GPUI gives the card's child bounds to its scroll
+                // handle, leaving an on_children_prepainted callback on the card an empty list.
+                if hold {
+                    return footer.min_h(height.get());
+                }
+                // The canvas fills the padding box. min_h also includes the top border.
+                let measure = gpui::canvas(
+                    move |bounds, _, _| height.set(bounds.size.height + px(1.)),
+                    |_, _, _, _| (),
+                );
+                footer
+                    .relative()
+                    .child(measure.absolute().top_0().left_0().size_full())
+            })
             .flex()
             .flex_col()
             .flex_shrink_0()
@@ -703,9 +748,15 @@ impl RenderOnce for DialogFrame {
         // An empty answers row would leave the footer's gap below a lone notice.
         let row = has_row.then_some(row);
         let footer = if self.notices_below {
-            footer.children(row).children(notices)
+            footer
+                .children(row)
+                .children(self.footer_band)
+                .children(notices)
         } else {
-            footer.children(notices).children(row)
+            footer
+                .children(notices)
+                .children(self.footer_band)
+                .children(row)
         };
 
         let card = div()
