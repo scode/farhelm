@@ -4,7 +4,6 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 
 - [in-flight 44bc83] `claude-conversation.md` — Use Claude Code in the Farhelm agent pane.
 - [complete] `idle-chat-stop-reject-message.md` — Reject incoming chat messages once Stop passes its idle check.
-- [landing 7ab8e0] `trash-delete-all-snapshot.md` — Bind Trash Delete all controls to their presented checkout batches.
 - [complete] `cross-project-sandbox-name.md` — Lengthen generated Tensorlake sandbox name suffixes from 4 to 12 hex characters.
 - [complete] `reboot-during-chat-catch-up.md` — Save queued chat messages for reboot recovery as soon as a reconnecting session receives them.
 - [complete] `voice-upload-in-prompt-history.md` — Keep a voice recording on the saved-recording bar when its owning draft moved into prompt history before upload finished.
