@@ -62,3 +62,60 @@ Opus reviewed each draft at high effort. I strengthened the backup test and clar
 Three reviewers checked the combined spec at `0aaab034`. I corrected the Mac rule's scope and decision dates locally and
 verified the final changes through `4c85de6a`. The user-facing text review led to one correction for single items on
 Linux.
+
+### Landing
+
+When uninstall refuses on Linux and tells you to remove Farhelm by hand, it now separates the program itself from nearby
+files you should check first. When files can't be locked on a Mac, the installer and uninstaller tell you to check the
+app after rebooting before you delete it. Uninstall also no longer names a file or link as Antigravity's plugin folder.
+
+This landed in the same round as save-template-recreated-original, which only changes the template editor. Since the
+work began, main had gained ten documentation changes from highest-triage-spec-clarifications and no program changes.
+One of them records an accepted risk: a remote uninstall can stop the wrong supervisor if someone redirects its data
+folder and starts a second one by hand. This plan uses the same inspection of the remote computer, but its new check
+only decides which hook folders to name, so the two don't affect each other.
+
+Three independent reviewers checked the whole change again, because it is about advice on deleting files and because
+main's rules had changed since the first review. A fourth compared it with the other plan and everything main had
+gained. None of them found anything that had to be fixed. I corrected one outdated comment in the remote uninstall code,
+which I checked myself.
+
+The reviewers found two places outside this plan with similar advice:
+
+- If your installed Mac app is too old to update, or the installer can't tell its version, the installer tells you to
+  run `farhelm uninstall` first. If that doesn't work, it tells you to reboot and then remove the app by hand, without
+  asking you to check first that it's still the app you meant to remove. If something else has taken its place, you
+  could delete that instead. Your decision covered the messages shown when files can't be locked, so I left this one
+  alone. It would be a small follow-up if you want the same check there.
+- The website's page on uninstalling covers the case where `farhelm uninstall` can't run at all on a Mac. It tells you
+  to reboot and move the app to the Trash, also without that check. Plans like this one don't edit the website's guides,
+  so it's one for the next docs refresh.
+
+**Run at landing.** I ran the first two on both plans together, on a Linux cloud machine because the test worker
+couldn't be reached. After that I changed only two comments and one sentence of a rule across the two plans, so the
+results still apply. The rest ran on the final version.
+
+- All 7,703 unit tests of the desktop app passed (`25707d0c-f864-4cdd-932a-81fe50463dfa`). Another 28 aren't part of a
+  normal run and were left out.
+- The full screenshot comparison matched with no pictures changed (`7360cabb-c255-4bd2-aae0-5fe4797c8370`).
+- The specification, changelog, instruction and whitespace checks passed, and so did the formatting check of the two
+  Rust files I edited. The Markdown formatter complains only about older entries in the archive of triage outcomes,
+  which must stay as they are.
+
+```sh
+cargo nextest run --locked -p farhelm-gui --lib
+python3 scripts/check-gui-goldens.py
+python3 -B scripts/spec-for check
+python3 releasing/check-changelog.py format
+python3 scripts/check-agents-md.py
+git diff --check
+rustfmt --edition 2024 --check <edited files>
+dprint check <changed Markdown files>
+```
+
+**Reused.** I didn't rerun the uninstall, installation and remote setup tests, the lint or the test delay check that the
+executor reports above. Main gained no program changes since they ran, and this plan's code landed as delivered apart
+from that comment.
+
+**Skipped.** I ran nothing on a Mac. The Mac messages are covered by the simulated lock failures in the executor's
+report.
