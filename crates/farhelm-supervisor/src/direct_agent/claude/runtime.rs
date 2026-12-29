@@ -273,6 +273,7 @@ impl Query {
                 .filter(|id| super::setup::valid_uuid(id))
                 .ok_or(INVALID)
         };
+        let answers;
         let expected = match (intent.kind, line["op"].as_str()) {
             (OutboundKind::Prompt, Some("send")) => {
                 let sdk = id()?;
@@ -307,6 +308,20 @@ impl Query {
                 super::setup::open(&r.plan, &self.cli, &self.session)?
             }
             (OutboundKind::Protocol, Some("auto")) if r.plan.guarded => Command::Auto,
+            (OutboundKind::QuestionResponse, Some("reply")) => {
+                let id = id()?;
+                if !self
+                    .requests
+                    .permits_answer_replay(id, intent.start.is_some())
+                {
+                    return Err(INVALID);
+                }
+                answers = super::forms::saved_answers(&line["answers"]).ok_or(INVALID)?;
+                Command::Reply {
+                    id,
+                    decision: Decision::Answer { answers: &answers },
+                }
+            }
             (OutboundKind::PermissionAnswer, Some("reply")) => Command::Reply {
                 id: id()?,
                 decision: match line["action"].as_str() {

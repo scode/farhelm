@@ -1310,6 +1310,96 @@ pub(crate) mod tests {
         }
     }
 
+    /// An assigned form reply can outlive its callback receipt, but
+    /// an unassigned one can't. Exercise the restore boundary with a
+    /// synthetic intent while the live driver still declines forms.
+    #[farhelm_testtrace::test]
+    fn adoption_checks_question_writes() {
+        let (mut core, start, prompt) = assigned_launch();
+        let mut saved = checkpoint::decode(&checkpoint::encode(core.checkpoint_body())).unwrap();
+        let id = uuid::Uuid::new_v4().to_string();
+        let reply = json!({"v":1,"op":"reply","id":id,"action":"answer",
+            "answers":{" Pick one? ":" A ", "Another?":"custom"}});
+        saved.intents.push(checkpoint::RestoredIntent {
+            prompt_id: None,
+            client_user_message_id: None,
+            start: None,
+            kind: OutboundKind::QuestionResponse,
+            bytes: format!("{reply}\n").into_bytes(),
+        });
+        let accepts = |r: &checkpoint::Restored| {
+            Query::restore(r.driver.clone())
+                .unwrap()
+                .restore_prompts(&mut r.clone())
+                .is_ok()
+        };
+        assert!(!accepts(&saved));
+        saved.driver["requests"] = json!({"pending":[],"grants":[],"answers":[id]});
+        assert!(accepts(&saved));
+        let driver = Query::restore(saved.driver.clone()).unwrap();
+        assert_eq!(driver.save()["requests"]["answers"], json!([id]));
+        saved.intents.last_mut().unwrap().start = Some(start + prompt.len() as u64);
+        assert!(accepts(&saved));
+        saved.driver["requests"] = json!({"pending":[],"grants":[id]});
+        assert!(!accepts(&saved));
+        saved.driver.as_object_mut().unwrap().remove("requests");
+        assert!(accepts(&saved));
+        // An approval with this UUID would still be actionable.
+        // Establish that the approval alone is a valid checkpoint.
+        core.mark_sent(start);
+        let mut ask = child_write(1);
+        ask["id"] = json!(id);
+        checkpoint::tests::stdout(&mut core, format!("{ask}\n").as_bytes(), 30);
+        let mut pending = checkpoint::decode(&checkpoint::encode(core.checkpoint_body())).unwrap();
+        assert_eq!(pending.driver["requests"]["pending"][0]["callback"], id);
+        assert!(accepts(&pending));
+        let write = saved.intents.last().unwrap().clone();
+        pending.intents.push(write.clone());
+        assert!(!accepts(&pending));
+
+        // Failure retires the callback but can't retract a write
+        // already handed to the host. Only that case can survive.
+        core.on_gap(core.offset(), core.offset() + 10, 40);
+        assert!(matches!(core.status().phase, DriverPhase::Failed(_)));
+        let mut failed = checkpoint::decode(&checkpoint::encode(core.checkpoint_body())).unwrap();
+        assert!(accepts(&failed));
+        let after_prompt = failed
+            .intents
+            .iter()
+            .position(|i| i.start == Some(start))
+            .unwrap()
+            + 1;
+        failed.intents.insert(after_prompt, write);
+        assert!(accepts(&failed));
+        failed.intents[after_prompt].start = None;
+        assert!(!accepts(&failed));
+
+        // The question and custom answer have separate budgets.
+        // Their combined map can exceed the viewer response limit.
+        let mut large = reply.clone();
+        large["answers"] = json!({("Q".repeat(63*1024)):"x".repeat(59*1024)});
+        saved.intents.last_mut().unwrap().bytes = format!("{large}\n").into_bytes();
+        assert!(accepts(&saved));
+        for bad in [
+            json!({}),
+            json!({"Q":false}),
+            json!({"Q":" "}),
+            json!({" ":"A"}),
+            json!({"Q":"A"," Q ":"B"}),
+            json!({"Q":"x".repeat(128*1024)}),
+            json!({"1":"A","2":"A","3":"A","4":"A","5":"A"}),
+        ] {
+            let mut changed = reply.clone();
+            changed["answers"] = bad;
+            saved.intents.last_mut().unwrap().bytes = format!("{changed}\n").into_bytes();
+            assert!(!accepts(&saved));
+        }
+        let intent = saved.intents.last_mut().unwrap();
+        intent.bytes = format!("{reply}\n").into_bytes();
+        intent.kind = OutboundKind::PermissionAnswer;
+        assert!(!accepts(&saved));
+    }
+
     /// A supervisor restart between a click and the host's receipt
     /// must never send the same decision a second time.
     #[farhelm_testtrace::test]

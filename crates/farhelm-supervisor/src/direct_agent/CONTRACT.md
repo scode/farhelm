@@ -1249,7 +1249,8 @@ test:runtime/tests/codex.rs::format_fifteen_codex_golden_checkpoints_are_adopted
 test:claude/mod.rs::adoption_preserves_the_assigned_open, test:claude/mod.rs::adoption_preserves_the_assigned_prompt,
 test:claude/mod.rs::failure_with_an_outstanding_write_survives_adoption,
 test:claude/mod.rs::inconsistent_claude_checkpoint_is_refused, test:claude/tools.rs::early_request_keeps_the_call_id,
-test:claude/mod.rs::adoption_checks_root_approval, test:claude/tasks.rs::resumed_child_rejects_late_completion,
+test:claude/mod.rs::adoption_checks_root_approval, test:claude/mod.rs::adoption_checks_question_writes,
+test:claude/tasks.rs::resumed_child_rejects_late_completion,
 test:checkpoint/tests.rs::codex_context_requires_format_thirteen,
 test:runtime/tests/codex.rs::codex_context_follows_the_retained_tail,
 test:runtime/tests.rs::format_thirteen_acp_golden_checkpoints_are_adopted,
@@ -2504,7 +2505,7 @@ An answered question is kept in the transcript with its answers.
 
 enforced_by: test:claude/requests.rs::claude_form_keeps_keys_and_labels,
 test:claude/requests.rs::claude_form_answers_follow_handles,
-test:claude/requests.rs::claude_form_receipts_survive_adoption,
+test:claude/requests.rs::claude_form_receipts_survive_adoption, test:claude/mod.rs::adoption_checks_question_writes,
 test:claude/requests.rs::claude_form_rejects_ambiguous_or_incomplete_input,
 test:codex/requests/tests.rs::explicit_submit_maps_choices_and_custom_answers,
 test:codex/requests/tests.rs::secret_ambiguous_and_oversized_forms_are_refused_whole,
