@@ -35,6 +35,11 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Plan decisions to revisit
 
+- **Revisit accepting existing lint failures for conversation tracking and shell help.** On 2026-12-29 the landing
+  monitor decided on the maintainer's behalf to accept only the large enum and redundant test clone warnings verified on
+  the base and both drafts. The alternative was to delay the help and Replace warnings until an unrelated cleanup made
+  strict Clippy pass. From plan `agent-hook-and-alias-guidance`.
+
 - **Revisit when resizing a terminal should resume following output.** Decided on the maintainer's behalf on 2026-12-29
   after a tentative council decision. Track the top line by number so repeated prompts stay distinct. When the host
   starts resending history, follow new output if the line is back on the live screen, even if it scrolls off again. The
