@@ -16,7 +16,7 @@
 - [Launch templates](#launch-templates) (14)
 - [Launcher](#launcher) (33)
 - [Notifications and feedback](#notifications-and-feedback) (2)
-- [Prompts and forms](#prompts-and-forms) (17)
+- [Prompts and forms](#prompts-and-forms) (14)
 - [Requests and approvals](#requests-and-approvals) (4)
 - [Sessions and window controls](#sessions-and-window-controls) (43)
 - [Settings and configuration transfer](#settings-and-configuration-transfer) (4)
@@ -736,18 +736,6 @@
 - [`form-text-cannot-be-copied.md`](form-text-cannot-be-copied.md) — While an agent's question waits, none of its text
   can be selected or copied, so an address, path or command it asks about has to be retyped before the user can look it
   up.
-
-- [`form-key-line-misstates-keys.md`](form-key-line-misstates-keys.md) — A question form's key line never says that Tab
-  reaches the `Other` box or that Shift+Enter breaks a line, and with focus on a button it still offers Space as
-  `Select`, although Space then presses that button.
-
-- [`form-and-menu-overflow-unmarked.md`](form-and-menu-overflow-unmarked.md) — An agent's question form or command menu
-  that is taller than its space is cut off with nothing to show that more follows, so options go unnoticed, and Enter
-  can send a suggested option that was never in view.
-
-- [`permission-request-text-cannot-be-copied.md`](permission-request-text-cannot-be-copied.md) — The text of a waiting
-  permission request from an agent in the Farhelm interface can't be selected or copied, so a user who wants to check a
-  command before allowing it has to retype it or allow it unchecked.
 
 - [`cancelled-permission-notice-names-nothing.md`](cancelled-permission-notice-names-nothing.md) — When Farhelm cancels
   an agent's permission request by itself, for example for a very large change, the warning names neither the file or

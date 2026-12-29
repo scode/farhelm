@@ -17,8 +17,8 @@ use super::super::question::tests::{
 use super::super::transcript::Transcript;
 use super::super::view::question_dock::{
     DOCK_ACT_ID, DOCK_BLOCKED_ID, DOCK_BODY_ID, DOCK_BOTH_ID, DOCK_CONTROLS_ID, DOCK_GO_ID,
-    DOCK_ID, DOCK_INPUT_ID, DOCK_KEYS_ID, DOCK_PROBLEM_ID, DOCK_ROW_ID, DOCK_TABS_ID, IDLE_AFTER,
-    QUESTION_FIRST_TEXT, STOP_TURN_ID,
+    DOCK_HINT_ID, DOCK_ID, DOCK_INPUT_ID, DOCK_KEYS_ID, DOCK_MORE_ID, DOCK_PROBLEM_ID, DOCK_ROW_ID,
+    DOCK_TABS_ID, IDLE_AFTER, QUESTION_FIRST_TEXT, STOP_TURN_ID,
 };
 use super::work::drawn;
 use super::*;
@@ -768,7 +768,7 @@ fn a_batch_is_answered_by_keyboard_and_reviewed_before_it_goes(cx: &mut TestAppC
     // The text box has the keys now, digits included.
     h.type_in("2 of them");
     let (texts, _) = h.painted();
-    let keys_now = "Esc Leave field · Enter Continue";
+    let keys_now = "Enter Continue · Shift+Enter New line · Esc Leave field";
     assert!(texts.iter().any(|text| text == keys_now), "{texts:?}");
     keys(h.cx, "enter");
     h.click_control(&format!("{DOCK_GO_ID}-skip"));
@@ -2224,6 +2224,11 @@ fn consent_requires_a_choice_and_an_explicit_submit(cx: &mut TestAppContext) {
         "{labels:?}"
     );
     advance(h.cx, ASK_GUARD);
+    assert_eq!(
+        test_support::focused_id(h.cx).as_deref(),
+        Some(DOCK_BODY_ID)
+    );
+    assert_eq!(h.form_hint(), "Esc Minimize");
     keyboard(&mut h, "enter", false);
     assert!(h.sent().is_empty());
     h.click_control(&submit);
@@ -2882,7 +2887,7 @@ fn both_answers_are_announced_before_both_go(cx: &mut TestAppContext) {
     let (_, said) = h.exposed(DOCK_BOTH_ID).unwrap();
     assert_eq!(said.as_deref(), Some("Both answers will be sent"));
     let (texts, _) = h.painted();
-    let keys_now = "Esc Leave field · Enter Submit";
+    let keys_now = "Enter Submit · Shift+Enter New line · Esc Leave field";
     assert!(texts.iter().any(|text| text == keys_now), "{texts:?}");
     let clear = format!("{DOCK_GO_ID}-clear");
     h.tab_to(&clear);
@@ -3430,8 +3435,13 @@ fn the_page_keys_scroll_the_form_from_its_controls(cx: &mut TestAppContext) {
     asked.message = vec!["A long line of explanation."; 60].join("\n");
     h.ask_open(asked);
     let row = format!("{DOCK_ROW_ID}-0-0");
-    for control in [Harness::act("decline"), format!("{DOCK_TABS_ID}-1")] {
+    for control in [
+        Harness::act("decline"),
+        format!("{DOCK_TABS_ID}-1"),
+        format!("{DOCK_GO_ID}-next"),
+    ] {
         h.tab_to(&control);
+        assert_eq!(h.form_hint(), "Esc Minimize", "{control}");
         keys(h.cx, "home");
         let top = h.control(&row).unwrap().bounds.top();
         for (on, back) in [("pagedown", "pageup"), ("end", "home")] {
@@ -3792,6 +3802,430 @@ fn history_never_brings_a_form_back() {
     assert_eq!(open, [true, false]);
 }
 
+// ---- Keys and scrolling -------------------------------------------------------------------------------------------
+
+impl Harness<'_> {
+    /// Read only the hint's part of the footer. The count beside it can stay while the hint goes.
+    fn form_hint(&mut self) -> String {
+        crate::session_list::tests::texts_within(&test_support::frame(self.cx), DOCK_HINT_ID)
+            .into_iter()
+            .map(|line| line.text.to_string())
+            .collect()
+    }
+
+    /// Check both the input's key line and its own help. The box looks the same for a number
+    /// and a free answer, but only one can take a line break.
+    fn check_field_keys(&mut self, multiline: bool) {
+        let input = self.read(|view, _| view.question_input_state()).unwrap();
+        assert!(
+            self.cx
+                .update(|window, cx| input.focus_handle(cx).is_focused(window))
+        );
+        let expected = if multiline {
+            "Enter Submit · Shift+Enter New line · Esc Leave field"
+        } else {
+            "Enter Submit · Esc Leave field"
+        };
+        assert_eq!(self.form_hint(), expected);
+        assert!(self.whole(DOCK_INPUT_ID));
+        let at = node_bounds(&test_support::frame(self.cx), DOCK_INPUT_ID).center();
+        self.rest_on(at);
+        advance(self.cx, crate::layers::HOVER_DELAY);
+        let help = self
+            .cx
+            .update(|window, cx| crate::layers::shown_tooltip(window, cx))
+            .unwrap();
+        assert_eq!(
+            help.text.contains("Shift+Enter"),
+            multiline,
+            "{}",
+            help.text
+        );
+    }
+
+    /// Require a visible count with the same number in the mark's accessible name.
+    #[track_caller]
+    fn form_more(&mut self) -> usize {
+        let frame = test_support::frame(self.cx);
+        let mark = crate::session_list::tests::within(&frame, DOCK_MORE_ID)[0];
+        assert!(!mark.bounds.is_empty());
+        assert_eq!(mark.visible_bounds, mark.bounds);
+        let lines = crate::session_list::tests::texts_within(&frame, DOCK_MORE_ID);
+        assert_eq!(lines.len(), 1);
+        let words = &lines[0].text;
+        assert_eq!(
+            mark.label.as_deref(),
+            Some(format!("Question: {words}").as_str())
+        );
+        words.split_once(" more line").unwrap().0.parse().unwrap()
+    }
+}
+
+/// An ordinary choice with an alternative in the same field. Unlike the access question,
+/// this form offers Clear selection and can be submitted without a separate review.
+fn write_in_question() -> QuestionRequest {
+    let mut field = optional(choice("drink", "Which drink?", &["Coffee", "Tea"]));
+    let QuestionFieldKind::Choice { other, .. } = &mut field.kind else {
+        unreachable!()
+    };
+    *other = true;
+    request("drink", vec![field])
+}
+
+/// A Tab hint is a promise about the very next press. Verify the handoff to each kind of
+/// answer and that controls with their own Space action never advertise an option pick.
+#[test]
+fn form_keys_follow_focus() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = Harness::waiting(cx);
+        test_support::follow(h.cx, &Rc::new(Cell::new(focus::TabReach::EveryControl)));
+        h.ask_open(write_in_question());
+        assert!(h.editor_focused());
+        let options = "↑↓ Move · Space Select · Esc Minimize";
+        assert_eq!(h.form_hint(), options);
+        keys(h.cx, "tab");
+        assert_eq!(
+            test_support::focused_id(h.cx).as_deref(),
+            Some(DOCK_BODY_ID)
+        );
+        assert_eq!(
+            h.form_hint(),
+            "↑↓ Move · Space Select · Tab Other · Esc Minimize"
+        );
+        keys(h.cx, "tab");
+        h.check_field_keys(true);
+        keys(h.cx, "escape");
+        h.send(Event::PermissionRequested(three_way_ask("r1", None)));
+        h.present();
+        advance(h.cx, ASK_GUARD);
+        assert_eq!(h.form_hint(), options);
+        h.send(resolved("r1", "o-no"));
+        h.present();
+        keyboard(&mut h, "2", false);
+        assert_eq!(h.form_hint(), options);
+        let clear = format!("{DOCK_GO_ID}-clear-0");
+        keys(h.cx, "tab");
+        assert!(h.control(&clear).unwrap().flags.focused);
+        for control in [
+            clear,
+            Harness::act("cancel"),
+            Harness::act("decline"),
+            Harness::act("submit"),
+        ] {
+            h.tab_to(&control);
+            assert_eq!(h.form_hint(), "Esc Minimize", "{control}");
+        }
+    });
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = Harness::waiting(cx);
+        h.ask_open(request("number", vec![whole("count", "How many?")]));
+        assert_eq!(h.form_hint(), "Tab Answer · Esc Minimize");
+        keys(h.cx, "tab");
+        h.check_field_keys(false);
+    });
+}
+
+/// A request takes Tab from the options. Neither the answers nor Copy, details or the
+/// transcript can minimize this form with Escape. Keep the buttons still across that walk.
+#[gpui::test]
+fn form_keys_go_blank_outside_the_form(cx: &mut TestAppContext) {
+    let mut h = Harness::waiting(cx);
+    test_support::follow(h.cx, &Rc::new(Cell::new(focus::TabReach::EveryControl)));
+    h.ask_open(coffee("q1"));
+    keys(h.cx, "tab");
+    assert!(h.form_hint().contains("Tab Answer"));
+    h.send(Event::PermissionRequested(three_way_ask("r1", None)));
+    h.present();
+    advance(h.cx, ASK_GUARD);
+    assert_eq!(h.form_hint(), "↑↓ Move · Space Select · Esc Minimize");
+    let slot = node_bounds(&test_support::frame(h.cx), DOCK_KEYS_ID);
+    keys(h.cx, "tab");
+    assert!(option_node(&test_support::frame(h.cx), 0).flags.focused);
+    assert!(h.form_hint().is_empty());
+    // The activity line's own buttons sit between the details and the transcript.
+    // They still handle Escape through the form's controls group.
+    for (id, hint) in [
+        (ASK_COPY_ID, ""),
+        (ASK_DETAILS_ID, ""),
+        (MINIMIZE_ID, "Esc Minimize"),
+        (STOP_TURN_ID, "Esc Minimize"),
+        (TRANSCRIPT_STOP_ID, ""),
+    ] {
+        keys(h.cx, "shift-tab");
+        assert_eq!(test_support::focused_id(h.cx).as_deref(), Some(id));
+        assert_eq!(h.form_hint(), hint, "{id}");
+        if hint.is_empty() {
+            assert_eq!(h.exposed(DOCK_HINT_ID).unwrap().1, None);
+        }
+        assert_eq!(node_bounds(&test_support::frame(h.cx), DOCK_KEYS_ID), slot);
+    }
+    // A resolution while Copy has focus must also remember which part of the mixed
+    // step lent it the keyboard. Otherwise the next number could pick an option.
+    h.send(resolved("r1", "o-no"));
+    h.tab_to_text_box();
+    h.type_in("table ");
+    h.send(Event::PermissionRequested(three_way_ask("r2", None)));
+    h.present();
+    keys(h.cx, "tab shift-tab");
+    assert_eq!(test_support::focused_id(h.cx).as_deref(), Some(ASK_COPY_ID));
+    h.send(resolved("r2", "o-no"));
+    h.present();
+    let input = h.read(|view, _| view.question_input_state()).unwrap();
+    assert!(h.cx.update(|window, cx| input.focus_handle(cx).is_focused(window)));
+    h.type_in("1");
+    assert_eq!(h.read(|_, cx| input.text(cx).to_string()), "table 1");
+    assert!(h.sent().is_empty());
+}
+
+/// A user can scroll up to reread a question mid-answer. A new guard must neither pull
+/// the box back into view nor take the keyboard from it. Exercise the longest field hint
+/// with the remaining lines beside it in the smallest pane.
+#[test]
+fn an_approval_leaves_the_write_in_where_the_user_scrolled() {
+    use crate::approvals::region_tests::waiting;
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness_with(cx, vec![waiting(&[])]);
+        h.attach(snapshot(Vec::new(), turn_one(), Vec::new()));
+        h.choose();
+        h.minimum_pane();
+        advance(h.cx, IDLE_AFTER);
+        let mut form = access_question(true);
+        form.message = "Read this line.\n".repeat(80);
+        h.ask_open(form);
+        h.tab_to_text_box();
+        h.type_in("keep");
+        let input = h.read(|view, _| view.question_input_state()).unwrap();
+        assert_eq!(h.read(|_, cx| input.text(cx)), "keep");
+        assert!(h.whole(DOCK_INPUT_ID));
+        let full = "Enter Continue · Shift+Enter New line · Esc Leave field";
+        assert_eq!(h.exposed(DOCK_HINT_ID).unwrap().1.as_deref(), Some(full));
+        let at = test_support::center(h.cx, DOCK_BODY_ID);
+        h.rest_on(at);
+        h.cx.simulate_event(wheel_at(at, 500.));
+        settle(h.cx);
+        assert!(!h.whole(DOCK_INPUT_ID));
+        let count = h.form_more();
+        assert_eq!(h.exposed(DOCK_HINT_ID).unwrap().1.as_deref(), Some(full));
+        let frame = test_support::frame(h.cx);
+        let hint = &crate::session_list::tests::texts_within(&frame, DOCK_HINT_ID)[0];
+        assert!(
+            hint.text
+                .starts_with("Enter Continue · Shift+Enter New line")
+        );
+        assert!(hint.visible_bounds.right() <= node_bounds(&frame, DOCK_MORE_ID).left());
+        let before = node_bounds(&frame, DOCK_INPUT_ID);
+        let uncover = h.cover(Cover::ApprovalCard);
+        assert!(h.has_element(DOCK_BLOCKED_ID));
+        uncover(&mut h);
+        h.present();
+        advance(h.cx, ASK_GUARD);
+        assert_eq!(h.form_more(), count);
+        assert_eq!(
+            node_bounds(&test_support::frame(h.cx), DOCK_INPUT_ID),
+            before
+        );
+        assert!(h.cx.update(|window, cx| input.focus_handle(cx).is_focused(window)));
+    });
+}
+
+/// Even a form that cannot send may still need reading. Its count must follow the scroll,
+/// coexist with the approval message and leave the buttons where the user pressed them.
+#[test]
+fn form_marks_remaining_lines_even_while_busy() {
+    use crate::approvals::region_tests::waiting;
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness_with(cx, vec![waiting(&[])]);
+        h.attach(snapshot(Vec::new(), turn_one(), Vec::new()));
+        h.choose();
+        h.minimum_pane();
+        advance(h.cx, IDLE_AFTER);
+        let mut form = coffee("q1");
+        form.message = "Read this line.\n".repeat(80);
+        h.ask(form);
+        let total = h.form_more();
+        let before = h.check_actions(AskLook::Dimmed, "Submit");
+        assert!(total > 1);
+        advance(h.cx, ASK_GUARD);
+        keys(h.cx, "tab");
+        assert_eq!(
+            test_support::focused_id(h.cx).as_deref(),
+            Some(DOCK_BODY_ID)
+        );
+        assert!(h.form_hint().starts_with("↑↓ Move · Space Select"));
+        keys(h.cx, "pagedown");
+        assert!(h.form_more() < total);
+        let uncover = h.cover(Cover::ApprovalCard);
+        assert_eq!(h.check_actions(AskLook::Blocked, "Submit"), before);
+        let frame = test_support::frame(h.cx);
+        assert!(
+            node_bounds(&frame, DOCK_BLOCKED_ID).right()
+                <= node_bounds(&frame, DOCK_MORE_ID).left()
+        );
+        let reason = &crate::session_list::tests::texts_within(&frame, DOCK_BLOCKED_ID)[0];
+        assert_eq!(reason.text.as_ref(), ASK_BLOCKED_TEXT);
+        assert_eq!(reason.bounds, reason.visible_bounds);
+        uncover(&mut h);
+        h.present();
+        advance(h.cx, ASK_GUARD);
+        keys(h.cx, "end");
+        assert!(!h.has_element(DOCK_MORE_ID));
+        assert_eq!(h.check_actions(AskLook::Ready, "Submit"), before);
+        keyboard(&mut h, "1", false);
+        assert_eq!(h.chosen(), ["Espresso"]);
+        keys(h.cx, "home");
+        assert!(h.form_more() > 1);
+        keyboard(&mut h, "enter", false);
+        assert_eq!(h.responses().0.len(), 1);
+        assert!(h.form_more() > 1);
+        assert!(h.form_hint().is_empty());
+        h.fake().drop_proven_link();
+        settle(h.cx);
+        h.present();
+        assert!(!h.read(|view, _| view.is_live()));
+        assert!(h.form_more() > 1);
+        assert!(h.form_hint().is_empty());
+    });
+}
+
+/// A default can be submitted without ever moving the highlight. Reveal it on opening and
+/// stepping, then respect a scroll away even when a cover restarts the answer guard.
+#[gpui::test]
+fn a_selected_option_is_revealed_once_per_step(cx: &mut TestAppContext) {
+    use crate::approvals::region_tests::waiting;
+    let mut h = harness_with(cx, vec![waiting(&[])]);
+    h.attach(snapshot(Vec::new(), turn_one(), Vec::new()));
+    h.choose();
+    advance(h.cx, IDLE_AFTER);
+    let suggested = |id| {
+        let mut field = choice(id, "Which size?", &["Small", "Large"]);
+        let QuestionFieldKind::Choice { default, .. } = &mut field.kind else {
+            unreachable!()
+        };
+        *default = Some("opt-1".into());
+        field
+    };
+    let mut form = request("sizes", vec![suggested("first"), suggested("second")]);
+    form.message = "Read this line.\n".repeat(80);
+    // The first draw after returning still uses the old, taller pane's budget.
+    // The selected option must survive the smaller cap once the pane is measured.
+    h.show_tab(false);
+    h.size_pane(720., 420.);
+    h.send(Event::QuestionRequested(form));
+    h.show_tab(true);
+    assert_eq!(test_support::bounds(h.cx, VIEW_ID).size.height, px(420.));
+    let first = format!("{DOCK_ROW_ID}-0-1");
+    assert!(h.whole(&first));
+    assert_eq!(h.chosen(), ["Large"]);
+    keys(h.cx, "tab");
+    assert_eq!(
+        test_support::focused_id(h.cx).as_deref(),
+        Some(DOCK_BODY_ID)
+    );
+    keys(h.cx, "pageup");
+    assert!(!h.whole(&first));
+    let scrolled = h.control(&first).unwrap().bounds;
+    let uncover = h.cover(Cover::ApprovalCard);
+    assert!(h.has_element(DOCK_BLOCKED_ID));
+    uncover(&mut h);
+    h.present();
+    advance(h.cx, ASK_GUARD);
+    assert_eq!(h.control(&first).unwrap().bounds, scrolled);
+    keyboard(&mut h, "1", false);
+    assert_eq!(h.chosen(), ["Small"]);
+    h.click_control(&format!("{DOCK_GO_ID}-next"));
+    assert!(h.whole(&format!("{DOCK_ROW_ID}-1-1")));
+    assert_eq!(h.chosen(), ["Large"]);
+    h.click_control(&format!("{DOCK_GO_ID}-back"));
+    let picked = format!("{DOCK_ROW_ID}-0-0");
+    assert!(h.whole(&picked));
+    assert_eq!(h.chosen(), ["Small"]);
+    keys(h.cx, "home");
+    assert!(!h.whole(&picked));
+    h.click_control(MINIMIZE_ID);
+    assert!(!h.dock_drawn());
+    h.click_control(ANSWER_ID);
+    assert!(h.whole(&picked));
+    assert!(h.sent().is_empty());
+}
+
+/// Switching sessions lets an untouched form decide again whether to open. Hiding the tab alone
+/// doesn't, and rebuilding the view would lose the scroll position under test.
+fn switch_away(h: &mut Harness<'_>) {
+    h.show_tab(false);
+    h.cx.update(|_, cx| {
+        h.view
+            .update(cx, |view, cx| view.left_for_another_session(cx));
+    });
+}
+
+/// Scroll the suggestion out of sight without taking up the form. Replace then leaves it on
+/// the activity line on return, with the same view and the same scroll position.
+fn retained_on_strip(cx: &mut TestAppContext) -> (Harness<'_>, String) {
+    let mut h = Harness::waiting(cx);
+    let mut field = choice("size", "Which size?", &["Small", "Large"]);
+    let QuestionFieldKind::Choice { default, .. } = &mut field.kind else {
+        unreachable!()
+    };
+    *default = Some("opt-1".into());
+    let mut form = request("sizes", vec![field]);
+    form.message = "Read this line.\n".repeat(80);
+    h.ask_open(form);
+    let selected = format!("{DOCK_ROW_ID}-0-1");
+    assert!(h.whole(&selected));
+    let at = test_support::center(h.cx, DOCK_BODY_ID);
+    h.rest_on(at);
+    h.cx.simulate_event(wheel_at(at, 500.));
+    settle(h.cx);
+    assert!(!h.whole(&selected));
+    assert!(h.editor_focused());
+    h.hold_replace();
+    switch_away(&mut h);
+    h.show_tab(true);
+    assert!(!h.dock_drawn());
+    (h, selected)
+}
+
+/// Answer must show the suggestion again even when the user never minimized the form.
+#[gpui::test]
+fn reopening_during_replace_reveals_the_retained_choice(cx: &mut TestAppContext) {
+    let (mut h, selected) = retained_on_strip(cx);
+    h.click_control(ANSWER_ID);
+    assert!(h.whole(&selected));
+    assert_eq!(h.chosen(), ["Large"]);
+}
+
+/// If Replace skips this session, the form waits until the next visit. It must reveal the
+/// suggestion then even though the user never pressed Answer or moved focus into the form.
+#[gpui::test]
+fn reopening_after_replace_reveals_the_retained_choice(cx: &mut TestAppContext) {
+    let (mut h, selected) = retained_on_strip(cx);
+    h.release_replace();
+    assert!(!h.dock_drawn());
+    h.send(Event::SessionMetaUpdated(strip::reported([
+        Some("M"),
+        None,
+        None,
+    ])));
+    h.size_pane(720., 700.);
+    let before = node_bounds(&test_support::frame(h.cx), STATUS_ID)
+        .size
+        .height;
+    switch_away(&mut h);
+    // Only the width changes. The settings now stack, taking height away from the form
+    // one draw after it first scrolls to the suggestion.
+    h.size_pane(420., 700.);
+    h.show_tab(true);
+    assert!(
+        node_bounds(&test_support::frame(h.cx), STATUS_ID)
+            .size
+            .height
+            > before
+    );
+    assert!(h.editor_focused());
+    assert!(h.whole(&selected));
+    assert_eq!(h.chosen(), ["Large"]);
+}
+
 // ---- The guard as drawn --------------------------------------------------------------------------------------------
 
 impl Harness<'_> {
@@ -3805,7 +4239,7 @@ impl Harness<'_> {
                 .find(|node| node.element_id.as_deref() == Some(id))
         };
         let mut bounds = vec![named(DOCK_KEYS_ID).unwrap().bounds];
-        let words = crate::session_list::tests::texts_within(&nodes, DOCK_KEYS_ID)
+        let words = crate::session_list::tests::texts_within(&nodes, DOCK_HINT_ID)
             .into_iter()
             .map(|text| text.text.to_string())
             .collect::<Vec<_>>();
@@ -3820,7 +4254,7 @@ impl Harness<'_> {
                 let reason = named(DOCK_BLOCKED_ID).unwrap();
                 assert_eq!(reason.role, Some(Role::Status));
                 assert_eq!(reason.label.as_deref(), Some(ASK_BLOCKED_TEXT));
-                assert_eq!(reason.bounds, bounds[0]);
+                assert_eq!(reason.bounds, named(DOCK_HINT_ID).unwrap().bounds);
             }
         }
         assert!(named(MINIMIZE_ID).unwrap().flags.click);
@@ -4065,6 +4499,10 @@ fn a_long_permission_request_leaves_the_answer_in_view() {
         let bounds = |id| node_bounds(&frame, id);
         assert!(!bounds(super::super::view::TRANSCRIPT_ID).is_empty());
         assert!(!bounds(ASK_DETAILS_ID).is_empty());
+        assert!(!bounds(ASK_COPY_ID).is_empty());
+        assert!(h.whole(ASK_COPY_ID));
+        assert!(bounds(ASK_DETAILS_ID).right() <= bounds(ASK_COPY_ID).left());
+        assert!(bounds(ASK_COPY_ID).bottom() <= bounds(ASK_OPTIONS_ID).top());
         assert!(bounds(ASK_DETAILS_ID).bottom() <= bounds(ASK_OPTIONS_ID).top());
         assert!(bounds(ASK_KEYS_ID).bottom() <= bounds(DOCK_ID).top());
         let submit = h.control(&Harness::act("submit")).unwrap();

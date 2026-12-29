@@ -3119,19 +3119,22 @@ fn diff_line_shown(line: &str) -> String {
     layout_lines(line).concat()
 }
 
-/// One line of a drawer's body, before it becomes a row.
-enum BodyLine {
+/// Keep content lines as slices including their original line break until we draw them.
+/// The ask bar needs those same lines before layout for Copy (R-N40W8). A path,
+/// unlike content, is a single host value even when it contains a newline.
+enum BodyLine<'a> {
     /// Farhelm's own words. They never participate in link detection.
     Note(String),
     Plain(String),
+    Text(&'a str),
     /// With a shortened patch a URL can cross the cut. Check these lines as excerpts.
-    Fragment(String),
-    Removed(String, bool),
-    Added(String, bool),
+    Fragment(&'a str),
+    Removed(&'a str, bool),
+    Added(&'a str, bool),
 }
 
 /// The body lines of one tool body part: a diff's path and changed lines, or text output's lines.
-fn body_lines(part: &ToolBody, legacy: bool, out: &mut Vec<BodyLine>) {
+fn body_lines<'a>(part: &'a ToolBody, legacy: bool, out: &mut Vec<BodyLine<'a>>) {
     match part {
         ToolBody::Patch {
             path,
@@ -3163,12 +3166,11 @@ fn body_lines(part: &ToolBody, legacy: bool, out: &mut Vec<BodyLine>) {
                 out.push(BodyLine::Plain(destination.clone()));
             }
             for line in diff_lines(patch) {
-                let shown = diff_line_shown(line);
                 out.push(match kind {
-                    PatchKind::Add => BodyLine::Added(shown, *truncated),
-                    PatchKind::Delete => BodyLine::Removed(shown, *truncated),
-                    PatchKind::Update { .. } if *truncated => BodyLine::Fragment(shown),
-                    PatchKind::Update { .. } => BodyLine::Plain(shown),
+                    PatchKind::Add => BodyLine::Added(line, *truncated),
+                    PatchKind::Delete => BodyLine::Removed(line, *truncated),
+                    PatchKind::Update { .. } if *truncated => BodyLine::Fragment(line),
+                    PatchKind::Update { .. } => BodyLine::Text(line),
                 });
             }
         }
@@ -3189,16 +3191,18 @@ fn body_lines(part: &ToolBody, legacy: bool, out: &mut Vec<BodyLine>) {
                 removed
                     .iter()
                     .enumerate()
-                    .map(|(i, line)| BodyLine::Removed(diff_line_shown(line), cut && i == 0)),
+                    .map(|(i, line)| BodyLine::Removed(line, cut && i == 0)),
             );
             out.extend(
                 added
                     .iter()
                     .enumerate()
-                    .map(|(i, line)| BodyLine::Added(diff_line_shown(line), cut && i == 0)),
+                    .map(|(i, line)| BodyLine::Added(line, cut && i == 0)),
             );
         }
-        ToolBody::Text { text } => out.extend(layout_lines(text).into_iter().map(BodyLine::Plain)),
+        // An empty part is a blank row, as in layout_lines. A diff's empty side has no rows.
+        ToolBody::Text { text } if text.is_empty() => out.push(BodyLine::Text("")),
+        ToolBody::Text { text } => out.extend(text.split_inclusive('\n').map(BodyLine::Text)),
     }
 }
 
@@ -3225,6 +3229,12 @@ fn resolution_record(request: &PermissionRequest) -> PermissionRequest {
 /// to the supervisor's event bound, can be trimmed away, and can show an earlier state of the call than the one asked
 /// about, while the request carries its action whole and unchanged for as long as it waits.
 pub(crate) fn detail_rows(request: &PermissionRequest) -> Vec<Row> {
+    request_lines(request).into_iter().map(body_row).collect()
+}
+
+/// The bar and Copy must agree on which changes to show and where to put
+/// the operation labels, including a move's destination (R-BGGMT).
+fn request_lines(request: &PermissionRequest) -> Vec<BodyLine<'_>> {
     let mut body = Vec::new();
     for location in &request.locations {
         body.push(BodyLine::Plain(match location.line {
@@ -3235,27 +3245,62 @@ pub(crate) fn detail_rows(request: &PermissionRequest) -> Vec<Row> {
     for part in &request.body {
         body_lines(part, false, &mut body);
     }
-    body.into_iter().map(body_row).collect()
+    body
+}
+
+/// Copy the action before display escaping. Warn only about characters
+/// the bar spells out, so a tab in a path warns and a layout tab doesn't.
+pub(super) fn request_copy(request: &PermissionRequest) -> (String, bool) {
+    use super::view::needs_disclosure;
+    let mut text = request.title.clone();
+    let mut hidden = needs_disclosure(&text);
+    let mut ended = text.ends_with('\n');
+    for line in request_lines(request) {
+        let (prefix, raw) = match &line {
+            BodyLine::Note(note) => ("", note.as_str()),
+            BodyLine::Plain(path) => ("", path.as_str()),
+            BodyLine::Text(raw) | BodyLine::Fragment(raw) => ("", *raw),
+            BodyLine::Removed(raw, _) => ("- ", *raw),
+            BodyLine::Added(raw, _) => ("+ ", *raw),
+        };
+        hidden = hidden
+            || match line {
+                BodyLine::Plain(_) => farhelm_proto::text::needs_spelling_out(raw),
+                BodyLine::Note(_) => false,
+                _ => needs_disclosure(raw),
+            };
+        // Look at the preceding row alone. After an empty part the accumulated
+        // text still ends in the line break from the row before it.
+        if !ended {
+            text.push('\n');
+        }
+        text.push_str(prefix);
+        text.push_str(raw);
+        // A newline in a path belongs to the name. The next row still needs its own separator.
+        ended = !matches!(line, BodyLine::Plain(_)) && raw.ends_with('\n');
+    }
+    (text, hidden)
 }
 
 /// One body line as an indented row: plain lines dim, a diff's lines with their `-` or `+` and its color.
-fn body_row(line: BodyLine) -> Row {
+fn body_row(line: BodyLine<'_>) -> Row {
     match line {
         BodyLine::Note(text) => Row::app(Mark::None, Tone::Dim, text).indented(),
         BodyLine::Fragment(text) => Row {
             excerpt: true,
-            ..Row::host(Mark::None, Tone::Dim, &text).indented()
+            ..Row::host(Mark::None, Tone::Dim, &diff_line_shown(text)).indented()
         },
+        BodyLine::Text(text) => Row::host(Mark::None, Tone::Dim, &diff_line_shown(text)).indented(),
         BodyLine::Plain(text) => Row::host(Mark::None, Tone::Dim, &text).indented(),
         BodyLine::Removed(text, excerpt) => Row {
             excerpt,
-            ..Row::host(Mark::None, Tone::Removed, &text)
+            ..Row::host(Mark::None, Tone::Removed, &diff_line_shown(text))
                 .prefixed("- ")
                 .indented()
         },
         BodyLine::Added(text, excerpt) => Row {
             excerpt,
-            ..Row::host(Mark::None, Tone::Added, &text)
+            ..Row::host(Mark::None, Tone::Added, &diff_line_shown(text))
                 .prefixed("+ ")
                 .indented()
         },

@@ -17,8 +17,7 @@ form that can be selected is what the user typed into its text box. A waiting fo
 nothing else to copy from.
 
 A fix could add a copy control for the question, or let the form's lines be selected as transcript rows are. Neither
-turns agent text into a link. `permission-request-text-cannot-be-copied.md` reports the same lack for permission
-requests, which `ask_bar` draws; one approach could serve both.
+turns agent text into a link. Waiting permission requests already have a Copy button.
 
 Confidence: confirmed from source that the form offers no way to copy. Not checked: whether the agent usually repeats
 the same words in its reply.

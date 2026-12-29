@@ -74,22 +74,24 @@ session-creation and agent-cli-launch parts cover launching them. Their alerts a
 - R-0STE1: The surface shows connecting, starting, ready, or failed-to-start status with a distinct ready transition
   (`/clear` and lost connection in detail).
 - R-N40W8: A pending permission request pins above the editor or open form showing the exact untruncated action and
-  options (details the agent puts only in its private fields are not shown; accepted, detail); keys and clicks act only
-  on the shown request and option on the current connection after a 400 ms guard measured from an uncovered, visible
-  presentation in an active window, except that Escape's stop, which can only refuse, acts on the request shown without
-  it (R-ATSYP), though between turns not while an approval card waits, and they require fresh keypresses and ignore the
-  second and later clicks of a double-click. Restart the guard whenever the editor empties. Plain letters and digits
-  type in chat. Enter there never answers. Tab focuses the first answer without selecting one. Enter answers only on the
-  option selected with Up or Down while it still has focus. Clear the selection on a draft edit or send, loss of button
-  focus, window deactivation, covering or hiding the bar, a reconnect or a changed request. Direct shortcuts need no
-  selection. Escape returns to the active form field or draft. Alt or Option plus a digit still answers from the editor.
-  The bar is dimmed and its line of answer keys is blank while it takes no answer, except that the line says why while
-  an approval card holds it back (detail). An answer key consumed by dictation (R-6VHWT) neither answers nor selects an
-  option. A permission request, including one from a linked subagent, takes precedence over a form on the activity line
-  without taking focus. Each offered form action that sends an answer waits for the same guard and ignores later clicks
-  of a double-click (R-YC4WY). While these actions cannot run, their buttons dim and the footer key hint goes blank
-  without moving the buttons. On a live form with no answer on its way, a waiting approval card is explained there, in
-  hover help and in spoken names, leaving validation errors in place.
+  options (details the agent puts only in its private fields are not shown; accepted, detail). Keys and clicks that
+  answer act only on the shown request and option on the current connection after a 400 ms guard measured from an
+  uncovered, visible presentation in an active window, except that Escape's stop, which can only refuse, acts on the
+  request shown without it (R-ATSYP), though between turns not while an approval card waits, and they require fresh
+  keypresses and ignore the second and later clicks of a double-click. Restart the guard whenever the editor empties.
+  Plain letters and digits type in chat. Enter there never answers. Tab focuses the first answer without selecting one.
+  Enter answers only on the option selected with Up or Down while it still has focus. Clear the selection on a draft
+  edit or send, loss of button focus, window deactivation, covering or hiding the bar, a reconnect or a changed request.
+  Direct shortcuts need no selection. Escape returns to the active form field or draft. Alt or Option plus a digit still
+  answers from the editor. The answers are dimmed and the line of answer keys is blank while the bar takes no answer,
+  except that the line says why while an approval card holds it back (detail). Copy takes the full request shown, with
+  the agent's text raw, and warns on hover about hidden characters. It works while answers are held back. An inert
+  surface has no Copy. An answer key consumed by dictation (R-6VHWT) neither answers nor selects an option. A permission
+  request, including one from a linked subagent, takes precedence over a form on the activity line without taking focus.
+  Each offered form action that sends an answer waits for the same guard and ignores later clicks of a double-click
+  (R-YC4WY). While these actions cannot run, their buttons dim and the footer key hint goes blank without moving the
+  buttons. On a live form with no answer on its way, a waiting approval card is explained there, in hover help and in
+  spoken names, leaving validation errors in place.
 - R-YC4WY: An agent can ask the user to fill in a form. The form takes the prompt editor's place, as escaped plain text
   without links, warns against secrets where it takes text, and offers only the actions that request supports. A
   nonblocking form stays put away until opened and never causes Waiting or holds up input. A blocking form opens by
@@ -98,12 +100,14 @@ session-creation and agent-cli-launch parts cover launching them. Their alerts a
   session whose form already waits and whose editor is empty and editable. What the user types before taking it up stays
   their prompt. Otherwise the activity line offers Answer. While a permission request waits, a closed form stays closed
   without Answer and any automatic opening decision waits. A permission request leaves an open form visible and
-  editable. Tab reaches the permission answers. Escape there or answering returns to the same field if still current,
-  keeping newer edits. A choice with an independent optional text can send both. A write-in alternative replaces a
-  listed choice. A form that could grant access requires explicit selection, review of the full scope and a separate
-  Submit. Nothing is sent without an explicit action after R-N40W8's guard. One row that opens keeps what was asked and
-  answered. Keep partial answers across session switches while the same form waits. If quitting would discard those
-  answers, name their sessions and allow cancellation (R-WP6AH). Chat stays chat (detail).
+  editable. Say how many lines remain below without moving the buttons. Each time the form opens or changes step, bring
+  an option already selected there into view once. Name only the keys that act where focus is. Hide the hint when focus
+  leaves a form the user has taken up. Tab reaches the permission answers. Escape there or answering returns to the same
+  field if still current, keeping newer edits. A choice with an independent optional text can send both. A write-in
+  alternative replaces a listed choice. A form that could grant access requires explicit selection, review of the full
+  scope and a separate Submit. Nothing is sent without an explicit action after R-N40W8's guard. One row that opens
+  keeps what was asked and answered. Keep partial answers across session switches while the same form waits. If quitting
+  would discard those answers, name their sessions and allow cancellation (R-WP6AH). Chat stays chat (detail).
 - R-ATSYP: While Antigravity (Farhelm) changes permissions, refuse new prompts before queueing, explain the wait and
   keep the draft, files and recordings without automatic submission. The host refuses new prompts while 64 or more sent
   prompts have no sign of a read (R-ACCKR). Prompts typed in a connected session go straight to the host's single prompt
@@ -574,21 +578,26 @@ its private protocol fields (`rawInput` or `_meta`), and not in the title, paths
 on the bar says so (`crates/farhelm-supervisor/src/direct_agent/CONTRACT.md`, R-2G0T3). If Farhelm never saw the action
 start, it ignores separate updates to that action, so a request it can still show includes only its own details.
 
-Keys and clicks apply only to the displayed request and option on the same connection. An ambiguous or stale choice does
-nothing. The 400 ms guard applies to both keys and clicks. Escape's stop refuses the request shown without it (R-ATSYP),
-but with no turn open it does nothing while an agent approval card waits (R-WSGMQ). Neither the guard nor the check that
-an option has been shown in full starts while the ask bar is covered (by a reconnect card, an inert dimmed surface, an
-open agent approval card, or a focus-taking dialog, menu or popover), while the window is inactive, or while the surface
-is hidden behind another tab or parked out of view. Returning to an uncovered, active view restarts the guard and
-requires each option to be shown again. The guard also starts again when the request is presented on a new connection or
-a new request, changed action, changed details or changed or reordered answers appear. Restart the guard whenever the
-editor empties (no text or completed attachments), however it happens. Typing stays in the focused field. Otherwise an
-unchanged uncovered redraw in an active window leaves the guard alone.
+Copy beside the request puts the full title, paths and content on the clipboard, with the bar's change marks and labels.
+Copy the agent's text raw, preserving even the characters the bar spells out. Warn on hover when the text contains those
+characters. Copy answers nothing, so it works during the guard and while an approval card waits. An inert surface has no
+Copy.
 
-While the request takes neither keys nor clicks, the 400 ms guard included, its buttons are dimmed and the line naming
-the answer keys is blank, its room kept. This goes by the request as a whole: an option scrolled partly out of view, or
-one whose ID another option shares, keeps its ordinary look while the request takes answers. While an agent approval
-card waits, the line says to answer the approval above first instead of being blank. Each button's hover text says the
+Keys and clicks that answer apply only to the displayed request and option on the same connection. An ambiguous or stale
+choice does nothing. The 400 ms guard applies to both ways of answering. Escape's stop refuses the request shown without
+it (R-ATSYP), but with no turn open it does nothing while an agent approval card waits (R-WSGMQ). Neither the guard nor
+the check that an option has been shown in full starts while the ask bar is covered (by a reconnect card, an inert
+dimmed surface, an open agent approval card, or a focus-taking dialog, menu or popover), while the window is inactive,
+or while the surface is hidden behind another tab or parked out of view. Returning to an uncovered, active view restarts
+the guard and requires each option to be shown again. The guard also starts again when the request is presented on a new
+connection or a new request, changed action, changed details or changed or reordered answers appear. Restart the guard
+whenever the editor empties (no text or completed attachments), however it happens. Typing stays in the focused field.
+Otherwise an unchanged uncovered redraw in an active window leaves the guard alone.
+
+While the request takes no answer, the 400 ms guard included, its answer buttons are dimmed and the line naming the
+answer keys is blank, its room kept. This goes by the request as a whole: an option scrolled partly out of view, or one
+whose ID another option shares, keeps its ordinary look while the request takes answers. While an agent approval card
+waits, the line says to answer the approval above first instead of being blank. Each answer button's hover text says the
 same, and so does its spoken name, after the option's own name. The editor and form keep their keys meanwhile.
 
 A request doesn't take focus. Plain letters and digits type in the prompt editor even when empty. With the ask bar
@@ -633,10 +642,13 @@ options, changing steps and typing available (R-YC4WY).
 
 The footer keeps the key hint's room while the actions are dimmed. On a live form that isn't sending, a waiting approval
 card puts “Answer the approval above first” there without moving the buttons or displacing validation errors. Each
-button says the same in its hover help and after its label in its spoken name. Otherwise the slot stays blank until the
-actions are available again.
+button says the same in its hover help and after its label in its spoken name. Otherwise the hint stays blank until the
+actions are available again. The count of lines below (R-YC4WY) stays visible throughout.
 
-enforced_by:
+enforced_by: test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::permission_copy_preserves_raw_diff_and_patch_text,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::permission_copy_warns_for_hidden_request_text,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::permission_copy_works_while_answers_are_blocked,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::form_marks_remaining_lines_even_while_busy,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/stopping.rs::escape_leaves_a_request_that_was_not_on_screen_yet,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/stopping.rs::escape_leaves_a_request_behind_an_approval_card,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::form_actions_brighten_without_input,
@@ -736,9 +748,14 @@ When a permission request waits, Tab from the active field reaches its answers w
 or answering the request returns to that field with the latest partial answer if it is still current (R-N40W8). Keep the
 form's steps and controls reachable by keyboard throughout.
 
-In the form, Up and Down move the highlight. Space, a number from 1 to 9 or a click picks, and picking sends nothing.
-Enter goes on to the next question, or submits a form that is one screen. In a text field, digits and letters are text.
-Escape leaves the text field first and puts the form away next. A further press is the editor's (R-ATSYP).
+When part of the form is out of view below, say how many lines remain without moving the buttons. Each time the form
+opens or changes step, scroll an option already selected there into view once, whether the agent or the user selected
+it. The line of keys names only what the keys do where focus is, and is blank while focus is outside a form the user has
+taken up.
+
+In the list of options, Up and Down move the highlight. Space, a number from 1 to 9 or a click picks, and picking sends
+nothing. Enter goes on to the next question, or submits a form that is one screen. In a text field, digits and letters
+are text. Escape leaves the text field first and puts the form away next. A further press is the editor's (R-ATSYP).
 
 For ordinary questions, one field, or one choice and one independent optional text, make a single screen with one
 Submit. When both hold an answer, it says `Both answers will be sent`. Any other form shows one field at a time, with
@@ -772,7 +789,11 @@ the agent never got it. The agent's own tool call for the question has no row of
 (R-5B6V2) and the call completed with nothing to say. With output, a failure or a cancellation it keeps its row. Nothing
 is ever left out for looking alike. Going back over history never brings a form back.
 
-enforced_by:
+enforced_by: test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::form_keys_follow_focus,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::form_marks_remaining_lines_even_while_busy,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::a_selected_option_is_revealed_once_per_step,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::reopening_during_replace_reveals_the_retained_choice,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::reopening_after_replace_reveals_the_retained_choice,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::a_question_is_answered_in_the_editors_place,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::replace_leaves_a_blocking_form_on_the_activity_line,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::enter_takes_up_an_open_form_during_replace,

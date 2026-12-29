@@ -597,13 +597,20 @@ impl Form {
 
     /// Put the highlight on the first chosen row of the screen's choice, else on its first row.
     fn rest_cursor(&mut self) {
-        self.cursor = self
-            .choice_on_screen()
+        self.cursor = self.first_chosen_row().unwrap_or(0);
+    }
+
+    /// The first selected option in field order, or `None` on review, without a selection or
+    /// with a typed answer. A kept form can have the highlight on a row the user never picked.
+    pub(super) fn first_chosen_row(&self) -> Option<usize> {
+        if self.stage == Stage::Review {
+            return None;
+        }
+        self.choice_on_screen()
             .and_then(|index| match &self.entries[index].entered {
                 Entered::Rows(chosen) => chosen.first().copied(),
                 Entered::Typed(_) => None,
             })
-            .unwrap_or(0);
     }
 
     /// What the review says will be sent for field `index`: the answer as the history will show it, or `None` for a

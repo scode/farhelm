@@ -43,6 +43,7 @@
 use farhelm_proto::direct_agent::{QuestionAction, QuestionFieldKind, QuestionRequest};
 
 use super::*;
+use crate::components::MoreBelow;
 use crate::direct_agent::question::{Form, Label, Problem, Said, Stage};
 use crate::drafts::QuestionDraft;
 
@@ -57,6 +58,8 @@ pub(crate) const DOCK_NOTE_ID: &str = "direct-agent-question-note";
 pub(crate) const DOCK_PROBLEM_ID: &str = "direct-agent-question-problem";
 pub(crate) const DOCK_BOTH_ID: &str = "direct-agent-question-both";
 pub(crate) const DOCK_KEYS_ID: &str = "direct-agent-question-keys";
+pub(crate) const DOCK_HINT_ID: &str = "direct-agent-question-hint-text";
+pub(crate) const DOCK_MORE_ID: &str = "direct-agent-question-more";
 pub(crate) const DOCK_BLOCKED_ID: &str = "direct-agent-question-blocked";
 pub(crate) const STOP_TURN_ID: &str = "direct-agent-stop-turn";
 pub(crate) const DOCK_CONTROLS_ID: &str = "direct-agent-question-controls";
@@ -69,7 +72,7 @@ pub(crate) const IDLE_AFTER: Duration = Duration::from_millis(400);
 /// the transcript's own minimum also applies, even with warnings below the form.
 const DOCK_SHARE: f32 = 0.84;
 
-/// The room the footer keeps for its key hint, in pixels: enough for the longest. The hint changes when the text box
+/// The room the footer keeps for its key hint and remaining lines, in pixels. The hint changes when the text box
 /// gains or loses focus, which a press on a button can do, and the buttons must not wrap differently under that press.
 const KEYS_WIDTH: f32 = 300.;
 
@@ -130,6 +133,15 @@ enum Go {
     Clear(usize),
 }
 
+/// Where the form's keys act. In particular Space on a button activates that button even if
+/// the options are still on screen. The editor can lend its keys to an untouched form.
+enum DockFocus {
+    Options,
+    Field,
+    Control,
+    Outside,
+}
+
 /// A waiting form as this view shows it.
 pub(super) struct Dock {
     form: Form,
@@ -175,6 +187,9 @@ pub(super) struct Dock {
     tabs: ScrollHandle,
     /// The body's child the first option is, to scroll to the highlighted one.
     first_row: usize,
+    /// Only the opening layout of a step may scroll to an existing answer (see [`Self::measured`]).
+    /// The answer guard also starts over on uncover, when the user's scroll position must survive.
+    reveal_choice: bool,
     /// What the next answer goes out as, or the one under way did. The supervisor's refusal names it.
     submission: String,
     sending: bool,
@@ -223,6 +238,7 @@ impl Dock {
             scroll: ScrollHandle::new(),
             tabs: ScrollHandle::new(),
             first_row: 0,
+            reveal_choice: true,
             submission: submission_id(),
             sending: false,
             refused: false,
@@ -251,7 +267,40 @@ impl Dock {
     fn shrink(&mut self) {
         self.open = false;
         self.engaged = false;
+        self.reveal_choice = true;
         self.disarm();
+    }
+
+    /// Match the control between the options and any text box in the Tab order.
+    fn shows_clear(&self, field: usize) -> bool {
+        self.form.single_screen() && !self.form.field(field).required && self.form.answered(field)
+    }
+
+    /// Finish the opening reveal once the pane, settings and padding agree on the space
+    /// left for the question. A pending draw must never undo a manual scroll.
+    pub(super) fn measured(&mut self, layout_pending: bool) {
+        if self.open && !layout_pending {
+            self.reveal_choice = false;
+        }
+    }
+
+    /// Escape also minimizes from the buttons beside the activity line, outside the frame.
+    fn focus(&self, window: &Window, cx: &App) -> DockFocus {
+        if self
+            .input
+            .as_ref()
+            .is_some_and(|input| input.state.focus_handle(cx).is_focused(window))
+        {
+            DockFocus::Field
+        } else if self.engaged && self.body.is_focused(window) {
+            DockFocus::Options
+        } else if self.frame.contains_focused(window, cx)
+            || self.controls.contains_focused(window, cx)
+        {
+            DockFocus::Control
+        } else {
+            DockFocus::Outside
+        }
     }
 
     /// The line under the answers: what became of the last try, or why this one can't go out for a reason that isn't
@@ -544,6 +593,11 @@ impl DirectAgentView {
         if !dock.decided && uncovered && !asked {
             dock.decided = true;
             dock.open = dock.form.request().blocking && in_editor && !busy && !replacing && rested;
+            // A retained form can return to the strip without going through minimize. Its next
+            // opening can be automatic or via Answer. Leave the scroll alone if it stayed open.
+            if !dock.open {
+                dock.reveal_choice = true;
+            }
         }
         if dock.open && !dock.engaged {
             if dock.frame.contains_focused(window, cx) {
@@ -715,6 +769,10 @@ impl DirectAgentView {
         let before = dock.form.typed(input.field);
         let changed = before != text;
         if changed {
+            // Minimize also reads the field once after closing. Keep the reveal armed for reopening.
+            if dock.open {
+                dock.reveal_choice = false;
+            }
             // An input method can change the escaped copy without a change event, even on cancellation when
             // there's no marked text left to check for. A difference here is an edit. The dock only calls
             // set_text to seed a new field from this very answer. Growing fields and ordinary edits
@@ -1035,6 +1093,7 @@ impl DirectAgentView {
         if let Some(dock) = &mut self.dock
             && dock.form.move_cursor(down)
         {
+            dock.reveal_choice = false;
             dock.scroll
                 .scroll_to_item(dock.first_row + dock.form.cursor());
             cx.notify();
@@ -1127,6 +1186,7 @@ impl DirectAgentView {
         if dock.form.stage() != stage {
             dock.disarm();
         }
+        dock.reveal_choice = moved;
         if moved {
             dock.scroll.set_offset(point(px(0.), px(0.)));
             dock.tabs.scroll_to_item(dock.form.step());
@@ -1357,7 +1417,15 @@ impl DirectAgentView {
             return None;
         }
         let (body, first_row) = self.dock_body(window, cx)?;
-        self.dock.as_mut()?.first_row = first_row;
+        let dock = self.dock.as_mut()?;
+        dock.first_row = first_row;
+        if dock.reveal_choice {
+            if let Some(row) = dock.form.first_chosen_row() {
+                dock.scroll.scroll_to_item(first_row + row);
+            } else {
+                dock.reveal_choice = false;
+            }
+        }
         let dock = self.dock.as_ref()?;
         let review = dock.form.stage() == Stage::Review;
         // A kept recording and both warnings can leave less than a terminal
@@ -1411,6 +1479,24 @@ impl DirectAgentView {
         let frame = div()
             .id(DOCK_ID)
             .debug_selector(|| DOCK_ID.into())
+            // Hand scrolling over to the user even if the pane measurement still needs a draw.
+            .when(dock.reveal_choice, |frame| {
+                frame
+                    .on_scroll(cx.listener(|view, _, _, _| {
+                        if let Some(dock) = &mut view.dock {
+                            dock.reveal_choice = false;
+                        }
+                    }))
+                    .capture_key_down(cx.listener(|view, event: &KeyDownEvent, _, _| {
+                        if matches!(
+                            event.keystroke.key.as_str(),
+                            "pageup" | "pagedown" | "home" | "end"
+                        ) && let Some(dock) = &mut view.dock
+                        {
+                            dock.reveal_choice = false;
+                        }
+                    }))
+            })
             .children(
                 self.context_clearance
                     .as_ref()
@@ -1624,7 +1710,7 @@ impl DirectAgentView {
             if dock.form.has_rows(field) {
                 first_row = body.len();
                 body.extend(self.option_rows(field, window, cx));
-                if dock.form.single_screen() && !required && dock.form.answered(field) {
+                if dock.shows_clear(field) {
                     let view = cx.weak_entity();
                     body.push(
                         div()
@@ -1697,7 +1783,11 @@ impl DirectAgentView {
                                 DOCK_INPUT_ID,
                                 &input.state,
                                 label,
-                                HoverHelp::tooltip("Your answer to this question"),
+                                HoverHelp::tooltip(if dock.form.takes_lines(field) {
+                                    "Your answer to this question. Press Shift+Enter for a new line."
+                                } else {
+                                    "Your answer to this question"
+                                }),
                             )
                             .monospace()
                             .ink(tone_color(Tone::Plain))
@@ -2010,11 +2100,7 @@ impl DirectAgentView {
                 let id = ElementId::named_usize("direct-agent-question-hidden", input.field);
                 aside(id, HIDDEN_TEXT)
             });
-        let typing = dock
-            .input
-            .as_ref()
-            .is_some_and(|input| input.state.focus_handle(cx).is_focused(window));
-        let keys = self.dock_keys(dock, typing);
+        let keys = ready.then(|| self.dock_keys(dock, window, cx)).flatten();
         let entity = cx.weak_entity();
         let go = |go: Go, id: &'static str, label: &'static str, help: &'static str| {
             let view = entity.clone();
@@ -2119,35 +2205,47 @@ impl DirectAgentView {
                                 .flex_1()
                                 .flex_basis(px(KEYS_WIDTH))
                                 .min_w_0()
-                                .relative()
-                                // Only the hint contributes to layout. Even a long explanation must leave the
-                                // buttons under the pointer and the validation message above them.
+                                .h(px(17.))
+                                .flex()
+                                .gap(px(4.))
+                                // The longest field hint fits the 300 px slot in the small UI face.
+                                // With a count beside it, the trailing Escape hint can give way.
+                                .font_family(crate::assets::UI_FONT)
+                                .text_size(px(11.))
+                                // The count keeps its width even while the guard hides the hint.
+                                // Neither it nor the approval explanation can move the buttons.
                                 .child(
                                     div()
+                                        .id(DOCK_HINT_ID)
+                                        .flex_1()
+                                        .min_w_0()
+                                        .relative()
                                         .truncate()
-                                        .when(
-                                            !ready
-                                                || self
-                                                    .rendered_ask
-                                                    .as_ref()
-                                                    .and_then(|ask| ask.focused_button(window))
-                                                    .is_some(),
-                                            |hint| hint.invisible(),
-                                        )
-                                        .child(keys),
+                                        .when_some(keys, |hint, words| {
+                                            hint.role(Role::Label).aria_label(words).child(words)
+                                        })
+                                        .when(card_waits, |slot| {
+                                            slot.child(
+                                                div()
+                                                    .id(DOCK_BLOCKED_ID)
+                                                    .debug_selector(|| DOCK_BLOCKED_ID.into())
+                                                    .absolute()
+                                                    .inset_0()
+                                                    .text_size(theme::metrics::TEXT_SM)
+                                                    .truncate()
+                                                    .role(Role::Status)
+                                                    .aria_label(ASK_BLOCKED_TEXT)
+                                                    .child(ASK_BLOCKED_TEXT),
+                                            )
+                                        }),
                                 )
-                                .when(card_waits, |slot| {
-                                    slot.child(
-                                        div()
-                                            .id(DOCK_BLOCKED_ID)
-                                            .debug_selector(|| DOCK_BLOCKED_ID.into())
-                                            .absolute()
-                                            .inset_0()
-                                            .truncate()
-                                            .role(Role::Status)
-                                            .aria_label(ASK_BLOCKED_TEXT)
-                                            .child(ASK_BLOCKED_TEXT),
-                                    )
+                                .child(MoreBelow {
+                                    id: DOCK_MORE_ID.into(),
+                                    of: if review { "Review answers" } else { "Question" },
+                                    scroll: dock.scroll.clone(),
+                                    trailing: px(if self.use_padding() { 6. } else { 0. }),
+                                    row: self.metrics.line_height(),
+                                    ink: theme::DARK.fg_dim,
                                 }),
                         )
                         .children(buttons),
@@ -2156,19 +2254,48 @@ impl DirectAgentView {
         )
     }
 
-    /// The keys that work now, in the footer.
-    fn dock_keys(&self, dock: &Dock, typing: bool) -> &'static str {
-        match (dock.form.stage(), dock.form.choice_on_screen()) {
-            (Stage::Review, _) => "Esc Minimize",
-            (Stage::Fill, _) if typing && dock.form.submits() => "Esc Leave field · Enter Submit",
-            (Stage::Fill, _) if typing => "Esc Leave field · Enter Continue",
-            (Stage::Fill, Some(field)) if dock.form.takes_many(field) => {
-                "↑↓ Move · Space Toggle · Esc Minimize"
+    /// Name only keys that work from here. The first Tab from the editor takes up the form,
+    /// and a permission request gets Tab before either the form or its text box.
+    fn dock_keys(&self, dock: &Dock, window: &Window, cx: &App) -> Option<&'static str> {
+        let form = &dock.form;
+        let options_focused = match dock.focus(window, cx) {
+            DockFocus::Outside if !dock.engaged && self.editor_has_focus(window, cx) => false,
+            DockFocus::Outside => return None,
+            DockFocus::Control => return Some("Esc Minimize"),
+            DockFocus::Field => {
+                let field = dock.input.as_ref()?.field;
+                return Some(match (form.takes_lines(field), form.submits()) {
+                    (true, true) => "Enter Submit · Shift+Enter New line · Esc Leave field",
+                    (true, false) => "Enter Continue · Shift+Enter New line · Esc Leave field",
+                    (false, true) => "Enter Submit · Esc Leave field",
+                    (false, false) => "Enter Continue · Esc Leave field",
+                });
             }
-            (Stage::Fill, Some(_)) => "↑↓ Move · Space Select · Esc Minimize",
-            (Stage::Fill, None) if self.transcript.ask().is_some() => "Esc Minimize",
-            (Stage::Fill, None) => "Tab Answer · Esc Minimize",
+            DockFocus::Options => true,
+        };
+        if form.stage() == Stage::Review {
+            return Some("Esc Minimize");
         }
+        let no_request = self.transcript.ask().is_none();
+        let Some(choice) = form.choice_on_screen() else {
+            return Some(if no_request {
+                "Tab Answer · Esc Minimize"
+            } else {
+                "Esc Minimize"
+            });
+        };
+        let tab = form
+            .text_on_screen()
+            .filter(|_| options_focused && no_request && !dock.shows_clear(choice));
+        Some(match (form.takes_many(choice), tab) {
+            (true, Some(_)) => "↑↓ Move · Space Toggle · Tab Answer · Esc Minimize",
+            (true, None) => "↑↓ Move · Space Toggle · Esc Minimize",
+            (false, Some(field)) if form.write_in(field) => {
+                "↑↓ Move · Space Select · Tab Other · Esc Minimize"
+            }
+            (false, Some(_)) => "↑↓ Move · Space Select · Tab Answer · Esc Minimize",
+            (false, None) => "↑↓ Move · Space Select · Esc Minimize",
+        })
     }
 
     /// A button for what can't be taken back. Its id holds the drawing it belongs to, so a click can't pair a press on
