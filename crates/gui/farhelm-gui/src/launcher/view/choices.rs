@@ -42,7 +42,7 @@ use crate::components::{
 use crate::focus::{self, Mark};
 use crate::harness;
 use crate::host_text::{HostSentence, HostText, Line};
-use crate::launcher::draft::{Edit, Field, Mode, RestartBaseline, Tab, danger, harness_label};
+use crate::launcher::draft::{Edit, Field, Mode, RestartBaseline, Tab, harness_label};
 use crate::launcher::request::capitalized;
 use crate::launcher::words::{
     EXPERIMENTAL_BADGE, EXPERIMENTAL_HINT, HARNESS_PICKER_ORDER, PERMISSION_DOCS,
@@ -121,6 +121,11 @@ impl Launcher {
     /// The agent-choice edit `edit` happened: its notice replaces the one shown (none clears it), the draft changed,
     /// and an agent switch or escalation it carries takes away or puts up the escalation banner (`escalation`).
     pub(super) fn chose(&mut self, edit: Edit, window: &mut Window, cx: &mut Context<Self>) {
+        // Space, clicks and model picks can all beat presentation of the
+        // new permissions. Guard the edit, regardless of which key follows.
+        if edit.raised_permissions {
+            self.launch_revision += 1;
+        }
         self.follow_edit_escalation(&edit, cx);
         self.notice = edit.notice;
         self.sync_fields(window, cx);
@@ -521,16 +526,6 @@ impl Launcher {
                 RadioGroup::option,
             )
         };
-        // Before the first pick only Guarded and YOLO have segments. A remembered
-        // agent-specific mode leaves neither selected. Use New's initial baseline
-        // then and after a shell, which hides the whole row.
-        let shown = match self.draft.agent.harness {
-            None if self.draft.agent.permissions != Some(LaunchPermission::Yolo) => {
-                Some(LaunchPermission::Guarded)
-            }
-            Some(harness) if harness.is_shell() => Some(LaunchPermission::Guarded),
-            _ => self.displayed_permission(),
-        };
         // The question returns focus before the first unlocked frame. Disabling a group
         // removes its options from the Tab order and invalidates that return target.
         // Keep chips and segments mounted without their actions on held frames.
@@ -565,19 +560,9 @@ impl Launcher {
                     })
                     .on_enter(move |window, cx| {
                         let _ = on_enter.update(cx, |launcher, cx| {
-                            if launcher.hook_save_holds_form(cx) {
-                                return;
-                            }
-                            // The chip has already reconciled the draft. Even a first pick that gets
-                            // no banner can replace the Guarded segment the user saw with YOLO.
-                            let agent = &launcher.draft.agent;
-                            if let Some(harness) = agent.harness
-                                && !harness.is_shell()
-                                && danger(harness.request_permission(agent.permissions))
-                                    > danger(shown)
+                            if launcher.hook_save_holds_form(cx)
+                                || !launcher.last_frame_shows_launch()
                             {
-                                launcher.launch_revision += 1;
-                                cx.notify();
                                 return;
                             }
                             launcher.press_after_choice(window, cx);

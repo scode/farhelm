@@ -115,12 +115,12 @@ launch in the templates and templates-quick-launch parts; focus rules shared by 
 - R-WHFSN: If a highlighted or clicked choice disappeared, the field shows a fixed message, keeps the query and clears
   the highlight, and that Enter applies and launches nothing; a press on a search result, recent setup or template whose
   row is removed and redrawn before its release applies nothing and shows no message (detail).
-- R-YPHS5: Enter on a choice button applies it then launches through the ordinary path (or shows the refusal). Enter on
-  an inactive Agent or Command tab only selects it. Wait for the new tab to appear and a fresh launch action, even on a
-  host that skips YOLO confirmation. An agent choice that raises permissions above the displayed mode (R-5RZZ4),
-  including YOLO after a shell, waits for a fresh launch action after the new mode appears, even if the host would not
-  ask. Dropping a waiting template launches nothing (R-4VP47). Custom instead focuses its flags editor (other controls
-  in detail).
+- R-YPHS5: Enter on a choice button applies it then launches through the ordinary path (or shows the refusal). Switching
+  tabs by keyboard or click only selects the tab. Wait for a fresh launch action after the new tab appears, even on a
+  host that skips YOLO confirmation. Any agent choice (Enter, Space, click or model pick, including custom agents) that
+  raises permissions above the displayed mode (R-5RZZ4), including YOLO after a shell, waits for a fresh launch action
+  after the new mode appears, even if the host skips YOLO confirmation. Dropping a waiting template launches nothing
+  (R-4VP47). Custom instead focuses its flags editor (other controls in detail).
 - R-9XP79: In the editable folder field, Enter picks an arrow-highlighted dropdown entry without launching; with none
   highlighted it launches.
 - R-9RDJC: A held Enter never launches.
@@ -536,13 +536,17 @@ test:crates/gui/farhelm-gui/src/launcher/recents_view_tests.rs::enter_on_a_withd
 ### R-YPHS5: Enter on the form's controls
 
 The choice buttons are the launch-kind tab, harness, effort and permissions. Enter on one applies that choice and then
-normally launches through the ordinary Launch path, or shows its refusal beside Launch. When Enter changes the launch
-kind, show that tab and wait for a fresh launch action after it appears. Enter on the already selected tab keeps the
-ordinary rule. When the chosen agent raises permissions to a higher danger group (R-5RZZ4), show the new mode and wait
-for a fresh launch action. This applies even on the first agent choice, without a banner or a host question. When no
-mode is selected (after a shell or before an agent can offer a remembered mode), compare against Guarded. Choosing
-Custom permissions instead selects the mode and focuses its required flags editor. When the choice drops a template
-still waiting for the model list, that Enter launches nothing and the launcher says that the template was not applied
+normally launches through the ordinary Launch path, or shows its refusal beside Launch. When Enter, Space, a navigation
+key or a click selects the inactive Agent or Command tab, ignore Enter and Launch clicks until the new tab appears on
+screen (R-TS3VJ). Enter on the selected tab keeps the ordinary rule.
+
+When an agent choice raises permissions to a higher danger group (R-5RZZ4), wait for a fresh Enter or Launch click after
+the new mode appears on screen. This covers built-in and custom agents chosen by Enter, Space or click, and model picks
+that switch agents or reveal the Agent tab. It applies even on the first choice, without a banner or a host question.
+Compare against Guarded after a shell, before the first pick or when leaving Command, unless YOLO is already displayed
+on the active tab. Enter on the YOLO segment itself still selects it and launches in one press. Choosing Custom
+permissions instead selects the mode and focuses its required flags editor. When the choice drops a template still
+waiting for the model list, that Enter launches nothing and the launcher says that the template was not applied
 (R-4VP47). Enter on the closed host picker, agent-type or effort dropdown, YOLO radios, or Resume checkbox launches with
 the values shown, without changing them; those native controls keep their Space and arrow behavior. Action buttons keep
 their normal press. The search box, model field, YOLO confirmation and save-as-template panel keep their own Enter
@@ -551,6 +555,12 @@ rules.
 enforced_by:
 test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::enter_on_a_harness_chip_chooses_it_and_presses_launch,
 test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::enter_shows_the_higher_permission_before_launch,
+test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::agent_picks_wait_for_yolo_before_enter_or_launch,
+test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::replacing_a_session_waits_for_the_selected_agents_permissions,
+test:crates/gui/farhelm-gui/src/launcher/search_view_tests.rs::a_model_pick_waits_for_yolo_to_be_shown,
+test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::revealing_the_agent_tab_waits_for_presentation,
+test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::guarded_after_approve_waits_for_presentation,
+test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::enter_launches_explicit_or_already_visible_yolo,
 test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::enter_reveals_the_inactive_agent_tab_before_launch,
 test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::enter_reveals_the_inactive_command_tab_before_replace,
 test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::enter_on_the_first_agent_waits_for_yolo_without_a_banner,

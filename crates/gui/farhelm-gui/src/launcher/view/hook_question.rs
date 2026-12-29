@@ -222,6 +222,10 @@ impl Launcher {
     pub(super) fn switch_tab(&mut self, tab: Tab, window: &mut Window, cx: &mut Context<Self>) {
         let previous = self.draft.tab;
         self.draft.choose_tab(tab);
+        // A click or Space can expose a different launch just before Enter.
+        if self.draft.tab != previous {
+            self.launch_revision += 1;
+        }
         self.changed(cx);
         // Model text kept while the Command tab was shown was not tried there.
         self.retry_typed_model(RetryAfter::UserAction, window, cx);

@@ -694,6 +694,80 @@ fn a_model_taken_on_the_command_tab_switches_to_the_agent_tab(cx: &mut TestAppCo
     assert_eq!(draft.agent.model.as_deref(), Some("gpt-5"));
 }
 
+/// A model pick can raise permissions from a shell or a non-YOLO command, even with OpenCode
+/// already selected behind Command. Both Enter and Launch must wait until YOLO appears.
+/// The click matters because Enter in the newly emptied search box has its own presentation guard.
+#[gpui::test]
+fn a_model_pick_waits_for_yolo_to_be_shown(cx: &mut TestAppContext) {
+    use super::search::Row;
+    use LaunchHarness::{Bash, Claude, OpenCode};
+
+    let catalog = serde_json::json!([
+        {"id": "opencode/gpt-6-luna", "harness": OpenCode, "efforts": []},
+    ]);
+    let past = history(vec![launched(
+        "/tmp",
+        &chosen(OpenCode, Some("custom-x"), None, None),
+    )]);
+    // A shell leaves search open to every agent's models on the Agent tab.
+    for (tab, previous) in [
+        (Tab::Agent, Bash),
+        (Tab::Command, Claude),
+        (Tab::Command, OpenCode),
+    ] {
+        for (query, model) in [
+            ("model:gpt-6-luna", "opencode/gpt-6-luna"),
+            ("model:custom-x", "custom-x"),
+        ] {
+            let mut app = cx.new_app();
+            let mut start = LaunchDraft::new(Some(1), "/tmp".into(), None);
+            start.choose_harness(previous, None, None);
+            if tab == Tab::Command {
+                start.choose_tab(tab);
+                start.edit_command("make watch".into());
+                start.choose_command_yolo(false);
+            }
+            let mut hosts = fixture_hosts(&[0]);
+            hosts.entries[0].value["yolo_without_asking"] = true.into();
+            let (mut helm, cx) = launcher_with_hosts(&mut app, start, hosts);
+            answer_history_and_catalog(&mut helm, cx, &past, &catalog);
+            assert!(read(cx, |launcher, _, cx| launcher
+                .chosen_host(cx)
+                .unwrap()
+                .yolo_without_asking));
+            let before = draft(cx);
+            assert_eq!(before.tab, tab);
+            if tab == Tab::Command {
+                assert_eq!(before.command.effective_yolo(), Some(false));
+            }
+            assert_eq!(before.agent.harness, Some(previous));
+            assert!(search_focused(cx));
+            type_in(cx, query);
+            let results = read(cx, |launcher, _, cx| launcher.search_results(cx));
+            assert!(matches!(
+                &results.rows[results.default],
+                Row::Model { id, harness: OpenCode, .. } | Row::HistoryModel { id, harness: OpenCode }
+                    if id == model
+            ));
+            keys(cx, "enter");
+            let picked = draft(cx);
+            assert_eq!(picked.tab, Tab::Agent);
+            assert_eq!(picked.agent.harness, Some(OpenCode));
+            assert_eq!(picked.agent.model.as_deref(), Some(model));
+            assert_eq!(picked.agent.permissions, Some(LaunchPermission::Yolo));
+            assert!(search_focused(cx));
+            assert_eq!(search_text(cx), "");
+
+            // Keep both actions ahead of presentation. The helper then presents YOLO
+            // and checks that a fresh click launches with those permissions.
+            test_support::press(cx, "enter", false);
+            test_support::release(cx, "enter");
+            assert!(creates(&mut helm, cx).is_empty());
+            super::view_tests::check_rapid_launch(&mut helm, cx, true, LaunchPermission::Yolo);
+        }
+    }
+}
+
 /// Specified: taking `name:fix-login` on Command keeps that tab and its typed `make watch` command while setting the
 /// name. Why: naming is shared by both tabs and must not throw away the command being written ("search on the command
 /// tab switches to the agent tab only for an agent choice", `e2e/tests/launcher-tabs.spec.ts` at `24bc0580`, its `name:`
