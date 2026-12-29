@@ -682,22 +682,42 @@ repairs. Any rule change not listed in `### Must change` that qualifies under `.
 
 No release note needed.
 
-## Blocked
+## Decisions
 
-Blocked on 2026-12-29 (claim 45906b).
+### 2026-12-29: answer to a blocked question
 
-Can the conversation tracking and shell help drafts proceed with only the existing Clippy failures?
+The question, as the executor put it:
 
-Both drafts passed their targeted tests, including all 436 selected tests together. The launcher now explains why
-Restart needs conversation tracking and warns that both Replace choices delete the old session and may stop background
-jobs. Settings and the launcher explain why shell aliases and unexported functions can fail. Screenshot, spec and
-wording reviews are complete.
+> Blocked on 2026-12-29 (claim 45906b).
+>
+> Can the conversation tracking and shell help drafts proceed with only the existing Clippy failures?
+>
+> Both drafts passed their targeted tests, including all 436 selected tests together. The launcher now explains why
+> Restart needs conversation tracking and warns that both Replace choices delete the old session and may stop background
+> jobs. Settings and the launcher explain why shell aliases and unexported functions can fail. Screenshot, spec and
+> wording reviews are complete.
+>
+> The plan requires every check to pass and explicitly rules out protocol edits. Strict Clippy stops on an unchanged
+> protocol enum. Checking the GUI separately finds the same four errors on both drafts in unchanged code, two large
+> enums and two unnecessary clones in tests. The GUI lint check passed with just those two lint categories allowed and
+> dependencies excluded. Nothing in the drafts changes lint settings.
+>
+> I recommend accepting those existing diagnostics for this plan only, with no new Clippy errors allowed. The
+> alternative is to wait for a separate cleanup and rerun strict Clippy before delivery. That preserves a completely
+> clean check but delays the help and deletion warnings for unrelated changes. Drafts #7391 and #7395 are ready for that
+> decision.
 
-The plan requires every check to pass and explicitly rules out protocol edits. Strict Clippy stops on an unchanged
-protocol enum. Checking the GUI separately finds the same four errors on both drafts in unchanged code, two large enums
-and two unnecessary clones in tests. The GUI lint check passed with just those two lint categories allowed and
-dependencies excluded. Nothing in the drafts changes lint settings.
+The maintainer's answer:
 
-I recommend accepting those existing diagnostics for this plan only, with no new Clippy errors allowed. The alternative
-is to wait for a separate cleanup and rerun strict Clippy before delivery. That preserves a completely clean check but
-delays the help and deletion warnings for unrelated changes. Drafts #7391 and #7395 are ready for that decision.
+The landing monitor is answering on the maintainer's behalf. For this plan only, accept the existing Clippy diagnostics
+after verifying them against the unmodified base. This is a validation question with no product choice for the council.
+Both Replace warnings and the explanations of tracking and shell behavior stay in scope.
+
+Keep the strict result in the report. Compare the GUI lint output for the base and each draft with the same targets and
+options, excluding dependencies so the protocol warning cannot hide a GUI warning. Require no new diagnostics, including
+in the two affected categories. Verify that the protocol warning also predates the drafts. Only the unchanged large enum
+and redundant test clone warnings may remain. Fix anything introduced by the plan. Do not change unrelated code or
+repository lint settings. Reuse evidence that already establishes these comparisons.
+
+This lets the help and warnings reach users without waiting for unrelated cleanup. It leaves the strict command failing,
+so include the original block, the comparison and this decision in the report for review.
