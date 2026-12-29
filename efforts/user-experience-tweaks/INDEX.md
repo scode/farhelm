@@ -12,7 +12,7 @@
 - [Files and attachments](#files-and-attachments) (4)
 - [Host setup and connections](#host-setup-and-connections) (33)
 - [Installation and updates](#installation-and-updates) (11)
-- [Keyboard and accessibility](#keyboard-and-accessibility) (7)
+- [Keyboard and accessibility](#keyboard-and-accessibility) (6)
 - [Launch templates](#launch-templates) (14)
 - [Launcher](#launcher) (33)
 - [Notifications and feedback](#notifications-and-feedback) (2)
@@ -520,10 +520,6 @@
 - [`too-new-host-help-hover-only.md`](too-new-host-help-hover-only.md) — A connected host marked "Too new" explains the
   word and the remedy, updating Farhelm on this machine, only when the mouse rests on it. A keyboard user can reach
   neither, and the host's details do not say it.
-
-- [`link-card-text-unreachable-by-keyboard.md`](link-card-text-unreachable-by-keyboard.md) — When an agent asks to open
-  a very long link, the end of the address can be hidden below the visible part of the card. No key scrolls it, so a
-  keyboard user can press Allow but can't read the rest.
 
 ## Launch templates
 

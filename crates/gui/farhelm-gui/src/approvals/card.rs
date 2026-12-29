@@ -81,6 +81,9 @@ pub struct CardState {
     /// The body's scroll state, kept across frames by the region, through which a box Tab reaches below the body's fold
     /// is scrolled into view ([`crate::focus::scroll_region`]); `None` draws a plain scrolling body.
     pub body_scroll: Option<ScrollHandle>,
+    /// In a short window the entire stack scrolls. A focused body
+    /// keeps its stop but directs navigation to this outer handle.
+    pub region_scroll: Option<ScrollHandle>,
     /// The region supplies Copy ID's handle so the shortcut and moves between cards land on the same harmless
     /// control (R-54J4H, R-613A0). Outside the region the button keeps its own handle.
     pub copy_id: Option<FocusHandle>,
@@ -141,6 +144,73 @@ const MORE_WIDTH: gpui::Pixels = px(72.);
 /// calc(3.2em + 14px)`, two of its lines and its padding, so a squeezed box still shows some of its text. Below that the
 /// card's body scrolls instead.
 pub(super) const BOX_MIN_HEIGHT: gpui::Pixels = px(3.2 * 16. + 14.);
+
+/// A long address can fill the card without adding a single control.
+/// Give that body a keyboard stop only when there's more to read.
+/// Keep the stop outside the reported region so it never counts itself.
+#[derive(IntoElement)]
+struct CardBody {
+    id: SharedString,
+    body: gpui::Stateful<gpui::Div>,
+    scroll: ScrollHandle,
+    region: Option<ScrollHandle>,
+}
+
+impl RenderOnce for CardBody {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let Self {
+            id,
+            body,
+            scroll,
+            region,
+        } = self;
+        let report = window
+            .use_keyed_state(
+                ElementId::Name(format!("{id}-report").into()),
+                cx,
+                |_, _| focus::RegionReport::default(),
+            )
+            .read(cx)
+            .clone();
+        let handle =
+            focus::control_handle(ElementId::Name(format!("{id}-focus").into()), window, cx);
+        // Both measurements describe the preceding layout. A changed
+        // extent needs another frame even when the controls stayed put.
+        let overflows = scroll.max_offset().y >= px(1.);
+        let measured = scroll.clone();
+        let stop = div()
+            .flex()
+            .flex_col()
+            .min_h_0()
+            .flex_shrink_1()
+            .child(focus::scroll_region(body, &scroll).report(&report))
+            .on_children_prepainted(move |_, window, cx| {
+                if (measured.max_offset().y >= px(1.)) != overflows {
+                    window.defer(cx, |window, _| window.refresh());
+                }
+            })
+            .id(ElementId::Name(id.clone()))
+            .debug_selector(|| id.to_string());
+        // Changing the layout must never move focus onto an answer.
+        if handle.is_focused(window) || (region.is_none() && overflows && !report.get()) {
+            scroll_stop_on_axis(
+                stop,
+                &id,
+                &handle,
+                region.as_ref().unwrap_or(&scroll),
+                Axis::Vertical,
+                focus::OnPress::Keep,
+                Role::Region,
+                "Request details".into(),
+                Ring::default(),
+                window,
+                cx,
+            )
+        } else {
+            stop
+        }
+    }
+}
 
 /// The expanded card for `card`.
 pub fn card(card: &Card, state: &CardState, on_answer: OnAnswer, cx: &App) -> AnyElement {
@@ -206,7 +276,13 @@ pub fn card(card: &Card, state: &CardState, on_answer: OnAnswer, cx: &App) -> An
         .overflow_y_scroll()
         .children(parts);
     let body = match &state.body_scroll {
-        Some(handle) => crate::focus::scroll_region(body, handle).into_any_element(),
+        Some(handle) => CardBody {
+            id: id("body-stop"),
+            body,
+            scroll: handle.clone(),
+            region: state.region_scroll.clone(),
+        }
+        .into_any_element(),
         None => body.into_any_element(),
     };
     div()

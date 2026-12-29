@@ -1069,6 +1069,7 @@ test:crates/gui/farhelm-gui/src/desktop/tests.rs::the_notices_scroll_from_the_ke
 For prompt settings only the keyboard menu gets the named scroll stop when it has no enabled row.
 
 enforced_by: test:crates/gui/farhelm-gui/src/direct_agent/tests/strip.rs::an_empty_setting_opens_an_explanation,
+test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::tab_reaches_a_long_links_request_details,
 test:crates/gui/farhelm-gui/src/components/tests/scroll_box.rs::a_labelled_box_is_a_tab_stop_with_its_role_and_every_scroll_key_scrolls_it
 
 ### R-HHRNV: Button-only regions on macOS

@@ -1355,6 +1355,219 @@ fn scroll_keys_reach_the_stop_grants_from_copy_id() {
     });
 }
 
+const LINK_BODY: &str = "approval-a-body";
+const LINK_STOP: &str = "approval-a-body-stop";
+const LINK_ALLOW: &str = "approval-a-answer-allow";
+const LINK_URL: &str = "approval-a-fact-URL";
+
+/// A short site and a long address make the body scroll without giving the
+/// keyboard any way in through a sideways scroll stop or a command box.
+fn long_link() -> PendingApproval {
+    let url = format!("http://printer.local/{}tail", "path/".repeat(295));
+    assert_eq!(url.len(), 1500);
+    PendingApproval {
+        action: ApprovalAction::OpenUrl {
+            url,
+            local_network: true,
+            preapproved: false,
+            tunnel_available: false,
+        },
+        ..stop("a", "box")
+    }
+}
+
+/// Start with the address cut off above the pinned answers. The note follows the address
+/// and the grant explanation follows the note. Leave room to read all three at the end.
+fn open_long_link(cx: &mut TestAppContext) -> (FakeHelm, &mut VisualTestContext, FocusHandle) {
+    let (helm, cx, terminal) = open(cx, &[long_link()]);
+    cx.simulate_resize(size(px(960.), px(560.)));
+    settle(cx);
+    test_support::advance(cx, ARM_DELAY);
+    let nodes = frame(cx);
+    assert!(overflow_below(&nodes, "approval-region") < px(1.));
+    assert!(drawn_at(&nodes, LINK_URL).bottom() > drawn_at(&nodes, LINK_BODY).bottom() + px(50.));
+    assert!(answers_presses(cx, LINK_ALLOW));
+    (helm, cx, terminal)
+}
+
+/// The driver reports a wrapped paragraph as one rectangle. The bottom row of the
+/// address and the whole permission note have to be inside the actual paint clip.
+fn assert_link_end(nodes: &[DriverNode]) {
+    let address = texts_within(nodes, LINK_URL)
+        .into_iter()
+        .find(|text| text.text.contains("tail"))
+        .expect("the address includes its last path component");
+    assert!(address.visible_bounds.size.height >= px(20.));
+    assert!((address.bounds.bottom() - address.visible_bounds.bottom()).abs() <= px(1.));
+    let note = texts_within(nodes, LINK_BODY)
+        .into_iter()
+        .find(|text| text.text.as_ref() == super::model::LeadNote::LOCAL_NETWORK)
+        .expect("the separate permission for local links is explained");
+    assert!(inside(note.visible_bounds, note.bounds), "{note:?}");
+}
+
+/// A user already on Allow must be able to read what the link opens and why it
+/// needs permission without leaving the button or answering the request.
+#[test]
+fn end_from_allow_reveals_the_link_and_local_network_note() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let (mut helm, cx, _) = open_long_link(cx);
+        tab_to(cx, LINK_ALLOW);
+        let before = frame(cx);
+        assert!(drawn_at(&before, LINK_URL).bottom() > drawn_at(&before, LINK_BODY).bottom());
+        step_to(cx, "end", LINK_ALLOW);
+        let after = frame(cx);
+        assert_link_end(&after);
+        assert_eq!(drawn_at(&after, LINK_ALLOW), drawn_at(&before, LINK_ALLOW));
+        assert!(helm.commands().is_empty());
+    });
+}
+
+/// The page keys work from buttons too. Only the body's own named stop gives
+/// keyboard users line-by-line control of a link with no controls inside it.
+#[test]
+fn tab_reaches_a_long_links_request_details() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let (_helm, cx, _) = open_long_link(cx);
+        tab_to(cx, "approval-a-from-copy");
+        step_to(cx, "tab", LINK_STOP);
+        let before = frame(cx);
+        let stop = before
+            .iter()
+            .find(|node| node.element_id.as_deref() == Some(LINK_STOP))
+            .unwrap();
+        assert_eq!(stop.role, Some(gpui::Role::Region));
+        assert_eq!(stop.label.as_deref(), Some("Request details"));
+        step_to(cx, "down", LINK_STOP);
+        let after = frame(cx);
+        assert!(drawn_at(&after, LINK_URL).top() < drawn_at(&before, LINK_URL).top());
+        assert!(drawn_at(&after, LINK_URL).bottom() > drawn_at(&after, LINK_BODY).bottom());
+        step_to(cx, "end", LINK_STOP);
+        assert_link_end(&frame(cx));
+    });
+}
+
+/// The new stop is for Tab. A click in the text must leave the terminal ready to
+/// type into, even where a press normally focuses controls (R-EN4P4).
+#[test]
+fn clicking_request_details_leaves_focus_alone() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let (_helm, cx, terminal) = open_long_link(cx);
+        cx.update(|_, cx| focus::set_click_focuses_controls(true, cx));
+        let nodes = frame(cx);
+        let at = drawn_at(&nodes, LINK_BODY).center();
+        assert!(
+            nodes
+                .iter()
+                .any(|node| node.element_id.as_deref() == Some(LINK_STOP)
+                    && node.flags.focusable
+                    && node.bounds.contains(&at))
+        );
+        assert!(drawn_at(&nodes, LINK_URL).contains(&at));
+        assert!(focused(cx, &terminal));
+        cx.simulate_mouse_move(at, None, Modifiers::none());
+        cx.simulate_click(at, Modifiers::none());
+        settle(cx);
+        assert!(focused(cx, &terminal));
+    });
+}
+
+/// A waiting header can push the answers below the window. Keep the original
+/// focus handle and redirect its keys to the region so the answers remain reachable.
+#[test]
+fn request_details_keep_focus_when_the_whole_region_scrolls() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let (mut helm, cx, _) = open_long_link(cx);
+        // Leave a little body space, less than one waiting header. Use measured heights
+        // so the arrival itself tips the card into whole-region scrolling on both platforms.
+        let nodes = frame(cx);
+        let fixed = drawn_at(&nodes, "approval-region").size.height
+            - drawn_at(&nodes, LINK_BODY).size.height;
+        cx.simulate_resize(size(px(960.), fixed.ceil() + px(16.)));
+        settle(cx);
+        tab_to(cx, "approval-a-from-copy");
+        step_to(cx, "tab", LINK_STOP);
+        let held = test_support::focused_handle(cx);
+        step_to(cx, "down", LINK_STOP);
+        let before = frame(cx);
+        assert!(overflow_below(&before, LINK_BODY) > px(1.));
+        assert!(overflow_below(&before, "approval-region") < px(1.));
+        push(&mut helm, &[long_link(), short_request("b")], &[]);
+        settle(cx);
+        let start = frame(cx);
+        assert!(overflow_below(&start, "approval-region") > px(1.));
+        assert!(overflow_below(&start, LINK_BODY) < px(1.));
+        assert!(inside(
+            drawn_at(&start, LINK_BODY),
+            drawn_at(&start, "approval-a-fact-site")
+        ));
+        assert!(focused(cx, &held));
+        step_to(cx, "down", LINK_STOP);
+        let moved = frame(cx);
+        assert!(
+            drawn_at(&moved, "approval-a-heading").top()
+                < drawn_at(&start, "approval-a-heading").top()
+        );
+        assert!(drawn_at(&moved, LINK_ALLOW).top() > drawn_at(&moved, "approval-region").bottom());
+        step_to(cx, "end", LINK_STOP);
+        let end = frame(cx);
+        assert!(inside(
+            drawn_at(&end, "approval-region"),
+            drawn_at(&end, "approval-b-waiting")
+        ));
+        assert!(focused(cx, &held));
+    });
+}
+
+/// A site that no longer fits gains its own horizontal stop. That new way
+/// into the body must not strand a reader already scrolling vertically.
+#[test]
+fn request_details_keep_focus_when_the_site_gains_a_stop() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut request = long_link();
+        let ApprovalAction::OpenUrl { url, .. } = &mut request.action else {
+            unreachable!()
+        };
+        *url = url.replace("printer.local", "printing-service-down-the-hall.local");
+        let (_helm, cx, _) = open(cx, &[request]);
+        cx.simulate_resize(size(px(960.), px(600.)));
+        settle(cx);
+        tab_to(cx, "approval-a-from-copy");
+        step_to(cx, "tab", LINK_STOP);
+        let held = test_support::focused_handle(cx);
+        cx.simulate_resize(size(px(320.), px(600.)));
+        settle(cx);
+        let nodes = frame(cx);
+        assert!(overflow_below(&nodes, "approval-region") < px(1.));
+        assert!(nodes.iter().any(|node| node.element_id.as_deref()
+            == Some("approval-a-fact-site")
+            && node.flags.focusable));
+        assert!(focused(cx, &held));
+    });
+}
+
+/// A resize must not evict the keyboard user. Once they move away, a body
+/// that now fits no longer needs a Tab stop.
+#[test]
+fn request_details_keep_focus_when_the_link_fits() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let (_helm, cx, _) = open_long_link(cx);
+        tab_to(cx, "approval-a-from-copy");
+        step_to(cx, "tab", LINK_STOP);
+        let held = test_support::focused_handle(cx);
+        cx.simulate_resize(size(px(960.), px(1800.)));
+        settle(cx);
+        assert!(overflow_below(&frame(cx), LINK_BODY) < px(1.));
+        assert!(focused(cx, &held));
+        step_to(cx, "shift-tab", "approval-a-from-copy");
+        assert!(
+            !frame(cx)
+                .iter()
+                .any(|node| node.element_id.as_deref() == Some(LINK_STOP) && node.flags.focusable)
+        );
+    });
+}
+
 /// The conversation row must distinguish literal escape notation from the character it resembles, even at the
 /// end of a long ID. The accessible label names it in full. With real glyph widths, Tab reaches the clipped
 /// value and the shared scroll keys reveal the part that distinguishes the target before the user answers.

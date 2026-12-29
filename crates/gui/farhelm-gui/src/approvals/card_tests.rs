@@ -121,6 +121,7 @@ fn open_with_catalog(
             bar_watch: None,
             stop_summary_bounds: None,
             body_scroll: None,
+            region_scroll: None,
             copy_id: None,
             reveal_refusal: false,
         };

@@ -88,8 +88,10 @@ host text (`crates/gui/farhelm-gui/src/host_text.rs`), and the ticker with local
 - R-EC8PY: Launcher and quick switcher option rows keep focus on their field as the selection moves.
 - R-0X2W3: A pointer control whose action its owner offers by keyboard may take no focus (today `MarkToggle`,
   `Scrollbar` and prompt setting previews).
-- R-KNSJK: A region with nothing focusable gets its named tab stop from the component layer's one scroll stop; a
-  dialog's stop that has focus stays until focus leaves it.
+- R-KNSJK: A region with nothing focusable gets its named tab stop from the component layer's one scroll stop. An
+  approval card adds that stop only when its body overflows and the whole region doesn't scroll. Dialogs and approval
+  cards keep a focused body stop until focus leaves it. If the whole approval region starts scrolling, the stop's keys
+  scroll that region.
 - R-2ZY9Q: Scroll stops take the region role (the status role for an upload strip, a terminal's or a direct agent's),
   the inset ring and the scroll keys, and count as text fields for macOS Tab reach. Only a reply table splits axes.
   Unmodified Left and Right pan it and the other scroll keys scroll its transcript. While an open form shows options,
@@ -102,7 +104,8 @@ host text (`crates/gui/farhelm-gui/src/host_text.rs`), and the ticker with local
 - R-73S9R: A dialog's notices region supports keyboard scrolling by default. With no focusable content it gets the
   body's kind of named stop. `DialogFrame::notices_stop` overrides its name.
 - R-4QMTF: Page Up/Down, Home and End scroll an enabled region from a control inside it unless the control uses the key.
-  Dialog bodies and notices enable this by default.
+  Dialog bodies and notices enable this by default. From an approval card's buttons these keys scroll the body or, when
+  the whole region scrolls, that region.
 - R-8AQQD: Arrows and Space stay the control's, and the keys scroll only the nearest region that takes them.
 - R-D4YBF: A focused `TextInput` gets a one-shot deferred reveal in enclosing `focus::scroll_region`s only on a user
   edit or when a permission bar appears or changes above its form. Starting, revising or cancelling composition counts
@@ -405,12 +408,20 @@ comes from the component layer's one scroll stop. A region can use `components::
 details in a direct agent's ask bar do. A `ScrollBox` around a card's bounded text gets the same stop whenever drawn.
 `DialogFrame::scroll_stop` gives a dialog body the stop whenever the body holds no tab stop (a button counts as one).
 The focus coordinator detects that during layout, so the stop follows one frame behind with one redraw, without each
-dialog having to declare whether its body holds a tab stop. A dialog's stop that has focus stays until focus leaves it,
-also when the body holds a tab stop again (R-1AA63).
+dialog having to declare whether its body holds a tab stop. An approval card body with no tab stop gets one only when
+the body itself overflows and the region does not scroll as a whole (R-AVDHZ). A short card adds no tab stop.
+
+Dialogs and approval cards keep a focused body stop until focus leaves it, even when the body gains a control (R-1AA63).
+The card keeps it when the body fits again or the region starts scrolling as a whole. While the whole region scrolls,
+the stop's keys scroll the region.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/components/tests/dialog.rs::a_dialog_body_has_its_own_stop_whenever_it_holds_nothing_to_focus,
 test:crates/gui/farhelm-gui/src/components/tests/dialog.rs::a_body_stop_keeps_focus_when_the_body_gets_a_control,
+test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::tab_reaches_a_long_links_request_details,
+test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::request_details_keep_focus_when_the_whole_region_scrolls,
+test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::request_details_keep_focus_when_the_link_fits,
+test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::request_details_keep_focus_when_the_site_gains_a_stop,
 test:crates/gui/farhelm-gui/src/trash/dialog/tests.rs::under_the_macos_click_rule_cancelling_returns_focus_to_the_lists_own_stop,
 test:crates/gui/farhelm-gui/src/components/tests/scroll_box.rs::a_labelled_box_is_a_tab_stop_with_its_role_and_every_scroll_key_scrolls_it
 
@@ -445,8 +456,8 @@ A reply table's stop (`components::split_scroll_stop_on`) has the same parts, bu
 counts as a press on the region around it, so clicking in a table leaves the prompt editor ready to type in. If Tab had
 already focused the table, a press in it leaves focus there.
 
-An approval card's scrolling boxes and values don't take focus from a press either, so a click there can't leave focus
-on a card that is about to go (R-EN4P4).
+An approval card's scrolling boxes, values and body don't take focus from a press either, so a click there can't leave
+focus on a card that is about to go (R-EN4P4).
 
 A press on a terminal's upload strip doesn't take focus either, on its text or on its Copy and Dismiss buttons, which
 Tab still reaches, so a click or a selection drag that starts there leaves the terminal focused. A direct agent's upload
@@ -457,6 +468,7 @@ test:crates/gui/farhelm-gui/src/components/tests/focus_stop.rs::plain_tab_reache
 test:crates/gui/farhelm-gui/src/components/tests/scroll_box.rs::a_press_on_a_split_stop_belongs_to_its_region,
 test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::copy_takes_the_raw_path_and_leaves_focus_alone,
 test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::a_press_on_a_card_leaves_the_keyboard_where_it_was,
+test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::clicking_request_details_leaves_focus_alone,
 test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::a_press_on_the_strip_is_one_on_the_terminal_for_focus
 
 ### R-Q56DY: Resting places own their handle
@@ -491,14 +503,15 @@ test:crates/gui/farhelm-gui/src/components/tests/dialog.rs::plain_messages_have_
 
 Page Up, Page Down, Home and End scroll a region enabled through `components::scroll_from_controls` from a control
 inside it. Dialog bodies and notices enable this by default. The answers to an anchored question also scroll its capped
-host-value line. In the launcher the user can read a long failure and can scroll the sandbox question's disclosure
-(R-1FQYB) from Cancel.
+host-value line. An approval card's buttons scroll its body, or the whole region when that scrolls instead (R-AVDHZ). In
+the launcher the user can read a long failure and can scroll the sandbox question's disclosure (R-1FQYB) from Cancel.
 
 A control keeps a key it uses itself. Text fields and tab strips keep Home and End. A multi-line box also keeps Page Up
 and Page Down.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/components/tests/dialog.rs::page_keys_scroll_a_dialog_body_from_a_button_inside_it,
+test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::end_from_allow_reveals_the_link_and_local_network_note,
 test:crates/gui/farhelm-gui/src/components/tests/dialog.rs::a_text_field_in_a_dialog_body_keeps_the_keys_it_uses,
 test:crates/gui/farhelm-gui/src/components/tests/dialog.rs::a_text_field_in_notices_keeps_the_keys_it_uses,
 test:crates/gui/farhelm-gui/src/components/tests/dialog.rs::page_keys_scroll_the_notices_from_an_answer_inside_them,

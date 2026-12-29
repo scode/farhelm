@@ -618,6 +618,10 @@ impl Region {
         } else {
             None
         };
+        // In the unpinned layout the outer region alone owns the offset.
+        if place.scrolls {
+            body_scroll.set_offset(Default::default());
+        }
         let state = CardState {
             width: place.width,
             waiting,
@@ -632,6 +636,7 @@ impl Region {
                 region_scroll: place.scrolls.then(|| self.region_scroll.clone()),
             }),
             body_scroll: Some(body_scroll),
+            region_scroll: place.scrolls.then(|| self.region_scroll.clone()),
             copy_id: Some(copy_id),
         };
         let region = cx.weak_entity();
