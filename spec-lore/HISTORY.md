@@ -9,6 +9,10 @@ where a later entry describes one of those decisions at more length, it repeats 
 
 ## Maintainer-confirmed decisions
 
+- 2026-12-28 (R-YPHS5) The maintainer chose to show higher permissions before a quick second action can launch an agent,
+  even on hosts that skip YOLO confirmation (`trailing-enter-launch-agent-higher-permissions.md`). The 2026-12-29 plan
+  covers Space, clicks and model picks as well as Enter, and keeps a direct Enter on YOLO a single action.
+
 - 2026-12-28 (R-JZ3D1) The maintainer kept the 2026-10-10 allowance for signalling process numbers recorded in the same
   run and asked to explain it. Reuse is unlikely during short tests and rechecking throughout the tools would complicate
   them. See triage outcome `hangup-helper-number-reuse.md`.

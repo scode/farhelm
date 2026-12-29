@@ -38,9 +38,6 @@ consequences.
   to close tabs, scroll down to read about permissions, and approve after a tab opens. The changed warning can stay
   offscreen while Allow becomes active and closes the new tab.
 
-- [`trailing-enter-launch-agent-higher-permissions.md`](trailing-enter-launch-agent-higher-permissions.md) — A quick
-  keyboard selection and launch can start an agent before the user sees its higher permission level.
-
 - [`trailing-first-enter-leave-higher-mode.md`](trailing-first-enter-leave-higher-mode.md) — On a scrolled launcher,
   choosing the first agent can leave its higher permissions below the visible area. Pressing Enter again can launch
   without the user seeing the new mode.

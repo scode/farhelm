@@ -85652,3 +85652,22 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: change `orronlpsyrmuuuoqpyqtwwupyswkrmpv`, bookmark
   `plan/save-template-recreated-original/01-detach-deleted-template-draft`,
   [#7254](https://github.com/scode/farhelm/pull/7254/changes).
+
+## trailing-enter-launch-agent-higher-permissions.md
+
+- Outcome: `fix spec+code`
+- Assessment: Confirmed on main (`2f226eacb`) by reading `crates/gui/farhelm-gui/src/components/radio_group.rs:621-624`,
+  `launcher/view/choices.rs:147-205, 530-583`, `launcher/view.rs:2076-2280`, and `vendor/gpui/src/window.rs:7254-7256`,
+  not reproduced. Selecting a YOLO-default agent with Space or a click calls `choose_harness`/`choose_custom_agent`
+  without bumping `launch_revision`, so an Enter arriving before the updated frame is presented triggers GPUI's pre-key
+  dirty draw and launches YOLO without ever displaying YOLO on screen. Bucket: `highest`.
+- Decision: One question settled 2 findings: "Picking a YOLO-default agent in New session: should Farhelm always show
+  the higher permission mode in view before Enter can launch?" The maintainer chose "Fix both — wait for display on any
+  pick, and show a compact permission label beside Launch" on 2026-12-28. For this finding that means `fix spec+code`
+  (update `CONTRACT/launcher-composer.md` R-YPHS5).
+- Completion criteria: Bump the presentation guard whenever any agent selection (Space, click, or Enter) automatically
+  raises permissions to a higher danger group, ignoring Enter and Launch clicks until the updated permission mode has
+  been presented on screen. Update R-YPHS5 and add a test for Space/click + immediate pre-presentation Enter.
+- Execution: change `pqvokqqxxypktsrqnznrqqqqtuktyrlv`, bookmark
+  `plan/launcher-yolo-visible-before-enter/01-wait-for-presentation-on-any-pick`,
+  [#7240](https://github.com/scode/farhelm/pull/7240/changes).

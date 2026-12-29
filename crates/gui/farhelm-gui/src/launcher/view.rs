@@ -807,7 +807,7 @@ pub(crate) struct Launcher {
     /// This launcher's own entity, to tell its launch in the slot from another's (`launch::another_busy`).
     id: EntityId,
     source_frame: ActionFrame<SourceAction>,
-    /// Advance on template application and when Enter switches tabs or chooses an agent with higher permissions.
+    /// Advance on template application, tab switches and agent picks that raise permissions.
     /// Even if two edits end at the same settings, a press that predates the last one can't launch them.
     launch_revision: u64,
     /// The [`Self::launch_revision`] each frame showed.
@@ -2172,8 +2172,8 @@ impl Launcher {
         )
     }
 
-    /// Require a press after presentation when a template applies (R-TZDNA) or Enter switches
-    /// tabs or raises permissions through an agent choice (R-YPHS5). Revision zero leaves
+    /// Require a press after presentation when a template applies (R-TZDNA), a tab changes
+    /// or an agent choice raises permissions (R-YPHS5). Revision zero leaves
     /// ordinary Enter launches alone, even before the first frame.
     fn shows_launch_revision(&self, shown: Option<&u64>) -> bool {
         self.launch_revision == 0 || shown == Some(&self.launch_revision)
@@ -4056,9 +4056,7 @@ impl Render for Launcher {
                     }
                     // A template can leave focus on the inactive tab. The strip has already
                     // chosen it, but the user hasn't seen what that tab would launch.
-                    if launcher.draft.tab != shown_tab {
-                        launcher.launch_revision += 1;
-                        cx.notify();
+                    if launcher.draft.tab != shown_tab || !launcher.last_frame_shows_launch() {
                         return;
                     }
                     launcher.press_after_choice(window, cx);

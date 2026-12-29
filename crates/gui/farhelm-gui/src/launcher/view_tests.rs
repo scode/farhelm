@@ -3474,6 +3474,185 @@ fn missing_custom_agent_keeps_its_id_and_distinct_field_errors(cx: &mut TestAppC
     assert!(super::launch_tests::creates(&mut helm, cx).is_empty());
 }
 
+/// With no second question from the host, only the presentation guard can
+/// keep an unseen permission increase from reaching the helm.
+fn permission_window(
+    cx: &mut TestAppContext,
+    mut start: LaunchDraft,
+) -> (FakeHelm, &mut VisualTestContext) {
+    start.edit_folder("/src/app".into());
+    let mut hosts = hosts();
+    hosts.entries[0].value["yolo_without_asking"] = true.into();
+    let agent = acme_agent();
+    launcher_over(
+        cx,
+        start,
+        vec![
+            listing(&["a"], &[session("a")]),
+            hosts,
+            preferences(&[], None),
+            CollectionState {
+                collection: Collection::CustomAgents,
+                meta: meta(&[&agent.id]),
+                entries: vec![KeyedEntry {
+                    key: agent.id.clone(),
+                    value: serde_json::to_value(&agent).unwrap(),
+                }],
+            },
+        ],
+    )
+}
+
+/// Ordinary input helpers present the latest frame first. Dispatch directly
+/// to catch a second action after the redraw but before presentation.
+pub(super) fn check_rapid_launch(
+    helm: &mut FakeHelm,
+    cx: &mut VisualTestContext,
+    click: bool,
+    expected: LaunchPermission,
+) {
+    if click {
+        let at = test_support::center(cx, "launcher-launch");
+        cx.simulate_click(at, Modifiers::none());
+        settle(cx);
+    } else {
+        test_support::press(cx, "enter", false);
+        test_support::release(cx, "enter");
+    }
+    assert!(super::launch_tests::creates(helm, cx).is_empty());
+    if click {
+        test_support::click(cx, "launcher-launch");
+    } else {
+        keys(cx, "enter");
+    }
+    let sent = super::launch_tests::creates(helm, cx);
+    assert_eq!(sent.len(), 1);
+    let selection: LaunchSelection =
+        serde_json::from_value(sent[0].body.as_ref().unwrap()["launch"].clone()).unwrap();
+    assert_eq!(selection.permissions, Some(expected));
+}
+
+/// Replace authorizes ending the running source as well as starting its
+/// successor. That separate consent path must also wait for the new mode.
+#[gpui::test]
+fn replacing_a_session_waits_for_the_selected_agents_permissions(cx: &mut TestAppContext) {
+    use super::launch_tests::sent_to;
+    let (mut helm, cx) = tab_switch_window(cx, Default::default());
+    assert!(cx.update(|window, cx| super::entry::open_replace_with("a", window, cx)));
+    answer_catalog(&mut helm, cx, None);
+    test_support::click(cx, "launcher-tabs-Agent");
+    click_in_body(cx, "launcher-harness-Claude");
+    click_in_body(cx, "launcher-permissions-Guarded");
+    super::replace_with_tests::tab_to_chip(cx, "launcher-harness-OpenCode");
+    keys(cx, "space");
+    assert_eq!(draft(cx).agent.permissions, Some(LaunchPermission::Yolo));
+    test_support::press(cx, "enter", false);
+    test_support::release(cx, "enter");
+    let path = "/api/sessions/a/replace";
+    assert!(sent_to(&mut helm, cx, path).is_empty());
+    keys(cx, "enter");
+    assert_eq!(sent_to(&mut helm, cx, path).len(), 1);
+}
+
+/// Neither a built-in nor a registration may silently replace Guarded
+/// with YOLO between a chip pick and the next key or footer click.
+#[gpui::test]
+fn agent_picks_wait_for_yolo_before_enter_or_launch(cx: &mut TestAppContext) {
+    for chip in ["launcher-harness-OpenCode", "launcher-custom-acme-code"] {
+        for click in [false, true] {
+            let mut app = cx.new_app();
+            let (mut helm, cx) =
+                permission_window(&mut app, LaunchDraft::new(Some(1), "~".into(), None));
+            super::replace_with_tests::tab_to_chip(cx, chip);
+            if click {
+                test_support::click(cx, chip);
+            } else {
+                keys(cx, "space");
+            }
+            assert_eq!(draft(cx).agent.permissions, Some(LaunchPermission::Yolo));
+            check_rapid_launch(&mut helm, cx, click, LaunchPermission::Yolo);
+        }
+    }
+}
+
+/// Command can hide an already chosen YOLO agent. Switching tabs must
+/// show that draft before either launch action can use it.
+#[gpui::test]
+fn revealing_the_agent_tab_waits_for_presentation(cx: &mut TestAppContext) {
+    use farhelm_proto::launcher::{LauncherKind, TemplateFields};
+
+    for click in [false, true] {
+        let mut app = cx.new_app();
+        let (mut helm, cx) = tab_switch_window(
+            &mut app,
+            TemplateFields {
+                kind: Some(LauncherKind::Command),
+                command: Some("true".into()),
+                yolo: Some(false),
+                ..Default::default()
+            },
+        );
+        let mut start = LaunchDraft::new(Some(1), "~".into(), None);
+        start.edit_folder("/src/app".into());
+        start.choose_harness(LaunchHarness::OpenCode, None, None);
+        cx.update(|window, cx| assert!(open(start, &Mark::take(cx), window, cx).is_some()));
+        answer_catalog(&mut helm, cx, Some(serde_json::json!([])));
+        // The strip is one Tab stop. Applying a template leaves keyboard
+        // focus on Agent while changing the selected tab to Command.
+        let tab = "launcher-tabs-Agent";
+        super::replace_with_tests::tab_to_chip(cx, tab);
+        keys(cx, crate::actions::QUICK_LAUNCH_CHORD);
+        assert_eq!(draft(cx).tab, Tab::Command);
+        assert_eq!(draft(cx).command.effective_yolo(), Some(false));
+        assert_eq!(focused_id(cx).as_deref(), Some(tab));
+        if click {
+            test_support::click(cx, tab);
+        } else {
+            keys(cx, "space");
+        }
+        assert_eq!(draft(cx).tab, Tab::Agent);
+        check_rapid_launch(&mut helm, cx, click, LaunchPermission::Yolo);
+    }
+}
+
+/// Guarded grants more than Approve even though neither mode is YOLO.
+#[gpui::test]
+fn guarded_after_approve_waits_for_presentation(cx: &mut TestAppContext) {
+    let mut start = LaunchDraft::new(Some(1), "~".into(), None);
+    start.choose_harness(LaunchHarness::Goose, None, None);
+    start.choose_permissions(Some(LaunchPermission::Approve));
+    let (mut helm, cx) = permission_window(cx, start);
+    super::replace_with_tests::tab_to_chip(cx, "launcher-harness-Claude");
+    keys(cx, "enter");
+    assert_eq!(draft(cx).agent.harness, Some(LaunchHarness::Claude));
+    check_rapid_launch(&mut helm, cx, false, LaunchPermission::Guarded);
+}
+
+/// Choosing YOLO directly or retaining an already visible YOLO mode is
+/// intentional. Neither choice should cost an extra Enter.
+#[gpui::test]
+fn enter_launches_explicit_or_already_visible_yolo(cx: &mut TestAppContext) {
+    for explicit in [false, true] {
+        let mut app = cx.new_app();
+        let mut start = LaunchDraft::new(Some(1), "~".into(), None);
+        let target = if explicit {
+            start.choose_harness(LaunchHarness::Claude, None, None);
+            "launcher-permissions-YOLO"
+        } else {
+            start.choose_permissions(Some(LaunchPermission::Yolo));
+            "launcher-harness-OpenCode"
+        };
+        let (mut helm, cx) = permission_window(&mut app, start);
+        super::replace_with_tests::tab_to_chip(cx, target);
+        keys(cx, "enter");
+        let sent = super::launch_tests::creates(&mut helm, cx);
+        assert_eq!(sent.len(), 1);
+        let selection: LaunchSelection =
+            serde_json::from_value(sent[0].body.as_ref().unwrap()["launch"].clone()).unwrap();
+        assert_eq!(selection.permissions, Some(LaunchPermission::Yolo));
+    }
+}
+
 /// Exercise the real Enter handler with the host question disabled. The first
 /// agent gets no escalation banner, but the displayed Guarded mode still counts.
 fn check_agent_enter(

@@ -636,11 +636,8 @@ impl Launcher {
             | Row::HistoryModel { ref id, harness } => {
                 let same_agent = self.draft.agent.harness == Some(harness);
                 let picked_agent = !same_agent || self.draft.tab != Tab::Agent;
-                // A cross-agent pick switches tabs itself after saving the
-                // original tab for Undo. Only a same-agent pick needs help.
-                if same_agent {
-                    self.draft.choose_tab(Tab::Agent);
-                }
+                // The draft needs the original tab to compare permissions,
+                // even when the model belongs to the already selected agent.
                 let wrapper = self.remembered_wrapper(harness, None, cx);
                 let edit = if matches!(row, Row::HistoryModel { .. }) {
                     self.draft.choose_history_model(

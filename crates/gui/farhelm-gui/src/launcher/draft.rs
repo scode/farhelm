@@ -352,6 +352,9 @@ pub struct Edit {
     pub notice: Option<String>,
     /// The edit changed the agent type.
     pub switched_agent: bool,
+    /// The pick raised permissions above what was visible. Even a first pick
+    /// with no Undo banner must reach the screen before a launch (R-YPHS5).
+    pub raised_permissions: bool,
     /// The edit made the shown permission more dangerous by switching agents: the red banner's content.
     pub escalation: Option<Escalation>,
 }
@@ -958,7 +961,8 @@ impl LaunchDraft {
         edit
     }
 
-    /// Choose the catalog model `id`, which `owner` offers. Within the current agent type it only clears an effort the
+    /// Choose the catalog model `id` and show the Agent tab unless the launch kind is held.
+    /// Within the current agent type this also clears an effort the
     /// model does not offer; a model of another type (picked from the full model list) switches the agent type on
     /// purpose, with everything [`Self::choose_harness`] does (R-98DHP: "choosing another harness's model from the full
     /// model list switches the harness on purpose").
@@ -982,14 +986,44 @@ impl LaunchDraft {
             // the Undo snapshot taken before it, keep the draft exactly as it was.
             return self.switch_agent(selection, None, owner, catalog, remembered_wrapper);
         }
+        let raised_permissions = self.reveal_model_owner();
         self.agent.model = Some(id.to_owned());
         self.agent.model_owner = None;
         Edit {
+            raised_permissions,
             notice: self
                 .clear_incompatible_effort(owner, catalog)
                 .then(|| EFFORT_CLEARED.to_owned()),
             ..Edit::default()
         }
+    }
+
+    /// Compare against the visible mode, even if Command hides a different
+    /// Agent draft. A shell has no segments and before the first pick only
+    /// YOLO can raise the baseline above Guarded (R-YPHS5).
+    fn displayed_danger(&self) -> u8 {
+        use LaunchPermission::{Guarded, Yolo};
+        if self.tab == Tab::Command {
+            return danger(Some(if self.command.effective_yolo() == Some(true) {
+                Yolo
+            } else {
+                Guarded
+            }));
+        }
+        danger(match self.agent.harness {
+            None if self.agent.permissions != Some(Yolo) => Some(Guarded),
+            None => Some(Yolo),
+            Some(harness) if harness.is_shell() => Some(Guarded),
+            Some(harness) => self.agent.permissions.or(harness.omitted_permission()),
+        })
+    }
+
+    /// Search can pick a model for an agent hidden behind Command. Capture
+    /// the old risk before exposing that same agent's permissions again.
+    fn reveal_model_owner(&mut self) -> bool {
+        let before = self.displayed_danger();
+        self.choose_tab(Tab::Agent);
+        self.displayed_danger() > before
     }
 
     /// Move the agent choices in `selection` to `harness`, with every effect of a hand switch: reconciliation and its
@@ -1026,6 +1060,10 @@ impl LaunchDraft {
         Edit {
             notice,
             switched_agent,
+            raised_permissions: (switched_agent || before.tab != Tab::Agent)
+                && !harness.is_shell()
+                && danger(harness.request_permission(self.agent.permissions))
+                    > before.displayed_danger(),
             escalation: switched_agent
                 .then(|| self.escalation_since(&before))
                 .flatten(),
@@ -1057,7 +1095,8 @@ impl LaunchDraft {
         }
     }
 
-    /// A past launch's model spelling and agent. Recognized older models use the same catalog edit as current models.
+    /// Show the Agent tab (unless held) with a past launch's model spelling and agent.
+    /// Recognized older models use the same catalog edit as current models.
     /// An unrecognized spelling stays a custom ID owned by the agent it ran with.
     pub fn choose_history_model(
         &mut self,
@@ -1079,7 +1118,11 @@ impl LaunchDraft {
             selection.model = Some(id.to_owned());
             return self.switch_agent(selection, Some(owner), owner, catalog, remembered_wrapper);
         }
-        self.choose_custom_model(id, catalog)
+        let raised_permissions = self.reveal_model_owner();
+        Edit {
+            raised_permissions,
+            ..self.choose_custom_model(id, catalog)
+        }
     }
 
     /// The agent type's configured default model; the effort stays.
@@ -1896,7 +1939,7 @@ pub const fn permission_name(permission: Option<LaunchPermission>) -> &'static s
     }
 }
 
-/// The banner and Enter use the same risk order. Only the banner needs an earlier choice.
+/// The banner and the presentation guard use the same risk order. Only the banner needs an earlier choice.
 pub(super) const fn danger(permission: Option<LaunchPermission>) -> u8 {
     match permission {
         Some(LaunchPermission::Chat | LaunchPermission::Approve) => 0,
