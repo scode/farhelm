@@ -317,7 +317,7 @@ impl Query {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::direct_agent::driver::DirectAgentDriver;
     use crate::direct_agent::{
@@ -342,21 +342,76 @@ mod tests {
         }
     }
 
+    /// A new conversation starts with a launch prompt. A resume
+    /// must never replay one, even before the first checkpoint.
+    fn launch_core(resume: Option<&str>) -> Core {
+        let plan = LaunchPlan {
+            conversation: resume.map(String::from),
+            restart: resume.is_some(),
+            initial_prompt: resume.is_none().then(|| "fix the build".into()),
+            ..fixture_plan()
+        };
+        let driver = Query::new(1, "/bin/claude".into(), "/global".into());
+        Core::fresh(plan, PROTOCOL_CLAUDE, Box::new(driver), vec![])
+    }
+
+    /// Pin both sides of session selection. A fresh start has no
+    /// UUID yet. A resume has a stable target even in the pending
+    /// write, so the fixture needs no substitution of random IDs.
+    pub(in crate::direct_agent) fn fixtures() -> [(&'static str, Vec<u8>); 2] {
+        let mut initial = launch_core(None);
+        let (mut opening, _, _) = assigned_open(Some("019435b7-ae5c-7be2-b081-dc2e37731aa7"));
+        [
+            (
+                "claude-initial",
+                checkpoint::encode(initial.checkpoint_body()),
+            ),
+            (
+                "claude-opening",
+                checkpoint::encode(opening.checkpoint_body()),
+            ),
+        ]
+    }
+
+    /// Stop just before the adapter can create the Query. At this
+    /// point the host already has a position for Load and the runtime
+    /// has picked the exact session Open must use.
+    fn assigned_open(resume: Option<&str>) -> (Core, u64, Vec<u8>) {
+        use checkpoint::tests::stdout;
+        let mut core = launch_core(resume);
+        let mut loaded = json!({"v":1,"type":"loaded","version":"0.3.354"});
+        if let Some(id) = resume {
+            loaded["session"] = json!(id);
+            loaded["cwd"] = json!(fixture_plan().cwd);
+        }
+        assert!(core.begin(10));
+        core.on_input(send("later"), 11).unwrap();
+        assert!(core.assign(0));
+        let (start, bytes) = core.next_unsent().unwrap();
+        assert_eq!(start, 0);
+        assert_eq!(
+            serde_json::from_slice::<Value>(&bytes).unwrap()["op"],
+            "load"
+        );
+        core.mark_sent(start);
+        let offset = bytes.len() as u64;
+        stdout(&mut core, format!("{loaded}\n").as_bytes(), 20);
+        assert!(core.assign(offset));
+        let (start, bytes) = core.next_unsent().unwrap();
+        assert_eq!(start, offset);
+        assert_eq!(
+            serde_json::from_slice::<Value>(&bytes).unwrap()["op"],
+            "open"
+        );
+        (core, start, bytes)
+    }
+
     /// Stop with the launch prompt assigned and another prompt waiting.
     /// Keep the setup writes in the journal to exercise delayed receipts.
     fn assigned_launch() -> (Core, u64, Vec<u8>) {
         use checkpoint::tests::stdout;
-        let plan = LaunchPlan {
-            conversation: None,
-            ..fixture_plan()
-        };
-        let driver = Query::new(1, "/bin/claude".into(), "/global".into());
-        let mut core = Core::fresh(plan, PROTOCOL_CLAUDE, Box::new(driver), vec![]);
-        assert!(core.begin(10));
-        core.on_input(send("later"), 11).unwrap();
-        let mut offset = 0;
+        let (mut core, mut offset, _) = assigned_open(None);
         for (expected, reply) in [
-            ("load", json!({"v":1,"type":"loaded","version":"0.3.354"})),
             (
                 "open",
                 json!({"v":1,"type":"catalog","version":"2.1.354","hooks":true,"clear":false,"active":"m",
@@ -367,7 +422,6 @@ mod tests {
                 json!({"v":1,"type":"mode","mode":"auto","refused":false}),
             ),
         ] {
-            assert!(core.assign(offset));
             let (start, bytes) = core.next_unsent().unwrap();
             assert_eq!(start, offset);
             assert_eq!(
@@ -378,9 +432,9 @@ mod tests {
             offset += bytes.len() as u64;
             assert!(core.next_unsent().is_none());
             stdout(&mut core, format!("{reply}\n").as_bytes(), 20);
+            assert!(core.assign(offset));
         }
         assert_eq!(core.status().phase, DriverPhase::Ready);
-        assert!(core.assign(offset));
         let (_, bytes) = core.next_unsent().unwrap();
         assert_eq!(
             serde_json::from_slice::<Value>(&bytes).unwrap()["op"],
@@ -389,12 +443,35 @@ mod tests {
         (core, offset, bytes)
     }
 
-    /// The host's input positions decide whether the replacement sends
-    /// the original bytes or waits for output. Neither path mints a UUID.
+    /// An accepted Open may already be running project hooks. Repeating
+    /// it could run them twice, even before the first prompt goes out.
+    #[farhelm_testtrace::test]
+    fn adoption_preserves_the_assigned_open() {
+        for resume in [None, Some("019435b7-ae5c-7be2-b081-dc2e37731aa7")] {
+            let (core, start, bytes) = assigned_open(resume);
+            let open: Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(open["resume"].as_str(), resume);
+            if resume.is_none() {
+                assert!(setup::valid_uuid(open["session"].as_str().unwrap()));
+            } else {
+                assert!(open.get("session").is_none());
+            }
+            check_assigned(core, start, bytes, DriverPhase::Starting);
+        }
+    }
+
+    /// The initial prompt must retain its SDK input ID across a
+    /// supervisor replacement, even with another prompt waiting.
     #[farhelm_testtrace::test]
     fn adoption_preserves_the_assigned_prompt() {
+        let (core, start, bytes) = assigned_launch();
+        check_assigned(core, start, bytes, DriverPhase::Ready);
+    }
+
+    /// The host's input positions decide whether the replacement sends
+    /// the original bytes or waits for output. Neither path mints a UUID.
+    fn check_assigned(mut core: Core, start: u64, bytes: Vec<u8>, phase: DriverPhase) {
         use agent_host::protocol::StdinState;
-        let (mut core, start, bytes) = assigned_launch();
         let blob = checkpoint::encode(core.checkpoint_body());
         let end = start + bytes.len() as u64;
         for (accepted, written) in [(start, start), (end, start), (end, end)] {
@@ -406,12 +483,20 @@ mod tests {
             info.end = core.offset();
             info.checkpoint_offset = info.end;
             next.reconcile(&info);
+            // Only an accepted but unwritten command can still be
+            // reported lost if the adapter's input pipe closes.
+            assert_eq!(next.has_inherited(), accepted == end && written == start);
+            assert!(next.begin(25));
             assert_eq!(next.assign(accepted), accepted == start);
             assert_eq!(
                 next.next_unsent(),
                 (accepted == start).then(|| (start, bytes.clone()))
             );
-            assert_eq!(next.status().phase, DriverPhase::Ready);
+            if accepted == start {
+                next.mark_sent(start);
+            }
+            assert!(!next.waits_to_send());
+            assert_eq!(next.status().phase, phase);
         }
     }
 
