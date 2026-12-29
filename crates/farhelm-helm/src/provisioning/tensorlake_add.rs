@@ -159,8 +159,13 @@ struct SessionLaunch {
 #[path = "tensorlake_add_tests.rs"]
 mod tests;
 
-/// Name the sandbox with a per-helm ownership tag, a readable slug, and a
-/// random suffix. Always valid Tensorlake grammar, at most 63 ASCII bytes.
+/// Turn any display text into a valid Tensorlake sandbox name with a helm tag, a readable
+/// slug and a random suffix. The session form also names Podman containers.
+///
+/// Recovery after an unanswered create can rely on the name alone, even after a key change
+/// (R-2GEDF). Take the 48 random bits before the UUID version digit to make accidental reuse
+/// unlikely. Both 13-byte prefixes leave 32 ASCII bytes for the readable slug after the
+/// four-byte helm tag, two separators and twelve hex digits (63 bytes total, R-GHBEP).
 fn sandbox_name(prefix: &str, tag: &str, display: &str) -> String {
     let mut slug = String::new();
     for c in display.chars().flat_map(char::to_lowercase) {
@@ -173,12 +178,12 @@ fn sandbox_name(prefix: &str, tag: &str, display: &str) -> String {
     let slug = slug.trim_matches('-');
     let slug = if slug.is_empty() { "host" } else { slug };
     let slug = slug
-        .get(..slug.len().min(40))
+        .get(..slug.len().min(32))
         .unwrap()
         .trim_end_matches('-');
     format!(
         "{prefix}{tag}-{slug}-{}",
-        &uuid::Uuid::new_v4().simple().to_string()[..4]
+        &uuid::Uuid::new_v4().simple().to_string()[..12]
     )
 }
 

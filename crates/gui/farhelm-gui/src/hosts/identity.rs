@@ -66,7 +66,7 @@ fn label(host: &HostView, ordinary: fn(&HostView) -> HostText) -> HostSentence {
         &environment.target,
         environment.place_name.as_deref(),
     );
-    // Session launches end in a random four-character tag. It helps
+    // Session launches end in random characters. The last four help
     // distinguish launches but needn't be unique. Details and Delete
     // keep the full resource name.
     let start = environment

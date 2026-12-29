@@ -20,6 +20,11 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## Decisions
 
+- 2026-12-28 (R-GHBEP): the maintainer chose to widen the random suffix from four to twelve hex digits and trim the
+  readable slug from 40 to 32 bytes. Recovering an unanswered create by name could otherwise pick a forgotten sandbox in
+  another project. Requiring the original key would also prevent recovery after rotation in the same project. Source:
+  triage outcome `cross-project-pending-host-name.md`.
+
 - 2026-12-28 (R-PEHDG) The maintainer chose to go by what recipes use when a snapshot's turn comes, not when the user
   confirmed the deletion. Source: triage outcome `trailing-sandbox-delete-late-base-change.md`.
 

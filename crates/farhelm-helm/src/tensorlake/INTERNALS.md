@@ -54,7 +54,8 @@ their own records.
   Tensorlake provider discriminator. Suspension time and cause use the shared environment columns.
 - R-9D0C6: The `hosts.kind` CHECK is not widened for sandboxes; only the sandbox column carries a CHECK
   (`kind = 'ssh' OR tensorlake_sandbox IS NULL`).
-- R-GHBEP: Host rows reserve their sandbox names until removed.
+- R-GHBEP: Host rows reserve their sandbox names until removed; newly generated names carry the prefix, helm tag, a slug
+  capped to stay within 63 bytes, and 12 random hex characters (existing 4-hex names remain valid).
 
 **Creating a host's sandbox**
 
@@ -414,9 +415,15 @@ enforced_by: test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::only_an_ssh
 
 ### R-GHBEP: Rows reserve names
 
-The reserved name is the generated sandbox name.
+The reserved name is the generated sandbox name: `<prefix><helm tag>-<slug>-<12 lowercase hex>` for newly generated host
+(`farhelm-host-`) and session (`farhelm-sess-`, shared with Podman session containers) names, with the readable slug
+capped at 32 bytes so the name always fits within Tensorlake's 63-byte limit. Existing host rows and sandboxes with
+4-hex suffixes remain valid and recognized by prefix (R-B9R0S).
 
-enforced_by: review
+Why: 12 random hex characters (48 random bits) make a cross-project name collision with an earlier forgotten sandbox
+practically impossible while preserving name-based recovery across same-project API key rotation (R-2GEDF).
+
+enforced_by: test:crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::names_fit_tensorlake_grammar, review
 
 ### R-QTTKZ: A failed handoff rolls back
 
@@ -536,6 +543,7 @@ resolving. A missing sandbox counts as terminated only once that outstanding cre
 
 enforced_by:
 test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::removal_without_a_recorded_id_finds_the_sandbox_by_name,
+test:crates/farhelm-helm/src/tensorlake/hosts_key_tests.rs::delete_recovers_a_pending_create_after_key_rotation,
 test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::a_recovered_id_is_saved_before_terminating_so_a_retry_still_sweeps
 
 ### R-PEHDG: Removing a recorded sandbox

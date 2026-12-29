@@ -4789,21 +4789,39 @@ async fn settled_absence_and_definite_refusal_allow_delete() {
     }
 }
 
-/// Names are ownership tags, not arbitrary display text. Sanitizing Unicode
-/// and punctuation must not collide with the Tensorlake test harness's reserved tag.
+/// Recovery may have only the name. Both prefixes must retain the helm tag and all twelve
+/// random digits even when the slug fills the remaining space (R-GHBEP). The same grammar
+/// keeps session names valid for Podman and clear of the Tensorlake test harness's prefix.
 #[test]
 fn names_fit_tensorlake_grammar() {
-    for name in ["", "---", "😀", "GPU Dev / 1", &"a".repeat(300)] {
-        let result = sandbox_name(crate::tensorlake::orphans::HOST_PREFIX, "k7q2", name);
-        assert!(result.starts_with("farhelm-host-k7q2-"));
-        assert!(result.len() <= 63);
-        assert!(
-            result
-                .bytes()
-                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-        );
-        assert!(!result.ends_with('-'));
-        assert!(!result.starts_with("farhelm-sbx-"));
+    use crate::tensorlake::orphans::{HOST_PREFIX, SESSION_PREFIX};
+
+    for (prefix, expected) in [
+        (HOST_PREFIX, "farhelm-host-"),
+        (SESSION_PREFIX, "farhelm-sess-"),
+    ] {
+        for (display, slug) in [
+            ("", "host"),
+            ("---", "host"),
+            ("😀", "host"),
+            ("GPU Dev / 1", "gpu-dev-1"),
+            (&"a".repeat(300), &"a".repeat(32)),
+            (&format!("{}-b", "a".repeat(31)), &"a".repeat(31)),
+        ] {
+            let name = sandbox_name(prefix, "k7q2", display);
+            assert!(name.len() <= 63);
+            let (stem, suffix) = name.rsplit_once('-').unwrap();
+            assert_eq!(stem, format!("{expected}k7q2-{slug}"));
+            assert_eq!(suffix.len(), 12);
+            assert!(
+                suffix
+                    .bytes()
+                    .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+            );
+        }
+        // One collision is possible. A constant suffix would repeat on every call.
+        let first = sandbox_name(prefix, "k7q2", "gpu");
+        assert!((0..3).any(|_| sandbox_name(prefix, "k7q2", "gpu") != first));
     }
 }
 
