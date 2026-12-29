@@ -2008,10 +2008,6 @@ consequences.
   that a session "is still active, or Farhelm couldn't check its status", although it knows which of the two applies and
   which session it is.
 
-- [`update-offered-as-newer-version-always.md`](update-offered-as-newer-version-always.md) — Every remote host's menu
-  describes Update as "Install the newer Farhelm version", even on a host that is up to date or one where Update's use
-  is to start a stopped Farhelm.
-
 - [`retry-on-connected-host-drops-connection.md`](retry-on-connected-host-drops-connection.md) — The first item in a
   healthy host's menu is Retry, "Try the connection again"; choosing it disconnects the host and interrupts its open
   terminals.

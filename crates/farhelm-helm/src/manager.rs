@@ -282,22 +282,19 @@ impl Default for Cadence {
 
 /// Why a host is unreachable, to the extent this side can tell.
 ///
-/// Only one distinction is drawn, and only because the REMEDY differs. For
-/// every other cause the honest answer is the transport's own error text,
-/// which the state carries verbatim.
+/// Distinguish the failures with specific remedies. For everything else
+/// the user has the transport's own error text.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum UnreachableCause {
     /// The reserved local row's supervisor is not running: nothing is
     /// listening on the unix socket in the helm's own state directory.
     ///
-    /// Distinguished because this is the one unreachable host the user can
-    /// fix on the machine they are already sitting at (with the desktop app,
-    /// by quitting it and opening it again), and PLAN_M6.md is explicit that
-    /// it never gets an offer to install (provisioning is M7's). The hint TEXT is the UI's, next PR; what
-    /// this variant guarantees is that the manager distinguishes the case
-    /// honestly instead of collapsing it into a generic connection
-    /// failure the UI could only guess at.
+    /// Keep the local remedy (R-8E43S) distinct from remote recovery.
     LocalSupervisorNotRunning,
+    /// Direct SSH reached the host but found Farhelm stopped, missing or
+    /// not executable. Only entries Update accepts get this cause, so a
+    /// caller can recommend it without guessing from the error text.
+    RemoteSupervisorStopped,
     /// Anything else: ssh refused, the host is down, the remote proxy
     /// exited, DNS failed. Undifferentiated on purpose — the error string
     /// beside it is more informative than any classification this side
@@ -4985,16 +4982,20 @@ impl AttemptProgress {
 
     /// After cancellation only the evidence already in hand counts. A
     /// natural exit can explain silence, but cannot explain away a bad frame.
-    fn timeout_detail(&self, row: &HostRow, snapshot: Option<SshSnapshot>) -> String {
+    fn timeout_detail(
+        &self,
+        row: &HostRow,
+        snapshot: Option<SshSnapshot>,
+    ) -> (UnreachableCause, String) {
         if let Some(step) = self.before_dial {
-            return match step {
+            let detail = match step {
                 BeforeDial::CheckingStatus => "checking host status",
                 BeforeDial::CheckingDuplicate => "waiting to check for a duplicate host",
                 BeforeDial::SavingCleanupNote => {
                     "waiting to record credential cleanup before taking over"
                 }
-            }
-            .into();
+            };
+            return (UnreachableCause::TransportFailure, detail.into());
         }
         match snapshot {
             Some(snapshot) => ssh_failure_detail(
@@ -5005,7 +5006,10 @@ impl AttemptProgress {
                 self.protocol_error.is_none(),
                 self.protocol_error.as_ref(),
             ),
-            None => stage_failure_context(self.stage).to_string(),
+            None => (
+                UnreachableCause::TransportFailure,
+                stage_failure_context(self.stage).to_string(),
+            ),
         }
     }
 }
@@ -6144,7 +6148,7 @@ impl HostActor {
                     "SSH sign-in failed while connecting or logging in to the host".to_owned();
                 append_process_detail(&mut detail, &preflight.snapshot, "SSH", false);
                 if preflight.timed_out {
-                    self.connection_timeout(row, detail)
+                    self.connection_timeout(UnreachableCause::TransportFailure, detail)
                 } else {
                     failure(row, anyhow::anyhow!("{detail}"))
                 }
@@ -6173,15 +6177,17 @@ impl HostActor {
                 // Snapshot now, with no settlement after the deadline. The
                 // timeout has already dropped the attempt and its pipes, but
                 // this outer owner still holds any natural exit evidence.
-                let context = progress.timeout_detail(
+                let (cause, context) = progress.timeout_detail(
                     row,
                     progress.ssh.as_ref().map(SshDiagnostics::timeout_snapshot),
                 );
-                self.connection_timeout(row, context)
+                self.connection_timeout(cause, context)
             }
         };
         if let AttemptOutcome::Failed {
-            error, diagnostic, ..
+            cause,
+            error,
+            diagnostic,
         } = &mut outcome
         {
             if let Some(step) = progress.before_dial {
@@ -6220,12 +6226,23 @@ impl HostActor {
             if let Some(ssh) = progress.ssh.as_ref()
                 && let Some(command) = ssh.command_failure()
             {
-                // The public diagnosis already includes the bounded stderr
-                // tail and (when exact) the start command. Keep the private
-                // invocation and unexpected stdout out of that error.
+                // The helper's stderr can itself suggest starting by hand.
+                // Where Update applies, keep it with the private invocation
+                // and unexpected stdout in Hosts and Copy. Otherwise the public
+                // diagnosis includes the bounded tail and (when exact on a
+                // non-updatable entry) the start command.
+                let mut evidence = String::new();
+                if *cause == UnreachableCause::RemoteSupervisorStopped {
+                    append_process_detail(&mut evidence, &ssh.snapshot(), "SSH", true);
+                    evidence = display_line(&evidence);
+                }
                 *diagnostic = Some(ConnectionFailure {
                     sign_in: None,
-                    detail: format!("{error}\n{}{}", ssh.stdout_lead(), command.detail()),
+                    detail: format!(
+                        "{error}{evidence}\n{}{}",
+                        ssh.stdout_lead(),
+                        command.detail()
+                    ),
                     sign_in_outcome: None,
                 });
             } else if diagnostic.is_none() {
@@ -6239,10 +6256,11 @@ impl HostActor {
         outcome
     }
 
-    /// A pre-question deadline and a batch dial deadline are the same retryable connection failure to the user.
-    fn connection_timeout(&self, row: &HostRow, detail: String) -> AttemptOutcome {
-        failure(
-            row,
+    /// Both kinds of deadline allow a retry. Only a supervisor dial can
+    /// have learned enough before cancellation to suggest Update.
+    fn connection_timeout(&self, cause: UnreachableCause, detail: String) -> AttemptOutcome {
+        failure_with_cause(
+            cause,
             anyhow::anyhow!(
                 "the connection attempt did not complete within {:?}: {detail}",
                 self.cadence.attempt_timeout,
@@ -8228,6 +8246,7 @@ pub(crate) fn diagnostic_excerpt(text: &str, cap: usize) -> String {
     }
 }
 
+/// Only direct SSH entries Update cannot handle get a manual start command.
 /// Give an exact pasteable remedy only when the command the user will copy is
 /// the command that was built: anything else could start a different install.
 /// Clipping can cut a path inside shell quotes. Spelling out a control
@@ -8254,8 +8273,9 @@ fn remote_supervisor_remedy(row: &HostRow) -> String {
     format!("start it there with `{command}`")
 }
 
-/// Diagnose from the highest observed boundary, retaining stderr before details
-/// that may contain long peer paths. Each displayed line gets 128 raw bytes;
+/// Choose the unreachable cause and text together from the highest observed
+/// boundary. Keep stderr ahead of long peer paths unless the cause needs
+/// it kept in Hosts and Copy alone. Each displayed line gets 128 raw bytes;
 /// the original error gets 320, with its root first so EPIPE cannot be hidden
 /// behind an outer context. Retention's 512-byte parser cap is independent.
 ///
@@ -8273,7 +8293,7 @@ fn ssh_failure_detail(
     snapshot: &SshSnapshot,
     classify_exit: bool,
     error: Option<&anyhow::Error>,
-) -> String {
+) -> (UnreachableCause, String) {
     let stage = if snapshot.connected_marker_seen && stage == ConnectionStage::ConnectingToHost {
         ConnectionStage::WaitingForHello
     } else {
@@ -8302,6 +8322,7 @@ fn ssh_failure_detail(
         "SSH could not connect or log in to"
     };
     let mut advice = None;
+    let mut unreachable = UnreachableCause::TransportFailure;
     // A broken hello write may be the first failure, with a diagnosis of
     // its own. Once the frame reader has rejected text, only SSH failure
     // can supersede it. Before the start marker even a 75 can be the
@@ -8337,18 +8358,35 @@ fn ssh_failure_detail(
             advice = early_output;
             format!("{login} the host")
         }
-        (ProcessRoute::DirectSsh, true, Some(126)) => format!(
-            "reached the host, but Farhelm could not be executed at {}",
-            diagnostic_excerpt(row.remote_farhelm.as_deref().unwrap_or("farhelm"), 128),
-        ),
-        (ProcessRoute::DirectSsh, true, Some(127)) => format!(
-            "reached the host, but Farhelm could not be found at {}",
-            diagnostic_excerpt(row.remote_farhelm.as_deref().unwrap_or("farhelm"), 128),
-        ),
-        (ProcessRoute::DirectSsh, true, Some(75)) => format!(
-            "Farhelm is on the host, but no supervisor is running there; {}",
-            remote_supervisor_remedy(row),
-        ),
+        (ProcessRoute::DirectSsh, true, Some(code @ (75 | 126 | 127))) => {
+            // The helper reserves 75 for a missing supervisor. The remote
+            // shell uses 126 and 127 when it cannot run or find the program.
+            // Update can repair all three, but only for entries it accepts
+            // (plan_for_row). The match above already excluded shell startup
+            // failures. Text after the marker doesn't displace a natural
+            // exit that explains a broken hello write (R-18MN3).
+            let program = row.remote_farhelm.as_deref();
+            let updatable = row.kind.panel_updates()
+                && program.is_none_or(|path| std::path::Path::new(path).is_absolute());
+            if updatable {
+                unreachable = UnreachableCause::RemoteSupervisorStopped;
+            }
+            if code == 75 {
+                let mut detail =
+                    "Farhelm is on the host, but no supervisor is running there".to_owned();
+                if !updatable {
+                    detail.push_str("; ");
+                    detail.push_str(&remote_supervisor_remedy(row));
+                }
+                detail
+            } else {
+                let action = if code == 126 { "executed" } else { "found" };
+                format!(
+                    "reached the host, but Farhelm could not be {action} at {}",
+                    diagnostic_excerpt(program.unwrap_or("farhelm"), 128),
+                )
+            }
+        }
         (ProcessRoute::DirectSsh, true, Some(code)) => {
             format!("reached the host, but the remote Farhelm command failed (exit status {code})",)
         }
@@ -8366,6 +8404,12 @@ fn ssh_failure_detail(
             stage_failure_context(stage).to_string()
         }
     });
+    // Connecting also carries this text. Keep it to the diagnosis until
+    // the state settles and the caller can give the Update remedy (R-NH767).
+    // Hosts and Copy get the helper's own stderr separately.
+    if unreachable == UnreachableCause::RemoteSupervisorStopped {
+        return (unreachable, detail);
+    }
     let process = match &snapshot.process_route {
         ProcessRoute::DirectSsh | ProcessRoute::NestedSsh { .. } => "SSH",
         ProcessRoute::LocalPodman => "container exec",
@@ -8402,7 +8446,7 @@ fn ssh_failure_detail(
             .join("; ");
         detail.push_str(&diagnostic_excerpt(&chain, 320));
     }
-    detail
+    (unreachable, detail)
 }
 
 /// Sign-in and supervisor dials share the line cap and report literal
@@ -8482,8 +8526,7 @@ fn append_process_detail(
 }
 
 /// Preserve setup/protocol errors while adding only the process evidence this
-/// attempt owns. Local failures retain their typed missing-supervisor cause;
-/// every composed diagnostic is normalized exactly once by `failure`.
+/// attempt owns. Keep the diagnosis and the remedy from the same snapshot.
 fn attempt_failure(
     row: &HostRow,
     error: anyhow::Error,
@@ -8492,17 +8535,17 @@ fn attempt_failure(
     snapshot: Option<SshSnapshot>,
 ) -> AttemptOutcome {
     match progress.ssh.as_ref() {
-        Some(ssh) => failure(
-            row,
-            anyhow::anyhow!(ssh_failure_detail(
+        Some(ssh) => {
+            let (cause, detail) = ssh_failure_detail(
                 row,
                 progress.stage,
                 progress.prior_marker_seen,
                 &snapshot.unwrap_or_else(|| ssh.snapshot()),
                 classify_exit,
                 Some(&error),
-            )),
-        ),
+            );
+            failure_with_cause(cause, anyhow::anyhow!(detail))
+        }
         None => failure(row, error.context(stage_failure_context(progress.stage))),
     }
 }
@@ -8535,6 +8578,12 @@ fn failure(row: &HostRow, error: anyhow::Error) -> AttemptOutcome {
     } else {
         UnreachableCause::TransportFailure
     };
+    failure_with_cause(cause, error)
+}
+
+/// Normalize the public diagnosis once, whether a dial failed directly or
+/// its deadline expired while we were waiting for the last process evidence.
+fn failure_with_cause(cause: UnreachableCause, error: anyhow::Error) -> AttemptOutcome {
     AttemptOutcome::Failed {
         cause,
         diagnostic: error
@@ -8695,7 +8744,7 @@ mod tests {
             }],
             ..Default::default()
         };
-        let text = ssh_failure_detail(
+        let (_, text) = ssh_failure_detail(
             &row,
             ConnectionStage::ConnectingToHost,
             false,
@@ -8747,7 +8796,7 @@ mod tests {
             ..Default::default()
         };
         let render = |snapshot: &SshSnapshot| {
-            let text = ssh_failure_detail(
+            let (_, text) = ssh_failure_detail(
                 &row,
                 ConnectionStage::ConnectingToHost,
                 false,
@@ -8810,7 +8859,7 @@ mod tests {
         // smuggle shell advice back into a channel refusal as its cause.
         snapshot.connected_marker_seen = false;
         snapshot.stdout_failure = Some(StartupBannerError::Overflow);
-        let text = ssh_failure_detail(
+        let (_, text) = ssh_failure_detail(
             &row,
             ConnectionStage::ConnectingToHost,
             false,
@@ -8847,9 +8896,8 @@ mod tests {
     }
 
     /// SSH owns only 255; all other ordinary statuses came from the remote
-    /// command, including zero before hello. Missing Farhelm and a positively
-    /// absent supervisor need different remedies; missing Farhelm names the
-    /// configured program.
+    /// command, including zero before hello. Even where Update handles all
+    /// three cases, distinguish a missing program from a stopped supervisor.
     #[farhelm_testtrace::test]
     fn ssh_natural_exit_categories_preserve_the_remote_evidence() {
         let row = diagnostic_ssh_row();
@@ -8865,7 +8913,7 @@ mod tests {
                 exit: Some(diagnostic_status(code)),
                 ..Default::default()
             };
-            let text = ssh_failure_detail(
+            let (_, text) = ssh_failure_detail(
                 &row,
                 ConnectionStage::ConnectingToHost,
                 false,
@@ -8875,24 +8923,75 @@ mod tests {
             );
             assert!(text.contains(expected), "status {code}: {text}");
             assert!(!text.contains("either no supervisor"), "{text}");
-            match code {
-                126 | 127 => {
-                    assert!(text.contains("reached the host"), "{text}");
-                    assert!(
-                        text.contains(row.remote_farhelm.as_deref().unwrap()),
-                        "{text}"
-                    );
-                }
-                75 => assert!(text.contains("supervisor run"), "{text}"),
-                _ => assert!(!text.contains("supervisor run"), "{text}"),
+            assert!(!text.contains("supervisor run"), "{text}");
+            if matches!(code, 126 | 127) {
+                assert!(text.contains("reached the host"), "{text}");
+                assert!(
+                    text.contains(row.remote_farhelm.as_deref().unwrap()),
+                    "{text}"
+                );
             }
         }
     }
 
-    /// Parse the command the user can actually paste. Testing the remedy
-    /// helper alone once passed while the displayed command named another
-    /// state directory. Shell quoting must survive display unchanged. If
-    /// the display has to spell out a character, leave out the paths.
+    /// Update needs both a reliable diagnosis and an entry it can handle.
+    /// A shell startup file or a container exec can return the same status
+    /// without telling us anything about Farhelm on the SSH host.
+    #[farhelm_testtrace::test]
+    fn only_updatable_direct_ssh_exits_report_stopped_farhelm() {
+        for code in [75, 126, 127] {
+            let diagnose = |row: &HostRow, process_route, stdout_failure| {
+                let snapshot = SshSnapshot {
+                    process_route,
+                    stdout_failure,
+                    exit: Some(diagnostic_status(code)),
+                    ..Default::default()
+                };
+                let (cause, text) = ssh_failure_detail(
+                    row,
+                    ConnectionStage::ConnectingToHost,
+                    false,
+                    &snapshot,
+                    true,
+                    None,
+                );
+                assert!(!text.contains("Update"), "{text}");
+                (cause, text)
+            };
+            let mut row = diagnostic_ssh_row();
+            for program in [Some("/opt/farhelm"), None] {
+                row.remote_farhelm = program.map(str::to_owned);
+                for output in [None, Some(StartupBannerError::Unexpected)] {
+                    let (cause, text) = diagnose(&row, ProcessRoute::DirectSsh, output);
+                    assert_eq!(cause, UnreachableCause::RemoteSupervisorStopped, "{text}");
+                    assert!(!text.contains("supervisor run"), "{text}");
+                }
+            }
+            for (route, startup) in [
+                (ProcessRoute::LocalPodman, None),
+                (
+                    ProcessRoute::NestedSsh {
+                        place: crate::access::PlaceName::new("Place box"),
+                    },
+                    None,
+                ),
+                (ProcessRoute::DirectSsh, Some(StartupBannerError::Ended)),
+                (ProcessRoute::DirectSsh, Some(StartupBannerError::Overflow)),
+            ] {
+                let (cause, text) = diagnose(&row, route, startup);
+                assert_eq!(cause, UnreachableCause::TransportFailure, "{text}");
+                assert!(!text.contains("supervisor run"), "{text}");
+            }
+            row.remote_farhelm = Some("bin/farhelm".into());
+            let (cause, text) = diagnose(&row, ProcessRoute::DirectSsh, None);
+            assert_eq!(cause, UnreachableCause::TransportFailure, "{text}");
+            assert_eq!(text.contains("supervisor run"), code == 75, "{text}");
+        }
+    }
+
+    /// A relative program puts the entry outside Update's reach (R-NH767).
+    /// Parse the displayed command to verify that shell quoting survives
+    /// the final display escaping. If it would change a path, omit the paths.
     #[farhelm_testtrace::test]
     fn start_remedy_is_exact_after_the_final_escaping_or_descriptive() {
         let shown = |program: &str, state_dir: &str| {
@@ -8903,7 +9002,7 @@ mod tests {
                 exit: Some(diagnostic_status(75)),
                 ..Default::default()
             };
-            let raw = ssh_failure_detail(
+            let (_, raw) = ssh_failure_detail(
                 &row,
                 ConnectionStage::ConnectingToHost,
                 false,
@@ -8919,9 +9018,9 @@ mod tests {
         };
 
         for (program, state_dir) in [
-            ("/opt/farhelm fixture", "/state/fixture data"),
-            (r"/opt/fixture\program", "/state/fixture's data"),
-            ("/opt/fixture's program", r#"/state/"fixture"\data"#),
+            ("bin/farhelm fixture", "/state/fixture data"),
+            (r"bin/fixture\program", "/state/fixture's data"),
+            ("bin/fixture's program", r#"/state/"fixture"\data"#),
         ] {
             let text = shown(program, state_dir);
             let pasted = text.split('`').nth(1).expect("exact quoted command");
@@ -8932,13 +9031,13 @@ mod tests {
             );
         }
 
-        for hazard in ["/state/fixture\ndata", "/state/fixture\u{202e}data"] {
+        for hazard in ["state/fixture\ndata", "state/fixture\u{202e}data"] {
             // The premise: quoting this path and then escaping it changes its
             // bytes, so an exact command built from it would be a wrong one.
             let quoted = crate::ssh::shell_quote(hazard);
             assert_ne!(display_line(&quoted), quoted);
             for (program, state_dir) in [
-                ("/opt/farhelm fixture", hazard),
+                ("bin/farhelm fixture", hazard),
                 (hazard, "/state/fixture data"),
             ] {
                 let text = shown(program, state_dir);
@@ -8966,7 +9065,7 @@ mod tests {
                 "terminated without an exit code",
             ),
         ] {
-            let text = ssh_failure_detail(
+            let (_, text) = ssh_failure_detail(
                 &diagnostic_ssh_row(),
                 ConnectionStage::ConnectingToHost,
                 false,
@@ -8993,7 +9092,7 @@ mod tests {
         let row = diagnostic_ssh_row();
         let mut snapshot = SshSnapshot::default();
         let render = |stage, prior, snapshot: &SshSnapshot, classify| {
-            ssh_failure_detail(&row, stage, prior, snapshot, classify, None)
+            ssh_failure_detail(&row, stage, prior, snapshot, classify, None).1
         };
         let unknown = render(ConnectionStage::ConnectingToHost, false, &snapshot, true);
         assert!(
@@ -9022,7 +9121,7 @@ mod tests {
 
         snapshot.connected_marker_seen = false;
         let malformed = anyhow::anyhow!("invalid control frame");
-        let protocol = ssh_failure_detail(
+        let (_, protocol) = ssh_failure_detail(
             &row,
             ConnectionStage::ConnectingToHost,
             false,
@@ -9042,7 +9141,7 @@ mod tests {
     /// A child can exit 75 while a malformed hello is settling and the
     /// attempt deadline can then cancel the stderr wait. Only the protocol
     /// error explains this failure. An identical exit without bad protocol
-    /// data must still offer the remote start command.
+    /// data must still give the cause that lets the user choose Update.
     #[farhelm_testtrace::test(start_paused = true)]
     async fn a_deadline_during_settlement_preserves_the_protocol_error() {
         let row = diagnostic_ssh_row();
@@ -9063,10 +9162,12 @@ mod tests {
                 ..Default::default()
             })
         };
+        let (cause, detail) = progress.timeout_detail(&row, snapshot());
+        assert_eq!(cause, UnreachableCause::RemoteSupervisorStopped);
+        assert!(detail.contains("no supervisor is running"), "{detail}");
         assert!(
-            progress
-                .timeout_detail(&row, snapshot())
-                .contains("supervisor run")
+            !detail.contains("supervisor run") && !detail.contains("Update"),
+            "{detail}"
         );
         let malformed = anyhow::anyhow!("invalid control frame");
         assert!(!handshake_termination(&malformed));
@@ -9085,7 +9186,8 @@ mod tests {
             .await
             .is_err()
         );
-        let detail = progress.timeout_detail(&row, snapshot());
+        let (cause, detail) = progress.timeout_detail(&row, snapshot());
+        assert_eq!(cause, UnreachableCause::TransportFailure);
         assert!(detail.contains("invalid control frame"), "{detail}");
         assert!(detail.contains("SSH exited with status 75"), "{detail}");
         assert!(!detail.contains("supervisor run"), "{detail}");
@@ -9138,7 +9240,7 @@ mod tests {
         ))
         .context("long path ".repeat(100));
         assert!(handshake_termination(&error));
-        let raw = ssh_failure_detail(
+        let (_, raw) = ssh_failure_detail(
             &row,
             ConnectionStage::ConnectingToHost,
             false,
@@ -9606,7 +9708,7 @@ mod tests {
         drop(reader);
         let snapshot = ssh.timeout_snapshot();
         assert_eq!(snapshot.stdout_failure, Some(StartupBannerError::Timeout));
-        let error = ssh_failure_detail(
+        let (_, error) = ssh_failure_detail(
             &row,
             ConnectionStage::ConnectingToHost,
             true,
@@ -10192,7 +10294,7 @@ mod tests {
                             Overflow,
                         ))
                     });
-                    let text = ssh_failure_detail(
+                    let (_, text) = ssh_failure_detail(
                         &row,
                         ConnectionStage::ConnectingToHost,
                         false,
@@ -10223,7 +10325,7 @@ mod tests {
                             }
                         }
                     }
-                    let setup = ssh_failure_detail(
+                    let (_, setup) = ssh_failure_detail(
                         &row,
                         ConnectionStage::SettingUp,
                         false,
@@ -10363,7 +10465,7 @@ mod tests {
                     stdout_failure: Some(failure),
                     ..Default::default()
                 };
-                let render = |stage| ssh_failure_detail(&row, stage, true, &snapshot, true, None);
+                let render = |stage| ssh_failure_detail(&row, stage, true, &snapshot, true, None).1;
                 let error = render(ConnectionStage::ConnectingToHost);
                 assert!(
                     error.starts_with(&format!("{failure} SSH exit status is not yet known")),
@@ -10408,14 +10510,29 @@ mod tests {
     /// An old host whose supervisor isn't running is told so (R-6E396, R-V5KSH).
     ///
     /// Why: its helper refuses the option before it looks for the supervisor, so only the second dial can find that
-    /// out, and "start it there" is the remedy the user needs.
+    /// out, and without it the user would not learn that Farhelm is stopped there.
     ///
-    /// Specified: status 2 and then 75 ends the attempt with the second dial's diagnosis.
+    /// Specified: status 2 and then 75 ends the attempt with the second dial's diagnosis. The helper's
+    /// own manual-start advice survives as command evidence but stays out of the Connecting error.
     #[farhelm_testtrace::test]
     async fn an_old_host_without_a_running_supervisor_says_so() {
-        let host = DeadlineHost::start(DEADLINE_REFUSED, "exit 75", (68, "0.35.0")).await;
+        let host = DeadlineHost::start(
+            DEADLINE_REFUSED,
+            "echo 'start with farhelm supervisor run' >&2; exit 75",
+            (68, "0.35.0"),
+        )
+        .await;
         let error = host.first_error().await;
         assert!(error.contains("no supervisor is running there"), "{error}");
+        assert!(
+            !error.contains("supervisor run") && !error.contains("Update"),
+            "{error}"
+        );
+        let report = host.report();
+        assert!(
+            report.contains("start with farhelm supervisor run"),
+            "{report}"
+        );
         assert_eq!(host.dials()[..2], ["with", "without"]);
         host.manager.shutdown();
     }

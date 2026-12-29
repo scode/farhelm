@@ -146,7 +146,8 @@ fn hold(key: OpKey, command: Command, cx: &mut VisualTestContext) {
 /// folded and shows `Updating…` until a progress snapshot is available. Then it shows the current step, the
 /// completed-step count and client-measured elapsed time inline"; failure "expands the row" (R-7RRYK). This is the
 /// Update's whole path through the one-use plan the helm keeps. Specified: `build-box`'s menu starts on Retry and
-/// offers Update ("Install the newer Farhelm version"); choosing it closes the menu and sends `POST
+/// offers Update even on a current host. A screen reader hears both the reinstall and the possible
+/// service restart. Choosing it closes the menu and sends `POST
 /// /api/hosts/2/update` without a body under the host's key, the row reading "Updating…"; the plan's reply sends the
 /// same route with `{"probe_id": "u-1"}`, still "Updating…"; with the run pushed and the request accepted, the status
 /// counts "Updating: 1 of 3 steps done" with the running step, no question or dialog opened, focus is on the row's
@@ -164,6 +165,11 @@ fn the_menus_update_plans_then_confirms_under_the_hosts_key(cx: &mut TestAppCont
     click(cx, "host-menu-toggle-2");
     assert_eq!(focused_id(cx).as_deref(), Some("host-menu-retry"));
     assert_eq!(label(cx, "host-menu-update").as_deref(), Some("Update"));
+    let spoken = crate::test_support::spoken_description(cx, "Update").unwrap();
+    assert!(
+        spoken.contains("Reinstall Farhelm on this host") && spoken.contains("may restart"),
+        "{spoken}"
+    );
     click(cx, "host-menu-update");
     assert!(!any_open(cx), "the menu closed");
     let (plan, body) = one_command(&mut helm, Method::Post, "/api/hosts/2/update");

@@ -110,8 +110,11 @@ impl From<&HostState> for HostStateView {
                     UnreachableCause::LocalSupervisorNotRunning => {
                         farhelm_proto::http::LOCAL_SUPERVISOR_NOT_RUNNING
                     }
+                    UnreachableCause::RemoteSupervisorStopped => {
+                        farhelm_proto::http::REMOTE_SUPERVISOR_STOPPED
+                    }
                     // Not shared through proto: the UI never branches on this
-                    // label, only on the one above (see `farhelm_proto::http`).
+                    // label, only on the ones above (see `farhelm_proto::http`).
                     UnreachableCause::TransportFailure => "transport-failure",
                 }
                 .to_string(),
@@ -2986,12 +2989,9 @@ mod tests {
         }
     }
 
-    /// Spec: an unreachable host's `cause` goes out on the host list as
-    /// exactly `"local-supervisor-not-running"` or `"transport-failure"`.
-    ///
-    /// The desktop app keys its diagnosis and its manual-start remedy for the
-    /// local row off the first of these, through the shared constant, so its
-    /// own tests cannot notice the label changing. The labels are
+    /// The host list distinguishes the two stopped-supervisor remedies from
+    /// other failures. The desktop app uses shared constants, so its own
+    /// tests cannot notice the labels changing. The labels are
     /// spelled out here rather than taken from `farhelm_proto::http` so that
     /// editing the shared constant fails this test instead of silently changing
     /// what the API sends.
@@ -3002,6 +3002,10 @@ mod tests {
             (
                 UnreachableCause::LocalSupervisorNotRunning,
                 "local-supervisor-not-running",
+            ),
+            (
+                UnreachableCause::RemoteSupervisorStopped,
+                "remote-supervisor-stopped",
             ),
             (UnreachableCause::TransportFailure, "transport-failure"),
         ] {

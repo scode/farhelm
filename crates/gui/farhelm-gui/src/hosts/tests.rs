@@ -200,6 +200,14 @@ pub(crate) fn skew_managed_elsewhere(peer: u32, ours: u32) -> HostStateView {
     state
 }
 
+/// SSH reached this host and found no supervisor. The helm leaves the Update advice to the app.
+pub(crate) fn remote_down() -> HostStateView {
+    HostStateView::Unreachable {
+        cause: farhelm_proto::http::REMOTE_SUPERVISOR_STOPPED.into(),
+        last_error: "Farhelm is not running on the remote host".into(),
+    }
+}
+
 /// Host `host_id`'s retained run of `operation`, in `status`.
 pub(crate) fn run(
     host_id: i64,
@@ -1448,6 +1456,36 @@ fn a_host_choice_and_a_reset_stop_the_setup_pulse_too(cx: &mut TestAppContext) {
     fake.connect(main_snapshot(std::slice::from_ref(&running)));
     test_support::settle(cx);
     no_ticks_with_sessions_shown(cx);
+}
+
+/// A first setup can race the connection attempts. Show Update in the open row
+/// only when the user can find it in the menu. Keep the diagnosis in both cases.
+#[gpui::test]
+fn a_stopped_remote_host_points_to_update_only_while_offered(cx: &mut TestAppContext) {
+    let down = host(3, "ssh", remote_down());
+    let (mut fake, _, cx) = open_panel(cx, vec![hosts(&[down]), progress(&[])]);
+    test_support::click(cx, "host-details-toggle");
+    test_support::settle(cx);
+    let nodes = frame(cx);
+    assert_eq!(label(&nodes, "host-status-3"), "Farhelm not running");
+    let evidence = "Farhelm is not running on the remote host";
+    assert_eq!(
+        details(&nodes, 3),
+        [evidence, "Choose Update from this host's menu to start it."]
+    );
+
+    let running = setup_run(
+        RunStatus::Running,
+        [
+            StepStatus::Running,
+            StepStatus::Pending,
+            StepStatus::Pending,
+        ],
+    );
+    push_run(&mut fake, &running, cx);
+    let nodes = frame(cx);
+    assert_eq!(label(&nodes, "host-run-title-3"), "Host setup Running");
+    assert_eq!(details(&nodes, 3), [evidence]);
 }
 
 // ---- The local host ------------------------------------------------------------------------------------------------

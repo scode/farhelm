@@ -40,8 +40,10 @@ filters in the session-list part, and the terminal's own behavior in the termina
   and last-known status stay available. Show the delivery status of each recoverable interrupted or unconfirmed message.
   Offer read-only Copy for the text held locally in those messages and in unsent drafts. When the provider confirms a
   sandbox or container is gone during ordinary connection attempts or probes, the card and even the folded Hosts row
-  lead with deleting that host, without a spinner or reconnect promise. Keep confirmation and the existing priority of
-  other remedies (detail).
+  lead with deleting that host, without a spinner or reconnect promise. When a remote host reads Unreachable because
+  Farhelm is stopped or missing on it, and its entry is one Update accepts (R-NH767), the card says so and points to
+  **Update** in the host's menu in Hosts, also without a spinner or reconnect promise. Keep confirmation and the
+  existing priority of other remedies (detail).
 - R-WHJ9X: An already-open terminal keeps its last screen and tabs dimmed and inert under the unreachable card; a
   session opened while unreachable has no terminal.
 - R-58N4A: When the host returns, the open session's retained terminals retry promptly and automatically, and a session
@@ -268,7 +270,15 @@ Clear that advice when the evidence changes. An outage, uncertain account access
 absence. Keep the ordinary retries and, in those uncertain cases, the ordinary retry wording and any applicable setup or
 access remedy. Identity, ownership, sign-in, setup work and lifecycle states keep their existing precedence.
 
+When SSH reached the host and its exit status shows that Farhelm is stopped or missing there (R-V5KSH), say that Farhelm
+isn't running on that host and to choose **Update** from its menu in **Hosts**. Show no spinner and don't promise that
+waiting will bring it back. Probing goes on, so a Farhelm started another way still reconnects by itself (R-HJNNB). Give
+this advice only for an entry Update accepts (R-NH767). It stays while an Update or another request for that host is
+under way. Confirmed absence (R-ER9V6) and identity, ownership, sign-in and lifecycle states come first. It starts once
+the active attempts end and the host reads Unreachable. While Connecting, keep the ordinary wording.
+
 enforced_by:
+test:crates/gui/farhelm-gui/src/session_pane/unavailable_tests.rs::a_stopped_remote_supervisor_keeps_update_advice_during_update,
 test:crates/gui/farhelm-gui/src/session_pane/unavailable_tests.rs::offline_copy_follows_the_session_without_an_editor,
 test:crates/gui/farhelm-gui/src/session_pane/unavailable_tests.rs::offline_first_message_tracks_delivery_evidence,
 test:crates/gui/farhelm-gui/src/session_pane/unavailable_tests.rs::the_card_follows_missing_evidence_within_a_connection_phase,

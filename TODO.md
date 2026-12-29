@@ -201,13 +201,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   template list summaries, explain the quick-launch naming dialog, and fix garbled or unnamed template refusal messages.
   Effort: `efforts/user-experience-tweaks.md`. Plan: `plans/queue/template-dialog-polish.md`.
 
-- **Readable host connection, SSH, and sign-in errors.** Put the failure reason first in Hosts' Last connection error,
-  remove raw Debug quoting and duplicate causes from SSH and multi-line setup-step errors, name hosts and plain states
-  instead of row numbers in offline-host refusals, distinguish rejected/cancelled/expired SSH sign-in answers and
-  repeated prompts, document SSH port syntax with specific destination refusals, and point stopped or missing remote
-  Farhelm hosts to Update in the host menu. Effort: `efforts/user-experience-tweaks.md`. Plan:
-  `plans/queue/host-ssh-error-clarity.md`.
-
 - **Hosts panel details, delete context, and setup errors.** Open the revealed host row's own explanation and remedy
   when following Details from sidebar attention without flipping the global Details switch or unfolding a folded run;
   list unfiltered known session titles on expanded host rows and in environment Suspend and Delete confirmations; add

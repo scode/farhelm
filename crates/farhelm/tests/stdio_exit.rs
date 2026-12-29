@@ -101,9 +101,10 @@ fn assert_start_advice(stderr: &str, state_dir: &std::path::Path) {
 /// error must not grant the helm permission to offer provisioning.
 ///
 /// The two absent cases also print the hand-start command on this state dir,
-/// read in the helm's log and by someone running `internal stdio` by hand (a
-/// remote host's row shows the helm's own command for exit 75 instead). It is
-/// reached over ssh with a state dir that is usually not the remote default,
+/// read in the helm's log and by someone running `internal stdio` by hand
+/// (what a remote host's row shows for exit 75 is the helm's own text,
+/// R-NH767). It is reached over ssh with a state dir that is usually not the
+/// remote default,
 /// so a command printed without `--state-dir` would start a supervisor where
 /// the helm will still not find it, and a state dir with a space must stay
 /// one shell word. The supervisor's dial names no remedy, so the command is

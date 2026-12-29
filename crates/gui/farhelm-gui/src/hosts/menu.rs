@@ -320,6 +320,7 @@ pub fn open_menu(
         takeover_target: super::remedies::TakeoverTarget::of(&view),
         rerun_focus,
         rerun_frame: Default::default(),
+        remote_update_description: Update::Available.description(THIS_PLATFORM, &view.state),
         update_focus,
         settings_focus,
         uninstall_focus,
@@ -372,7 +373,7 @@ fn actions_label(name: &HostSentence) -> String {
 
 /// The open menu of one host: drawn from the store while it is open, so whether its commands can act follows the host.
 /// It closes once its commands would be others ([`HostMenu::unchanged`]). What it says about the host is frozen from the
-/// opening: the header, and the identity Adopt names ([`HostMenu::adopt_target`]).
+/// opening: the header, the remote Update description and the identity Adopt names ([`HostMenu::adopt_target`]).
 pub(crate) struct HostMenu {
     host: i64,
     /// The host's name as the menu opened, in the menu's accessible name.
@@ -410,6 +411,9 @@ pub(crate) struct HostMenu {
     rerun_focus: FocusHandle,
     /// Re-run uses the displayed operation and host. A keyboard redraw may have installed a later handler.
     rerun_frame: crate::prompt::ActionFrame<(HostView, Rerun, bool), bool>,
+    /// Like the build in the header, the reason to install this version can change during a reconnect.
+    /// Keep the line stable so a reconnect alone doesn't close the menu (R-2805S). The offer stays live.
+    remote_update_description: &'static str,
     /// Update's focus handle, where the menu starts when it offers no Retry, or Retry waits for a session launch, and
     /// the live Update is its first command that can act. Also where it starts when nothing can act and this is the
     /// first command drawn.
@@ -779,7 +783,8 @@ impl Render for HostMenu {
         }
         let update = offered.update.map(|offered| {
             let (menu, host, address) = (cx.weak_entity(), self.host, self.address.clone());
-            hold.on_update(offered)
+            let item = hold
+                .on_update(offered)
                 .draw(
                     MenuItem::new(
                         "host-menu-update",
@@ -790,9 +795,19 @@ impl Render for HostMenu {
                     ),
                     offered.acts(),
                 )
-                .description(offered.description(THIS_PLATFORM))
-                .help_covers_line()
-                .focus(&self.update_focus)
+                .description(match offered {
+                    Update::Available => self.remote_update_description,
+                    Update::Greyed | Update::CheckForRelease => {
+                        offered.description(THIS_PLATFORM, &view.state)
+                    }
+                });
+            // The remote line says whether this is an upgrade or reinstall. Its help adds
+            // what happens to the service and sessions, so screen readers need both.
+            let item = match offered {
+                Update::Available => item,
+                Update::Greyed | Update::CheckForRelease => item.help_covers_line(),
+            };
+            item.focus(&self.update_focus)
                 .on_click(move |_, window, cx| {
                     match offered {
                         Update::Available => {

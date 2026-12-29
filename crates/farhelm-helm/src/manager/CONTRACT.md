@@ -125,8 +125,13 @@ module promises on top of that product rule.
   unless the actor was cancelled on purpose.
 - R-VDBMV: A host's state and its live client are read together, from one borrow; a client exists exactly while the
   state is connected.
-- R-NH767: For a remote host with no supervisor (`internal stdio` exits 75), the row shows the helm's own start command
-  from the entry's program and state directory.
+- R-NH767: When SSH reaches a remote host directly and finds Farhelm stopped or missing (`internal stdio` exits 75, or
+  its program exits 126 or 127, as R-18MN3 allows), the failure text says which. If Update accepts the entry (the panel
+  can update that kind of host, and its program is unset or an absolute path), the text gives no command. Once the host
+  reads Unreachable, Hosts, the attention list, the session card and refusals advise **Update** from the host's menu in
+  Hosts. Hosts leaves that advice out while a setup, Update or uninstall is running on the host. For any other entry,
+  exit 75 shows the helm's own start command from the entry's program and state directory (R-V5KSH), and exits 126 and
+  127 show none.
 - R-Q0EWA: For SSH Remove and confirmed Forget, only the latest attempt for the registry entry can publish a late
   failure through the hosts list. The result lives only in memory and goes away with the host.
 
@@ -502,13 +507,17 @@ actor waits. That the pair is published in one update and read in one borrow is 
 
 enforced_by: test:crates/farhelm-helm/src/manager.rs::the_status_pair_is_coherent_across_a_transition, review
 
-### R-NH767: The remote start command
+### R-NH767: A remote host without a running Farhelm
 
 `internal stdio` also prints a start command of its own, which shows in the helm's log and to someone running it by
 hand.
 
+The helm cannot tell from an exit status that a Mac has the desktop app. Such a Mac gets the same Update advice. Update
+then refuses and says to use the app (R-5SQ6A, R-CAMDZ). Background probes continue, so a supervisor started another way
+still connects by itself (R-HJNNB).
+
 enforced_by: test:crates/farhelm-helm/src/manager.rs::start_remedy_is_exact_after_the_final_escaping_or_descriptive,
-review
+test:crates/farhelm-helm/src/manager.rs::only_updatable_direct_ssh_exits_report_stopped_farhelm, review
 
 ### R-408VG: Ensure-hosts is a floor
 

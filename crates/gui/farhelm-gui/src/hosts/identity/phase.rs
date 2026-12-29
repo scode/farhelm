@@ -12,7 +12,7 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use farhelm_proto::http::LOCAL_SUPERVISOR_NOT_RUNNING;
+use farhelm_proto::http::{LOCAL_SUPERVISOR_NOT_RUNNING, REMOTE_SUPERVISOR_STOPPED};
 use farhelm_proto::ui_channel::{
     ConnectionFailure, ConnectionStage, HostStateView, HostView, RefreshView,
 };
@@ -58,6 +58,12 @@ pub(crate) fn missing_environment(host: &HostView) -> Option<ProviderUi> {
     }
 }
 
+/// The helm established both that Farhelm isn't running and that Update accepts this entry.
+/// A previous attempt's error can still be visible while Connecting. Only the settled cause counts.
+pub(crate) fn remote_supervisor_stopped(state: &HostStateView) -> bool {
+    matches!(state, HostStateView::Unreachable { cause, .. } if cause == REMOTE_SUPERVISOR_STOPPED)
+}
+
 /// Keep the connection phase visible without suggesting that a retry can bring the machine back.
 pub(crate) fn host_words(host: &HostView) -> &'static str {
     if matches!(host.state, HostStateView::Unreachable { .. })
@@ -82,6 +88,9 @@ pub(crate) fn words(state: &HostStateView) -> &'static str {
         } => "Waiting for sign-in",
         HostStateView::SignInNeeded => "Sign-in needed",
         HostStateView::Connecting { .. } => "Connecting",
+        HostStateView::Unreachable { .. } if remote_supervisor_stopped(state) => {
+            "Farhelm not running"
+        }
         HostStateView::Unreachable { .. } => "Unreachable, retrying",
         HostStateView::Connected {
             old_version: true, ..
@@ -141,8 +150,7 @@ pub(crate) fn asked_ago(host: &HostView, now: SystemTime) -> Option<String> {
 pub(crate) enum Tone {
     /// All is well (`--ok`).
     Connected,
-    /// Usable or recovering by itself, but worth knowing (`--warn`): an older or newer build, or a host being
-    /// re-probed.
+    /// An older or newer build, a sign-in, or ordinary connection retries (`--warn`).
     Advisory,
     /// Nothing to do yet (the quiet ink): connecting, or waiting on the provider. The old app set these in italics; the
     /// GUI bundles no italic face, so the port draws them upright (the parity file records it).
@@ -150,7 +158,7 @@ pub(crate) enum Tone {
     /// Nothing is wrong and nothing changes by itself (the quiet ink): a suspended sandbox.
     Quiet,
     /// Stays as it is until someone acts (`--danger-strong`): a skew, either identity state, a duplicate, a retired
-    /// entry, a stopped environment, a failed delete.
+    /// entry, a stopped environment, a remote Farhelm that needs starting, a failed delete.
     Attention,
 }
 
@@ -158,6 +166,7 @@ pub(crate) enum Tone {
 /// since it cannot be used until one side is updated.
 pub(crate) fn tone(state: &HostStateView) -> Tone {
     match state {
+        HostStateView::Unreachable { .. } if remote_supervisor_stopped(state) => Tone::Attention,
         HostStateView::Connected {
             newer_version: true,
             ..
@@ -700,22 +709,16 @@ pub(crate) fn fixed_in_settings(host: &HostView) -> bool {
         && HostKind::of(host).edits_destination()
 }
 
-/// What to do about the phase, where waiting will not help (the old `state_remedy`). Connecting and unreachable hosts
-/// get none: one is still trying and the other is re-probed forever, so telling the user to act would invent work. The
-/// one exception is the helm's own machine with no supervisor, whose remedy is the app's sentence alone, "Quit Farhelm
-/// and open it again; it starts this machine's supervisor when it opens", because the desktop app starts that
-/// supervisor whenever it opens and none answers. The helm's dial failure stays on the evidence line ([`evidence`]), as
-/// what happened, and never joins the remedy. (The helm's dial of its own machine carries no hand-start advice; for a
-/// remote host with no supervisor, the helm names the start command itself, from that host entry's program and state
-/// directory.)
+/// Use the cause to pick the local or remote remedy (R-8E43S, R-NH767).
+/// Keep the helm's diagnosis separate on the evidence line.
 ///
 /// A changed, missing or duplicate identity is worded by the kind of host (R-NEN0F, R-JWFRY, R-DRFP1): only an ordinary
 /// SSH host has a destination to change, a sandbox or container has its own Delete command instead of Remove, and the
 /// computer Farhelm runs on has neither. Advice that named something the host lacks sent the user looking for a setting
 /// that is not there.
 ///
-/// The remedy is appended to `line`. Visible to the crate for the session pane's unavailable card, which explains an
-/// unreachable session with it where there is one, as the old card did.
+/// The remedy is appended to `line`. The unavailable session card reuses it where the same words
+/// work outside Hosts. For example, the card has to tell the user where to find the host's menu.
 pub(crate) fn remedy<'a>(
     line: HostSentence,
     host: &HostView,
@@ -732,6 +735,11 @@ pub(crate) fn remedy<'a>(
         } => Some(line.text("Answer the SSH sign-in prompt to continue.")),
         HostStateView::Unreachable { cause, .. } if cause == LOCAL_SUPERVISOR_NOT_RUNNING => {
             Some(line.text("Quit and reopen Farhelm to start the local supervisor."))
+        }
+        HostStateView::Unreachable { .. }
+            if remote_supervisor_stopped(&host.state) && missing_environment(host).is_none() =>
+        {
+            Some(line.text("Choose Update from this host's menu to start it."))
         }
         HostStateView::Unreachable { .. }
         | HostStateView::Connecting { .. }

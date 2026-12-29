@@ -403,7 +403,8 @@ fn a_pushed_exit_ends_a_live_row_and_a_pushed_removal_drops_it(cx: &mut TestAppC
 /// The cause is the one thing a stale row says about why its status is only last-known, and the old table worded each
 /// host state so the user knows whether to wait, update, or fix the host. Retry counts and error text must not reach
 /// it, or the headline would flicker with every attempt. Specified, for each host state (the helm's pinned host list
-/// where it has one): connecting and unreachable read `Waiting for supervisor`; connected `Refreshing session`; an older
+/// where it has one): ordinary retries read `Waiting for supervisor`, a stopped remote Farhelm names
+/// the problem instead of telling the user to wait, connected reads `Refreshing session`; an older
 /// host refused at the handshake `Host needs update` and a newer one `Host is too new`; identity mismatch and unverified,
 /// waiting for a sign-in, needing one, managed by another Farhelm, duplicate, retired, suspended, stopped, suspending,
 /// resuming and deleting each their own words; no host list yet `Checking host`; a failed host list `Host state
@@ -423,6 +424,10 @@ fn each_host_state_names_its_cause() {
     assert_eq!(known(pinned_state(4)), "Host identity mismatch");
     assert_eq!(known(pinned_state(5)), "Host identity unverified");
     let sent = |state: HostStateView| serde_json::to_value(state).unwrap();
+    assert_eq!(
+        known(sent(crate::hosts::tests::remote_down())),
+        "Host isn't running Farhelm"
+    );
     let waiting = HostStateView::Connecting {
         attempt: 1,
         stage: ConnectionStage::WaitingForSignIn,

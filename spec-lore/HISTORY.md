@@ -2807,6 +2807,11 @@ retired: R-976QA
   deleting the host. Delete still asks for confirmation. A failed check, uncertain account access or a pending create
   leaves the ordinary retry advice in place.
 
+- 2026-12-29 (R-08DR0, R-JPHQX) When SSH reaches a host but Farhelm is stopped or missing there, the session card and
+  attention list say so and point to **Update** on entries it accepts. **Unreachable, retrying** and the promise to
+  reconnect told the user to wait even after a remote Mac rebooted, when nothing would start Farhelm until the user
+  chose **Update** (R-6CS4N). Source: plan `host-ssh-error-clarity`.
+
 ## Host setup and provisioning
 
 - 2026-12-26 (R-DS5H8, R-Q8HQG): The maintainer adopted Q4 of

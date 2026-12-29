@@ -196,11 +196,12 @@ pub const RESTART_REGISTRATION_MISSING: &str = "missing";
 
 /// The host-list `cause` for a local row whose supervisor is not running.
 ///
-/// The one unreachable cause a user can fix with a command on the machine they
-/// are already at, so the UI keys both its diagnosis and its manual-start
-/// remedy off exactly this string. Every other unreachable host reports
-/// `"transport-failure"`.
+/// This tag selects the local remedy (R-8E43S).
 pub const LOCAL_SUPERVISOR_NOT_RUNNING: &str = "local-supervisor-not-running";
+
+/// Direct SSH found Farhelm stopped, missing or not executable on an entry
+/// Update accepts. The UI can offer Update without parsing error text.
+pub const REMOTE_SUPERVISOR_STOPPED: &str = "remote-supervisor-stopped";
 
 /// The `code` of the JSON body the helm's device-authentication boundary
 /// answers an unauthenticated request with.

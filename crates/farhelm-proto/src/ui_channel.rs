@@ -1572,14 +1572,11 @@ pub enum HostStateView {
         stage: ConnectionStage,
         last_error: Option<String>,
     },
-    /// The active window is spent; background re-probing continues
-    /// forever, so no user action is required for the host to come back.
+    /// Read the cause to choose a remedy independently of the retry phase (R-HJNNB).
     #[serde(rename = "unreachable-reprobing")]
     Unreachable {
-        /// `"local-supervisor-not-running"` is the one cause the user can
-        /// fix with a command on the machine they are already at, and the
-        /// UI's manual-start hint keys off it. Everything else is
-        /// `"transport-failure"` with the transport's own text beside it.
+        /// The UI offers different remedies for `crate::http::LOCAL_SUPERVISOR_NOT_RUNNING`
+        /// and `crate::http::REMOTE_SUPERVISOR_STOPPED`. Other failures carry the transport error.
         cause: String,
         last_error: String,
     },

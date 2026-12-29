@@ -473,7 +473,7 @@ fn a_failed_update_on_the_local_host_is_offered_again_greyed() {
 /// `update_menu_item_is_disabled_on_the_local_row_and_points_at_the_installer` and the spec case "the local row's
 /// update is greyed out, points at the installer, and sends nothing". Specified: the connected local host is offered
 /// [`Update::Greyed`], on macOS with the installer description, Settings, and no Remove; an SSH host's Update is
-/// [`Update::Available`] with "Install the newer Farhelm version".
+/// [`Update::Available`] even when no upgrade is needed.
 #[test]
 fn the_local_hosts_update_is_greyed_and_points_at_the_installer() {
     let local = host(1, "local", connected());
@@ -492,13 +492,45 @@ fn the_local_hosts_update_is_greyed_and_points_at_the_installer() {
         }
     );
     assert_eq!(
-        Update::Greyed.description(Platform::Mac),
+        Update::Greyed.description(Platform::Mac, &local.state),
         "Run the installer again to update this machine"
     );
     assert_eq!(
-        Update::Available.description(Platform::Mac),
-        "Install the newer Farhelm version"
+        offers(&host(2, "ssh", connected()), None, false).update,
+        Some(Update::Available)
     );
+}
+
+/// Seeing Update shouldn't imply the host is behind. Distinguish recovery, upgrades,
+/// known reinstalls and unknown versions. Even a reinstall can restart the service.
+#[test]
+fn update_describes_what_the_host_needs() {
+    let current = crate::hosts::tests::connected_with(farhelm_proto::BUILD_VERSION, "id", 1);
+    for (state, line) in [
+        (current, "Reinstall Farhelm on this host"),
+        (
+            crate::hosts::tests::connected_with("unknown", "id", 1),
+            "Reinstall Farhelm on this host",
+        ),
+        (
+            crate::session_list::host_rail::tests::old_build(),
+            "Install the newer Farhelm version",
+        ),
+        (skew(1, 2), "Install the newer Farhelm version"),
+        (
+            crate::hosts::tests::remote_down(),
+            "Install and start Farhelm",
+        ),
+        (
+            crate::hosts::tests::connecting(1, None),
+            "Install this version of Farhelm",
+        ),
+    ] {
+        let remote = host(2, "ssh", state);
+        let update = offers(&remote, None, false).update.unwrap();
+        assert_eq!(update.description(Platform::Linux, &remote.state), line);
+        assert!(update.help(Platform::Linux).contains("may restart"));
+    }
 }
 
 /// Why this matters: Linux has no desktop installer, so "run the installer again" pointed a Linux user at nothing; the
@@ -511,7 +543,7 @@ fn the_local_hosts_update_is_greyed_and_points_at_the_installer() {
 #[test]
 fn the_greyed_updates_reason_is_this_platforms_way_to_update() {
     assert_eq!(
-        Update::Greyed.description(Platform::Linux),
+        Update::Greyed.description(Platform::Linux, &connected()),
         "Install a newer Farhelm on this machine to update it"
     );
     assert_eq!(
@@ -524,8 +556,8 @@ fn the_greyed_updates_reason_is_this_platforms_way_to_update() {
     );
     for offered in [Update::Available, Update::CheckForRelease] {
         assert_eq!(
-            offered.description(Platform::Mac),
-            offered.description(Platform::Linux),
+            offered.description(Platform::Mac, &connected()),
+            offered.description(Platform::Linux, &connected()),
             "{offered:?}"
         );
         assert_eq!(
@@ -584,7 +616,7 @@ fn in_the_desktop_app_the_local_hosts_update_checks_for_a_release() {
         );
     }
     assert_eq!(
-        Update::CheckForRelease.description(Platform::Mac),
+        Update::CheckForRelease.description(Platform::Mac, &connected()),
         "Check for a newer Farhelm and install it"
     );
     let failed = run(1, ProvisioningOperation::Update, RunStatus::Failed);
