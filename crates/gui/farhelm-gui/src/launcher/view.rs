@@ -1953,6 +1953,26 @@ impl Launcher {
         }
     }
 
+    /// Replace with and Restart with hold the original folder and host even if the session
+    /// leaves the list. Keep the host name live so the form follows aliases (R-SD8RV).
+    /// Only the form uses this fallback. The notice still names titled sessions only.
+    /// Return the length of the escaped values alone so the explanatory words don't
+    /// count against the same wrapping allowance a titled session gets.
+    fn untitled_source(&self, cx: &App) -> (HostSentence, usize) {
+        let folder = HostText::from_host(self.draft.folder.value().as_str());
+        let mut length = folder.drawn_characters();
+        let mut source = HostSentence::new("launcher-mode-summary").text("untitled session");
+        if length > 0 {
+            source = source.text(" in ").host(&folder);
+        }
+        if let Some(host) = self.chosen_host(cx) {
+            let name = display_name(host);
+            length += name.drawn_characters();
+            source = source.text(" on ").host(&name);
+        }
+        (source, length)
+    }
+
     /// Classify a hidden launcher once, after it has recorded the outcome. A YOLO marker can leave a refusal
     /// instead of a question, and an incomplete template's banner expires even while the form waits (R-REJTJ).
     /// The YOLO and sandbox questions get their inline controls only when the form is shown.
@@ -4414,6 +4434,12 @@ impl Render for Launcher {
             HostSentence::new("launcher-title").text(search::command_title(&self.draft.mode));
         if let Some(source) = self.source_title(cx) {
             title = title.text(" · ").host(&source);
+        } else if matches!(
+            self.draft.mode,
+            Mode::ReplaceWith { .. } | Mode::RestartWith(_)
+        ) {
+            let (source, _) = self.untitled_source(cx);
+            title = title.text(" · ").line(&source.into());
         }
         let (command, guidance, command_anchor) =
             self.command_header(writing && !panel_writing, palette, window, cx);

@@ -76,8 +76,8 @@ the environments-sandbox-sessions and environments-containers parts.
 - R-XF9CS: Restart with opens the launcher in restart mode, editing only launch settings and the conversation before
   resuming.
 - R-2YBBH: Restart with holds launch kind, agent type, host, folder or destination, session name and initial prompt;
-  held agent type, host and folder stay visible. The mode explanation and accessible dialog title name the session when
-  it has a name (R-9JKB8).
+  held agent type, host and folder stay visible. The mode explanation and accessible dialog title identify the session
+  (R-9JKB8).
 - R-JCMPE: A template may repeat a held value as a no-op, but any actual change to a held field is refused without
   applying any edit (comparison rules in detail).
 - R-THAT6: In Restart with, search results and recent setups that set a held field show disabled and never apply, even
@@ -405,9 +405,9 @@ review
 
 ### R-2YBBH: What Restart with holds
 
-The held fields' editing controls are hidden. The explanation below the command field names the session when it has a
-title, and the dialog's accessible title does too (R-9JKB8). The primary action's accessible name includes the held
-agent type, host and folder. Replace with can change the harness, and Clone can change the folder or host.
+The held fields' editing controls are hidden. The explanation below the command field and the dialog's accessible title
+identify the session (R-9JKB8). The primary action's accessible name includes the held agent type, host and folder.
+Replace with can change the harness, and Clone can change the folder or host.
 
 enforced_by: test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::restart_with_holds_its_destination,
 test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::waiting_forms_follow_the_source_title_until_it_disappears,

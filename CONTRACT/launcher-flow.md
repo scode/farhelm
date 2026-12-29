@@ -126,7 +126,8 @@ launcher-composer part, launch templates and quick launch in the templates-quick
   launch is busy, a reopened form keeps its YOLO or billed-sandbox confirmation until cancelled or edited. Its launch
   answers are disabled with Launch's wait message. Cancel works. Once the other launch ends, the answers work again on a
   fresh press. Nothing launches by itself. The notice names the session of the newest form waiting behind it, when one
-  is known, and says how many more wait.
+  is known, and says how many more wait. Open launcher and Dismiss act only on the launch the notice showed when the
+  press began, or do nothing (detail).
 - R-80E9X: Switching to a session on another host does not change a submitted launch's destination.
 - R-AVZ5E: The acted-on session's progress, actions, terminal attachment and row outcome settle as soon as the reply
   arrives.
@@ -617,9 +618,11 @@ A failed or questioned launch the user moved on from waits behind a notice (R-1Z
 of the four actions unavailable: the same action on the same session brings it back; any other of the four opens a fresh
 form, and every waiting form is kept until it is opened or the connection to the helm resets. While another launch is
 busy (R-S5F31) or a host change is in flight (R-0762X), the four actions are unavailable and only the notice brings a
-form back, which cannot launch until that ends. A notice opens the newest form behind it, and dismissing it keeps the
-forms. A launcher a template prepared out of sight also waits behind the notice, as a New form (R-680DB). R-BSNBS says
-when the Cmd+J list stays closed.
+form back, which cannot launch until that ends. A notice shows the newest form behind it. Open launcher opens the form
+shown when the press began, even if another launch has since taken over the notice. It does nothing if that form is gone
+or the notice has changed more than once since the press began. A Dismiss begun on an earlier form leaves the newer
+notice up. Dismissing keeps the forms. A launcher a template prepared out of sight also waits behind the notice, as a
+New form (R-680DB). R-BSNBS says when the Cmd+J list stays closed.
 
 When a waiting form reopened while another launch is busy holds a pending YOLO or billed-sandbox confirmation, the
 confirmation stays visible, its launch-starting answers are disabled with Launch's wait message, and Cancel works. The
@@ -642,6 +645,9 @@ Why: a fresh draft for the same session and action would hide the error the user
 form could replace the wrong session.
 
 enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::open_launcher_keeps_the_form_shown_at_mouse_down,
+test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::dismiss_leaves_a_newer_launch_notice_up,
+test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::open_launcher_ignores_a_press_across_two_changes,
 test:crates/gui/farhelm-gui/src/launcher/entry_tests.rs::new_waits_for_a_pending_launch_and_then_brings_back_its_refusal,
 test:crates/gui/farhelm-gui/src/launcher/entry_tests.rs::clone_brings_back_a_refused_launch_waiting_behind_its_notice,
 test:crates/gui/farhelm-gui/src/launcher/entry_tests.rs::a_waiting_new_form_holds_quick_launches_until_it_is_back,

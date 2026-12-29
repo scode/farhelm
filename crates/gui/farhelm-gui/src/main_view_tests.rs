@@ -136,6 +136,7 @@ fn only_a_fully_successful_download_gets_a_neutral_banner() {
 fn waiting(kind: LaunchNotice) -> Notice {
     Notice::WaitingLaunch(Rc::new(WaitingLaunch {
         kind,
+        form: 1.into(),
         action: if kind == LaunchNotice::ReplacementStarted {
             LaunchAction::Replace
         } else {
@@ -293,6 +294,7 @@ fn waiting_notices_explain_the_next_step() {
         for (name, expected) in [(Some(HostText::from_host("build")), named), (None, unnamed)] {
             let launch = WaitingLaunch {
                 kind,
+                form: 1.into(),
                 action,
                 reason,
                 detail: match (kind, action) {
@@ -484,6 +486,7 @@ fn only_a_new_waiting_form_reveals_the_notice(cx: &mut TestAppContext) {
     cx.simulate_accessibility_activation();
     let launch = |name, more| WaitingLaunch {
         kind: LaunchNotice::NotStarted,
+        form: 1.into(),
         action: LaunchAction::Restart,
         reason: WaitingReason::Refused,
         detail: None,

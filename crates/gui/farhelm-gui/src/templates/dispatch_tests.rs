@@ -1588,6 +1588,7 @@ fn a_sequence_requires_a_presented_warning(cx: &mut TestAppContext) {
     assert!(creates(&mut helm, cx).is_empty());
     assert!(cx.update(|window, cx| launcher::launch::open_behind(
         notices::LaunchNotice::NotStarted,
+        notices::waiting_launch(cx).expect("waiting New").form,
         window,
         cx
     )));

@@ -9,6 +9,10 @@ where a later entry describes one of those decisions at more length, it repeats 
 
 ## Maintainer-confirmed decisions
 
+- 2026-12-28 (R-9JKB8, R-G2CDR): the maintainer chose to identify an untitled original session by folder and host, and
+  to have Open launcher and Dismiss act on the failed launch shown when the press began. Before, a newer failure could
+  take over the notice under a held click. Source: triage outcome `trailing-shared-replace-notice-changes-target.md`.
+
 - 2026-12-28 (R-MVW5B): the maintainer chose to keep the warning in view while a Replace question is answered, so bulk
   Restart/Replace gets the fixed summary that the 2026-12-26 decision gave bulk Delete and Stop. It also counts sessions
   that lose unsent text. Source: triage outcome `trailing-bulk-replace-warning-below-fold.md`.

@@ -13,10 +13,6 @@ consequences.
 
 ## Highest priority: security or data loss
 
-- [`trailing-shared-replace-notice-changes-target.md`](trailing-shared-replace-notice-changes-target.md) — If a second
-  replacement fails before you click Open launcher, the button can bring back that newer form. An untitled session can
-  still leave it unclear which session will be deleted.
-
 - [`rename-reverts-status-loss.md`](rename-reverts-status-loss.md) — With Skip enabled, a late rename reply can let
   Delete stop a running agent without the required question after Farhelm loses its status.
 
