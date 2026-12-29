@@ -4,7 +4,6 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 
 - [in-flight 44bc83] `claude-conversation.md` — Use Claude Code in the Farhelm agent pane.
 - [complete] `idle-chat-stop-reject-message.md` — Reject incoming chat messages once Stop passes its idle check.
-- [landing 8b91eb] `reboot-during-chat-catch-up.md` — Save queued chat messages for reboot recovery as soon as a reconnecting session receives them.
 - [complete] `voice-upload-in-prompt-history.md` — Keep a voice recording on the saved-recording bar when its owning draft moved into prompt history before upload finished.
 - [complete] `ime-cancel-upload-returned-clear.md` — Keep returned /clear messages literal when an upload finishes during IME composition.
 - [in-flight b3d419] `host-takeover-mid-clear-hold.md` — Return /clear-held chat prompts as unsent drafts when another Farhelm installation takes over a host.

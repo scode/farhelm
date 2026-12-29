@@ -31,3 +31,4 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`rename-preserves-status-loss`](reports/rename-preserves-status-loss.report.md) landed 2026-12-29 in #7274: Preserve the permanent status-loss mark across late rename replies.
 - [`trash-delete-all-snapshot`](reports/trash-delete-all-snapshot.report.md) landed 2026-12-29 in #7271: Bind Trash Delete all controls to their presented checkout batches.
 - [`cross-project-sandbox-name`](reports/cross-project-sandbox-name.report.md) landed 2026-12-29 in #7277: Lengthen generated Tensorlake sandbox name suffixes from 4 to 12 hex characters.
+- [`reboot-during-chat-catch-up`](reports/reboot-during-chat-catch-up.report.md) landed 2026-12-29 in #7272: Save queued chat messages for reboot recovery as soon as a reconnecting session receives them.
