@@ -9,6 +9,10 @@ where a later entry describes one of those decisions at more length, it repeats 
 
 ## Maintainer-confirmed decisions
 
+- 2026-12-28 (R-22S1P, R-3J7J9): the maintainer accepted that quitting while Farhelm is behind on incoming audio can
+  lose more than the last second. Every other ending except Cancel keeps audio already received. Source: triage outcome
+  `trailing-interrupted-microphone-buffer-loss.md` and its planning page.
+
 - 2026-12-28 (R-4B1FS, R-T6SEX) The maintainer chose to keep restarting a waiting failed session whose row isn't listed,
   even if it was restarted and failed again meanwhile. Source: triage outcome
   `trailing-filtered-restart-forgets-run-change.md`.

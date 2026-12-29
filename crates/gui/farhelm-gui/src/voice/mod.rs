@@ -80,7 +80,7 @@ pub fn events(cx: &App) -> (VoiceEvents, async_channel::Receiver<VoiceEvent>) {
 pub enum VoiceEvent {
     Ready,
     /// Audio since the last delivery, about every 100 ms while recording.
-    /// Whatever arrived this way is safe from a later failure or crash.
+    /// A microphone failure preserves these. Quit or a crash can lose what isn't saved yet.
     Samples(Vec<i16>),
     /// `samples` is only what [VoiceEvent::Samples] hasn't delivered yet.
     /// A stop during opening can return none at all. A device switch may
@@ -96,7 +96,7 @@ pub enum VoiceEvent {
 }
 
 /// Dropping the handle cancels capture, including a pending permission request.
-/// Discard the receiver with it so already queued events can't reach a new prompt.
+/// Collect queued audio before dropping the receiver on interruption. Cancel discards it.
 pub trait Recording {
     /// Ask for the last samples and keep the handle alive until Finished or Failed.
     fn stop(&self);
@@ -124,7 +124,7 @@ pub trait VoiceRecorder {
         events: VoiceEvents,
     ) -> Result<Box<dyn Recording>, String>;
 
-    /// Stop without waiting for audio teardown. What was already delivered is
+    /// Stop without waiting for teardown. Only what reached disk is
     /// saved, and the next start offers it. GPUI may exit without
     /// dropping the recording handle and gives all quit handlers 200 ms total.
     fn quit(&self);

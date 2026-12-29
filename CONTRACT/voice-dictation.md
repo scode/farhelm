@@ -324,8 +324,8 @@ Discard acts at once. The later clicks of a double-click press no Discard, Conti
 including after Continue. A fresh first click acts immediately.
 
 Keep the copy private to the user, without an expiry or a total limit. An automatic limit would throw speech away.
-Quitting or a crash may lose about the last second, and a power loss more (accepted). If the disk can't take the
-recording, go on in memory and say that quitting loses it.
+Quitting or a crash may lose about the last second, or more if Farhelm has fallen behind on incoming audio, and a power
+loss more (accepted). If the disk can't take the recording, go on in memory and say that quitting loses it.
 
 A later start has only what was saved. If Farhelm closed before the recording stopped, or a part couldn't be saved, the
 bar and the window notice (also the one for a session that is gone) say plainly that the end or a part may be missing. A

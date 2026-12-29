@@ -50,10 +50,6 @@ consequences.
   investigation. A retry after restoring a backup might lose a restarted session if the supervisor could not settle the
   original create request. Actual replacement has not been established.
 
-- [`trailing-interrupted-microphone-buffer-loss.md`](trailing-interrupted-microphone-buffer-loss.md) — Switching
-  sessions with a busy window can leave a saved recording missing several words or no recording at all. A later Send has
-  no way to recover them.
-
 - [`trailing-saved-take-hides-quit-warning.md`](trailing-saved-take-hides-quit-warning.md) — If the disk fills after one
   saved take, the session can show two recordings and only the first one's saved status. Quitting loses the other
   without the promised warning.

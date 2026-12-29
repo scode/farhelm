@@ -84999,3 +84999,22 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   running out) in a menu at the window's bottom edge. R-2805S says so for the marked menu.
 - Execution: change `kqrqxnluvwlvtlqppuwrtzyznyqzzprw`, bookmark `plan/ignore-stray-clicks/03-closing-marked-menu`,
   [#7229](https://github.com/scode/farhelm/pull/7229/changes).
+
+## trailing-interrupted-microphone-buffer-loss.md
+
+- Outcome: `fix code`
+- Assessment: The user dictates while the app is busy and then switches sessions. Audio that the app has received but
+  not yet processed is dropped, so the kept recording lacks its last words, or there is no recording at all. Confirmed.
+  The loss is as long as the app is behind. Checked on main (`18aa078e2`) by reading the code (`voice/controller.rs`,
+  `stop_and_keep` and its siblings; the queue in `voice/mod.rs` is unbounded and drained only by a GUI task), not
+  reproduced. R-22S1P (`crates/gui/farhelm-gui/src/voice/CONTRACT.md`): "Only cancellation discards audio already
+  received". Bucket: `highest`.
+- Decision: Recorded on 2026-12-28 without asking, under `review_feedback_queue/.agents/triage.md`, "Preparing each
+  item": a rule states the behavior, the code contradicts it, and the fix follows. The page listed it, and the
+  maintainer did not object.
+- Completion criteria: On every ending except Cancel, audio already received goes into the recording it belongs to
+  before that is kept or uploaded, never into a later one. A test sends samples and interrupts before the GUI task runs.
+  If this takes more than about 100 lines of diff (code, tests and docs, without this file, the queue removal and the
+  changelog fragment), block and bring it back.
+- Execution: change `lylnupwnppxlklqzkurxknpqomkyvrup`, bookmark `plan/protect-dictated-speech/01-keep-queued-audio`,
+  [#7218](https://github.com/scode/farhelm/pull/7218/changes).

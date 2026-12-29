@@ -423,6 +423,7 @@ struct Outage {
 
 struct Stream {
     handle: Box<dyn Recording>,
+    queued: async_channel::Receiver<VoiceEvent>,
     _events: Task<()>,
 }
 
@@ -878,8 +879,7 @@ pub(crate) fn draining(cx: &App) -> bool {
 /// the deadline cancels the callback even if a later recording uses the
 /// same surface. The wait can also span a change of stream serial.
 ///
-/// `expired` gets the capture and has to end it. Dropping its stream makes any
-/// later answer from the recorder meaningless.
+/// After closing the stream and collecting its audio, hand the capture to `expired` to end it.
 fn wait_deadline(
     limit: Duration,
     expired: fn(&mut Controller, Capture, &mut Context<Controller>),
@@ -888,7 +888,8 @@ fn wait_deadline(
     let owner = cx.weak_entity();
     ticker::after(limit, cx, move |cx| {
         let _ = owner.update(cx, |state, cx| {
-            if let Some(capture) = state.capture.take() {
+            if let Some(mut capture) = state.capture.take() {
+                capture.collect(cx);
                 expired(state, capture, cx);
             }
         });
@@ -896,6 +897,26 @@ fn wait_deadline(
 }
 
 impl Capture {
+    /// Close before draining so a racing send either joins this recording or fails. The GUI task
+    /// never yields between receiving and handling a buffer. A queued failure bars upload (R-D30DP).
+    fn collect(&mut self, cx: &mut App) -> Option<Stopped> {
+        use VoiceEvent::{Failed, Finished, Ready, Samples};
+        let stream = self.stream.take()?;
+        let sender_gone = !stream.queued.close();
+        while let Ok(event) = stream.queued.try_recv() {
+            match event {
+                Samples(samples) => self.hear(samples, cx),
+                Finished { samples, .. } => {
+                    self.hear(samples, cx);
+                    return None;
+                }
+                Failed(reason) => return Some(Stopped::Microphone(reason)),
+                Ready => {}
+            }
+        }
+        sender_gone.then(|| Stopped::Microphone("Microphone stopped. Try recording again.".into()))
+    }
+
     /// Hand audio to the holder at once. Nothing redraws for it.
     fn hear(&mut self, samples: Vec<i16>, cx: &mut App) {
         if samples.is_empty() {
@@ -961,7 +982,10 @@ impl Controller {
     /// before any view can take its queue apart (R-6YTCT).
     pub(crate) fn retire(&mut self, cx: &mut Context<Self>) {
         recordings::cut_uploads(cx);
-        let capture = std::mem::take(self).capture;
+        let mut capture = std::mem::take(self).capture;
+        if let Some(capture) = &mut capture {
+            capture.collect(cx);
+        }
         if let Some(id) = capture.and_then(|capture| capture.recording) {
             recordings::keep(id, Stopped::Disconnected, cx);
         }
@@ -974,7 +998,8 @@ impl Controller {
     ///
     /// Without audio there is no recording to carry the reason. Then only a
     /// lost connection needs a notice: the user caused or can see the rest.
-    fn stop_and_keep(&mut self, capture: Capture, why: Stopped, cx: &mut Context<Self>) {
+    fn stop_and_keep(&mut self, mut capture: Capture, why: Stopped, cx: &mut Context<Self>) {
+        let failure = capture.collect(cx);
         let target = capture.status.target;
         redraw(target, cx);
         let Capture {
@@ -985,8 +1010,10 @@ impl Controller {
         } = capture;
         let why = if destination.suspended(cx) {
             Stopped::Suspended
-        } else {
+        } else if matches!(why, Stopped::Disconnected | Stopped::Suspended) {
             why
+        } else {
+            failure.unwrap_or(why)
         };
         // The user had already sent it, so what was heard still goes to the host. A lost connection has nowhere to
         // upload to, and keeps the recording like a failed microphone does (R-D30DP).
@@ -1145,7 +1172,7 @@ impl Controller {
     fn never_ready(&mut self, capture: Capture, cx: &mut Context<Self>) {
         redraw(capture.status.target, cx);
         let recording = capture.recording;
-        // Release the activity hold and the native stream before posting.
+        // Release the activity hold before posting.
         drop(capture);
         let message = if let Some(id) = recording {
             recordings::keep(id, Stopped::NotReady, cx);
@@ -1229,6 +1256,7 @@ impl Controller {
         self.serial += 1;
         let serial = self.serial;
         status.stream = serial;
+        let queued = rx.clone();
         let events = cx.spawn(async move |owner, cx| {
             loop {
                 let event = rx.recv().await.unwrap_or_else(|_| {
@@ -1274,6 +1302,7 @@ impl Controller {
         });
         capture.stream = Some(Stream {
             handle,
+            queued,
             _events: events,
         });
         redraw(status.target, cx);

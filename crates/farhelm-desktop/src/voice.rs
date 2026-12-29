@@ -89,8 +89,8 @@ mod capture {
         }
     }
 
-    /// How often the GUI gets what was heard. It saves each delivery, so this
-    /// is also the most that a quit or a crash can cost here. An unplugged
+    /// How often the GUI gets what was heard. This bounds only the audio
+    /// still on the worker at Quit (R-37E83). An unplugged
     /// microphone costs nothing: the rest is delivered before the error.
     #[cfg(target_os = "macos")]
     pub(super) const HANDOVER: std::time::Duration = std::time::Duration::from_millis(100);
