@@ -33,8 +33,9 @@ cut off. It also covers when the desktop asks before quitting and what happens t
 **Paste via file upload**
 
 - R-E2PP7: **Paste via file upload** also uploads plain text as a temporary attachment with the exact UTF-8 bytes, named
-  `pasted-<n>.txt` (numbered with pasted images), and inserts the host path instead of the text (a chip, in a directly
-  integrated agent's session; shown instead when R-FSQB0 says so).
+  `pasted-<n>.txt`, and inserts the host path instead of the text (a chip in a directly integrated agent's session,
+  shown instead when R-FSQB0 says so). Each terminal or chat numbers pasted text and images together across session
+  switches until the window reconnects to the helm or the app restarts.
 - R-MV5XQ: Paste via file upload is Shift+Cmd+V on macOS and Ctrl+Alt+V on Linux; it works from a focused terminal or
   directly integrated agent's surface, never reaches the program, and uploads once while held.
 - R-Q3Z6C: The Mac app's Edit menu lists **Paste via File Upload**, enabled only while a terminal or a directly
@@ -187,7 +188,11 @@ Follow ordinary paste rules except for plain text. Upload its exact UTF-8 bytes 
 (R-80P3Q) named `pasted-<n>.txt`, numbered with pasted images. Inserting the path keeps large blocks of text from
 reaching the agent as typing.
 
-enforced_by:
+Each terminal or chat has its own numbers. They continue when the user leaves the session and comes back, and start over
+when the window reconnects to the helm or the app restarts.
+
+enforced_by: test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_remounted_chat_continues_numbering_pasted_images,
+test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::paste_numbers_survive_remount_and_reset_with_the_ui_session,
 test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::the_chord_uploads_clipboard_text_once_and_types_its_path_instead,
 test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::an_upload_shows_its_path_instead_of_typing_it_to_a_waiting_agent
 

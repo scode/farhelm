@@ -483,7 +483,7 @@ use crate::actions::{self, THIS_PLATFORM};
 use crate::assets::TERMINAL_FONT;
 use crate::components::{
     Button, HoverHelp, PasteTarget, Ring, Role, SCROLLBAR_WIDTH, Scrollbar, ScrollbarEvent,
-    ScrollbarLines, Spinner, TextInput, TextInputEvent, TextInputState, Tier, Vertical,
+    ScrollbarLines, Spinner, StatusMark, TextInput, TextInputEvent, TextInputState, Tier, Vertical,
     activate_on_click, scroll_from_controls, scroll_handle, scroll_page_beside, scroll_stop,
     scroll_stop_on, split_scroll_stop_on, with_hover_help, write_clipboard,
 };
@@ -2812,8 +2812,8 @@ struct Composer {
     state: TextInputState,
     /// Replace can restore a history walk's draft from an operation notification with no window of its own.
     window: AnyWindowHandle,
-    /// Kit asks for a redraw even if told the same cap again.
-    max_rows: usize,
+    /// None until the first fit. Kit asks for a redraw even if told the same cap again.
+    max_rows: Option<usize>,
     /// Whether there's room to keep the menu's minimum height above a permission request.
     room_for_menu: bool,
     /// Whether the draft can keep its position when an approval arrives.
@@ -11929,17 +11929,19 @@ impl DirectAgentView {
                     view.submit(window, cx);
                 }
             });
-            // Remounting keeps the draft's meaning even though it closes the menu.
+            // Restore the draft without an edit that would open the slash menu. Give Kit the
+            // end selection before its first layout so it scrolls that row into view.
             if let Some(draft) = drafts::prompt(&self.target.session, cx) {
                 self.show_draft(draft);
-                state.set_text(self.slash.draft.text.clone(), window, cx);
+                let text = &self.slash.draft.text;
+                state.replace_prompt(text.clone(), end_caret(text), window, cx);
             }
             // The first draw can come after the agent closed or partway through Replace.
             state.set_read_only(self.editor_locked(cx), cx);
             self.composer = Some(Composer {
                 state,
                 window: window.window_handle(),
-                max_rows: TextInputState::COMPOSER_MAX_ROWS,
+                max_rows: None,
                 room_for_menu: true,
                 room_for_padding: false,
                 _events: Subscription::join(Subscription::join(edits, movement), enter),
@@ -12201,9 +12203,14 @@ impl DirectAgentView {
         let max_rows = rows
             .saturating_sub(lines)
             .clamp(1, TextInputState::COMPOSER_MAX_ROWS);
-        if composer.max_rows != max_rows {
-            composer.max_rows = max_rows;
+        let previous = composer.max_rows.replace(max_rows);
+        if previous.unwrap_or(TextInputState::COMPOSER_MAX_ROWS) != max_rows {
             composer.state.set_composer_max_rows(max_rows, cx);
+        }
+        // The first fit can shrink the editor while the session filter has focus.
+        // Kit only follows the caret on resize with focus. Later fits must respect manual scrolling.
+        if previous.is_none() {
+            composer.state.reveal_prompt_row(cx);
         }
     }
 
@@ -12232,7 +12239,8 @@ impl DirectAgentView {
 
     /// Leave room for the editor and its warnings even when the chips wrap to 32 rows (R-1S9PD). The buttons are
     /// the list's tab stops. Tab reveals the button it reaches and the page keys scroll the list from there.
-    /// Keep those stops during Replace. With no way to remove an attachment, none of them discards writing.
+    /// In an editable or closed draft only the × removes a chip. During Replace the whole
+    /// chip takes that button's place in the Tab order, with removal unavailable.
     fn chip_list(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let buttons: Vec<_> = if self.closed().is_some()
             && let Some(walk) = &self.history
@@ -12252,65 +12260,89 @@ impl DirectAgentView {
             return None;
         }
         let scroll = scroll_handle(format!("{CHIPS_ID}-scroll"), window, cx);
-        // Measure the escaped spelling at the compact button's text size (R-44AXK). The chip's width
-        // includes both 8 px pads, the borders and, when removable, the gap and × outside the ellipsis.
+        // Size each chip once (R-44AXK). Both compact buttons have 8 px pads and a border
+        // on each side. Keep the × outside the ellipsis even at the 320 px pane floor.
         let locked = self.replace_locked(cx);
-        let measure = |text| compact_width(window, text);
-        let controls = px(2. * (8. + 1.))
-            + if locked {
-                px(0.)
-            } else {
-                px(4.) + measure("×".into())
-            };
+        let padding = px(2. * (8. + 1.));
+        let remove_width = padding + compact_width(window, "×".into());
         let chips = buttons.into_iter().map(|(id, name)| {
             let label =
                 HostSentence::new(ElementId::named_usize("direct-agent-chip-label", id)).host(name);
-            let view = cx.weak_entity();
-            let width = measure(label.accessible_name()).min(px(224.));
+            let width = compact_width(window, label.accessible_name()).min(px(224.));
             let words = HostSentence::new(ElementId::named_usize("direct-agent-chip-name", id));
-            let (words, help) = if locked {
-                let help = "Can't remove attachments during Replace.";
-                (
-                    words.text("Attachment ").host(name).text(". ").text(help),
-                    help,
+            let button_id = format!("{CHIP_ID}-{id}");
+            if locked {
+                // The one busy button is still the keyboard's way into the scrolling list.
+                let words = words
+                    .text("Attachment ")
+                    .host(name)
+                    .text(". Can't remove attachments during Replace.");
+                let button = Button::new(
+                    button_id,
+                    words.accessible_name(),
+                    HoverHelp::paragraphs([words]),
+                    Role::Button,
                 )
-            } else {
-                (
-                    words.text("Remove attachment ").host(name),
-                    "Remove attachment from the next prompt",
+                .busy(true)
+                .discards(false)
+                .on_dark(true)
+                .content(
+                    div()
+                        .flex_none()
+                        .w(width)
+                        .truncate()
+                        .child(label.named_by_parent()),
                 )
-            };
+                .tier(Tier::Neutral)
+                .compact();
+                return div().flex_none().w(width + padding).child(button);
+            }
+
+            // The name is a hover target in its own right. Only the adjacent × can remove it.
+            let inset = px(6.);
+            let name_width = width + inset * 2.;
+            let mark = StatusMark::new(
+                format!("{CHIP_ID}-file-{id}"),
+                label.accessible_name(),
+                HoverHelp::paragraphs([words.host(name)]),
+                Role::Label,
+                "",
+            )
+            .ink(theme::DARK.fg_0)
+            .content(label.named_by_parent())
+            .described(false)
+            .truncate();
+            let view = cx.weak_entity();
             let button = Button::new(
-                format!("{CHIP_ID}-{id}"),
-                words.accessible_name(),
-                HoverHelp::tooltip(help),
+                button_id,
+                HostSentence::new(ElementId::named_usize("direct-agent-chip-remove", id))
+                    .text("Remove attachment ")
+                    .host(name)
+                    .accessible_name(),
+                HoverHelp::tooltip("Remove attachment from the next prompt"),
                 Role::Button,
             )
-            .busy(locked)
             // Removing a chip edits the kept draft, even on the closed line.
             // Only the live history walk shows a recalled copy instead.
-            .discards(!locked && (self.history.is_none() || self.closed().is_some()))
-            // Leave the × visible even at the pane's 320 px floor, with room for the gutter and button padding.
+            .discards(self.history.is_none() || self.closed().is_some())
             .on_dark(true)
-            .content(
-                div()
-                    .flex()
-                    .gap(px(4.))
-                    .child(
-                        div()
-                            .flex_none()
-                            .w(width)
-                            .truncate()
-                            .child(label.named_by_parent()),
-                    )
-                    .when(!locked, |label| label.child("×")),
-            )
+            .content("×")
             .tier(Tier::Neutral)
             .compact()
             .on_click(move |_, _, cx| {
                 let _ = view.update(cx, |view, cx| view.remove_chip(id, cx));
             });
-            div().flex_none().w(width + controls).child(button)
+            div()
+                .flex_none()
+                .flex()
+                .items_center()
+                .rounded(theme::metrics::RADIUS_SM)
+                .bg(theme::color(theme::DARK.bg_2))
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .line_height(px(17.))
+                .w(name_width + remove_width)
+                .child(div().flex_none().w(name_width).px(inset).child(mark))
+                .child(div().flex_none().w(remove_width).child(button))
         });
         // A compact button takes a 17 px line, 2 px padding and a border on each side. While a request
         // is up, leave room for its answers and the editor even at the largest terminal size.

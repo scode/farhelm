@@ -87,9 +87,9 @@ use crate::voice::recordings::{self, RecordingId};
 ///
 /// GPUI hands a pasted image over as bytes and a format, with no file name behind it, so every pasted image gets a
 /// generated name, and so does text, which never had one. The old app's test of whether a browser-made `image.png` was
-/// really a fresh screenshot does not come back: there is no name to judge. Uniqueness is not this name's job: the
-/// counter is per terminal, so two terminals can both paste `pasted-1.png`, and the supervisor publishes the second
-/// under another name.
+/// really a fresh screenshot does not come back: there is no name to judge. The counter belongs to
+/// the UI session so each terminal or chat keeps its place across view remounts. Two targets can both offer
+/// `pasted-1.png`. Treat the name as a suggestion (R-YWXPG).
 const GENERATED_NAME_PREFIX: &str = "pasted-";
 
 /// What is typed after each host path: one space, so a second attachment's path never fuses onto the first's, and the
@@ -905,12 +905,16 @@ pub(crate) struct UploadTarget {
 
 /// The UI session owns each queue only while it has ordinary files. Recordings have their own holder.
 #[derive(Default)]
-pub(crate) struct SessionUploads(HashMap<UploadTarget, Entity<Attachments>>);
+pub(crate) struct SessionUploads {
+    queues: HashMap<UploadTarget, Entity<Attachments>>,
+    /// Remember idle targets without keeping their queues alive or reporting them as active uploads.
+    pasted: HashMap<UploadTarget, u64>,
+}
 
 impl SessionUploads {
     /// End even the queues whose views are long gone. Called after voice has taken its recordings back.
     pub(crate) fn retire(self, cx: &mut App) {
-        for queue in self.0.into_values() {
+        for queue in self.queues.into_values() {
             queue.update(cx, |queue, cx| queue.hand_over(cx));
         }
     }
@@ -924,14 +928,14 @@ pub(crate) fn active_targets(cx: &App) -> Vec<UploadTarget> {
     let Some(session) = connection.read(cx).session() else {
         return Vec::new();
     };
-    session.read(cx).uploads.0.keys().cloned().collect()
+    session.read(cx).uploads.queues.keys().cloned().collect()
 }
 
 /// Look up an upload without making a new queue or mounting its view.
 fn active_queue(target: &UploadTarget, cx: &App) -> Option<Entity<Attachments>> {
     let connection = session::connection(cx)?;
     let session = connection.read(cx).session()?;
-    session.read(cx).uploads.0.get(target).cloned()
+    session.read(cx).uploads.queues.get(target).cloned()
 }
 
 /// A filter can hide the row even after a chat has started uploading. Its queue still knows
@@ -968,8 +972,6 @@ pub(crate) struct Attachments {
     shown: bool,
     /// Where uploads go: the UI session's transfers, `None` only without a helm client ([`NO_HELM_CLIENT`]).
     transfers: Option<Transfers>,
-    /// Pasted images and text share a counter. Recordings have their own sequence.
-    pasted: u64,
     recordings: u64,
     queue: VecDeque<Queued>,
     /// The upload in flight.
@@ -1085,7 +1087,7 @@ impl Attachments {
         takes_carried: bool,
         cx: &mut App,
     ) -> Entity<Self> {
-        if let Some(queue) = session.read(cx).uploads.0.get(&target).cloned() {
+        if let Some(queue) = session.read(cx).uploads.queues.get(&target).cloned() {
             if queue.read(cx).kind == kind {
                 return queue;
             }
@@ -1126,7 +1128,6 @@ impl Attachments {
             attached_view: None,
             shown: false,
             transfers: session.read(cx).transfers().cloned(),
-            pasted: 0,
             recordings: 0,
             queue: VecDeque::new(),
             running: None,
@@ -1213,7 +1214,7 @@ impl Attachments {
         if std::mem::take(&mut self.registered) {
             let _ = self
                 .owner
-                .update(cx, |owner, _| owner.uploads.0.remove(&self.target));
+                .update(cx, |owner, _| owner.uploads.queues.remove(&self.target));
             // A failed upload can leave no view or draft to retire the filtered
             // session's name. Let any successful Uploaded event reach its editor
             // first, and never prune a new UI session's copy after a reset.
@@ -1284,6 +1285,18 @@ impl Attachments {
         }
     }
 
+    /// Images and text share a sequence in offer order, even if the upload later fails.
+    /// A stale view whose UI session is gone cannot reserve a name in its replacement.
+    fn paste_name(&self, extension: &str, cx: &mut App) -> Option<String> {
+        self.owner
+            .update(cx, |owner, _| {
+                let number = owner.uploads.pasted.entry(self.target.clone()).or_default();
+                *number += 1;
+                format!("{GENERATED_NAME_PREFIX}{number}.{extension}")
+            })
+            .ok()
+    }
+
     /// Queue a recording, paste or drop behind earlier uploads. The new offer replaces earlier failures only once one
     /// of its items is uploaded ([`Self::supersede`]). A shown path stays until dismissed (R-FSQB0). A path that
     /// isn't valid UTF-8 is refused here, by name, and the other items go on (R-039HR). A directory is found later
@@ -1335,12 +1348,11 @@ impl Attachments {
                     }
                 }
                 Offered::Image(image) => {
-                    self.pasted += 1;
-                    let filename = format!(
-                        "{GENERATED_NAME_PREFIX}{}.{}",
-                        self.pasted,
-                        image_extension_for(image.format.mime_type())
-                    );
+                    let Some(filename) =
+                        self.paste_name(&image_extension_for(image.format.mime_type()), cx)
+                    else {
+                        return;
+                    };
                     Queued {
                         history: None,
                         name: HostText::from_host(filename.clone()),
@@ -1351,10 +1363,9 @@ impl Attachments {
                     }
                 }
                 Offered::Text(text) => {
-                    // The same counter as images, so a terminal never offers two generated names with one number,
-                    // whichever kind came first.
-                    self.pasted += 1;
-                    let filename = format!("{GENERATED_NAME_PREFIX}{}.txt", self.pasted);
+                    let Some(filename) = self.paste_name("txt", cx) else {
+                        return;
+                    };
                     Queued {
                         history: None,
                         name: HostText::from_host(filename.clone()),
@@ -1394,7 +1405,7 @@ impl Attachments {
             if !self.registered && queued.source.recording().is_none() {
                 let queue = cx.entity();
                 let _ = self.owner.update(cx, |owner, _| {
-                    owner.uploads.0.insert(self.target.clone(), queue);
+                    owner.uploads.queues.insert(self.target.clone(), queue);
                     self.registered = true;
                 });
             }

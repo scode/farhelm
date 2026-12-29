@@ -13699,6 +13699,8 @@ fn a_cut_off_recording_survives_handback_and_remount(cx: &mut TestAppContext) {
     h.attach(snapshot(Vec::new(), None, Vec::new()));
     h.choose();
     assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("Read"));
+    assert!(h.editor_focused());
+    keys(h.cx, "left left left left");
     h.type_in("é");
     keys(h.cx, "enter");
     assert_eq!(
@@ -13964,6 +13966,11 @@ impl Harness<'_> {
     /// Hold the one request the serial uploader made since the last answer. Checking the source at each step
     /// catches an extra file even if it would have landed on a full draft and made no chip.
     fn upload(&mut self, expected: UploadSource) -> FakeAnswer<String> {
+        self.upload_with_name(expected).1
+    }
+
+    /// Read the proposed filename before the host can rename the file to avoid a collision.
+    fn upload_with_name(&mut self, expected: UploadSource) -> (String, FakeAnswer<String>) {
         let mut uploads = self.transfers.take();
         let lines = self.read(|view, cx| view.attachment_lines(cx));
         assert_eq!(
@@ -13975,13 +13982,13 @@ impl Harness<'_> {
             session,
             source,
             answer,
-            ..
+            filename,
         } = uploads.remove(0)
         else {
             panic!("expected an upload");
         };
         assert_eq!((session.as_str(), source), ("s1", expected));
-        answer
+        (filename, answer)
     }
 
     /// Drop `path` on the surface, as a file manager does, and leave whatever that started to the test.
@@ -14776,6 +14783,55 @@ fn a_remounted_view_opens_on_the_kept_draft(cx: &mut TestAppContext) {
         h.read(|view, cx| view.draft(cx)),
         Some("half a thought".into())
     );
+}
+
+/// A new editor must be ready to continue the draft immediately. A remembered byte offset
+/// in the middle, or a fresh editor's default position, would put the next words in the wrong place.
+#[gpui::test]
+fn typing_after_remount_appends_to_the_restored_draft(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(Vec::new(), None, Vec::new()));
+    h.choose();
+    for text in ["one café", "one café and\ntwo more"] {
+        assert!(h.editor_focused());
+        h.type_in(text);
+        keys(h.cx, "left");
+        assert_eq!(h.draft_text(), text);
+        h.show_other_session("s2");
+        h.remount();
+        h.attach(snapshot(Vec::new(), None, Vec::new()));
+        h.choose();
+        assert!(h.editor_focused());
+        assert_eq!(h.draft_text(), text);
+        h.type_in(" please");
+        assert_eq!(h.draft_text(), format!("{text} please"));
+        keys(h.cx, "ctrl-c");
+        assert_eq!(h.draft_text(), "");
+    }
+}
+
+/// Before the user types, the last row of a restored draft must already be visible.
+/// Typing would itself scroll the editor, masking a missed reveal on its first layout.
+#[test]
+fn remount_reveals_the_end_of_a_long_draft() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        let text = "/mo\n".repeat(50) + "last line";
+        h.resize(420.);
+        h.remount_with_chips(&text, 0);
+        h.attach(snapshot(Vec::new(), None, Vec::new()));
+        h.present();
+        assert!(!h.editor_focused(), "the first fit cannot rely on focus");
+        assert!(!h.menu_open());
+        h.read(|view, cx| {
+            let editor = view.composer_state().unwrap();
+            let (row, rows) = editor.caret_visual_row(cx);
+            assert!(rows > crate::components::TextInputState::COMPOSER_MAX_ROWS);
+            assert_eq!(row + 1, rows);
+            assert_eq!(editor.selected_range(cx), text.len()..text.len());
+            editor.check_prompt_caret_for_test(cx);
+        });
+    });
 }
 
 // ---- Answer keys and an input method -------------------------------------------------------------------------------
@@ -17119,6 +17175,15 @@ impl Harness<'_> {
                 )
             })
             .collect();
+        self.remount_with_files(text, attachments);
+    }
+
+    /// Keep the original filename independent of the host path, just as the uploader does.
+    fn remount_with_files(
+        &mut self,
+        text: &str,
+        attachments: Vec<(crate::host_text::HostText, String)>,
+    ) {
         self.cx.update(|_, cx| {
             crate::drafts::keep_prompt(
                 "s1",
@@ -17478,6 +17543,45 @@ fn a_file_or_image_another_program_holds_pastes_as_a_chip(cx: &mut TestAppContex
         h.read(|view, cx| view.draft(cx)).as_deref(),
         Some(""),
         "the image pasted no text"
+    );
+}
+
+/// A session switch can drop the chat view. The second paste must still get pasted-2.png.
+/// Check the names the app actually proposes. The host can rename the upload independently.
+#[gpui::test]
+fn a_remounted_chat_continues_numbering_pasted_images(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(Vec::new(), None, Vec::new()));
+    h.choose();
+    for n in 1..=2 {
+        if n == 2 {
+            h.show_other_session("s2");
+            h.remount();
+            h.attach(snapshot(Vec::new(), None, Vec::new()));
+            h.choose();
+            assert_eq!(h.read(|view, _| view.chips()), ["/srv/up/1.png"]);
+        }
+        assert!(h.editor_focused());
+        let png = Image::from_bytes(ImageFormat::Png, b"png bytes".to_vec());
+        h.cx.simulate_foreign_clipboard(ClipboardItem {
+            entries: vec![ClipboardEntry::Image(png)],
+        });
+        h.paste_arriving(1);
+        let (filename, answer) = h.upload_with_name(UploadSource::Bytes(b"png bytes".to_vec()));
+        assert_eq!(filename, format!("pasted-{n}.png"));
+        answer.answer(Ok(format!("/srv/up/{n}.png")));
+        settle(h.cx);
+        h.assert_uploads_done();
+    }
+    assert_eq!(
+        h.read(|view, _| view.chips()),
+        ["/srv/up/1.png", "/srv/up/2.png"]
+    );
+    assert!(
+        h.painted()
+            .1
+            .iter()
+            .any(|label| label == "Remove attachment pasted-2.png")
     );
 }
 
@@ -24165,8 +24269,7 @@ fn a_restored_draft_and_a_history_walk_do_not_open_the_menu(cx: &mut TestAppCont
     assert_eq!(h.read(|view, cx| view.draft(cx)), Some("/mo".into()));
     assert!(!h.menu_open(), "the restored draft opened no menu");
     assert!(!test_support::drawn(h.cx, super::slash::MENU_ID));
-    // A restored draft puts the cursor at its start, so go to the end before erasing it.
-    keys(h.cx, "end backspace backspace backspace");
+    keys(h.cx, "backspace backspace backspace");
     assert_eq!(h.read(|view, cx| view.draft(cx)), Some(String::new()));
     h.submit("/foo");
     h.send_ours(user_prompt("/foo"));
@@ -32147,8 +32250,7 @@ fn a_view_made_again_keeps_the_menus_pick(cx: &mut TestAppContext) {
     assert_eq!(h.read(|view, _| view.slash_pick()), Some(agent_clear_row()));
     assert!(h.editor_focused());
 
-    // The restored draft's cursor is not at its end, so go there before the edit.
-    keys(h.cx, "end backspace");
+    keys(h.cx, "backspace");
     h.type_in("r");
     assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("/clear"));
     assert!(h.menu_open(), "the premise: the edit opened the menu again");
@@ -37345,9 +37447,9 @@ impl Harness<'_> {
         assert!(!self.has_element(REPLACE_STATUS));
     }
 
-    /// Read the tooltip delivered by the layer manager. The control's accessible name alone
-    /// cannot tell us whether hovering still suggests a shortcut that no longer works.
-    fn replace_help(&mut self, id: &str) -> String {
+    /// Read the tooltip delivered by the layer manager. A control's accessible name alone
+    /// can't tell us what's shown on hover.
+    fn hover_help(&mut self, id: &str) -> String {
         let at = node_bounds(&test_support::frame(self.cx), id).center();
         self.rest_on(at);
         advance(self.cx, crate::layers::HOVER_DELAY);
@@ -37378,7 +37480,7 @@ fn replace_keeps_the_draft_copyable_without_sending_or_stopping(cx: &mut TestApp
     let lines = crate::session_list::tests::texts_within(&nodes, COMPOSER_ID);
     assert_eq!(lines[0].text.as_ref(), "half a thought");
     assert_eq!(
-        h.replace_help(COMPOSER_ID),
+        h.hover_help(COMPOSER_ID),
         "The prompt box is read-only during Replace. You can select and copy your draft."
     );
 
@@ -37534,6 +37636,74 @@ fn replace_sends_a_refused_clear_to_history(cx: &mut TestAppContext) {
     assert_eq!(h.sent(), [(DirectAgentInput::NewConversation, true)]);
 }
 
+/// Reading a truncated filename must never cost the user the attachment. Only the ×
+/// removes it. Under Replace the one unavailable control must explain the lock even
+/// after a filename whose escaped spelling takes more than eight lines of hover help.
+#[test]
+fn only_the_remove_button_discards_an_attachment() {
+    use crate::theme::metrics;
+
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        let raw = "\u{202e} ".repeat(62) + "end.txt";
+        let escaped = "<U+202E> ".repeat(62) + "end.txt";
+        let path = "/srv/up/file";
+        h.remount_with_files(
+            "",
+            vec![(crate::host_text::HostText::from_host(raw), path.into())],
+        );
+        h.attach(snapshot(Vec::new(), None, Vec::new()));
+        h.choose();
+        h.minimum_pane();
+        assert_eq!(h.read(|view, _| view.chips()), [path]);
+        let id = "direct-agent-chip-file-0";
+        let label = node_bounds(&test_support::frame(h.cx), id);
+        assert_eq!(label.size.width, px(224.));
+        assert_eq!(test_support::label(h.cx, id).unwrap(), escaped);
+        let remove = h.control(FIRST_CHIP_ID).unwrap();
+        assert_eq!(remove.bounds, remove.visible_bounds);
+        assert!(remove.bounds.left() >= label.right());
+        assert!(h.painted().0.iter().any(|text| text == "×"));
+        assert_eq!(
+            remove.label.unwrap().to_string(),
+            format!("Remove attachment {escaped}")
+        );
+        assert_eq!(h.hover_help(id), escaped);
+        // The layer reports the whole string even for clamped help. Only the height
+        // of the painted text distinguishes it from paragraph help.
+        let assert_unclamped = |h: &mut Harness<'_>| {
+            let frame = test_support::frame(h.cx);
+            let limit = metrics::TOOLTIP_LINE_HEIGHT * metrics::TOOLTIP_MAX_LINES as f32;
+            assert!(
+                frame
+                    .iter()
+                    .flat_map(|node| node.texts.iter())
+                    .any(|text| text.text.contains("end.txt") && text.bounds.size.height > limit)
+            );
+        };
+        assert_unclamped(&mut h);
+        h.click_at(label.center());
+        assert_eq!(h.read(|view, _| view.chips()), [path]);
+        assert_eq!(
+            h.hover_help(FIRST_CHIP_ID),
+            "Remove attachment from the next prompt"
+        );
+        h.rest_on(gpui::point(px(1.), px(1.)));
+        h.hold_replace();
+        assert!(!h.has_element(id));
+        assert!(h.control(FIRST_CHIP_ID).unwrap().disabled);
+        assert_eq!(
+            h.hover_help(FIRST_CHIP_ID),
+            format!("Attachment {escaped}. Can't remove attachments during Replace.")
+        );
+        assert_unclamped(&mut h);
+        h.release_replace();
+        assert!(!h.control(FIRST_CHIP_ID).unwrap().disabled);
+        click(h.cx, FIRST_CHIP_ID);
+        assert!(h.read(|view, _| view.chips().is_empty()));
+    });
+}
+
 /// The chip buttons are the keyboard's way into this scrolling region. They must stay
 /// reachable when unavailable, but no longer advertise or perform a destructive action.
 #[test]
@@ -37554,8 +37724,8 @@ fn replace_keeps_attachment_chips_reachable_but_unavailable() {
         );
         assert!(h.painted().0.iter().all(|text| !text.contains('×')));
         assert_eq!(
-            h.replace_help(FIRST_CHIP_ID),
-            "Can't remove attachments during Replace."
+            h.hover_help(FIRST_CHIP_ID),
+            "Attachment f0.txt. Can't remove attachments during Replace."
         );
         h.rest_on(gpui::point(px(1.), px(1.)));
         h.tab_to(FIRST_CHIP_ID);

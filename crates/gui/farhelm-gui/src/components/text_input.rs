@@ -1044,6 +1044,12 @@ impl TextInputState {
     ) {
         self.set_text(text, window, cx);
         self.restore_selections(selections, cx);
+        self.reveal_prompt_row(cx);
+    }
+
+    /// After restoring a prompt, align the active row with the viewport even when focus is elsewhere.
+    /// Before Kit has measured a line, the first layout still has to do this work.
+    pub(crate) fn reveal_prompt_row(&self, cx: &mut App) {
         if let Field::Composer(area) = &self.0 {
             area.update(cx, |state, cx| {
                 if let Some(height) = state.line_height() {
@@ -1385,7 +1391,7 @@ impl TextInputState {
 
     /// Check the drawn position, since a valid byte offset may still be outside the viewport.
     #[cfg(test)]
-    pub(super) fn check_prompt_caret_for_test(&self, cx: &App) {
+    pub(crate) fn check_prompt_caret_for_test(&self, cx: &App) {
         let Field::Composer(area) = &self.0 else {
             panic!("expected a composer")
         };
