@@ -48,7 +48,8 @@
 //!   holding exactly the named records' directories as they are in the working tree, and pushes it to `main` without
 //!   force. It prints `pushed <commit id>`, or `nothing to push` when the named directories match the remote. The
 //!   commit's message ends with a `Slot: <slot>` trailer and, when this machine has a usable tailnet name, a
-//!   `Host: <login>@<tailnet DNS name>` trailer saying where the slot runs (`host` module).
+//!   `Host: <login>@<tailnet DNS name>` trailer saying where the slot runs (`host` module). After a successful push of
+//!   `executor` or `landing`, a `log.md` over 200 KB is cut to its newest entries and pushed once more (`trim` module).
 //! - `backup --dest <dir>` mints a short-lived read token through Cloudflare's REST API and fetches every branch into
 //!   the bare repo at `<dir>`, refusing any non-fast-forward update. It needs no slot (`backup` module).
 //! - `settings` prints the settings the maintainer gave this checkout's slot, one `key = value` line each; `settings
@@ -86,6 +87,7 @@ mod names;
 mod remote;
 mod retry;
 mod settings;
+mod trim;
 
 use std::ffi::OsStr;
 use std::fs;
@@ -239,10 +241,12 @@ fn push_with(
     // The permission check comes before the token is read or the clone is opened, so a refused push has no effect
     // at all, not even creating the slot's clone.
     let mut directories = Vec::new();
+    let mut logs = Vec::new();
     for name in names {
         name.check_push(&slot.name)?;
         let directory = name.directory(&slot.name)?;
         if !directories.contains(&directory) {
+            logs.extend(trim::Layout::of(name).map(|layout| (directory.clone(), layout)));
             directories.push(directory);
         }
     }
@@ -259,6 +263,16 @@ fn push_with(
     match clone.push(&directories, message, &slot.name, host.as_ref())? {
         clone::PushOutcome::NothingToPush => println!("nothing to push"),
         clone::PushOutcome::Pushed(commit) => println!("pushed {commit}"),
+    }
+    // The push has succeeded, and callers take exit 1 to mean it has not, so a log that cannot be trimmed is only
+    // reported, and the next push tries again.
+    for (directory, layout) in &logs {
+        if let Err(failure) = clone.trim_log(directory, *layout, &slot.name, host.as_ref()) {
+            eprintln!(
+                "records: the push succeeded, but {}",
+                failure.redact_remote(&config.remote).message
+            );
+        }
     }
     Ok(())
 }

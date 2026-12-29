@@ -99,7 +99,7 @@ in the record. Look at its flags:
   maintainer can sort out; notify and leave it.
 
 Any other flag is for information and needs nothing. These flags stay up across rounds, so notify for each once (per
-claim id, or per plan for the second), and keep what has been notified in the monitor log.
+claim id, or per plan for the second), and keep what has been notified in the monitor log's `## Monitor state`.
 
 Handle each `[blocked]` plan per `plans/.agents/landing.md`, "Answering blocks", unless the log already leaves that
 specific block for the maintainer. Answering takes nothing from the round: a blocked plan is not landed, and an answered
@@ -188,9 +188,9 @@ records push. Patches, inventories and raw findings stay in scratch. Give a repl
 evidence without earlier verdicts on the work it must judge.
 
 If a verdict-changing interaction was missed because a rule went unread, log the failed case and add a standing
-`cross full` line naming the affected modules and rule files to the monitor log. Check for these lines every round.
-Require both reads to cover the full must-read sets of shards touching those areas from then on, starting immediately.
-Pass those scopes to the reader without the verdict.
+`cross full` line naming the affected modules and rule files to the monitor log's `## Monitor state`. Check for these
+lines every round. Require both reads to cover the full must-read sets of shards touching those areas from then on,
+starting immediately. Pass those scopes to the reader without the verdict.
 
 When inputs change (including a rebase, fix or dropped plan), check what changed against the rest of the round. Keep the
 original ranges for an unchanged merge of a reviewed tree and bookkeeping-only main movement after the snapshot,
@@ -336,8 +336,9 @@ would otherwise leave for the maintainer, consult the product council before ans
      place and notify if the council cannot finish. Continue with unrelated plans.
 
    For a block left for the maintainer, record its slug, blocking claim or commit, reason and any council record in the
-   monitor log, push immediately, then notify once per block per `plans/AGENTS.md`, "Notifications". Ignore only that
-   block while waiting. Stop here for this block. A later block on the same plan gets a fresh decision.
+   monitor log's `## Monitor state`, push immediately, then notify once per block per `plans/AGENTS.md`,
+   "Notifications". Ignore only that block while waiting. Stop here for this block. A later block on the same plan gets
+   a fresh decision.
 
    When all questions are settled, write the answer per `plans/.agents/maintainer-writing.md`, "Writing for the
    maintainer", and `plans/AGENTS.md`, "Public-repo hygiene". Identify the monitor as acting under this delegation. For
@@ -356,8 +357,9 @@ would otherwise leave for the maintainer, consult the product council before ans
    TODO-only PR per `jjstack`, on the latest main, with `dprint check TODO.md` and
    `python3 -B scripts/todo-picker.py check`. Report unrelated pre-existing dangling assignments and carry on. CI runs
    only on demand, so land without waiting for checks. Do it from a clean `main` in the monitor's checkout, never while
-   a check run or a landing is using that checkout; until then, keep the pending entries in the monitor log.
-   `landing.py land-docs-prs` opens and lands such a PR from a committed bookmark and a message file.
+   a check run or a landing is using that checkout; until then, keep the pending entries in the monitor log's
+   `## Monitor state`. `landing.py land-docs-prs` opens and lands such a PR from a committed bookmark and a message
+   file.
 5. Do not notify: nothing waits on the maintainer. Record the answer and the TODO PR in the monitor log.
 
 ### Waiting between rounds

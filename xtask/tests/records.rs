@@ -1331,6 +1331,214 @@ fn edits_arriving_after_the_snapshot_stay_local() {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
+// Trimming the logs that never end
+// ---------------------------------------------------------------------------------------------------------------------
+
+/// A log of about 300 KB, over the 200 KB at which the tool trims.
+fn long_log() -> String {
+    (0..3000)
+        .map(|n| format!("- entry {n:05} {}\n", "x".repeat(85)))
+        .collect()
+}
+
+/// A log that outgrew the limit is shortened only after the remote has all of it, and nothing becomes unreachable: the
+/// push carries the whole log, and the note left behind names that commit and the old file. The short log goes out in a
+/// second commit of the same call, which leaves the clone clean. Losing any of these would lose what a resumed executor
+/// may still need.
+#[test]
+fn a_long_executor_log_is_trimmed_after_it_was_pushed_whole() {
+    let world = World::new(&["exec-1"]);
+    let log = "farhelm/executors/exec-1/log.md";
+    let whole = long_log();
+    world.path("exec-1", "executor");
+    world.write("exec-1", log, &whole);
+    let output = world.run("exec-1", &["push", "executor", "-m", "long"]);
+    assert_success(&output);
+    let commit = stdout(&output)
+        .trim_end()
+        .strip_prefix("pushed ")
+        .unwrap()
+        .to_string();
+    let pushed = git(&world.remote, &["show", &format!("{commit}:{log}")]);
+    assert_eq!(pushed, whole);
+
+    let short = world.read("exec-1", log).unwrap();
+    assert!(short.len() < 110 * 1024, "{}", short.len());
+    assert!(short.contains(&commit), "the note names the commit");
+    // What the agent's entry has to name, so that an entry from an earlier trim does not pass for this one's.
+    assert!(short.contains(&format!("`Carried forward (trim {})`", &commit[..12])));
+    assert!(short.ends_with(&whole[whole.len() - 50_000..]));
+    let said = stderr(&output);
+    let copy = said
+        .lines()
+        .find_map(|l| l.split_once("the log as it was before is in "))
+        .unwrap_or_else(|| panic!("no line naming the copy in {said:?}"))
+        .1;
+    assert!(short.contains(copy), "the note names the copy");
+    assert_eq!(fs::read_to_string(copy).unwrap(), whole);
+
+    assert_eq!(world.remote_file(log).as_deref(), Some(short.as_str()));
+    assert_eq!(world.clone_status("exec-1"), Vec::<String>::new());
+    // A trimmed log is not trimmed again, so there is nothing more to push.
+    let again = world.run("exec-1", &["push", "executor", "-m", "next"]);
+    assert_success(&again);
+    assert_eq!(stdout(&again), "nothing to push\n");
+}
+
+/// A slot that moves to another host and back must find what it wrote there. The clone it left behind takes its own
+/// commits for its own local state and lets local edits win, so an edit left by a trim would hide the other host's
+/// entries here and then delete them from the remote with the next push, without a word.
+#[test]
+fn a_trim_does_not_hide_entries_pushed_from_another_host() {
+    let world = World::new(&["exec-1"]);
+    let log = "farhelm/executors/exec-1/log.md";
+    world.path("exec-1", "executor");
+    world.write("exec-1", log, &long_log());
+    world.push("exec-1", &["executor"], "last push before the move");
+
+    // The other host is the same slot with a clone of its own.
+    let here = world.clone_of("exec-1");
+    let parked = world.tmp.0.join("first-host");
+    fs::rename(&here, &parked).unwrap();
+    world.path("exec-1", "executor");
+    let there = world.read("exec-1", log).unwrap() + "- claimed elsewhere\n";
+    world.write("exec-1", log, &there);
+    world.push("exec-1", &["executor"], "from the other host");
+    fs::remove_dir_all(&here).unwrap();
+    fs::rename(&parked, &here).unwrap();
+
+    world.path("exec-1", "executor");
+    assert_eq!(world.read("exec-1", log).as_deref(), Some(there.as_str()));
+}
+
+/// Makes the server take one push and refuse every later one, which is the one that carries the trimmed log. `then` is
+/// shell code it runs before refusing.
+fn refuse_second_push(world: &World, then: &str) -> PathBuf {
+    let hook = world.remote.join("hooks/pre-receive");
+    let ran = world.tmp.0.join("first-push-done");
+    fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    fs::write(
+        &hook,
+        format!(
+            "#!/bin/sh\nif [ -e '{0}' ]; then\n{then}\nexit 1\nfi\n: > '{0}'\n",
+            ran.display()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+    hook
+}
+
+/// Callers take exit 1 from `push` to mean the push did not happen, and stop. A trim that cannot be done must
+/// therefore not fail the call, must say why, and must leave the log as it was pushed.
+#[test]
+fn a_failed_trim_does_not_fail_the_push() {
+    let world = World::new(&["exec-1"]);
+    let log = "farhelm/executors/exec-1/log.md";
+    let whole = long_log();
+    world.path("exec-1", "executor");
+    world.write("exec-1", log, &whole);
+    refuse_second_push(&world, ":");
+    let output = world.run("exec-1", &["push", "executor", "-m", "long"]);
+    assert_success(&output);
+    let said = stderr(&output);
+    assert!(said.contains("it is whole again"), "{said}");
+    assert_eq!(world.remote_file(log).as_deref(), Some(whole.as_str()));
+    assert_eq!(world.read("exec-1", log).as_deref(), Some(whole.as_str()));
+    assert_eq!(world.clone_status("exec-1"), Vec::<String>::new());
+}
+
+/// An agent may write to the short log while its push runs. When that push then fails, putting the old file back would
+/// silently drop the new entry, so the short log stays, the message says so, and the next push carries both.
+#[test]
+fn an_entry_written_during_a_failed_trim_survives() {
+    let world = World::new(&["exec-1"]);
+    let log = "farhelm/executors/exec-1/log.md";
+    world.path("exec-1", "executor");
+    world.write("exec-1", log, &long_log());
+    let file = world.clone_of("exec-1").join(log);
+    let hook = refuse_second_push(
+        &world,
+        &format!("printf -- '- late\\n' >> '{}'", file.display()),
+    );
+    let output = world.run("exec-1", &["push", "executor", "-m", "long"]);
+    assert_success(&output);
+    let said = stderr(&output);
+    assert!(said.contains("stays trimmed"), "{said}");
+    let short = world.read("exec-1", log).unwrap();
+    assert!(short.len() < 110 * 1024 && short.ends_with("- late\n"));
+
+    fs::remove_file(hook).unwrap();
+    world.push("exec-1", &["executor"], "carries it");
+    assert_eq!(world.remote_file(log).as_deref(), Some(short.as_str()));
+}
+
+/// An agent may write to its log while a push runs. That entry is not on the remote yet, so the log is left whole,
+/// and the push that carries the entry is the one that trims.
+#[test]
+fn a_log_with_an_unpushed_entry_is_not_trimmed() {
+    let world = World::new(&["exec-1"]);
+    let log = "farhelm/executors/exec-1/log.md";
+    let whole = long_log();
+    world.path("exec-1", "executor");
+    world.write("exec-1", log, &whole);
+    let hook = format!(
+        "printf -- '- late\\n' >> '{}'",
+        world.clone_of("exec-1").join(log).display()
+    );
+    let output = world
+        .tool("exec-1", &["push", "executor", "-m", "long"])
+        .env("PATH", world.git_wrapper(&hook))
+        .output()
+        .unwrap();
+    assert_success(&output);
+    let with_late = format!("{whole}- late\n");
+    assert_eq!(
+        world.read("exec-1", log).as_deref(),
+        Some(with_late.as_str())
+    );
+
+    let carried = world.push("exec-1", &["executor"], "carries it");
+    let pushed = git(&world.remote, &["show", &format!("{carried}:{log}")]);
+    assert_eq!(pushed, with_late);
+    let short = world.read("exec-1", log).unwrap();
+    assert!(short.len() < 110 * 1024 && short.ends_with("- late\n"));
+}
+
+/// Only the two endless logs are trimmed: the landing log keeps the state above its history, and a plan's log, which
+/// its next holder reads in full, and other files of a trimmed record stay whole whatever their size.
+#[test]
+fn only_the_endless_logs_are_trimmed() {
+    let world = World::new(&["exec-1", "landing"]);
+    let whole = long_log();
+    let state = "## Status\n\nrunning, last checked 2026-01-01T00:00Z\n\n## History\n";
+    world.path("landing", "landing");
+    world.write(
+        "landing",
+        "farhelm/landing/log.md",
+        &format!("{state}{whole}"),
+    );
+    world.push("landing", &["landing"], "long");
+    let landing = world.read("landing", "farhelm/landing/log.md").unwrap();
+    assert!(landing.starts_with(state) && landing.len() < 110 * 1024);
+
+    world.path("exec-1", "plan/a");
+    world.write("exec-1", "farhelm/plans/a/log.md", &whole);
+    world.write("exec-1", "farhelm/executors/exec-1/other.md", &whole);
+    world.push("exec-1", &["plan/a", "executor"], "long");
+    for path in [
+        "farhelm/plans/a/log.md",
+        "farhelm/executors/exec-1/other.md",
+    ] {
+        assert_eq!(
+            world.read("exec-1", path).as_deref(),
+            Some(whole.as_str()),
+            "{path}"
+        );
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
 // Bringing a clone up to date
 // ---------------------------------------------------------------------------------------------------------------------
 

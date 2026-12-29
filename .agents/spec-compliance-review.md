@@ -515,10 +515,11 @@ pass's scope. Report concrete bugs even where the rules are silent.
    unchanged and no intervening change affected the code, consumers or rules it relied on. If unsure, assign it afresh.
    This never replaces the plan review.
 6. Audit the first single-reader plan and every tenth one thereafter. Keep the running count and selected slugs in the
-   monitor log across rounds and resumes, counting each slug once. On the same inputs run an independent full review
-   (`audit`) in parallel. Keep readers blind to each other's findings. Compare by failed case and record misses in the
-   round record. If only the audit caught a mandatory issue, describe it in the landing notes and use full reviews for
-   that class of change going forward, recording the reason in the monitor log.
+   monitor log's `## Monitor state` across rounds and resumes, counting each slug once. On the same inputs run an
+   independent full review (`audit`) in parallel. Keep readers blind to each other's findings. Compare by failed case
+   and record misses in the round record. If only the audit caught a mandatory issue, describe it in the landing notes
+   and use full reviews for that class of change going forward, recording the reason in the monitor log's
+   `## Monitor state`.
 
 Record the choice and evidence in the round record. Reconcile all assignments before editing. Missing coverage, approval
 issues and mandatory fixes from any reader count. Reassess on changed inputs. Apply "Repeating a review" to subsequent

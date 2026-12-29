@@ -89,6 +89,7 @@ use super::git::Git;
 use super::host::HostIdentity;
 use super::remote::{self, Attempt, Step};
 use super::retry::{self, Retries};
+use super::trim::{self, Layout};
 
 /// The branch every slot pushes to.
 const MAIN: &str = "refs/heads/main";
@@ -127,6 +128,10 @@ const QUIET_WAIT: Duration = Duration::from_secs(5);
 const PUSH_INDEX: &str = "records-push.index";
 /// Where overlapping local edits are copied before the remote's version replaces them (rule 2 in the module docs).
 const SET_ASIDE_DIR: &str = "records-set-aside";
+/// Where the old version of a trimmed log is kept ([`SlotClone::trim_log`]).
+const TRIMMED_DIR: &str = "records-trimmed";
+/// The shortened log before it is renamed into place. Under `.git`, so that a leftover is never pushed.
+const TRIM_SCRATCH: &str = "records-trim.md";
 /// Prefix of the directory under `.git` that holds this slot's own re-created files while a sync's merge runs.
 const HOLD_DIR: &str = "records-hold";
 /// The directory name under `clones_dir`, and the author name, of the clone behind the `settings` command. One per
@@ -831,6 +836,98 @@ impl<'g> SlotClone<'g> {
         Err(gave_up("the push", &last_rejection, &retries))
     }
 
+    /// Shortens the log in `directory` when it has grown too large (`trim` module) and pushes the short version. Call it
+    /// after `push` succeeded, for a record this slot owns.
+    ///
+    /// Nothing is dropped that the remote does not have: after a push, `HEAD` is a commit the remote confirmed, and the
+    /// log is replaced only when it is byte for byte the version in that commit. A log with a newer entry in it (the
+    /// agent may write while a push runs) is left for a later push. The old file is kept under `.git/`, because agents
+    /// may not run git in a slot's clone and would otherwise have no way to read what was cut. It is the same file, not
+    /// a copy, so what a command that already had the log open still writes ends up there rather than nowhere.
+    ///
+    /// The short log is pushed right away, and a failure of that push puts the old file back, so that a trim never
+    /// leaves a local edit behind. Such an edit would beat whatever this slot pushes from another host later (rule 2 in
+    /// the module docs: a slot's own changes do not conflict), and after a move away and back this clone would replace
+    /// the newer log with the old one. Two cases can still leave one, until the next push: a process killed between the
+    /// two steps, and an agent that wrote to the short log before its push failed, whose entry must not be lost.
+    ///
+    /// The note names the commit twice: to say where the old log is, and as what the agent's `Carried forward` entry has
+    /// to name. The next trim cuts about where this one's entry was written, so an entry that named no trim could stay
+    /// and pass for having handled that one too.
+    pub fn trim_log(
+        &self,
+        directory: &str,
+        layout: Layout,
+        slot: &str,
+        host: Option<&HostIdentity>,
+    ) -> Result<(), Failure> {
+        let path = format!("{directory}/{}", trim::LOG_NAME);
+        let file = self.root.join(&path);
+        // Cheap way out for nearly every push, before any git call.
+        if !fs::metadata(&file).is_ok_and(|m| m.is_file() && m.len() > trim::TRIM_ABOVE as u64) {
+            return Ok(());
+        }
+        let failed = |e: std::io::Error| Failure::failed(format!("cannot trim {path}: {e}"));
+        let Some(head) = self.resolve(MAIN)? else {
+            return Ok(());
+        };
+        if !self.matches(&head, &path)? {
+            return Ok(());
+        }
+        let whole = fs::read(&file).map_err(failed)?;
+        let saved = fresh_dir(&self.root.join(".git").join(TRIMMED_DIR)).join(&path);
+        let trim = &head[..head.len().min(12)];
+        let note = format!(
+            "NOTE: The records tool trimmed older entries here. The log as it was before is in commit {head}, and on \
+             the host that trimmed it in {}. Unless an entry below is headed `Carried forward (trim {trim})`, carry \
+             the standing facts forward before your next step: `plans/.agents/outside-files.md`, \"Trimmed logs\".",
+            saved.display()
+        );
+        // Lossy only for bytes that are not UTF-8, which the old file still has.
+        let text = String::from_utf8_lossy(&whole);
+        if layout.history_start(&text).is_none() {
+            return Err(Failure::failed(format!(
+                "{path} is over {} KB and was not trimmed, because it has no `{}` line above its entries",
+                trim::TRIM_ABOVE / 1024,
+                trim::LANDING_HISTORY
+            )));
+        }
+        let Some(short) = trim::trimmed(&text, layout, &note) else {
+            return Ok(());
+        };
+        // Written beside the clone's other scratch files and renamed into place, so a reader never sees half a log.
+        let scratch = self.root.join(".git").join(TRIM_SCRATCH);
+        fs::write(&scratch, &short).map_err(failed)?;
+        if let Some(parent) = saved.parent() {
+            fs::create_dir_all(parent).map_err(failed)?;
+        }
+        fs::hard_link(&file, &saved).map_err(failed)?;
+        if fs::read(&file).map_err(failed)? != whole {
+            fs::remove_file(&saved).map_err(failed)?;
+            return Ok(());
+        }
+        fs::rename(&scratch, &file).map_err(failed)?;
+        let message = format!("trim {path}");
+        if let Err(failure) = self.push(&[directory.to_string()], &message, slot, host) {
+            // With an entry written since then, the short log stays: putting the old file back would drop that entry.
+            let outcome = if fs::read(&file).map_err(failed)? == short.as_bytes() {
+                fs::rename(&saved, &file).map_err(failed)?;
+                "it is whole again, and a later push trims it"
+            } else {
+                "it has a new entry and stays trimmed, and your next push carries it"
+            };
+            return Err(Failure::failed(format!(
+                "the trimmed {path} could not be pushed ({outcome}): {}",
+                failure.message
+            )));
+        }
+        eprintln!(
+            "records: trimmed older entries from {path}; the log as it was before is in {}",
+            saved.display()
+        );
+        Ok(())
+    }
+
     /// The first of the commits in `sent` that `base` contains: one that reached the remote although its push failed.
     fn landed(&self, sent: &[String], base: &str) -> Result<Option<String>, Failure> {
         for commit in sent {
@@ -1136,14 +1233,7 @@ impl<'g> SlotClone<'g> {
     /// `.git/records-set-aside/`, reports each on stderr, then restores those paths in the index and working tree to
     /// `old` so the two-tree merge can bring in the remote's version.
     fn set_aside(&self, paths: &[String], old: Option<&str>) -> Result<(), Failure> {
-        let base = self.root.join(".git").join(SET_ASIDE_DIR);
-        let stamp = utc_stamp(SystemTime::now());
-        let mut dir = base.join(&stamp);
-        let mut n = 1;
-        while dir.exists() {
-            n += 1;
-            dir = base.join(format!("{stamp}-{n}"));
-        }
+        let dir = fresh_dir(&self.root.join(".git").join(SET_ASIDE_DIR));
         for path in paths {
             let source = self.root.join(path);
             match fs::symlink_metadata(&source) {
@@ -1446,7 +1536,19 @@ fn copy_recursively(from: &Path, to: &Path) -> Result<(), Failure> {
     Ok(())
 }
 
-/// `YYYYMMDDTHHMMSSZ` in UTC, for set-aside directory names that sort by time.
+/// A path under `base` named after the current time that nothing uses yet; the caller creates it.
+fn fresh_dir(base: &Path) -> PathBuf {
+    let stamp = utc_stamp(SystemTime::now());
+    let mut dir = base.join(&stamp);
+    let mut n = 1;
+    while dir.exists() {
+        n += 1;
+        dir = base.join(format!("{stamp}-{n}"));
+    }
+    dir
+}
+
+/// `YYYYMMDDTHHMMSSZ` in UTC, for directory names that sort by time.
 fn utc_stamp(time: SystemTime) -> String {
     let seconds = time
         .duration_since(UNIX_EPOCH)
