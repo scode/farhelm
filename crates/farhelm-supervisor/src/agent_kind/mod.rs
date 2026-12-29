@@ -99,6 +99,8 @@
 //!   fixed words such as Goose's subcommand and Grok Build's `--no-leader`.
 //!   Claude (Farhelm) gets its complete command from `claude_adapter_command`
 //!   in `farhelm-proto/src/launch.rs` so the supervisor can check it too.
+//!   That file also owns `CLAUDE_EFFORTS`, shared by the helm's catalog
+//!   and `LaunchSelection::validate_direct_launch` on the supervisor.
 //!   `launches::validate_custom_options` checks the custom permission words
 //!   against the selected harness's requirements.
 //!   Check Goose's environment, OMP's approval mode and the workspace-trust

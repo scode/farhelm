@@ -52,6 +52,8 @@ pub const ANTIGRAVITY_TRUSTED_CWD_PLACEHOLDER: &str = "{antigravity:trusted-cwd}
 /// Every whole-argument marker that a later launch pass may substitute.
 /// Keep validation and substitution tied to one list: a user-supplied word
 /// equal to a marker must never acquire Farhelm-owned meaning at spawn.
+/// Saved Claude (Farhelm) model IDs also pass through this list. A new
+/// marker must leave previously valid IDs readable on reload (R-A2BX8).
 pub const RESERVED_PLACEHOLDERS: &[&str] = &[
     CWD_PLACEHOLDER,
     CONVERSATION_PLACEHOLDER,
@@ -709,6 +711,7 @@ impl SessionLaunch {
                             permission.wire_word()
                         ));
                     }
+                    selection.validate_direct_launch(start)?;
                     // Trust arguments may name the working directory, but there is no hook expansion or CLI resume.
                     check_argv("the agent launch's start command", start)?;
                     refuse_present(
@@ -1890,6 +1893,71 @@ mod tests {
         }
         assert!(agent("Not-An-Id").validate_new().is_err());
         assert!(command("Not-An-Id").validate_stored().is_err());
+    }
+
+    /// The SDK takes settings outside argv. Neither a valid command with
+    /// unsupported choices nor a different command with valid choices may
+    /// reach the host. Check one disagreement at a time against a valid launch.
+    #[test]
+    fn claude_checks_the_adapter_command_and_the_choices_it_cannot_show() {
+        use crate::launch::LaunchEffort;
+
+        let choice = LaunchSelection {
+            harness: LaunchHarness::ClaudeDirect,
+            model: Some("claude-opus-5-6".into()),
+            effort: Some(LaunchEffort::High.into()),
+            permissions: Some(LaunchPermission::Guarded),
+            wrapper_prefix: Some(vec!["wrap".into()]),
+            workspace_trust: Some(true),
+            ..selection_for_muse()
+        };
+        let check = |selection| {
+            SessionLaunch::Agent {
+                selection,
+                start: ["wrap", "node", "--", "{claude_adapter}"]
+                    .map(String::from)
+                    .to_vec(),
+                resume: None,
+                custom_reporting: None,
+            }
+            .validate_new()
+        };
+        check(choice.clone()).unwrap();
+        check(LaunchSelection {
+            model: None,
+            effort: None,
+            permissions: Some(LaunchPermission::Yolo),
+            ..choice.clone()
+        })
+        .unwrap();
+        for invalid in [
+            LaunchSelection {
+                wrapper_prefix: None,
+                ..choice.clone()
+            },
+            LaunchSelection {
+                permissions: None,
+                ..choice.clone()
+            },
+            LaunchSelection {
+                permissions: Some(LaunchPermission::Approve),
+                ..choice.clone()
+            },
+            LaunchSelection {
+                model: Some("--help".into()),
+                ..choice.clone()
+            },
+            LaunchSelection {
+                effort: Some(LaunchEffort::Minimal.into()),
+                ..choice.clone()
+            },
+            LaunchSelection {
+                effort: Some(String::from("unknown").into()),
+                ..choice
+            },
+        ] {
+            check(invalid).unwrap_err();
+        }
     }
 
     /// Keep the compiled command fixed so the tests isolate admission of the structured choices.

@@ -1186,7 +1186,88 @@ pub struct LaunchSelection {
     pub workspace_trust: Option<bool>,
 }
 
+/// Both Claude launch types offer these efforts even without a model.
+/// The supervisor needs the same list because the SDK gets the choice separately from argv.
+/// If the picker ever drops a level, keep accepting it on saved launches (R-A2BX8).
+pub const CLAUDE_EFFORTS: &[LaunchEffort] = &[
+    LaunchEffort::Low,
+    LaunchEffort::Medium,
+    LaunchEffort::High,
+    LaunchEffort::Xhigh,
+    LaunchEffort::Max,
+];
+
+/// Check the shape shared by built-in model IDs. Only the helm knows which
+/// harness owns a catalog entry. A custom spelling still has to be one literal word.
+pub fn validate_model_id(model: &str) -> Result<(), String> {
+    const MAX_MODEL_ID_BYTES: usize = 256;
+    if model.is_empty() {
+        return Err("model id cannot be empty".to_string());
+    }
+    if model.len() > MAX_MODEL_ID_BYTES {
+        return Err(format!("model id exceeds {MAX_MODEL_ID_BYTES} bytes"));
+    }
+    if model.starts_with('-')
+        || model.contains(char::is_control)
+        || model.contains(char::is_whitespace)
+    {
+        return Err("model id must be one literal non-option argument without whitespace or control characters".to_string());
+    }
+    if crate::session_launch::is_reserved_placeholder(model) {
+        return Err("model id cannot be a reserved launch placeholder".to_string());
+    }
+    Ok(())
+}
+
 impl LaunchSelection {
+    /// Claude's command alone cannot tell us what the SDK will run. Check
+    /// the inputs the supervisor takes from the selection as well as the
+    /// wrapper boundary it uses to fill the host-owned slot (R-CDEEH).
+    /// This is also a stored-row check. It cannot authorize a new start.
+    #[warn(clippy::wildcard_enum_match_arm)]
+    pub(crate) fn validate_direct_launch(&self, start: &[String]) -> Result<(), String> {
+        match self.harness {
+            LaunchHarness::ClaudeDirect => {
+                if start != claude_adapter_command(self.wrapper_prefix.as_deref())? {
+                    return Err(
+                        "The Claude (Farhelm) launch command doesn't match the selected settings."
+                            .into(),
+                    );
+                }
+                if self.permissions.is_none() {
+                    return Err("Choose Guarded or YOLO for Claude (Farhelm).".into());
+                }
+                if let Some(model) = &self.model {
+                    validate_model_id(model)?;
+                }
+                if let Some(effort) = &self.effort
+                    && !effort
+                        .known()
+                        .is_some_and(|value| CLAUDE_EFFORTS.contains(&value))
+                {
+                    return Err("Claude (Farhelm) doesn't support this effort.".into());
+                }
+                Ok(())
+            }
+            LaunchHarness::AntigravityAcp
+            | LaunchHarness::CodexDirect
+            | LaunchHarness::Cursor
+            | LaunchHarness::Grok
+            | LaunchHarness::GrokBuild
+            | LaunchHarness::Claude
+            | LaunchHarness::Codex
+            | LaunchHarness::Muse
+            | LaunchHarness::Goose
+            | LaunchHarness::Pi
+            | LaunchHarness::Omp
+            | LaunchHarness::OpenCode
+            | LaunchHarness::Antigravity
+            | LaunchHarness::Bash
+            | LaunchHarness::Zsh
+            | LaunchHarness::Custom => Ok(()),
+        }
+    }
+
     /// The helm checks the resolved mode before compiling. The supervisor checks again on the stored launch.
     /// A human review request needs the complete set of permissions and decisions to present to the user.
     #[warn(clippy::wildcard_enum_match_arm)]
@@ -1404,6 +1485,8 @@ pub fn check_wrapper_prefix_shape(words: Option<&[String]>) -> Result<(), String
 /// The literal command the helm can show for approval and the supervisor
 /// can reconstruct before filling the last word (R-9GVWJ). Model, effort
 /// and permissions travel over the adapter protocol.
+/// Saved launches are checked against these words on reload. A new
+/// command must leave the old spelling readable (R-A2BX8).
 ///
 /// Only this command reserves the adapter slot. Reserving it in the
 /// general wrapper check could break an unrelated saved launch. Callers
