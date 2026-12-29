@@ -51,6 +51,13 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   then fails, the answer buttons stay disabled until the chat reconnects or the turn is stopped. This follows the
   2026-12-24 decision to drop the same symptom with another cause. The alternative was to change the chat protocol so
   the app can tell that the answer was refused and offer it again. From plan `idle-chat-stop-reject-message`.
+- **Revisit how a terminal finds your reading place again after a Restart.** Decided on the maintainer's behalf on
+  2026-12-29 because the plan blocked. When you come back to a session, the terminal says which run of the agent it
+  shows. It opens where you were reading if the run is the same, and at the bottom if there is a new one or an older
+  host doesn't say. The product council agreed on this with confidence
+  (`product-council/decisions/2026-12-29-reading-place-after-restart.md`). The alternative was a smaller change without
+  the run: keep your place only if the refusal arrives while Farhelm is still waiting for it, and open at the bottom
+  once after any other Restart. From plan `terminal-input-and-scroll`.
 
 ## Immediate
 
