@@ -582,18 +582,28 @@ unaffected runtime checks.
 
 No release note needed.
 
-## Blocked
+## Decisions
 
-Blocked on 2026-12-29 (claim cef26f).
+### 2026-12-29: answer to a blocked question
 
-Can the executor hand off these CLI fixes if the only errors from `python3 -B scripts/spec-for check` are the two
-unchanged citations in the terminal plan? The landing check would still have to pass before merge.
+The question, as the executor put it:
 
-The fixes let agents use prompt files with Windows line endings, explain why a second supervisor cannot start, and tell
-callers how to retry timed-out listings safely. The plan requires a clean repository-wide spec check. Both the base and
-the stack have two references to a missing rule (`R-SA04J`) in `plans/queue/terminal-input-and-scroll.md`. The CLI plan
-cannot edit another plan or rebase mid-stack.
+> Blocked on 2026-12-29 (claim cef26f).
+>
+> Can the executor hand off these CLI fixes if the only errors from `python3 -B scripts/spec-for check` are the two
+> unchanged citations in the terminal plan? The landing check would still have to pass before merge.
+>
+> The fixes let agents use prompt files with Windows line endings, explain why a second supervisor cannot start, and
+> tell callers how to retry timed-out listings safely. The plan requires a clean repository-wide spec check. Both the
+> base and the stack have two references to a missing rule (`R-SA04J`) in `plans/queue/terminal-input-and-scroll.md`.
+> The CLI plan cannot edit another plan or rebase mid-stack.
+>
+> I recommend allowing handoff for these two exact baseline errors and keeping the clean check at landing. That lets
+> review proceed without allowing a merge while the references are broken. The alternative is to hold this stack until
+> the terminal plan is corrected on main and an executor can resume on the corrected base.
 
-I recommend allowing handoff for these two exact baseline errors and keeping the clean check at landing. That lets
-review proceed without allowing a merge while the references are broken. The alternative is to hold this stack until the
-terminal plan is corrected on main and an executor can resume on the corrected base.
+The maintainer's answer:
+
+The landing monitor checked the failure against main. The checker fix in #7373 is already there. Resume the existing
+stack on current main and rerun the normal check before delivery. No exception is needed. Keep the terminal plan
+untouched.
