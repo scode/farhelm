@@ -10,7 +10,7 @@
 - [Credentials and sign-in](#credentials-and-sign-in) (6)
 - [Dictation](#dictation) (3)
 - [Files and attachments](#files-and-attachments) (3)
-- [Host setup and connections](#host-setup-and-connections) (31)
+- [Host setup and connections](#host-setup-and-connections) (29)
 - [Installation and updates](#installation-and-updates) (8)
 - [Keyboard and accessibility](#keyboard-and-accessibility) (6)
 - [Launch templates](#launch-templates) (14)
@@ -329,10 +329,6 @@
   command, any failure on the way reads only as a closed connection to "UNKNOWN port 65535"; the real reason, such as an
   expired cloud login, is discarded, though ssh in a terminal can show it.
 
-- [`failed-setup-text-doubled-and-coded.md`](failed-setup-text-doubled-and-coded.md) — When a host's setup or update
-  fails, the user reads the same long message twice, with an internal step code and 'rerun provisioning to continue',
-  which matches no control; a failed first check is blamed on step 1, which never ran.
-
 - [`add-known-machine-refused-by-number.md`](add-known-machine-refused-by-number.md) — Adding a machine that is already
   in the list under another address answers 'host 3 already holds discovered identity "..."', which neither says that it
   is the same machine nor names the host the user knows.
@@ -396,10 +392,6 @@
 
 - [`host-refusals-number-hosts.md`](host-refusals-number-hosts.md) — Several host refusals say 'host 3' or show raw
   values such as Some("..."), but the app lists hosts by name, so the user cannot tell which host is meant.
-
-- [`host-refusal-text-cannot-be-copied.md`](host-refusal-text-cannot-be-copied.md) — A refused update's dialog or a
-  failed setup step can hold paths and remote errors that the user needs in a terminal or a search, but the text cannot
-  be selected and has no Copy button.
 
 - [`old-host-cleanup-names-no-command.md`](old-host-cleanup-names-no-command.md) — For a host too old to update, Farhelm
   tells the user to stop 'its Farhelm supervisor service' and delete files by hand, but gives neither the service's name

@@ -546,11 +546,13 @@ enforced_by: review
 While the helm prepares a dialog, neither action changes the global details switch. Confirming closes the dialog, and
 the running row expands once to show the helm's steps on the same rail as the plan. A folded run stays folded until
 another run begins; the inline status still says setting up or uninstalling and shows the step count, the current step
-and the elapsed time. Failure opens the row for the step and its reason.
+and the elapsed time. Failure opens the row for its reason, shown on the step that failed or, when a check before the
+first step failed, on the run.
 
 enforced_by: test:crates/gui/farhelm-gui/src/hosts/tests.rs::a_running_setup_opens_its_row_once_and_collapse_folds_it,
 test:crates/gui/farhelm-gui/src/hosts/progress/tests.rs::a_running_setup_opens_its_row_until_folded,
-test:crates/gui/farhelm-gui/src/hosts/tests.rs::a_failed_setup_opens_its_row_with_the_step_and_the_reason
+test:crates/gui/farhelm-gui/src/hosts/tests.rs::a_failed_setup_opens_its_row_with_the_step_and_the_reason,
+test:crates/gui/farhelm-gui/src/hosts/tests.rs::a_preflight_failure_copies_the_run_error
 
 ### R-ADE27: Warnings that stay on the host
 

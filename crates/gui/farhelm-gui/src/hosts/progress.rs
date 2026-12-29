@@ -3,7 +3,7 @@
 //!
 //! R-0JGEP (the inline status's current step, completed-step count and client-measured elapsed time), R-R0M7T (the
 //! step colors) and R-ZCG2R ("Confirming closes the dialog, and the running row expands once ..."; the user may fold
-//! that run; success folds the row, while failure opens it for the step and its reason). Ported from the old app's
+//! that run; success folds the row, while failure opens it for the reason). Ported from the old app's
 //! `hosts.rs` (`UpdateProgressLabel`, `UpdateProgressDot`, `format_elapsed`) and `provisioning.rs`
 //! (`summarize_running_view`, `confirmed_run_disclosure`, `progress_step_status`, `run_display_label`, the panel's
 //! `.provisioning-run` block), with the look of the `.host-update-*` and `.provisioning-*` rules in `app.css`, all at
@@ -20,8 +20,8 @@
 //! - **The step list** ([`run_section`]) shows under an open row for any retained run, running, failed or completed, as
 //!   the old panel did: each step's number, check or cross on a rail, its name and its result word, the snapshot
 //!   preparation step's explanation of how often that wait comes back ([`PREPARATION_STEP`]), and the step's and the
-//!   run's messages, which carry the helm's reason for a failure. A completed run's advice shows once, on the host
-//!   itself or, if the helm couldn't save it there, on the step.
+//!   run's messages. Copy takes the step error or, before the first step, the run error. A completed run's advice
+//!   shows once, on the host itself or, if the helm couldn't save it there, on the step.
 //! - **Disclosure** ([`opens_row`]): a running setup or uninstall opens its row by itself until the user folds that run
 //!   with Collapse; success closes it again (a finished uninstall takes the row with it), and a failure keeps it open
 //!   whatever the fold said (the Hosts panel's `disclosed` adds the failure rule for every kind of run). A running
@@ -560,7 +560,7 @@ fn look(status: &StepStatus, palette: &Palette) -> Look {
 
 /// Host `id`'s retained `run` under its open row (`.provisioning-run` inside `.provisioning-panel`): "Setup
 /// provisioning" or "Update provisioning" and the run's state, Collapse at the right when `collapse` is given (the user
-/// may fold a running run the row opened for), then every step and a failure's message. The running step's ring is at
+/// may fold a running run the row opened for), then the steps and any distinct run message. The running step's ring is at
 /// `pulse`'s opacity.
 ///
 /// Drawn under `host-run-<id>`; each step is a list item named "<step>: <result>" under `host-step-<id>-<n>`, the
@@ -569,6 +569,7 @@ fn look(status: &StepStatus, palette: &Palette) -> Look {
 /// and the agent bridge read a run.
 pub(crate) fn run_section(
     id: i64,
+    name: &HostSentence,
     run: &ProvisioningView,
     stored_warnings: &[String],
     collapse: Option<Button>,
@@ -583,6 +584,34 @@ pub(crate) fn run_section(
     // A run no row draws never gets here ([`shown`]); were one to, it would read as a setup rather than draw nothing.
     let kind = Run::of(run.operation).unwrap_or(Run::Setup);
     let title = kind.title();
+    // Only the interactive Hosts panel offers Copy. Keep the same escaping
+    // and line boundaries as the diagnostic. Before any step runs, the whole
+    // run message is the diagnostic.
+    let copy = (run.status == RunStatus::Failed)
+        .then(|| {
+            let reason = run
+                .steps
+                .iter()
+                .find(|step| step.status == StepStatus::Failed)
+                .and_then(|step| step.message.as_deref())
+                .or(run.message.as_deref())?;
+            let words = super::diagnostic_lines(HostSentence::new("host-run-diagnostic"), reason);
+            Some(
+                crate::components::copy_button(
+                    format!("host-copy-run-{id}"),
+                    "Copy",
+                    HoverHelp::sentence(
+                        name.clone()
+                            .with_id(SharedString::from(format!("host-copy-run-help-{id}")))
+                            .prepend_text("Copy the error message for "),
+                    )
+                    .beside(),
+                    words.accessible_name(),
+                )
+                .compact(),
+            )
+        })
+        .flatten();
     let header = div()
         .id(SharedString::from(format!("host-run-title-{id}")))
         .role(Role::Heading)
@@ -598,7 +627,11 @@ pub(crate) fn run_section(
                 .child(title),
         )
         .child(div().text_color(theme::color(state_ink)).child(state))
-        .children(collapse.map(|button| div().ml_auto().child(button)));
+        .children(
+            collapse
+                .or(copy)
+                .map(|button| div().ml_auto().child(button)),
+        );
     let count = run.steps.len();
     let steps = run.steps.iter().enumerate().map(|(n, step)| {
         // The host owns the saved advice. Even if something else opens
@@ -622,7 +655,20 @@ pub(crate) fn run_section(
     let message = run
         .message
         .as_deref()
-        .filter(|_| run.status != RunStatus::Completed)
+        // Saved warnings live on the host. If saving failed, the step
+        // still carries each warning. A joined summary would repeat them.
+        // Even after rediscovery, retained warnings take precedence.
+        .filter(|message| match run.status {
+            RunStatus::Running => true,
+            RunStatus::Completed => !run
+                .steps
+                .iter()
+                .any(|step| step.status == StepStatus::Degraded || step.message.is_some()),
+            RunStatus::Failed => !run
+                .steps
+                .iter()
+                .any(|step| step.message.as_deref() == Some(*message)),
+        })
         .map(|message| {
             div()
                 .pt(px(2.))

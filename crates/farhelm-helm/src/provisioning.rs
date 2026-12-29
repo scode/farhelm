@@ -648,6 +648,21 @@ mod tests {
 
     #[async_trait]
     impl ProvisioningBackend for FakeBackend {
+        /// Exercise the timeout remedy without making every other fixture
+        /// bypass the real connection check.
+        async fn injected_attach(
+            &self,
+            _target: &ProvisioningTarget,
+        ) -> Result<Option<ActionOutcome>, BackendFailure> {
+            if self.fail.lock().unwrap().as_deref() == Some("attach-supervisor") {
+                return Err(BackendFailure::new(
+                    "timed out waiting for the supervisor to connect",
+                    "",
+                ));
+            }
+            Ok(None)
+        }
+
         async fn prepare_tailscale_access(
             &self,
             _state_dir: &Path,
@@ -2352,6 +2367,15 @@ mod tests {
         }
     }
 
+    /// Isolate the wake that starts the first run. Learning the install
+    /// paths reconnects the fixture host. If that finishes after the
+    /// planted failure, another run is legitimate (R-ZXJSR). Stopping
+    /// the listener here leaves the accepted run to publish its failure.
+    fn stop_listener_on_first_action(backend: &FakeBackend, listener: AutomaticUpdates) {
+        *backend.on_operation.lock().unwrap() =
+            Some(("create-directories", Box::new(move || listener.stop())));
+    }
+
     /// Automatic updates can start without a window. Clearing a stored opt-out
     /// through the preference handler restores the default and wakes the listener,
     /// which retains ordinary failed-run progress for clients.
@@ -2413,6 +2437,7 @@ mod tests {
             backend.probe.lock().unwrap().is_some(),
             "the initial off scan did not inspect the host"
         );
+        stop_listener_on_first_action(&backend, listener);
         let cleared = crate::preferences::put_preferences(
             State(Arc::clone(&harness.state)),
             axum::Json(
@@ -2425,14 +2450,8 @@ mod tests {
         assert_eq!(cleared.status(), StatusCode::NO_CONTENT);
         let failed = wait_finished(&service, host).await;
         assert_eq!(failed.status, RunStatus::Failed);
-        assert!(
-            failed
-                .message
-                .as_deref()
-                .unwrap_or_default()
-                .contains("create-directories")
-        );
-        listener.stop();
+        assert_eq!(failed.steps[0].step, "create-directories");
+        assert_eq!(failed.steps[0].status, StepStatus::Failed);
         assert_eq!(
             backend.operations.lock().unwrap().as_slice(),
             ["create-directories"]
@@ -2483,20 +2502,15 @@ mod tests {
         assert!(
             matches!(harness.manager.state(host), Some(HostState::Connected { build_version, .. }) if build_version == "2.0.0")
         );
+        stop_listener_on_first_action(&backend, listener);
         harness
             .fleet
             .edit(host, |script| script.build = "1.0.0".into());
         harness.fleet.kill_connection(host);
         let failed = wait_finished(&service, host).await;
-        listener.stop();
         assert_eq!(failed.status, RunStatus::Failed);
-        assert!(
-            failed
-                .message
-                .as_deref()
-                .unwrap_or_default()
-                .contains("create-directories")
-        );
+        assert_eq!(failed.steps[0].step, "create-directories");
+        assert_eq!(failed.steps[0].status, StepStatus::Failed);
         assert_eq!(
             backend.operations.lock().unwrap().as_slice(),
             ["create-directories"]
@@ -4107,16 +4121,16 @@ mod tests {
                 .expect("the released host must admit the retry");
             let failed = wait_finished(&service, accepted.host_id).await;
             assert_eq!(failed.status, RunStatus::Failed);
-            assert!(failed.message.as_deref().is_some_and(|message| {
+            assert!(failed.steps[1].message.as_deref().is_some_and(|message| {
                 message.contains(
                     "this farhelm was built from source and carries no provisioning payloads",
                 )
             }));
             assert_eq!(failed.steps[0].status, StepStatus::Pending);
             assert_eq!(failed.steps[1].status, StepStatus::Failed);
-            assert_eq!(
+            assert_ne!(
                 failed.steps[1].message, failed.message,
-                "the step names the reason"
+                "only the step names the reason"
             );
             assert!(backend.operations.lock().unwrap().is_empty());
             assert!(service.memory.lock().await.busy.is_empty());
@@ -5497,7 +5511,13 @@ mod tests {
 
             let root = tempfile::tempdir().unwrap();
             let finished = run_update_to_the_end(&harness, host, root.path(), true, None).await;
-            let message = finished.message.clone().unwrap_or_default();
+            let message = finished
+                .steps
+                .last()
+                .unwrap()
+                .message
+                .as_deref()
+                .unwrap_or_default();
             assert_eq!(
                 finished.status,
                 RunStatus::Failed,
@@ -5663,6 +5683,11 @@ mod tests {
         assert_eq!(view.status, RunStatus::Failed);
         let message = view.message.unwrap_or_default();
         assert!(message.contains("connection closed"), "{message}");
+        assert!(
+            view.steps
+                .iter()
+                .all(|step| step.status == StepStatus::Pending && step.message.is_none())
+        );
         assert!(backend.operations.lock().unwrap().is_empty());
     }
 
@@ -5930,6 +5955,12 @@ mod tests {
                 "{own_release} {answers} {protocol}: {message}"
             );
             if status == RunStatus::Failed {
+                assert!(!message.contains("Re-run"), "the step carries the remedy");
+                let message = finished.steps.last().unwrap().message.as_deref().unwrap();
+                assert!(
+                    message
+                        .ends_with("Stop it, then choose Re-run in this host's menu to try again.")
+                );
                 assert!(
                     message.contains(
                         "Farhelm \"2.0.0\" was installed, but the supervisor answering on this \
@@ -6102,8 +6133,9 @@ mod tests {
             finished
                 .message
                 .as_deref()
-                .is_some_and(|message| message.contains("speaks another protocol")
-                    && message.contains("update")),
+                .is_some_and(|message| message.contains("incompatible supervisor")
+                    && message.contains("Choose Update")
+                    && message.contains("Too new")),
             "the outcome must say what was found and what fixes it: {:?}",
             finished.message
         );
@@ -8026,7 +8058,7 @@ mod tests {
                 let failed = wait_finished(&service, host).await;
                 assert_eq!(failed.status, RunStatus::Failed);
                 assert!(
-                    failed
+                    failed.steps[1]
                         .message
                         .as_deref()
                         .is_some_and(|message| message.contains("the download broke off")),
@@ -8038,7 +8070,7 @@ mod tests {
                         1,
                         "upload-farhelm".into(),
                         StepStatus::Failed,
-                        failed.message
+                        failed.steps[1].message.clone()
                     )]
                 );
                 continue;
@@ -8380,10 +8412,28 @@ mod tests {
             matches!(discovered, ProbeResponse::Discovered { host_id, .. } if host_id == accepted.host_id),
             "test premise: the probe discovered a supervisor on the same host, got {discovered:?}"
         );
-        assert_eq!(
-            service.view(accepted.host_id).await.unwrap().status,
-            RunStatus::Completed,
-            "the failed ADD is resolved as used as-is"
+        let resolved = service.view(accepted.host_id).await.unwrap();
+        assert_eq!(resolved.status, RunStatus::Completed);
+        assert!(
+            resolved
+                .message
+                .as_deref()
+                .unwrap()
+                .contains("skipped installation")
+        );
+        assert!(
+            resolved
+                .steps
+                .iter()
+                .any(|s| s.status == StepStatus::Skipped)
+        );
+        assert!(
+            resolved.steps.iter().all(|s| match s.status {
+                StepStatus::Completed | StepStatus::Degraded => true,
+                StepStatus::Skipped => s.message.is_none(),
+                _ => false,
+            }),
+            "discovery must retire the previous failure"
         );
         assert_eq!(
             harness.store.provisioning_warnings().await.unwrap(),
@@ -8566,9 +8616,45 @@ mod tests {
         let _ = wait_finished(&service, retried.host_id).await;
     }
 
-    /// A failed run and its step both need the host's explanation so the
-    /// user can see where to resume. Keep its lines separate from retry
-    /// advice and escape terminal controls. Completed actions stay in place.
+    /// Only host setup offers Re-run. Keep that advice out of the
+    /// copyable diagnosis shared with sandbox launches.
+    #[farhelm_testtrace::test]
+    async fn ssh_attach_timeout_offers_rerun_once() {
+        let harness = harness().await;
+        let root = tempfile::tempdir().unwrap();
+        let backend = FakeBackend::absent(root.path().to_path_buf());
+        *backend.fail.lock().unwrap() = Some("attach-supervisor".to_owned());
+        let service = service(&harness, backend, root.path());
+        let ProbeResponse::Provisionable { probe_id, .. } = service
+            .probe(known_ssh_probe("timeout.example"))
+            .await
+            .unwrap()
+        else {
+            panic!("expected plan")
+        };
+        let accepted = service.start_add(ordinary_add(probe_id)).await.unwrap();
+        let view = wait_finished(&service, accepted.host_id).await;
+        assert_eq!(view.status, RunStatus::Failed);
+        let failed = view
+            .steps
+            .iter()
+            .find(|step| step.status == StepStatus::Failed)
+            .unwrap();
+        assert_eq!(
+            failed.message.as_deref(),
+            Some("timed out waiting for the supervisor to connect")
+        );
+        assert_eq!(
+            view.message.unwrap(),
+            format!(
+                "{} failed. Choose Re-run in this host's menu to try again.",
+                failed.name
+            )
+        );
+    }
+
+    /// Keep the host's explanation on the failed step alone. Escape
+    /// terminal controls and preserve completed actions for the retry.
     #[farhelm_testtrace::test]
     async fn a_failing_step_is_reported_with_escaped_host_stderr() {
         let harness = harness().await;
@@ -8598,14 +8684,18 @@ mod tests {
         let view = wait_finished(&service, accepted.host_id).await;
         assert_eq!(view.status, RunStatus::Failed);
         let message = view.message.unwrap();
-        assert!(message.contains("step 5 (daemon-reload) failed"));
-        assert!(
-            message.ends_with(
-                "host stderr: \\u{1b}[31mhost said no\nnext\nRun setup again to continue."
-            ),
-            "{message}"
+        assert_eq!(
+            message,
+            format!(
+                "{} failed. Choose Re-run in this host's menu to try again.",
+                view.steps[4].name
+            )
         );
-        assert_eq!(view.steps[4].message.as_ref(), Some(&message));
+        let detail = view.steps[4].message.as_deref().unwrap();
+        assert!(
+            detail.ends_with("host stderr: \\u{1b}[31mhost said no\nnext"),
+            "{detail}"
+        );
         assert_eq!(
             backend.operations.lock().unwrap().as_slice(),
             [
@@ -8696,7 +8786,7 @@ mod tests {
             failed
                 .message
                 .unwrap()
-                .contains("step 2 (upload-farhelm) failed")
+                .starts_with(&format!("{} failed.", failed.steps[1].name))
         );
         assert_eq!(
             std::fs::read(root.path().join("lib/farhelm")).unwrap(),
@@ -11335,7 +11425,17 @@ if gate.exists():
                     }
                 };
                 let view = wait_finished(&service, host).await;
-                let message = view.message.unwrap_or_default();
+                let message = if matches!(change, "sessions-peer" | "refused-peer") {
+                    view.steps
+                        .iter()
+                        .find(|s| s.status == StepStatus::Failed)
+                        .unwrap()
+                        .message
+                        .as_deref()
+                        .unwrap()
+                } else {
+                    view.message.as_deref().unwrap_or_default()
+                };
                 let refusal = match change {
                     "none" => None,
                     "sessions-peer" | "refused-peer" => Some(
@@ -11394,8 +11494,8 @@ if gate.exists():
     #[farhelm_testtrace::test]
     async fn a_tailscale_setup_that_finds_farhelm_running_checks_the_sessions_peer() {
         for skewed in [false, true] {
-            for moved in [false, true] {
-                let case = format!("skewed {skewed}, moved {moved}");
+            for (moved, timeout) in [(false, false), (true, false), (false, true)] {
+                let case = format!("skewed {skewed}, moved {moved}, timeout {timeout}");
                 let root = tempfile::tempdir().unwrap();
                 let checked =
                     uninstall_peer(root.path(), "100.100.1.11", "ssh-ed25519 AAAA", true).await;
@@ -11442,10 +11542,22 @@ if gate.exists():
                         script.tailscale_peer = Some(other);
                     }
                 });
+                if timeout {
+                    *backend.fail.lock().unwrap() = Some("attach-supervisor".into());
+                }
                 service.start_add(ordinary_add(probe_id)).await.unwrap();
                 let view = wait_finished(&service, host).await;
                 let message = view.message.unwrap_or_default();
-                if moved {
+                if timeout {
+                    assert_eq!(view.status, RunStatus::Failed, "{case}: {message}");
+                    assert!(message.contains("timed out waiting"), "{message}");
+                    assert_eq!(message.matches("Re-run").count(), 1);
+                    assert!(
+                        view.steps.iter().all(
+                            |step| step.status == StepStatus::Pending && step.message.is_none()
+                        )
+                    );
+                } else if moved {
                     assert_eq!(view.status, RunStatus::Failed, "{case}: {message}");
                     assert!(
                         message.contains(
@@ -11456,7 +11568,11 @@ if gate.exists():
                 } else {
                     assert_eq!(view.status, RunStatus::Completed, "{case}: {message}");
                     assert!(
-                        message.contains("a supervisor answered during confirmation"),
+                        message.contains(if skewed {
+                            "Choose Update"
+                        } else {
+                            "Farhelm found a running supervisor"
+                        }),
                         "{case}: {message}"
                     );
                 }
@@ -12780,9 +12896,18 @@ if gate.exists():
             ]
         );
         assert!(
-            failed.message.as_deref().is_some_and(
-                |message| message.ends_with("next\nChoose Uninstall again to continue.")
-            ),
+            failed.steps[3]
+                .message
+                .as_deref()
+                .unwrap()
+                .ends_with("next")
+        );
+        assert!(
+            failed
+                .message
+                .as_deref()
+                .is_some_and(|message| message
+                    .ends_with("Choose Uninstall in this host's menu to try again.")),
             "{failed:?}"
         );
         assert!(

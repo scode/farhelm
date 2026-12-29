@@ -350,8 +350,8 @@ linux/host-add-tensorlake-recipe-editor--dark.png c12400127bd655567ce5a2b505a47a
 linux/host-add-tensorlake-recipe-editor--light.png 41eba820a983718b501abb3e224cf0e12b97d5da
 linux/host-filter-empty--dark.png 8e10ac4c78c1be230f29f076ef516ad8044dc586
 linux/host-filter-empty--light.png d922587bdcfd480f0c26736e73533f8c830670f1
-linux/host-mac-update-app-refusal--dark.png 71fc4df39f1e162d4b66b8b591995e4370f84e43
-linux/host-mac-update-app-refusal--light.png b7f4768c0814e3a50a64ece990dee830bc3c1589
+linux/host-mac-update-app-refusal--dark.png 388b503f8bdf2dd42937acd73a77e9c95300e454
+linux/host-mac-update-app-refusal--light.png 22570389dae0b3edbe3ff29ee7e4e68134f69410
 linux/host-menu--dark.png add11f7494d67abec934f0217aaec9e13e4e6d1c
 linux/host-menu--light.png fc4264e150edbdfb00a72e7bffdd00974686d804
 linux/host-progress-card--dark.png 9263ed4b44e1fcacf8a0c0365ac523519a3ac3fb
@@ -372,10 +372,10 @@ linux/host-settings-tailscale-format--dark.png 53b6c71971df547875486c88313154fa9
 linux/host-settings-tailscale-format--light.png 01fdaafbce27fb463fd229a0beb59ad95acce5b1
 linux/host-settings-tunnels--dark.png 546327e5e50b739a6b577dc0e61611a2a7951aea
 linux/host-settings-tunnels--light.png fc3aea22bc8711071bea2e296aeca2e0245e500c
-linux/host-setup-busy-refusal--dark.png 6c18373adc9d6702e22f854533ef381ebbc9e43c
-linux/host-setup-busy-refusal--light.png b456ca30196687142f87f7a9d8dedd0900db5eba
-linux/host-setup-failed-hosts-panel--dark.png 90bb79865c68cab953606fb252ee92c25f49f30b
-linux/host-setup-failed-hosts-panel--light.png 3e4ce19666d903f904fec151994012974d0daac8
+linux/host-setup-busy-refusal--dark.png 6933e21ea38906eeadc20e4ddeaae0766785831f
+linux/host-setup-busy-refusal--light.png f4b757e54a0ef2e07796d9455c972c0a84cf17f1
+linux/host-setup-failed-hosts-panel--dark.png 64e0dbd951f8d9617c4ca082b133903b66675dce
+linux/host-setup-failed-hosts-panel--light.png 2e96dca96b080d39da1ccfdefc18a5d313dc4698
 linux/host-setup-running-hosts-panel--dark.png 37c1d40b011d2bb066d783ab34096c7c96bec4d0
 linux/host-setup-running-hosts-panel--light.png 077f15e07d96feca8aa538e0a6859d084cc3f8ff
 linux/host-suspend-confirmation--dark.png 975cb8a0477dad44b5bc95c771cfb7f7b7db1ec9

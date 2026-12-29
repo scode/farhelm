@@ -1381,7 +1381,12 @@ async fn a_confirmed_update_signs_in_after_its_download() {
     let view = wait_finished(&fixture.service, fixture.host).await;
     assert_eq!(view.status, RunStatus::Failed);
     assert!(
-        view.message
+        view.steps
+            .iter()
+            .find(|step| step.step == "upload-farhelm")
+            .unwrap()
+            .message
+            .as_deref()
             .unwrap()
             .contains("planted failure in upload-farhelm")
     );

@@ -129,7 +129,7 @@ pub struct ProvisioningView {
     pub outcome_unknown: bool,
 }
 
-/// An SSH echo can be in the message or the first step of a confirmed
+/// An SSH echo can be in the message or a failed step of a confirmed
 /// run. Keep both out of Debug even through a collection (R-9AFPY).
 impl std::fmt::Debug for ProvisioningView {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
