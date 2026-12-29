@@ -9012,6 +9012,189 @@ mod voice {
         assert_eq!(fleet.input(0), expected, "{case}");
     }
 
+    /// Start a second recording while the first upload still owes the terminal
+    /// a paste. Typing after Send makes the first prompt wait for Enter.
+    fn late_prompt(
+        fleet: &mut Fleet<'_>,
+        mic: &Mic,
+        transfers: &mut FakeTransfers,
+    ) -> FakeAnswer<String> {
+        listen(fleet, mic, 0);
+        click(fleet.cx, "voice-send");
+        keys(fleet.cx, "x");
+        assert_eq!(fleet.input(0), [letter("x", 88)]);
+        hand_off(fleet, mic, 0, false, transfers)
+    }
+
+    /// Cancelling a second recording reveals the prior paste. Choosing a
+    /// microphone leaves that note up until the user types in the terminal.
+    #[gpui::test]
+    fn voice_late_prompt_survives_capture(cx: &mut TestAppContext) {
+        let (mut fleet, mic, mut transfers) = live(cx);
+        let answer = late_prompt(&mut fleet, &mic, &mut transfers);
+        hands_free_opening(&mut fleet);
+        assert_delivery(&mut fleet, answer, false, "second recording");
+        assert!(test_support::label(fleet.cx, "voice-dismiss").is_none());
+        click(fleet.cx, "voice-cancel");
+        assert_eq!(
+            test_support::announced(fleet.cx, "voice-readiness"),
+            Some((
+                "Dictated prompt added, not sent. Press Enter to send it.".into(),
+                Live::Polite
+            ))
+        );
+        fleet
+            .cx
+            .update(|_, cx| controller::switch(Some("usb".into()), None, cx));
+        settle(fleet.cx);
+        assert!(test_support::label(fleet.cx, "voice-dismiss").is_some());
+        keys(fleet.cx, "y");
+        assert!(fleet.cx.update(|_, cx| controller::status(cx).is_none()));
+    }
+
+    /// The kept recording needs a window notice while the earlier prompt
+    /// owns the pill. Dismiss must return the bar with the same audio.
+    #[gpui::test]
+    fn voice_late_prompt_survives_blur(cx: &mut TestAppContext) {
+        let (mut fleet, mic, mut transfers) = live(cx);
+        let answer = late_prompt(&mut fleet, &mic, &mut transfers);
+        assert!(fleet.cx.update(controller::press));
+        ready(&mut fleet, &mic, 1);
+        assert_delivery(&mut fleet, answer, false, "held");
+        // A late paste must leave the new stream's callbacks live. Only
+        // audio arriving after the paste can prove this.
+        say(&mut fleet, &mic, 1, vec![5]);
+        fleet.cx.deactivate_window();
+        settle(fleet.cx);
+        assert!(test_support::label(fleet.cx, "voice-dismiss").is_some());
+        assert_eq!(kept_notices(fleet.cx).len(), 1);
+        fleet.cx.update(|window, _| window.activate_window());
+        settle(fleet.cx);
+        click(fleet.cx, "voice-dismiss");
+        assert!(test_support::label(fleet.cx, "voice-kept-status").is_some());
+        assert!(kept_notices(fleet.cx).is_empty());
+    }
+
+    /// The deadline belongs to the empty recording alone. A subsequent
+    /// press retires the prior paste even if the new recording is cancelled.
+    #[gpui::test]
+    fn voice_late_prompt_outlasts_no_audio(cx: &mut TestAppContext) {
+        let (mut fleet, mic, mut transfers) = live(cx);
+        let answer = late_prompt(&mut fleet, &mic, &mut transfers);
+        hands_free_opening(&mut fleet);
+        assert_delivery(&mut fleet, answer, false, "empty");
+        assert!(fleet.cx.update(controller::press));
+        fleet.cx.update(controller::release);
+        assert!(mic.starts.borrow()[1].stopped.get());
+        mic.starts.borrow()[1]
+            .events
+            .try_send(VoiceEvent::Finished {
+                samples: vec![],
+                capped: false,
+            })
+            .unwrap();
+        settle(fleet.cx);
+        let current = fleet.cx.update(|_, cx| controller::status(cx).unwrap());
+        assert!(
+            matches!(current.phase, controller::Phase::Error(reason) if reason.contains("No audio"))
+        );
+        assert_eq!(
+            test_support::announced(fleet.cx, "voice-readiness"),
+            Some((
+                "No audio recorded. Wait for Listening before speaking.".into(),
+                Live::Polite
+            ))
+        );
+        advance(fleet.cx, Duration::from_secs(8));
+        assert!(test_support::label(fleet.cx, "voice-dismiss").is_some());
+        hands_free_opening(&mut fleet);
+        click(fleet.cx, "voice-cancel");
+        assert!(fleet.cx.update(|_, cx| controller::status(cx).is_none()));
+    }
+
+    /// An upload must leave the error up until dismissed. Only macOS
+    /// offers the picker, so only there can we check the open menu too.
+    #[gpui::test]
+    fn voice_late_prompt_waits_for_the_picker(cx: &mut TestAppContext) {
+        let (mut fleet, mic, mut transfers) = live(cx);
+        let answer = late_prompt(&mut fleet, &mic, &mut transfers);
+        hands_free_opening(&mut fleet);
+        mic.starts.borrow()[1]
+            .events
+            .try_send(VoiceEvent::Failed("Disconnected.".into()))
+            .unwrap();
+        settle(fleet.cx);
+        if cfg!(target_os = "macos") {
+            click(fleet.cx, "voice-input");
+        }
+        assert_delivery(&mut fleet, answer, false, "picker");
+        if cfg!(target_os = "macos") {
+            assert!(test_support::label(fleet.cx, "voice-device-usb").is_some());
+            keys(fleet.cx, "escape");
+        }
+        assert_eq!(
+            test_support::label(fleet.cx, "voice-readiness").as_deref(),
+            Some("Disconnected.")
+        );
+        click(fleet.cx, "voice-dismiss");
+        assert!(
+            test_support::label(fleet.cx, "voice-readiness")
+                .unwrap()
+                .contains("Press Enter")
+        );
+        open_shell(&mut fleet);
+        assert!(fleet.cx.update(|_, cx| controller::status(cx).is_none()));
+    }
+
+    /// Input counts even while the user cannot see the paste confirmation.
+    /// Cancelling the take must not resurrect obsolete advice.
+    #[gpui::test]
+    fn voice_input_retires_a_hidden_note(cx: &mut TestAppContext) {
+        let (mut fleet, mic, mut transfers) = live(cx);
+        let answer = late_prompt(&mut fleet, &mic, &mut transfers);
+        hands_free_opening(&mut fleet);
+        assert_delivery(&mut fleet, answer, false, "hidden");
+        keys(fleet.cx, "y");
+        click(fleet.cx, "voice-cancel");
+        assert!(fleet.cx.update(|_, cx| controller::status(cx).is_none()));
+    }
+
+    /// The paste belongs to one visit to a running terminal. Check that
+    /// its advice is visible before exercising each way that visit can end.
+    fn leave_pasted_prompt(cx: &mut TestAppContext, leave: impl FnOnce(&mut Fleet<'_>)) {
+        let (mut fleet, mic, mut transfers) = live(cx);
+        let answer = late_prompt(&mut fleet, &mic, &mut transfers);
+        assert_delivery(&mut fleet, answer, false, "leaving");
+        assert!(test_support::label(fleet.cx, "voice-dismiss").is_some());
+        leave(&mut fleet);
+        settle(fleet.cx);
+        assert!(fleet.cx.update(|_, cx| controller::status(cx).is_none()));
+    }
+
+    /// A parked terminal stays attached, but the next session owns the pill.
+    #[gpui::test]
+    fn voice_switch_retires_paste(cx: &mut TestAppContext) {
+        leave_pasted_prompt(cx, |fleet| click(fleet.cx, "session-row-b"));
+    }
+
+    /// The replacement connection may show a different prompt.
+    #[gpui::test]
+    fn voice_disconnect_retires_paste(cx: &mut TestAppContext) {
+        leave_pasted_prompt(cx, |fleet| {
+            fleet.opened.borrow_mut()[0]
+                .0
+                .detach(Some(DetachCode::Other), "connection lost");
+        });
+    }
+
+    /// Enter can no longer submit anything to an exited agent.
+    #[gpui::test]
+    fn voice_exit_retires_paste(cx: &mut TestAppContext) {
+        leave_pasted_prompt(cx, |fleet| {
+            fleet.opened.borrow_mut()[0].0.output(ended_by_signal(15));
+        });
+    }
+
     /// The pill disappears at Send, so the user can go back to typing before the recorder delivers its
     /// last buffer. Enter would submit that text along with the prompt (R-D30DP). Releasing a hold,
     /// pressing the shortcut again and clicking Send must all start watching right away. The quiet

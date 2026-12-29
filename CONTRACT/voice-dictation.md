@@ -69,18 +69,23 @@ connection for dictation.
   uploading again unless audio was added to the recording since. Otherwise paste the preamble and shell-safe path into
   the live terminal it was sent to. Skip Enter for unknown status, or if from Send through upload any terminal input but
   buttonless pointer motion arrives, a focus-taking layer is ever open, or marked text is present at either end or when
-  the audio is handed over for upload. A missed permission prompt can still get Enter.
+  the audio is handed over for upload. When Enter is skipped, say where the upload appeared that the prompt was pasted
+  but not sent, until dismissed or cleared by terminal input, a shortcut press to start dictation or leaving. For
+  unknown status, tell the user to check the terminal before pressing Enter. A missed permission prompt can still get
+  Enter.
 - R-27FD6: For a directly integrated agent, check the attachment limit before recording. Preserve drafts and IME
   composition. Adding audio leaves the caret and selections in place, including when the draft is set aside during a
   history walk. Attach the WAV as a removable chip, or keep the recording if the agent has ended, the chat isn't shown
   or is inert, its owning draft is in prompt history when the upload finishes, or no slot is left (R-3J7J9). Insert the
   preamble literally even for a later Enter, except during composition (explain the omission). Auto-send only into an
   otherwise empty draft on the same visible live surface with no history walk, other upload, permission request,
-  blocking form (open or put away) or focus-taking layer, and no `/clear` or Replace lock since Send. Bypass
-  slash-command dispatch. For steerable agents, require confirmed audio support before recording and again for immediate
-  send, and withhold auto-send if the turn changed (R-P8XKC). When Replace locks the editor (R-DEXZZ), stop an open
-  recording, even one closing after Send, and keep it locally without uploading. Let an upload in progress finish. If
-  still locked then, leave the draft alone and keep the recording with the reason.
+  blocking form (open or put away) or focus-taking layer, and no `/clear` or Replace lock since Send. If the prompt
+  stays in the active draft instead, say above the editor that it wasn't sent and what to do next. Announce the advice
+  and keep it current as questions or permission requests change. Follow the history, composition and clearing rules
+  below. Bypass slash-command dispatch. For steerable agents, require confirmed audio support before recording and again
+  for immediate send, and withhold auto-send if the turn changed (R-P8XKC). When Replace locks the editor (R-DEXZZ),
+  stop an open recording, even one closing after Send, and keep it locally without uploading. Let an upload in progress
+  finish. If still locked then, leave the draft alone and keep the recording with the reason.
 
 ## Rules
 
@@ -214,7 +219,7 @@ user dismisses it, chooses a microphone, dictates again, leaves the tab or sessi
 ends. This includes the message that dictation requires macOS. The ten-minute opening limit leaves a window notice
 instead (R-2P4J5). Later clicks in the same sequence on Dismiss reach nothing it uncovered (R-6V6DF). Another key
 joining a lone modifier still clears it at once (R-6VHWT). Refusals from before the microphone opens, and "no audio
-recorded", go by themselves.
+recorded", go by themselves. R-D30DP covers the note about an unsent prompt, which shares the Dismiss button.
 
 If the recording can't be saved to disk while it goes on, show an amber warning in the indicator that quitting loses it,
 without resizing the terminal. Expose it as a status of its own (`Role::Status`) and announce it once, without
@@ -229,6 +234,7 @@ recording takes the same place with its own controls (R-3J7J9), without taking f
 for elapsed time. Animate only in active windows, at most ten times a second, and stay static under reduced motion.
 
 enforced_by: test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_meter_leaves_the_buttons_in_place,
+test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::voice_dismiss_does_not_follow_a_replacement,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_dismiss_spares_the_terminal,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_error_outlasts_the_picker,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_no_audio_expires_without_a_picker,
@@ -481,6 +487,14 @@ the audio was handed over for upload. Send on a kept recording (R-3J7J9) starts 
 path is inserted, also when nothing has to upload again. If the microphone fails after Send, nothing is sent and the
 recording is kept. Only the next Send counts.
 
+Whenever the prompt is pasted without Enter, show a dismissible note where the upload appeared (R-EF4P7). Tell the user
+to press Enter to send it; for unknown status, tell them to check the terminal first, since Enter could answer a
+question. Announce it like any other note there. It takes the bar's place like any message about recording, while a kept
+recording has its window notice (R-3J7J9). If another recording or a message about the microphone has that place, it
+appears once that goes. Cancelling the other recording doesn't clear it. The next terminal input (buttonless pointer
+motion excepted, including while the note is hidden), the next shortcut press to start dictation, a lost connection, the
+agent ending or leaving the terminal clears it. Choosing a microphone doesn't.
+
 Pointer motion with no button held does not count as terminal input, also when the program asked to hear about it. The
 pointer can cross a terminal that the user is not using (R-KAMR0).
 
@@ -488,7 +502,14 @@ Status detection is heuristic (R-4MQ7F). After a supervisor restart the helm kee
 the supervisor doesn't know the status yet (R-PR742). An agent last seen idle can still get Enter during that interval.
 If Farhelm misses a permission question, the automatic Enter can approve an action the user never meant to authorize.
 
-enforced_by:
+enforced_by: test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_late_prompt_survives_capture,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_switch_retires_paste,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_disconnect_retires_paste,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_exit_retires_paste,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_late_prompt_survives_blur,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_late_prompt_outlasts_no_audio,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_late_prompt_waits_for_the_picker,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_input_retires_a_hidden_note,
 test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::a_voice_upload_pastes_the_prompt_and_then_submits,
 test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::overlapping_terminals_deliver_each_upload_to_its_owner,
 test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::a_voice_upload_waits_instead_of_answering_a_waiting_agent,
@@ -530,19 +551,32 @@ uploads the whole recording again if the user has added audio since (R-D30DP). A
 no history walk, other attachment or unfinished upload is present (R-F8PMQ), the same live surface is visible and ready
 to send and no focus-taking layer, permission request (R-N40W8) or blocking form (R-YC4WY, open or put away) is present.
 A nonblocking question arriving during recording or upload doesn't by itself prevent auto-send. Otherwise, while that
-surface is still shown, keep the prompt as a draft. If it isn't shown or is inert when the upload ends, or the user left
-before the recorder had finished (R-2P4J5), leave the draft alone and keep the recording for a new Send (R-3J7J9). A
-`/clear` that Farhelm runs between Send and delivery counts too, including while the microphone delivers its last audio.
-The prompt then waits in the draft, so that it doesn't open the new conversation by itself. A fresh conversation also
-makes the surface attach again. That stops a recording whose microphone is still open or closing and keeps it for a new
-Send (R-3J7J9), while an upload already under way still ends in the draft. A `/clear` that opens no new conversation
-leaves an open recording alone, with its ordinary Send. The ten-minute cap initiates no handoff. A later Send starts the
-usual checks. Respect parked and closed surface rules (R-CZFGC) and the usual prompt and attachment bounds. If the user
-started composing marked text during upload, leave the composition intact and explain that only the WAV was attached.
-Submit directly as a user prompt. Even a preamble of `/clear` must never dispatch a built-in command (R-QHC43, R-P8XKC).
-When the preamble supplies the first word, the draft counts as a message until the user edits that word (R-51AQN).
+surface is still shown, keep the prompt as a draft. If it joined the active draft, shown or set aside, say above the
+editor that it wasn't sent, and announce that politely when it appears and when its wording changes. Name a blocking
+question (which the user has to answer first) or a permission request while it waits, updating once it clears. If a
+history walk had set the draft aside, say how to return to it instead of offering Enter, since Enter would send the
+entry shown. Clear the note on the next prompt send, slash command, draft edit, chip removal, clearing draft text with
+Ctrl+C or a step through history, or when the agent ends. During composition the note about the missing preamble stands
+instead. If it isn't shown or is inert when the upload ends, or the user left before the recorder had finished
+(R-2P4J5), leave the draft alone and keep the recording for a new Send (R-3J7J9). A `/clear` that Farhelm runs between
+Send and delivery counts too, including while the microphone delivers its last audio. The prompt then waits in the
+draft, so that it doesn't open the new conversation by itself. A fresh conversation also makes the surface attach again.
+That stops a recording whose microphone is still open or closing and keeps it for a new Send (R-3J7J9), while an upload
+already under way still ends in the draft. A `/clear` that opens no new conversation leaves an open recording alone,
+with its ordinary Send. The ten-minute cap initiates no handoff. A later Send starts the usual checks. Respect parked
+and closed surface rules (R-CZFGC) and the usual prompt and attachment bounds. If the user started composing marked text
+during upload, leave the composition intact and explain that only the WAV was attached. Submit directly as a user
+prompt. Even a preamble of `/clear` must never dispatch a built-in command (R-QHC43, R-P8XKC). When the preamble
+supplies the first word, the draft counts as a message until the user edits that word (R-51AQN).
 
-enforced_by: test:crates/gui/farhelm-gui/src/direct_agent/tests/undelivered.rs::a_late_recording_stays_on_the_bar,
+enforced_by: test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::voice_held_advice_follows_permission,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::voice_advice_tracks_an_open_optional_form,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::voice_drop_on_recalled_prompt_retires_advice,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::voice_held_until_a_command_runs,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::voice_cleanup_spares_a_setting_refusal,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::voice_held_behind_a_dialog,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::voice_advice_follows_a_question,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/undelivered.rs::a_late_recording_stays_on_the_bar,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/undelivered.rs::recalled_recordings_follow_an_edit_or_a_submission,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::a_dictated_prompt_stays_a_draft_while_a_form_waits,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_replace_stops_recording_before_and_after_send,

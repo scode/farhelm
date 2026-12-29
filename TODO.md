@@ -216,11 +216,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   launch times out connecting. Effort: `efforts/user-experience-tweaks.md`. Plan:
   `plans/queue/sandbox-environment-errors.md`.
 
-- **Improve voice dictation pill feedback and withheld-send notices.** Keep the microphone menu open while choosing a
-  replacement device (and keep actionable microphone/permission errors readable), avoid showing an empty level bar under
-  Reduce Motion or in an inactive window, and tell the user whenever a dictated prompt is inserted without being sent.
-  Effort: `efforts/user-experience-tweaks.md`. Plan: `plans/queue/dictation-pill-feedback.md`.
-
 - **Approval card agent names and keyboard scrolling.** Show product agent names and custom agent display names (with
   registration ID as extra detail, restarting the 700 ms answer pause if the displayed name changes) on agent approval
   cards instead of internal slugs, and give overflowing approval card bodies that hold no focusable controls a keyboard

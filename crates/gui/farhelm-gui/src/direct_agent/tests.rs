@@ -12948,6 +12948,129 @@ fn voice_sends_clear_as_a_prompt(cx: &mut TestAppContext) {
     assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some(""));
 }
 
+/// The instruction has two lines above the editor. A permission request can
+/// resolve without a draft edit, so check the painted and spoken text twice.
+#[test]
+fn voice_held_advice_follows_permission() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        h.attach(snapshot(Vec::new(), None, vec![three_way_ask("r1", None)]));
+        h.choose();
+        h.minimum_pane();
+        h.voice_upload("Listen").answer(Ok("/srv/one.wav".into()));
+        h.present();
+        let advice = |h: &mut Harness<'_>, words: &str| {
+            assert_eq!(
+                test_support::announced(h.cx, REFUSAL_ID),
+                Some((words.into(), gpui::accesskit::Live::Polite))
+            );
+            check_warning(
+                &test_support::frame(h.cx),
+                super::view::REFUSAL_ROW_ID,
+                REFUSAL_ID,
+                words,
+                words,
+            );
+        };
+        advice(
+            &mut h,
+            "Not sent (permission request). Press Enter in the prompt box.",
+        );
+        h.send(resolved("r1", "o-once"));
+        h.present();
+        advice(
+            &mut h,
+            "Dictated prompt added, not sent. Press Enter to send it.",
+        );
+        // The editor can't act on Enter during Replace. Once unlocked
+        // the same draft still needs its explanation.
+        h.hold_replace();
+        assert!(!h.has_element(REFUSAL_ID));
+        h.release_replace();
+        assert!(h.has_element(REFUSAL_ID));
+        h.send(DirectAgentOutput::Exited {
+            code: Some(0),
+            signal: None,
+        });
+        h.present();
+        assert!(!h.has_element(REFUSAL_ID));
+    });
+}
+
+/// Recall a command before delivery so no edit can retire the dictation
+/// hint on its behalf. Running it must clear the hint about the hidden draft.
+#[gpui::test]
+fn voice_held_until_a_command_runs(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(advertising(
+        snapshot(Vec::new(), None, Vec::new()),
+        settings(),
+    ));
+    h.choose();
+    h.type_in("/model carbon");
+    if h.menu_open() {
+        keys(h.cx, "escape");
+    }
+    keys(h.cx, "ctrl-c");
+    let upload = h.voice_upload("Listen");
+    keys(h.cx, "up");
+    assert_eq!(h.draft_text(), "/model carbon");
+    upload.answer(Ok("/srv/one.wav".into()));
+    h.present();
+    assert!(h.has_element(REFUSAL_ID));
+    keys(h.cx, "enter");
+    assert_eq!(h.sent(), [set_config("model", "carbon")]);
+    assert!(!h.has_element(REFUSAL_ID));
+}
+
+/// Editing a draft says nothing about an unavailable setting. The keys
+/// and chip removal that clear dictation advice must preserve that refusal.
+#[gpui::test]
+fn voice_cleanup_spares_a_setting_refusal(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(advertising(
+        snapshot(Vec::new(), None, Vec::new()),
+        settings(),
+    ));
+    h.choose();
+    h.attach_file(real_file(), "/srv/keep");
+    h.type_in("/model nope");
+    keys(h.cx, "enter");
+    let refusal = test_support::label(h.cx, REFUSAL_ID).unwrap();
+    assert!(refusal.contains("Unknown model"));
+    click(h.cx, "direct-agent-chip-0");
+    assert!(h.read(|view, _| view.chips()).is_empty());
+    assert_eq!(test_support::label(h.cx, REFUSAL_ID), Some(refusal.clone()));
+    keys(h.cx, "x");
+    assert_eq!(h.draft_text(), "/model nopex");
+    assert_eq!(test_support::label(h.cx, REFUSAL_ID), Some(refusal.clone()));
+    keys(h.cx, "ctrl-c");
+    assert_eq!(h.draft_text(), "");
+    assert_eq!(test_support::label(h.cx, REFUSAL_ID), Some(refusal));
+}
+
+/// On the first delivery only the dialog prevents submission. The edit
+/// retires that advice. The second delivery joins the edited draft and
+/// Ctrl+C must retire its advice even though clearing raises no edit.
+#[gpui::test]
+fn voice_held_behind_a_dialog(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(Vec::new(), None, Vec::new()));
+    h.choose();
+    for key in ["x", "ctrl-c"] {
+        let upload = h.voice_upload("Listen");
+        let layer = h.open_dialog();
+        upload.answer(Ok("/srv/one.wav".into()));
+        h.present();
+        assert!(h.sent().is_empty());
+        h.cx.update(|window, cx| crate::layers::close(layer, window, cx));
+        settle(h.cx);
+        assert!(h.has_element(REFUSAL_ID));
+        keys(h.cx, key);
+        assert!(!h.has_element(REFUSAL_ID));
+    }
+}
+
 /// A waiting permission request keeps the recording in the editor. A later explicit Enter still sends a
 /// literal prompt, since the user never typed a slash command or picked an answer.
 #[gpui::test]
@@ -12961,12 +13084,14 @@ fn voice_during_an_ask_only_prepares_the_draft(cx: &mut TestAppContext) {
     assert!(h.sent().is_empty());
     assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("/clear"));
     assert_eq!(h.read(|view, _| view.chips()), ["/srv/one.wav"]);
+    assert!(h.has_element(REFUSAL_ID));
     // An empty draft had its caret at zero when the recording arrived.
     assert_eq!(
         h.read(|v, cx| v.composer_state().unwrap().selected_range(cx)),
         0..0
     );
     keys(h.cx, "enter");
+    assert!(!h.has_element(REFUSAL_ID));
     assert_eq!(
         h.sent(),
         [recorded_prompt("/clear", "/srv/one.wav", Some(0..6))]
@@ -12989,7 +13114,9 @@ fn voice_appends_to_a_late_draft(cx: &mut TestAppContext) {
     assert!(h.sent().is_empty());
     assert_eq!(h.read(|_, cx| editor.selected_range(cx)), 4..4);
     assert_eq!(h.read(|view, _| view.chips()), ["/srv/one.wav"]);
+    assert!(h.has_element(REFUSAL_ID));
     click(h.cx, "direct-agent-chip-0");
+    assert!(!h.has_element(REFUSAL_ID));
     assert!(h.read(|view, _| view.chips()).is_empty());
     assert_eq!(
         h.read(|view, cx| view.draft(cx)).as_deref(),
@@ -13114,7 +13241,10 @@ fn voice_preserves_the_draft_set_aside_during_a_walk(cx: &mut TestAppContext) {
         Some("previous")
     );
     assert!(h.read(|v, _| v.chips()).is_empty());
+    let words = test_support::label(h.cx, REFUSAL_ID).unwrap();
+    assert!(words.contains("Down") && !words.contains("Enter"));
     keys(h.cx, "down");
+    assert!(!h.has_element(REFUSAL_ID));
     assert_eq!(h.read(|_, cx| editor.selections(cx)), [(2..4, true)]);
     assert_eq!(
         h.read(|view, cx| view.draft(cx)).as_deref(),
@@ -13126,6 +13256,41 @@ fn voice_preserves_the_draft_set_aside_during_a_walk(cx: &mut TestAppContext) {
         h.sent(),
         [recorded_prompt("mine\nListen", "/srv/one.wav", Some(5..11))]
     );
+}
+
+/// Accepting a file on a recalled prompt edits that prompt. The audio
+/// goes into history with the displaced draft, so Enter would send the
+/// wrong text if we kept giving advice about that recording.
+#[gpui::test]
+fn voice_drop_on_recalled_prompt_retires_advice(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(vec![user_prompt("previous")], None, Vec::new()));
+    h.choose();
+    let upload = h.voice_upload("Listen");
+    keys(h.cx, "up");
+    upload.answer(Ok("/srv/one.wav".into()));
+    h.present();
+    assert!(
+        test_support::label(h.cx, REFUSAL_ID)
+            .unwrap()
+            .contains("Down")
+    );
+    let file = real_file();
+    h.drop_files(&vec![file.clone(); 33]);
+    h.assert_attachment_note("33 files not attached. 32/32 slots free.");
+    assert!(
+        test_support::label(h.cx, REFUSAL_ID)
+            .unwrap()
+            .contains("Down")
+    );
+    h.drop_file(&file);
+    assert!(!h.has_element(REFUSAL_ID));
+    h.finish_upload(&file, "/srv/other");
+    assert!(h.history().iter().any(|text| text == "Listen"));
+    assert_eq!(h.draft_text(), "previous");
+    assert_eq!(h.read(|view, _| view.chips()), ["/srv/other"]);
+    assert!(!h.has_element(REFUSAL_ID));
+    assert!(h.sent().is_empty());
 }
 
 /// The second recording's index changes when the first chip goes away. Editing

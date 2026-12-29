@@ -12746,6 +12746,30 @@ fn repeated_clicks_on_upload_dismiss_leave_the_terminal_alone() {
     }
 }
 
+/// A second failure can put the same Dismiss button under a held press.
+/// Only a new press on that message may dismiss it.
+#[test]
+fn voice_dismiss_does_not_follow_a_replacement() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        h.attach_reporting("click");
+        let target = h.owner.entity_id();
+        let show = |cx: &mut gpui::App| crate::voice::controller::show_microphone_error(target, cx);
+        h.cx.update(|_, cx| show(cx));
+        settle(h.cx);
+        let at = test_support::center(h.cx, "voice-dismiss");
+        h.hold_click(at, 1);
+        h.cx.update(|_, cx| show(cx));
+        settle(h.cx);
+        assert_eq!(test_support::center(h.cx, "voice-dismiss"), at);
+        h.cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+        settle(h.cx);
+        assert!(test_support::drawn(h.cx, "voice-dismiss"));
+        h.nth_click_at(at, 1, Modifiers::none());
+        assert!(!test_support::drawn(h.cx, "voice-dismiss"));
+    });
+}
+
 /// Closing the microphone error exposes a live terminal. A second click
 /// belongs to Dismiss, but a fresh press at that cell must still reach the host.
 #[test]
