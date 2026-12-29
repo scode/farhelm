@@ -16,19 +16,6 @@
   failed launch the notice showed when the press began. Tests cover both.
 - Execution: planned in `plans/queue/keep-replace-warnings-visible.md`
 
-## trailing-dismissed-save-failure.md
-
-- Outcome: `fix spec+code`
-- Assessment: The user switches sessions while dictating, is told the recording is saved, and hides the notice. Saving
-  then fails and nothing tells them. Confirmed. Needs a disk that is slow for seconds and then fails. Checked on main
-  (`18aa078e2`) by reading the code (`voice/recordings.rs`, `not_saved`), not reproduced. Bucket: `highest`.
-- Decision: One question settled 4 findings: "Should Farhelm fix misleading messages about whether dictated speech is
-  safe?" The maintainer chose "Fix items 10, 11, 13, drop 12" on 2026-12-28. For this finding that means
-  `fix spec+code`. Rule to change: R-3J7J9 (how long Hide notice lasts).
-- Completion criteria: A failed save brings a hidden notice back with the warning. Hiding the notice that already says
-  so still works. A test covers hiding first and failing later, with another session open.
-- Execution: planned in `plans/queue/protect-dictated-speech.md`
-
 ## trailing-escape-hint-discards-dictation.md
 
 - Outcome: `fix spec+code`

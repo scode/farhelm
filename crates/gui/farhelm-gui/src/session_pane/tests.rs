@@ -4607,6 +4607,55 @@ mod voice {
         assert_eq!(kept_notices(fleet.cx), original);
     }
 
+    /// Hiding a notice that says the recording is saved mustn't silence a later warning that
+    /// quitting loses it. Once the user hides that warning, further write failures stay quiet.
+    #[gpui::test]
+    fn voice_a_failed_save_brings_back_a_hidden_notice_once(cx: &mut TestAppContext) {
+        let (mut fleet, mic, _transfers) = live(cx);
+        let folder = save_recordings(fleet.cx);
+        lose_the_microphone(&mut fleet, &mic, 0);
+        click(fleet.cx, "session-row-b");
+        settle(fleet.cx);
+        fleet.go_live(1);
+        assert_eq!(saved_files(&folder), 2);
+        let notices = kept_notices(fleet.cx);
+        assert_eq!(notices.len(), 1);
+        assert!(notices[0].contains("is saved on this computer."));
+        press_notice(fleet.cx, "dismiss");
+        assert!(kept_notices(fleet.cx).is_empty());
+
+        // A rename writes the new title, so we can make a write fail after Hide notice
+        // without racing the writer or stopping the recording again.
+        let path = folder.path().join("voice-recordings");
+        std::fs::rename(&path, folder.path().join("saved")).unwrap();
+        std::fs::write(&path, "").unwrap();
+        let rename = |fleet: &mut Fleet<'_>, title: &str| {
+            fleet.helm.push(change(
+                listing_meta(&["a", "b"], 2, false),
+                &[session("a").title(title)],
+                &[],
+            ));
+            settle(fleet.cx);
+            assert_eq!(
+                fleet
+                    .cx
+                    .update(|_, cx| recordings::waiting(cx)[0].title.clone()),
+                title
+            );
+        };
+        rename(&mut fleet, "fix login");
+        assert_eq!(
+            kept_notices(fleet.cx),
+            [
+                "Voice recording for \"fix login\" (0:00) is not saved and will be lost if Farhelm quits. Unplugged."
+            ]
+        );
+        press_notice(fleet.cx, "dismiss");
+        assert!(kept_notices(fleet.cx).is_empty());
+        rename(&mut fleet, "fix logout");
+        assert!(kept_notices(fleet.cx).is_empty());
+    }
+
     /// Without audio there is nothing to keep, and leaving is no news to the
     /// user who just did it.
     #[gpui::test]

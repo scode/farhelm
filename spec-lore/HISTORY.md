@@ -73,6 +73,9 @@ where a later entry describes one of those decisions at more length, it repeats 
   folder for `spawn`. The helper can edit shared files there. When approval is needed the card shows the resulting
   folder without a separate warning. See the review of agent-command-guidance in `efforts/user-experience-tweaks.md`.
 
+- 2026-12-28 (R-3J7J9): the maintainer chose that a first failed save brings a hidden notice back, because the user hid
+  one that said the recording was saved. Source: triage outcome `trailing-dismissed-save-failure.md`.
+
 - 2026-12-28 (R-3J7J9, R-6V6DF) The maintainer's TODO in `guard-recording-send` supersedes the exception accepted on
   2026-12-26. Either Send or Cancel can appear under the pointer after Continue. The second click must leave the
   recording running even if the microphone is still opening.
