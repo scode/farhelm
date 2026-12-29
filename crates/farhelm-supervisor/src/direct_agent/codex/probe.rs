@@ -5,7 +5,6 @@
 use std::path::Path;
 use std::time::Duration;
 
-use farhelm_proto::text::shell_quote;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWrite, AsyncWriteExt, BufReader};
@@ -13,7 +12,7 @@ use tokio::time::{Instant, timeout_at};
 
 use super::rpc::{self, Message};
 use crate::bounded_command::GroupChild;
-use crate::launch;
+use crate::direct_agent::probe;
 
 // Restart can check before and after stopping the owner. Each probe
 // needs up to two more seconds for cleanup. Leave eight of the helm’s
@@ -50,41 +49,19 @@ pub(crate) enum ProbeError {
 /// A successful check is point-in-time evidence. An external writer can
 /// change the conversation between this read and the real resume.
 pub(crate) async fn inspect(
-    mut shell: std::process::Command,
+    shell: std::process::Command,
     cwd: &str,
     bin_dir: &Path,
     argv: &[String],
     thread_id: &str,
 ) -> Result<Goal, ProbeError> {
     let deadline = Instant::now() + BUDGET;
-    if !Path::new(cwd).is_absolute()
-        || argv.is_empty()
-        || farhelm_proto::conversation::validate_named_conversation(thread_id).is_err()
-    {
+    if farhelm_proto::conversation::validate_named_conversation(thread_id).is_err() {
         return Err(ProbeError::Unverified);
     }
-    // Restore the directory and PATH after the rc files have run. Strip
-    // session credentials both on entry and at exec in case startup set
-    // them again. Wait for the marker before putting anything on stdin.
-    launch::scrub_session_identity(&mut shell);
-    shell.env_remove(crate::recipe_credentials::CODEX_ENDPOINT_TOKEN_ENV);
-    let check = r#"cd -P "$1" && export PATH="$2${PATH:+:$PATH}" &&
-        unset FARHELM_SESSION_TOKEN FARHELM_SUPERVISOR_SOCK FARHELM_CODEX_ENDPOINT_TOKEN &&
-        shift 2 && printf '\000' && exec "$@""#;
-    let args = [
-        check,
-        "sh",
-        cwd,
-        bin_dir.to_str().ok_or(ProbeError::Unverified)?,
-    ]
-    .into_iter()
-    .chain(argv.iter().map(String::as_str))
-    .map(shell_quote)
-    .collect::<Vec<_>>()
-    .join(" ");
-    shell.args(["-l", "-i", "-c", &format!("exec /bin/sh -c {args}")]);
-    let (child, mut stdin, stream) = GroupChild::spawn_probe(&mut shell.into(), OUTPUT_CAP)
-        .map_err(|_| ProbeError::Unverified)?;
+    let mut command = probe::command(shell, cwd, bin_dir, argv).ok_or(ProbeError::Unverified)?;
+    let (child, mut stdin, stream) =
+        GroupChild::spawn_probe(&mut command, OUTPUT_CAP).map_err(|_| ProbeError::Unverified)?;
     let mut stdout = BufReader::new(stream);
     let result = exchange(&mut stdin, &mut stdout, cwd, thread_id, deadline).await;
     drop(stdin);
@@ -128,12 +105,7 @@ async fn verify(
     cwd: &str,
     thread_id: &str,
 ) -> Result<(), ProbeError> {
-    let mut startup = Vec::new();
-    stdout
-        .read_until(0, &mut startup)
-        .await
-        .map_err(|_| ProbeError::Unverified)?;
-    if startup.last() != Some(&0) {
+    if !probe::started(stdout).await {
         return Err(ProbeError::Unverified);
     }
     let init = call(stdin, stdout, 1, "initialize", super::initialize_params()).await?;
@@ -253,6 +225,7 @@ fn classify(result: &Value, thread_id: &str) -> Goal {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::launch;
     use tokio::io::AsyncReadExt;
 
     /// Give the login shell no startup files or ambient credentials. Put
