@@ -395,47 +395,6 @@
   form).
 - Execution: planned in `plans/queue/launcher-yolo-visible-before-enter.md`
 
-## trailing-following-agent-advice-deletes-legacy.md
-
-- Outcome: `discard`
-- Assessment: Confirmed on main (`2f226eacb`) by reading
-  `crates/farhelm-helm/src/agent_requests.rs:3717, 3837-3850, 4004-4040` and
-  `crates/farhelm/src/agent_instructions.rs:269-272`, not reproduced. Refusal advice tells agents to delete and recreate
-  an agent template to add commands even when its legacy name contains spaces, `/` or `\` that `template create`
-  forbids. Bucket: `highest`.
-- Decision: Maintainer chose "Drop without changes" (`discard`) on 2026-12-28: tiny number of users (possibly zero)
-  affected, and legacy-named templates with spaces/slashes probably don't exist in practice.
-- Completion criteria: Remove `review_feedback_queue/trailing-following-agent-advice-deletes-legacy.md` and its
-  `review_feedback_queue/INDEX.md` entry with no code or spec change.
-- Execution: pending
-
-## trailing-restart-discard-recoverable-scrollback-restored.md
-
-- Outcome: `discard`
-- Assessment: Confirmed on main (`2f226eacb`) by reading
-  `crates/farhelm-supervisor/src/service/core/host_handover.rs:1423-1581, 2084-2265`, `host_restart.rs:584-705`, and
-  `service/core.rs:14998-15001`, not reproduced. After restoring an older supervisor database backup while an earlier
-  terminal stays alive and a newer one hangs and dies, clicking Restart before restarting the supervisor starts empty
-  and discards the earlier terminal's scrollback. Bucket: `highest` (borderline `high`).
-- Decision: Maintainer chose "Drop without changes" (`discard`) on 2026-12-28: restoring a supervisor database is an
-  unsupported manipulation of Farhelm-owned state, not worth code or spec churn.
-- Completion criteria: Remove `review_feedback_queue/trailing-restart-discard-recoverable-scrollback-restored.md` and
-  its `review_feedback_queue/INDEX.md` entry with no code or spec change.
-- Execution: pending
-
-## trailing-wayland-attach-different-file-first.md
-
-- Outcome: `discard`
-- Assessment: Confirmed on main (`2f226eacb`) by reading
-  `vendor/gpui_platform_linux/src/linux/wayland/clipboard.rs:584-613`, `Cargo.lock` (`url 2.5.8`), and
-  `crates/gui/farhelm-gui/src/terminal/attachments.rs:208-224`, not reproduced on live COSMIC. Pasting a file from a
-  root-level `/<letter>|/` folder via an unescaped Wayland URI rewrites `|` to `:`, failing or uploading
-  `/<letter>:/...` if that twin exists. Bucket: `highest` (extremely rare trigger).
-- Decision: Maintainer chose "Drop without changes" (`discard`) on 2026-12-28.
-- Completion criteria: Remove `review_feedback_queue/trailing-wayland-attach-different-file-first.md` and its
-  `review_feedback_queue/INDEX.md` entry with no code or spec change.
-- Execution: pending
-
 ## trailing-later-rebuild-delete-snapshot-already.md
 
 - Outcome: `fix spec`
@@ -452,20 +411,6 @@
   sparing it would leave untracked Tensorlake billing charges), and cross-reference the exception from neighboring
   recipe cleanup rules (`R-0JKHE` / `R-G6YCY` if applicable).
 - Execution: planned in `plans/queue/highest-triage-spec-clarifications.md`
-
-## trailing-held-cancel-discards-resumed-speech.md
-
-- Outcome: `discard`
-- Assessment: Confirmed as possible on main (`2f226eacb`) by reading
-  `crates/gui/farhelm-gui/src/voice/overlay.rs:321, 405-434, 668-678, 888-946`,
-  `voice/controller.rs:519-824, 1132-1139`, and `vendor/gpui/src/elements/div.rs:3138-3165, 3285-3320`, never observed
-  live. Holding Cancel across a zero-redraw microphone-failure + preference-save swap while continuing to dictate
-  discards speech added after the switch (earlier saved audio survives). Bucket: `highest` (borderline).
-- Decision: Maintainer chose "Drop without changes (consistent with your 2026-12-28 decision on Send)" (`discard`) on
-  2026-12-28.
-- Completion criteria: Remove `review_feedback_queue/trailing-held-cancel-discards-resumed-speech.md` and its
-  `review_feedback_queue/INDEX.md` entry with no code or spec change.
-- Execution: pending
 
 ## trailing-stop-end-older-live-shell.md
 
@@ -519,20 +464,6 @@
   single full-screen resize at max geometry. Update the spec rules and add tests.
 - Execution: planned in `plans/queue/resize-scrollback-surplus.md`
 
-## trailing-quit-lose-saved-queued-prompt.md
-
-- Outcome: `discard`
-- Assessment: Confirmed on main (`2f226eacb`) by reading `crates/gui/farhelm-gui/src/direct_agent/outbox.rs:84-99`,
-  `view.rs:4042-4056`, `drafts.rs:1229-1249`, `desktop/quit.rs:88-126`, and
-  `crates/farhelm-supervisor/src/direct_agent/codex/input.rs:281-291, 406-424, 653-657`,
-  `runtime.rs:2595-2615, 5336-5385`, not run live. Quitting after Codex rejects a saved queued message (or expires a
-  held steer) and before the refusal reaches the desktop exits without warning and loses the text. Bucket: `highest`.
-- Decision: Maintainer chose "Drop without changes" (`discard`) on 2026-12-28: extreme edge case with limited impact,
-  not worth fixing.
-- Completion criteria: Remove `review_feedback_queue/trailing-quit-lose-saved-queued-prompt.md` and its
-  `review_feedback_queue/INDEX.md` entry with no code or spec change.
-- Execution: pending
-
 ## trailing-child-permission-waits-hide-active.md
 
 - Outcome: `fix spec`
@@ -549,19 +480,6 @@
   subagent waits for permission approval (with no running subagents or background commands) reports Waiting without
   active work and is accepted as unprotected from unconfirmed Stop, Restart, or auto-suspend, with its rationale.
 - Execution: planned in `plans/queue/highest-triage-spec-clarifications.md`
-
-## trailing-queued-focus-request-whose-target.md
-
-- Outcome: `discard`
-- Assessment: Confirmed on main (`2f226eacb`) by reading `vendor/gpui/src/window.rs:2106-2136, 4519, 4638, 8342-8353`,
-  `crates/gui/farhelm-gui/src/focus.rs:479-481, 525-531, 912-928`, `actions.rs:707-725`, and `trash/dialog.rs:205-295`,
-  not tested with a live screen reader. A Linux Wayland screen-reader focus request to a background row that vanishes
-  mid-redraw skips `a11y_focus_filter`, leaving the one-frame key guard unarmed against an immediate Enter on an open
-  confirmation. Bucket: `highest`.
-- Decision: Maintainer chose "Drop without changes (defer to future accessibility pass)" (`discard`) on 2026-12-28.
-- Completion criteria: Remove `review_feedback_queue/trailing-queued-focus-request-whose-target.md` and its
-  `review_feedback_queue/INDEX.md` entry with no code or spec change.
-- Execution: pending
 
 ## trailing-reboot-during-catch-up-loses.md
 
@@ -653,19 +571,6 @@
   immediately, and keep checking for newly arrived failed-message recovery text before completing a YOLO answer. Update
   the spec and add tests.
 - Execution: planned in `plans/queue/replace-readonly-prompt-box.md`
-
-## trailing-quit-warns-waiting-clone-message.md
-
-- Outcome: `discard`
-- Assessment: Confirmed on main (`2f226eacb`) by reading
-  `crates/gui/farhelm-gui/src/launcher/launch.rs:354-393, 1325-1360, 1699-1779`, `entry.rs:110, 171, 262-280`, and
-  `desktop/quit.rs:150-163, 205-225`, not run live. After dismissing a failed Clone/Replace launch notice and deleting
-  the original session, Quit warns about the waiting first message and points to routes that no longer exist. Bucket:
-  `highest` (uncertain; Quit warns, not silent).
-- Decision: Maintainer chose "Drop without changes (matches your 2026-12-28 review)" (`discard`) on 2026-12-28.
-- Completion criteria: Remove `review_feedback_queue/trailing-quit-warns-waiting-clone-message.md` and its
-  `review_feedback_queue/INDEX.md` entry with no code or spec change.
-- Execution: pending
 
 ## trailing-second-cold-supervisor-start-restored.md
 
