@@ -5,12 +5,12 @@
 - [Agent commands](#agent-commands) (14)
 - [Agent setup and restart](#agent-setup-and-restart) (12)
 - [Checkouts and trash](#checkouts-and-trash) (10)
-- [Containers and sandboxes](#containers-and-sandboxes) (26)
+- [Containers and sandboxes](#containers-and-sandboxes) (24)
 - [Conversations and agent activity](#conversations-and-agent-activity) (24)
-- [Credentials and sign-in](#credentials-and-sign-in) (11)
+- [Credentials and sign-in](#credentials-and-sign-in) (10)
 - [Dictation](#dictation) (6)
 - [Files and attachments](#files-and-attachments) (7)
-- [Host setup and connections](#host-setup-and-connections) (35)
+- [Host setup and connections](#host-setup-and-connections) (34)
 - [Installation and updates](#installation-and-updates) (20)
 - [Keyboard and accessibility](#keyboard-and-accessibility) (8)
 - [Launch templates](#launch-templates) (16)
@@ -177,10 +177,6 @@
 
 ## Containers and sandboxes
 
-- [`mistyped-container-user-gives-no-reason.md`](mistyped-container-user-gives-no-reason.md) — If a container recipe
-  names a login user that its image lacks, the build fails with 'container setup failed (exit status 2): no error
-  output', which does not mention the user.
-
 - [`leftover-container-delete-names-no-host.md`](leftover-container-delete-names-no-host.md) — Settings, Containers
   lists leftover containers by generated name only, so the user confirms a permanent Delete without knowing which host
   the container is on, what it was for, its age or its state.
@@ -192,10 +188,6 @@
 - [`unsuitable-base-image-fails-unclearly.md`](unsuitable-base-image-fails-unclearly.md) — A recipe on an ordinary
   container image, which usually has no systemd, fails with a raw Podman start error, and other missing requirements are
   described as 'the sandbox's'.
-
-- [`container-build-failure-omits-step.md`](container-build-failure-omits-step.md) — While a container image builds, the
-  app names each step, but a failure says only 'container setup failed', so a download error does not show whether
-  Claude Code, Codex or a package caused it.
 
 - [`old-agent-versions-hidden-in-images.md`](old-agent-versions-hidden-in-images.md) — A container recipe's line shows
   only when the image was last prepared, not when its agents were installed, so it can say 'Prepared' today while Claude

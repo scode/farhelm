@@ -554,12 +554,28 @@ impl Podman {
         bound: Duration,
         proxy: &BTreeMap<String, String>,
     ) -> anyhow::Result<String> {
+        let output = self
+            .script_output(place, route, script, bound, proxy)
+            .await?;
+        Self::script_text(output, proxy)
+    }
+
+    /// Keep the status and both streams intact for the login lookup. The
+    /// returned streams are private. Pass the result and the same proxy map
+    /// to `script_text` for the ordinary masked command diagnostic.
+    async fn script_output(
+        &self,
+        place: PlaceTarget<'_>,
+        route: &RemoteRoute,
+        script: &str,
+        bound: Duration,
+        proxy: &BTreeMap<String, String>,
+    ) -> anyhow::Result<CommandResult> {
         let script = format!("{}\n{script}", build::proxy_exports(proxy));
         let RemoteRoute::PodmanExec { via, .. } = route else {
             unreachable!()
         };
-        let output = self
-            .0
+        self.0
             .places
             .command_with_input(
                 via,
@@ -585,7 +601,15 @@ impl Podman {
                         shown_failure(&mask_proxy_credentials(&format!("{error:#}"), proxy))
                     )
                 }
-            })?;
+            })
+    }
+
+    /// A failed script can echo its private exports on stderr. Mask before
+    /// shortening the diagnostic, even if only a password would fit.
+    fn script_text(
+        output: CommandResult,
+        proxy: &BTreeMap<String, String>,
+    ) -> anyhow::Result<String> {
         if output.code != Some(0) {
             // A step killed outright (out of memory, say) or one that exits
             // without a word still needs a reason on record: its status.

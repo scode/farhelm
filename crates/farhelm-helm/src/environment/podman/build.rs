@@ -18,6 +18,18 @@ use crate::environment::recipes::{PodmanRecipeState, UnconfirmedImageCapture};
 #[path = "tests.rs"]
 mod tests;
 
+/// These outcomes carry their own explanation. A step prefix would
+/// make cancellation look like a failure of the last successful command.
+#[derive(Debug, thiserror::Error)]
+enum BuildRefusal {
+    #[error("container image work was cancelled for recipe deletion")]
+    Cancelled,
+    #[error(
+        "The image has no user named '{0}'. Container login user must be an account that already exists in the image."
+    )]
+    MissingUser(String),
+}
+
 /// Request only the identity and labels used to select or retire an image.
 /// Podman renders this template once for the requested image.
 pub(super) const IMAGE_INSPECTION: &str = r#"{
@@ -141,6 +153,7 @@ impl Podman {
     }
 
     /// Resolve the literal recipe account through the image's passwd data.
+    /// Only a silent lookup miss points to the recipe's login field.
     /// Exec needs its actual name, home and UID. The lookup runs from `/`
     /// because even the root account's home may be absent from a custom image.
     async fn login(
@@ -149,18 +162,40 @@ impl Podman {
         id: &str,
         requested: &str,
     ) -> anyhow::Result<ContainerUser> {
-        let text = self
-            .script(
+        let (_, _, ready) = self.place(place).await?;
+        let route = self
+            .route(
                 place,
                 id,
                 ContainerUser {
                     home: "/".into(),
                     ..root_user()
                 },
-                &format!("getent passwd -- {}", crate::ssh::shell_quote(requested)),
-                COMMAND,
             )
             .await?;
+        let output = self
+            .script_output(
+                place,
+                &route,
+                &format!("getent passwd -- {}", crate::ssh::shell_quote(requested)),
+                COMMAND,
+                &ready.proxy,
+            )
+            .await?;
+        // R-R73TB: for one key, getent exits 2 without printing anything
+        // when the key is missing. It's the last command in sh (shell
+        // errors at status 2 print a diagnostic). PRIVATE_SCRIPT returns
+        // that status or fails its own setup/cleanup with 1. Podman exec
+        // reserves 125–127 for its own errors, the place proof has already
+        // passed, and SSH failures use 255 or return an error above.
+        if output.code == Some(2)
+            && output.signal.is_none()
+            && output.stdout.is_empty()
+            && output.stderr.is_empty()
+        {
+            return Err(BuildRefusal::MissingUser(requested.to_owned()).into());
+        }
+        let text = Self::script_text(output, &ready.proxy)?;
         let lines: Vec<_> = text.lines().collect();
         anyhow::ensure!(
             lines.len() == 1,
@@ -257,6 +292,7 @@ impl Podman {
         let id = self
             .helper(name, expected, identity, "build", source)
             .await?;
+        enter(progress, events, "Checking the base image");
         let user = self.login(target, &id, requested).await?;
         self.script(
             target,
@@ -305,6 +341,7 @@ impl Podman {
             )
             .await?;
         check(cancel)?;
+        enter(progress, events, "Saving the software image");
         self.script(
             target,
             &id,
@@ -356,6 +393,8 @@ impl Podman {
     /// row and identity that passed ([`Admitted`]). A failure is stored only
     /// in an entry that already exists; otherwise the build registry keeps it
     /// for Settings, so a refused check never creates an empty build record.
+    /// The last published step identifies ordinary command failures for
+    /// both Settings and launches that joined the job.
     #[allow(
         clippy::too_many_arguments,
         reason = "frozen recipe/place and job progress, cancellation and rebuild admission have distinct owners"
@@ -388,8 +427,34 @@ impl Podman {
             })
             .await?;
             preparation_started = true;
-            self.prepare_images_owned(name, recipe, admitted, progress, &events, &cancel, rebuild)
-                .await
+            self.prepare_images_owned(
+                name,
+                recipe,
+                admitted,
+                progress.clone(),
+                &events,
+                &cancel,
+                rebuild,
+            )
+            .await
+            .map_err(|error| {
+                // Only this job writes the line. Name the failed step
+                // before appending unrelated cleanup errors. Keep the
+                // place guard's recognizable prefix and SSH's own advice.
+                let step = &progress.borrow().line;
+                if step.is_empty()
+                    || error.is::<BuildRefusal>()
+                    || error.is::<crate::transport::SessionLimitRefusal>()
+                    || error.is::<PlaceStartupFailure>()
+                    || is_place_unverified(&error)
+                {
+                    return error;
+                }
+                // Only the outer message is public. Preserve the cause
+                // for downcasts without rendering its private details.
+                let reason = format!("{step}: {error}");
+                error.context(reason)
+            })
         }
         .await;
         if preparation_started && let Err(error) = &result {
@@ -522,6 +587,7 @@ impl Podman {
                 .prepare(&route, user.home.clone().into())
                 .await?;
             check(cancel)?;
+            enter(&progress, events, "Saving the prepared image");
             // A software image an earlier release captured may still carry
             // the boot file its build wrote, so the preparer scrubs too.
             self.scrub_boot_proxies(target, &id, &user).await?;
@@ -650,7 +716,7 @@ fn last_line(text: &str) -> Option<String> {
 fn check(cancel: &std::sync::atomic::AtomicBool) -> anyhow::Result<()> {
     anyhow::ensure!(
         !cancel.load(std::sync::atomic::Ordering::SeqCst),
-        "container image work was cancelled for recipe deletion"
+        BuildRefusal::Cancelled
     );
     Ok(())
 }
@@ -1146,17 +1212,25 @@ impl Podman {
     /// This reference is never entered in the helm-owned image cleanup list.
     async fn pull_base(&self, place: PlaceTarget<'_>, reference: &str) -> anyhow::Result<()> {
         if !self.exists(place, "image", reference).await? {
-            self.require(
-                place,
-                vec![
-                    "pull".into(),
-                    "--quiet".into(),
-                    "--".into(),
-                    reference.into(),
-                ],
-                IMAGE_WORK,
-            )
-            .await?;
+            let output = self
+                .command(
+                    place,
+                    vec![
+                        "pull".into(),
+                        "--quiet".into(),
+                        "--".into(),
+                        reference.into(),
+                    ],
+                    IMAGE_WORK,
+                    None,
+                )
+                .await?
+                .value;
+            anyhow::ensure!(
+                output.code == Some(0),
+                "{}",
+                command_failure("downloading the base image failed", &output)
+            );
         }
         let info = self.inspect_image(place, reference).await?;
         anyhow::ensure!(

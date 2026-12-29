@@ -2397,9 +2397,10 @@ pub(super) fn failure_part(text: &str) -> String {
 }
 
 /// A failed build command and its failed absence check share one
-/// `failure_part` if cleanup fails too. Keep both public messages within
-/// that space (two 367-character excerpts and a newline). The lookup
-/// error remains the source because ownership is still unsettled.
+/// `failure_part` if cleanup fails too. Two 367-character excerpts and
+/// a newline fit before the build adds its step. With the step, the
+/// middle can shrink a little, keeping the command status and lookup
+/// tail. The lookup remains the source because ownership is unsettled.
 pub(super) fn failed_absence_check(command: &str, lookup: anyhow::Error) -> anyhow::Error {
     let command = shown_with_tail(command, 110);
     let check = shown_with_tail(&lookup.to_string(), 110);

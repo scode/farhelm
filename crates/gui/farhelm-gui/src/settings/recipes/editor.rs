@@ -127,9 +127,7 @@ const BASES: [(Base, &str, &str); 4] = [
 const TUNNELS_HELP: &str = "Forward localhost ports inside the sandbox or container to hosts reachable from the helm's \
                             machine. Anything running inside it, including agents, can use these tunnels.";
 
-/// The custom-base note, the old words: what a base Farhelm builds on must provide (R-XSY62: "the custom-base note in
-/// the editor lists the full set of requirements (systemd as init, passwordless sudo, Ubuntu or Debian with apt, bash,
-/// curl and git)").
+/// Requirements shared by all custom bases (R-XSY62). Only a container recipe names its own login account.
 const REQUIREMENTS: &str = "Farhelm builds on top of this base. It must be Ubuntu or Debian with apt, boot systemd as \
                             init, allow passwordless sudo for the login user, and have bash, curl, and git installed. \
                             The build checks these first and fails if any are missing.";
@@ -1142,7 +1140,15 @@ impl Render for Editor {
             cards
         };
         // The chosen base's own fields, then the custom-base note under any base but managed Ubuntu.
-        let mut base_fields: Vec<AnyElement> = match self.base {
+        let requirements = |note: SharedString| {
+            choices::help(note.clone(), cx)
+                .id("recipe-base-requirements")
+                .debug_selector(|| "recipe-base-requirements".to_owned())
+                .role(Role::Note)
+                .aria_label(note)
+                .into_any_element()
+        };
+        let base_fields: Vec<AnyElement> = match self.base {
             Base::TensorlakeUbuntu => Vec::new(),
             Base::Image => vec![
                 field(
@@ -1160,6 +1166,7 @@ impl Render for Editor {
                     cx,
                 )
                 .into_any_element(),
+                requirements(REQUIREMENTS.into()),
             ],
             Base::Snapshot => vec![
                 field(
@@ -1177,6 +1184,7 @@ impl Render for Editor {
                     cx,
                 )
                 .into_any_element(),
+                requirements(REQUIREMENTS.into()),
             ],
             Base::ContainerImage => vec![
                 field(
@@ -1202,18 +1210,9 @@ impl Render for Editor {
                     cx,
                 )
                 .into_any_element(),
+                requirements(format!("The account you enter in \"Container login user\" must already exist in the image. {REQUIREMENTS}").into()),
             ],
         };
-        if self.base != Base::TensorlakeUbuntu {
-            base_fields.push(
-                choices::help(REQUIREMENTS, cx)
-                    .id("recipe-base-requirements")
-                    .debug_selector(|| "recipe-base-requirements".to_owned())
-                    .role(Role::Note)
-                    .aria_label(REQUIREMENTS)
-                    .into_any_element(),
-            );
-        }
 
         let packages = div()
             .flex()

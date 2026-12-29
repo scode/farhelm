@@ -834,7 +834,14 @@ fn each_base_card_shows_its_fields_and_keeps_every_bases_text(cx: &mut TestAppCo
     assert!(painted(cx).contains("official installers and takes a snapshot."));
     type_into(cx, "recipe-image", "team-base");
 
+    let login =
+        "The account you enter in \"Container login user\" must already exist in the image.";
+    assert!(!painted(cx).contains(login));
+    choose(cx, "recipe-base-Your snapshot");
+    assert!(drawn(cx, "recipe-base-requirements"));
+    assert!(!painted(cx).contains(login));
     choose(cx, "recipe-base-Container image");
+    assert!(painted(cx).contains(login));
     assert!(drawn(cx, "recipe-container-reference") && drawn(cx, "recipe-container-user"));
     assert!(!drawn(cx, "recipe-cpus"));
     assert!(!painted(cx).contains("Tensorlake decides which sizes"));

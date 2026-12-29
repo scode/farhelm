@@ -822,6 +822,29 @@ fn an_unavailable_place_explains_its_disabled_rebuild(cx: &mut TestAppContext) {
         Some(format!("build-box · {refusal}"))
     );
 
+    // A step prefix makes the build error the fuller explanation this time.
+    let fields = json!({
+        "reason": format!("Installing Codex: {FAILED}"),
+        "unavailable_reason": refusal
+    });
+    push_places(&mut helm, vec![place("rust-dev", Some(7), fields)]);
+    settle(cx);
+    assert_eq!(
+        label_of(cx, "recipe-rust-dev-place-7"),
+        Some(format!("build-box · Installing Codex: {refusal}"))
+    );
+
+    let fields = json!({
+        "reason": "Installing Codex: Podman is not installed",
+        "unavailable_reason": "Podman is not installed"
+    });
+    push_places(&mut helm, vec![place("rust-dev", Some(7), fields)]);
+    settle(cx);
+    assert_eq!(
+        label_of(cx, "recipe-rust-dev-place-7").as_deref(),
+        Some("build-box · Installing Codex: Podman is not installed")
+    );
+
     // The host recovers after the recipe moves to a different provider. The
     // historical error still has a row, and the current base blocks Rebuild.
     let mut recipe = entry("rust-dev", idle(), Value::Null);

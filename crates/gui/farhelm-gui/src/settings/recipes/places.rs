@@ -404,11 +404,22 @@ impl Recipes {
             .host(&name)
             .text(" · ");
         // A failed check can be both the last failure and the reason the host is unavailable. The refusal then
-        // begins with the failure's words, sometimes with more after them, so it alone says both.
+        // begins with the failure's words, sometimes with more after them. Conversely, a build failure may
+        // already end with the refusal after the step name. Keep the fuller explanation in either case.
         let refusal = place.unavailable_reason.as_ref();
-        let own = place
+        // The job records the short check error. If the host also supplied its cause, expand just
+        // that error in place so the step stays attached to it.
+        let expanded = place
             .reason
             .as_ref()
+            .zip(refusal)
+            .and_then(|(failure, why)| {
+                let (step, short) = failure.split_once(": ")?;
+                (!short.is_empty() && why.starts_with(short)).then(|| format!("{step}: {why}"))
+            });
+        let own = expanded
+            .as_ref()
+            .or(place.reason.as_ref())
             .filter(|own| !refusal.is_some_and(|refusal| refusal.starts_with(own.as_str())));
         // The reasons and the step are the helm's words (a host's Podman check, a failed build), which may quote a host.
         let add = |sentence: HostSentence, part: Option<&String>| match part {
@@ -431,7 +442,10 @@ impl Recipes {
                 None if place.ready => sentence.text(words.ready),
                 None => sentence.text(words.not_built),
             };
-            let sentence = add(sentence, own.and(refusal));
+            let extra = own.and_then(|failure| {
+                refusal.filter(|why| !why.is_empty() && !failure.ends_with(why.as_str()))
+            });
+            let sentence = add(sentence, extra);
             add(sentence, place.step.as_ref())
         };
         if let Some(at) = place.prepared_at {

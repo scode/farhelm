@@ -30,6 +30,6 @@ and name the button Retry when nothing usable exists.
 
 Confidence: confirmed from source, and unchanged on the main branch checked while recording.
 
-Possible cover: none that accepts it. R-1927H asks for the failed step and reason on the snapshot row.
-`container-build-failure-omits-step.md` records the missing step. The old text shown during a new build is fixed (the
-triage outcome `recipe-line-hides-running-preparation.md`).
+Possible cover: none that accepts it. R-1927H asks for the failed step and reason on the snapshot row. The missing step
+is fixed. The old text shown during a new build is fixed (the triage outcome
+`recipe-line-hides-running-preparation.md`).

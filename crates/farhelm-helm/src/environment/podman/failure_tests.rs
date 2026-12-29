@@ -108,6 +108,9 @@ struct State {
     next_image: u64,
     fail: Option<String>,
     failed: Option<String>,
+    /// Override one software login with either a passwd lookup result
+    /// or a transport failure that prevented the lookup from answering.
+    login_reply: Option<anyhow::Result<CommandResult>>,
     lost_absent_run: bool,
     lost_created_run: bool,
     /// Podman reports success, but the container exits before inspection.
@@ -721,6 +724,11 @@ impl Commands {
                     panic!("unrecognized provider script in {}: {script}", item.stage)
                 };
                 if self.hit(&phase) {
+                    if phase == "software-login"
+                        && let Some(reply) = self.state.lock().unwrap().login_reply.take()
+                    {
+                        return reply;
+                    }
                     // A transport can fail before the provider gets an exit
                     // status. Give that path the same proxy echo as a tool.
                     if phase == "prepare-proxy-write" {
@@ -731,6 +739,10 @@ impl Commands {
                         );
                     }
                     let mut failed = failure(&phase);
+                    if phase.ends_with("-proxy-read") {
+                        // The manager can print private values before it fails.
+                        failed.stdout = b"PRIVATE=value".to_vec();
+                    }
                     if phase == "packages" {
                         // The rendered log fills the entire stderr budget.
                         // The final line identifies this particular failure.
@@ -1302,7 +1314,173 @@ async fn proxy_directory_preserves_the_place_failure() {
     );
 }
 
-/// A long package log can crowd the command status out of the saved Rebuild
+/// A typo on a custom base should point to the field to fix. A shell
+/// diagnostic or a partial reply at the same exit status must keep the
+/// step and status instead. A failed Rebuild shows the same reason before
+/// the sentence explaining that the previous image still works.
+#[farhelm_testtrace::test(flavor = "current_thread")]
+async fn only_a_silent_login_lookup_exit_two_names_the_missing_user() {
+    let f = Fixture::new().await;
+    drop(f.prepare(&Progress::default()).await.unwrap());
+    let mut edit = crate::environment::recipes::tests_support::save();
+    edit.base = RecipeBase::ContainerImage {
+        reference: "registry.example/dev:latest".into(),
+        user: "mistyped".into(),
+    };
+    f.store
+        .update_tensorlake_recipe("dev".into(), edit)
+        .await
+        .unwrap()
+        .unwrap();
+    let place = Place::PodmanHost(f.place);
+    let mut noisy = output(2, "");
+    noisy.stderr = "syntax error".into();
+    for (reply, expected) in [
+        (
+            output(2, ""),
+            "The image has no user named 'mistyped'. Container login user must be an account that already exists in the image.",
+        ),
+        (
+            noisy,
+            "Checking the base image: container setup failed (exit status 2): syntax error",
+        ),
+        (
+            output(2, "partial"),
+            "Checking the base image: container setup failed (exit status 2): no error output",
+        ),
+        (
+            CommandResult {
+                code: None,
+                signal: Some(15),
+                ..output(0, "")
+            },
+            "Checking the base image: container setup failed (terminated by signal 15): no error output",
+        ),
+        (
+            output(0, "invalid"),
+            "Checking the base image: the image returned invalid login coordinates",
+        ),
+    ] {
+        f.commands.state.lock().unwrap().login_reply = Some(Ok(reply));
+        f.commands.fail("software-login");
+        f.provider
+            .rebuild_recipe("dev", place, Arc::new(FleetEvents::new()))
+            .await
+            .unwrap();
+        // Join before yielding to the Rebuild on this single-thread runtime.
+        let builds = &f.provider.0.builds;
+        assert!(builds.podman_job("dev", f.place).is_some());
+        let error = f
+            .prepare(&Progress::default())
+            .await
+            .err()
+            .expect("the login lookup must fail");
+        assert!(f.commands.state.lock().unwrap().login_reply.is_none());
+        assert_eq!(error.to_string(), expected);
+        let (recipe, saved) = f.store.tensorlake_recipe_row("dev").await.unwrap().unwrap();
+        let view = builds.place_view("dev", &recipe, &saved, place, None);
+        assert!(view.ready);
+        assert_eq!(
+            view.reason.unwrap(),
+            format!(
+                "Rebuild failed: {}. New sessions use the previous image.",
+                expected.trim_end_matches('.')
+            )
+        );
+    }
+}
+
+/// A published step must not obscure the remedy for a moved host or a
+/// failed SSH login. Cancellation between commands must not blame the
+/// preceding command either. Check the actual failure saved for Settings.
+#[farhelm_testtrace::test]
+async fn cancellation_and_host_refusals_keep_their_own_words_after_a_step() {
+    use crate::environment::podman_probe::{interrupted_login, ssh_place_unverified};
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let f = Fixture::new().await;
+    let (_, route, _) = f.provider.place(f.place).await.unwrap();
+    let BaseRoute::Ssh { name, .. } = &route else {
+        panic!("the fixture needs an SSH place");
+    };
+    // Use the same typed startup failure the capture layer returns when
+    // the login shell exits before running the command.
+    let startup = interrupted_login()
+        .run_bounded(&route, &["true".into()], COMMAND, None)
+        .await
+        .err()
+        .expect("the greeting must prevent a command result");
+    assert!(startup.is::<PlaceStartupFailure>());
+    let recipe = f
+        .store
+        .tensorlake_recipe_spec("dev")
+        .await
+        .unwrap()
+        .unwrap();
+    for refusal in [
+        Some(anyhow::Error::msg(ssh_place_unverified())),
+        Some(crate::transport::SessionLimitRefusal::at(name).into()),
+        Some(startup),
+        None,
+    ] {
+        let (progress, view) = watch::channel(PodmanProgress::default());
+        let cancel = Arc::new(AtomicBool::new(false));
+        let events = Arc::new(FleetEvents::new());
+        let expected = if let Some(error) = refusal {
+            let message = error.to_string();
+            f.commands.state.lock().unwrap().login_reply = Some(Err(error));
+            f.commands.fail("software-login");
+            message
+        } else {
+            // Request cancellation synchronously at publication. The job
+            // sees it at its next check, after the login and readiness work.
+            let step = view.clone();
+            let flag = cancel.clone();
+            events.observe_bumps(move || {
+                if step.borrow().line == "Checking the base image" {
+                    flag.store(true, Ordering::SeqCst);
+                }
+            });
+            "container image work was cancelled for recipe deletion".to_owned()
+        };
+        let error = tokio::time::timeout(
+            Duration::from_secs(10),
+            f.provider
+                .prepare_images("dev", &recipe, f.place, progress, events, cancel, false),
+        )
+        .await
+        .expect("image work did not settle")
+        .unwrap_err();
+        assert_eq!(view.borrow().line, "Checking the base image");
+        assert_eq!(error.to_string(), expected);
+        assert_eq!(f.recipe_state().await.last_failure, Some(expected));
+    }
+}
+
+/// SSH can drop after the place proof. Keep the status with the stage
+/// that lost its reply, even if the helper's fate is still uncertain.
+#[farhelm_testtrace::test]
+async fn a_dropped_ssh_connection_keeps_the_failed_build_step() {
+    let f = Fixture::new().await;
+    f.commands
+        .absent_run("prepare-run", AbsentRun::SshDisconnected);
+    let error = f
+        .prepare(&Progress::default())
+        .await
+        .err()
+        .expect("the helper start lost its reply");
+    assert_eq!(f.commands.failed().as_deref(), Some("prepare-run"));
+    let reason = f.recipe_state().await.last_failure.unwrap();
+    assert_eq!(reason, error.to_string());
+    assert!(
+        reason.starts_with(
+            "Preparing Farhelm's installation: the container could not start (exit status 255)"
+        ),
+        "{reason}"
+    );
+}
+
+/// A long package log can crowd the step and status out of the saved Rebuild
 /// reason. Both Settings and a launch waiting for this job need the status
 /// and the last line that explains the refusal.
 #[farhelm_testtrace::test(flavor = "current_thread")]
@@ -1331,7 +1509,7 @@ async fn rebuild_keeps_the_status_and_escaped_log_tail() {
     assert_eq!(saved.podman[&f.place].last_failure.as_ref(), Some(&reason));
     assert_eq!(reason, error.to_string());
     assert!(
-        reason.starts_with("container setup failed (exit status 23): "),
+        reason.starts_with("Installing recipe packages: container setup failed (exit status 23): "),
         "{reason}"
     );
     assert!(reason.ends_with(r"injected packages\u{7}"), "{reason}");
@@ -1340,6 +1518,8 @@ async fn rebuild_keeps_the_status_and_escaped_log_tail() {
 /// Every named mutator can fail after a helper exists. Real failure cleanup
 /// must remove those helpers and retain all committed layers in durable state.
 /// Run failures deliberately leave a created helper, proving recovery by name.
+/// The saved step should identify what failed, including the work between
+/// the last agent installation and publication of each image.
 /// A manager read stays private. Even a long import timeout must keep the
 /// masked cause and final retry without retaining the whole escaped log.
 #[farhelm_testtrace::test]
@@ -1357,8 +1537,36 @@ async fn cold_provider_command_failures_cleanup_each_reachable_phase() {
             Some(phase),
             "the requested boundary must be reached"
         );
-        // show-environment can echo credentials unrelated to the proxies.
-        let error = format!("{:#}", result.err().unwrap());
+        let error = result.err().unwrap().to_string();
+        let step = match phase {
+            "pull-base" | "bootstrap-run" | "bootstrap" | "bootstrap-stop" | "bootstrap-commit"
+            | "software-run" => "Preparing the recipe's base image",
+            "software-login" | "readiness" => "Checking the base image",
+            "packages" => "Installing recipe packages",
+            "claude" => "Installing Claude Code",
+            "codex" => "Installing Codex",
+            "software-finalize"
+            | "software-proxy-read"
+            | "software-proxy-scrub"
+            | "software-stop"
+            | "software-commit" => "Saving the software image",
+            "prepare-run" | "prepare-login" | "prepare-proxy-write" => {
+                "Preparing Farhelm's installation"
+            }
+            "prepare-proxy-read" | "prepare-proxy-scrub" | "prepare-stop" | "prepare-commit" => {
+                "Saving the prepared image"
+            }
+            _ => panic!("missing step expectation for {phase}"),
+        };
+        assert!(error.starts_with(&format!("{step}: ")), "{phase}: {error}");
+        if phase == "pull-base" {
+            assert!(
+                error.contains(
+                    "downloading the base image failed (exit status 125): injected pull-base"
+                ),
+                "{error}"
+            );
+        }
         if phase == "prepare-proxy-write" {
             assert!(
                 error.contains(
@@ -1370,8 +1578,11 @@ async fn cold_provider_command_failures_cleanup_each_reachable_phase() {
             assert!(error.ends_with(r"last retry\u{7}"), "{error}");
             assert!(error.chars().count() <= 2257, "{error}");
         } else if phase.ends_with("-proxy-read") {
-            assert!(error.contains("user manager environment"), "{error}");
-            assert!(!error.contains(&format!("injected {phase}")));
+            // Even the status is private for a manager environment read.
+            assert_eq!(
+                error,
+                format!("{step}: could not read the systemd user manager environment")
+            );
         }
         assert!(
             f.commands.container_ids().is_empty(),
@@ -1391,9 +1602,10 @@ async fn cold_provider_command_failures_cleanup_each_reachable_phase() {
                 && state.prepare_started_at.is_none(),
             "{phase}: {state:?}"
         );
-        assert!(
-            state.last_failure.is_some(),
-            "{phase}: failure context must remain"
+        assert_eq!(
+            state.last_failure.as_deref(),
+            Some(error.as_str()),
+            "{phase}"
         );
         assert!(
             state.retired_images.iter().all(|id| image_id(id).is_ok()),
@@ -1608,7 +1820,8 @@ async fn a_new_session_boots_with_only_the_current_proxies() {
 
 /// Logind and ordinary installer actions run through the selected existing
 /// backend. Their failure must propagate before prepared publication, then use
-/// the same Podman helper cleanup as script failures.
+/// the same Podman helper cleanup as script failures. Both helpers prepare
+/// a user manager, so the step must identify which one failed.
 #[farhelm_testtrace::test]
 async fn cold_provider_backend_and_common_installer_failures_cleanup_before_publication() {
     for &(container, event) in BACKEND_PHASES {
@@ -1622,6 +1835,16 @@ async fn cold_provider_backend_and_common_installer_failures_cleanup_before_publ
         assert!(
             f.backend_reached(container, event),
             "the intended canonical helper/backend boundary never ran"
+        );
+        let step = match container {
+            2 => "Checking the base image",
+            3 => "Preparing Farhelm's installation",
+            _ => panic!("unexpected backend target {container}"),
+        };
+        let error = result.err().unwrap().to_string();
+        assert!(
+            error.starts_with(&format!("{step}: ")),
+            "{container}/{event}: {error}"
         );
         assert!(f.commands.container_ids().is_empty(), "{container}/{event}");
         assert!(
@@ -1657,6 +1880,10 @@ async fn cleanup_failure_keeps_canonical_helper_and_explicit_recipe_retry_finish
     assert!(f.commands.container_ids().contains(&helper));
     let reason = saved.last_failure.unwrap();
     assert_eq!(reason, error.to_string());
+    assert!(
+        reason.starts_with("Installing recipe packages: "),
+        "{reason}"
+    );
     assert!(reason.contains("exit status 23"), "{reason}");
     assert!(reason.contains(r"injected packages\u{7}"), "{reason}");
     assert!(

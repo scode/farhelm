@@ -89,8 +89,10 @@ Tensorlake hosts in the tensorlake-hosts part.
 - R-KRYVV: When shown, the editor's Size card is labelled **Tensorlake sandboxes only**.
 - R-S9FHB: The editor's Software block offers managed Ubuntu, Tensorlake image and snapshot bases, and a container image
   with login user, each with its providers, plus packages.
-- R-XSY62: A custom base must run systemd as init, allow passwordless sudo, be Ubuntu or Debian with apt and include
-  bash, curl and git; the build checks these first.
+- R-XSY62: A custom base must run systemd as init, allow passwordless sudo, be Ubuntu or Debian with apt, include bash,
+  curl and git, and (for a custom container image) already contain the configured login user; the build checks these
+  first. The editor lists these requirements. If the login user is missing, name the account and point to **Container
+  login user**.
 - R-M1AFN: Editor help explains that Farhelm installs Claude Code and Codex with their official installers and saves a
   snapshot or image at that place.
 - R-H6N07: The recipe editor replaces the list in place; leaving it by its own Back or Cancel with unsaved changes asks
@@ -506,10 +508,14 @@ test:crates/gui/farhelm-gui/src/settings/recipes/draft_tests.rs::all_bases_reope
 ### R-XSY62: Custom base requirements
 
 Beyond R-3DFEJ (a snapshot build checks for systemd init first): the custom-base note in the editor lists the full set
-of requirements (systemd as init, passwordless sudo, Ubuntu or Debian with apt, bash, curl and git), and the build
-checks all of them first and stops naming the missing requirement.
+of requirements (systemd as init, passwordless sudo, Ubuntu or Debian with apt, bash, curl and git). For a container
+image it also says that the login user must already exist in the image. The build checks all of them first and stops
+naming the missing requirement. For a missing login user it names the account and points to **Container login user** in
+the recipe.
 
-enforced_by: test:crates/farhelm-helm/src/tensorlake/build_script.rs::readiness_refuses_the_first_missing_requirement,
+enforced_by:
+test:crates/farhelm-helm/src/environment/podman/failure_tests.rs::only_a_silent_login_lookup_exit_two_names_the_missing_user,
+test:crates/farhelm-helm/src/tensorlake/build_script.rs::readiness_refuses_the_first_missing_requirement,
 test:crates/farhelm-helm/src/tensorlake/build_tests.rs::base_requirement_failures_stop_before_installing_and_keep_the_old_snapshot,
 review
 

@@ -179,7 +179,8 @@ apply to that provider. Holding a host's actor during removal and the in-memory 
 - R-X7F83: Every systemd container run passes `--systemd=always`, since a commit does not keep that run flag.
 - R-VK9Z3: Preparation installs normally, then stops the supervisor, removes its whole state directory, clears
   `/etc/machine-id` and stops the preparer cleanly before `podman commit`.
-- R-QZZZ4: A custom container image supplies its reference and login user and must meet the same readiness contract.
+- R-QZZZ4: A custom container image supplies its reference and a login user that already exists in it (R-XSY62), and
+  must meet the same readiness contract.
 - R-T55K8: The managed Ubuntu digest and login user are implementation choices, not specified.
 - R-FV4SS: Proxy variables come from the place host's systemd user manager; builds get the check's observation in their
   private environment and the preparer imports it in memory.
@@ -190,7 +191,8 @@ apply to that provider. Holding a host's actor during removal and the in-memory 
   noise hides a non-manager-environment command's start marker or corrupts `uname -s`, GUI-only check failures may also
   quote a control-escaped excerpt of that stdout, stopping at the first NUL and applying the same masking and challenge
   scrubbing before the 128-byte cut. See detail for short passwords, transformed credentials and an `@` in a proxy URL's
-  path.
+  path. The proxy-directory read during image capture omits status and both streams. A missing login user is reported by
+  name instead of status.
 - R-QXJ36: Image helpers never write the boot `environment.d` file, and every capture removes it first, refusing the
   capture if removal fails.
 - R-G3FTE: A prepared image built on an older release's software image still carries that image's proxy file,
@@ -792,7 +794,12 @@ machine-ID/UID values or check/proof digests in errors.
 
 Keep unexpected command output in Hosts and Copy under R-H3RQE. Outside that detail, ordinary failures quote only status
 and stderr. Manager-environment reads omit both streams everywhere. Other commands without a check keep the status and
-masked stderr and never quote startup stdout.
+masked stderr and never quote startup stdout. An image build or preparation failure puts the failed step's name before
+the status and stderr, with the exceptions in R-6ECXQ. Failures to verify the place, session limits, shell startup
+output and manager-environment reads keep their own fixed explanation, with or without the step's name before it. The
+proxy-directory read during image capture shows neither its status nor either stream. When the login lookup finds no
+such account (`getent` exits 2 without a signal and both streams are empty), the message names the missing account
+instead of the status.
 
 enforced_by: test:podman_probe.rs::failed_probe_and_place_command_quote_only_status_and_stderr,
 test:podman_probe.rs::even_a_noisy_manager_read_keeps_both_streams_private,
