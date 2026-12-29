@@ -68,3 +68,54 @@ Independent Opus reviews covered each PR. They caught the footer height drift an
 and host names. Both are fixed. The combined spec review was clean at 1ebb84920eb4. The wording review caught a dangling
 “in” for sessions without a folder. I corrected it and verified the change locally. I kept the plan's short “message
 copies” wording above the list because each row explains that these are copies of failed or unconfirmed messages.
+
+### Landing
+
+When you replace sessions, the warning about what you lose now stays on screen while you answer Farhelm's question. If
+the warning changes while you are pressing an answer other than Cancel, that press does nothing.
+
+This was the only plan in its round. Five other plans had landed since the work began: import-waits-for-recipe-delete,
+ignore-stray-clicks, protect-dictated-speech, credential-copy-cleanup and chat-sessions-after-failures. Two independent
+reviewers checked the whole change again, because it changes the rules about consent to deleting a session. A third
+compared it with everything main had gained. None of them found anything to fix.
+
+Two of the changes on main come close to this one:
+
+- Farhelm now drops a held click when its button becomes unavailable
+  ([#7224](https://github.com/scode/farhelm/pull/7224/changes)). The launch notice's Open launcher and Dismiss stay
+  available when another failure takes over, so they still act on the launch you pressed.
+- Replacing several sessions at once now also spares a chat if Farhelm lost contact with its agent while reconnecting
+  and can't tell whether it read the last reply ([#7214](https://github.com/scode/farhelm/pull/7214/changes)). That
+  check comes after you confirm. The new counts above the list can therefore include a session that ends up being kept.
+
+I changed nothing. I looked at the new screenshot of the launcher at its smallest size, and the warning about the open
+tab stays in place while the question below it scrolls. The two limits in the executor's report still stand. I left them
+because the decision behind this plan asked for no more than folder and host, and covered only answers to a question,
+not the main Replace button.
+
+**Run at landing.** I ran these on the rebased work before merging. Everything ran on Linux. The unit tests, screenshot
+comparison and lint ran on cloud machines, because the test worker couldn't be reached. The quick checks of the source
+ran on the landing machine. All 7,646 unit tests of the desktop app passed (`7ac4885a-4202-4231-a084-dd5d32d873cd`).
+They include the held clicks and the late terminal tab this plan is about. Another 28 aren't part of a normal run and
+were left out. The full screenshot comparison matched (`bd9fcca8-1ffd-4e74-94c1-6e60e88c8018`), with the plan's two new
+pictures. A lint of the whole project passed. I turned off three style rules that earlier landings found main already
+breaks. The formatting, specification, changelog, instruction, TODO and test delay checks passed. The Markdown check
+only complained about other plans' entries in the triage archive, which were there before this plan landed.
+
+**Skipped.** The helm and supervisor tests, because this plan only changes the desktop app. I also skipped end-to-end
+tests, and ran nothing on a Mac.
+
+```sh
+cargo nextest run --locked -p farhelm-gui --lib
+python3 scripts/check-gui-goldens.py
+cargo clippy --locked --workspace --all-targets -- -D warnings \
+  -A clippy::large-enum-variant -A clippy::err-expect -A clippy::cloned-ref-to-slice-refs
+python3 -B scripts/spec-for check
+python3 -B scripts/todo-picker.py check
+python3 releasing/check-changelog.py format
+python3 scripts/check-agents-md.py
+python -B scripts/check-test-sleeps.py
+python -B scripts/test-check-test-sleeps.py
+dprint check <changed Markdown files>
+cargo fmt --check
+```
