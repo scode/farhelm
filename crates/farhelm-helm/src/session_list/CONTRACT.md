@@ -3,7 +3,7 @@ summary = "The merged multi-host session list and helm-local viewer marks: whole
 depends = ["crates/farhelm-helm/src/environment","crates/farhelm-helm/src/store","crates/farhelm-helm/src/notices","crates/farhelm-helm/src/manager","crates/farhelm-helm/src/sessions","crates/farhelm-proto","crates/farhelm-proto/src/direct_agent","crates/farhelm-proto/src/grid","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch"]
 wire_depends = ["crates/farhelm-supervisor/src/service/status"]
 implements = ["session-list","session-status-row","destructive-consent","notifications-notices","hosts-ui","session-identity","host-operation-waits","environments-containers","hosts-connection","notifications-alerts","harness-grok","sessions-restart"]
-implements_rules = ["R-J62NK","R-AM9XZ","R-655AB","R-K3WPG","R-6BT3F","R-CZ0W6","R-4MQ7F","R-D30DP","R-8X97J","R-FYHV7","R-XRY0V","R-Z6GFB"]
+implements_rules = ["R-J62NK","R-AM9XZ","R-655AB","R-K3WPG","R-6BT3F","R-CZ0W6","R-4MQ7F","R-D30DP","R-8X97J","R-FYHV7","R-XRY0V","R-Z6GFB","R-WP6AH"]
 
 [[owns]]
 path = "crates/farhelm-helm/src/aggregate.rs"
@@ -128,9 +128,10 @@ to a supervisor.
 - R-2VW0Z: The helm carries `terminal_missing` through its session cache into the app's session row; older cached rows
   decode it as false until refreshed.
 - R-PR742: For a provisional `unknown` reply the helm keeps the status, restart and background work flags it has for
-  that row and replaces the rest of the row. An authoritative `unknown`, from a permanently refused host, an unreadable
-  later host or launch folder (R-6EKEX), or a later launch of a directly integrated agent awaiting its first state
-  (R-N0Z5E), replaces them all. After a disconnect an identity-less host has none to keep.
+  that row (and, for a mutation reply, also keeps a cached authoritative `unknown` mark) and replaces the rest of the
+  row. An authoritative `unknown`, from a permanently refused host, an unreadable later host or launch folder (R-6EKEX),
+  or a later launch of a directly integrated agent awaiting its first state (R-N0Z5E), replaces them all. A provisional
+  `unknown` listing clears a cached authoritative mark, and after a disconnect an identity-less host has none to keep.
 - R-BW23J: A cached row offering Resume that its stored launch's restart-compatibility check refuses (old Grok) is
   served as `not_captured`; the stored row is unchanged.
 - R-66338: Listing and detail rows carry `blocked: bool`, read with the other viewer state; the mark never changes
@@ -382,9 +383,13 @@ test:crates/farhelm-helm/src/store.rs::mutation_cache_takes_current_terminal_ava
 
 Beyond R-GPJJR (a reloaded live terminal reports provisional `unknown` until fresh status evidence): the helm retains
 the prior status, `restart_settling`, `has_background_work` and `background_work_unknown` from its per-host cache for a
-provisional `unknown` reply, if it has one, and replaces the rest of the row as usual. Its identity-less in-memory list
-follows the same rule within a connection. Disconnect clears those rows by the identity-less host rule (R-61YQM), so
-there is no previous status to retain after that supervisor restarts.
+provisional `unknown` reply, if it has one, and replaces the rest of the row as usual. When recording a single-session
+mutation reply whose status is provisional `unknown` (such as a late rename sampled before a concurrent listing recorded
+permanent status loss), the helm also retains a cached authoritative `unknown` mark so the delayed reply cannot clear
+it. A whole-host listing carrying provisional `unknown` still clears that mark so a fresh supervisor restart starts
+provisional until the new supervisor refuses the host again (R-A2A3P). The helm's identity-less in-memory list follows
+the same rule within a connection. Disconnect clears those rows by the identity-less host rule (R-61YQM), so there is no
+previous status to retain after that supervisor restarts.
 
 An `unknown` marked authoritative (`crates/farhelm-proto`, R-8F034) is the supervisor's answer for an agent whose host
 it refused for good (`crates/farhelm-supervisor/src/direct_agent`, R-N0Z5E), for a session with an unreadable later host
@@ -397,6 +402,9 @@ an agent that may still run. (Uninstall reads the live listing, never this cache
 
 enforced_by: test:crates/farhelm-helm/src/session_cache.rs::only_a_provisional_unknown_keeps_the_previous_status,
 test:crates/farhelm-helm/src/session_cache.rs::provisional_reply_preserves_background_work_and_gaps,
+test:crates/farhelm-helm/src/session_cache.rs::only_a_provisional_mutation_keeps_cached_authoritative_unknown,
+test:crates/farhelm-helm/src/store.rs::a_late_rename_preserves_durable_status_loss_until_a_provisional_listing,
+test:crates/farhelm-helm/src/manager.rs::a_late_rename_preserves_identity_less_status_loss_until_a_provisional_listing,
 test:crates/farhelm-helm/src/store.rs::an_authoritative_unknown_replaces_a_cached_exit_through_both_writers,
 test:crates/farhelm-helm/src/store.rs::provisional_refresh_keeps_status_until_a_definite_reply,
 test:crates/farhelm-helm/src/manager.rs::an_identity_less_refresh_keeps_only_a_provisional_status,

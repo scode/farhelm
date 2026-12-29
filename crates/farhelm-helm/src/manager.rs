@@ -3142,8 +3142,8 @@ impl ConnectionManager {
                         .map(|live| live.as_ref().clone())
                         .unwrap_or_default();
                     // Same merge rule as the durable path, applied where
-                    // this path's "previous value" lives: a reply's
-                    // `Unknown` must not erase a definite status, and its
+                    // this path's "previous value" lives. A provisional
+                    // `Unknown` preserves the prior status (R-PR742), and
                     // `last_activity_at` may not walk backwards. See
                     // `merge_cached_session`. Two call sites, one
                     // predicate, so the two storage shapes cannot come to
@@ -3213,12 +3213,10 @@ impl ConnectionManager {
         if changed {
             self.events.bump();
         }
-        // A provisional `Unknown` is the one thing a reply cannot tell this
-        // side anything with (R-PR742). It is declined when
-        // something definite is already known, and recorded as the absence
-        // of knowledge when nothing is. Either way the answer the caller
-        // actually wants is one `ListSessions` away, so ask for it NOW
-        // rather than at the end of the refresh interval. Without this the
+        // A provisional `Unknown` in a mutation reply leaves a cached
+        // definite status or authoritative `Unknown` intact (R-PR742).
+        // Even when we have neither, a fresh listing can settle the
+        // question. Ask for it now. Without this the
         // no-degrade rule pays for its own correctness with a visible lag —
         // a restart of an exited session goes on reading `exited` until the
         // next tick, which is a successful action looking like a failed one
@@ -12010,6 +12008,109 @@ mod tests {
     /// rounding tolerance here would only hide a real drift.
     fn seconds(attempts: &[Duration]) -> Vec<u64> {
         attempts.iter().map(|d| d.as_secs()).collect()
+    }
+
+    /// A late rename on an identity-less host must update the title and
+    /// keep the refusal that makes Delete ask. A provisional listing clears
+    /// the refusal even on the same connection. Across a disconnect the
+    /// manager must forget the entire row before it sees another listing.
+    #[farhelm_testtrace::test(start_paused = true)]
+    async fn a_late_rename_preserves_identity_less_status_loss_until_a_provisional_listing() {
+        let refused = SessionInfo {
+            status: SessionStatus::Unknown,
+            unknown_authoritative: true,
+            ..session("s1", 100)
+        };
+        let fixture = fixture(Cadence::default(), {
+            let refused = refused.clone();
+            |store, transport| async move {
+                let host = store
+                    .add_ssh_host("refused.example", None, None)
+                    .await
+                    .unwrap();
+                transport.set_script(
+                    host,
+                    Script {
+                        identity: None,
+                        sessions: vec![refused],
+                        ..Script::default()
+                    },
+                );
+            }
+        })
+        .await;
+        let host = fixture.store.list_hosts().await.unwrap()[1].id;
+        let manager = &fixture.manager;
+        let listed = |count| {
+            manager.wait_for_state(host, move |state| {
+                matches!(state, HostState::Connected {
+                    identity: None,
+                    last_refresh: RefreshHealth::Ok { sessions },
+                    ..
+                } if *sessions == count)
+            })
+        };
+        listed(1).await.expect("initial listing");
+        let status = || manager.status(host).unwrap();
+        let live = || status().live_sessions.expect("served from memory");
+        assert_eq!(live().as_slice(), std::slice::from_ref(&refused));
+        let claim = SessionClaim {
+            host,
+            is_session_owned: false,
+            entry_uuid: status().entry_uuid,
+            incarnation: status().incarnation,
+            identity: None,
+        };
+
+        // Recording the provisional reply wakes a refresh. Hold its answer
+        // until the test has seen the rename on its own. The extra session
+        // distinguishes that refresh's publication from the initial one.
+        let rename = SessionInfo {
+            title: "renamed".into(),
+            unknown_authoritative: false,
+            ..refused.clone()
+        };
+        let gate = Arc::new(tokio::sync::Semaphore::new(0));
+        fixture.transport.edit(host, |script| {
+            script.list_gate = Some(gate.clone());
+            script.sessions = vec![rename.clone(), session("s2", 90)];
+        });
+        let reply = crate::store::CachedRow::new(host, rename.clone()).unwrap();
+        manager.remember_session(&claim, &reply).await.unwrap();
+        let renamed = &live()[0];
+        assert_eq!(renamed.title, "renamed");
+        assert_eq!(renamed.status, SessionStatus::Unknown);
+        assert!(renamed.unknown_authoritative);
+
+        gate.add_permits(1);
+        listed(2).await.expect("same-connection listing");
+        assert_eq!(status().incarnation, claim.incarnation);
+        assert_eq!(live()[0], rename);
+
+        // Disconnect with a marked row again, so the test checks both
+        // boundaries independently.
+        let reply = crate::store::CachedRow::new(host, refused).unwrap();
+        manager.remember_session(&claim, &reply).await.unwrap();
+        assert!(live()[0].unknown_authoritative);
+        fixture
+            .transport
+            .edit(host, |script| script.reachable = false);
+        fixture.transport.kill_connections();
+        manager
+            .wait_for_state(host, |state| !state.is_connected())
+            .await
+            .expect("disconnected");
+        assert!(status().live_sessions.is_none());
+
+        fixture.transport.edit(host, |script| {
+            script.reachable = true;
+            script.list_gate = None;
+            script.sessions = vec![rename.clone()];
+        });
+        assert!(manager.retry_now(host).await.unwrap());
+        listed(1).await.expect("first listing after reconnect");
+        assert_ne!(status().incarnation, claim.incarnation);
+        assert_eq!(live().as_slice(), &[rename]);
     }
 
     /// The IN-MEMORY cache applies the same monotonic timestamp merges the

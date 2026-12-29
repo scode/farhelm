@@ -14,7 +14,7 @@
 //! manager for the merge rule and the id bound, which tied the storage layer
 //! to the connection layer above it.
 
-use farhelm_proto::SessionInfo;
+use farhelm_proto::{SessionInfo, SessionStatus};
 use std::cmp::Reverse;
 
 /// Longest bare ID the helm accepts, leaving room for its entry prefix.
@@ -169,11 +169,14 @@ pub fn retain_provisional_status(previous: &SessionInfo, incoming: &mut SessionI
 /// replies and drains race and nothing orders them. (`terminal_missing`
 /// is not merged: it is taken from the reply as it is, so a successful
 /// Restart's reply clears it even when its status is Unknown and the
-/// previous status is kept.) Nor is `unknown_authoritative`: it describes
-/// the reply's own status, and a reply that sets it never borrows the
-/// previous one.
+/// previous status is kept.)
 ///
-/// So the timestamps' value is carried forward monotonically: a reply may push it
+/// A provisional rename reply can predate a listing that recorded permanent
+/// status loss. Keep that mark with the borrowed status so Delete still asks
+/// for confirmation (R-PR742, R-DGZFS). A listing after a supervisor restart
+/// can clear it (R-A2A3P), so this belongs only in the mutation merge.
+///
+/// Because replies and listings race, a reply may move either timestamp
 /// forward, never back. `0` is the field's "unknown" (an old sender omits
 /// it entirely — see `SessionInfo::last_activity_at` and
 /// `SessionInfo::last_work_started_at`), and it is also the
@@ -187,7 +190,11 @@ pub fn retain_provisional_status(previous: &SessionInfo, incoming: &mut SessionI
 /// hand; writing a synthesized value into the cache would make a guess
 /// indistinguishable from an observation for every later merge.
 pub fn merge_cached_session(previous: &SessionInfo, incoming: &mut SessionInfo) {
+    let provisional = incoming.has_provisional_unknown_status();
     retain_provisional_status(previous, incoming);
+    if provisional && previous.status == SessionStatus::Unknown && previous.unknown_authoritative {
+        incoming.unknown_authoritative = true;
+    }
     incoming.last_activity_at = previous.last_activity_at.max(incoming.last_activity_at);
     incoming.last_work_started_at = previous
         .last_work_started_at
@@ -197,7 +204,6 @@ pub fn merge_cached_session(previous: &SessionInfo, incoming: &mut SessionInfo) 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use farhelm_proto::SessionStatus;
 
     /// Spec: the eviction victim is the oldest row by creation time, with a
     /// tie going to the later id, and never the row just recorded.
@@ -275,6 +281,45 @@ mod tests {
             assert_eq!(incoming.status, SessionStatus::Unknown);
             assert!(!incoming.restart_settling);
         }
+    }
+
+    /// A late mutation can predate a listing that established status loss. Only a fresh
+    /// listing may take that observation back to provisional after a supervisor restart.
+    #[farhelm_testtrace::test]
+    fn only_a_provisional_mutation_keeps_cached_authoritative_unknown() {
+        let sample = SessionInfo {
+            status: SessionStatus::Unknown,
+            unknown_authoritative: false,
+            ..crate::rest_harness::session("s1", 100)
+        };
+        let lost = SessionInfo {
+            unknown_authoritative: true,
+            ..sample.clone()
+        };
+        let mut mutation = sample.clone();
+        merge_cached_session(&lost, &mut mutation);
+        assert_eq!(mutation.status, SessionStatus::Unknown);
+        assert!(mutation.unknown_authoritative);
+
+        let mut listing = sample.clone();
+        retain_provisional_status(&lost, &mut listing);
+        assert!(listing.has_provisional_unknown_status());
+
+        let mut running = SessionInfo {
+            status: SessionStatus::Running,
+            restart_settling: true,
+            ..sample
+        };
+        merge_cached_session(&lost, &mut running);
+        assert_eq!(running.status, SessionStatus::Running);
+        assert!(running.restart_settling);
+        assert!(!running.unknown_authoritative);
+
+        let mut refused = lost;
+        merge_cached_session(&running, &mut refused);
+        assert_eq!(refused.status, SessionStatus::Unknown);
+        assert!(refused.unknown_authoritative);
+        assert!(!refused.restart_settling);
     }
 
     /// A provisional reply can't settle whether a waiting session still

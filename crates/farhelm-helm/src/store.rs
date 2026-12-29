@@ -11365,10 +11365,9 @@ impl HelmStore {
     ///   `identity` is refused as [`HostStoreError::IdentityMismatch`] with
     ///   the existing cache left untouched.
     ///
-    /// An `Unknown` status in a fresh row retains this same host's previous
-    /// status, when its old payload still decodes. The supervisor uses that
-    /// value while a reloaded live terminal has no fresh activity evidence;
-    /// retaining only the status lets a new title or timestamp land at once.
+    /// A provisional `Unknown` in a listing keeps this host's prior status
+    /// and its restart and background work flags if the old row decodes
+    /// (R-PR742). A new title or timestamp still lands at once.
     /// The merge happens inside this replacement transaction, so a reader
     /// never sees a partly updated row.
     ///
@@ -11462,9 +11461,9 @@ impl HelmStore {
                 // An `Unknown` for a host the supervisor refused for good is
                 // such an observation, marked so, and replaces the row's
                 // status like any other (R-PR742).
-                // Only the status and its restart flag survive. The fresh row
-                // still replaces the old one. A corrupt old payload offers
-                // no status to retain and is replaced normally.
+                // Keep the restart and background work flags with the status.
+                // The listing supplies the authoritative mark even after a
+                // restart. A corrupt old payload offers no status to retain.
                 //
                 // Check before deserializing so a definite answer costs no
                 // decode of the stored row.
@@ -29297,6 +29296,51 @@ mod tests {
         let cached = store.cached_sessions(host).await.unwrap();
         assert_eq!(cached[0].status, SessionStatus::Running);
         assert!(!cached[0].restart_settling);
+    }
+
+    /// A rename sampled before the supervisor gave up on status must still
+    /// change the title without losing the Delete confirmation. The same row
+    /// from a restarted supervisor's listing must clear the refusal, even
+    /// when that single bit is the only change to the stored JSON.
+    #[farhelm_testtrace::test]
+    async fn a_late_rename_preserves_durable_status_loss_until_a_provisional_listing() {
+        let (_dir, store) = fresh_store().await;
+        let identity = "refused-identity";
+        let host = host_with_identity(&store, "refused@host", identity).await;
+        let refused = SessionInfo {
+            status: SessionStatus::Unknown,
+            unknown_authoritative: true,
+            ..session("s1", 100)
+        };
+        let listing = admitted_rows(host, vec![refused.clone()]);
+        store
+            .replace_host_sessions(host, identity, listing, false)
+            .await
+            .unwrap();
+        let cached = store.cached_session(host, "s1").await.unwrap().unwrap();
+        assert_eq!(cached, refused);
+
+        let rename = SessionInfo {
+            title: "renamed".into(),
+            unknown_authoritative: false,
+            ..refused
+        };
+        store
+            .remember_session(host, identity, &admitted_row(host, &rename))
+            .await
+            .unwrap();
+        let cached = store.cached_session(host, "s1").await.unwrap().unwrap();
+        assert_eq!(cached.title, "renamed");
+        assert_eq!(cached.status, SessionStatus::Unknown);
+        assert!(cached.unknown_authoritative);
+
+        let listing = admitted_rows(host, vec![rename.clone()]);
+        let changed = store
+            .replace_host_sessions(host, identity, listing, false)
+            .await
+            .unwrap();
+        assert!(changed, "clearing the refusal must invalidate the listing");
+        assert_eq!(store.cached_sessions(host).await.unwrap(), vec![rename]);
     }
 
     /// Why: a session whose agent host the supervisor refused for good used
