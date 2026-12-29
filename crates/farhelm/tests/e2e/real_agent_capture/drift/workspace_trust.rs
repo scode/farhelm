@@ -134,7 +134,7 @@ fn trust_evidence(harness: LaunchHarness) -> TrustEvidence {
         Pi => TrustEvidence::PiExtension,
         Claude => TrustEvidence::ClaudeConfig,
         Antigravity | Muse | Goose | Omp | GrokBuild | Grok | Cursor | OpenCode | Bash | Zsh
-        | Custom | AntigravityAcp | CodexDirect => TrustEvidence::ComposerOnly,
+        | Custom | AntigravityAcp | ClaudeDirect | CodexDirect => TrustEvidence::ComposerOnly,
     }
 }
 
@@ -150,7 +150,7 @@ pub(super) fn composer_cues(harness: LaunchHarness) -> &'static [&'static str] {
         Muse => &["\n❯"],
         Pi => &["%/", "?/"],
         Cursor | OpenCode | Goose | GrokBuild | Grok | Omp | Bash | Zsh | Custom
-        | AntigravityAcp | CodexDirect => &[],
+        | AntigravityAcp | ClaudeDirect | CodexDirect => &[],
     }
 }
 
@@ -162,7 +162,7 @@ pub(super) fn extra_trust_prompt(harness: LaunchHarness) -> Option<fn(&str) -> b
         Codex => Some(codex_open_restricted),
         Pi => Some(|screen| screen.contains(PI_TRUST_QUESTION)),
         Claude | Antigravity | Muse | Cursor | OpenCode | Goose | GrokBuild | Grok | Omp | Bash
-        | Zsh | Custom | AntigravityAcp | CodexDirect => None,
+        | Zsh | Custom | AntigravityAcp | ClaudeDirect | CodexDirect => None,
     }
 }
 

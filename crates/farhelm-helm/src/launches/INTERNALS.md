@@ -86,6 +86,8 @@ the helm store (`crates/farhelm-helm/src/store.rs`, `crates/farhelm-helm/src/sto
   the trust override when enabled. Model, effort, permission mode and reviewer stay in the selection. Before approval
   and at admission, refuse a Farhelm Codex endpoint on the host or its recipe. Claude endpoints and GitHub tokens have
   no bearing on this check. The supervisor checks delivered settings again at spawn.
+- R-T1NJW: Claude (Farhelm) compiles to `node -- {claude_adapter}` after the wrapper prefix for both Guarded and YOLO.
+  Only the supervisor fills the single adapter argument. Model, effort and permissions stay in the selection.
 - R-Y5W0R: An explicit OMP model compiles to `omp --provider openrouter --model <id>` with the ID as one verbatim argv
   element; an omitted model passes no model or provider flag (accepted gap in detail).
 - R-RW6WD: An omitted OMP permission means Guarded for new launches; older stored OMP launches without one keep their
@@ -434,6 +436,15 @@ enforced_by: test:crates/farhelm-helm/src/launches.rs::codex_direct_compiles_and
 test:crates/farhelm-helm/src/launches.rs::codex_endpoint_admission_checks_host_and_prepared_environment_launch,
 test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::saved_codex_endpoint_tracks_host_and_recipe_edits_before_delivery,
 review
+
+### R-T1NJW: Claude (Farhelm)
+
+The supervisor checks the same command before substituting the host's adapter path (R-9GVWJ). A wrapper containing the
+same whole argument would make the substitution ambiguous. Reject it. The SDK takes the launch choices, so neither
+Claude's terminal arguments nor a resume selector belong in the command.
+
+enforced_by: test:crates/farhelm-helm/src/launches.rs::claude_direct_keeps_policy_in_the_selection,
+test:crates/farhelm-proto/src/launch.rs::claude_adapter_command_reserves_one_whole_argument
 
 ### R-Y5W0R: OMP models
 

@@ -28,6 +28,7 @@ pub(crate) const fn codex_can_save_trust(harness: LaunchHarness) -> bool {
         LaunchHarness::Codex
         | LaunchHarness::Claude
         | LaunchHarness::Antigravity
+        | LaunchHarness::ClaudeDirect
         | LaunchHarness::AntigravityAcp
         | LaunchHarness::Muse
         | LaunchHarness::Cursor
@@ -61,6 +62,7 @@ pub(crate) const fn command_hint(harness: LaunchHarness) -> Option<&'static str>
         LaunchHarness::Codex
         | LaunchHarness::CodexDirect
         | LaunchHarness::Antigravity
+        | LaunchHarness::ClaudeDirect
         | LaunchHarness::AntigravityAcp
         | LaunchHarness::Muse
         | LaunchHarness::Cursor
@@ -93,7 +95,7 @@ pub(crate) fn custom_name(
 pub(crate) const fn glyph(harness: LaunchHarness) -> HarnessGlyph {
     match harness {
         LaunchHarness::Codex | LaunchHarness::CodexDirect => HarnessGlyph::Codex,
-        LaunchHarness::Claude => HarnessGlyph::Claude,
+        LaunchHarness::Claude | LaunchHarness::ClaudeDirect => HarnessGlyph::Claude,
         // The ACP variant is the same vendor's agent, so it draws the same mark; its experimental status is
         // shown in words, never by a different picture.
         LaunchHarness::Antigravity | LaunchHarness::AntigravityAcp => HarnessGlyph::Antigravity,
@@ -154,6 +156,7 @@ pub(crate) const fn name(harness: LaunchHarness) -> &'static str {
 #[warn(clippy::wildcard_enum_match_arm)]
 pub(crate) const fn prompt_name(harness: LaunchHarness) -> Option<&'static str> {
     match harness {
+        LaunchHarness::ClaudeDirect => Some("Claude"),
         LaunchHarness::CodexDirect => Some("Codex"),
         LaunchHarness::AntigravityAcp => Some("Antigravity"),
         LaunchHarness::Codex
@@ -179,6 +182,7 @@ pub(crate) const fn prompt_name(harness: LaunchHarness) -> Option<&'static str> 
 pub(crate) const fn settings_button_id(harness: LaunchHarness) -> &'static str {
     match harness {
         LaunchHarness::Codex => "settings-section-codex",
+        LaunchHarness::ClaudeDirect => "settings-section-claude-direct",
         LaunchHarness::CodexDirect => "settings-section-codex-direct",
         LaunchHarness::Claude => "settings-section-claude",
         LaunchHarness::Antigravity => "settings-section-antigravity",
@@ -221,6 +225,7 @@ pub(crate) const fn screen_yolo_mode(harness: LaunchHarness) -> Option<&'static 
         | LaunchHarness::Pi
         | LaunchHarness::Omp
         | LaunchHarness::Antigravity
+        | LaunchHarness::ClaudeDirect
         | LaunchHarness::AntigravityAcp
         | LaunchHarness::OpenCode
         | LaunchHarness::Bash

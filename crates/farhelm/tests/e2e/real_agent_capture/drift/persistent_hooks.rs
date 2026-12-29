@@ -223,7 +223,7 @@ fn outside_argv(harness: LaunchHarness, profile: &Harness) -> Option<Vec<String>
             }
         }
         Claude | Codex | Goose | Muse | Pi | Omp | Cursor | Grok | OpenCode | Bash | Zsh
-        | Custom | AntigravityAcp | CodexDirect => {
+        | Custom | AntigravityAcp | ClaudeDirect | CodexDirect => {
             return None;
         }
     }

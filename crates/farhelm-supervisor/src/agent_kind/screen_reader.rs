@@ -84,6 +84,7 @@ pub(crate) fn status_line_yolo(harness: farhelm_proto::LaunchHarness, text: &str
         | LaunchHarness::Pi
         | LaunchHarness::Omp
         | LaunchHarness::Antigravity
+        | LaunchHarness::ClaudeDirect
         | LaunchHarness::CodexDirect
         | LaunchHarness::AntigravityAcp
         | LaunchHarness::OpenCode
@@ -128,6 +129,7 @@ pub fn status_line_yolo_support_for_test(
         | LaunchHarness::Pi
         | LaunchHarness::Omp
         | LaunchHarness::Antigravity
+        | LaunchHarness::ClaudeDirect
         | LaunchHarness::CodexDirect
         | LaunchHarness::AntigravityAcp
         | LaunchHarness::OpenCode
@@ -186,6 +188,7 @@ pub(crate) fn workspace_trust_prompt(
             LaunchHarness::Bash
             | LaunchHarness::Zsh
             | LaunchHarness::Custom
+            | LaunchHarness::ClaudeDirect
             | LaunchHarness::CodexDirect
             | LaunchHarness::AntigravityAcp,
         ) => false,
@@ -568,6 +571,7 @@ pub fn recognizes_trust_prompt_for_test(harness: farhelm_proto::LaunchHarness) -
         LaunchHarness::Bash
         | LaunchHarness::Zsh
         | LaunchHarness::Custom
+        | LaunchHarness::ClaudeDirect
         | LaunchHarness::CodexDirect
         | LaunchHarness::AntigravityAcp => false,
     }

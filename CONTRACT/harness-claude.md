@@ -16,7 +16,7 @@ R-ANTM3, in the launch-agent-options part, lists every harness's Guarded flags.
 
 **Launch and credentials**
 
-- R-01MKA: Offer Fable, Opus, Sonnet and custom IDs (`--model`), always five efforts (`--effort`). Lists in detail.
+- R-01MKA: Offer Fable, Opus, Sonnet, custom IDs and five efforts via flags or SDK.
 - R-7GQP7: Claude Code authenticates directly with a consumer subscription, unmodified.
 - R-K9KZ9: For a tokenless Claude API endpoint, Farhelm sets `ANTHROPIC_AUTH_TOKEN` to the fixed placeholder
   `farhelm-tokenless` so Claude Code sends turns without prompting for sign-in. The endpoint receives
@@ -83,10 +83,13 @@ R-ANTM3, in the launch-agent-options part, lists every harness's Guarded flags.
 
 The launcher suggests `claude-fable-5-2` (family `fable`), `claude-opus-5-6` (`opus`) and `claude-sonnet-5-6`
 (`sonnet`), and lists `claude-fable-5` (`fable`) under Older models. It also accepts literal custom IDs. Every Claude
-launch, with or without a chosen model, offers low, medium, high, xhigh and max effort. Farhelm passes the chosen model
-with `--model` and the chosen effort with `--effort`.
+launch, with or without a chosen model, offers low, medium, high, xhigh and max effort. Terminal Claude takes `--model`
+and `--effort`. Claude (Farhelm) borrows that catalog so a model alone still selects terminal Claude. It passes both
+choices through the SDK.
 
 enforced_by: test:crates/farhelm-helm/src/launches.rs::claude_catalog_matches_the_model_and_effort_pickers,
+test:crates/farhelm-proto/src/launch.rs::antigravity_acp_borrows_antigravity_models_and_is_experimental,
+test:crates/farhelm-proto/src/launcher.rs::a_direct_variant_shares_its_drivers_models_without_owning_them,
 test:crates/farhelm-helm/src/launches.rs::explicit_choices_use_each_harnesses_documented_flags
 
 ### R-7GQP7: Claude subscriptions are unmodified

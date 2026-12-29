@@ -415,9 +415,9 @@ review
 ### R-DHX8N: Composed start and resume commands
 
 Each harness's resume selector is R-Q5K2X's: OMP's resume command, for example, is the start command's choices followed
-by `--resume <verified-absolute-file>`. Antigravity (Farhelm) and Codex (Farhelm) speak their protocols on their
-standard streams. Their start commands have no `{farhelm_args}`, and neither has a resume command. Farhelm sends
-instructions and the conversation to resume over the protocol (R-TW6AZ, R-ZH1FF).
+by `--resume <verified-absolute-file>`. Antigravity (Farhelm), Claude (Farhelm) and Codex (Farhelm) speak their
+protocols on their standard streams. Their start commands have no `{farhelm_args}` and they have no resume command.
+Farhelm sends instructions and the conversation to resume over the protocol (R-TW6AZ, R-T1NJW, R-ZH1FF).
 
 Accepted: words after a bare `--` in Custom flags, such as a standing first instruction, are part of the launch, so
 every Restart passes them to the agent again, normally together with the conversation it resumes. The agent may take

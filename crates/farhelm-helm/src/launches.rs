@@ -546,7 +546,7 @@ pub(crate) fn recompose(selection: LaunchSelection) -> Result<SessionLaunch, Str
     let selection = normalize_selection(selection);
     validate_selection(&selection)?;
     match selection.harness.agent_kind().stream_kind() {
-        StreamKind::DirectAgent => return Ok(compile_direct(selection)),
+        StreamKind::DirectAgent => return compile_direct(selection),
         StreamKind::Grid => {}
     }
 
@@ -609,7 +609,9 @@ pub(crate) fn recompose(selection: LaunchSelection) -> Result<SessionLaunch, Str
             | LaunchHarness::Custom => {
                 unreachable!("selection validated without a supported model")
             }
-            LaunchHarness::AntigravityAcp | LaunchHarness::CodexDirect => {
+            LaunchHarness::AntigravityAcp
+            | LaunchHarness::ClaudeDirect
+            | LaunchHarness::CodexDirect => {
                 unreachable!("a directly integrated agent composes in compile_direct")
             }
         }
@@ -643,7 +645,9 @@ pub(crate) fn recompose(selection: LaunchSelection) -> Result<SessionLaunch, Str
             | LaunchHarness::Custom => {
                 unreachable!("selection validated without a supported effort")
             }
-            LaunchHarness::AntigravityAcp | LaunchHarness::CodexDirect => {
+            LaunchHarness::AntigravityAcp
+            | LaunchHarness::ClaudeDirect
+            | LaunchHarness::CodexDirect => {
                 unreachable!("a directly integrated agent composes in compile_direct")
             }
         }
@@ -727,32 +731,54 @@ pub(crate) fn recompose(selection: LaunchSelection) -> Result<SessionLaunch, Str
 /// conversation are what the supervisor sends the agent in protocol messages
 /// once it starts (direct-agents). There is no `{farhelm_args}` and no resume
 /// command either: the protocol carries Farhelm's instructions, reporting and
-/// resume ([`SessionLaunch::resumable_without_cli_template`]). Codex takes
-/// both permission modes over the protocol. Antigravity needs a flag for YOLO.
-fn compile_direct(selection: LaunchSelection) -> SessionLaunch {
-    let mut start = selection.wrapper_prefix.clone().unwrap_or_default();
-    start.push(program(selection.harness).to_string());
-    start.extend(
-        program_arguments(selection.harness)
-            .iter()
-            .map(|word| (*word).to_string()),
-    );
-    if selection.permissions == Some(LaunchPermission::Yolo)
-        && let Some(flag) = yolo_flag(selection.harness)
-    {
-        start.push(flag.to_string());
-    }
-    start.extend(
-        workspace_trust_arguments(selection.harness, selection.workspace_trust)
-            .iter()
-            .map(|word| (*word).to_owned()),
-    );
-    SessionLaunch::Agent {
+/// resume ([`SessionLaunch::resumable_without_cli_template`]). Claude and Codex
+/// take both permission modes over the protocol. Antigravity needs a flag for YOLO.
+fn compile_direct(selection: LaunchSelection) -> Result<SessionLaunch, String> {
+    let start = match selection.harness {
+        LaunchHarness::ClaudeDirect => {
+            farhelm_proto::launch::claude_adapter_command(selection.wrapper_prefix.as_deref())?
+        }
+        LaunchHarness::CodexDirect | LaunchHarness::AntigravityAcp => {
+            let mut start = selection.wrapper_prefix.clone().unwrap_or_default();
+            start.push(program(selection.harness).to_string());
+            start.extend(
+                program_arguments(selection.harness)
+                    .iter()
+                    .map(|word| (*word).to_string()),
+            );
+            if selection.permissions == Some(LaunchPermission::Yolo)
+                && let Some(flag) = yolo_flag(selection.harness)
+            {
+                start.push(flag.to_string());
+            }
+            start.extend(
+                workspace_trust_arguments(selection.harness, selection.workspace_trust)
+                    .iter()
+                    .map(|word| (*word).to_owned()),
+            );
+            start
+        }
+        LaunchHarness::Cursor
+        | LaunchHarness::Grok
+        | LaunchHarness::GrokBuild
+        | LaunchHarness::Claude
+        | LaunchHarness::Codex
+        | LaunchHarness::Antigravity
+        | LaunchHarness::Goose
+        | LaunchHarness::Pi
+        | LaunchHarness::Omp
+        | LaunchHarness::Muse
+        | LaunchHarness::OpenCode
+        | LaunchHarness::Bash
+        | LaunchHarness::Zsh
+        | LaunchHarness::Custom => unreachable!("terminal launch in direct compiler"),
+    };
+    Ok(SessionLaunch::Agent {
         custom_reporting: None,
         selection,
         start,
         resume: None,
-    }
+    })
 }
 
 /// Fixed words that belong to the program, including on Resume and with
@@ -766,6 +792,7 @@ fn program_arguments(harness: LaunchHarness) -> &'static [&'static str] {
         LaunchHarness::GrokBuild => &["--no-leader"],
         LaunchHarness::Goose => &["session"],
         LaunchHarness::AntigravityAcp => &["acp"],
+        LaunchHarness::ClaudeDirect => unreachable!("the adapter has a single shared command"),
         LaunchHarness::CodexDirect => &["--no-daemon", "app-server", "--listen", "stdio://"],
         LaunchHarness::Codex
         | LaunchHarness::Claude
@@ -893,6 +920,7 @@ fn validate_custom_options(harness: LaunchHarness, words: &[String]) -> Result<(
         | LaunchHarness::Grok
         | LaunchHarness::Antigravity
         | LaunchHarness::AntigravityAcp
+        | LaunchHarness::ClaudeDirect
         | LaunchHarness::CodexDirect
         | LaunchHarness::Bash
         | LaunchHarness::Zsh
@@ -915,6 +943,7 @@ fn yolo_flag(harness: LaunchHarness) -> Option<&'static str> {
         LaunchHarness::OpenCode => Some("--auto"),
         LaunchHarness::GrokBuild => Some("--always-approve"),
         LaunchHarness::Cursor
+        | LaunchHarness::ClaudeDirect
         | LaunchHarness::CodexDirect
         | LaunchHarness::Grok
         | LaunchHarness::Goose
@@ -1010,7 +1039,7 @@ pub(crate) fn workspace_trust_enabled(
     config: &crate::checkout_config::ResolvedCheckoutConfig,
 ) -> bool {
     match harness {
-        LaunchHarness::Claude => config.claude_trust,
+        LaunchHarness::Claude | LaunchHarness::ClaudeDirect => config.claude_trust,
         LaunchHarness::Codex | LaunchHarness::CodexDirect => config.codex_trust,
         LaunchHarness::Muse => config.muse_trust,
         LaunchHarness::Pi => config.pi_trust,
@@ -1034,6 +1063,7 @@ pub(crate) fn workspace_trust_pins_approval_cwd(harness: LaunchHarness) -> bool 
     match harness {
         LaunchHarness::Claude
         | LaunchHarness::Codex
+        | LaunchHarness::ClaudeDirect
         | LaunchHarness::CodexDirect
         | LaunchHarness::Muse
         | LaunchHarness::Pi
@@ -1083,6 +1113,7 @@ pub(crate) fn workspace_trust_blocked_by_selection(selection: &LaunchSelection) 
         }
         LaunchHarness::Claude
         | LaunchHarness::AntigravityAcp
+        | LaunchHarness::ClaudeDirect
         | LaunchHarness::CodexDirect
         | LaunchHarness::Cursor
         | LaunchHarness::Goose
@@ -1187,6 +1218,7 @@ fn workspace_trust_arguments(
             Some(false) | None => &[],
         },
         LaunchHarness::Claude
+        | LaunchHarness::ClaudeDirect
         | LaunchHarness::AntigravityAcp
         | LaunchHarness::Cursor
         | LaunchHarness::Grok
@@ -1234,6 +1266,7 @@ fn legacy_workspace_trust_arguments(
         },
         LaunchHarness::Claude
         | LaunchHarness::AntigravityAcp
+        | LaunchHarness::ClaudeDirect
         | LaunchHarness::CodexDirect
         | LaunchHarness::Antigravity
         | LaunchHarness::Cursor
@@ -1298,14 +1331,14 @@ pub(crate) fn with_workspace_trust(
         // With no slot or user option tail the entire command is reproducible.
         // Refuse an unknown layout rather than silently dropping saved words.
         let mut updated = selection.clone();
-        if compile_direct(updated.clone()) != launch {
+        if compile_direct(updated.clone())? != launch {
             return Err(
                 "cannot change folder trust because the saved launch does not match its settings"
                     .into(),
             );
         }
         updated.workspace_trust = trust;
-        return Ok(compile_direct(updated));
+        return compile_direct(updated);
     }
     let old_words = workspace_trust_arguments(selection.harness, selection.workspace_trust);
     let new_words = workspace_trust_arguments(selection.harness, trust);
@@ -1415,6 +1448,7 @@ fn resume_arguments(harness: LaunchHarness) -> Option<&'static [&'static str]> {
         LaunchHarness::Cursor
         | LaunchHarness::Grok
         | LaunchHarness::AntigravityAcp
+        | LaunchHarness::ClaudeDirect
         | LaunchHarness::CodexDirect
         | LaunchHarness::OpenCode
         | LaunchHarness::Bash
@@ -1471,6 +1505,7 @@ pub(crate) fn named_start(
             | LaunchHarness::GrokBuild
             | LaunchHarness::Antigravity
             | LaunchHarness::AntigravityAcp
+            | LaunchHarness::ClaudeDirect
             | LaunchHarness::CodexDirect
             | LaunchHarness::Bash
             | LaunchHarness::Zsh
@@ -1519,6 +1554,7 @@ pub(crate) fn test_agent_launch(selection: LaunchSelection) -> SessionLaunch {
 /// ordinary program lookup, including when a launcher wrapper is present.
 fn program(harness: LaunchHarness) -> &'static str {
     match harness {
+        LaunchHarness::ClaudeDirect => unreachable!("the adapter has a single shared command"),
         LaunchHarness::Codex | LaunchHarness::CodexDirect => "codex",
         LaunchHarness::Claude => "claude",
         LaunchHarness::Muse => "muse",
@@ -1707,7 +1743,7 @@ fn validate_model_id(model: &str) -> Result<(), String> {
 fn harness_efforts(harness: LaunchHarness) -> &'static [LaunchEffort] {
     match harness {
         LaunchHarness::Codex | LaunchHarness::CodexDirect => CODEX_EFFORTS,
-        LaunchHarness::Claude => CLAUDE_EFFORTS,
+        LaunchHarness::Claude | LaunchHarness::ClaudeDirect => CLAUDE_EFFORTS,
         LaunchHarness::Muse => MUSE_EFFORTS,
         LaunchHarness::Cursor | LaunchHarness::Grok => &[],
         LaunchHarness::OpenCode => OPENCODE_EFFORTS,
@@ -1724,6 +1760,35 @@ fn harness_efforts(harness: LaunchHarness) -> &'static [LaunchEffort] {
 
 #[cfg(test)]
 mod tests {
+    /// The supervisor checks the wrapped command before filling the adapter slot.
+    /// Neither permission mode may put policy or a Claude CLI option in that command.
+    #[test]
+    fn claude_direct_keeps_policy_in_the_selection() {
+        for permission in [
+            super::LaunchPermission::Guarded,
+            super::LaunchPermission::Yolo,
+        ] {
+            let mut choice = selection(LaunchHarness::ClaudeDirect);
+            choice.model = Some("claude-opus-5-6".into());
+            choice.effort = Some(LaunchEffort::High.into());
+            choice.permissions = Some(permission);
+            choice.workspace_trust = Some(true);
+            choice.wrapper_prefix = Some(vec!["wrap".into()]);
+            assert!(super::compile(choice.clone()).is_err());
+            assert_eq!(
+                super::compile_direct(choice.clone()).unwrap(),
+                super::SessionLaunch::Agent {
+                    selection: choice,
+                    custom_reporting: None,
+                    start: ["wrap", "node", "--", "{claude_adapter}"]
+                        .map(String::from)
+                        .to_vec(),
+                    resume: None,
+                }
+            );
+        }
+    }
+
     /// A named start uses one literal selector and never changes saved choices.
     /// Pin every offering harness so a new resume form cannot silently make
     /// later Clone reuse the one-time conversation or widen ordinary Restart.
@@ -2256,7 +2321,9 @@ mod tests {
                     unreachable!("retired agent in the built-in choices")
                 }
                 LaunchHarness::OpenCode | LaunchHarness::Bash | LaunchHarness::Zsh => None,
-                LaunchHarness::AntigravityAcp | LaunchHarness::CodexDirect => {
+                LaunchHarness::AntigravityAcp
+                | LaunchHarness::ClaudeDirect
+                | LaunchHarness::CodexDirect => {
                     unreachable!("direct agents are skipped above")
                 }
                 LaunchHarness::Custom => unreachable!("only built-in choices are in this matrix"),

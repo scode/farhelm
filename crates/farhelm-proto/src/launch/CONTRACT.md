@@ -327,10 +327,11 @@ test:crates/farhelm-proto/src/yolo.rs::structured_selections_are_classified_by_p
 
 Why: so the compiled command and the help shown to the user cannot describe different flags.
 
-Antigravity (Farhelm) and Codex (Farhelm) both return an empty slice. The supervisor selects Guarded over the agent's
-protocol (R-X38P6 for Antigravity).
+Antigravity (Farhelm), Claude (Farhelm) and Codex (Farhelm) return an empty slice. The supervisor selects Guarded over
+the agent's protocol (R-X38P6 for Antigravity).
 
 enforced_by: test:crates/farhelm-helm/src/launches.rs::guarded_modes_pin_fresh_and_resume_argv,
+test:crates/farhelm-helm/src/launches.rs::claude_direct_keeps_policy_in_the_selection,
 test:crates/farhelm-helm/src/launches.rs::antigravity_acp_compiles_to_agy_acp_with_choices_as_launch_data, review
 
 ### R-NW17G: The reviewer belongs to one Guarded launch
@@ -478,8 +479,8 @@ including an older entry; otherwise a custom model owned by the old agent type i
 model only one agent type offers picks that type. Models are compared in the agent type's own catalog spelling, as the
 launcher and the helm's compiler compare them. An agent type that borrows another's catalog rows
 (`LaunchHarness::model_catalog`) is compared against those rows but never owns them, so a model alone still picks the
-lending type and a model survives a switch between the two. Antigravity (Farhelm) borrows Antigravity (TUI)'s rows and
-Codex (Farhelm) borrows terminal Codex's.
+lending type and a model survives a switch between the two. Antigravity (Farhelm), Claude (Farhelm) and Codex (Farhelm)
+each borrow their terminal counterpart's rows.
 
 enforced_by: test:crates/farhelm-proto/src/launcher.rs::setting_a_model_reconciles_as_choosing_it_by_hand,
 test:crates/farhelm-proto/src/launch.rs::antigravity_acp_borrows_antigravity_models_and_is_experimental,

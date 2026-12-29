@@ -32,8 +32,8 @@ fn login(harness: LaunchHarness) -> Option<(&'static str, Opener)> {
     match harness {
         Codex => Some(("codex login", Opener::Template)),
         Claude => Some(("claude auth login", Opener::ClaudeTemplate)),
-        Antigravity | AntigravityAcp | CodexDirect | Bash | Cursor | Custom | Goose | Grok
-        | GrokBuild | Muse | Omp | OpenCode | Pi | Zsh => None,
+        Antigravity | AntigravityAcp | ClaudeDirect | CodexDirect | Bash | Cursor | Custom
+        | Goose | Grok | GrokBuild | Muse | Omp | OpenCode | Pi | Zsh => None,
     }
 }
 

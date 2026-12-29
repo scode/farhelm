@@ -269,12 +269,13 @@ def launch_programs(source: str) -> list[str]:
     """The program names `fn program` in crates/farhelm-helm/src/launches.rs (`source`) maps the launch harnesses to,
     read from its same-line `LaunchHarness::X => "name"` arms. Fails when the function has an arm written any other way
     (a constant, a call, a value on the next line), so such an entry fails the wrapper test instead of being skipped.
-    Only Custom and the retired Cursor and Grok choices have no built-in program. Grok Build uses the same bare
+    Custom and the retired Cursor and Grok choices have no built-in program. ClaudeDirect has a separate adapter
+    command. Before it can launch, staged runs will need to wrap that command too. Grok Build uses the same bare
     program name as old Grok, so a staged run still has to wrap `grok`. It registers no custom agents."""
     body = source[source.index("fn program(harness: LaunchHarness)"):]
     body = body[: body.index("\n}\n")]
     programs = re.findall(r'LaunchHarness::\w+ => "([^"]+)"', body)
-    no_program = len(re.findall(r"LaunchHarness::(?:Custom|Cursor|Grok) =>\s*(?:\{\s*)?unreachable!\(", body))
+    no_program = len(re.findall(r"LaunchHarness::(?:Custom|Cursor|Grok|ClaudeDirect) =>\s*(?:\{\s*)?unreachable!\(", body))
     arms = body.count("=>")
     if arms != len(programs) + no_program:
         raise AssertionError(f"{arms} arms but {len(programs)} same-line quoted names in `fn program`: {body}")
@@ -1461,7 +1462,7 @@ class ScenarioTest(unittest.TestCase):
 
     def test_the_launch_choices_are_the_wires(self):
         """The app reads staged history using the wire names from crates/farhelm-proto/src/launch.rs. A mismatch
-        would break app startup. Include every `LaunchHarness` except `custom`, which needs a registered agent, and
+        would break app startup. Include every decodable `LaunchHarness` except `custom`, which needs a registered agent, and
         the retired `cursor` and `grok`, whose setups are hidden. Include every `LaunchEffort` and `LaunchPermission` except
         `custom`, which needs flags a scenario cannot give. The wire uses snake_case unless the variant has a
         `#[serde(rename = "...")]` (Antigravity (Farhelm)'s `antigravity-acp`)."""
@@ -1474,7 +1475,7 @@ class ScenarioTest(unittest.TestCase):
             rename = None
             for line in body.splitlines():
                 line = line.strip()
-                attribute = re.fullmatch(r'#\[serde\(rename = "([^"]+)"\)\]', line)
+                attribute = re.fullmatch(r'#\[serde\(rename = "([^"]+)"(?:, skip_deserializing)?\)\]', line)
                 if attribute:
                     rename = attribute.group(1)
                     continue
@@ -1484,7 +1485,9 @@ class ScenarioTest(unittest.TestCase):
                     rename = None
             return names
 
-        omitted = ("custom", "cursor", "grok")
+        # When ClaudeDirect becomes selectable, cover its adapter in the wrapper test above.
+        self.assertIn('#[serde(rename = "claude-direct", skip_deserializing)]', source)
+        omitted = ("custom", "cursor", "grok", "claude-direct")
         self.assertEqual(sorted(gui_agent.LAUNCH_HARNESSES + omitted), sorted(variants("LaunchHarness")))
         self.assertEqual(sorted(gui_agent.LAUNCH_EFFORTS), sorted(variants("LaunchEffort")))
         self.assertEqual(sorted(gui_agent.LAUNCH_PERMISSIONS + ("custom",)), sorted(variants("LaunchPermission")))

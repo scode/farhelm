@@ -862,6 +862,8 @@ fn only_a_sessions_own_launch_names_the_agent_asking() {
     ];
     let mut launches: Vec<(Value, Option<TrustAgent>)> = LaunchHarness::ALL
         .iter()
+        // Retired choices still occur in saved sessions. A staged driver has no wire input yet.
+        .filter(|harness| harness.is_retired() || harness.require_offered().is_ok())
         .map(|harness| {
             let name = serde_json::to_value(harness).unwrap();
             let named = flagged.iter().find(|(flag, _)| flag == harness);

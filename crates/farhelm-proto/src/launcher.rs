@@ -3877,6 +3877,12 @@ mod tests {
     fn a_direct_variant_shares_its_drivers_models_without_owning_them() {
         for (terminal, direct, model, family) in [
             (
+                LaunchHarness::Claude,
+                LaunchHarness::ClaudeDirect,
+                "claude-opus-5-6",
+                "opus",
+            ),
+            (
                 LaunchHarness::Antigravity,
                 LaunchHarness::AntigravityAcp,
                 "gemini-4-neon",

@@ -228,10 +228,10 @@ second clippy run on floating stable is needed.
   fails a scene whose fixture redraws forever.)
 - `python3 -B scripts/gui-goldens.py --self-test` (fetching and publishing the golden references)
 - `python3 -B scripts/test-gui-agent.py` (including shared launch program wrappers, both Codex wire names, refusal of
-  Cursor and old Grok in staged history, startup dialog override, bounded automatic parking report and retained
-  rejection frames), and one end-to-end run of the GPUI app harness from `.agents/validation.md`
-  (`scripts/gui-agent.py <run dir> start`, a `snapshot` and a `screenshot`, then `stop`), which needs `mutter` and
-  lavapipe
+  Cursor and old Grok in staged history, omission of the undecodable Claude variant, startup dialog override, bounded
+  automatic parking report and retained rejection frames), and one end-to-end run of the GPUI app harness from
+  `.agents/validation.md` (`scripts/gui-agent.py <run dir> start`, a `snapshot` and a `screenshot`, then `stop`), which
+  needs `mutter` and lavapipe
 - `python3 -B scripts/test-gui-screenshot-batch.py` (the screenshot batch page and manifest-derived golden sections)
 - `python3 -B scripts/test-docs-shots.py` (repeatable page and shot selection, draft output boundaries, frozen release
   shots and launcher recapture controls, crop geometry, and cleanup after a release shot's steps fail against a stand-in

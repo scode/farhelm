@@ -221,7 +221,7 @@ pub(crate) async fn put_agent_trust(
 #[warn(clippy::wildcard_enum_match_arm)]
 fn trust_column(harness: LaunchHarness) -> anyhow::Result<&'static str> {
     match harness {
-        LaunchHarness::Claude => Ok("claude_trust"),
+        LaunchHarness::Claude | LaunchHarness::ClaudeDirect => Ok("claude_trust"),
         LaunchHarness::Codex | LaunchHarness::CodexDirect => Ok("codex_trust"),
         LaunchHarness::Muse => Ok("muse_trust"),
         LaunchHarness::Pi => Ok("pi_trust"),
@@ -250,7 +250,7 @@ fn agent_trust_state(
     preferences: &crate::store::Preferences,
 ) -> anyhow::Result<ClaudeTrustState> {
     let (enabled, dismissed) = match harness {
-        LaunchHarness::Claude => (
+        LaunchHarness::Claude | LaunchHarness::ClaudeDirect => (
             snapshot.claude_trust,
             preferences.claude_trust_hint_dismissed,
         ),
