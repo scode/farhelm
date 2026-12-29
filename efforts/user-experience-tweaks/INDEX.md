@@ -6,7 +6,7 @@
 - [Agent setup and restart](#agent-setup-and-restart) (12)
 - [Checkouts and trash](#checkouts-and-trash) (10)
 - [Containers and sandboxes](#containers-and-sandboxes) (26)
-- [Conversations and agent activity](#conversations-and-agent-activity) (28)
+- [Conversations and agent activity](#conversations-and-agent-activity) (25)
 - [Credentials and sign-in](#credentials-and-sign-in) (11)
 - [Dictation](#dictation) (6)
 - [Files and attachments](#files-and-attachments) (7)
@@ -291,10 +291,6 @@
   conversation a drag always selects and copies whole lines, so one command, address, path or table cell inside a
   paragraph cannot be copied by itself.
 
-- [`copied-reply-carries-its-age.md`](copied-reply-carries-its-age.md) — Copying the first line of an agent's reply adds
-  the reply's age, so a one-line command pastes into a shell as `npm install foo 3m`, with an extra argument the user
-  did not select.
-
 - [`transcript-drag-does-not-scroll.md`](transcript-drag-does-not-scroll.md) — Dragging a selection past the edge of an
   agent's conversation does not scroll it, and there is no copy control for a reply, so a long answer copies only the
   part that was on screen.
@@ -346,10 +342,6 @@
   end of an agent's conversation, new output keeps scrolling the text under the pointer, so the release copies other
   lines than intended.
 
-- [`showing-more-lines-jumps-to-end.md`](showing-more-lines-jumps-to-end.md) — Clicking `… N more lines` while at the
-  bottom of an agent's conversation scrolls to the end of the output, so the line the user was reading and everything
-  they asked for is above the view.
-
 - [`named-link-needs-two-clicks.md`](named-link-needs-two-clicks.md) — Clicking a named link such as `PR 123` in an
   agent's reply does not open it: the line grows to show the address, and the user must then aim at that and click
   again.
@@ -382,10 +374,6 @@
 
 - [`reads-group-repeats-its-heading.md`](reads-group-repeats-its-heading.md) — When the agent only read or searched,
   opening the work row `2 reads` shows a second closed row with the same words, so the first click seems to do nothing.
-
-- [`failed-command-preview-shows-start.md`](failed-command-preview-shows-start.md) — A failed or running command shows
-  the first 12 lines of its output, so for a long build or test run the user sees the preamble and must open and scroll
-  through everything to find the error.
 
 - [`transcript-has-no-right-click-menu.md`](transcript-has-no-right-click-menu.md) — Right-clicking a link, a path,
   highlighted text or the prompt box of a directly integrated agent does nothing, so a mouse user finds no Copy or Paste

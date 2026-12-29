@@ -34,8 +34,8 @@ Suggested bucket: `high`. Copying part of an answer is an everyday action, it fa
 overwrites the clipboard. Confidence: confirmed from source.
 
 Possible cover: R-NZ6AQ says "selection is by whole rows" and R-Z6HX9 describes what a copy holds. Neither gives a
-reason or accepts the cost. Related records from the same review: `copied-reply-carries-its-age`,
-`transcript-has-no-right-click-menu` and `slipped-click-copies-whole-paragraph`.
+reason or accepts the cost. Related records from the same review: `transcript-has-no-right-click-menu` and
+`slipped-click-copies-whole-paragraph`.
 
 This came from the whole-product user-experience review of the reviewed commit. It rests on reading source and spec;
 nothing was run. The code concerned is unchanged on main at `f3cacd97a`.

@@ -1397,6 +1397,124 @@ fn toggling_a_group_holds_back_the_link_it_moves(cx: &mut TestAppContext) {
     }
 }
 
+/// A running command can grow without adding any rows to its preview. The drawer
+/// must still show the new output. After success, even a drawer expanded before
+/// the finish must tell the reader that collapsing it will show the start.
+#[gpui::test]
+fn a_running_command_previews_the_latest_output_until_it_succeeds(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.resize(700.);
+    h.attach(snapshot(
+        vec![running_command("x", "make", 13)],
+        None,
+        vec![],
+    ));
+    h.open_work();
+    assert!(!h.rows()[1].drawer.as_ref().unwrap().open);
+    h.click_drawer(1);
+    let rows = h.rows();
+    assert_eq!(rows.len(), 15);
+    assert_eq!(rows[2].text, RowText::App("… 1 earlier line".into()));
+    assert_eq!(rows[3].text, RowText::Host("out 2".into()));
+    assert_eq!(rows[14].text, RowText::Host("out 13".into()));
+
+    let Event::ToolCallStarted { body, .. } = running_command("x", "make", 15) else {
+        unreachable!()
+    };
+    h.send(Event::ToolCallUpdated {
+        id: "x".into(),
+        title: None,
+        locations: None,
+        body: Some(body),
+        diff_totals: None,
+        omitted_parts: 0,
+    });
+    let rows = h.rows();
+    assert_eq!(rows.len(), 15);
+    assert_eq!(rows[2].text, RowText::App("… 3 earlier lines".into()));
+    assert_eq!(rows[3].text, RowText::Host("out 4".into()));
+    assert_eq!(rows[14].text, RowText::Host("out 15".into()));
+    h.click_drawer(2);
+    let check_help = |h: &mut Harness<'_>, index: usize, label: &str, help: &str| {
+        // Leave the clicked row first. A stationary pointer can otherwise
+        // keep help dismissed even after the label changes under it.
+        let output = h.row_bounds("out 8").center();
+        h.rest_on(output);
+        let rows = h.rows();
+        assert_eq!(rows.len(), 18);
+        assert_eq!(rows[index].text, RowText::App(label.into()));
+        let at = h.row_bounds(label).center();
+        assert!(test_support::bounds(h.cx, TRANSCRIPT_ID).contains(&at));
+        h.rest_on(at);
+        advance(h.cx, crate::layers::HOVER_DELAY);
+        let tip =
+            h.cx.update(|window, cx| crate::layers::shown_tooltip(window, cx));
+        assert_eq!(tip.unwrap().text.as_ref(), help);
+    };
+    check_help(
+        &mut h,
+        2,
+        "Show last 12 lines",
+        "Show only the last 12 lines",
+    );
+    h.send(read_finished("x"));
+    check_help(
+        &mut h,
+        17,
+        "Show first 12 lines",
+        "Show only the first 12 lines",
+    );
+    h.click_drawer(17);
+    let rows = h.rows();
+    assert_eq!(rows.len(), 15);
+    assert_eq!(rows[2].text, RowText::Host("out 1".into()));
+    assert_eq!(rows[13].text, RowText::Host("out 12".into()));
+    assert_eq!(rows[14].text, RowText::App("… 3 more lines".into()));
+}
+
+/// The last lines stay at the bottom in a short transcript, so opening an
+/// earlier line can put its link directly under the pointer. A double-click
+/// must leave it alone until the pointer moves (R-NFHM0).
+#[gpui::test]
+fn opening_earlier_lines_holds_back_the_link_under_the_pointer(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.resize(700.);
+    let command = Event::ToolCallStarted {
+        diff_totals: None,
+        omitted_parts: 0,
+        started_at_ms: None,
+        id: "x".into(),
+        kind: ToolKind::Execute,
+        title: "command".into(),
+        locations: vec![],
+        body: vec![ToolBody::Text {
+            text: (1..=13)
+                .map(|n| format!("https://example.com/{n}"))
+                .collect::<Vec<_>>()
+                .join("\n"),
+        }],
+    };
+    h.attach(snapshot(vec![command, call_failed("x")], None, vec![]));
+    h.open_work();
+    let control = h.row_bounds("… 1 earlier line");
+    let at = gpui::point(h.link_point(3, 0).x, control.center().y);
+    h.rest_on(at);
+    h.click_at(at);
+    assert_eq!(h.rows()[2].text, RowText::App("Show last 12 lines".into()));
+    assert!(
+        h.read(|view, _| view.links.on_link(3, at)),
+        "the first address took the control's place"
+    );
+    assert!(!h.points_at(3));
+    h.click_at(at);
+    assert_eq!(h.cx.opened_url(), None);
+    let moved = at + gpui::point(px(2.), px(0.));
+    h.rest_on(moved);
+    assert!(h.points_at(3));
+    h.click_at(moved);
+    assert_eq!(h.cx.opened_url().as_deref(), Some("https://example.com/1"));
+}
+
 /// Why: the first line that `… N more lines` was hiding is drawn exactly where the control was. If that line is an
 /// address, the second click of a double-click on the control would open it (R-NFHM0, R-Z6HX9).
 ///

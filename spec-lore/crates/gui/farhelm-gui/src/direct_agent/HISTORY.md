@@ -866,3 +866,12 @@ retired: R-89Q4W
 - 2026-12-29 (R-A70GF): another installation can abandon the clear and finish a different one at the same conversation
   number. The maintainer chose to return waiting prompts on takeover and keep them through ordinary outages. See triage
   outcome `trailing-completed-replacement-clear-receive-held.md`.
+- 2026-12-29 (R-F20D9) The end of a command's output usually shows its progress or the reason it failed. Preview the
+  last 12 retained lines for running, unfinished, failed and cancelled commands. A refused command never ran. Keep the
+  first 12 for it and for completed commands. See `failed-command-preview-shows-start` in the
+  `chat-transcript-ergonomics` plan.
+- 2026-12-29 (R-Q76YA) Opening a drawer or showing more lines could scroll the newly revealed text straight out of view.
+  Extend the 2026-12-23 reading hold to openings inside the work group. Closing an inner drawer leaves the user reading
+  the same group. When a command succeeds, the preview control can move to the other end of the output, so anchor on the
+  adjacent body line instead of following the control. See `showing-more-lines-jumps-to-end` in the
+  `chat-transcript-ergonomics` plan.

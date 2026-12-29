@@ -4869,3 +4869,7 @@ retired: R-QKS1Y
 - 2026-12-28 (R-99RQA) The maintainer chose to have users check the Mac app after rebooting because the named path can
   now hold something else. On 2026-12-29 the maintainer confirmed the same check for both uninstall lock refusals and
   the installer.
+- 2026-12-29 (R-Z6HX9) A reply's age used to end up in a pasted command. Leaving it out is the second exception to the
+  maintainer's 2026-12-08 approval of WYSIWYG copy, alongside the 2026-12-21 exception for folded rows. Copies still
+  include tool and turn times, approval waits and the age of a settled form. See `copied-reply-carries-its-age` in the
+  `chat-transcript-ergonomics` plan.
