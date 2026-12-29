@@ -16,10 +16,6 @@ consequences.
 - [`rename-reverts-status-loss.md`](rename-reverts-status-loss.md) — With Skip enabled, a late rename reply can let
   Delete stop a running agent without the required question after Farhelm loses its status.
 
-- [`refused-retry-no-launch-sign.md`](refused-retry-no-launch-sign.md) — Unverified after investigation. After reboot,
-  refusing a retry can remove the original session record if it ran without leaving a launch marker. The rule names the
-  gap but its justification is unclear.
-
 - [`linux-manual-neighbor-removal.md`](linux-manual-neighbor-removal.md) — A user following the manual removal
   instructions can lose a backup they kept beside Farhelm.
 
