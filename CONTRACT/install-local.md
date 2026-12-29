@@ -104,8 +104,8 @@ uninstall command's own contract (`crates/farhelm/src/uninstall/CONTRACT.md`) an
   `farhelm helm setup` wrote, and examines no processes on Linux; docs say how to remove the units by hand.
 - R-S2GM6: Uninstall retains persistent user data and the hook files Farhelm set up for Grok and Antigravity (list in
   detail), reports known retained data folders (including none, exclusions and preview wording in detail), names
-  discovered hook files with deletion instructions in both preview and completion (gap in detail), and never presents
-  itself as erasing all traces.
+  discovered hook files (real directories only for hook folders) with deletion instructions in both preview and
+  completion (gap in detail), and never presents itself as erasing all traces.
 - R-YRHPX: There is no `--purge` in this first version of uninstall (accepted).
 - R-E9EEE: Uninstall leaves project directories, agent harness installations and data, independent dependencies and
   unrelated files untouched, and never removes or re-permissions shared parent directories.
@@ -525,11 +525,13 @@ other custom locations are untouched.
 
 The hook files Farhelm set up for Grok and Antigravity (R-HR0F4) also stay. When uninstall finds them, the preview and
 completion name them and say how to delete them. It looks in their standard places and, for Grok, under the `GROK_HOME`
-of the shell it runs in.
+of the shell it runs in. Uninstall names a hook folder such as Antigravity's plugin folder only when the path is a real
+directory. It skips files and symbolic links at that path.
 
 Accepted gap: a Grok hook file that the supervisor set up under a different `GROK_HOME` is not found or named.
 
 enforced_by: test:scripts/test-uninstall.py::test_fresh_preview_and_remove,
+test:crates/farhelm-supervisor/src/agent_kind/persistent_hooks.rs::uninstall_only_names_real_hook_folders,
 test:crates/farhelm/src/uninstall.rs::the_kept_data_folders_that_exist_are_named_before_and_after,
 test:crates/farhelm/src/uninstall.rs::the_hooks_farhelm_set_up_for_agents_are_named_before_and_after, review
 

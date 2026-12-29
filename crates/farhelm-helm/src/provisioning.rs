@@ -1020,18 +1020,22 @@ mod tests {
             let symlinks = self.symlinks.lock().unwrap().clone();
             let host_path = |path: &Path| {
                 let link = symlinks.get(path);
+                // A present hook in this fake has the expected shape.
+                // The script fixture below exercises unexpected entries.
+                let hook = farhelm_proto::AgentKind::ALL
+                    .iter()
+                    .filter_map(|kind| kind.persistent_hook_place())
+                    .find(|place| path.ends_with(place.under_home));
+                let exists = match &present {
+                    Some(paths) => paths.iter().any(|p| p == path),
+                    // A complete installation without any hooks.
+                    None => hook.is_none(),
+                };
                 let mut host = HostPath {
                     path: path.to_path_buf(),
-                    exists: match &present {
-                        Some(present) => present.iter().any(|kept| kept == path),
-                        // An installation that is all there, on a host where
-                        // no agent was set up with Farhelm's hooks.
-                        None => !farhelm_proto::AgentKind::ALL
-                            .iter()
-                            .filter_map(|kind| kind.persistent_hook_place())
-                            .any(|place| path.ends_with(place.under_home)),
-                    },
+                    exists,
                     symlink: link.is_some(),
+                    dir: exists && link.is_none() && hook.is_some_and(|place| place.is_folder),
                     canonical: match link {
                         Some(target) => target.clone(),
                         None => Some(
@@ -14946,7 +14950,7 @@ if gate.exists():
     ///
     /// Spec: per asked path, then for the default state directory and the
     /// unit's fragment, the output carries an existence flag, a symlink
-    /// flag, a canonical path (empty when the host could not resolve it),
+    /// flag, a real-directory flag, a canonical path (empty when unresolved),
     /// that path before home normalization, and an inside-the-removed-folder
     /// flag, NUL-terminated. A dangling
     /// link parses as existing, a symlink, and unresolved; an empty fragment
@@ -14970,6 +14974,7 @@ if gate.exists():
             // after its alias spelling was respelled to the home.
             "1",
             "0",
+            "0",
             "/h/.config/systemd/user/farhelm-supervisor.service",
             "/a/.config/systemd/user/farhelm-supervisor.service",
             // Not inside the folder uninstall would remove.
@@ -14977,14 +14982,16 @@ if gate.exists():
             // The lib directory: a dangling link the host cannot resolve.
             "1",
             "1",
+            "0",
             "",
             "",
             "0",
-            // The default state directory's name, then its five fields,
+            // The default state directory's name, then its six fields,
             // the last saying the host found it inside the removed folder.
             "/h/.local/state/farhelm",
             "1",
             "0",
+            "1",
             "/h/.local/state/farhelm",
             "/h/.local/state/farhelm",
             "1",
@@ -14992,6 +14999,7 @@ if gate.exists():
             // the placeholder fields for no fragment.
             "active",
             "",
+            "0",
             "0",
             "0",
             "",
@@ -15002,6 +15010,7 @@ if gate.exists():
             "/a/.local/state/farhelm",
             "1",
             "0",
+            "1",
             "/h/.local/state/farhelm",
             "/a/.local/state/farhelm",
             "0",
@@ -15020,6 +15029,7 @@ if gate.exists():
                 path: unit.to_path_buf(),
                 exists: true,
                 symlink: false,
+                dir: false,
                 canonical: Some(unit.to_path_buf()),
                 raw: Some(PathBuf::from(
                     "/a/.config/systemd/user/farhelm-supervisor.service"
@@ -15033,6 +15043,7 @@ if gate.exists():
                 path: lib.to_path_buf(),
                 exists: true,
                 symlink: true,
+                dir: false,
                 canonical: None,
                 raw: None,
                 under_removed: false,
@@ -15047,6 +15058,7 @@ if gate.exists():
                 path: PathBuf::from("/a/.local/state/farhelm"),
                 exists: true,
                 symlink: false,
+                dir: true,
                 canonical: Some(PathBuf::from("/h/.local/state/farhelm")),
                 raw: Some(PathBuf::from("/a/.local/state/farhelm")),
                 under_removed: false,
@@ -15064,13 +15076,17 @@ if gate.exists():
             .iter()
             .position(|field| *field == "/a/.local/state/farhelm")
             .unwrap();
-        unknown.splice(folder..folder + 6, ["", "0", "0", "", "", "0"]);
+        unknown.splice(folder..folder + 7, ["", "0", "0", "0", "", "", "0"]);
         let unknown = parse_uninstall_inspection(encode(&unknown).as_bytes(), &[unit, lib])
             .expect("well-formed output");
         assert_eq!(unknown.running_state_dir, None);
 
-        // The lib directory's symlink flag.
-        fields[6] = "2";
+        // Reject a malformed unit file directory flag, then a malformed
+        // lib directory symlink flag. Each has its own position on the wire.
+        fields[2] = "2";
+        assert!(parse_uninstall_inspection(encode(&fields).as_bytes(), &[unit, lib]).is_none());
+        fields[2] = "0";
+        fields[7] = "2";
         assert_eq!(
             parse_uninstall_inspection(encode(&fields).as_bytes(), &[unit, lib]),
             None
@@ -15868,6 +15884,51 @@ if gate.exists():
         }
         // A process that had exited would give the same answer.
         assert!(unnamed.alive() && relative.alive());
+    }
+
+    /// The remote preview tells the user to delete a whole folder. Exercise
+    /// the actual shell probe through planning so a link to a directory
+    /// cannot qualify just because the shell follows it for `-d`.
+    #[cfg(target_os = "linux")]
+    #[farhelm_testtrace::test]
+    async fn uninstall_only_names_real_remote_hook_folders() {
+        let fixture = UninstallAliasFixture::new().await;
+        let (_harness, host, _backend, service) = fixture
+            .planning_service(fixture.lib.join("farhelm"), Some(fixture.state.clone()))
+            .await;
+        let plugin = fixture.home.join(".gemini/config/plugins/farhelm");
+        let file = fixture.home.join(".grok/hooks/farhelm.json");
+        std::fs::create_dir_all(plugin.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, b"{}").unwrap();
+        let grok = vec![(farhelm_proto::AgentKind::Grok, file)];
+        std::fs::write(&plugin, b"personal").unwrap();
+        assert_eq!(
+            service.plan_uninstall(host).await.unwrap().plan.kept_hooks,
+            grok
+        );
+        std::fs::remove_file(&plugin).unwrap();
+        let target = fixture.home.join("another-folder");
+        std::os::unix::fs::symlink(&target, &plugin).unwrap();
+        assert_eq!(
+            service.plan_uninstall(host).await.unwrap().plan.kept_hooks,
+            grok
+        );
+        std::fs::create_dir(&target).unwrap();
+        assert_eq!(
+            service.plan_uninstall(host).await.unwrap().plan.kept_hooks,
+            grok
+        );
+        std::fs::remove_file(&plugin).unwrap();
+        std::fs::create_dir(&plugin).unwrap();
+        let preview = service.plan_uninstall(host).await.unwrap();
+        assert!(
+            preview
+                .plan
+                .kept_hooks
+                .contains(&(farhelm_proto::AgentKind::Antigravity, plugin))
+        );
+        assert!(preview.plan.kept_hooks.contains(&grok[0]));
     }
 
     /// A manager using the other home spelling must not strand an otherwise

@@ -157,25 +157,6 @@
   paths and supervisor restart.
 - Execution: planned in `plans/queue/rename-preserves-status-loss.md`
 
-## dedicated-hook-receipt-check.md
-
-- Outcome: `fix spec+code`
-- Assessment: Confirmed on main (`2f226eacb`) by reading `crates/farhelm-supervisor/src/agent_kind/antigravity.rs:23-33`
-  (setup refuses non-directories), `persistent_hooks.rs:106-120`,
-  `crates/farhelm-helm/src/provisioning/backend.rs:4176`, `service.rs:2890-2926`, and
-  `crates/farhelm-proto/src/lib.rs:2378-2385`, not reproduced. Local and remote uninstall check existence only and print
-  `"The hooks Farhelm set up for Antigravity stay in <path>. Delete that folder to remove them."` even when the path is
-  a user's regular file or symlink. Bucket: `highest` (or `other`).
-- Decision: One question settled 3 findings: "Uninstall telling you to delete files by hand: should Farhelm check or
-  qualify what it names?" The maintainer chose "Fix all three (qualify Linux and Mac advice; check Antigravity folder
-  type)" on 2026-12-28. For this finding that means `fix spec+code` (update `CONTRACT/install-local.md` R-S2GM6 and
-  `CONTRACT/hosts-provisioning.md` R-D9RM5).
-- Completion criteria: Check in both local (`persistent_hooks.rs`) and remote (`provisioning/backend.rs`, `service.rs`)
-  uninstall detectors that the Antigravity plugin path is an actual directory (not a regular file or symlink) before
-  attributing it to Farhelm and printing the removal note. Update R-S2GM6 / R-D9RM5 if needed and add tests covering a
-  file and symlink at the Antigravity hook path locally and remotely.
-- Execution: planned in `plans/queue/uninstall-manual-advice.md`
-
 ## trailing-manual-uninstall-says-delete-preview.md
 
 - Outcome: `fix spec+code`

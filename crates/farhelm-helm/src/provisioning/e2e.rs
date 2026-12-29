@@ -492,6 +492,7 @@ impl ProvisioningBackend for E2eProvisioningBackend {
             path,
             exists: true,
             symlink: false,
+            dir: false, // This fixture has no hook folders.
         };
         // The unit file is the first path asked about.
         let unit_removed = behavior.unit_removed;
