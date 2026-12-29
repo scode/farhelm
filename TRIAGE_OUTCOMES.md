@@ -19,7 +19,7 @@
   shrink onto a blank screen followed by `CSI 2 J` on both an attached viewer and reattach. If this takes more than
   about 100 lines of diff (code, tests, and docs, not counting `TRIAGE_OUTCOMES.md`, the queue removal, or the changelog
   fragment), block and bring the item back to the user.
-- Execution: pending
+- Execution: planned in `plans/queue/resize-scrollback-surplus.md`
 
 ## trailing-ctrl-cancel-turn-commands-blocking.md
 
@@ -42,7 +42,7 @@
   covering `Ctrl+C` arriving between withdrawal of a minimized blocking question and frame presentation, then after
   presentation. If this takes more than about 100 lines of diff (code, tests, and docs, not counting
   `TRIAGE_OUTCOMES.md`, the queue removal, or the changelog fragment), block and bring the item back to the user.
-- Execution: pending
+- Execution: planned in `plans/queue/ctrl-c-cancel-turn-commands.md`
 
 ## trailing-trash-delete-all-rebuilds-checkout.md
 
@@ -66,7 +66,7 @@
   substituting checkouts with identical totals before the press. If this takes more than about 100 lines of diff (code,
   tests, and docs, not counting `TRIAGE_OUTCOMES.md`, the queue removal, or the changelog fragment), block and bring the
   item back to the user.
-- Execution: pending
+- Execution: planned in `plans/queue/trash-delete-all-snapshot.md`
 
 ## trailing-cancelling-quit-tunnel-warning-expires.md
 
@@ -89,7 +89,7 @@
   opened over an expiring tunnel warning returning safely away from kept-recording Discard. If this takes more than
   about 100 lines of diff (code, tests, and docs, not counting `TRIAGE_OUTCOMES.md`, the queue removal, or the changelog
   fragment), block and bring the item back to the user.
-- Execution: pending
+- Execution: planned in `plans/queue/quit-tunnel-warning-timer.md`
 
 ## trailing-early-tunnel-expiry-leave-enter.md
 
@@ -113,7 +113,7 @@
   user focus move away from `start`), and add a regression test expiring a card warning before its first frame over a
   Quit/Delete confirmation. If this takes more than about 100 lines of diff (code, tests, and docs, not counting
   `TRIAGE_OUTCOMES.md`, the queue removal, or the changelog fragment), block and bring the item back to the user.
-- Execution: pending
+- Execution: planned in `plans/queue/quit-tunnel-warning-timer.md`
 
 ## trailing-first-uncovered-frame-leave-focus.md
 
@@ -136,7 +136,7 @@
   frame after a tunnel warning closes. If this takes more than about 100 lines of diff (code, tests, and docs, not
   counting `TRIAGE_OUTCOMES.md`, the queue removal, or the changelog fragment), block and bring the item back to the
   user.
-- Execution: pending
+- Execution: planned in `plans/queue/quit-tunnel-warning-timer.md`
 
 ## rename-reverts-status-loss.md
 
@@ -155,7 +155,7 @@
   replies in both durable and in-memory helm session caches (or avoid overwriting status on title-only rename updates),
   while still clearing it on a fresh supervisor restart per R-A2A3P. Update R-PR742 and add tests covering both cache
   paths and supervisor restart.
-- Execution: pending
+- Execution: planned in `plans/queue/rename-preserves-status-loss.md`
 
 ## linux-manual-neighbor-removal.md
 
@@ -172,7 +172,7 @@
   `.farhelm-installation`, `.farhelm-install.lock`, and `.farhelm.old` only if they belong to this Farhelm installation
   and no install or update is running (noting what `.farhelm.old` is), update `CONTRACT/install-local.md` and
   `docs/install_uninstall.md` to match, and update/add tests.
-- Execution: pending
+- Execution: planned in `plans/queue/uninstall-manual-advice.md`
 
 ## dedicated-hook-receipt-check.md
 
@@ -191,7 +191,7 @@
   uninstall detectors that the Antigravity plugin path is an actual directory (not a regular file or symlink) before
   attributing it to Farhelm and printing the removal note. Update R-S2GM6 / R-D9RM5 if needed and add tests covering a
   file and symlink at the Antigravity hook path locally and remotely.
-- Execution: pending
+- Execution: planned in `plans/queue/uninstall-manual-advice.md`
 
 ## trailing-manual-uninstall-says-delete-preview.md
 
@@ -208,7 +208,7 @@
   `uninstall.rs::cannot_lock` if shared) to tell the user to verify after rebooting that the named path is still the
   Farhelm app they meant to remove before deleting it by hand. Update `CONTRACT/install-local.md` R-99RQA,
   `docs/install_uninstall.md`, and unit tests.
-- Execution: pending
+- Execution: planned in `plans/queue/uninstall-manual-advice.md`
 
 ## moved-state-wrong-supervisor.md
 
@@ -225,7 +225,7 @@
   a running supervisor's symlinked state directory while starting a second supervisor on the new target is accepted as
   outside remote uninstall's service-matching guarantee, with its rationale (modern sessions survive, and remote live
   lock verification across platforms adds disproportionate complexity for an unsupported setup).
-- Execution: pending
+- Execution: planned in `plans/queue/highest-triage-spec-clarifications.md`
 
 ## cross-project-pending-host-name.md
 
@@ -242,7 +242,7 @@
   sandboxes) from 4 to 12 hex characters while trimming the readable slug cap to stay within Tensorlake's 63-byte name
   limit, keep same-project key rotation working on name-based recovery, update any spec rule citing the suffix/slug
   length, and update/add tests.
-- Execution: pending
+- Execution: planned in `plans/queue/cross-project-sandbox-name.md`
 
 ## trailing-click-begun-restart-authorize-stop.md
 
@@ -258,7 +258,7 @@
 - Completion criteria: Check `source` consent on `"launcher-launch"` with `shown_before_press(cx)` while keeping button
   `available` separate so clicking Launch after typing a model name still commits the model and launches. Add a
   held-click test covering **Restart** changing to **Stop and restart** while mouse-down.
-- Execution: pending
+- Execution: planned in `plans/queue/held-click-consent-changes.md`
 
 ## trailing-held-stop-acquire-consent-close.md
 
@@ -274,7 +274,7 @@
 - Completion criteria: Change `session_pane/header.rs` `action_button` from `captured.shown()` to
   `captured.shown_before_press(cx)` (covering Stop, Restart, Replace, and Delete in the header; verify row menu parity)
   and add a held-click test covering a late terminal tab appearing while **Stop** is held with confirmations skipped.
-- Execution: pending
+- Execution: planned in `plans/queue/held-click-consent-changes.md`
 
 ## trailing-held-save-again-overwrite-newly.md
 
@@ -290,7 +290,7 @@
 - Completion criteria: Switch Custom agents footer **Save**/**Save again** (and **Discard**) in
   `settings/custom_agents.rs` from `action.shown()` to `action.shown_before_press(cx)` and add a test holding a press
   across same-ID re-registration then confirming a fresh click saves.
-- Execution: pending
+- Execution: planned in `plans/queue/held-click-consent-changes.md`
 
 ## trailing-replace-accept-held-click-began.md
 
@@ -306,7 +306,7 @@
 - Completion criteria: Guard `source` consent (including Replace warnings, delete guard, and Restart availability) on
   `"launcher-launch"` with `shown_before_press(cx)` separate from `available`, and add a held-click test covering a late
   Restart offer or newly live source while **Replace** is held.
-- Execution: pending
+- Execution: planned in `plans/queue/held-click-consent-changes.md`
 
 ## trailing-guarded-desktop-stop-accept-turn.md
 
@@ -323,7 +323,7 @@
   when Stop commits (keeping the transcript readable, and releasing automatically via drop guard if Stop refuses or
   fails), so racing chat messages are refused and remain recoverable instead of starting a turn that Stop immediately
   kills. Update R-JGQCF / R-BYFGV and add tests for both successful and failed Stops.
-- Execution: pending
+- Execution: planned in `plans/queue/idle-chat-stop-reject-message.md`
 
 ## trailing-stop-card-drop-zero-tab.md
 
@@ -340,7 +340,7 @@
   bar on Stop approval cards showing the current tab status (current, last-known, or unavailable) and whether Stop will
   close all open tabs or refuse if any tab is open, scrolling it into view if the window is too short to pin. Update
   R-ZGZWJ / R-1K60C and add tests covering a scrolled Stop card when a tab opens from 0 to 1.
-- Execution: pending
+- Execution: planned in `plans/queue/stop-card-pinned-tab-summary.md`
 
 ## trailing-save-remove-newly-recreated-template.md
 
@@ -357,7 +357,7 @@
   (never on a failed read or disconnect), detach the open editor draft from `previous` so it becomes a new template
   (showing that state in the editor) and both footer **Save** and the leave question create via `PUT` without ever
   deleting or stealing shortcuts from a recreated template of the old name. Update R-Y3VFW and add tests.
-- Execution: pending
+- Execution: planned in `plans/queue/save-template-recreated-original.md`
 
 ## trailing-enter-launch-agent-higher-permissions.md
 
@@ -374,7 +374,7 @@
 - Completion criteria: Bump the presentation guard whenever any agent selection (Space, click, or Enter) automatically
   raises permissions to a higher danger group, ignoring Enter and Launch clicks until the updated permission mode has
   been presented on screen. Update R-YPHS5 and add a test for Space/click + immediate pre-presentation Enter.
-- Execution: pending
+- Execution: planned in `plans/queue/launcher-yolo-visible-before-enter.md`
 
 ## trailing-first-enter-leave-higher-mode.md
 
@@ -393,7 +393,7 @@
   custom agents as well, without scrolling the focused agent chip offscreen), and require that footer label to be
   presented before Enter/Launch starts the session. Update R-YPHS5 and add tests (including short window / scrolled
   form).
-- Execution: pending
+- Execution: planned in `plans/queue/launcher-yolo-visible-before-enter.md`
 
 ## trailing-following-agent-advice-deletes-legacy.md
 
@@ -451,7 +451,7 @@
   accepted with its reasons (pulling an unfinished internal build snapshot directly from Tensorlake is unsupported, and
   sparing it would leave untracked Tensorlake billing charges), and cross-reference the exception from neighboring
   recipe cleanup rules (`R-0JKHE` / `R-G6YCY` if applicable).
-- Execution: pending
+- Execution: planned in `plans/queue/highest-triage-spec-clarifications.md`
 
 ## trailing-held-cancel-discards-resumed-speech.md
 
@@ -483,7 +483,7 @@
   `crates/farhelm-supervisor/src/service/core/host_launch/INTERNALS.md` R-7FHN1 that external removal of a live tab's
   private socket file is unsupported under `R-EQ4P1` (arbitrary corruption of Farhelm-owned state), and that the
   existing partial checks do not extend to Stop with another visible tab or already-adopted tabs.
-- Execution: pending
+- Execution: planned in `plans/queue/highest-triage-spec-clarifications.md`
 
 ## trailing-automatic-cleanup-end-live-adopted.md
 
@@ -500,7 +500,7 @@
   `crates/farhelm-supervisor/src/service/sweep/CONTRACT.md` R-JGQCF that external removal of a live tab's private socket
   file is unsupported under `R-EQ4P1` and that automatic cleanup of an already-adopted tab whose socket was externally
   removed is outside Farhelm's guarantees.
-- Execution: pending
+- Execution: planned in `plans/queue/highest-triage-spec-clarifications.md`
 
 ## trailing-repeated-primary-screen-redraws-across.md
 
@@ -517,7 +517,7 @@
   `vendor/alacritty_terminal/src/grid/resize.rs` (updating its patch file under `vendor/`), matching recovery and viewer
   bounds and setting the trimmed-history notice if ever exceeded, without losing history on ordinary resizing or a
   single full-screen resize at max geometry. Update the spec rules and add tests.
-- Execution: pending
+- Execution: planned in `plans/queue/resize-scrollback-surplus.md`
 
 ## trailing-quit-lose-saved-queued-prompt.md
 
@@ -548,7 +548,7 @@
 - Completion criteria: Explicitly document in R-ZHVGQ / R-N0Z5E / R-SCEC9 that a main Codex turn running while only a
   subagent waits for permission approval (with no running subagents or background commands) reports Waiting without
   active work and is accepted as unprotected from unconfirmed Stop, Restart, or auto-suspend, with its rationale.
-- Execution: pending
+- Execution: planned in `plans/queue/highest-triage-spec-clarifications.md`
 
 ## trailing-queued-focus-request-whose-target.md
 
@@ -576,7 +576,7 @@
 - Completion criteria: Call `waiting.replace_messages(&snapshot.queued_prompts)` (including when empty) as soon as
   `Snapshot` is applied in `direct_agent/view.rs`, while keeping `forget_returned` on `Prompts { last: true }` and live
   updates. Add a regression test covering a disconnect/reboot after `Snapshot` and before `Prompts { last: true }`.
-- Execution: pending
+- Execution: planned in `plans/queue/reboot-during-chat-catch-up.md`
 
 ## trailing-recording-delivered-history-loses-local.md
 
@@ -596,7 +596,7 @@
   later Send) instead of attaching it only to hidden history and calling `recordings::delivered`. Update R-3J7J9,
   R-27FD6, R-04EA0, R-1S9PD, and `a_late_recording_follows_the_displaced_draft` (plus a test for Replace/Quit
   protection).
-- Execution: pending
+- Execution: planned in `plans/queue/voice-upload-in-prompt-history.md`
 
 ## trailing-cancelling-composition-upload-turn-returned.md
 
@@ -614,7 +614,7 @@
   changing a returned message's (or picked command's) `DraftKind` while preserving voice-recording offset tracking
   during composition. Add a regression test covering a returned `/clear` with an upload finishing mid-composition
   followed by cancelling composition and pressing Enter.
-- Execution: pending
+- Execution: planned in `plans/queue/ime-cancel-upload-returned-clear.md`
 
 ## trailing-replace-silently-strand-writing-added.md
 
@@ -632,7 +632,7 @@
   confirmed until it finishes, fails, or is cancelled — blocking typing, pasting, dictation, attachments, and sending
   while keeping existing text selectable/copyable and showing a short status note explaining why (preserving the lock
   across session switches and showing a clear note if Replace times out). Update the spec and add tests.
-- Execution: pending
+- Execution: planned in `plans/queue/replace-readonly-prompt-box.md`
 
 ## trailing-earlier-draft-consent-covers-completely.md
 
@@ -652,7 +652,7 @@
   short note beside the box with a **Cancel** action that cancels the waiting YOLO question and unlocks editing
   immediately, and keep checking for newly arrived failed-message recovery text before completing a YOLO answer. Update
   the spec and add tests.
-- Execution: pending
+- Execution: planned in `plans/queue/replace-readonly-prompt-box.md`
 
 ## trailing-quit-warns-waiting-clone-message.md
 
@@ -683,7 +683,7 @@
   restored post-backup chat reports its first status, the session reverts to ordinary waiting-for-status until it
   reports or is confirmed gone, with its rationale (matching refused hosts on restart; restoring a supervisor database
   is unsupported manipulation of Farhelm-owned state and does not warrant a persistent SQLite schema migration).
-- Execution: pending
+- Execution: planned in `plans/queue/highest-triage-spec-clarifications.md`
 
 ## trailing-recovered-chat-restart-stop-newly.md
 
@@ -699,7 +699,7 @@
 - Completion criteria: Explicitly document in R-BB0YW and R-BQ832 that when Restart recovers a chat with no live runtime
   (so no client can send input during conversation verification), Farhelm checks the surviving agent once before
   verifying the conversation and does not re-check afterwards, with its rationale.
-- Execution: pending
+- Execution: planned in `plans/queue/highest-triage-spec-clarifications.md`
 
 ## refused-retry-no-launch-sign.md
 
@@ -714,7 +714,7 @@
 - Completion criteria: Add a concise, modest `Why:` to `crates/farhelm-supervisor/src/store/CONTRACT.md` R-DS43B
   explaining that reboots mark never-started creates as `interrupted` in the same way, and removing an untouched entry
   allows the retry reservation's refusal to be settled rather than left pending.
-- Execution: pending
+- Execution: planned in `plans/queue/highest-triage-spec-clarifications.md`
 
 ## nested-linux-supervisor-scope.md
 
@@ -734,7 +734,7 @@
   stating that starting the Farhelm desktop app or any other Farhelm component manually inside a Farhelm session is
   unsupported (if it can be trivially refused with a clear error message, that is fine, but no significant complexity is
   added to support it), and note that other sessions survive in their own scopes and reconnect on reopen.
-- Execution: pending
+- Execution: planned in `plans/queue/highest-triage-spec-clarifications.md`
 
 ## trailing-completed-replacement-clear-receive-held.md
 
@@ -755,7 +755,7 @@
   since typed something else), while preserving normal auto-sending across ordinary network disconnects. Update R-A70GF
   and add regression tests. Complexity gate: if implementation turns out significantly more complicated than the
   expected GUI-only change (~30–50 lines), stop and report as a follow-up that it was not taken due to complexity.
-- Execution: pending
+- Execution: planned in `plans/queue/host-takeover-mid-clear-hold.md`
 
 ## hangup-helper-number-reuse.md
 
@@ -770,4 +770,4 @@
 - Completion criteria: Add a concise, accurate `Why:` to `INTERNALS.md` R-JZ3D1 explaining why same-run process-number
   cleanup is accepted in single-user development tooling (short exposure in tests makes wraparound vanishingly unlikely,
   and avoiding pervasive PID-identity checks across dev tools keeps tooling simple).
-- Execution: pending
+- Execution: planned in `plans/queue/highest-triage-spec-clarifications.md`
