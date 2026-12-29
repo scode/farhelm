@@ -91,6 +91,13 @@ being landed.
   another slot pushed first or the repository is busy with another push. Artifacts takes one push to a repository at a
   time: six slots pushing at the same moment all got through in about twelve seconds when measured. Edits that arrive
   while it runs stay local for the next push.
+- After a successful `push` of `executor` or `landing`, the tool cuts that record's `log.md` to about its newest 100 KB
+  when its history is over 200 KB, and pushes the short file in a commit of its own. In the landing log, everything
+  above `## History` stays. No entry is dropped before the remote has it: a note in the file names the commit with the
+  log as it was, and the old file, under the clone's `.git/records-trimmed/<time>/`. If the trim fails, the push still
+  counts and no entry is lost. This keeps fetches small: Artifacts sends nearly the whole file for each version of it,
+  so logs of about 2 MB once made an update of 1.1 MB cost more than 79 MB (measured 2026-12-29). To search older
+  entries, use `git log -p` or `git show` in a clone of your own ("Reading records" below).
 - `settings` and its subcommands are described under "Settings", and `backup --dest <dir>` under "Backup".
 
 A server error (HTTP 5xx or 429) or a broken connection is retried up to six times with growing waits, about a minute in

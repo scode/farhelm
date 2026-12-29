@@ -49,7 +49,7 @@ The records:
   start, compaction or resume. It records the flow in progress; the current claim's slug and claim id; the verb it is
   about to run or last ran on that claim (`claiming`, `blocking`, `delivering`, `unclaiming`); the watcher's task handle
   and baseline commit while monitoring; the reasoning behind each pick; and each plan's closing entry. Only this slot
-  writes it.
+  writes it, and the tool trims it ("Trimmed logs" below).
 - `plan/<slug>`: the plan's working log, `log.md`, per the goal file's resume protocol, and a `notes/` directory beside
   it. Run `path plan/<slug>` right after winning the claim; that is how a new holder gets the earlier holders' log and
   notes. Whoever holds the plan's claim writes it, a later claimer reads all of it, and nothing writes it once the claim
@@ -60,11 +60,12 @@ The records:
 - `landing`: the monitor's own log, `log.md`, read first after any start, compaction or resume
   (`plans/.agents/landing.md`, "Starting and resuming"). There is one, because one monitor runs at a time. It starts
   with a `## Status` section holding one line, `running, last checked <UTC time>` or `stopped <UTC time>: <reason>`,
-  which the monitor rewrites on every wake and which a review session reads. Below that it records the landing claim in
-  progress (slug, claim id, and the verb it is about to run or last ran: `starting`, `blocking`, `stopping`,
-  `recording`), the PRs of that plan merged so far, the watcher's task handle and baseline commit, whether the
-  maintainer chose to run without notifications, and the claim ids and plans it has already notified about. Only the
-  monitor writes it.
+  which the monitor rewrites on every wake and which a review session reads. Then come `## Monitor state`, for
+  everything that has to stay in the log, and `## History`, spelled exactly so, whose entries the tool trims. The state
+  records the landing claim in progress (slug, claim id, and the verb it is about to run or last ran: `starting`,
+  `blocking`, `stopping`, `recording`), the PRs of that plan merged so far, the watcher's task handle and baseline
+  commit, whether the maintainer chose to run without notifications, and the claim ids and plans it has already notified
+  about. Only the monitor writes it. A new log starts with all three sections.
 - `round/<n>`: one landing round's text files (`plans/.agents/landing.md`, "A landing round"), written by the monitor.
 
 Plans written before records existed tell the executing session to keep their log as `farhelm-plan-<slug>-log.md` in the
@@ -73,6 +74,34 @@ goal file says, and no log is ever created beside the checkout. The resource wat
 stays beside the checkout as `farhelm-plan-<slug>-watchdog.json` (the parent directory, derived the way
 `scode-build-goal`'s "Placing the files" section derives it), never inside a record's directory: it carries a pid and is
 rewritten every minute, and its fixed place lets a resumed session find an earlier session's sampler.
+
+## Trimmed logs
+
+After a push, the tool cuts an executor's or the monitor's `log.md` to about its newest 100 KB once its history is over
+200 KB. The monitor's keeps everything above `## History`. The cut leaves a note in the log that starts with
+`NOTE: The records tool trimmed older entries here`, and `push` prints `records: trimmed older entries from <path>`. So
+a fact that must outlast a day or so cannot live in one old entry.
+
+Whenever `push` prints that line, or you read your log and find that note with no entry below it headed
+`Carried forward` that names the same commit, carry the standing facts forward before your next step. An entry that
+names another commit belongs to an earlier trim and does not count:
+
+1. Search the old log for facts that still hold and that the live log no longer has. The note names the file on the host
+   that trimmed it, which you may read but never change, and the commit that has it. If that file is missing, or on
+   another host, read that commit in a clone of your own (`.agents/agent-records.md`, "Reading records").
+2. Write them down again, together with those the live log still has only in old entries, which the next trim cuts: the
+   monitor in `## Monitor state`, an executor in the entry of step 3.
+3. Add an entry headed `Carried forward (trim <commit>)`, with the commit as the note gives it there, at the end of the
+   log (for the monitor, in `## History`), even when there was nothing to carry. The next trim then needs only the log
+   it cut, not the ones before.
+
+`records: the push succeeded, but ...` with exit 0 is about a failed trim. The push counts, and there is nothing to do.
+
+Standing facts are: instructions from the maintainer that were not limited to work now done, including a choice to run
+without notifications; the flow in progress, whether it keeps monitoring, and its reading list; your scratch directory;
+the claim, watcher and remote workers in progress; and for the monitor also running counts, `cross full` lines, classes
+of change that always get full reviews, blocks left for the maintainer, what it has notified about, and pending TODO
+entries.
 
 ## The maintainer's settings
 
