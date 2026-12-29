@@ -83,3 +83,51 @@ comments. Both follow-up reviewers verified the corrections, including installer
 The final Gemini 4 Neon wording review led to four changes. The app now names the navigation rail and the version number
 at the top of the sidebar, clarifies which sessions get blocked-alert instructions and explains the repeated topic in
 the URL. I kept the planned invalid-URL message verbatim so punctuation wouldn't look like part of the address.
+
+### Landing
+
+An ntfy server address that fits when pasted can grow past 2048 bytes when encoded. Saving it could leave a setting that
+a later save or import refused. Farhelm checks both sizes and explains the limit in Server URL help. A refusal
+containing only spaces, including nonbreaking spaces, now falls back to the command and status. A trailing Unicode line
+separator still gets a visible spelling. The shared error display also serves other dialogs. I checked the affected
+settings and import rules and added missing references to them.
+
+I ran a full independent spec review in three parts. Independent reviewers checked the later fixes against the affected
+rules. I kept the size limit in help because the agreed Save error has fixed wording.
+
+This round covers launch and Trash errors, Settings and ntfy, dictation, approval dialogs and startup. I checked the
+combined changes against each other and intervening changes on main with an independent reader. The launcher and SSH
+changes on main preserve the same failure and retry boundaries. The plans share Settings, the session pane, screenshot
+references and the effort index. I kept the entries from each plan and checked the result together. Two fixes to the
+spec checker let reports quote a question from a plan whose rule is still in draft. The checker still checks goals and
+decisions immediately.
+
+`python3 -B scripts/spec-for check` passed on the rebased stack. The draft terminal rule no longer caused an error. On
+the combined tree I checked Rust formatting, test delays and spec warnings. I reused the preceding instruction,
+changelog and TODO checks because the later edits only changed Trash diagnostics, their tests and a test reference. I
+skipped a full workspace run and on-demand CI because the changes since delivery are covered by the targeted checks
+below and the executor checks above.
+
+The SSH test worker was unreachable. On x86-64 Ubuntu 24.04 boats I used the test recorder with
+`cargo nextest run --locked -p <crate> --lib -E 'test(/<selection>/)'` with four slots and no retries. These combined
+checks passed without runtime skips.
+
+- `farhelm-supervisor` at 2986c70c, `^launch::|spare_take|checkout|trash`, 259 passed
+  (5659f5b9-e615-46ba-8b44-953958dba06d). I reused the unchanged launch coverage and checked the later checkout changes
+  at e85015f7 with `spare_take|checkout_trash|trash_remover|fast_forward|ready_checkout`, 68 passed
+  (62ad9af7-b741-4aa7-b563-4182c2a998d9). For the last recovery change I ran `trash_remover|checkout_trash` at f5c1e6cc,
+  44 passed (4ce5d0e8-6343-49e7-b27d-4aeeb42d9300). I repeated that selection at 4ac9bdc6 after separating relative
+  names from older errors, 44 passed (9c58e137-c9c8-4aef-b54b-2f666941850e).
+- `farhelm-helm` at 2c81bccf, `ntfy|config_bundle`, 114 passed (b035d068-1611-4312-b6ed-bc0d4eb38b29). No later edit
+  changed how the helm checks or saves those settings.
+- `farhelm-gui` at e85015f7, `voice|dictat|ntfy|approvals::|operations::|a_keyless_sends_answer`, 449 passed
+  (1945f83a-7858-4d35-a368-8680b5f904c7). Later GUI edits only changed Trash notices. I ran `rail_notices::|trash::` at
+  4ac9bdc6, 119 passed (de6ca710-4e8e-4a62-b622-1ae05dd47d86).
+- After the final wording correction I reran `startup_identity_failure` in `farhelm-supervisor`
+  (82c78485-f0a4-4501-bf82-4c30cdddbd9d) and `old_cleanup_reasons` in `farhelm-gui`
+  (14af8828-efe3-403b-8baf-a0bce0947914) at 43833b6d. Only line wrapping in those assertions changed afterwards.
+- `python3 scripts/check-gui-goldens.py --jobs 16` passed at 38369135 (328da727-dc1f-437e-8dc3-bc7e76d15b30). The last
+  changes handle older saved errors and folder verification failures. The notice scene uses a plain permission error,
+  which still renders unchanged.
+
+I reused the desktop updater tests at 31293306 because the landing fixes leave the updater untouched.
