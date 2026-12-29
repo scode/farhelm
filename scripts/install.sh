@@ -277,6 +277,29 @@ aarch64-apple-darwin|farhelm-desktop-aarch64-apple-darwin.tar.gz|farhelm-desktop
     fi
   }
 
+  # No HTTP response. Repeat the request only for curl's diagnostic, with
+  # the same size and redirect limits. Mixing stderr into the original
+  # answer could turn a harmless warning into part of a release tag. If
+  # the connection has recovered, discard that response too.
+  report_unreachable() {
+    unreachable_url=$1
+    shift
+    error 'could not reach %s\n' "$unreachable_url"
+    curl_diagnostic=$(curl_get -fsS "$@" -o /dev/null "$unreachable_url" 2>&1 || true)
+    printf '%s\n' "$curl_diagnostic" | awk '
+      /^[[:space:]]*curl:/ {
+        sub(/^[[:space:]]*/, "")
+        sub(/[[:space:]]*$/, "")
+        print
+        exit
+      }
+    ' >&2
+    printf '%s\n' 'Check your internet connection or proxy settings and try again.' >&2
+    if [ -e "$HOME/.curlrc" ]; then
+      printf '%s\n' 'The installer ignores ~/.curlrc. Export https_proxy or CURL_CA_BUNDLE, or set it on the sh side of the pipe.' >&2
+    fi
+  }
+
   # Computes the SHA-256 of $1 as a lowercase hex string, using whichever
   # tool prerequisite detection selected once, into $CHECKSUM_TOOL (set in
   # main). Checked for ITS OWN exit status rather than trusting whatever a
@@ -855,10 +878,9 @@ PLIST_EOF
     #
     # FARHELM_VERSION pins a release, including a -rc.N or -dev.N prerelease
     # (D15); otherwise the script reads the origin's /latest, one line naming
-    # the latest STABLE tag. Either way, exactly one candidate string and one
-    # error message are produced here, and normalize_version validates and
-    # normalizes that single candidate the same way regardless of where it
-    # came from.
+    # the latest STABLE tag. If the site is unreachable, pinning a release
+    # won't help. Otherwise normalize_version checks the candidate the same
+    # way regardless of where it came from.
     LATEST_LOOKUP=0
     if [ -n "${FARHELM_VERSION:-}" ]; then
       candidate=$FARHELM_VERSION
@@ -876,6 +898,10 @@ PLIST_EOF
       latest_rc=0
       latest_reply=$(curl_get -fsS --max-filesize 256 -w "$NEWLINE%{http_code}" "$ORIGIN/latest" 2>/dev/null) || latest_rc=$?
       latest_status=${latest_reply##*"$NEWLINE"}
+      if [ -z "$latest_status" ] || [ "$latest_status" = 000 ]; then
+        report_unreachable "$ORIGIN/latest" --max-filesize 256
+        exit 1
+      fi
       # The body, without the status line. Command substitution dropped the
       # body's own trailing newline only if it was the last thing printed, so
       # strip one here; a carriage return or any other stray byte still makes
@@ -885,7 +911,7 @@ PLIST_EOF
       if [ "$latest_status" = 404 ]; then
         version_error="no release is published on $ORIGIN yet ($ORIGIN/latest answered HTTP 404); set FARHELM_VERSION=vX.Y.Z to pick one"
       else
-        version_error="could not determine the latest release from $ORIGIN/latest (HTTP ${latest_status:-000}); set FARHELM_VERSION=vX.Y.Z to pick one"
+        version_error="could not determine the latest release from $ORIGIN/latest (HTTP $latest_status); set FARHELM_VERSION=vX.Y.Z to pick one"
       fi
       if [ "$latest_status" != 200 ]; then
         candidate=""
@@ -954,7 +980,10 @@ PLIST_EOF
       sums_reply=$(curl_get -fsSL --max-filesize 1048576 -w "$NEWLINE%{http_code}" "$sums_url" 2>/dev/null || true)
       sums_status=${sums_reply##*"$NEWLINE"}
       SUMS_TEXT=${sums_reply%"$NEWLINE"*}
-      if [ "$sums_status" = 404 ]; then
+      if [ -z "$sums_status" ] || [ "$sums_status" = 000 ]; then
+        report_unreachable "$sums_url" -L --max-filesize 1048576
+        exit 1
+      elif [ "$sums_status" = 404 ]; then
         # No backfill (releases from before get.farhelm.io are not
         # published there) and no fallback to GitHub: a release the origin
         # does not have is refused, in one line, before anything else is
@@ -966,7 +995,7 @@ PLIST_EOF
         fi
         exit 1
       elif [ "$sums_status" != 200 ]; then
-        error 'download failed (HTTP %s): %s\n' "${sums_status:-000}" "$sums_url"
+        error 'download failed (HTTP %s): %s\n' "$sums_status" "$sums_url"
         exit 1
       fi
     fi
@@ -1306,6 +1335,21 @@ EOF
       printf '\n   Open Farhelm from Spotlight or ~/Applications.\n'
     fi
     printf '   Keep Farhelm in Applications in your home folder for updates.\n'
+    # SHELL is a hint about the login shell. A different shell can still
+    # work, so warn here without making it a prerequisite for installation.
+    if [ -n "${SHELL:-}" ]; then
+      shell_path=$SHELL
+      while [ "${shell_path%/}" != "$shell_path" ]; do
+        shell_path=${shell_path%/}
+      done
+      case "${shell_path##*/}" in
+        bash|zsh) ;;
+        *)
+          printf '\n   Farhelm supports only bash and zsh as login shells.\n'
+          printf '   With your current shell, agents, terminal tabs or Farhelm itself may fail to start.\n'
+          ;;
+      esac
+    fi
     if [ "$updated_installation" -eq 0 ]; then
       # Updates also run unattended inside the app; invite feedback only when
       # someone first installs it, before the kept-file and uninstall notices.

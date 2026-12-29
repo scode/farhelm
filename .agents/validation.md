@@ -1083,17 +1083,18 @@ systemd or SSH substrate ran.
   passed through the shell, updates side by side and interrupted updates finished by a Terminal run or an older app's
   updater (the write order stopped after each step is covered by the Rust module tests of
   `farhelm_supervisor::installation::install`), the forwarder, 404, checksums, malformed archives, version
-  normalization, missing prerequisites, exact closing messages, terminal styling/progress and plain redirected output,
-  app layout and ownership/recovery. Linux refuses before downloading or writing; old releases (without app resources,
-  or from before the side-by-side layout) refuse before anything changes. Nothing outside `~/.local/bin` and
-  `~/Applications/Farhelm.app` changes, and no service manager runs. Every invocation uses `env -i` with an explicit
-  environment, never the harness process's own. Refused `/latest` cases attribute requests by their scenario's origin
-  path and report unexpected request lines, so delayed requests from another fixture cannot silently become this
-  install's request count. The forwarder fixture checks custom callbacks for busy and successful version claims, and
-  agent hooks when no version can be chosen or claimed. The suite parses the installed microphone usage description on
-  fresh install and after updating an app without one. It checks the location advice on fresh installs, updates and
-  successful older-installer handoffs. A failed handoff prints no success report, and even a broken pipe on the advice
-  leaves the older installer's exit status intact.
+  normalization, unreachable release and checksum URLs with and without curl settings, harmless curl warnings,
+  unsupported login shells, missing prerequisites, exact closing messages, terminal styling/progress and plain
+  redirected output, app layout and ownership/recovery. Linux refuses before downloading or writing; old releases
+  (without app resources, or from before the side-by-side layout) refuse before anything changes. Nothing outside
+  `~/.local/bin` and `~/Applications/Farhelm.app` changes, and no service manager runs. Every invocation uses `env -i`
+  with an explicit environment, never the harness process's own. Refused `/latest` cases attribute requests by their
+  scenario's origin path and report unexpected request lines, so delayed requests from another fixture cannot silently
+  become this install's request count. The forwarder fixture checks custom callbacks for busy and successful version
+  claims, and agent hooks when no version can be chosen or claimed. The suite parses the installed microphone usage
+  description on fresh install and after updating an app without one. It checks the location advice on fresh installs,
+  updates and successful older-installer handoffs. A failed handoff prints no success report, and even a broken pipe on
+  the advice leaves the older installer's exit status intact.
 - `python3 scripts/record-test-run.py --kind development --selection 'installed uninstall acceptance' --concurrency 'one fixture at a time' -- python3 scripts/test-uninstall.py --binary target/debug/farhelm --installer scripts/install.sh`
   — macOS-only, after building the CLI: runs the actual installer and installed uninstaller against private fixture
   homes and release archives. Covers updates, legacy upgrade-floor refusal with the old installation preserved,

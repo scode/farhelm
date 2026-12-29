@@ -12,13 +12,18 @@ which the Farhelm app sets up over SSH, and the app also runs on Linux, with its
 the app is released yet, so there you run it from a build of the source, and it does not update itself.
 
 Installation needs `curl`, `tar` with gzip support, and one of `sha256sum`, `shasum` or `openssl` for checksum
-verification.
+verification. Farhelm supports only bash and zsh as login shells. With another login shell, agents, terminal tabs or
+Farhelm itself may fail to start.
 
 Run the installer as your normal user:
 
 ```sh
 curl -fsSL https://get.farhelm.io/install.sh | sh
 ```
+
+The installer ignores `~/.curlrc`. If the script downloads but the installer can't reach get.farhelm.io, check your
+connection and proxy settings. If you need a proxy or a custom CA bundle, export `https_proxy` or `CURL_CA_BUNDLE`
+before running the command, or set it on the `sh` side of the pipe.
 
 The installer downloads the release and its checksums from get.farhelm.io over HTTPS, checks the archives against those
 checksums, and installs `~/Applications/Farhelm.app`. Run by hand, it cannot check the release's signature, since
