@@ -69,10 +69,6 @@ consequences.
   folder now occupies the selected app's old location, the new instructions tell the user to delete that folder after
   restarting.
 
-- [`trailing-automatic-cleanup-end-live-adopted.md`](trailing-automatic-cleanup-end-live-adopted.md) — A temporary
-  disconnect followed by a missing socket can cause Farhelm to terminate a shell and its work on its own while the
-  original host is still alive.
-
 - [`trailing-clearing-blank-screen-evicts-resize.md`](trailing-clearing-blank-screen-evicts-resize.md) — After shrinking
   a full terminal onto a blank last row, a program clearing the already blank screen can permanently discard older
   output. Reconnecting can make lines disappear.

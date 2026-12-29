@@ -4,6 +4,10 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## Decisions
 
+- 2026-12-28 (R-7FHN1) The maintainer accepted the risk that cleanup ends a live adopted tab after external socket
+  removal. Removing private state is unsupported and does not warrant extending the placeholder check. See triage
+  outcome `trailing-automatic-cleanup-end-live-adopted.md`.
+
 - 2026-12-28 (R-JBGB5, R-FHJE0, R-HQJ57): the maintainer chose that a later launch of the session, recorded or
   unreadable, counts as already started or as not yet known before a repeated create starts an agent. This narrows the
   2026-12-24 entry's "A keyed retry still uses only the row's own": a retry now also looks for later launches' records,
