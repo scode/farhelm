@@ -93,17 +93,17 @@ session-creation and agent-cli-launch parts cover launching them. Their alerts a
 - R-YC4WY: An agent can ask the user to fill in a form. The form takes the prompt editor's place, as escaped plain text
   without links, warns against secrets where it takes text, and offers only the actions that request supports. A
   nonblocking form stays put away until opened and never causes Waiting or holds up input. A blocking form opens by
-  itself only the first time it is in view, uncovered, while focus is in an empty editor that has been left alone for
-  400 ms, or at once when the user switches to a session whose form already waits and whose editor is empty, and what
-  the user types before taking it up stays their prompt. Otherwise the activity line offers Answer. While a permission
-  request waits, a closed form stays closed without Answer and any automatic opening decision waits. A permission
-  request leaves an open form visible and editable. Tab reaches the permission answers. Escape there or answering
-  returns to the same field if still current, keeping newer edits. A choice with an independent optional text can send
-  both. A write-in alternative replaces a listed choice. A form that could grant access requires explicit selection,
-  review of the full scope and a separate Submit. Nothing is sent without an explicit action after R-N40W8's guard. One
-  row that opens keeps what was asked and answered. Keep partial answers across session switches while the same form
-  waits. If quitting would discard those answers, name their sessions and allow cancellation (R-WP6AH). Chat stays chat
-  (detail).
+  itself only over an empty editor that Replace hasn't made read-only (R-DEXZZ). It opens the first time it is in view,
+  uncovered, while focus is in that editor and the user has left it alone for 400 ms, or at once on switching to a
+  session whose form already waits and whose editor is empty and editable. What the user types before taking it up stays
+  their prompt. Otherwise the activity line offers Answer. While a permission request waits, a closed form stays closed
+  without Answer and any automatic opening decision waits. A permission request leaves an open form visible and
+  editable. Tab reaches the permission answers. Escape there or answering returns to the same field if still current,
+  keeping newer edits. A choice with an independent optional text can send both. A write-in alternative replaces a
+  listed choice. A form that could grant access requires explicit selection, review of the full scope and a separate
+  Submit. Nothing is sent without an explicit action after R-N40W8's guard. One row that opens keeps what was asked and
+  answered. Keep partial answers across session switches while the same form waits. If quitting would discard those
+  answers, name their sessions and allow cancellation (R-WP6AH). Chat stays chat (detail).
 - R-ATSYP: While Antigravity (Farhelm) changes permissions, refuse new prompts before queueing, explain the wait and
   keep the draft, files and recordings without automatic submission. The host refuses new prompts while 64 or more sent
   prompts have no sign of a read (R-ACCKR). Prompts typed in a connected session go straight to the host's single prompt
@@ -114,26 +114,28 @@ session-creation and agent-cli-launch parts cover launching them. Their alerts a
   exceptions. Antigravity (Farhelm) takes a message at once and ends its open turn (R-7SXR6). In Codex (Farhelm) Enter
   steers the open turn and Queue or Ctrl+Enter waits for a new one (R-H7VBZ). A message for the open turn comes back if
   that turn ends before it goes out. From a focused permission answer Escape only returns to the active form field or
-  draft (R-N40W8). Otherwise Escape takes back the newest queued prompt shown (into the editor, or, if the editor holds
-  anything, the prompt with its available attachments into the prompt history). A newer prompt of the user's own still
-  on its way comes first. Escape takes it back if waiting and stops its turn if running. Skip prompts already asked for
-  on this attachment. With none, Escape stops the agent, whatever the editor holds and also while a form waits, one
-  action per fresh press (`Ctrl+C` and edge cases in detail). A stop or take-back interrupted by a reconnect leaves a
-  note if the refreshed session doesn't show that it worked. The note stays until the user acts or the session shows
-  otherwise. Nothing is retried (exceptions in R-A70GF). When Escape or Ctrl+C tries to stop work while disconnected,
-  say this press did not stop the agent. Send nothing and never retry it. Keep any separate note about an earlier stop.
-  The built-in `/clear` never touches waiting prompts (R-QHC43). These key actions apply only to presses and repeats
-  that dictation has not consumed under R-6VHWT. While a blocking form waits (R-YC4WY), Enter keeps the draft and says
-  why and Ctrl+C doesn't stop the turn. Escape puts an open form away first. A child permission alone leaves root
-  messages free to go out. Restart starts with an empty queue. The host warns about each prompt the agent did not get or
-  may not have got and keeps its text for Up, even across Restart, until a new conversation opens or the oldest entries
-  give way with a warning (128 prompts, 1 MiB encoded, exceptions in detail). While a sent or returned message remains
-  in history, Up restores its available files and recordings, even files alone. It sets the draft and its files aside
-  and sends nothing. Recalled and returned messages start with the caret at the end. Up and Down move through wrapped
-  rows before stepping through history, except that consecutive history steps keep browsing until the user edits or
-  moves the caret or selection. Stepping back out restores the draft's caret and selection. Name each known missing file
-  and count the rest. After a host reboot the app keeps the last queue it saw in memory for copying, with delivery
-  marked unknown when the host cannot settle it.
+  draft (R-N40W8). Otherwise Escape takes back the newest queued prompt shown, with its available attachments, into an
+  empty editable editor or otherwise into prompt history. A newer prompt of the user's own still on its way comes first.
+  Escape takes it back if waiting and stops its turn if running. Skip prompts already asked for on this attachment. With
+  none, Escape stops the agent, whatever the editor holds and also while a form waits, one action per fresh press
+  (`Ctrl+C` and edge cases in detail). A stop or take-back interrupted by a reconnect leaves a note if the refreshed
+  session doesn't show that it worked. The note stays until the user acts or the session shows otherwise. Nothing is
+  retried (exceptions in R-A70GF). When Escape or Ctrl+C tries to stop work while disconnected, say this press did not
+  stop the agent. Send nothing and never retry it. Keep any separate note about an earlier stop. The built-in `/clear`
+  never touches waiting prompts (R-QHC43). These key actions apply only to presses and repeats that dictation has not
+  consumed under R-6VHWT. While a blocking form waits (R-YC4WY), Enter keeps the draft and says why and Ctrl+C doesn't
+  stop the turn. Escape puts an open form away first. A child permission alone leaves root messages free to go out.
+  Restart starts with an empty queue. The host warns about each prompt the agent did not get or may not have got and
+  keeps its text for Up, even across Restart, until a new conversation opens or the oldest entries give way with a
+  warning (128 prompts, 1 MiB encoded, exceptions in detail). While a sent or returned message remains in history, Up
+  restores its available files and recordings, even files alone. It sets the draft and its files aside and sends
+  nothing. Recalled and returned messages start with the caret at the end. Up and Down move through wrapped rows before
+  stepping through history, except that consecutive history steps keep browsing until the user edits or moves the caret
+  or selection. Stepping back out restores the draft's caret and selection. Name each known missing file and count the
+  rest. After a host reboot the app keeps the last queue it saw in memory for copying, with delivery marked unknown when
+  the host cannot settle it. While Replace holds the editor read-only (R-DEXZZ), Up and Down skip history. Copy a
+  selection with Ctrl+C on Linux or Cmd+C on Mac. With no selection, Ctrl+C does nothing over draft text and keeps its
+  usual stop behavior in an empty editor unless a blocking form waits.
 - R-Z6HX9: Replies render as styled monospace markdown with clickable web links and file paths (never touching a visible
   escape, R-TVR0D), subject to destination disclosure (R-99F5K) and Mac Cmd-click tunneling (R-EAST9), whatever the
   terminals' web link choice. Of labels that differ from their targets, only qualifying Markdown web labels (R-NFHM0)
@@ -224,7 +226,9 @@ session-creation and agent-cli-launch parts cover launching them. Their alerts a
 - R-VVYHG: The host keeps a bounded transcript in memory only; output lost past its bound shows as an output-gap notice.
 - R-0HQSX: After the agent exits, is stopped, or fails to open or keep its protocol session, its transcript stays
   viewable in the session and a calm status line replaces the prompt editor. Keep unsent draft text copyable in memory
-  on that session, retain the draft on Restart and warn before Replace strands text covered by R-WP6AH.
+  on that session, retain the draft on Restart and warn before Replace strands text covered by R-WP6AH. While Replace
+  runs or has timed out waiting for the host, keep the live editor mounted and read-only with the draft copyable and a
+  short note explaining why.
 
 ## Rules
 
@@ -711,6 +715,7 @@ a blocking form opens by itself is decided once, the first time its pane shows i
 again when the user comes back to the session, unless they took the form up or put it away with Escape or Minimize
 before leaving. It opens if focus is in the prompt editor, the editor holds nothing, and the user has left it alone for
 400 ms. A session the user switches to while its blocking form already waits opens it at once if its editor is empty.
+Neither case opens the form while Replace holds the editor read-only (R-DEXZZ). Leave it waiting on the activity line.
 Attachments, uploads, an open voice recording, marked text, a history walk and an open command menu all count as the
 editor holding something. A kept recording (R-3J7J9) does not. In every other case the form waits on the activity line
 with an Answer button, and nothing the user clears or finishes while they stay in the session opens it.
@@ -763,6 +768,8 @@ is ever left out for looking alike. Going back over history never brings a form 
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::a_question_is_answered_in_the_editors_place,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::replace_leaves_a_blocking_form_on_the_activity_line,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::enter_takes_up_an_open_form_during_replace,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::a_permission_request_keeps_the_open_form,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::a_permission_request_keeps_the_composing_field,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::permission_navigation_preserves_edits_across_requests,
@@ -808,16 +815,16 @@ test:crates/farhelm/tests/e2e/direct_agents.rs::a_form_survives_a_supervisor_res
 These key actions apply only to presses and repeats that dictation has not consumed under R-6VHWT.
 
 A directly integrated session has one prompt queue, on the session's host (R-ACCKR). Except while waiting on a blocking
-form or for a `/clear` to open a new conversation (below), Enter sends the prompt at once. The host gives it to the
-agent or holds it. The queue keeps the order prompts came in and holds at most 16 prompts and 128 KiB. A prompt past
-either bound is refused. The app checks those bounds first. On refusal it keeps the draft and its attachments and says
-why. It does the same while disconnected. The host also refuses new prompts while 64 or more sent prompts have no sign
-of a read (R-ACCKR). A prompt on its way to the host shows as `sending…` and one the host holds as queued. Explain when
-queued messages await the end of a turn asked to stop, including after reconnect. Show a slow take-back as pending until
-settled. Since the queue lives on the host, it outlives the desktop app, disconnects and supervisor restarts, and every
-viewer of the session sees the same one. Restart starts the new run with an empty queue. A prompt still on its way from
-the app never goes to the replacement run. The app gives it back or keeps its text under Up with a note if delivery is
-uncertain (R-A70GF).
+form or for a `/clear` to open a new conversation (below), Enter in an editable prompt box sends the prompt at once. The
+host gives it to the agent or holds it. The queue keeps the order prompts came in and holds at most 16 prompts and 128
+KiB. A prompt past either bound is refused. The app checks those bounds first. On refusal it keeps the draft and its
+attachments and says why. It does the same while disconnected. The host also refuses new prompts while 64 or more sent
+prompts have no sign of a read (R-ACCKR). A prompt on its way to the host shows as `sending…` and one the host holds as
+queued. Explain when queued messages await the end of a turn asked to stop, including after reconnect. Show a slow
+take-back as pending until settled. Since the queue lives on the host, it outlives the desktop app, disconnects and
+supervisor restarts, and every viewer of the session sees the same one. Restart starts the new run with an empty queue.
+A prompt still on its way from the app never goes to the replacement run. The app gives it back or keeps its text under
+Up with a note if delivery is uncertain (R-A70GF).
 
 When a run ends, fails, loses its session or is restarted, Farhelm warns about each message the agent didn't get or may
 not have got, including a launch's first message and any held for a clear. Each warning identifies the message and
@@ -847,11 +854,11 @@ following rules describe Escape in the editor.
 Escape skips prompts already asked for on this attachment. It retracts the newest queued prompt shown that remains, if
 it is still the newest such prompt shown when pressed and still queued when the host gets the request. Its text and
 attachments come back in the editor, and a `/command` stays a prompt without opening a menu. It comes back into the
-editor only while the editor is empty (no text, attachments, upload or history walk under way). Otherwise what the user
-started is neither overwritten nor joined, and the prompt is named beside it and kept with its files and recordings in
-the prompt history (Up). Name any missing file where known and count the rest. If the prompt shown queued already went
-to the agent, the press does nothing and never cancels the turn. A prompt the host refuses comes back the same way at
-once.
+editor only while the editor is editable and empty (no text, attachments, upload or history walk under way). Otherwise
+what the user started is neither overwritten nor joined, and the prompt is named beside it and kept with its files and
+recordings in the prompt history (Up). Name any missing file where known and count the rest. If the prompt shown queued
+already went to the agent, the press does nothing and never cancels the turn. A prompt the host refuses comes back the
+same way at once.
 
 Place the caret at the end of the message shown. When the editor has the arrows, Up steps into history from the first
 displayed row. After a history step, either arrow can step again from any row until the user edits or moves the caret or
@@ -875,10 +882,14 @@ the clear leaves.
 
 While a blocking form waits (R-YC4WY), open or put away, Enter keeps the draft and says to answer the question first.
 `/clear` is refused the same way (R-QHC43). Prompts the host already holds stay held. Escape puts an open form away,
-then takes back what is queued, then stops the turn, which withdraws the question. Ctrl+C clears the draft's text and
+then takes back what is queued, then stops the turn, which withdraws the question. Ctrl+C clears editable draft text and
 otherwise does nothing. A permission request that waits alone leaves the editor's Escape and Ctrl+C behavior unchanged.
 A nonblocking form leaves Enter, Queue, Escape and Ctrl+C in the editor unchanged too. Once opened, either kind of form
 takes its own keys until put away (R-Y35VV), except while focus is in the permission answers (R-N40W8).
+
+While Replace holds the editor read-only (R-DEXZZ), Up and Down don't walk prompt history. Ctrl+C on Linux or Cmd+C on
+Mac still copies a selection. With draft text and no selection Ctrl+C neither clears the text nor stops the turn. In an
+empty editor it can still stop the turn unless a blocking form waits.
 
 After a stop the activity line says that the agent is stopping, and once the same turn has run ten seconds more, that it
 has not stopped and that Restart ends it, or Stop where Restart isn't offered (R-3XDE5).
@@ -894,6 +905,9 @@ When Escape or Ctrl+C tries to stop work while disconnected, say this press did 
 never retry it. Keep any separate note about an earlier stop.
 
 enforced_by: test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::reboot_queue_survives_leaving_the_session,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::replace_allows_stopping_from_an_empty_editor,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::replace_keeps_the_draft_copyable_without_sending_or_stopping,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::replace_restores_the_draft_set_aside_for_history,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::wrapped_rows_take_the_arrows_after_moving_or_editing_a_recalled_prompt,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::consecutive_history_steps_restore_the_drafts_directional_selections,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/action_notes.rs::offline_stop_is_separate_from_a_stop_in_flight,
@@ -1449,7 +1463,15 @@ is the supervisor's (`crates/farhelm-supervisor/src/direct_agent/CONTRACT.md`, R
 on its way from the app is R-A70GF's. Copying the unsent draft needs neither a running agent nor an available Restart.
 Restart restores it to the editor without sending it.
 
+Replace locks the source chat's live editor as soon as the user confirms it, including Replace with and bulk Replace
+(R-DEXZZ). Leave the draft selectable and copyable in the dimmed editor with a muted caret. Show a calm status note
+directly above it, visible even when a form takes its place. Distinguish a pending Replace from one that timed out
+waiting for the host (R-FYHV7). Switching sessions and coming back preserves the lock and note. If Replace fails, is
+cancelled or otherwise settles without removing the source, restore editing at once with the draft intact.
+
 enforced_by:
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::replace_keeps_the_draft_copyable_without_sending_or_stopping,
+test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::replace_locks_only_its_chat_across_switches_until_a_late_failure,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/draft_kind.rs::an_ended_draft_scrolls_and_copies_the_original_text,
 test:crates/gui/farhelm-gui/src/session_pane/card_tests.rs::an_ended_draft_keeps_the_card_and_header_asking_even_with_skip,
 test:crates/farhelm/tests/e2e/direct_agents.rs::stop_leaves_the_final_transcript_viewable,

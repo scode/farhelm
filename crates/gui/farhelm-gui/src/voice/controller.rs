@@ -28,6 +28,7 @@ use crate::direct_agent::DirectAgentView;
 use crate::focus::Mark;
 use crate::host_text::{HostSentence, HostText, Line};
 use crate::notices::{self, Notice};
+use crate::session_list::replace;
 use crate::session_pane::SessionPane;
 use crate::terminal::attached::AttachedTerminal;
 use crate::terminal::attachments::SubmitGuard;
@@ -121,8 +122,8 @@ pub(crate) fn main_tab_open(key: &str, cx: &App) -> bool {
         && shown_set(cx).is_none_or(|(_, set)| set.read(cx).shows_main())
 }
 
-/// The open session, if its agent is running as far as the session list
-/// knows. [`send_to_open`] asks the agent's own surface.
+/// The open session, if its agent is running as far as the session list knows. A locked
+/// chat still has a name to show on the disabled button. [`send_to_open`] checks again.
 pub(crate) fn open_agent(cx: &App) -> Option<Recipient> {
     let (key, set) = shown_set(cx)?;
     let shown = set.read(cx);
@@ -134,9 +135,16 @@ pub(crate) fn open_agent(cx: &App) -> Option<Recipient> {
     let row = store.read(cx).collections().get::<SessionRow>(&key)?;
     let running = !row.info.launch.is_shell() && !row.stale && !row.info.status.has_ended();
     running.then(|| Recipient {
+        replacing: replacing_chat(&key, shown, cx),
         key,
         title: HostText::from_host(row.info.title.clone()),
     })
+}
+
+/// Even from a shell tab the notice sends to the main surface. Only a chat has a
+/// prompt box for Replace to lock (R-DEXZZ).
+fn replacing_chat(key: &str, set: &TerminalSet, cx: &App) -> bool {
+    set.main().direct_agent().is_some() && replace::lock_state(key, cx).is_some()
 }
 
 /// Re-resolve on completion. An entity kept alive by a parked session or
@@ -833,7 +841,8 @@ pub(crate) fn send_to_open(id: RecordingId, to: &str, window: &mut Window, cx: &
     let Some((key, set)) = shown_set(cx) else {
         return;
     };
-    if key != to {
+    // A stale button mustn't even take the user out of a shell tab to try a locked chat.
+    if key != to || replacing_chat(&key, set.read(cx), cx) {
         return;
     }
     if !set.read(cx).shows_main() {
@@ -995,7 +1004,7 @@ impl Controller {
     }
 
     /// Close the microphone, let the host sleep, and leave what was said with
-    /// the holder, which uploads it if the user had already pressed Send.
+    /// the holder. An earlier Send still uploads it if the user left or the agent ended.
     /// `why` is what the caller saw. A suspended host explains any of it
     /// better.
     ///
@@ -1018,8 +1027,8 @@ impl Controller {
         } else {
             failure.unwrap_or(why)
         };
-        // The user had already sent it, so what was heard still goes to the host. A lost connection has nowhere to
-        // upload to, and keeps the recording like a failed microphone does (R-D30DP).
+        // Leaving or losing the agent lets a Send finish uploading unattended. A lost connection,
+        // failed microphone or Replace during the final drain needs a fresh Send (R-2P4J5).
         let sent = intent == Intent::Send
             && matches!(why, Stopped::Switched | Stopped::Left | Stopped::AgentEnded);
         match recording {
@@ -1359,11 +1368,10 @@ impl Controller {
                     capture.intent = Intent::Record;
                     self.open(capture, window.window_handle(), cx);
                 } else if let Some(id) = capture.recording {
-                    // A paste could have taken the last attachment slot. The
-                    // preflight advice applies only before recording, so ask
-                    // again and keep the recording with the answer.
+                    // A paste could have taken the last attachment slot or Replace could have locked
+                    // the chat. Check again at handoff and keep the recording with the reason.
                     if let Err(refusal) = surface.attach(id, capture.guard, window, cx) {
-                        recordings::keep(id, Stopped::NotSent(refusal.undelivered()), cx);
+                        recordings::keep(id, refusal.stopped(), cx);
                     } else if capped {
                         self.message(
                             capture.status,

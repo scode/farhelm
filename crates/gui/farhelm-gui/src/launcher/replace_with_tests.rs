@@ -1691,18 +1691,30 @@ fn cancelling_replace_with_sends_nothing(cx: &mut TestAppContext) {
 // ---- A timeout, and a refusal before sending ---------------------------------------------------------------------------
 
 /// A Replace with can succeed after the helm's deadline. Its source row shows the wait even while the launcher
-/// is hidden, and reopening from the notice mustn't invite a second launch by saying "Not launched."
+/// is hidden, and reopening from the notice mustn't invite a second launch by saying "Not launched." The source
+/// stays locked for editing through both, even though the launcher's own request has finished.
 #[gpui::test]
 fn a_timed_out_replace_with_settles_its_row_before_the_launcher_returns(cx: &mut TestAppContext) {
+    use crate::session_list::replace::{ReplaceLock, lock_state};
+
     let (mut helm, cx) = window_with(cx, Some("a"));
     assert!(replace_with(cx, "a"));
+    assert_eq!(cx.update(|_, cx| lock_state("a", cx)), None);
     let replace = pressed(&mut helm, cx);
+    assert_eq!(
+        cx.update(|_, cx| lock_state("a", cx)),
+        Some(ReplaceLock::InFlight)
+    );
     super::launch_tests::times_out_after_moving_on(
         &mut helm,
         cx,
         replace.id,
         "a",
         crate::operations::Work::Replace,
+    );
+    assert_eq!(
+        cx.update(|_, cx| lock_state("a", cx)),
+        Some(ReplaceLock::TimedOut)
     );
 }
 

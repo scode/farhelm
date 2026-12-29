@@ -3,7 +3,7 @@ summary = "Recording a voice prompt for one live agent surface, from the trigger
 depends = ["crates/farhelm-common","crates/farhelm-helm-client","crates/farhelm-proto/src/gui_api","crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/direct_agent","crates/gui/farhelm-gui/src/session_list","crates/gui/farhelm-gui/src/session_pane","crates/gui/farhelm-gui/src/store","crates/gui/farhelm-gui/src/terminal","crates/farhelm-proto/src/launch","crates/gui/farhelm-gui/src/layers","crates/gui/farhelm-gui/src/focus","crates/gui/farhelm-gui/src/settings","vendor"]
 wire_depends = ["crates/farhelm-helm","crates/farhelm-helm/src/preferences"]
 implements = ["attachments","desktop-chrome-and-ui","voice-dictation"]
-implements_rules = ["R-07RYQ","R-8XZ82","R-46MDH","R-AM9XZ","R-GP73S","R-MX3GK","R-ZAXXN","R-9VCZC","R-R6TZG","R-AMCX3","R-DK175","R-Y35VV","R-6V6DF","R-613A0","R-E29QB","R-F7DP1","R-W4PPP","R-N40W8","R-Q52B9","R-MQKCY","R-TQH4R","R-2CQ24","R-B37QE","R-G9KB0","R-CAC7H","R-5H8MK","R-EYM56","R-2N7QS"]
+implements_rules = ["R-07RYQ","R-8XZ82","R-46MDH","R-AM9XZ","R-GP73S","R-MX3GK","R-ZAXXN","R-9VCZC","R-R6TZG","R-AMCX3","R-DK175","R-Y35VV","R-6V6DF","R-613A0","R-E29QB","R-F7DP1","R-W4PPP","R-N40W8","R-Q52B9","R-MQKCY","R-TQH4R","R-2CQ24","R-B37QE","R-G9KB0","R-CAC7H","R-5H8MK","R-EYM56","R-2N7QS","R-DEXZZ"]
 +++
 
 # Voice prompts
@@ -26,8 +26,8 @@ connection was reset. The host's path is remembered with it, so that the next Se
 upload unless more audio was kept on the recording.
 
 `notice.rs` decides which kept recordings need a window notice because no bar shows them (R-3J7J9). It works the whole
-set out again whenever the recordings, the session list, what the pane draws or the recording indicator change. The
-notice center posts it (R-48FS7).
+set out again whenever the recordings, the session list, what the pane draws, the recording indicator or the open chat's
+Replace lock (R-DEXZZ) change. The notice center posts it (R-48FS7).
 
 `overlay.rs` draws the recording indicator and the kept recording's bar, and owns the microphone menu they share with
 the session details bar. The menu saves the choice through the helm's preferences. A live recording switches inputs only

@@ -34,7 +34,8 @@ pub(super) const MISSING_AUDIO: &str = " Part of the recording may be missing.";
 #[derive(Clone, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 #[serde(tag = "why", content = "detail", rename_all = "snake_case")]
 pub(crate) enum Stopped {
-    /// The recorder's own message, including the audio limit (see [`Self::LIMIT`]).
+    /// A recorder message, including the audio limit and the two Replace reasons. See
+    /// [`Self::microphone`] before treating the message as a microphone failure.
     Microphone(String),
     /// Opening a microphone took ten minutes. A permission prompt nobody answered is the likely cause.
     NotReady,
@@ -103,6 +104,14 @@ impl Stopped {
     /// Keep the stored wording stable. A failed append can leave fewer than ten minutes on
     /// disk, so the length alone can't distinguish this stop from a microphone failure.
     pub(super) const LIMIT: &str = "Recording stopped at the 10-minute limit.";
+
+    /// Like [`Self::LIMIT`], these strings are part of the file format. A microphone choice must
+    /// still recognize them after a restart so it doesn't open a microphone (R-3J7J9).
+    pub(crate) const REPLACING: &str =
+        "Recording stopped because the prompt box became read-only during Replace.";
+    /// Send can also reach a locked chat after the host already has the file (R-27FD6).
+    pub(crate) const NOT_SENT_REPLACING: &str =
+        "Not sent to the agent because the prompt box was read-only during Replace.";
 
     /// The bar's first line. A host can have written part of it, so it stays a sentence until it is drawn: escaped
     /// (R-07RYQ), and isolated from our own words, which right-to-left text would otherwise reorder (R-V21EK).
@@ -195,7 +204,10 @@ impl Stopped {
     /// may be about the next prompt, and must not open a microphone (R-06NS4).
     pub(crate) fn microphone(&self) -> bool {
         match self {
-            Self::Microphone(reason) => reason != Self::LIMIT,
+            Self::Microphone(reason) => !matches!(
+                reason.as_str(),
+                Self::LIMIT | Self::REPLACING | Self::NOT_SENT_REPLACING
+            ),
             Self::NotReady => true,
             Self::Switched
             | Self::Left
@@ -440,4 +452,26 @@ fn remove(path: &Path) -> io::Result<()> {
         Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
         _ => Ok(()),
     }
+}
+
+/// A saved Replace message uses the same tag as an input failure so older readers can display
+/// it. Choosing an input on either kept recording must leave the microphone closed.
+#[test]
+fn replace_reasons_never_resume_the_microphone() {
+    for (reason, message) in [
+        (
+            Stopped::REPLACING,
+            "Recording stopped because the prompt box became read-only during Replace.",
+        ),
+        (
+            Stopped::NOT_SENT_REPLACING,
+            "Not sent to the agent because the prompt box was read-only during Replace.",
+        ),
+    ] {
+        let stored = serde_json::json!({"why": "microphone", "detail": reason});
+        let stopped = serde_json::from_value::<Stopped>(stored).unwrap();
+        assert_eq!(stopped.sentence(false, false).accessible_name(), message);
+        assert!(!stopped.microphone());
+    }
+    assert!(Stopped::Microphone("Microphone disconnected.".into()).microphone());
 }

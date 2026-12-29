@@ -527,6 +527,9 @@ impl DirectAgentView {
         let asked = self.transcript.ask().is_some();
         let uncovered = self.ask_uncovered(window, cx);
         let in_editor = self.editor_has_focus(window, cx) || was_answering;
+        // A blocking form arriving during Replace waits on the activity line. Don't reopen it
+        // automatically on unlock, or displace a form the user already took up (R-YC4WY).
+        let replacing = self.replace_locked(cx);
         let busy = self.editor_busy(window, cx);
         let rested = self.last_editor_activity.is_none_or(|at| {
             cx.background_executor().now().saturating_duration_since(at) >= IDLE_AFTER
@@ -540,7 +543,7 @@ impl DirectAgentView {
         let mut keep = false;
         if !dock.decided && uncovered && !asked {
             dock.decided = true;
-            dock.open = dock.form.request().blocking && in_editor && !busy && rested;
+            dock.open = dock.form.request().blocking && in_editor && !busy && !replacing && rested;
         }
         if dock.open && !dock.engaged {
             if dock.frame.contains_focused(window, cx) {
@@ -994,6 +997,11 @@ impl DirectAgentView {
         if on_body && key == "enter" {
             self.advance(window, cx);
             return true;
+        }
+        // Kit reports no Enter from a read-only field. While Replace holds the editor, take the key here so it still
+        // takes up a form that was already open (R-YC4WY).
+        if key == "enter" && self.replace_locked(cx) && self.editor_has_focus(window, cx) {
+            return self.dock_enter(window, cx);
         }
         let row = match key {
             "space" => Some(cursor),

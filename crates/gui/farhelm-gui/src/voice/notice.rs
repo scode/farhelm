@@ -5,9 +5,9 @@
 //! agent, a new recording's pill has the bar's place, or the session is gone and nothing else could ever show the
 //! recording again.
 //!
-//! Which notices to show follows from the recordings, the session list and what the pane draws. [`Presenter`] works
-//! the whole set out again after any of them changes, so no event has to remember to post or withdraw one. The notice
-//! center still owns what is showing (R-48FS7).
+//! The recordings, the session list, pending operations and what the pane draws decide which notices to show and
+//! what they offer. [`Presenter`] works the whole set out again after any of them changes, so no event has to
+//! remember to post or withdraw one. The notice center still owns what is showing (R-48FS7).
 
 use std::time::Duration;
 
@@ -19,6 +19,7 @@ use gpui::{
 
 use super::controller;
 use super::files::{MISSING_AUDIO, Stopped};
+use super::overlay::Refusal;
 use super::recordings::{self, RecordingId, Waiting};
 use crate::components::{Banner, Button, HoverHelp, Role};
 use crate::focus::Mark;
@@ -64,6 +65,8 @@ enum Place {
 pub(crate) struct Destination {
     pub key: String,
     pub title: HostText,
+    /// Include this in notice equality so a lock or unlock updates the button in place.
+    pub replacing: bool,
 }
 
 impl KeptRecording {
@@ -98,6 +101,7 @@ impl KeptRecording {
                 Place::Gone {
                     send_to: Some(Destination {
                         key: "b".into(),
+                        replacing: false,
                         title: HostText::from_host("Clean up the documentation for the release"),
                     }),
                 },
@@ -135,7 +139,7 @@ impl KeptRecording {
                         reason.sentence(*maybe_uploaded, self.incomplete),
                     ))
             }
-            Place::Gone { .. } => {
+            Place::Gone { send_to } => {
                 let kept = if self.saved {
                     "is still saved on this computer."
                 } else {
@@ -149,8 +153,14 @@ impl KeptRecording {
                         "The session for a voice recording ({length}) is gone. The recording {kept}"
                     )),
                 };
-                if self.incomplete {
+                let sentence = if self.incomplete {
                     sentence.text(MISSING_AUDIO)
+                } else {
+                    sentence
+                };
+                // The disabled button isn't a Tab stop. Keep the explanation in the notice too.
+                if send_to.as_ref().is_some_and(|target| target.replacing) {
+                    sentence.text(" The open session's prompt box is read-only during Replace.")
                 } else {
                     sentence
                 }
@@ -214,11 +224,22 @@ pub(crate) fn banner(kept: &KeptRecording, words: HostSentence) -> Banner {
             )
         }
         Place::Gone {
-            send_to: Some(Destination { key, title }),
+            send_to: Some(target),
         } => {
+            let Destination {
+                key,
+                title,
+                replacing,
+            } = target;
             let label = send_to(HostSentence::new("voice-notice-destination"), title);
-            let help = send_to(HostSentence::new("voice-notice-destination-help"), title)
-                .text(" as a voice prompt");
+            let help = if *replacing {
+                HoverHelp::tooltip(Refusal::Replacing.help())
+            } else {
+                HoverHelp::sentence(
+                    send_to(HostSentence::new("voice-notice-destination-help"), title)
+                        .text(" as a voice prompt"),
+                )
+            };
             let expected = key.clone();
             // The key is part of the button's identity: a press that began on one session's button can't end on
             // another's.
@@ -227,10 +248,11 @@ pub(crate) fn banner(kept: &KeptRecording, words: HostSentence) -> Banner {
                     Button::new(
                         format!("voice-notice-send-{key}-{id}"),
                         label.accessible_name(),
-                        HoverHelp::sentence(help),
+                        help,
                         Role::Button,
                     )
                     .first_click_only(true)
+                    .disabled(*replacing)
                     .content(
                         div()
                             .max_w(px(240.))
@@ -282,6 +304,9 @@ pub(crate) struct Presenter {
     set: Option<(EntityId, Subscription)>,
     /// The UI session's voice controller, whose pill takes the bar's place. A reset replaces it.
     pill: Option<(EntityId, Subscription)>,
+    /// Replace can lock or unlock the destination without changing the session list. Like the
+    /// pill, this subscription has to follow the current UI session across resets.
+    operations: Option<(EntityId, Subscription)>,
     /// Several of the watched things usually change in one go.
     pending: bool,
 }
@@ -298,6 +323,7 @@ impl Presenter {
             _store: session::observe_current(cx, |this: &mut Self, cx| this.schedule(cx)),
             set: None,
             pill: None,
+            operations: None,
             pending: false,
         }
     }
@@ -319,6 +345,7 @@ impl Presenter {
         let set = controller::shown_set(cx).map(|(_, set)| set);
         Self::follow(&mut self.set, set, cx);
         Self::follow(&mut self.pill, controller::current(cx), cx);
+        Self::follow(&mut self.operations, session::current_operations(cx), cx);
         follow_sessions(cx);
         notices::show_recordings(wanted(cx), cx);
     }
@@ -419,6 +446,26 @@ fn notice(recording: Waiting, on_screen: Option<&str>, cx: &App) -> Option<KeptR
 mod tests {
     use super::*;
     use crate::host_text::tests::paints_isolated;
+
+    /// A disabled Send is out of the Tab order. The notice itself must say why the
+    /// running agent can't receive this recording, even if the user never hovers.
+    #[test]
+    fn a_locked_destination_explains_why_send_is_unavailable() {
+        let mut kept = KeptRecording::samples()[1].clone();
+        assert!(!kept.sentence().accessible_name().contains("Replace"));
+        let Place::Gone {
+            send_to: Some(target),
+        } = &mut kept.place
+        else {
+            panic!("expected a gone recording with a destination");
+        };
+        target.replacing = true;
+        assert!(
+            kept.sentence()
+                .accessible_name()
+                .ends_with("The open session's prompt box is read-only during Replace.")
+        );
+    }
 
     /// A session's title can be empty, for the recording's own session and for the open one. Quotes around nothing, or
     /// "the session is gone" while another one is on screen, would leave the user guessing which session is meant.

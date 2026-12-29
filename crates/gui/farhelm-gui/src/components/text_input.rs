@@ -599,18 +599,27 @@ impl Spelling {
 #[derive(Clone)]
 pub(crate) struct PasteTarget {
     state: TextInputState,
+    /// An attachment check begun during Replace can finish after editing resumes.
+    /// It still belongs to the read-only field, even if the selection hasn't moved.
+    editable: bool,
     revision: u64,
     selection: std::ops::Range<usize>,
 }
 
 impl PasteTarget {
+    /// The owner may have to refuse an attachment even if editing resumed during the clipboard read.
+    pub(crate) fn was_read_only(&self) -> bool {
+        !self.editable
+    }
+
     /// Whether text for this paste would still land: the field is editable and focused, no input method is composing
     /// in it, and nothing has edited it, moved its selection or superseded the paste since. An owner that is about to
     /// close the field asks this first, to tell a paste the closing cuts off from one the user had already given up
     /// (R-5W6NH).
     pub(crate) fn holds(&self, window: &mut Window, cx: &mut App) -> bool {
         let state = &self.state;
-        state.5.get() == self.revision
+        self.editable
+            && state.5.get() == self.revision
             && !state.2.get()
             && state.focus_handle(cx).is_focused(window)
             && state.selected_range(cx) == self.selection
@@ -670,8 +679,7 @@ impl PasteTarget {
     /// The Paste is dispatched synchronously to the field's own node (`FocusHandle::dispatch_action`), which the
     /// field's interceptor passes on to Kit because it is armed for this target's revision. It is disarmed again
     /// whether or not the dispatch reached the field, so no later Paste the user makes can skip the owner's read and
-    /// the files and images it offers first (R-ZT4FW, R-6KW0W). A field the last frame did not draw editable has
-    /// neither the interceptor nor Kit's handler, so the paste is then dropped and this answers `false`.
+    /// the files and images it offers first (R-ZT4FW, R-6KW0W). Kit takes text only from an editable field.
     pub(crate) fn paste_via_kit(&self, window: &mut Window, cx: &mut App) -> bool {
         let state = &self.state;
         if !self.holds(window, cx) {
@@ -772,6 +780,7 @@ impl TextInputState {
         self.5.set(revision);
         PasteTarget {
             state: self.clone(),
+            editable: !self.2.get(),
             revision,
             selection: self.selected_range(cx),
         }
@@ -1863,9 +1872,9 @@ pub enum Vertical {
 /// [`actions::SelectAllInTerminal`]), so they act on a focused terminal as its Cmd+C, Cmd+V and Cmd+A do, and every
 /// [`TextInput`] handles those three too, by handing Kit's own Copy, Paste or Select All to its field. Either way the
 /// item does what the focused element's keys do. GPUI enables a menu item only while something on the focused
-/// element's path handles its action: a focused editable field enables all six, a read-only one only Copy and Select
-/// All (Kit handles its Paste, Cut, Undo and Redo only while the field is editable, and [`TextInput`] hands Paste on
-/// only then too), a focused terminal Copy, Paste and Select All, and elsewhere only what the focused view handles
+/// element's path handles its action: a focused editable field enables all six, a read-only one Copy and Select
+/// All (also Paste with [`TextInput::on_paste`] for attachment refusals), a focused terminal Copy, Paste and
+/// Select All, and elsewhere only what the focused view handles
 /// itself (Settings, Host settings and a direct agent's surface take Copy).
 ///
 /// Beside each item the menu shows its action's first binding with no context, or failing that its first binding of
@@ -2087,7 +2096,8 @@ impl TextInput {
     /// reads the clipboard itself, asynchronously, and hands any text it leaves to the field back to Kit's Paste
     /// through the [`PasteTarget`] it is handed, which drops the paste if the user has moved on by the time the
     /// clipboard arrives (R-5W6NH). Kit's Paste then reads the clipboard again for that text
-    /// ([`PasteTarget::paste_via_kit`]). A read-only field takes no paste, so the handler is never asked there.
+    /// ([`PasteTarget::paste_via_kit`]). A read-only field still asks the handler so it can explain a refused
+    /// attachment. Its paste target cannot insert text, even if the field becomes editable during the read.
     ///
     /// The field cannot read for its owner: Kit's synchronous read sees nothing of another program's clipboard on
     /// Wayland, and on macOS it reads text first, so a screenshot that comes with a text label reads as the label. Only
@@ -2402,8 +2412,7 @@ impl RenderOnce for TextInput {
         });
         // The Edit menu's Copy, Paste and Select All dispatch the terminal's actions ([`EditCommand`]), which Kit's
         // field does not handle, so they bubble up to here and go back down to the field as Kit's own. The menu then
-        // does in a field what Cmd+C, Cmd+V and Cmd+A do. Paste is handed on only while the field is editable, because
-        // Kit handles its Paste only then, and a handler here would enable the menu item over a read-only field.
+        // does in a field what Cmd+C, Cmd+V and Cmd+A do. Keep Paste enabled only while Kit or the owner handles it.
         let (copy, paste, select_all) = (handle.clone(), handle.clone(), handle.clone());
         let caret = handle.clone();
         let wrapper = wrapper
@@ -2417,7 +2426,7 @@ impl RenderOnce for TextInput {
             .on_action(move |_: &actions::SelectAllInTerminal, window, cx| {
                 hand_to_field(&select_all, &input::SelectAll, window, cx)
             })
-            .when(!self.state.2.get(), |wrapper| {
+            .when(!self.state.2.get() || self.on_paste.is_some(), |wrapper| {
                 wrapper.on_action(move |_: &actions::Paste, window, cx| {
                     hand_to_field(&paste, &input::Paste, window, cx)
                 })
@@ -2545,13 +2554,13 @@ impl RenderOnce for TextInput {
             None => wrapper,
         };
         // Caught on the way down and stopped, so Kit's own Paste handler on the field does not read the clipboard;
-        // Kit's Paste is what both the field's key and the Edit menu's Paste (handed on above) dispatch. Only while
-        // editable, as Kit pastes only then. The one exception is the Paste the owner hands back with text it left to
-        // the field, armed for the revision it was handed back at ([`PasteTarget::paste_via_kit`]): that one goes on to
+        // Kit's Paste is what both the field's key and the Edit menu's Paste (handed on above) dispatch. The
+        // one exception is the Paste the owner hands back with text it left to the field, armed for the revision
+        // it was handed back at ([`PasteTarget::paste_via_kit`]). That one goes on to
         // Kit and disarms the bypass. A Paste that finds it unarmed, or armed for another revision, is caught as usual
         // and leaves it alone, so `paste_via_kit` never reports a paste Kit did not get; it clears the bypass itself
         // once its dispatch returns.
-        let wrapper = match self.on_paste.filter(|_| !self.state.2.get()) {
+        let wrapper = match self.on_paste {
             Some(handler) => {
                 let state = self.state.clone();
                 wrapper.capture_action(move |_: &input::Paste, window, cx| {

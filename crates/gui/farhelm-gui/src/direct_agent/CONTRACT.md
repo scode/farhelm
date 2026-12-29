@@ -3,7 +3,7 @@ summary = "A directly integrated agent's surface: the transcript view a session'
 depends = ["crates/farhelm-helm-client","crates/farhelm-proto","crates/farhelm-proto/src/direct_agent","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch","crates/gui/farhelm-grid-model","crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/desktop","crates/gui/farhelm-gui/src/focus","crates/gui/farhelm-gui/src/harness","crates/gui/farhelm-gui/src/launcher","crates/gui/farhelm-gui/src/layers","crates/gui/farhelm-gui/src/prompt","crates/gui/farhelm-gui/src/session_list","crates/gui/farhelm-gui/src/store","crates/gui/farhelm-gui/src/terminal","crates/gui/farhelm-input-mapping","crates/gui/farhelm-gui/src/voice"]
 wire_depends = ["crates/farhelm-helm/src/sessions","crates/farhelm-supervisor/src/direct_agent","crates/farhelm-supervisor/src/service"]
 implements = ["direct-agents","security","session-view","attachments","keyboard-focus","desktop-chrome-and-ui","file-links","terminal-links","open-url-and-tunnels","helm-connection","notifications-alerts","session-status-row","terminal-core","templates-quick-launch","harness-antigravity","harness-codex","checkouts","sessions-restart"]
-implements_rules = ["R-SD8RV", "R-DKAHM", "R-M0DN7", "R-6VHWT", "R-EF4P7", "R-2P4J5", "R-3J7J9", "R-MC1DX", "R-27FD6", "R-WSGMQ", "R-B37QE","R-P62NG","R-1ZYR9","R-MSEN9","R-CR7XB","R-R5MY8","R-YA7TT","R-QJB3P"]
+implements_rules = ["R-SD8RV", "R-DKAHM", "R-M0DN7", "R-6VHWT", "R-EF4P7", "R-2P4J5", "R-3J7J9", "R-MC1DX", "R-27FD6", "R-WSGMQ", "R-B37QE","R-P62NG","R-1ZYR9","R-MSEN9","R-CR7XB","R-R5MY8","R-YA7TT","R-QJB3P","R-DEXZZ","R-FYHV7"]
 
 [[owns]]
 path = "crates/gui/farhelm-gui/src/direct_agent.rs"
@@ -51,21 +51,23 @@ part's; how the surface keeps them is in `INTERNALS.md`.
   listed. During a `/clear`, hold prompts for the next conversation only. Require exactly one advance in the same known
   run and explain a skipped conversation when giving them back. Send only when live and able to send to that
   conversation, otherwise give them back as detailed below. On reattach, settle by ID from the whole prompt record and
-  undelivered list (table in detail). A prompt that never arrived goes back into an empty editor of an open surface,
-  otherwise to history. One that may have arrived goes to history as possibly delivered. One note names the first and
-  counts the others. Give missing files their own unclamped reminder directly below it, even under an open form. While
-  closed, count them in the note instead. Offer Up for recallable returns in history, even for one unsent message after
-  a disconnect. While a slash menu takes the arrows or a permission request waits over an empty editor, name history
-  without Up. Hide Up while a form replaces the editor (R-YC4WY). Restore the hint when available. A put-back note
-  retires when the editor empties (no text or chips), when the closed status line replaces the editor, on `/clear`, or
-  when leaving a walk displaces that draft into history (keep the count of the others). Refused setting changes and ones
-  leaving that draft's chips keep it. Setting changes leave every other note about prompts intact. Give any count of
-  others before the quote. While closed offer neither Up nor re-attaching. Up can recall files alone while their paths
-  survive. Keep available labels and recordings with the matching prompt even after settlement. Name known missing files
-  and count the rest (closed case above). Unsaved copies go with the UI session (replay and editing gaps in detail).
-  After a reconnect, use one separate note for unresolved stops, setting changes, `/clear` and take-backs. Quote
-  refusals the reconnect would erase without guessing what they answered. Never retry. See detail for pending changes,
-  delivery, dismissal and run changes. Apply the same draft retirement rule to an acknowledged `/permission`.
+  undelivered list (table in detail). A prompt that never arrived goes back into an empty, editable box on an open
+  surface, otherwise to history. One that may have arrived goes to history as possibly delivered. One note names the
+  first and counts the others. Give missing files their own unclamped reminder directly below it, even under an open
+  form. While closed, count them in the note instead. Offer Up for recallable returns in history, even for one unsent
+  message after a disconnect. While a slash menu takes the arrows or a permission request waits over an empty editor,
+  name history without Up. Hide Up while a form replaces the editor (R-YC4WY). Restore the hint when available. A
+  put-back note retires when the editor empties (no text or chips), when the closed status line replaces the editor, on
+  `/clear`, or when leaving a walk displaces that draft into history (keep the count of the others). Refused setting
+  changes and ones leaving that draft's chips keep it. Setting changes leave every other note about prompts intact. Give
+  any count of others before the quote. While closed offer neither Up nor re-attaching. Up can recall files alone while
+  their paths survive. Keep available labels and recordings with the matching prompt even after settlement. Name known
+  missing files and count the rest (closed case above). Unsaved copies go with the UI session (replay and editing gaps
+  in detail). After a reconnect, use one separate note for unresolved stops, setting changes, `/clear` and take-backs.
+  Quote refusals the reconnect would erase without guessing what they answered. Never retry. See detail for pending
+  changes, delivery, dismissal and run changes. Apply the same draft retirement rule to an acknowledged `/permission`.
+  While Replace holds the editor read-only (R-DEXZZ), put returns and refused `/clear` commands in history and omit the
+  Up hint.
 - R-48NJ4: An undecodable binary frame, a repeated ID in the undelivered list or a catch-up shape breach (one snapshot,
   then the complete prompt record and list before any live event or replay marker) is a protocol fault the surface
   restarts on the terminal's fault ladder, ending on a red "Agent stream error" band. If no snapshot arrives within 60 s
@@ -91,7 +93,9 @@ part's; how the surface keeps them is in `INTERNALS.md`.
   even when settings fill the strip. With `Steer`, keep the draft if the shown destination changed and require confirmed
   audio support before recording and again before auto-send. Keep the recording for manual submission if the voice
   checks below fail. A child permission request alone blocks voice auto-send but leaves manual starts, steering and
-  Queue available. Reserve the single-line `/permission` built-in and require the disclosed choice (R-51AQN).
+  Queue available. Reserve the single-line `/permission` built-in and require the disclosed choice (R-51AQN). While
+  Replace holds the editor read-only (R-DEXZZ, R-0HQSX), Enter, Ctrl+Enter and Queue neither send nor run commands. Hide
+  Queue and all send, steering and menu hints. On hover explain that the draft can still be copied.
 - R-F20D9: Fold each uninterrupted stretch of thoughts and tool calls in a turn into one initially closed work-group row
   showing live counts (or `Thinking` / `Tool details`) and an inline amber failure count, settling on a matching normal
   turn end with a known duration to `Worked for <compact>` for a single uncut group or `Turn <compact>` on the last
@@ -270,11 +274,15 @@ setup go straight to the host too. Keep them held on the same run and number whi
 in every other case, including a refused clear or one that ends without a new snapshot. A prompt the host has no room
 for comes back too.
 
-Giving prompts back puts the oldest into the open surface's empty editor, including its chips under the names they
-showed and its recordings (R-Q6JN1). For a take-back from a queue listing, use the retained chip names for the matching
-prompt ID and ordered paths. Where a name is unavailable use the last component of that host path. Never overwrite or
-join a draft, even chips alone, an upload or a history walk. Whatever cannot go into the editor goes into the session's
-prompt history with its own available chips and recordings (R-F8PMQ). A returned `/command` stays a prompt (R-51AQN).
+Giving prompts back puts the oldest into the open surface's empty, editable box, including its chips under the names
+they showed and its recordings (R-Q6JN1). For a take-back from a queue listing, use the retained chip names for the
+matching prompt ID and ordered paths. Where a name is unavailable use the last component of that host path. Never
+overwrite or join a draft, even chips alone, an upload or a history walk. Whatever cannot go into the editor goes into
+the session's prompt history with its own available chips and recordings (R-F8PMQ). A returned `/command` stays a prompt
+(R-51AQN).
+
+While Replace holds the editor read-only (R-DEXZZ), even an empty editor takes no returns. Keep them in history,
+including a refused `/clear` (R-51AQN). Name history without `(Up)` until the editor unlocks and the arrows are free.
 
 Work out one note from the entries, naming the first and counting the others, even when the prompts come back one at a
 time. A message with only files counts and Up can recall its chips. Give the count of others before the quote so a long
@@ -332,6 +340,7 @@ paste (such as Select All followed by typing or pasting) never empties the edito
 editor empties, a prompt or command clears the note, or the closed status line replaces the editor.
 
 enforced_by: test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::reboot_queue_follows_reconnect_and_an_empty_update,
+test:tests.rs::replace_sends_a_refused_prompt_to_history, test:tests.rs::replace_sends_a_refused_clear_to_history,
 test:tests.rs::a_prompt_cut_off_by_a_reconnect_returns_to_the_editor_and_is_not_resent,
 test:tests.rs::a_cut_off_prompt_offers_up_except_while_the_menu_takes_it,
 test:tests.rs::a_returned_prompts_hint_follows_the_request_and_the_draft,
@@ -530,6 +539,11 @@ test:tests.rs::the_experimental_notice_names_no_agent, review
 
 ### R-P8XKC: Enter sends, Shift+Enter breaks the line
 
+The editor keys below assume Replace isn't holding the editor read-only (R-DEXZZ, R-0HQSX). While it is, Enter,
+Ctrl+Enter and Queue neither submit a prompt nor run a command. Hide Queue and omit send, steering and menu hints both
+visibly and from assistive technology. The editor's hover help says the draft is read-only and can still be copied. A
+form already open over the editor still takes Enter as described below (R-YC4WY).
+
 A permission setting never answers a permission request. A blocking form prevents a live permission change, including a
 typed value. Preserve the draft and never fall through to sending it as text.
 
@@ -580,6 +594,7 @@ Shift+Enter breaks a line in a plain text field or write-in. An optional questio
 there, Enter, Queue, the slash menu and its shortcuts keep their ordinary meanings.
 
 enforced_by: test:crates/gui/farhelm-gui/src/direct_agent/tests/slash_menu.rs::permission_reopens_before_consent,
+test:tests.rs::replace_keeps_the_draft_copyable_without_sending_or_stopping,
 test:tests/questions.rs::a_waiting_form_holds_back_a_prompt_and_a_clear,
 test:tests/draft_kind.rs::enter_requests_choices_even_after_escape,
 test:tests/slash_menu.rs::a_request_for_choices_can_be_retried,

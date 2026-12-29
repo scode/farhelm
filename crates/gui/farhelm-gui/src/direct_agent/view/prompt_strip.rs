@@ -1346,7 +1346,7 @@ fn chevron(reach: f32, outline: bool) -> impl IntoElement {
 impl DirectAgentView {
     /// What the strip says now (R-QHC43). Only host metadata can change the settings. The highlight in the
     /// menu and the choice in the draft say nothing about what the host accepted.
-    /// The key hint speaks for the editor, so a closed or inert surface has none. It follows the
+    /// The key hint speaks for the editor, so a read-only or inert surface has none. It follows the
     /// slash-command menu while drawn, offering Enter and Tab only with a highlight
     /// (R-P8XKC). A waiting form suppresses the editor's send hint.
     /// Dictation hides both hints because Escape cancels the recording first (R-Y35VV).
@@ -1465,7 +1465,7 @@ impl DirectAgentView {
         });
         let held = self.transcript.held().len();
         let queued = (held > 0).then(|| format!("{held} queued"));
-        let editable = !self.inert && self.closed().is_none();
+        let editable = !self.inert && !self.editor_locked(cx);
         // Use the same test as Enter. A popover can still be open when it has no room to draw a row. Its room
         // comes from the last prepaint, so the pill and hint follow a change of room on the next frame drawn.
         let hint_fits = settings.is_empty() && queued.is_none() && editable;

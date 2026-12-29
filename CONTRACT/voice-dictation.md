@@ -16,10 +16,10 @@ connection for dictation.
   clears any refusal or microphone error it left. Consume the key that cancels an active hold and its repeats in
   Farhelm. This takes precedence over ordinary Farhelm shortcuts and editing, after armed capture and Escape’s existing
   priorities (R-2P4J5). Mouse presses pass through. See detail for system and input method limits. Leave a prompt
-  already being sent alone. Keep typing live in hands-free mode. Refuse shell tabs. At the audio limit, keep the
-  recording locally even if the shortcut is still held. On Mac activation, a modifier macOS reports already down cannot
-  start or finish dictation as a lone shortcut. Release all modifiers and press anew. With none held the first
-  deliberate press works immediately.
+  already being sent alone. Keep typing live in hands-free mode. Refuse visibly in shell tabs and in a prompt editor
+  held read-only by Replace (R-DEXZZ). At the audio limit, keep the recording locally even if the shortcut is still
+  held. On Mac activation, a modifier macOS reports already down cannot start or finish dictation as a lone shortcut.
+  Release all modifiers and press anew. With none held the first deliberate press works immediately.
 - R-AM5N4: Rebind in Settings to a side-specific modifier, modifier chord or F5–F12, excluding fixed shortcuts. Escape
   cancels rebinding without closing Settings. Keyboard shortcuts shows the current binding on macOS.
 - R-PPJJJ: Choose the system default or pin a microphone from the recording pill, session bar or Settings. Switching
@@ -72,9 +72,11 @@ connection for dictation.
   removable chip, or keep the recording if the agent has ended, the chat isn't shown or is inert, or no slot is left
   (R-3J7J9). Insert the preamble literally even for a later Enter, except during composition (explain the omission).
   Auto-send only into an otherwise empty draft on the same visible live surface with no history walk, other upload,
-  permission request, blocking form (open or put away) or focus-taking layer, and no `/clear` since Send. Bypass
-  slash-command dispatch. For steerable agents, require confirmed audio support before recording and again for immediate
-  send, and withhold auto-send if the turn changed (R-P8XKC).
+  permission request, blocking form (open or put away) or focus-taking layer, and no `/clear` or Replace lock since
+  Send. Bypass slash-command dispatch. For steerable agents, require confirmed audio support before recording and again
+  for immediate send, and withhold auto-send if the turn changed (R-P8XKC). When Replace locks the editor (R-DEXZZ),
+  stop an open recording, even one closing after Send, and keep it locally without uploading. Let an upload in progress
+  finish. If still locked then, leave the draft alone and keep the recording with the reason.
 
 ## Rules
 
@@ -83,8 +85,9 @@ connection for dictation.
 Only a local user can start recording. The shortcut works in the focused live agent terminal or directly integrated
 agent's prompt editor. It starts nothing in a direct agent's open form (R-YC4WY), whose text field takes no dictation.
 Leave marked text to the input method (R-DKAHM, R-M0DN7). Refuse visibly in a plain shell tab (R-K1MAG). Auto-submitting
-there could run a shell command. On Linux Farhelm cannot recognize a lone modifier, including the default Right Option.
-Only a configured key or chord shows the message that dictation requires macOS (R-VZAZZ).
+there could run a shell command. While Replace holds the prompt editor read-only (R-DEXZZ), explain why dictation can't
+start and leave the microphone closed. On Linux Farhelm cannot recognize a lone modifier, including the default Right
+Option. Only a configured key or chord shows the message that dictation requires macOS (R-VZAZZ).
 
 Start opening the microphone on the press. Hold for about 300 ms or longer and release to stop and send. Release sooner
 to keep recording hands-free until the next stop-and-send gesture or Send. For a lone modifier, wait for its release
@@ -113,6 +116,7 @@ in hands-free mode. A chord there cancels only the pending stop. A lone modifier
 once it is clear that it wasn't a chord.
 
 enforced_by: test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_hold_waits_for_pcm_then_hands_off_one_wav,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_replace_refuses_new_and_kept_recordings,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_already_active_at_attachment,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_held_command_on_return_cannot_start,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_held_command_on_return_cannot_send,
@@ -232,13 +236,14 @@ Armed keyboard capture, open focus-taking layers and the half-second Escape guar
 R-REG31). When Escape discards a recording, it also cancels any sidebar drag or Shift sweep.
 
 Anything else that ends an open recording closes the microphone at once and keeps what was recorded: a failed
-microphone, switching sessions or tabs, an agent that ends, a lost connection, UI-session reset, displacement and Quit.
-So does losing window activation during a hold, since the release might go to another window. A hands-free recording
-continues then. An interruption after Send, while the recorder still delivers its last audio, stops the microphone the
-same way. If the user left or the agent ended, what was heard still uploads without another Send, but nothing is typed
-(R-D30DP). A lost connection or a suspended host keeps it for a new Send. Stopping a working microphone this way can
-cost about the last tenth of a second. R-3J7J9 says what a quit can cost. If nothing was heard yet, there is nothing to
-keep. None of these touches a recording that is already kept.
+microphone, switching sessions or tabs, an agent that ends, a chat prompt box locked by Replace (R-DEXZZ, R-27FD6), a
+lost connection, UI-session reset, displacement and Quit. So does losing window activation during a hold, since the
+release might go to another window. A hands-free recording continues then. An interruption after Send, while the
+recorder still delivers its last audio, stops the microphone the same way. If the user left or the agent ended, what was
+heard still uploads without another Send, but nothing is typed (R-D30DP). A lost connection, a suspended host or a chat
+prompt box locked by Replace keeps it locally for a new Send. Stopping a working microphone this way can cost about the
+last tenth of a second. R-3J7J9 says what a quit can cost. If nothing was heard yet, there is nothing to keep. None of
+these touches a recording that is already kept.
 
 Late permission or audio callbacks cannot revive a stopped capture or affect a later one. If macOS cannot confirm that
 the microphone stopped, warn the user even after cancellation.
@@ -260,6 +265,7 @@ correct the reason if the suspension is confirmed during that outage while the s
 hasn't been rebuilt. If nothing was heard yet, show a window notice with the reason instead.
 
 enforced_by: test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_escape_after_the_open_menu,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_replace_stops_recording_before_and_after_send,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_discarding_deletes_the_recording_from_disk,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_cancelling_a_continuation_restores_the_kept_recording,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_kept_mic_continues_after_save,
@@ -306,11 +312,13 @@ another can't slide under a press on Discard. One that starts waiting meanwhile,
 or a start has just found it, waits behind it. A continued one that stops without a Send keeps its place. A start offers
 the oldest first. A new dictation starts another one.
 
-Send and Continue need a running agent on a connected host. Until then disable them and say what to do. Continue adds to
-the same recording within its ten minutes. Choosing a microphone on its bar continues it too, but only if a microphone
-problem stopped it (R-PPJJJ). Otherwise only Continue opens a microphone. At the limit there is nothing left to add, so
-offer neither Continue nor the microphone choice. Reaching the limit during Continue keeps the combined recording here
-too.
+Send and Continue need a running agent on a connected host. Until then disable them and say what to do. While Replace
+holds the target chat's prompt box read-only (R-DEXZZ), disable both and say why. This includes Send to the open session
+in the notice for a session that is gone. Choosing a microphone can't continue a recording while Continue is
+unavailable. Continue adds to the same recording within its ten minutes. Choosing a microphone on its bar continues it
+too, but only if a microphone problem stopped it (R-PPJJJ). Otherwise only Continue opens a microphone. At the limit
+there is nothing left to add, so offer neither Continue nor the microphone choice. Reaching the limit during Continue
+keeps the combined recording here too.
 
 While another session or tab is open, a card stands in for the agent, or the recording indicator (R-EF4P7) or a message
 about recording has its place, that status isn't shown. A window notice then names the session and gives the length and
@@ -343,6 +351,10 @@ part is missing, so then the warning may be absent (accepted, R-DCCV6).
 Uninstall keeps recordings with other user data (R-S2GM6). A settings export never includes them (R-GTD84).
 
 enforced_by: test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_lost_microphone_keeps_the_audio_to_send,
+test:crates/gui/farhelm-gui/src/voice/files.rs::replace_reasons_never_resume_the_microphone,
+test:crates/gui/farhelm-gui/src/voice/notice.rs::a_locked_destination_explains_why_send_is_unavailable,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_replace_refuses_new_and_kept_recordings,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_replace_disables_send_from_a_gone_session,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_settings_switches_the_live_microphone_after_save,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_session_bar_switches_only_a_live_microphone,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_pill_choice_does_not_reopen_a_lost_input,
@@ -478,6 +490,12 @@ test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_agent_exit_right_af
 
 ### R-27FD6: A directly integrated agent's prompt
 
+When Replace makes the prompt box read-only (R-DEXZZ), stop an open microphone even if it's still closing after Send.
+Keep the recorded speech locally for a new Send without uploading (R-2P4J5, R-3J7J9). An upload already under way
+continues. If the box is still read-only for Replace when it finishes, explain why the recording was kept and add
+nothing to the draft. Keep the uploaded path for a new Send. Otherwise add it to the draft under the usual delivery
+rules, but never auto-send it, even if Replace has already failed or been cancelled.
+
 Check for room under the 32-attachment limit (R-PRYFD) before opening the microphone. After upload, add the WAV as a
 removable chip and append the preamble without replacing draft text. Keep each caret and selection where it was just
 before the append, including selection direction, whether the receiving draft is shown, recalled or set aside. If the
@@ -501,6 +519,8 @@ counts as a message until the user edits that word (R-51AQN).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::a_dictated_prompt_stays_a_draft_while_a_form_waits,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_replace_stops_recording_before_and_after_send,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_replace_keeps_an_upload_that_finishes_while_locked,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::voice_still_sends_with_an_optional_question,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::voice_checks_attachment_slots_before_capture,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::overlapping_chat_views_share_files_but_not_recordings,

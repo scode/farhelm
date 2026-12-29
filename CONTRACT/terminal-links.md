@@ -39,7 +39,8 @@ remote-localhost tunnel hint and Cmd-click tunnels are the open-url-and-tunnels 
   Fields whose validation needs the line break keep it (detail). A form's growing text box takes pasted Windows line
   endings and lone carriage returns as plain line breaks, except in agent-requested forms and for external Wayland
   pastes into a box already containing a carriage return. Text pasted into a directly integrated agent's message box
-  that has not arrived when its session closes is dropped too, and the app says so.
+  that has not arrived when its session closes or Replace makes the box read-only (R-DEXZZ) is dropped too, and the app
+  says so.
 
 **The drag-copy notice**
 
@@ -208,15 +209,17 @@ check must see a line break keep them (Rename, R-EGXWB; a recipe's label, R-CC88
 agent's message box and the text box of a form the agent asks the user to fill in (R-YC4WY).
 
 Text pasted into a directly integrated agent's message box that has not arrived when the agent ends, fails to start or
-loses its session does not go into the draft. A note beside the line that replaced the box, or beside the box if a
-restarted agent has already brought it back, says that it was not added, and never replaces an attachment refusal
-(R-1S9PD). A paste that was dropped while the session was still open, or whose clipboard read failed (R-3FK26), gets no
-note. When the user pastes again while an earlier paste is still on its way, the earlier one may get none either
-(accepted). The app does not change the clipboard for this.
+loses its session, or when Replace makes the box read-only (R-DEXZZ), does not go into the draft. A note beside the box
+or the line that replaced it says that the text was not added, even if editing is already available again. Keep any
+attachment refusal visible too (R-1S9PD). Show no note for a text paste the user starts while Replace holds the box
+read-only, one dropped while the box was still editable or a failed clipboard read (R-3FK26). When the user pastes again
+while an earlier paste is still on its way, the earlier one may get none either (accepted). The app does not change the
+clipboard for this.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_late_paste_is_dropped_once_the_user_moved_on_and_one_that_lands_is_kept,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_paste_the_closing_agent_cuts_off_stays_out_of_the_draft_and_says_so,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::replace_cuts_off_a_pending_text_paste,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::text_that_arrives_before_the_closing_is_drawn_stays_out_too,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_paste_the_closing_agent_did_not_cut_off_gets_no_note,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_paste_into_a_closed_editor_still_on_screen_gets_the_note,

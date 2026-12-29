@@ -16,11 +16,13 @@ links are found and followed.
   prompt shown, restoring it on confirmation. With none, stop what is shown, the turn of a prompt on its way to the
   agent (one the supervisor echoed included), or else the open turn, or with no turn a permission request or a pending
   change (a stale press is a no-op). Ctrl+C clears draft text first and otherwise stops the turn, except while a
-  blocking form waits. A stop names its target at once, even before the turn's start (detail). After a reconnect use
-  those targets only for the note (R-A70GF). While disconnected the editor keeps Escape aimed at stopping work and
-  explains why neither key could stop it (R-ATSYP). See detail for matching reused numbers, requests and pending
-  changes. Match a prompt to the open turn by membership in the complete record for steerable turns, otherwise by the
-  newest sent entry, even if the row was cut.
+  blocking form waits. While Replace holds the editor read-only (R-DEXZZ), Ctrl+C on Linux or Cmd+C on Mac still copies
+  a selection. With no selection Ctrl+C does nothing over draft text and keeps the same stop behavior in an empty
+  editor. Up and Down skip history. A stop names its target at once, even before the turn's start (detail). After a
+  reconnect use those targets only for the note (R-A70GF). While disconnected the editor keeps Escape aimed at stopping
+  work and explains why neither key could stop it (R-ATSYP). See detail for matching reused numbers, requests and
+  pending changes. Match a prompt to the open turn by membership in the complete record for steerable turns, otherwise
+  by the newest sent entry, even if the row was cut.
 
 **The transcript**
 
@@ -121,7 +123,10 @@ links are found and followed.
   send only finished chips' paths, and refuse new offers on closed surfaces while their draft's chips (file uploads
   admitted before closure that finish after it included; a dictated recording waits instead, R-27FD6) stay visible and
   removable beside the closed line unless inert (detail). A history walk keeps each upload and its slot with its
-  receiving draft, even if that draft moves into history.
+  receiving draft, even if that draft moves into history. While Replace holds a live editor read-only (R-DEXZZ), visibly
+  refuse new drops, file and image pastes and Paste via file upload before upload. Keep the draft's chips, including
+  ordinary files that finish meanwhile, visible and unavailable for removal but keyboard-reachable. If a recording
+  finishes uploading, keep it locally (R-27FD6).
 - R-F8PMQ: The editor's draft, chips and recordings are kept per UI session and session key, with what the draft is
   (R-51AQN), and a view made again opens on them, including after Restart. On exit keep the draft text available to copy
   under the same session key. A history walk skips entries with neither nonblank text nor restorable chips. Each choice
@@ -135,7 +140,8 @@ links are found and followed.
   limits in detail). Actions a reconnect cut off and the note about them (R-A70GF) stay in the same store until the UI
   session ends, so a view made again shows the note without parking the set (R-CZFGC). Keep a form submission in place
   until it settles. Otherwise offer the oldest blocking question first, then the oldest optional one. Restore a
-  displaced optional draft minimized.
+  displaced optional draft minimized. When Replace locks the editor (R-DEXZZ), step out of any history walk to the
+  set-aside draft without adding it to history. Disable walking until the editor unlocks.
 - R-2TX7X: What a form asks, holds and may send (R-YC4WY) is a model without GPUI (`question.rs`), which guesses nothing
   about how fields relate and tells no answer from an empty one. A write-in replaces the listed option in the same
   field. Consequential requests have no defaults and require an answer to every field. The view alone decides when a key
@@ -244,12 +250,18 @@ drawn for, and a click that began over an earlier frame does nothing.
 A stop counts as user input (R-KAMR0, R-8XZ82) even when it changes nothing. There is no retry on a later event or
 attachment.
 
+While Replace holds the editor read-only (R-DEXZZ), leave copying a selection to Kit. With text and no selection, Ctrl+C
+does nothing. A blocked clear must never turn into a stop. With no text, keep the usual stop rules, including the
+blocking form exception below. Up and Down cannot walk history (R-F8PMQ).
+
 While a blocking form waits (R-YC4WY), open or put away, and even if a permission request waits as well, Ctrl+C clears
-the draft's text and sends or arms no stop. A stop would withdraw the question, which nobody means by the key that
+editable draft text and sends or arms no stop. A stop would withdraw the question, which nobody means by the key that
 clears a draft. Escape gets there one visible step at a time. The Stop turn button beside the form's line stops the turn
 at once. An optional question left on the line changes neither shortcut in the editor.
 
 enforced_by: test:tests/stopping.rs::escape_reaches_idle_with_nothing_typed,
+test:tests.rs::replace_allows_stopping_from_an_empty_editor,
+test:tests.rs::replace_keeps_the_draft_copyable_without_sending_or_stopping,
 test:tests/action_notes.rs::offline_stop_respects_editor_priority,
 test:tests/action_notes.rs::offline_stop_follows_work_that_changed_out_of_view,
 test:tests/action_notes.rs::offline_escape_counts_a_change_that_waited_out_of_view,
@@ -814,8 +826,8 @@ choice. A message stays one until its first word changes, leading whitespace inc
 whitespace or pasting over it, even identically, counts.
 
 Escape closes the menu, dropping only unwritten picks. During dictation it cancels that instead (R-Y35VV). Respect the
-half-second guard (R-REG31). Outside presses, Ctrl+C, history, a new attachment's snapshot or an inert, hidden or closed
-editor close the menu but keep picks (R-F20D9).
+half-second guard (R-REG31). Outside presses, Ctrl+C, history, a new attachment's snapshot or an inert, hidden, closed
+or Replace-locked editor (R-DEXZZ) close the menu but keep picks (R-F20D9).
 
 Open on user edits of one-line drafts starting with `/`, never restoration. Enter reopens without sending if a typed
 fragment still matches after a close without Escape, there's room and no blocking form waits. Include unfinished values
@@ -871,15 +883,16 @@ for the footer in layout without changing `child_indexes` or `MENU_MIN_ROOM`. Ne
 Built-ins never queue. Require a live connection and ready agent. Otherwise explain and keep the draft. Turns allow
 setting changes. Clicks and Farhelm's `/clear` require this connection's conversation shown without reconnect card or
 inert veil. Apply R-QHC43. For `/clear`, ignore messages Escape targeted unless shown queued. On host refusal return
-held prompts first (R-A70GF), then restore the typed or picked command beside chips (under Up if walking history or text
-present). `/clear` keeps chips and follows newest rows. Snapshots alone never set following (R-Q76YA). Keep
-uncertain-send and upload notices apart across refreshes.
+held prompts first (R-A70GF), then restore the typed or picked command beside chips (in history if walking history, text
+is present or Replace holds the editor read-only, R-DEXZZ). `/clear` keeps chips and follows newest rows. Snapshots
+alone never set following (R-Q76YA). Keep uncertain-send and upload notices apart across refreshes.
 
 Forms arriving over the menu wait on the activity line (R-YC4WY). Typing `/` puts away automatically opened forms. While
 a blocking one waits refuse `/clear` and bare requests for choices locally. The host refuses submitted setting values.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/direct_agent/tests/slash_menu.rs::permission_tab_never_adopts_a_new_revision,
+test:tests.rs::replace_closes_the_menu_but_keeps_the_pick, test:tests.rs::replace_sends_a_refused_clear_to_history,
 test:tests.rs::a_clear_with_something_in_the_way_keeps_the_draft,
 test:tests/draft_kind.rs::enter_requests_choices_even_after_escape,
 test:tests/slash_menu.rs::a_request_for_choices_can_be_retried,
@@ -1230,6 +1243,14 @@ test:tests.rs::ask_options_past_the_ninth_show_no_key_hint
 
 ### R-1S9PD: Attachments become chips
 
+While Replace holds the live editor read-only (R-DEXZZ), refuse drops, Paste via file upload and ordinary file and image
+pastes visibly before upload. Clear the Replace refusal on unlock. Keep the draft's chips visible, including ordinary
+files admitted earlier that finish meanwhile. Dictated recordings stay local for a new Send (R-27FD6).
+
+In `DirectAgentView::chip_list`, use `.busy(true)` and `.discards(false)` for these chips and omit the ×. The accessible
+name and hover help explain that Replace prevents removal (R-R6TZG, R-4J7VJ, R-XY93X). Keep the Tab stops so the list
+can still scroll by keyboard past three rows (R-W4PPP, R-A06TZ).
+
 Beyond R-PGWZB, a chat's ordinary file uploads go on when the user leaves it (R-6YTCT). One that finishes while no view
 of the chat is open adds its chip to the draft that owns its slot (R-F8PMQ), even if that draft is now in history, after
 the chips already there, so that each recording stays with its own chip (R-04EA0). Each ordinary upload that finishes
@@ -1255,22 +1276,24 @@ Show the refused count and the limit at once. An upload finishing, scrolling the
 prompt that did not go (R-A70GF) must never hide the refusal. A later attachment offer or successful prompt submission
 can replace it. Show a closed surface's refusal alongside that prompt note too.
 
-Submission never waits for uploads. Each completed upload gives the draft a removable chip. Submission takes the
-remaining chips' raw host paths as attachments and clears the chips, leaving outstanding uploads for the next draft.
-Completing an ordinary upload while browsing history appends its chip once to the draft that reserved it. If the draft
-moves to history first, keep its place even for an upload alone until it finishes. Submitting that draft itself leaves
-its pending uploads for its successor. During a walk check dictation's slot on the set-aside draft (R-04EA0, R-27FD6).
-Removing a chip drops its path from the prompt and leaves the uploaded file alone. Refuse a kept draft with more than 32
-chips by count, leaving it intact. A handed-back prompt's attachments (taken back, refused or cut off) come back as
-chips only into an editor with no text, chips or uploads under way and no history walk under way (the editor then shows
-an entry, not the draft the walk set aside, R-F8PMQ); otherwise keep them with the prompt in history and give a reminder
-only for files that cannot be restored (R-DBDAA, R-A70GF). An attachment count refusal never says the prompt is too
-long.
+Submission never waits for uploads. Each completed ordinary upload gives the draft a chip, removable unless Replace
+holds the live editor read-only. Submission takes the remaining chips' raw host paths as attachments and clears the
+chips, leaving outstanding uploads for the next draft. Completing an ordinary upload while browsing history appends its
+chip once to the draft that reserved it. If the draft moves to history first, keep its place even for an upload alone
+until it finishes. Submitting that draft itself leaves its pending uploads for its successor. During a walk check
+dictation's slot on the set-aside draft (R-04EA0, R-27FD6). Removing a chip drops its path from the prompt and leaves
+the uploaded file alone. Refuse a kept draft with more than 32 chips by count, leaving it intact. A handed-back prompt's
+attachments (taken back, refused or cut off) come back as chips only into an editable prompt box with no text, chips or
+uploads under way and no history walk under way (the editor then shows an entry, not the draft the walk set aside,
+R-F8PMQ); otherwise keep them with the prompt in history and give a reminder only for files that cannot be restored
+(R-DBDAA, R-A70GF). An attachment count refusal never says the prompt is too long.
 
 The terminal set alone routes carried upload notices once a remembered tab's restore settles (R-6YTCT, R-P79B4). Only
 when no shell tab is chosen does it hand them to the direct-agent surface.
 
 enforced_by: test:tests.rs::a_dropped_file_rides_the_next_prompt_as_a_removable_chip,
+test:tests.rs::replace_keeps_attachment_chips_reachable_but_unavailable,
+test:tests.rs::replace_refuses_new_attachments_and_keeps_admitted_uploads,
 test:tests.rs::a_background_upload_joins_the_kept_draft_once,
 test:tests.rs::an_upload_before_the_first_draw_keeps_the_recordings_chip,
 test:tests.rs::a_parked_chat_takes_one_chip_and_reports_failures_in_notices,
@@ -1306,17 +1329,20 @@ current UI session. Write every edit, every pick or dismissal and every change t
 reports none). Seed a new editor from that copy, including after Restart. A closed view or a recovery card can offer the
 same text for copying without keeping an editor alive. A reset makes a new UI session, which finds nothing (R-PFA82). A
 history walk shows entries without touching the kept draft, and skips only entries without either nonblank text or
-restorable chips; stepping back out of the walk (Down past the newest entry, or either arrow when the history emptied
-under the walk) restores the set-aside draft with its meaning, chips, recordings and original selections, including
-their direction and which was active, without adding it to history. Moving the caret or selecting text alone changes how
-the next arrow acts (R-ATSYP) but leaves the draft set aside. Leaving a walk any other way (sending, running a built-in,
-clearing a non-empty entry with Ctrl+C or editing the entry, even pasting the same text) appends a non-empty set-aside
-draft to history. Keep its meaning, chips and recordings, even for chips alone. An ordinary file accepted on the shown
-choice or a chip removed from it edits that choice. Completion of an upload for the set-aside draft leaves the walk
-alone. `drafts::PromptDrafts` keeps that history, including drafts cleared with Ctrl+C and prompts handed back,
-alongside the outbox (R-A70GF) for the UI session. On Ctrl+C over a non-empty shown entry, the shown entry is appended
-first and the set-aside draft after it, so Up recalls the set-aside draft before that entry. Prompts the host holds or
-that are still on their way come first under Up because the history lists them after kept drafts.
+restorable chips. Stepping back out of the walk (Down past the newest entry, either arrow when the history emptied under
+the walk, or Replace locking the editor, R-DEXZZ) restores the set-aside draft with its meaning, chips, recordings and
+original selections, including their direction and which was active, without adding it to history. Moving the caret or
+selecting text alone changes how the next arrow acts (R-ATSYP) but leaves the draft set aside. Leaving a walk any other
+way (sending, running a built-in, clearing a non-empty entry with Ctrl+C or editing the entry, even pasting the same
+text) appends a non-empty set-aside draft to history. Keep its meaning, chips and recordings, even for chips alone. An
+ordinary file accepted on the shown choice or a chip removed from it edits that choice. Completion of an upload for the
+set-aside draft leaves the walk alone. `drafts::PromptDrafts` keeps that history, including drafts cleared with Ctrl+C
+and prompts handed back, alongside the outbox (R-A70GF) for the UI session. On Ctrl+C over a non-empty shown entry, the
+shown entry is appended first and the set-aside draft after it, so Up recalls the set-aside draft before that entry.
+Prompts the host holds or that are still on their way come first under Up because the history lists them after kept
+drafts.
+
+While Replace holds the editor read-only, disable history walking so the user can see and copy the unsent draft.
 
 In the conversation's part of the history, put each undelivered prompt after the prompt that was last when it was
 settled, keeping list order for ties. If there was none, or its row is gone, put it first. When the last prompt had no
@@ -1342,6 +1368,7 @@ it displaces an optional one, retain both drafts and bring the optional one back
 its place until settled so a refusal still reaches the right draft.
 
 enforced_by: test:tests/draft_kind.rs::an_ended_draft_scrolls_and_copies_the_original_text,
+test:tests.rs::replace_restores_the_draft_set_aside_for_history,
 test:tests/questions.rs::a_reopened_session_keeps_the_answers_of_the_same_form_only,
 test:tests/action_notes.rs::a_switch_preserves_only_interrupted_actions,
 test:tests/action_notes.rs::a_delivered_message_outlives_the_run,

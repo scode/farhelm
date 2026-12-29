@@ -36836,3 +36836,399 @@ pub(crate) fn next_revision() -> u64 {
     static NEXT: AtomicU64 = AtomicU64::new(1);
     NEXT.fetch_add(1, Ordering::Relaxed)
 }
+
+// ---- Replace and the live prompt box -------------------------------------------------------------------------------
+
+const REPLACE_STATUS: &str = "direct-agent-replace-status";
+
+impl Harness<'_> {
+    /// Park a bulk Replace on this session's key, before dispatch. This leaves the agent stream and
+    /// transfers live so the test chooses exactly which responses cross the read-only interval.
+    fn hold_replace(&mut self) {
+        use crate::operations::{OpKey, Work};
+        self.cx.update(|_, cx| {
+            crate::session::current_operations(cx)
+                .unwrap()
+                .update(cx, |ops, cx| {
+                    ops.hold(&OpKey::session("s1"), Work::Replace, cx).unwrap();
+                });
+        });
+        self.present();
+        self.assert_replacing();
+    }
+
+    /// Check what the user and a screen reader get, even when a form has taken the editor's place.
+    fn assert_replacing(&mut self) {
+        let frame = test_support::frame(self.cx);
+        let status = frame
+            .iter()
+            .find(|node| node.element_id.as_deref() == Some(REPLACE_STATUS))
+            .expect("the Replace status");
+        assert_eq!(status.role, Some(gpui::Role::Status));
+        assert_eq!(
+            test_support::spoken(status),
+            Some("Replacing this session. The prompt box is read-only.")
+        );
+        assert_eq!(status.bounds, status.visible_bounds);
+        assert!(!status.bounds.is_empty());
+    }
+
+    /// A held row the batch skips becomes editable again without any change on the agent stream.
+    fn release_replace(&mut self) {
+        self.cx.update(|_, cx| {
+            crate::session::current_operations(cx)
+                .unwrap()
+                .update(cx, |ops, cx| {
+                    ops.release(&crate::operations::OpKey::session("s1"), cx);
+                });
+        });
+        self.present();
+        assert!(!self.has_element(REPLACE_STATUS));
+    }
+
+    /// Read the tooltip delivered by the layer manager. The control's accessible name alone
+    /// cannot tell us whether hovering still suggests a shortcut that no longer works.
+    fn replace_help(&mut self, id: &str) -> String {
+        let at = node_bounds(&test_support::frame(self.cx), id).center();
+        self.rest_on(at);
+        advance(self.cx, crate::layers::HOVER_DELAY);
+        self.cx
+            .update(|window, cx| crate::layers::shown_tooltip(window, cx))
+            .unwrap_or_else(|| panic!("no tooltip over {id}"))
+            .text
+            .to_string()
+    }
+}
+
+/// A user copying the old draft mustn't accidentally clear it or stop the turn if the selection
+/// was lost. Neither steering nor queueing is available until the same editor unlocks.
+#[gpui::test]
+fn replace_keeps_the_draft_copyable_without_sending_or_stopping(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(steering_turn());
+    h.choose();
+    assert!(h.editor_focused());
+    h.type_in("half a thought");
+    assert!(h.has_element("direct-agent-queue"));
+    assert!(h.has_element("direct-agent-steer-keys"));
+    h.hold_replace();
+    assert!(!h.has_element("direct-agent-queue"));
+    assert!(!h.has_element("direct-agent-steer-keys"));
+    let nodes = test_support::frame(h.cx);
+    assert!(node_bounds(&nodes, REPLACE_STATUS).bottom() <= node_bounds(&nodes, COMPOSER_ID).top());
+    let lines = crate::session_list::tests::texts_within(&nodes, COMPOSER_ID);
+    assert_eq!(lines[0].text.as_ref(), "half a thought");
+    assert_eq!(
+        h.replace_help(COMPOSER_ID),
+        "The prompt box is read-only during Replace. You can select and copy your draft."
+    );
+
+    assert!(h.editor_focused());
+    let editor = h.read(|view, _| view.composer_state()).unwrap();
+    assert!(h.read(|_, cx| editor.selection_empty(cx)));
+    keys(h.cx, "ctrl-c");
+    assert_eq!(h.draft_text(), "half a thought");
+    h.type_in("x");
+    assert_eq!(h.draft_text(), "half a thought");
+    h.paste_text("another thought");
+    assert_eq!(h.draft_text(), "half a thought");
+    keys(h.cx, "backspace shift-enter enter ctrl-enter");
+    assert!(h.sent().is_empty());
+    assert_eq!(h.draft_text(), "half a thought");
+    assert!(!h.has_element(LATE_PASTE_ID));
+
+    test_support::select_all_text(h.cx);
+    assert!(!h.read(|_, cx| editor.selection_empty(cx)));
+    keys(
+        h.cx,
+        if cfg!(target_os = "macos") {
+            "cmd-c"
+        } else {
+            "ctrl-c"
+        },
+    );
+    assert_eq!(
+        h.cx.read_from_clipboard()
+            .and_then(|item| item.text())
+            .as_deref(),
+        Some("half a thought")
+    );
+    assert!(h.sent().is_empty());
+    h.release_replace();
+    assert!(h.editor_focused());
+    assert!(h.has_element("direct-agent-queue"));
+    assert_eq!(h.draft_text(), "half a thought");
+    keys(h.cx, "right");
+    h.type_in(" more");
+    assert_eq!(h.draft_text(), "half a thought more");
+}
+
+/// Ctrl+C over an empty prompt still addresses the running turn. A blanket key guard
+/// would also disable this way of stopping work while waiting for the host.
+#[gpui::test]
+fn replace_allows_stopping_from_an_empty_editor(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(Vec::new(), turn_one(), Vec::new()));
+    h.choose();
+    assert!(h.has_element(HINT_ID));
+    h.hold_replace();
+    assert!(h.editor_focused());
+    assert_eq!(h.draft_text(), "");
+    assert!(!h.has_element(HINT_ID));
+    keys(h.cx, "ctrl-c");
+    assert_eq!(h.sent(), [stop(1)]);
+}
+
+/// The message visible during a walk is only a preview. Replace should expose the actual
+/// unsent draft for copying and leave no extra history entry behind on either transition.
+#[gpui::test]
+fn replace_restores_the_draft_set_aside_for_history(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(vec![user_prompt("earlier")], None, Vec::new()));
+    h.choose();
+    assert!(h.editor_focused());
+    h.type_in("unsent");
+    keys(h.cx, "up");
+    assert_eq!(h.draft_text(), "earlier");
+    h.hold_replace();
+    assert!(h.editor_focused());
+    assert_eq!(h.draft_text(), "unsent");
+    keys(h.cx, "up");
+    assert_eq!(h.draft_text(), "unsent");
+    assert_eq!(h.history(), ["earlier"]);
+    h.release_replace();
+    assert_eq!(h.history(), ["earlier"]);
+    keys(h.cx, "up");
+    assert_eq!(h.draft_text(), "earlier");
+}
+
+/// Closing the menu for Replace must preserve an unwritten pick. Reading the text
+/// alone on unlock would run Farhelm's /clear instead of sending the agent's command.
+#[gpui::test]
+fn replace_closes_the_menu_but_keeps_the_pick(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.pick_agent_command("clear", "/clear");
+    assert!(h.menu_open());
+    h.hold_replace();
+    assert!(!h.menu_open());
+    assert!(h.editor_focused());
+    keys(h.cx, "enter");
+    assert!(h.sent().is_empty());
+    assert_eq!(h.draft_text(), "/clear");
+    h.release_replace();
+    h.send_picked_clear(&["/srv/keep"]);
+}
+
+/// A refusal can arrive after the user confirmed Replace. Preserve it outside the empty
+/// editor and advertise the history shortcut only once it can actually recall the message.
+#[gpui::test]
+fn replace_sends_a_refused_prompt_to_history(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(Vec::new(), None, Vec::new()));
+    h.choose();
+    assert!(h.editor_focused());
+    h.submit("check");
+    assert_eq!(h.sent(), [send_prompt("check")]);
+    assert_eq!(h.draft_text(), "");
+    h.hold_replace();
+    h.refuse("check");
+    assert_eq!(h.history(), ["check"]);
+    assert_eq!(h.draft_text(), "");
+    assert_eq!(
+        test_support::label(h.cx, NOTE_ID).as_deref(),
+        Some("Rejected by the host (in prompt history): check")
+    );
+    h.release_replace();
+    assert_eq!(
+        test_support::label(h.cx, NOTE_ID).as_deref(),
+        Some("Rejected by the host (Up browses history): check")
+    );
+    assert!(h.editor_focused());
+    keys(h.cx, "up");
+    assert_eq!(h.draft_text(), "check");
+}
+
+/// A refused built-in returns by a separate path. It too belongs in history while
+/// locked and must retain its meaning when recalled after Replace lets go.
+#[gpui::test]
+fn replace_sends_a_refused_clear_to_history(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(Vec::new(), None, Vec::new()));
+    h.choose();
+    assert!(h.editor_focused());
+    h.submit("/clear");
+    assert_eq!(h.sent(), [(DirectAgentInput::NewConversation, true)]);
+    assert_eq!(h.draft_text(), "");
+    h.hold_replace();
+    h.send(DirectAgentOutput::ClearRefused {
+        text: clear_refused(ClearObstacle::Working.reason()),
+    });
+    h.present();
+    assert_eq!(h.draft_text(), "");
+    assert_eq!(h.history(), ["/clear"]);
+    assert!(!h.painted().1.iter().any(|label| label.contains("(Up")));
+    h.release_replace();
+    assert!(h.editor_focused());
+    keys(h.cx, "up");
+    assert_eq!(h.draft_text(), "/clear");
+    keys(h.cx, "enter");
+    assert_eq!(h.sent(), [(DirectAgentInput::NewConversation, true)]);
+}
+
+/// The chip buttons are the keyboard's way into this scrolling region. They must stay
+/// reachable when unavailable, but no longer advertise or perform a destructive action.
+#[test]
+fn replace_keeps_attachment_chips_reachable_but_unavailable() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        let paths = h.live_draft("draft", 32);
+        h.minimum_pane();
+        let reach = Rc::new(Cell::new(focus::TabReach::EveryControl));
+        test_support::follow(h.cx, &reach);
+        assert!(!h.control(FIRST_CHIP_ID).unwrap().disabled);
+        h.hold_replace();
+        let first = h.control(FIRST_CHIP_ID).unwrap();
+        assert!(first.disabled);
+        assert_eq!(
+            first.label.as_deref(),
+            Some("Attachment f0.txt. Can't remove attachments during Replace.")
+        );
+        assert!(h.painted().0.iter().all(|text| !text.contains('×')));
+        assert_eq!(
+            h.replace_help(FIRST_CHIP_ID),
+            "Can't remove attachments during Replace."
+        );
+        h.rest_on(gpui::point(px(1.), px(1.)));
+        h.tab_to(FIRST_CHIP_ID);
+        let focused = test_support::focused_handle(h.cx);
+        assert!(
+            !h.cx
+                .update(|window, cx| focus::is_destructive(&focused, window, cx))
+        );
+        keys(h.cx, "space enter");
+        assert_eq!(h.read(|view, _| view.chips()), paths);
+        let last = "direct-agent-chip-31";
+        assert!(
+            h.control(last).unwrap().visible_bounds.is_empty(),
+            "the premise: more than three rows"
+        );
+        keys(h.cx, "end");
+        h.present();
+        let last = h.control(last).unwrap();
+        assert!(last.disabled);
+        assert_eq!(last.bounds, last.visible_bounds);
+        h.click_at(last.bounds.center());
+        assert_eq!(h.read(|view, _| view.chips()), paths);
+        assert!(h.sent().is_empty());
+    });
+}
+
+/// File and image pastes must still reach the attachment handler so the user sees why
+/// nothing arrived. Start each gesture without an earlier refusal that could mask a lost one.
+/// Only a transfer admitted before Replace may finish and add a chip.
+#[gpui::test]
+fn replace_refuses_new_attachments_and_keeps_admitted_uploads(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.live_draft("draft", 0);
+    h.drop_file(&real_file());
+    let upload = h.upload(UploadSource::File(real_file()));
+    let paste = if cfg!(target_os = "macos") {
+        "cmd-v"
+    } else {
+        "ctrl-v"
+    };
+    for item in [
+        ClipboardEntry::ExternalPaths(ExternalPaths(vec![real_file()].into())),
+        ClipboardEntry::Image(Image::from_bytes(ImageFormat::Png, b"png bytes".to_vec())),
+    ] {
+        h.hold_replace();
+        assert!(h.editor_focused());
+        h.cx.write_to_clipboard(ClipboardItem {
+            entries: vec![item],
+        });
+        keys(h.cx, paste);
+        h.assert_attachment_note("Can't attach files during Replace.");
+        assert_eq!(
+            h.read(|view, cx| view.attachments().read(cx).outstanding()),
+            1
+        );
+        h.release_replace();
+        assert!(!h.has_element(ATTACHMENT_NOTE_ID));
+    }
+    h.hold_replace();
+    assert!(h.editor_focused());
+    h.cx.simulate_foreign_clipboard(ClipboardItem {
+        entries: vec![ClipboardEntry::ExternalPaths(ExternalPaths(
+            vec![real_file()].into(),
+        ))],
+    });
+    h.paste_arriving(1);
+    h.assert_attachment_note("Can't attach files during Replace.");
+    h.release_replace();
+    assert!(!h.has_element(ATTACHMENT_NOTE_ID));
+    h.hold_replace();
+    h.drop_file(&real_file());
+    h.assert_attachment_note("Can't attach files during Replace.");
+    assert!(!upload.abandoned());
+    upload.answer(Ok("/srv/up/admitted".into()));
+    settle(h.cx);
+    h.assert_uploads_done();
+    assert!(h.control(FIRST_CHIP_ID).unwrap().disabled);
+    click(h.cx, FIRST_CHIP_ID);
+    assert_eq!(h.read(|view, _| view.chips()), ["/srv/up/admitted"]);
+    h.release_replace();
+    assert!(!h.has_element(ATTACHMENT_NOTE_ID));
+    h.choose();
+    h.hold_replace();
+    assert!(h.editor_focused());
+    h.cx.write_to_clipboard(ClipboardItem::new_string("pasted".into()));
+    h.cx.dispatch_action(crate::actions::PasteViaFileUpload);
+    settle(h.cx);
+    h.assert_attachment_note("Can't attach files during Replace.");
+    h.assert_uploads_done();
+    h.release_replace();
+    assert_eq!(h.draft_text(), "draft");
+    assert!(!h.control(FIRST_CHIP_ID).unwrap().disabled);
+    click(h.cx, FIRST_CHIP_ID);
+    assert!(h.read(|view, _| view.chips().is_empty()));
+}
+
+/// Wayland can still owe either the view's payload or Kit's second read. Neither may
+/// write after Replace, even if editing is possible again by the time the text arrives.
+#[gpui::test]
+fn replace_cuts_off_a_pending_text_paste(cx: &mut TestAppContext) {
+    for handed_back in [false, true] {
+        for released in [false, true] {
+            let mut app = cx.new_app();
+            let mut h = harness(&mut app);
+            h.live_draft("mine", 0);
+            h.cx.simulate_foreign_clipboard(ClipboardItem::new_string("late".into()));
+            h.cx.dispatch_action(crate::actions::Paste);
+            settle(h.cx);
+            let reads = if handed_back {
+                h.clipboard_arrives(1);
+                HANDED_BACK_READS
+            } else {
+                1
+            };
+            assert_eq!(h.draft_text(), "mine");
+            assert!(h.read(|view, _| view.paste_waits()));
+            h.hold_replace();
+            // After handoff we already know the payload was text. The notice appears
+            // immediately and must survive a quick failure before Kit's read answers.
+            assert_eq!(h.has_element(LATE_PASTE_ID), handed_back);
+            if released {
+                h.release_replace();
+                assert!(h.editor_focused());
+            }
+            h.clipboard_arrives(reads);
+            assert_eq!(h.draft_text(), "mine");
+            assert_eq!(
+                test_support::label(h.cx, LATE_PASTE_ID).as_deref(),
+                Some(LATE_PASTE_TEXT),
+                "handed back {handed_back}, released {released}"
+            );
+            app.quit();
+        }
+    }
+}
