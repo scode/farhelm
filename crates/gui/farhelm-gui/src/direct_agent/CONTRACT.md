@@ -84,13 +84,15 @@ part's; how the surface keeps them is in `INTERNALS.md`.
   pass. A still-matching typed fragment reopens the menu on Enter only after a close without Escape, with room and no
   blocking form waiting. Once R-51AQN's presentation checks leave Enter to the draft, outside a history walk, Enter on
   typed bare `/model` or `/effort`, trailing spaces included, opens choices even after Escape or explains what prevents
-  it, sending nothing. Shift+Enter breaks the line unless dictation takes it (R-6VHWT). The menu hint names Enter and
-  Tab only with a highlight, otherwise just Esc. Dictation hides the ordinary and menu hints, not the steering hint,
-  until the user sends or cancels or something interrupts it. A blocking form (R-YC4WY) prevents prompt sends and hides
-  the send hint. A minimized optional form leaves both alone, including voice auto-send. With the form open Enter is the
-  form's unless focus is in the permission answers (R-N40W8). Require review and explicit Submit for consequential
-  answers. During a steerable turn, show and announce that Enter steers and Ctrl+Enter queues, alongside a Queue button,
-  even when settings fill the strip. With `Steer`, keep the draft if the shown destination changed and require confirmed
+  it, sending nothing. Shift+Enter breaks the line unless dictation takes it (R-6VHWT). A drawn menu replaces the
+  strip's ordinary hint with its own in a fixed foot wherever it fits with a whole row (R-51AQN), even with settings or
+  queued prompts. It names Enter and Tab only with a highlight, otherwise just Esc. The permission menu has only its own
+  key line while a mode can be chosen. Dictation hides the ordinary and menu hints, not the steering hint, until the
+  user sends or cancels or something interrupts it. A blocking form (R-YC4WY) prevents prompt sends and hides the send
+  hint. A minimized optional form leaves both alone, including voice auto-send. With the form open Enter is the form's
+  unless focus is in the permission answers (R-N40W8). Require review and explicit Submit for consequential answers.
+  During a steerable turn, show and announce that Enter steers and Ctrl+Enter queues, alongside a Queue button, even
+  when settings fill the strip. With `Steer`, keep the draft if the shown destination changed and require confirmed
   audio support before recording and again before auto-send. Keep the recording for manual submission if the voice
   checks below fail. A child permission request alone blocks voice auto-send but leaves manual starts, steering and
   Queue available. Reserve the single-line `/permission` built-in and require the disclosed choice (R-51AQN). While
@@ -566,16 +568,21 @@ Shift+Enter inserts a line break while Enter sends the editor's text as one prom
 once or queues it, R-ATSYP; while the app is not connected Enter refuses it and keeps the draft). When no slash-command
 menu is drawn, the fallback hint on the prompt strip (there only while the strip has no setting, queued prompt or picked
 command to show, never on a closed or inert surface, and not with a blocking or open form) says Enter sends, which holds
-for immediate send and queueing alike. When shown for a drawn menu, the hint says Esc closes it. Only with a highlight
-does it say what Enter and Tab do. Enter runs that row or holds back as R-51AQN says. On a typed part of a command whose
-menu went away without Escape it opens the menu again and does nothing else, where there is room. While a blocking form
-waits it says so instead (R-YC4WY). Otherwise Enter goes by what the draft is (R-51AQN). A picked row runs. A message
-that came back or was dictated goes to the agent. Typed text that is one line and exactly `/clear`, or `/model`,
-`/effort` or `/permission` with or without a value (trailing spaces aside), runs that command. Send any other text as
-typed, even a built-in's name with a line break (U+2028 and U+2029 included) or with spaces before its slash. A
-completed attachment alone is a prompt for Enter, sent as above. Enter in the editor never answers a permission request,
-even on a second press long after sending. Tab into the answers leaves none selected. Enter there requires a choice made
-with Up or Down (R-N40W8).
+for immediate send and queueing alike. The strip shows no hint while a menu is drawn.
+
+A drawn menu shows its own hint in a non-scrolling foot, whatever the strip holds, where there is room for it and one
+whole row (R-51AQN). It says Esc closes the menu, and only with a highlight what Enter and Tab do. The permission menu
+has no foot hint. It keeps its own line of keys while a mode can be chosen.
+
+Enter runs the highlighted row or holds back as R-51AQN says. On a typed part of a command whose menu went away without
+Escape it opens the menu again and does nothing else, where there is room. While a blocking form waits it says so
+instead (R-YC4WY). Otherwise Enter goes by what the draft is (R-51AQN). A picked row runs. A message that came back or
+was dictated goes to the agent. Typed text that is one line and exactly `/clear`, or `/model`, `/effort` or
+`/permission` with or without a value (trailing spaces aside), runs that command. Send any other text as typed, even a
+built-in's name with a line break (U+2028 and U+2029 included) or with spaces before its slash. A completed attachment
+alone is a prompt for Enter, sent as above. Enter in the editor never answers a permission request, even on a second
+press long after sending. Tab into the answers leaves none selected. Enter there requires a choice made with Up or Down
+(R-N40W8).
 
 From when the microphone opens until the user sends or cancels, or something interrupts it, show neither the ordinary
 nor the menu hint, visibly or to assistive technology: Escape then cancels the dictation (R-Y35VV). The steering hint
@@ -600,6 +607,8 @@ Shift+Enter breaks a line in a plain text field or write-in. An optional questio
 there, Enter, Queue, the slash menu and its shortcuts keep their ordinary meanings.
 
 enforced_by: test:crates/gui/farhelm-gui/src/direct_agent/tests/slash_menu.rs::permission_reopens_before_consent,
+test:tests/slash_menu.rs::a_full_strip_leaves_the_menus_keys_visible,
+test:tests/slash_menu.rs::permission_never_repeats_the_menus_keys,
 test:tests.rs::replace_keeps_the_draft_copyable_without_sending_or_stopping,
 test:tests/questions.rs::a_waiting_form_holds_back_a_prompt_and_a_clear,
 test:tests/draft_kind.rs::enter_requests_choices_even_after_escape,
@@ -970,7 +979,7 @@ or key hint. While the draft is a picked command and the menu isn't drawn, a pil
 a label naming the owner, command and any choice, e.g. `Farhelm /model Pro`. The strip's accessible name keeps all of
 it. Show no key hint beside a pill. The known session agent follows any pill even without settings, then the available
 settings follow and a thin rule runs from them to the right edge or, when prompts are queued, to `N queued`. With no
-pill, setting or queued prompt, the key hint (R-P8XKC) takes the settings' place.
+pill, setting, queued prompt or drawn menu, the ordinary key hint (R-P8XKC) takes the settings' place.
 
 Read Model and Effort together from session metadata, taking a pending pick first, then an unverified attempt, then
 current settings. Use choice labels where available, otherwise the exact IDs. Omit Effort if the selected model has none
@@ -1015,6 +1024,7 @@ the answers joined with `·` for several, or `Question declined`, `Question dism
 sent and what was skipped, and for a form nobody answered only its message.
 
 enforced_by: test:tests/work.rs::a_running_command_previews_the_latest_output_until_it_succeeds,
+test:tests/slash_menu.rs::a_full_strip_leaves_the_menus_keys_visible,
 test:transcript.rs::failed_and_cancelled_commands_preview_the_end_unless_refused,
 test:transcript.rs::a_command_finishing_keeps_the_body_as_the_toggle_changes_ends,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::reboot_queue_survives_leaving_the_session,

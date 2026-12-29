@@ -4,7 +4,7 @@
 use super::*;
 use crate::direct_agent::slash::{self, Builtin, Entry};
 use crate::direct_agent::view::{
-    PICK_WITHDRAWN_TEXT, SLASH_KEYS_TEXT, question_dock::QUESTION_FIRST_TEXT,
+    MENU_HINT_ID, PICK_WITHDRAWN_TEXT, SLASH_KEYS_TEXT, question_dock::QUESTION_FIRST_TEXT,
 };
 
 /// Leave settings off the strip so the editor's key hint is observable too.
@@ -1582,7 +1582,7 @@ fn a_withdrawn_default_keeps_the_fragment_and_files(cx: &mut TestAppContext) {
 fn reopen_over_withdrawn_clear(h: &mut Harness<'_>, remaining: SessionMeta) {
     h.open_menu(commands(&["clear"]), "/cl");
     assert_eq!(
-        test_support::label(h.cx, HINT_ID).as_deref(),
+        test_support::label(h.cx, MENU_HINT_ID).as_deref(),
         Some(SLASH_KEYS_TEXT)
     );
     keys(h.cx, "down");
@@ -1599,6 +1599,266 @@ fn reopen_over_withdrawn_clear(h: &mut Harness<'_>, remaining: SessionMeta) {
     assert_eq!(h.highlighted(), None);
 }
 
+/// An agent that reports its settings used to leave no room for the menu's keys. Even with
+/// queued prompts, the settings and count stay on the strip and the menu shows its own keys.
+#[test]
+fn a_full_strip_leaves_the_menus_keys_visible() {
+    use crate::direct_agent::view::prompt_strip::QUEUED_ID;
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        h.attach(advertising(
+            holding(snapshot(vec![], turn_one(), vec![]), &["waiting"]),
+            settings(),
+        ));
+        h.choose();
+        assert!(h.editor_focused());
+        h.type_in("/");
+        h.present();
+        assert_eq!(h.settings_shown().len(), 3);
+        assert_eq!(h.only_line(QUEUED_ID).text.as_ref(), "1 queued");
+        assert!(!h.has_element(HINT_ID));
+        assert!(h.highlighted().is_some());
+        assert_eq!(
+            test_support::label(h.cx, MENU_HINT_ID).as_deref(),
+            Some(SLASH_KEYS_TEXT)
+        );
+        let keys = h.only_line(MENU_HINT_ID);
+        assert_eq!(keys.text.as_ref(), SLASH_KEYS_TEXT);
+        assert!(keys.visible_bounds.top() >= h.element_bounds(slash::MENU_ID).bottom());
+        assert_eq!(keys.visible_bounds.size, keys.bounds.size);
+    });
+}
+
+/// A permission offer has stricter activation rules. Only its own line may advertise keys,
+/// and while the modes are unavailable even that line must be absent.
+#[test]
+fn permission_never_repeats_the_menus_keys() {
+    for available in [true, false] {
+        crate::launcher::view_tests::with_real_text_system(|cx| {
+            let mut h = harness(cx);
+            let mut meta = live_permission();
+            if !available {
+                let offer = meta.permissions.as_mut().unwrap();
+                offer.binding = None;
+                offer.unavailable = Some("Wait for the current turn.".into());
+            }
+            h.open_menu(meta, "/permission Full access");
+            assert!(h.has_element("direct-agent-pick-note"));
+            assert_eq!(h.has_element("permission-keys"), available);
+            assert!(!h.has_element(MENU_HINT_ID));
+            assert!(!h.has_element(HINT_ID));
+        });
+    }
+}
+
+/// Compact panes lose some editor padding. Measure after that change so we can vary just
+/// the room above the menu anchor, independent of how many settings are on the strip.
+fn below_menu(h: &mut Harness<'_>) -> f32 {
+    let compact = PANE.1 - menu_room(h) + 90.;
+    h.resize(compact);
+    compact - menu_room(h)
+}
+
+/// Check the premise against the pane's actual placement, including the window's title bar.
+fn menu_room(h: &mut Harness<'_>) -> f32 {
+    let anchor = test_support::bounds(h.cx, slash::ANCHOR_ID);
+    let area =
+        h.cx.update(|window, _| crate::desktop::linux_title_bar::content_area(window));
+    f32::from(crate::layers::room_above_in(anchor, area))
+}
+
+/// The foot must never push the selected row out of Enter's reach. Check actual clearance
+/// at both cutoffs, including the first height at which the foot and row fit together.
+#[test]
+fn the_menu_foot_leaves_room_for_a_whole_row() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        h.open_menu(settings(), "/model ");
+        let row = choice_row("neon");
+        assert_eq!(
+            h.read(|v, _| v.presented_highlight("/model ")),
+            Some(row.clone())
+        );
+        let below = below_menu(&mut h);
+        let minimum = slash::MENU_MIN_ROOM;
+        let both = minimum + slash::MENU_FOOT_HEIGHT;
+        for height in [minimum, both - 1., both] {
+            h.resize(below + height);
+            h.present();
+            assert_eq!(menu_room(&mut h), height);
+            let list = h.element_bounds(slash::MENU_ID);
+            let choice = h.element_bounds(&row);
+            assert!(
+                choice.top() >= list.top() && choice.bottom() <= list.bottom(),
+                "{choice:?} in {list:?}"
+            );
+            assert!(
+                h.read(|v, _| v.presented_in_view("/model "))
+                    .unwrap()
+                    .contains(&row)
+            );
+            assert_eq!(h.has_element(MENU_HINT_ID), height == both);
+            assert_eq!(h.has_element(slash::MENU_MORE_ID), height == both);
+            assert!(!h.has_element(HINT_ID));
+        }
+    });
+}
+
+/// Giving up the keys and count buys nothing when even the entire menu can't show the
+/// restoring /clear in full. The ordinary commands beside it still have room for both.
+#[test]
+fn an_oversized_restore_keeps_the_foot_for_other_commands() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        let mut meta = live_permission();
+        let offer = meta.permissions.as_mut().unwrap();
+        offer.current = Some("read-only".into());
+        offer.choices[0].name = "Full access to every folder on this machine ".repeat(5);
+        offer.restore_on_clear = Some(offer.choices[0].clone());
+        h.open_menu(meta, "/");
+        let room = slash::MENU_MIN_ROOM + slash::MENU_FOOT_HEIGHT;
+        let below = below_menu(&mut h);
+        h.resize(below + room);
+        h.present();
+        assert_eq!(menu_room(&mut h), room);
+        assert!(h.element_bounds("direct-agent-slash-clear").size.height > px(room));
+        assert!(
+            h.element_bounds("direct-agent-slash-model").size.height
+                <= px(slash::MENU_MIN_ROOM - 2.)
+        );
+        assert!(h.has_element(MENU_HINT_ID));
+        assert!(h.has_element(slash::MENU_MORE_ID));
+    });
+}
+
+/// Enter must see the whole permission disclosure before acting. When the room would take
+/// a compact row and a foot but only the disclosure, the foot must give way to the disclosure.
+#[test]
+fn the_foot_cannot_displace_a_permission_disclosure() {
+    for draft in ["/permission Full access", "/clear"] {
+        crate::launcher::view_tests::with_real_text_system(|cx| {
+            let mut h = harness(cx);
+            let mut meta = live_permission();
+            if draft == "/clear" {
+                let offer = meta.permissions.as_mut().unwrap();
+                offer.current = Some("read-only".into());
+                offer.choices[0].name = "Full access to every folder on this machine".into();
+                offer.restore_on_clear = Some(offer.choices[0].clone());
+            }
+            h.open_menu(meta, draft);
+            let row = h.read(|v, _| v.presented_highlight(draft)).unwrap();
+            let height = f32::from(h.element_bounds(&row).size.height);
+            let room = (height + 4.).max(slash::MENU_MIN_ROOM + slash::MENU_FOOT_HEIGHT);
+            assert!(
+                height + slash::MENU_FOOT_HEIGHT > room,
+                "{draft} row must wrap"
+            );
+            let below = below_menu(&mut h);
+            h.resize(below + room);
+            h.present();
+            assert_eq!(menu_room(&mut h), room);
+            assert!(h.element_bounds(slash::MENU_ID).size.height >= px(height));
+            assert!(!h.has_element(MENU_HINT_ID));
+
+            // The heading can leave the row partly below the fold. The first Enter in
+            // that case may only scroll. A second one must work once the row is visible.
+            h.menu_stands_still();
+            if !h
+                .read(|v, _| v.presented_in_view(draft))
+                .unwrap()
+                .contains(&row)
+            {
+                keys(h.cx, "enter");
+                h.present();
+                h.menu_stands_still();
+                assert!(h.helm.commands().is_empty());
+            }
+            assert!(
+                h.read(|v, _| v.presented_in_view(draft))
+                    .unwrap()
+                    .contains(&row)
+            );
+            assert!(h.editor_focused());
+            keys(h.cx, "enter");
+            let (_, body) = test_support::one_command(
+                &mut h.helm,
+                farhelm_helm_client::Method::Post,
+                "/api/sessions/s1/permissions",
+            );
+            if draft == "/clear" {
+                assert_eq!(body["target"], "restore_on_clear");
+            } else {
+                assert_eq!(body["target"]["choose"], "native");
+            }
+        });
+    }
+}
+
+/// A fixed total would keep saying there was more even after the last row came into view.
+/// Check the painted count against the commands below the fold and reach the end by wheel and keyboard.
+#[test]
+fn the_menu_counts_down_to_the_last_line() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        h.thirty_commands_listed();
+        let hint = h.element_bounds(MENU_HINT_ID);
+        let list = h.element_bounds(slash::MENU_ID);
+        let last = "direct-agent-slash-command-clcmd29";
+        assert!(h.element_bounds(last).bottom() > list.bottom());
+        let count = |h: &mut Harness<'_>| {
+            let line = h.only_line(slash::MENU_MORE_ID);
+            assert!(line.visible_bounds.top() >= list.bottom());
+            assert!(line.visible_bounds.left() > hint.right());
+            let count = line
+                .text
+                .strip_suffix(" more lines")
+                .unwrap()
+                .parse::<usize>()
+                .unwrap();
+            assert_eq!(
+                test_support::label(h.cx, slash::MENU_MORE_ID),
+                Some(format!("Commands: {count} more lines"))
+            );
+            // All commands are one line. Allow for a section heading at the boundary.
+            let below = test_support::frame(h.cx)
+                .iter()
+                .filter(|node| {
+                    node.role == Some(gpui::Role::ListBoxOption)
+                        && node.bounds.bottom() > list.bottom() + px(1.)
+                })
+                .count();
+            assert!(
+                count.abs_diff(below) <= 1,
+                "{count} lines for {below} commands"
+            );
+            count
+        };
+        let before = count(&mut h);
+        h.wheel_menu(-100.);
+        h.present();
+        let after = count(&mut h);
+        assert!(after > 0 && after < before, "{before} then {after}");
+        h.wheel_menu(-5000.);
+        h.present();
+        let row = h.element_bounds(last);
+        assert!(row.top() >= list.top() && row.bottom() <= list.bottom());
+        assert!(!h.has_element(slash::MENU_MORE_ID));
+        assert_eq!(h.element_bounds(slash::MENU_ID), list);
+        assert_eq!(h.element_bounds(MENU_HINT_ID).origin, hint.origin);
+
+        // Up wraps to the last row but can leave the list's bottom padding offscreen.
+        h.wheel_menu(5000.);
+        h.present();
+        assert!(h.has_element(slash::MENU_MORE_ID));
+        assert!(h.editor_focused());
+        keys(h.cx, "up");
+        h.present();
+        let row = h.element_bounds(last);
+        assert!(row.top() >= list.top() && row.bottom() <= list.bottom());
+        assert!(!h.has_element(slash::MENU_MORE_ID));
+    });
+}
+
 /// With no highlight, the hint should offer Escape and leave out Enter and Tab.
 /// Otherwise the user could expect those keys to act on the visible namesake.
 #[gpui::test]
@@ -1606,7 +1866,7 @@ fn the_key_hint_offers_only_escape_without_a_highlight(cx: &mut TestAppContext) 
     let mut h = harness(cx);
     reopen_over_withdrawn_clear(&mut h, SessionMeta::default());
     assert_eq!(
-        test_support::label(h.cx, HINT_ID).as_deref(),
+        test_support::label(h.cx, MENU_HINT_ID).as_deref(),
         Some("Esc closes")
     );
 }
@@ -2146,7 +2406,7 @@ fn the_last_committed_rows_stay_while_the_filter_is_composed(cx: &mut TestAppCon
     assert_eq!(h.draft_text(), "/cl");
     assert_eq!(h.menu_rows(), before);
     assert_eq!(
-        test_support::label(h.cx, HINT_ID).as_deref(),
+        test_support::label(h.cx, MENU_HINT_ID).as_deref(),
         Some("Esc closes")
     );
     h.menu_stands_still();
@@ -2158,7 +2418,7 @@ fn the_last_committed_rows_stay_while_the_filter_is_composed(cx: &mut TestAppCon
     assert!(!h.cx.update(|window, cx| editor.is_composing(window, cx)));
     assert_eq!(h.menu_rows(), ["/clear — Start a new conversation"]);
     assert_eq!(
-        test_support::label(h.cx, HINT_ID).as_deref(),
+        test_support::label(h.cx, MENU_HINT_ID).as_deref(),
         Some(SLASH_KEYS_TEXT)
     );
     keys(h.cx, "enter");
@@ -2183,7 +2443,7 @@ fn a_relisted_pick_waits_while_the_menu_has_no_highlight(cx: &mut TestAppContext
     assert_eq!(h.menu_rows(), ["/clear — Start a new conversation"]);
     assert_eq!(h.highlighted(), None);
     assert_eq!(
-        test_support::label(h.cx, HINT_ID).as_deref(),
+        test_support::label(h.cx, MENU_HINT_ID).as_deref(),
         Some("Esc closes")
     );
     keys(h.cx, "enter");

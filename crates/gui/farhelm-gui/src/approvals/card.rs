@@ -38,8 +38,8 @@ use super::region::{BarWatch, bar_tracker};
 use crate::actions::FOCUS_APPROVAL_SHORTCUT_NAME;
 use crate::assets;
 use crate::components::{
-    Button, HoverHelp, More, Ring, ScrollBox, StatusMark, Tier, copy_button, key_chip, more_mark,
-    rows_below, scroll_handle, scroll_stop_on_axis, units,
+    Button, HoverHelp, More, MoreBelow, Ring, ScrollBox, StatusMark, Tier, copy_button, key_chip,
+    more_mark, scroll_handle, scroll_stop_on_axis, units,
 };
 use crate::focus;
 use crate::host_text::{self, HostSentence, HostText};
@@ -324,10 +324,7 @@ pub fn card(card: &Card, state: &CardState, on_answer: OnAnswer, cx: &App) -> An
                 .flex()
                 .flex_col()
                 .flex_none()
-                .child(MoreBelow {
-                    id: id("more"),
-                    body: state.body_scroll.clone(),
-                })
+                .child(overflow_line(id("more"), state, palette))
                 .children(card.stop_tab_summary.as_ref().map(|summary| {
                     stop_summary(
                         id("stop-tab-summary"),
@@ -1065,41 +1062,25 @@ const MORE_BELOW_HEIGHT: gpui::Pixels = px(19.);
 /// The body's rows have different heights, so the number counts lines of the card's text and is approximate. It is
 /// never zero while more than a pixel is hidden. In a window where the region scrolls as a whole, the body has its full
 /// height and the line stays blank: the answers then come after all of the card's text (R-AVDHZ).
-#[derive(IntoElement)]
-struct MoreBelow {
+fn overflow_line(
     id: SharedString,
-    /// The body's scroll state, or `None` for a card nothing scrolls (tests, screenshot scenes).
-    body: Option<ScrollHandle>,
-}
-
-impl RenderOnce for MoreBelow {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let row = window.pixel_snap(BODY_LINE);
-        let lines = move |body: &ScrollHandle| rows_below(body, px(0.), row);
-        let hidden = self.body.as_ref().map_or(0, lines);
-        let mark = more_mark(
-            self.id,
-            "Request",
-            More::Lines(hidden),
-            theme::palette(cx).fg_0,
-        );
-        div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .justify_center()
-            .h(MORE_BELOW_HEIGHT)
-            .children(mark)
-            .when_some(self.body, |line, body| {
-                // Laid out after the body, so its handle already holds this frame's extent here. The listener runs with
-                // the line blank too, which is when it has to notice that there is something to say.
-                line.on_children_prepainted(move |_, window, cx| {
-                    if lines(&body) != hidden {
-                        window.defer(cx, |window, _| window.refresh());
-                    }
-                })
-            })
-    }
+    state: &CardState,
+    palette: &Palette,
+) -> impl IntoElement + use<> {
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .h(MORE_BELOW_HEIGHT)
+        .children(state.body_scroll.clone().map(|scroll| MoreBelow {
+            id,
+            of: "Request",
+            scroll,
+            trailing: px(0.),
+            row: BODY_LINE,
+            ink: palette.fg_0,
+        }))
 }
 
 /// Repeat the live consequence beside the answers because the user can scroll the original tab

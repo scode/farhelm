@@ -79,9 +79,11 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window, div, px,
 };
 
-use super::view::{ASK_GUARD, DirectAgentView};
+use super::view::{ASK_GUARD, DirectAgentView, MENU_HINT_ID, SLASH_KEYS_TEXT};
 use crate::assets::Icon;
-use crate::components::{HoverHelp, OptionRow, Role, Vertical, command_glyph, option_heading};
+use crate::components::{
+    HoverHelp, MoreBelow, OptionRow, Role, Vertical, command_glyph, option_heading,
+};
 use crate::drafts::Kept;
 use crate::focus::Mark;
 use crate::harness;
@@ -93,8 +95,9 @@ use crate::theme::{self, Palette, Token, metrics};
 
 // ---- Words and ids -------------------------------------------------------------------------------------------------
 
-/// The open menu's surface, which tests find it by.
+/// The scrolling part of the open menu. Only rows inside this viewport count as visible for activation.
 pub(crate) const MENU_ID: &str = "direct-agent-slash";
+pub(super) const MENU_MORE_ID: &str = "direct-agent-slash-more";
 
 /// The element the menu is anchored above: the activity line, the ask bar and the prompt editor together, so the menu
 /// never covers a waiting request (R-N40W8) or what the agent is doing.
@@ -111,7 +114,7 @@ const MENU_LABEL: &str = "Commands";
 /// (R-MH2DV, R-44AXK). Long rows are cut at the edge.
 const MENU_WIDTH: f32 = 460.;
 
-/// The list's height cap, past which it scrolls: the launcher's floating lists' 260 pixels. Lower still where the room
+/// The menu's height cap, foot included: the launcher's floating lists' 260 pixels. Lower still where the room
 /// above the anchor is less: the layer manager caps the layer to that room as it places it
 /// ([`Anchor::capped_to_room_above`]), and the list shrinks and scrolls.
 const MENU_MAX_HEIGHT: f32 = 260.;
@@ -124,9 +127,15 @@ const MENU_MAX_HEIGHT: f32 = 260.;
 /// drawn one. Only Escape dismisses a pick the user hasn't written into the draft.
 pub(crate) const MENU_MIN_ROOM: f32 = 44.;
 
+/// Reserve this much outside the scroller only when a whole row will still fit (R-51AQN).
+pub(super) const MENU_FOOT_HEIGHT: f32 = 24.;
+
 /// The list's padding and the gap between rows, the launcher's floating lists'.
 const MENU_PAD: f32 = 6.;
 const ROW_GAP: f32 = 2.;
+
+/// Permission choices can span several lines. Count the detail lines at the same pitch we draw them.
+const PERMISSION_LINE: Pixels = px(17.);
 
 /// The width a row's text is cut to: the menu's, less the surface's and a compact row's borders and padding and the
 /// list's padding.
@@ -1398,7 +1407,7 @@ impl Entry {
                 .min_w_0()
                 .flex_none()
                 .text_size(px(12.))
-                .line_height(px(17.))
+                .line_height(PERMISSION_LINE)
                 .child(
                     div()
                         .flex()
@@ -1786,8 +1795,8 @@ impl Shown {
     /// Scroll by child, since section headers take space but never a highlight.
     fn reveal(&self, scroll: &ScrollHandle) {
         if let Some(index) = self.highlighted.map(Highlight::index) {
-            // At the last option reveal as much of the footer as fits.
-            // GPUI clamps to the end of the list. Targeting the footer
+            // At the last option reveal as much of the note as fits.
+            // GPUI clamps to the end of the list. Targeting the note
             // itself could scroll the selected option off a short pane.
             if self.note.is_some() && index + 1 == self.entries.len() {
                 scroll.scroll_to_top_of_item(self.children[index]);
@@ -1953,7 +1962,7 @@ impl Slash {
         let mark = Mark::take(cx);
         let frames = Rc::new(MenuFrames::default());
         let view = cx.weak_entity();
-        let menu = cx.new(|cx| SlashMenu::new(view.clone(), frames.clone(), cx));
+        let menu = cx.new(|cx| SlashMenu::new(view.clone(), frames.clone(), anchor.clone(), cx));
         let container = cx.focus_handle();
         // Escape alone calls this hook. Save before a session switch can drop the view.
         let hook: DismissHook = Rc::new(move |_, cx| {
@@ -2346,6 +2355,8 @@ pub(crate) struct DrawnIn {
 pub(crate) struct SlashMenu {
     view: WeakEntity<DirectAgentView>,
     frames: Rc<MenuFrames>,
+    /// Use the layer's own anchor so both make the room decision against the same frame.
+    anchor: Anchor,
     _redraw: Option<Subscription>,
 }
 
@@ -2353,6 +2364,7 @@ impl SlashMenu {
     fn new(
         view: WeakEntity<DirectAgentView>,
         frames: Rc<MenuFrames>,
+        anchor: Anchor,
         cx: &mut Context<Self>,
     ) -> Self {
         let redraw = view
@@ -2361,6 +2373,7 @@ impl SlashMenu {
         Self {
             view,
             frames,
+            anchor,
             _redraw: redraw,
         }
     }
@@ -2465,10 +2478,30 @@ impl Render for SlashMenu {
         // The editor still has focus here, so Escape would discard the speech instead of closing the menu (R-P8XKC).
         let dictating = crate::voice::controller::active(cx);
         let palette = theme::palette(cx);
-        let surface = layers::surface(cx).on_children_prepainted(self.recorder(shown.clone()));
-        // Where not one row fits above the anchor the layer manager draws none of this ([`MENU_MIN_ROOM`]); where it
-        // fits, it caps the height to the room. Both against the frame being drawn, so nothing here measures.
-        let list = surface
+        // Capped popovers lay out during prepaint, when the anchor already has this frame's bounds.
+        // Measuring the list would let the foot change its own eligibility.
+        let cap = px(if permission { 460. } else { MENU_MAX_HEIGHT });
+        let padding = px(if permission { 12. } else { MENU_PAD });
+        let available = self.anchor.room_above(window).unwrap_or_default().min(cap);
+        let mut can_reserve_foot = available >= px(MENU_MIN_ROOM + MENU_FOOT_HEIGHT);
+        let mut row_fits_with_foot = false;
+        let mut compact_pitch = None;
+        let surface = layers::surface(cx)
+            .flex()
+            .flex_col()
+            .when(permission, |el| {
+                el.ml(px(8.))
+                    .rounded(px(8.))
+                    .when(palette.dark, |el| el.bg(theme::color(palette.bg_1)))
+            })
+            .w(menu_width)
+            .max_h(cap)
+            .flex_shrink_1()
+            .min_h_0();
+        // Only the list shrinks. Its children still match child_indexes, and the recorder sees the
+        // actual viewport after the fixed foot has taken its share of the height cap.
+        let list = div()
+            .on_children_prepainted(self.recorder(shown.clone()))
             .id(MENU_ID)
             .debug_selector(|| MENU_ID.into())
             .role(Role::ListBox)
@@ -2476,17 +2509,7 @@ impl Render for SlashMenu {
             .flex()
             .flex_col()
             .gap(px(ROW_GAP))
-            .p(px(if permission { 12. } else { MENU_PAD }))
-            .when(permission, |el| {
-                el.ml(px(8.))
-                    .rounded(px(8.))
-                    .when(palette.dark, |el| el.bg(theme::color(palette.bg_1)))
-            })
-            .w(menu_width)
-            .max_h(px(if permission { 460. } else { MENU_MAX_HEIGHT }))
-            // Shrinkable below its rows' height, so the layer manager's cap to the room above the anchor
-            // (`Anchor::capped_to_room_above`) shortens the list, which then scrolls, rather than being cut off. The
-            // cap clips nothing outside this surface, so its drop shadow is drawn at every height.
+            .p(padding)
             .flex_shrink(1.)
             .min_h(px(0.))
             .overflow_y_scroll()
@@ -2538,7 +2561,7 @@ impl Render for SlashMenu {
                 children.push(heading(origin, agent, palette));
             }
             let selected = Some(index) == shown.highlighted.map(Highlight::index);
-            children.push(
+            let option = || {
                 row(
                     entry.clone(),
                     selected,
@@ -2547,8 +2570,42 @@ impl Render for SlashMenu {
                     &self.view,
                     command_width,
                 )
-                .into_any_element(),
-            );
+            };
+            // Enter and clicks require a permission disclosure in full, even on a restoring /clear.
+            // Size each such row in isolation at the list's inner width. Its wrapping is independent
+            // of the foot, and checking every disclosure keeps the viewport steady as the highlight moves.
+            // One ordinary option gives us the pitch for all the single-line commands and choices.
+            let disclosure = permission || matches!(entry, Entry::Restore(_));
+            if can_reserve_foot && (disclosure || compact_pitch.is_none()) {
+                let borders = px(2.);
+                let width = (menu_width - padding * 2. - borders).max(px(0.));
+                let height = div()
+                    .w(width)
+                    .text_size(metrics::TEXT_MD)
+                    .child(option())
+                    .into_any_element()
+                    .layout_as_root(
+                        gpui::size(
+                            gpui::AvailableSpace::Definite(width),
+                            gpui::AvailableSpace::MaxContent,
+                        ),
+                        window,
+                        cx,
+                    )
+                    .height;
+                // Give the disclosure priority only if those extra pixels make it fit.
+                // A taller /clear would otherwise hide the keys for every other command.
+                let row = height + borders;
+                if row + px(MENU_FOOT_HEIGHT) <= available {
+                    row_fits_with_foot = true;
+                } else if disclosure && row <= available {
+                    can_reserve_foot = false;
+                }
+                if !disclosure {
+                    compact_pitch = Some(height + px(ROW_GAP));
+                }
+            }
+            children.push(option().into_any_element());
         }
         // Keep the note inside the scrollable list so even the shortest popover still has room for a row.
         // It follows all the options, leaving their child indexes and the keyboard walk unchanged.
@@ -2591,8 +2648,59 @@ impl Render for SlashMenu {
                     .into_any_element(),
             );
         }
-        list.children(children).into_any_element()
+        surface
+            .child(list.children(children))
+            .when(can_reserve_foot && row_fits_with_foot, |surface| {
+                let hint = (!permission && !dictating).then_some(if shown.selected().is_some() {
+                    SLASH_KEYS_TEXT
+                } else {
+                    "Esc closes"
+                });
+                let more = MoreBelow {
+                    id: MENU_MORE_ID.into(),
+                    of: MENU_LABEL,
+                    scroll: self.frames.scroll.clone(),
+                    trailing: padding,
+                    row: compact_pitch.unwrap_or(PERMISSION_LINE),
+                    ink: palette.fg_0,
+                };
+                surface.child(menu_foot(hint, more, palette))
+            })
+            .into_any_element()
     }
+}
+
+/// Keep the count at the right edge even while dictation or the permission menu suppresses the hint.
+/// Both can leave the line blank, but neither should shift a command under the pointer.
+fn menu_foot(
+    hint: Option<&'static str>,
+    more: MoreBelow,
+    palette: &Palette,
+) -> impl IntoElement + use<> {
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .h(px(MENU_FOOT_HEIGHT))
+        .px(px(10.))
+        .gap(px(6.))
+        .text_size(metrics::TEXT_SM)
+        .text_color(theme::color(palette.fg_dim))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .children(hint.map(|words| {
+                    div()
+                        .id(MENU_HINT_ID)
+                        .role(Role::Label)
+                        .aria_label(words)
+                        .truncate()
+                        .child(words)
+                })),
+        )
+        .child(more)
 }
 
 /// The element id of `entry`'s row: the thing it shows, never its position (R-SAMRN), so its hover help follows it as
