@@ -147,15 +147,15 @@ session-creation and agent-cli-launch parts cover launching them. Their alerts a
   under the pointer by a reveal or toggle, or by opening or closing any other drawer, a work group or an inner
   exploration group, waits for pointer movement (whole-target and fold rules in detail). Keep an unfinished or
   unsupported inline `[label](target)` literal, including the path. Copying gives what the surface shows, except that a
-  folded row that doesn't fit the pane copies its whole line, counts and status with long paths still shortened, and a
-  folded or narrowed work-group header its full untruncated summary row with displayed timing (never hidden bodies).
-  While a folded row doesn't fit, its counts and status included, its links do nothing. In a table (R-PW8TS), copy the
-  displayed spelling across all columns, including those outside the viewport. Separate explicit cells with tabs and
-  rows with newlines. Keep explicit empties, omit implicit trailing cells, syntax, padding and wraps, and copy a surplus
-  line as one escaped literal line. Selection keeps stats and visible times. Copy table takes the completed table
-  including headings without reply metadata. Neither includes a destination hidden behind a closed label. Only fully
-  visible table targets act. A link moved under the pointer by table layout or panning waits for pointer movement too.
-  Retire stale links and selections on a rewrite.
+  reply's age is left out, a folded row that doesn't fit the pane copies its whole line, counts and status with long
+  paths still shortened, and a folded or narrowed work-group header its full untruncated summary row with displayed
+  timing (never hidden bodies). While a folded row doesn't fit, its counts and status included, its links do nothing. In
+  a table (R-PW8TS), copy the displayed spelling across all columns, including those outside the viewport. Separate
+  explicit cells with tabs and rows with newlines. Keep explicit empties, omit implicit trailing cells, syntax, padding
+  and wraps, and copy a surplus line as one escaped literal line. Selection keeps stats and visible times other than a
+  reply's age. Copy table takes the completed table including headings without reply metadata. Neither includes a
+  destination hidden behind a closed label. Only fully visible table targets act. A link moved under the pointer by
+  table layout or panning waits for pointer movement too. Retire stale links and selections on a rewrite.
 - R-PW8TS: Only assistant replies render pipe tables. Require a complete matching header and delimiter in one quote
   context outside code, never joining across blocks or gaps. A table indented by four or more columns needs the same
   indentation on every line, and is drawn that far in (limit in detail). Keep streaming tails visible, absent trailing
@@ -1022,13 +1022,14 @@ Clicking any other differing label with or without modifiers opens the line, sho
 This leaves qualifying web labels and any addresses already revealed beside them alone. Clicking the line again anywhere
 but on a live link closes it, subject to the clipping rules below. The line stays open through updates and reattachment.
 A growing line takes the fold of its new text, closed by default. Revealing an address or toggling a line, drawer
-(including its `… N more lines` with or without a `shortened` or `partial` label) or group can bring a link under the
-pointer. That link waits for pointer movement before a click can act. The same goes for a link that a table's layout or
-panning moved there. In a table, only links, labels and shortened paths that are fully visible act. Clicking a link that
-is cut off there, including a qualifying web label, does nothing, not even close its line. A cut-off label or shortened
-path doesn't open its line, but a click on a cut-off toggle label still closes an open one. Assistive technology gets
-the full target once with the label, even before a reveal or hover. A web address or path shown in full follows the
-rules below. A `file://` address never opens, and Farhelm never treats it as the same file as a path.
+(including its `… N more lines` or `… N earlier lines`, with or without a `shortened` or `partial` label) or group can
+bring a link under the pointer. That link waits for pointer movement before a click can act. The same goes for a link
+that a table's layout or panning moved there. In a table, only links, labels and shortened paths that are fully visible
+act. Clicking a link that is cut off there, including a qualifying web label, does nothing, not even close its line. A
+cut-off label or shortened path doesn't open its line, but a click on a cut-off toggle label still closes an open one.
+Assistive technology gets the full target once with the label, even before a reveal or hover. A web address or path
+shown in full follows the rules below. A `file://` address never opens, and Farhelm never treats it as the same file as
+a path.
 
 A long path in a reply, attachment row or folded tool title keeps its start and its whole file name, with `…` in the
 middle. Resizing the pane leaves that spelling alone. Clicking it with or without modifiers reveals the full line just
@@ -1052,11 +1053,13 @@ A copy always holds escaped text (R-07RYQ), including the part of a folded row b
 
 In a table (R-PW8TS), copy the displayed spelling across all columns, including those outside the viewport. Separate
 explicit cells with tabs and rows with newlines. Keep explicit empties, omit implicit trailing cells, syntax, padding
-and wraps, and copy a surplus line as one escaped literal line. Selection keeps stats and visible times. Copy table
-takes the completed table including headings without reply metadata. Neither includes a destination hidden behind a
-closed label.
+and wraps, and copy a surplus line as one escaped literal line. Selection keeps stats and visible times other than a
+reply's age. Copy table takes the completed table including headings without reply metadata. Neither includes a
+destination hidden behind a closed label.
 
 enforced_by:
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_table_at_the_start_of_a_reply_copies_without_its_age,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/work.rs::opening_earlier_lines_holds_back_the_link_under_the_pointer,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::markdown_spans_are_drawn_without_markers_and_still_escaped,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/tables.rs::a_replacement_retires_link_presses_and_copy_ranges,
 test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::brackets_without_a_destination_keep_their_formatting,

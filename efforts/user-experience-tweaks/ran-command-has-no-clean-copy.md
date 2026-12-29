@@ -24,8 +24,8 @@ row.
 
 Suggested bucket: `other`. It costs a small edit each time and nothing is lost. Confidence: confirmed from source.
 
-Possible cover: R-NZ6AQ says a copy joins each row's sentence "plus its stat and visible timing". It gives no reason.
-`copied-reply-carries-its-age` from the same review is about replies, where nothing is added in front.
+Possible cover: R-NZ6AQ says a copy holds the displayed sentences with their stats and visible times. It gives no
+reason. Only a reply's age is left out of a copy.
 
 This came from the whole-product user-experience review of the reviewed commit. It rests on reading source and spec;
 nothing was run. The code concerned is unchanged on main at `f3cacd97a`.

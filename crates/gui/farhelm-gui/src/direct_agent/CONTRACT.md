@@ -110,15 +110,16 @@ part's; how the surface keeps them is in `INTERNALS.md`.
   precedence over Failed and exclusion from failure count while rejection evidence survives). Thoughts and recordings in
   prompts (R-MQKCY) start folded. A completed command without a documented exit status says `exit unknown` and never
   suggests success. Show reported exit codes. Show each patch's status, operation, paths and supplied changes, including
-  hunk context. Count changed lines. Click to expand or collapse a 12-line preview. A folded row takes one line, cut
-  with `…`, and shows its whole first title line once open. A tool call marked as cut for length (R-BGGMT, R-PS4ZX) says
-  so wherever its counts show. It says `shortened` beside an edit's `+/−` totals from before the cut, `partial` when it
-  lacks those totals, and how many parts were left out. A narrow folded row gives up the counts before it would show
-  them without that word (gap for older saved calls in detail). A turn's start draws no row. Plain replies without work
-  leave no normal footer; a normal stop known to have had neither work nor reply leaves a quiet `Turn complete` row
-  (with compact duration when known) unless a prompt comes right after it. Answered asks leave one line,
-  queued/`sending…` rows show host-queued and in-flight prompts. Show the turn wait with queued prompts, including on
-  reattach while the wait continues. Mark slow take-backs in progress without implying a return or displacing the
+  hunk context. Count changed lines. Click to expand or collapse a 12-line preview, of the last lines for a command that
+  has no result yet, failed or was cancelled and of the first for everything else, refused commands included. A folded
+  row takes one line, cut with `…`, and shows its whole first title line once open. A tool call marked as cut for length
+  (R-BGGMT, R-PS4ZX) says so wherever its counts show. It says `shortened` beside an edit's `+/−` totals from before the
+  cut, `partial` when it lacks those totals, and how many parts were left out. A narrow folded row gives up the counts
+  before it would show them without that word (gap for older saved calls in detail). A turn's start draws no row. Plain
+  replies without work leave no normal footer; a normal stop known to have had neither work nor reply leaves a quiet
+  `Turn complete` row (with compact duration when known) unless a prompt comes right after it. Answered asks leave one
+  line, queued/`sending…` rows show host-queued and in-flight prompts. Show the turn wait with queued prompts, including
+  on reattach while the wait continues. Mark slow take-backs in progress without implying a return or displacing the
   activity line. A refusal of the user's own input stays below a reply or thought still arriving and never splits it.
   Update replies and thoughts in place by item ID. An empty replacement withdraws the item from every surface. Startup
   notices hide on ready/lost, and closed surfaces replace the editor with a calm status line and leave the draft
@@ -807,10 +808,16 @@ usual links and fold choices (R-W4Y0S).
 A thought starts folded from its first chunk to a dim first-line preview with its line count. A folded thought, call or
 group takes one line at every pane width, cut with `…` if needed. A work group's header stays one line when it is open.
 Shorten long paths in a folded tool title first (R-Z6HX9). Every open drawer initially shows up to 12 body lines. Its
-header wraps to show the title's whole first line. Any remaining title lines lead the body and count toward the 12.
-Clicking `… N more lines` (for a cut call, `… N more lines (shortened)` or `… N more lines (partial)`, with `line` for
-one) shows the whole retained body, including paths, output and the changed lines of inline edits (R-BGGMT). The same
-control returns to the preview. Both toggles count as folds for selection and copying (R-NZ6AQ).
+header wraps to show the title's whole first line. Any remaining title lines lead the body. They and the notes about
+shortened content count toward the 12. Each file's note stays below that file, and the omitted parts count comes last. A
+command that has no result yet (also when its agent or turn ended without one), failed or was cancelled shows its last
+12 retained lines, with `… N earlier lines` above them, since how it is going or what went wrong is usually at the end.
+A command the user refused never ran, so like every other drawer it shows the first 12, with `… N more lines` below.
+Either control says `line` for one and adds `(shortened)` or `(partial)` for a cut call. Clicking it shows the whole
+retained body, including paths, output and the changed lines of inline edits (R-BGGMT). `Show last 12 lines` in the same
+place above, or `Show first 12 lines` below, returns to the preview. Which end shows follows the call's current state,
+so it changes when an open command succeeds. That is no new output and keeps the reader's row in place (R-Q76YA). Both
+toggles count as folds for selection and copying (R-NZ6AQ).
 
 A recording starts folded to its line. The `sending…` and queued rows name a prompt as R-MQKCY says and don't open. Take
 the file name from the last component of its host path in every state. Only a local copy keeps the original chip name
@@ -1007,7 +1014,10 @@ the answers joined with `·` for several, or `Question declined`, `Question dism
 `Question withdrawn, no answer sent` with the question. Opened, it lists every field with all of its options, what was
 sent and what was skipped, and for a form nobody answered only its message.
 
-enforced_by: test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::reboot_queue_survives_leaving_the_session,
+enforced_by: test:tests/work.rs::a_running_command_previews_the_latest_output_until_it_succeeds,
+test:transcript.rs::failed_and_cancelled_commands_preview_the_end_unless_refused,
+test:transcript.rs::a_command_finishing_keeps_the_body_as_the_toggle_changes_ends,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::reboot_queue_survives_leaving_the_session,
 test:tests/questions.rs::a_long_permission_request_leaves_the_answer_in_view,
 test:tests/pinned_time.rs::a_child_counts_time_across_the_end_of_the_turn,
 test:tests/pinned_time.rs::a_reattach_replaces_the_pinned_rows,

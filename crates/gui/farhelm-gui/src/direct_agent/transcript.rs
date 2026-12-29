@@ -52,9 +52,9 @@
 //! Inside, successful reads and searches fold together until a non-member interrupts them. Grouping only affects
 //! layout. An expanded group exposes individual drawers, and opening one takes it out of the group. A thought starts
 //! folded to a dim one-line preview. A recording opens to its entire instruction and path (R-MQKCY).
-//! Tool and thought drawers preview [`DRAWER_LINES`] lines and can expand to every retained line.
+//! [`Preview`] chooses which end of the retained body to show (R-F20D9). The fold choice applies to both ends.
 //! A tool call's header holds its title's first line, and the rest of the title (a command over several
-//! lines) leads the body, inside that cap. A drawer the user folded or opened keeps that state ([`Transcript::toggle`])
+//! lines) leads the body and counts toward [`DRAWER_LINES`]. A drawer keeps the user's choice ([`Transcript::toggle`])
 //! even as its call finishes and through a reattach's rebuild, so the defaults never fight the user.
 //!
 //! Whatever counts, moves or anchors rows goes through both levels ([`Transcript::pieces`]). They keep their choices
@@ -65,8 +65,8 @@
 //! ([`Transcript::refuse`]). When completion carries no code, a command says `exit unknown` (R-F20D9).
 
 //!
-//! Opening work is how the user reads it, so the model also remembers which work that is ([`Transcript::inspecting`]).
-//! The view stops following new output for as long.
+//! Opening anything inside work marks the enclosing group as being read ([`Transcript::inspecting`], R-Q76YA).
+//! That lets the reader close individual drawers without the next output taking them away from the group.
 //!
 //! ## A refusal of what this viewer sent
 //!
@@ -535,8 +535,10 @@ struct ItemRows {
     /// A prompt can have several drawers. Each attachment keeps its own offset from its header
     /// even if a preceding recording opens or closes (R-Q76YA).
     attachments: Vec<Range<usize>>,
-    /// The body toggle survives expansion and collapse. Its old offset may now point into the body.
+    /// The body toggle is in `rows`, but can move from one end of the body to the other.
     toggle: Option<usize>,
+    /// The first body line's offset in the retained output, even as a running preview advances.
+    earlier: usize,
 }
 
 impl ItemRows {
@@ -549,18 +551,68 @@ impl ItemRows {
             rows: next..next,
             attachments: Vec::new(),
             toggle: None,
+            earlier: 0,
         }
     }
 
     /// The first of the item's own rows at or below `top`, exploration heading included. They all go when the work
     /// group around the item closes.
     fn inside(&self, top: usize) -> Option<usize> {
-        self.heading
-            .filter(|&row| row >= top)
-            .or_else(|| {
-                (self.rows.start.max(top) < self.rows.end).then(|| self.rows.start.max(top))
-            })
-            .or_else(|| self.toggle.filter(|&row| row >= top))
+        self.heading.filter(|&row| row >= top).or_else(|| {
+            (self.rows.start.max(top) < self.rows.end).then(|| self.rows.start.max(top))
+        })
+    }
+
+    /// A tail toggle sits immediately after the header. All other toggles follow the last body line.
+    fn tail(&self) -> bool {
+        self.toggle == Some(self.rows.start + 1)
+    }
+
+    /// Match body lines by their offsets in the retained output, independent of the toggle (R-Q76YA).
+    /// The caller handles the header, attachments and items without a body toggle in either layout.
+    fn body_survivor(&self, new: &Self, top: usize) -> Option<Survivor> {
+        let first = self.rows.start + 1 + usize::from(self.tail());
+        let next = new.rows.start + 1 + usize::from(new.tail());
+        if self.toggle == Some(top)
+            && let Some(toggle) = new.toggle
+            && self.tail() == new.tail()
+            && top - self.rows.start == toggle - new.rows.start
+        {
+            return Some(Survivor::kept(top, toggle));
+        }
+        // On success a leading toggle moves below the body. Hold the line beside
+        // it at its own inset instead of scrolling to the end of the command.
+        // Expanding a head preview leaves its first hidden line at the old toggle.
+        let old = top.max(first);
+        let line = self.earlier + (old - first);
+        let end = new.rows.end - usize::from(new.toggle.is_some() && !new.tail());
+        // Output can advance the tail past the top line. In that case keep
+        // the first line below it that both previews still show.
+        let from = old + new.earlier.saturating_sub(line);
+        let to = next + line.saturating_sub(new.earlier);
+        if from < self.rows.end && to < end {
+            return Some(Survivor::kept(from, to));
+        }
+        // If collapsing hides the top line, the toggle below it can be the
+        // first surviving row. Keep it under the pointer and the reply below
+        // it in place, unless the toggle changed ends (R-Q76YA).
+        if self.tail() == new.tail()
+            && let Some((before, after)) = self.toggle.zip(new.toggle)
+            && before >= top
+        {
+            return Some(Survivor::kept(before, after));
+        }
+        // Disjoint previews can still hold the same depth.
+        if (self.tail() != new.tail() || self.rows.len() == new.rows.len())
+            && next + (old - first) < end
+        {
+            return Some(Survivor::stand_in(old, next + (old - first)));
+        }
+        // Nothing took the reader's row. The output can have shrunk, or a completed command can
+        // have been reported failed, which moves the toggle they had on top above its output.
+        // The caller lets the next item hold the place. Following a toggle above the output would
+        // throw the reader back to the start of it (R-Q76YA).
+        None
     }
 }
 
@@ -799,6 +851,8 @@ impl SinceDraw {
         }
         // The headings of the work around the previous item, then and now.
         let mut above = (None, None);
+        // The end of an output that lost the reader's row, for when no later item can hold the place.
+        let mut end = None;
         for (old, new) in self.0.iter().zip(next.0.iter()) {
             tally::count(Stage::ItemsMatched, 1);
             let joined = above.0.is_some()
@@ -828,6 +882,18 @@ impl SinceDraw {
             {
                 return Some(Survivor::stand_in(row, heading));
             }
+            if old.rows.contains(&top)
+                && top > old.rows.start
+                && (old.toggle.is_some() || new.toggle.is_some())
+            {
+                if let Some(place) = old.body_survivor(new, top) {
+                    return Some(place);
+                }
+                // Without this, a command that finishes in a hidden pane and is followed by a long
+                // reply would leave the reader somewhere in that reply.
+                end = (!new.rows.is_empty()).then(|| Survivor::stand_in(top, new.rows.end - 1));
+                continue;
+            }
             for (a, b) in std::iter::once((&old.rows, &new.rows))
                 .chain(old.attachments.iter().zip(&new.attachments))
             {
@@ -836,13 +902,8 @@ impl SinceDraw {
                     return Some(Survivor::kept(a.start + offset, b.start + offset));
                 }
             }
-            if let Some((a, b)) = old.toggle.zip(new.toggle)
-                && a >= top
-            {
-                return Some(Survivor::kept(a, b));
-            }
         }
-        None
+        end
     }
 }
 
@@ -2216,6 +2277,28 @@ impl Transcript {
         }
     }
 
+    /// Tell the view to stop following when a click opens work, even inside an already open group.
+    /// A shared tool ID can open several drawers, but only the one clicked identifies the group being read.
+    pub(super) fn toggle_drawer(&mut self, drawer: &DrawerHead) -> bool {
+        let before = self.generation;
+        self.toggle(&drawer.key, drawer.open);
+        if drawer.open || self.generation == before {
+            return false;
+        }
+        match drawer.key {
+            FoldKey::WorkGroup(_) => true, // The toggle itself rematches groups that joined.
+            FoldKey::Group(_) | FoldKey::Tool(_) | FoldKey::Thought(_) | FoldKey::Full(_) => {
+                let Some((group, _)) = self.work_group(drawer.occurrence) else {
+                    return false;
+                };
+                self.stop_inspecting();
+                self.inspected.set(group, true);
+                true
+            }
+            FoldKey::Recording(_) | FoldKey::Question { .. } | FoldKey::Line(_) => false,
+        }
+    }
+
     /// The user clicked the head of a drawer `key` that was drawn open (`drawn_open`) or folded: it goes to the other
     /// state and keeps it (R-P2FZ3), and every other drawer sharing the key (the same call, its start reported again)
     /// takes the same state. The rows that adds or takes away, over all of them, count as a fold change
@@ -2228,6 +2311,7 @@ impl Transcript {
     /// later one under the same `id`. Flipping another drawer's state would leave the clicked drawer as it was while
     /// opening or folding the other.
     ///
+    /// Use [`Self::toggle_drawer`] for clicks on work so the clicked occurrence can hold the reading position.
     /// Reply lines share a key when their source text is identical (R-Z6HX9). They open together
     /// without adding rows, even when the revealed text wraps.
     pub(crate) fn toggle(&mut self, key: &FoldKey, drawn_open: bool) {
@@ -2437,6 +2521,8 @@ impl Transcript {
                 let start = rows.len();
                 let item = &self.items[index];
                 let mut attachments: Vec<Range<usize>> = Vec::new();
+                let mut toggle = None;
+                let mut earlier = 0;
                 if (heading.is_none() || open) && self.shown(index, item) {
                     let open = self.open(item).unwrap_or(false);
                     self.laid_out(index, open, rows, tables);
@@ -2449,6 +2535,12 @@ impl Transcript {
                     // In a prompt with recordings each attachment contributes a contiguous run in chip
                     // order, at least its header or path. The first line always has offset zero in that run.
                     for (line, row) in rows[start..].iter_mut().enumerate() {
+                        if let Some(head) = &row.drawer
+                            && matches!(head.key, FoldKey::Full(_))
+                        {
+                            toggle = Some(start + line);
+                            earlier = head.tail.unwrap_or(0);
+                        }
                         if let Some(slot) = row.attachment {
                             let at = start + line;
                             if slot == attachments.len() {
@@ -2458,24 +2550,24 @@ impl Transcript {
                             row.source = Some((self.occurrences[index], span.len()));
                             span.end += 1;
                         } else {
-                            row.source = Some((self.occurrences[index], line));
+                            // Keep each body line's identity as a moving preview reveals
+                            // different lines. The control has its own ID in the view.
+                            let offset = if toggle == Some(start + 1) && line > 1 {
+                                line - 1 + earlier
+                            } else {
+                                line
+                            };
+                            row.source = Some((self.occurrences[index], offset));
                         }
                     }
                 }
-                let toggle = rows[start..]
-                    .last()
-                    .and_then(|row| row.drawer.as_ref())
-                    .filter(|head| matches!(head.key, FoldKey::Full(_)))
-                    .map(|_| rows.len() - 1);
                 positions.push(ItemRows {
                     outer_heading,
                     heading,
-                    rows: start
-                        ..attachments
-                            .first()
-                            .map_or_else(|| toggle.unwrap_or(rows.len()), |span| span.start),
+                    rows: start..attachments.first().map_or(rows.len(), |span| span.start),
                     attachments,
                     toggle,
+                    earlier,
                 });
             }
         }
@@ -2656,6 +2748,7 @@ impl Transcript {
                         occurrence,
                         &self.folds,
                         lines.into_iter().skip(1).map(BodyLine::Plain).collect(),
+                        Preview::Head,
                         None,
                     );
                 }
@@ -2730,6 +2823,7 @@ impl Transcript {
                         occurrence,
                         &self.folds,
                         body,
+                        Preview::for_call(call),
                         cue,
                     );
                 }
@@ -3125,7 +3219,7 @@ fn resolution_record(request: &PermissionRequest) -> PermissionRequest {
 }
 
 /// The whole of a permission request's locations and body as rows, uncapped, for the ask bar: the request shows exactly
-/// what would run or change (R-N40W8's "untruncated command, path or diff"), never the drawer's first [`DRAWER_LINES`].
+/// what would run or change (R-N40W8's "untruncated command, path or diff"), regardless of the drawer's preview.
 ///
 /// The rows come from the request itself, never from the transcript's drawer for its call (R-2G0T3): that drawer is cut
 /// to the supervisor's event bound, can be trimmed away, and can show an earlier state of the call than the one asked
@@ -3168,39 +3262,79 @@ fn body_row(line: BodyLine) -> Row {
     }
 }
 
-/// Every open drawer uses the same preview. Remember the choice even while an update temporarily makes the
-/// whole body fit. The toggle itself is a regular selectable row, so a copy includes exactly the displayed text.
+/// What the user wants to see first can change as the call finishes (R-F20D9).
+/// Keep this separate from the full-body choice, which belongs to the user.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Preview {
+    Head,
+    Tail,
+}
+
+impl Preview {
+    /// The last lines usually say how a command is going or what went wrong.
+    /// A refused command never ran, whatever outcome the agent sent afterwards.
+    fn for_call(call: &ToolCall) -> Self {
+        if call.kind == ToolKind::Execute
+            && !call.refused
+            && matches!(
+                call.outcome,
+                None | Some(ToolOutcome::Failed | ToolOutcome::Cancelled)
+            )
+        {
+            Self::Tail
+        } else {
+            Self::Head
+        }
+    }
+}
+
+/// The toggle belongs at the end that holds the hidden lines. Leave it there
+/// when expanded so a reader can undo the click without crossing a long body.
+/// Like the body, the toggle is selectable and copies as drawn (R-Z6HX9).
 fn drawer_into(
     rows: &mut Vec<Row>,
     key: FoldKey,
     occurrence: u64,
     folds: &HashMap<FoldKey, bool>,
     body: Vec<BodyLine>,
+    preview: Preview,
     cue: Option<&'static str>,
 ) {
     let total = body.len();
+    if total <= DRAWER_LINES {
+        rows.extend(body.into_iter().map(body_row));
+        return;
+    }
     let key = FoldKey::Full(Box::new(key));
     let full = folds.get(&key) == Some(&true);
-    rows.extend(
-        body.into_iter()
-            .take(if full { total } else { DRAWER_LINES })
-            .map(body_row),
-    );
-    if total > DRAWER_LINES {
-        let mut label = match (full, total - DRAWER_LINES) {
-            (true, _) => format!("Show first {DRAWER_LINES} lines"),
-            (false, 1) => "… 1 more line".to_owned(),
-            (false, more) => format!("… {more} more lines"),
-        };
-        // The toggle counts retained lines. Opening it can't recover what was cut upstream.
-        if !full && let Some(cue) = cue {
-            label.push_str(&format!(" ({cue})"));
+    let omitted = if full { 0 } else { total - DRAWER_LINES };
+    let mut label = match (preview, omitted) {
+        (Preview::Head, 0) => format!("Show first {DRAWER_LINES} lines"),
+        (Preview::Tail, 0) => format!("Show last {DRAWER_LINES} lines"),
+        (Preview::Head, 1) => "… 1 more line".to_owned(),
+        (Preview::Tail, 1) => "… 1 earlier line".to_owned(),
+        (Preview::Head, n) => format!("… {n} more lines"),
+        (Preview::Tail, n) => format!("… {n} earlier lines"),
+    };
+    // The toggle counts retained lines. Opening it can't recover what was cut upstream.
+    if !full && let Some(cue) = cue {
+        label.push_str(&format!(" ({cue})"));
+    }
+    let mut toggle = Row::app(Mark::None, Tone::Dim, label)
+        .indented()
+        .drawer(key, full, occurrence);
+    match preview {
+        Preview::Head => {
+            rows.extend(body.into_iter().take(total - omitted).map(body_row));
+            rows.push(toggle);
         }
-        rows.push(
-            Row::app(Mark::None, Tone::Dim, label)
-                .indented()
-                .drawer(key, full, occurrence),
-        );
+        Preview::Tail => {
+            if let Some(head) = &mut toggle.drawer {
+                head.tail = Some(omitted);
+            }
+            rows.push(toggle);
+            rows.extend(body.into_iter().skip(omitted).map(body_row));
+        }
     }
 }
 
@@ -4226,6 +4360,9 @@ pub(crate) struct DrawerHead {
     pub(crate) occurrence: u64,
     /// Two recordings can head drawers in the same occurrence.
     pub(super) attachment: Option<usize>,
+    /// On a tail toggle, the number of body lines above the preview.
+    /// Zero keeps the collapse control at the top of an expanded tail.
+    pub(super) tail: Option<usize>,
     pub(crate) key: FoldKey,
     /// The choice the reader saw, even if a finish arrives before the click.
     pub(crate) open: bool,
@@ -4347,6 +4484,7 @@ impl Row {
     fn drawer(mut self, key: FoldKey, open: bool, occurrence: u64) -> Row {
         self.drawer = Some(DrawerHead {
             attachment: None,
+            tail: None,
             key,
             open,
             occurrence,
@@ -6416,6 +6554,212 @@ mod tests {
         assert_eq!(label.as_deref(), Some("Go"));
     }
 
+    /// Number each line so a preview of the wrong end can't pass on its row count alone.
+    fn long_command(lines: usize) -> DirectAgentOutput {
+        let mut start = command("x");
+        let DirectAgentOutput::ToolCallStarted { body, .. } = &mut start else {
+            unreachable!()
+        };
+        *body = vec![ToolBody::Text {
+            text: (1..=lines).map(|n| format!("out {n}\n")).collect(),
+        }];
+        start
+    }
+
+    /// A failure or cancellation usually explains itself at the end. The cut
+    /// note takes one of the twelve slots there, and expanding can only reveal
+    /// retained lines. A refusal never ran, even if the agent calls it failed.
+    #[test]
+    fn failed_and_cancelled_commands_preview_the_end_unless_refused() {
+        for (outcome, totals, cue) in [
+            (ToolOutcome::Failed, None, "partial"),
+            (
+                ToolOutcome::Cancelled,
+                Some(ToolDiffTotals {
+                    added: 1,
+                    removed: 0,
+                }),
+                "shortened",
+            ),
+        ] {
+            let mut start = long_command(12);
+            let DirectAgentOutput::ToolCallStarted {
+                omitted_parts,
+                diff_totals,
+                ..
+            } = &mut start
+            else {
+                unreachable!()
+            };
+            *omitted_parts = 1;
+            *diff_totals = totals;
+            for mut transcript in live_and_replayed(&[start, ended("x", outcome)]) {
+                let rows = inside(&mut transcript);
+                let preview = texts(&rows);
+                assert_eq!(preview.len(), 14);
+                assert_eq!(preview[1], format!("… 1 earlier line ({cue})"));
+                assert_eq!(preview[2], "out 2");
+                assert_eq!(preview[12], "out 12");
+                assert_eq!(preview[13], "1 part not shown");
+                toggle_row(&mut transcript, 1);
+                let full = texts(&inside(&mut transcript));
+                assert_eq!(full[1], "Show last 12 lines");
+                assert_eq!(full[2], "out 1");
+                assert_eq!(&full[3..], &preview[2..]);
+                toggle_row(&mut transcript, 1);
+                assert_eq!(inside(&mut transcript), rows);
+            }
+        }
+        let mut refused = Transcript::default();
+        refused.apply(long_command(13));
+        refused.apply(ask_about_x());
+        refused.apply(answer(Some("reject")));
+        refused.apply(ended("x", ToolOutcome::Failed));
+        let shown = texts(&inside(&mut refused));
+        assert_eq!(shown[1], "out 1");
+        assert_eq!(shown[12], "out 12");
+        assert_eq!(shown[13], "… 1 more line");
+    }
+
+    /// One control can move past hundreds of lines on success. Anchor to
+    /// the adjacent body line instead, and keep matching the body itself.
+    #[test]
+    fn a_command_finishing_keeps_the_body_as_the_toggle_changes_ends() {
+        let mut t = Transcript::default();
+        t.apply(long_command(20));
+        toggle_row(&mut t, 0);
+        let preview = t.layout();
+        assert_eq!(texts(&preview.rows)[2], "… 8 earlier lines");
+        toggle_row(&mut t, 1);
+        let full = t.layout();
+        assert_eq!(texts(&full.rows)[2], "Show last 12 lines");
+        assert_eq!(texts(&full.rows)[11], "out 9");
+        assert_eq!(
+            preview.positions.survivor(&full.positions, 3),
+            Some(Survivor::kept(3, 11))
+        );
+        let folds = t.fold_rows();
+        t.apply(finished("x"));
+        let done = t.layout();
+        assert_eq!(texts(&done.rows)[22], "Show first 12 lines");
+        assert_eq!(texts(&done.rows)[10], "out 9");
+        assert_eq!(done.rows.len(), full.rows.len());
+        assert_eq!(t.fold_rows(), folds);
+        assert_eq!(
+            full.positions.survivor(&done.positions, 2),
+            Some(Survivor::kept(3, 2))
+        );
+        assert_eq!(
+            full.positions.survivor(&done.positions, 11),
+            Some(Survivor::kept(11, 10))
+        );
+        // An agent can amend a completed call to a failed one. The toggle then moves above the
+        // body again. For a reader who had it on top, the next item holds the place.
+        let mut amended = Transcript::default();
+        amended.apply(long_command(20));
+        amended.apply(finished("x"));
+        let mut after = long_command(1);
+        let DirectAgentOutput::ToolCallStarted { id, title, .. } = &mut after else {
+            unreachable!()
+        };
+        *id = "y".into();
+        *title = "after".into();
+        amended.apply(after);
+        toggle_row(&mut amended, 0);
+        toggle_row(&mut amended, 13);
+        let completed = amended.layout();
+        assert_eq!(texts(&completed.rows)[21], "out 20");
+        assert_eq!(texts(&completed.rows)[22], "Show first 12 lines");
+        assert!(texts(&completed.rows)[23].contains("after"));
+        let mut late = finished("x");
+        let DirectAgentOutput::ToolCallFinished { outcome, .. } = &mut late else {
+            unreachable!()
+        };
+        *outcome = ToolOutcome::Failed;
+        amended.apply(late);
+        let failed = amended.layout();
+        assert_eq!(texts(&failed.rows)[2], "Show last 12 lines");
+        assert_eq!(texts(&failed.rows)[22], "out 20");
+        assert_eq!(
+            completed.positions.survivor(&failed.positions, 22),
+            Some(Survivor::kept(23, 23))
+        );
+        // The correction, or any later update, can also bring a shorter output that no longer has
+        // the reader's line. The next item holds the place then too, whichever end the toggle was at.
+        let mut shorter = finished("x");
+        let DirectAgentOutput::ToolCallFinished { outcome, body, .. } = &mut shorter else {
+            unreachable!()
+        };
+        *outcome = ToolOutcome::Failed;
+        *body = Some(vec![ToolBody::Text {
+            text: (1..=15).map(|n| format!("new {n}\n")).collect(),
+        }]);
+        amended.apply(shorter);
+        let short = amended.layout();
+        assert_eq!(texts(&short.rows)[2], "Show last 12 lines");
+        assert_eq!(texts(&short.rows)[17], "new 15");
+        assert!(texts(&short.rows)[18].contains("after"));
+        assert_eq!(
+            completed.positions.survivor(&short.positions, 21),
+            Some(Survivor::kept(23, 18))
+        );
+        assert_eq!(
+            failed.positions.survivor(&short.positions, 22),
+            Some(Survivor::kept(23, 18))
+        );
+        // With nothing drawn after the command, the output's end holds the place, even if a reply
+        // arrives together with the shorter output.
+        let mut alone = Transcript::default();
+        alone.apply(long_command(20));
+        toggle_row(&mut alone, 0);
+        toggle_row(&mut alone, 1);
+        let drawn = alone.layout();
+        assert_eq!(texts(&drawn.rows)[22], "out 20");
+        assert_eq!(drawn.rows.len(), 23);
+        for lines in [15, 3] {
+            let mut finish = finished("x");
+            let DirectAgentOutput::ToolCallFinished { body, .. } = &mut finish else {
+                unreachable!()
+            };
+            *body = Some(vec![ToolBody::Text {
+                text: (1..=lines).map(|n| format!("new {n}\n")).collect(),
+            }]);
+            alone.apply(finish);
+            let mut after = long_command(1);
+            let DirectAgentOutput::ToolCallStarted { id, title, .. } = &mut after else {
+                unreachable!()
+            };
+            *id = format!("after {lines}");
+            *title = "after".into();
+            alone.apply(after);
+            let layout = alone.layout();
+            let place = drawn.positions.survivor(&layout.positions, 22).unwrap();
+            assert!(place.stands_in);
+            assert_eq!(place.old, 22);
+            let end = if lines > 12 {
+                "Show first 12 lines".to_owned()
+            } else {
+                format!("new {lines}")
+            };
+            assert_eq!(texts(&layout.rows)[place.new], end);
+            assert!(
+                layout.rows.len() > place.new + 1,
+                "the premise: the new call follows"
+            );
+        }
+        toggle_row(&mut t, 21);
+        let head = t.layout();
+        assert_eq!(texts(&head.rows)[14], "… 8 more lines");
+        assert_eq!(
+            preview.positions.survivor(&head.positions, 3),
+            Some(Survivor::kept(3, 10))
+        );
+        assert_eq!(
+            head.positions.survivor(&done.positions, 14),
+            Some(Survivor::kept(14, 14))
+        );
+    }
+
     /// Why: an open drawer must not let one long edit or command output push the conversation off screen; the design
     /// caps it and says how much is hidden.
     ///
@@ -6978,10 +7322,9 @@ mod tests {
     /// nowhere on screen. They are body lines under R-F20D9's cap, so a long command cannot push the conversation away
     /// and the count still says what is hidden.
     ///
-    /// Spec: an execute call titled `make\nrm -rf build`, with no output, heads its drawer with `run make` and opens on
-    /// `rm -rf build` beneath it. A running call whose title is three lines and whose output is 12 lines shows the
-    /// header, the title's other two lines, the first ten output lines (12 body lines) and "… 2 more lines"; its stat
-    /// still counts only the output. A finished read folds to its header alone, the title's later lines with it.
+    /// A short command shows the title's remaining lines immediately. During a long one they
+    /// can fall outside the tail preview. Expansion must still show them ahead of the output,
+    /// and the stat must still count only the output. A finished read folds the rest of its title.
     #[test]
     fn a_multi_line_title_heads_its_drawer_and_leads_its_body() {
         let mut transcript = Transcript::default();
@@ -7019,12 +7362,16 @@ mod tests {
         let shown = texts(&rows);
         assert_eq!(rows.len(), 1 + DRAWER_LINES + 1, "{shown:?}");
         assert_eq!(shown[0], "run printf 'first line'");
-        assert_eq!(shown[1], "printf 'second line'");
-        assert_eq!(shown[2], "printf 'third line'");
-        assert_eq!(shown[3], "out 0");
-        assert_eq!(shown[DRAWER_LINES], "out 9");
-        assert_eq!(shown[DRAWER_LINES + 1], "… 2 more lines");
+        assert_eq!(shown[1], "… 2 earlier lines");
+        assert_eq!(shown[2], "out 0");
+        assert_eq!(shown[DRAWER_LINES + 1], "out 11");
         assert_eq!(rows[0].stat_text().as_deref(), Some("12 lines · running"));
+        toggle_row(&mut transcript, 1);
+        let expanded = texts(&inside(&mut transcript));
+        assert_eq!(expanded[1], "Show last 12 lines");
+        assert_eq!(expanded[2], "printf 'second line'");
+        assert_eq!(expanded[3], "printf 'third line'");
+        assert_eq!(&expanded[4..], &shown[2..]);
 
         let mut transcript = Transcript::default();
         transcript.apply(DirectAgentOutput::ToolCallStarted {

@@ -4,9 +4,10 @@
 //! frame draws. The transcript's own padding is measured on a conversation that fills the pane ([`Edges::measure`]):
 //! a short one has to keep the same room below its last row, and one that just overflows the same room above its first.
 //!
-//! What new output does to a reader who scrolled up or opened some work is tested in `tests.rs` and `tests/work.rs`,
-//! mostly on conversations that fill the pane. Here it is the change between the two that matters.
+//! Opening work at the bottom suspends following even if a fold puts the reader right back at the bottom. Check both
+//! sides of the point where the pane fills, including which line stays in place when a command's preview changes.
 
+use super::super::transcript::RowText;
 use super::super::view::TRANSCRIPT_ID;
 use super::*;
 use crate::launcher::view_tests::with_real_text_system;
@@ -252,6 +253,270 @@ fn open_work_is_held_from_the_moment_the_pane_is_full() {
             assert_eq!(h.scroll().0, px(0.));
             assert_eq!(h.pill(), Some(format!("↓ {count} new lines")));
         }
+    });
+}
+
+/// A user can open a drawer while following, or while already reading its work group. In either case closing just
+/// that drawer puts the reader exactly at the bottom without asking to follow again. The next notice must wait
+/// below the same rows until the reader scrolls there (R-Q76YA).
+#[test]
+fn opening_and_closing_an_inner_drawer_keeps_the_work_under_inspection() {
+    let reply = long_reply(100);
+    let thought = DirectAgentOutput::ThoughtDelta {
+        item_id: "thinking".into(),
+        revision: next_revision(),
+        replace: false,
+        text: "which\nway".into(),
+    };
+    for work in [
+        vec![running_read("a"), read_finished("a")],
+        vec![thought],
+        vec![
+            running_read("a"),
+            read_finished("a"),
+            running_read("b"),
+            read_finished("b"),
+        ],
+    ] {
+        with_real_text_system(|cx| {
+            let mut h = harness(cx);
+            let mut events = vec![reply.clone()];
+            events.extend(work.clone());
+            h.attach(snapshot(events, None, vec![]));
+            h.open_work();
+            let inner = h.rows().len() - 1;
+            assert!(!h.rows()[inner].drawer.as_ref().unwrap().open);
+            assert!(h.read(|view, _| view.following()));
+            let before = h.row_bounds("line 100");
+            assert!(h.seen().contains(&before.center()));
+            h.click_drawer(inner);
+            assert!(h.rows().len() > inner + 1);
+            assert_place(h.row_bounds("line 100").top(), before.top(), "opened");
+            assert!(h.read(|view, _| view.transcript().inspecting()));
+            h.click_drawer(inner);
+            assert_eq!(h.rows().len(), inner + 1);
+            let (offset, max) = h.scroll();
+            assert!(max > px(0.));
+            assert_eq!(offset, -max);
+            assert!(h.read(|view, _| view.transcript().inspecting()));
+            h.send(three_line_notice());
+            assert_place(
+                h.row_bounds("line 100").top(),
+                before.top(),
+                "still reading",
+            );
+            assert_eq!(h.pill().as_deref(), Some("↓ 3 new lines"));
+            h.wheel(-100_000.);
+            settle(h.cx);
+            assert!(h.read(|view, _| view.following()));
+            assert_eq!(h.pill(), None);
+        });
+
+        // In a short conversation both levels fit without scrolling. An inner click must
+        // keep the hold the outer click already established, even across a reconnect.
+        with_real_text_system(|cx| {
+            let mut h = harness(cx);
+            h.attach(snapshot(work.clone(), None, vec![]));
+            assert_eq!(h.rows().len(), 1);
+            h.click_drawer(0);
+            assert_eq!(h.rows().len(), 2);
+            assert!(h.read(|view, _| view.transcript().inspecting()));
+            h.click_drawer(1);
+            assert!(h.rows().len() > 2);
+            h.click_drawer(1);
+            assert_eq!(h.rows().len(), 2);
+            assert_eq!(h.scroll(), (px(0.), px(0.)));
+            h.fake().drop_proven_link();
+            settle(h.cx);
+            assert!(!h.read(|view, _| view.is_live()));
+            h.attach(snapshot(work, None, vec![]));
+            assert!(h.read(|view, _| view.is_live()));
+            assert!(h.read(|view, _| view.transcript().inspecting()));
+            h.send(long_reply(100));
+            assert!(h.scroll().1 > px(0.));
+            assert_eq!(h.scroll().0, px(0.));
+            assert!(h.pill().is_some());
+        });
+    }
+}
+
+/// Leave a command's preview at the bottom with room for both the title and the toggle.
+/// Scrolling there after opening the call clears the reading hold from that click. The
+/// expansion control now has to establish a hold of its own.
+fn command_preview(h: &mut Harness<'_>, completed: bool, edges: &Edges) {
+    let mut events = vec![long_reply(100), running_command("build", "make", 80)];
+    if completed {
+        events.push(read_finished("build"));
+    }
+    h.attach(snapshot(events, None, vec![]));
+    h.room_for(20, edges);
+    h.open_work();
+    let call = h.rows().len() - 1;
+    assert!(matches!(
+        h.rows()[call].drawer.as_ref().unwrap().key,
+        FoldKey::Tool(_)
+    ));
+    h.click_drawer(call);
+    assert!(h.rows()[call].drawer.as_ref().unwrap().open);
+    h.wheel(-100_000.);
+    settle(h.cx);
+    let (offset, max) = h.scroll();
+    assert!(max > px(0.));
+    assert_eq!(offset, -max);
+    assert!(h.read(|view, _| view.following()));
+}
+
+/// A click to see hidden output should leave the first newly disclosed line in reach. Following to the end
+/// would skip dozens of lines. For a completed call line 13 takes the toggle's place. For a running one the
+/// toggle stays above the output and the reader can collapse it again without losing the hold (R-Q76YA).
+#[test]
+fn expanding_command_output_at_the_bottom_keeps_the_start_in_sight() {
+    let edges = Edges::measure();
+    for completed in [true, false] {
+        with_real_text_system(|cx| {
+            let mut h = harness(cx);
+            command_preview(&mut h, completed, &edges);
+            let toggle = h.row_bounds(if completed {
+                "… 68 more lines"
+            } else {
+                "… 68 earlier lines"
+            });
+            assert!(h.seen().contains(&toggle.center()));
+            let before = h.row_bounds("line 100");
+            assert!(h.seen().contains(&before.center()));
+            h.click_at(toggle.center());
+            assert_place(
+                h.row_bounds("line 100").top(),
+                before.top(),
+                "above the command",
+            );
+            assert!(!h.read(|view, _| view.following()));
+            assert_eq!(h.pill(), None);
+            if completed {
+                assert_place(h.row_bounds("out 13").top(), toggle.top(), "line 13");
+            } else {
+                let collapse = h.row_bounds("Show last 12 lines");
+                assert_place(collapse.top(), toggle.top(), "the collapse control");
+                assert!(h.seen().contains(&h.row_bounds("out 1").center()));
+                h.click_at(collapse.center());
+                assert_place(
+                    h.row_bounds("… 68 earlier lines").top(),
+                    toggle.top(),
+                    "collapsed",
+                );
+                let (offset, max) = h.scroll();
+                assert_eq!(offset, -max);
+                assert!(h.read(|view, _| view.transcript().inspecting()));
+            }
+            h.send(three_line_notice());
+            assert_place(h.row_bounds("line 100").top(), before.top(), "after output");
+            assert_eq!(h.pill().as_deref(), Some("↓ 3 new lines"));
+        });
+    }
+}
+
+/// Success moves the collapse control from above the output to below it. Keep the same line at the same pixel
+/// inset, even when the first visible row is the control itself. Following that row to its new location would
+/// take the reader all the way to the end of the output (R-Q76YA).
+#[test]
+fn finishing_an_expanded_command_preserves_the_visible_output() {
+    let edges = Edges::measure();
+    for (first, held) in [("Show last 12 lines", "out 1"), ("out 30", "out 30")] {
+        with_real_text_system(|cx| {
+            let mut h = harness(cx);
+            command_preview(&mut h, false, &edges);
+            let toggle = h.row_bounds("… 68 earlier lines");
+            assert!(h.seen().contains(&toggle.center()));
+            h.click_at(toggle.center());
+            let view = h.seen();
+            // Clip a few pixels of the intended anchor so rounding can't leave the previous row visible.
+            let dy = view.top() - px(4.) - h.row_bounds(first).top();
+            h.wheel(f32::from(dy));
+            settle(h.cx);
+            let row = h.row_bounds(first);
+            assert!(
+                row.top() < view.top() && row.bottom() > view.top(),
+                "{first} straddles the top"
+            );
+            let before = h.row_bounds(held);
+            assert!(view.contains(&before.center()));
+            h.send(read_finished("build"));
+            assert_eq!(
+                h.rows().last().unwrap().text,
+                RowText::App("Show first 12 lines".into())
+            );
+            assert_place(h.row_bounds(held).top(), before.top(), held);
+            assert_eq!(h.pill(), None);
+        });
+    }
+}
+
+/// Why: an agent can report a command as finished and then correct that to failed, which moves the collapse control
+/// from below the output to above it. Following the control would throw a reader who had it on top back to the start of
+/// the output (R-Q76YA).
+///
+/// Spec: with all 80 output lines shown, the control straddling the top of the view and a reply below it, the correction
+/// leaves the reply where it is. The output's last line ends right above it, even if it wraps and is taller than the
+/// control was. A later update that shortens the output to 15 lines, so that the line on top is gone, leaves the reply
+/// where it is too, with the new last line right above it.
+#[test]
+fn correcting_an_expanded_command_to_failed_keeps_what_follows_in_place() {
+    let edges = Edges::measure();
+    with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        command_preview(&mut h, true, &edges);
+        let toggle = h.row_bounds("… 68 more lines");
+        h.click_at(toggle.center());
+        h.send(DirectAgentOutput::AssistantTextDelta {
+            item_id: "after".into(),
+            revision: crate::direct_agent::tests::next_revision(),
+            replace: false,
+            observed_at_ms: None,
+            text: (1..=60).map(|n| format!("after {n}\n")).collect(),
+        });
+        let view = h.seen();
+        // Clip a few pixels of the control so rounding can't leave the line above it visible.
+        let dy = view.top() - px(4.) - h.row_bounds("Show first 12 lines").top();
+        h.wheel(f32::from(dy));
+        settle(h.cx);
+        let control = h.row_bounds("Show first 12 lines");
+        assert!(
+            control.top() < view.top() && control.bottom() > view.top(),
+            "the premise: the control straddles the top"
+        );
+        let before = h.row_bounds("after 1");
+        assert!(view.contains(&before.center()));
+        let last = format!("out 80{}", " wraps".repeat(60));
+        let mut failed = call_failed("build");
+        let DirectAgentOutput::ToolCallFinished { body, .. } = &mut failed else {
+            unreachable!()
+        };
+        *body = Some(vec![ToolBody::Text {
+            text: (1..80).map(|n| format!("out {n}\n")).collect::<String>() + &last,
+        }]);
+        h.send(failed);
+        assert_place(h.row_bounds("after 1").top(), before.top(), "after 1");
+        let last = h.row_bounds(&last);
+        assert!(
+            last.size.height > control.size.height + px(4.),
+            "the premise: the last line wraps"
+        );
+        assert_place(last.bottom(), control.bottom(), "the last line's end");
+
+        let mut shorter = call_failed("build");
+        let DirectAgentOutput::ToolCallFinished { body, .. } = &mut shorter else {
+            unreachable!()
+        };
+        *body = Some(vec![ToolBody::Text {
+            text: (1..=15).map(|n| format!("new {n}\n")).collect(),
+        }]);
+        h.send(shorter);
+        assert_place(h.row_bounds("after 1").top(), before.top(), "after 1");
+        assert_place(
+            h.row_bounds("new 15").bottom(),
+            control.bottom(),
+            "the shorter output's end",
+        );
     });
 }
 

@@ -252,9 +252,9 @@
 //! selection instead while the editor is drawn, holds focus and has text selected. A selection Kit keeps
 //! in an editor that lost focus, or that a closed or inert surface no longer draws, never takes precedence. A copy is
 //! what the rows show: a folded drawer's entire summary even when cut to one line, an open drawer's lines,
-//! Markdown without its markers, host values escaped, paths as shortened, and stats and times as of
-//! the last draw. A cut summary offers no links. The gutter and the exact reply
-//! time shown only on hover stay out. A copy goes through the tracked clipboard write, so it supersedes a
+//! Markdown without its markers, host values escaped, paths as shortened, and stats and durations as of
+//! the last draw. A cut summary offers no links. The gutter and reply times stay out so a copied
+//! command gets no extra argument (R-NZ6AQ). A copy goes through the tracked clipboard write, so it supersedes a
 //! file copy still pending (R-1JGRX). Switching to a shell tab cancels an unfinished drag without copying. A completed
 //! selection survives the switch as long as its rows stay the same.
 //!
@@ -356,8 +356,9 @@
 //! a resize can clamp them; any upward scroll the user makes clears it, however small, and the transcript then stays
 //! put while the pill counts the rows appended since the reader left the bottom.
 //!
-//! Opening a stretch of work clears it as well, since the next output would otherwise take away what the user opened
-//! it for. Until they close that work, being at the bottom without having gone there says nothing about what they want
+//! Opening work or any drawer inside it pauses following for the whole group (R-Q76YA). Closing an inner drawer
+//! can bring the bottom back into view without the reader asking to follow it. Until they close the group,
+//! being at the bottom without having gone there says nothing about what they want
 //! to see: the open work can end exactly there, or the whole transcript can fit. So only an act of theirs sets
 //! `following` again ([`Transcript::inspecting`]). Rows that arrive in sight are still not new to them, and since only
 //! the finished layout shows whether they are, the pill waits a frame for its answer in that one case ([`Tail`]).
@@ -8609,7 +8610,11 @@ impl DirectAgentView {
                     line.push_str("  ");
                     line.push_str(&stat);
                 }
-                if let Some(text) = row.timing.and_then(|time| self.time_shown(time)) {
+                if let Some(text) = row
+                    .timing
+                    .filter(|time| !matches!(time, Timing::Reply(_)))
+                    .and_then(|time| self.time_shown(time))
+                {
                     line.push_str("  ");
                     line.push_str(&text);
                 }
@@ -9651,10 +9656,7 @@ impl DirectAgentView {
         drawer: &super::transcript::DrawerHead,
         cx: &mut Context<Self>,
     ) {
-        self.transcript.toggle(&drawer.key, drawer.open);
-        if matches!(drawer.key, super::transcript::FoldKey::WorkGroup(_))
-            && self.transcript.inspecting()
-        {
+        if self.transcript.toggle_drawer(drawer) {
             self.following = false;
         }
         cx.notify();
@@ -10067,7 +10069,12 @@ impl DirectAgentView {
                 Some(drawer) => {
                     let help: SharedString = match &drawer.key {
                         super::transcript::FoldKey::Full(_) if drawer.open => format!(
-                            "Show only the first {} lines",
+                            "Show only the {} {} lines",
+                            if drawer.tail.is_some() {
+                                "last"
+                            } else {
+                                "first"
+                            },
                             super::transcript::DRAWER_LINES
                         )
                         .into(),
@@ -11417,7 +11424,7 @@ impl DirectAgentView {
             .map(crate::components::elapsed_clock)
     }
 
-    /// A row's time as this frame shows it, on screen and on the clipboard alike.
+    /// Format the time from the last draw. Copy uses the same clock but omits reply ages.
     fn time_shown(&self, time: Timing) -> Option<String> {
         time.shown(self.drawn_at, self.is_live())
     }
@@ -13096,8 +13103,8 @@ impl DirectAgentView {
     /// Otherwise return a surviving visible row to anchor the next layout. A snapshot replaces the old positions,
     /// so even a first ready snapshot hiding notices leaves the offset alone (R-Q76YA).
     ///
-    /// While the user reads work they opened, finding them at the bottom doesn't start following. They have to go
-    /// there.
+    /// An inner drawer can shrink back to the bottom. Keep the enclosing
+    /// group's reading position until inspection ends (R-Q76YA).
     ///
     /// While following it scrolls to the bottom on every frame, not only when rows were added: a reply streaming into
     /// its last row grows that row by wrapping, which adds no row, and would otherwise slide below the view.

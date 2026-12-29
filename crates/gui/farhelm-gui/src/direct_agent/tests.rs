@@ -14079,15 +14079,13 @@ fn quoted_tilde_code_draws_and_copies_verbatim(cx: &mut TestAppContext) {
     );
 }
 
-/// Why: R-D132T copies a selection as the drag ends, and a copy must hold what the user saw: a folded drawer's summary
-/// rather than its hidden body, markdown without its markers, and no gutter glyphs.
-///
-/// Spec: a drag from a folded read call's row to the last row of the reply below copies the call's header with its
-/// stat, then the reply's lines without their `**` and backtick markers or its `●` mark, through the tracked clipboard
-/// write. A command the agent fenced on one line is among them, since nobody would notice it missing from a copy.
+/// Releasing a drag across a folded read and a dated reply copies the read's summary and stat and
+/// the reply's text without its markup or gutter. Copying the visible age as well would give the
+/// fenced command an extra argument (R-Z6HX9).
 #[gpui::test]
 fn a_drag_across_rows_copies_what_they_show(cx: &mut TestAppContext) {
     let mut h = harness(cx);
+    let now = h.pin_timing();
     let read = DirectAgentOutput::ToolCallStarted {
         diff_totals: None,
         omitted_parts: 0,
@@ -14113,11 +14111,12 @@ fn a_drag_across_rows_copies_what_they_show(cx: &mut TestAppContext) {
         item_id: "reply".into(),
         revision: crate::direct_agent::tests::next_revision(),
         replace: false,
-        observed_at_ms: None,
+        observed_at_ms: Some(now - 60_000),
         text: "```cargo test```\nIt **works**".into(),
     };
     h.attach(snapshot(vec![read, done, reply], None, Vec::new()));
     h.open_work();
+    assert!(h.paints("1m"), "the command has a visible reply age");
     let rows = h.rows();
     assert_eq!(
         rows.len(),
@@ -14169,8 +14168,36 @@ impl Harness<'_> {
     }
 }
 
-/// More text can change the first row's age without changing the selected words. Copy must
-/// keep those words and use the latest age, even when a later chunk has no timestamp.
+/// When a table leads a reply, its heading carries the age. Copying those rows
+/// should paste clean cells even in the heading's last column.
+#[gpui::test]
+fn a_table_at_the_start_of_a_reply_copies_without_its_age(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let now = h.pin_timing();
+    h.attach(snapshot(
+        vec![DirectAgentOutput::AssistantTextDelta {
+            item_id: "reply".into(),
+            revision: next_revision(),
+            replace: false,
+            text: "| Step | Command |\n|---|---|\n| Build | `make` |\n".into(),
+            observed_at_ms: Some(now - 60_000),
+        }],
+        None,
+        Vec::new(),
+    ));
+    h.choose();
+    assert!(h.editor_focused());
+    assert!(h.paints("1m"), "the table heading has a visible reply age");
+    h.drag_rows("Step", "Step: Build");
+    let expected = "Step\tCommand\nBuild\tmake";
+    assert_eq!(h.clipboard_text().as_deref(), Some(expected));
+    h.cx.write_to_clipboard(ClipboardItem::new_string("other".into()));
+    h.copy_key();
+    assert_eq!(h.clipboard_text().as_deref(), Some(expected));
+}
+
+/// More text can change the first row's age without changing the selected words.
+/// The copy key must still write those words alone after the age changes or disappears.
 #[gpui::test]
 fn sealing_a_reply_preserves_the_selected_text(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -14185,14 +14212,15 @@ fn sealing_a_reply_preserves_the_selected_text(cx: &mut TestAppContext) {
         text: "one\ntwo".into(),
         observed_at_ms: Some(now - 60_000),
     });
+    assert!(h.paints("1m"));
     h.drag_rows("one", "two");
     let copied = |h: &mut Harness<'_>| {
         h.cx.read_from_clipboard()
             .and_then(|item| item.text())
             .unwrap()
     };
-    assert_eq!(copied(&mut h), "one  1m\ntwo");
-    for (time, expected) in [(Some(now), "one  now\ntwo"), (None, "one\ntwo")] {
+    assert_eq!(copied(&mut h), "one\ntwo");
+    for time in [Some(now), None] {
         h.send(DirectAgentOutput::AssistantTextDelta {
             item_id: "reply".into(),
             revision: crate::direct_agent::tests::next_revision(),
@@ -14200,8 +14228,11 @@ fn sealing_a_reply_preserves_the_selected_text(cx: &mut TestAppContext) {
             text: "\nmore".into(),
             observed_at_ms: time,
         });
+        assert_eq!(h.paints("now"), time.is_some());
+        // Each write should be identical. A dropped selection would otherwise pass too.
+        h.cx.write_to_clipboard(ClipboardItem::new_string("other".into()));
         h.copy_key();
-        assert_eq!(copied(&mut h), expected);
+        assert_eq!(copied(&mut h), "one\ntwo");
     }
     h.send(DirectAgentOutput::ToolCallStarted {
         diff_totals: None,
@@ -36509,7 +36540,7 @@ fn elapsed_work_and_reply_age_are_readable_without_announcing_ticks(cx: &mut Tes
             .and_then(|item| item.text())
             .as_deref(),
         Some(
-            "I will check  1m\nWorked for 1m 11s\nread the plan  5 lines  0:23\nasked: Run make → Reject  waited 0:04"
+            "I will check\nWorked for 1m 11s\nread the plan  5 lines  0:23\nasked: Run make → Reject  waited 0:04"
         )
     );
     let age = h.row_bounds(&format!("Reply age 1m · {stamp}"));
@@ -36522,7 +36553,7 @@ fn elapsed_work_and_reply_age_are_readable_without_announcing_ticks(cx: &mut Tes
 }
 
 /// A ticking row must keep its selection even when the reply above it crosses an age bucket. A fresh
-/// copy must include the new values and no hover text. No model edit is needed to make that happen.
+/// copy must include the updated tool duration while leaving out the reply age and hover text.
 #[gpui::test]
 fn a_clock_tick_preserves_the_selection_and_copy_uses_the_displayed_times(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -36544,6 +36575,7 @@ fn a_clock_tick_preserves_the_selection_and_copy_uses_the_displayed_times(cx: &m
     h.open_work();
     h.choose();
     assert!(h.editor_focused());
+    assert!(h.paints("<1m"));
     h.drag_rows("The plan", "read the plan");
     let copied = |h: &mut Harness<'_>| {
         h.cx.read_from_clipboard()
@@ -36552,7 +36584,7 @@ fn a_clock_tick_preserves_the_selection_and_copy_uses_the_displayed_times(cx: &m
     };
     assert_eq!(
         copied(&mut h),
-        "The plan  <1m\n1 read\nread the plan  5 lines · running  0:09"
+        "The plan\n1 read\nread the plan  5 lines · running  0:09"
     );
     let generation = h.read(|view, _| view.transcript().generation());
     assert_eq!(h.clock_handles(), (1, 0), "the tool alone needs seconds");
@@ -36566,14 +36598,18 @@ fn a_clock_tick_preserves_the_selection_and_copy_uses_the_displayed_times(cx: &m
         assert_eq!(crate::render_count::count("direct-agent", cx), 0);
         view.update(cx, |view, cx| view.copy_before_draw(cx));
     });
-    assert!(copied(&mut h).ends_with("0:09"));
+    assert_eq!(
+        copied(&mut h),
+        "The plan\n1 read\nread the plan  5 lines · running  0:09"
+    );
     advance(h.cx, Duration::from_millis(999));
     h.present();
+    assert!(h.paints("1m"));
     assert_eq!(h.read(|view, _| view.transcript().generation()), generation);
     h.copy_key();
     assert_eq!(
         copied(&mut h),
-        "The plan  1m\n1 read\nread the plan  5 lines · running  0:10"
+        "The plan\n1 read\nread the plan  5 lines · running  0:10"
     );
 }
 
@@ -36728,7 +36764,7 @@ fn running_counts_stop_with_the_stream_and_reply_ages_go_on(cx: &mut TestAppCont
         });
         drag_rows(&mut h, from, to);
         let copied = h.clipboard_text().unwrap();
-        assert!(copied.starts_with("I will check  <1m\n"), "{copied:?}");
+        assert!(copied.starts_with("I will check\n"), "{copied:?}");
         assert!(!copied.contains("0:"), "{copied:?}");
         if reconnects {
             h.attach(working());

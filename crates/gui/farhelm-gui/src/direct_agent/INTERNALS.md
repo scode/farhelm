@@ -39,14 +39,14 @@ links are found and followed.
   viewport height V and content height H, vanishing on overflow without placing rows above offset zero, counted once in
   row layout). Follow newest rows via explicit state (bottom/clamp/End/pill/send/`/clear` sets; upward scroll clears);
   otherwise preserve the reader's row and count appended rows on `↓ N new lines`, excluding replacements, withdrawals,
-  folds, expansion, regrouping, work-group label changes and turn settlement (gaps in detail). Opening a work group
-  suspends following, keeps a short transcript bottom-aligned, holds its header in place through overflow as far as the
-  scroll bounds allow, and keeps a clamp or a short transcript from resuming it, until the user closes the group or goes
-  to the newest rows. When rows get another height, because the pane's width, the text size or a table's columns
-  changed, keep the first surviving readable logical row below any pinned heading at its pixel inset where possible.
-  Count logical rows within a reply separately. Reclassification, delimiter removal, wrapping and sticking are not new
-  output. Panning never sets following. Leaving out the call a settled form came from (R-YC4WY) is not new output
-  either.
+  folds, expansion, regrouping, work-group label changes and turn settlement (gaps in detail). Opening a work group, or
+  opening an exploration group, drawer or full body inside one, suspends following, keeps a short transcript
+  bottom-aligned, keeps the rows above the newly shown ones in place through overflow as far as the scroll bounds allow,
+  and keeps a clamp or a short transcript from resuming it, until the user closes the work group or goes to the newest
+  rows. When rows get another height, because the pane's width, the text size or a table's columns changed, keep the
+  first surviving readable logical row below any pinned heading at its pixel inset where possible. Count logical rows
+  within a reply separately. Reclassification, delimiter removal, wrapping and sticking are not new output. Panning
+  never sets following. Leaving out the call a settled form came from (R-YC4WY) is not new output either.
 - R-9AFFA: Trim oldest items to three-quarters past 8192 items or 2 MiB (keeping the newest, the item that only refusals
   of this viewer's input follow, and, while startup output shows, a bounded number of the run's first startup notices,
   excluding waiting permission requests). Count rows lost from the two-level grouped layout, never a header that
@@ -154,13 +154,13 @@ links are found and followed.
   that touches it drops the range for good, and other edits, including escaping a first word ahead of it (R-3K9DF), move
   it (detail).
 - R-NZ6AQ: Select whole rows and copy displayed sentences (including the whole line of a cut folded row and a work-group
-  header's whole summary), stats and visible times via tracked clipboard write (on a Mac from anywhere in the surface,
-  unless a drawn, focused editor has its own selection). Drop selection on rebuild, fold, going inert, or edits up to
-  the last selected row, except a new summary on a work-group header above it (detail). Use R-Z6HX9's table spelling
-  across all cells, including offscreen ones. Selection keeps the usual metadata. Copy table writes the complete
-  retained table including headings without metadata through the same tracked writer. Neither reflow nor an append below
-  the selection changes it. A settled form's row (R-YC4WY) copies as any other, and an open form's text field has its
-  own selection.
+  header's whole summary), stats and visible times other than a reply's age via tracked clipboard write (on a Mac from
+  anywhere in the surface, unless a drawn, focused editor has its own selection). Drop selection on rebuild, fold, going
+  inert, or edits up to the last selected row, except a new summary on a work-group header above it (detail). Use
+  R-Z6HX9's table spelling across all cells, including offscreen ones. Selection keeps the same stats and times. Copy
+  table writes the complete retained table including headings without metadata through the same tracked writer. Neither
+  reflow nor an append below the selection changes it. A settled form's row (R-YC4WY) copies as any other, and an open
+  form's text field has its own selection.
 
 **Links**
 
@@ -433,17 +433,21 @@ short to scroll would otherwise read as a scroll up though nothing moved. While 
 its bottom on every frame, not only when rows are added, so a streaming reply that grows its last row by wrapping stays
 in view; otherwise output never moves the reader.
 
-Opening a work group clears it too. The user opened the work to read it, and following would scroll it away with the
-next output. The clicked header stays at its pixel inset where the transcript is tall enough. While everything still
-fits, the transcript stays at the bottom, so what opens and what arrives lift the header. The first row that doesn't fit
-leaves the offset at zero, as near to the header's old place as the scroll bounds permit, and from there the header
-stays where it is. From the opening on the model knows which group is being read, by its members and any that join them
-(`Transcript::inspecting`), and for as long being found exactly at the bottom sets nothing: the open work can end there,
-or the whole transcript can fit. Only going to the newest rows resumes following: End on the transcript's or a table's
-stop, the pill, sending, `/clear`, or a scroll down that reaches the bottom. The group stays open then. The editor's End
-stays the editor's. Closing the group, or losing its last member to a trim or a snapshot, ends the reading, and the rule
-for the exact bottom applies again. Rows that arrive below work the user is reading are new unless they are in sight,
-which only the finished layout can say, so the pill waits a frame for it.
+Opening a work group, or an exploration group, drawer or full body inside one, clears it too. The user opened it to read
+it, and following would scroll it away with the next output. The rows above the newly shown ones, a clicked header
+included, stay at their pixel inset where the transcript is tall enough. A body toggle that moves to the other end of
+the body is never what is held: the first line that `… N more lines` was hiding takes that control's place, and if a
+call's new state moves the toggle while it is the reader's row, the body line next to it holds the place. While
+everything still fits, the transcript stays at the bottom, so what opens and what arrives lift them. The first row that
+doesn't fit leaves the offset at zero, as near to their old place as the scroll bounds permit, and from there they stay
+where they are. From the opening on the model knows which work group is being read, by its members and any that join
+them (`Transcript::inspecting`), and for as long being found exactly at the bottom sets nothing: the open work can end
+there, or the whole transcript can fit. Only going to the newest rows resumes following: End on the transcript's or a
+table's stop, the pill, sending, `/clear`, or a scroll down that reaches the bottom. The group stays open then. The
+editor's End stays the editor's. Closing the work group, or losing its last member to a trim or a snapshot, ends the
+reading, and the rule for the exact bottom applies again. Closing something inside it doesn't. Rows that arrive below
+work the user is reading are new unless they are in sight, which only the finished layout can say, so the pill waits a
+frame for it.
 
 The pill counts the rows appended since the reader left the bottom: the model's rows plus the rows its trims dropped
 (`Transcript::trimmed_rows`), less the marker and the net rows fold changes added (`Transcript::fold_rows`), against
@@ -482,7 +486,11 @@ A form's row (R-YC4WY) counts as one new row. The call it came from can leave it
 when it completes with nothing to say, on its own or out of a group. That change of layout counts as nothing and keeps
 the reader's row in place, as a regrouping does.
 
-enforced_by: test:tests/bottom.rs::a_short_conversation_stands_on_the_prompt_until_it_fills_the_pane,
+enforced_by: test:tests/bottom.rs::opening_and_closing_an_inner_drawer_keeps_the_work_under_inspection,
+test:tests/bottom.rs::expanding_command_output_at_the_bottom_keeps_the_start_in_sight,
+test:tests/bottom.rs::finishing_an_expanded_command_preserves_the_visible_output,
+test:transcript.rs::a_command_finishing_keeps_the_body_as_the_toggle_changes_ends,
+test:tests/bottom.rs::a_short_conversation_stands_on_the_prompt_until_it_fills_the_pane,
 test:tests/tables.rs::a_rewritten_table_and_a_withdrawal_match_a_fresh_view,
 test:tests/bottom.rs::a_short_conversation_stays_on_the_prompt_through_resizes,
 test:tests/bottom.rs::folding_a_long_output_brings_the_conversation_back_to_the_prompt,
@@ -768,9 +776,9 @@ hand Shift+Tab straight back to the editor and trap it there.
 
 From the editor, Shift+PageUp and Shift+PageDown scroll the transcript as they scroll a terminal's scrollback, so a
 keyboard user can read back without leaving the prompt. Drawer folds, work-group headers, the exploration group headers
-inside them, the `… N more lines` expansion and collapse controls and the lines a link label or shortened path opens are
-click-only, with hover help. Making each a tab stop could put hundreds of stops between the editor and the rest of the
-window.
+inside them, the `… N more lines` and `… N earlier lines` expansion and collapse controls and the lines a link label or
+shortened path opens are click-only, with hover help. Making each a tab stop could put hundreds of stops between the
+editor and the rest of the window.
 
 The scrolling part of an open form (R-YC4WY) is a stop named "Question" or "Review answers". Its options are not stops
 of their own: the arrows move among them, as in a list, so a long list isn't a long walk. Its steps, text field, `Edit`
@@ -1510,17 +1518,17 @@ rebuilds the rows, a fold opens or closes, the surface goes inert (R-NFHM0), or 
 replacement or withdrawal invalidates selection through the last selected row, even if a replacement happens to read the
 same. Recheck before copying from an older frame. The copy joins each selected row's sentence as
 `HostSentence::shown_text` gives it (the same builder the row draws with, so markdown markers are gone and host values
-are escaped), plus its stat and visible timing. A folded row cut at the pane's edge copies its whole sentence, without
-the edge's `…` but keeping the `…` in each shortened path (R-Z6HX9). Its stat is copied whole too, whatever a narrow
-pane cuts or leaves out of it (R-F20D9). A work-group header copies its full untruncated summary with the time it
-displays, even when a narrow pane shortens the counts, the label or the failures on screen, and never what the group
-holds. Use the row's timing metadata and the clock reading from the draw so a copy between ticks matches the display.
-Omit the gutter, disclosure marks, body rule and hover-only text. Write with `components::write_clipboard`, which counts
-the write (R-1JGRX).
+are escaped), plus its stat and visible timing, except a reply's age, which would end up in a pasted command. A folded
+row cut at the pane's edge copies its whole sentence, without the edge's `…` but keeping the `…` in each shortened path
+(R-Z6HX9). Its stat is copied whole too, whatever a narrow pane cuts or leaves out of it (R-F20D9). A work-group header
+copies its full untruncated summary with the time it displays, even when a narrow pane shortens the counts, the label or
+the failures on screen, and never what the group holds. Use the row's timing metadata and the clock reading from the
+draw so a copy between ticks matches the display. Omit the gutter, disclosure marks, body rule and hover-only text.
+Write with `components::write_clipboard`, which counts the write (R-1JGRX).
 
 Use R-Z6HX9's table spelling across all cells, including offscreen ones, with `shown_text` giving each explicit cell.
-Selection keeps the usual metadata. Copy table writes the complete retained table including headings without metadata
-through the same tracked writer. Neither reflow nor an append below the selection changes it.
+Selection keeps the same stats and times. Copy table writes the complete retained table including headings without
+metadata through the same tracked writer. Neither reflow nor an append below the selection changes it.
 
 On a Mac, the Edit menu's Copy and Cmd+C copy them from anywhere in the surface (R-C65ZF, R-KJ5VF). Either copies the
 editor's own text selection instead while the editor is drawn, holds focus and has text selected. A selection Kit kept
@@ -1530,7 +1538,8 @@ The row of a settled form (R-YC4WY) copies what it shows, folded or open, with i
 transcript and can't be selected as rows. While its text field has focus, copying means that field's selection, as the
 editor's.
 
-enforced_by: test:tests/questions.rs::an_opened_row_shows_all_that_was_asked_and_sent,
+enforced_by: test:tests.rs::a_table_at_the_start_of_a_reply_copies_without_its_age,
+test:tests/questions.rs::an_opened_row_shows_all_that_was_asked_and_sent,
 test:tests.rs::a_drag_across_rows_copies_what_they_show,
 test:tests/work.rs::a_narrow_heading_keeps_its_failures_and_copies_everything,
 test:tests/work.rs::a_selection_in_open_work_outlasts_the_calls_that_reword_its_heading,
@@ -1577,13 +1586,13 @@ A shortened path and any other differing label are controls that reveal the line
 one. Never check or link a shortened path, even if its visible tail looks like a path on its own. A target spelled out
 in an opened line is a link only if the recognizer accepts all of it, apart from a `:line` suffix on a Markdown path. An
 attachment links only as one recognized path, with no suffix exception. Revealing an address, opening or closing a line,
-any drawer or its `… N more lines` (with or without a `shortened` or `partial` label), or a group of either level, and a
-table's layout or pan, hold back whatever link lands under the pointer until the pointer moves. It gets no hover or
-check, and a click there does nothing, without a refusal. Neither a rebuild that draws the same link there nor a key
-press ends this hold. A different link that scrolling or new output brings there later responds as usual. This keeps the
-second click of a double-click from following a link the first click just moved into place. Otherwise, in an opened
-line, a click on a live link belongs to the link. A click on a table's cut-off address, qualifying web label or path
-does nothing. A click elsewhere, including a cut-off toggle label, closes the line.
+any drawer or its `… N more lines` or `… N earlier lines` (with or without a `shortened` or `partial` label), or a group
+of either level, and a table's layout or pan, hold back whatever link lands under the pointer until the pointer moves.
+It gets no hover or check, and a click there does nothing, without a refusal. Neither a rebuild that draws the same link
+there nor a key press ends this hold. A different link that scrolling or new output brings there later responds as
+usual. This keeps the second click of a double-click from following a link the first click just moved into place.
+Otherwise, in an opened line, a click on a live link belongs to the link. A click on a table's cut-off address,
+qualifying web label or path does nothing. A click elsewhere, including a cut-off toggle label, closes the line.
 
 Keep a web reveal in the view, separate from the source-text folds (R-W4Y0S). Identify the full session, reply item,
 logical line or table row and cell, and source span. Check the spelling and original target on refresh. Drop the reveal
@@ -1696,7 +1705,8 @@ serialization, so encoding cannot move a link across the limit. Other admitted p
 serialization (R-MFT3Y) through the app's browser opener. Other printed web addresses have no display. The tunnel notice
 sits under the links' message line in the transcript's top overlay, hidden while the surface is inert.
 
-enforced_by: test:tests.rs::a_printed_web_address_opens_on_click, test:tests/web_menu.rs::early_enter_opens_once,
+enforced_by: test:tests/work.rs::opening_earlier_lines_holds_back_the_link_under_the_pointer,
+test:tests.rs::a_printed_web_address_opens_on_click, test:tests/web_menu.rs::early_enter_opens_once,
 test:tests.rs::a_selection_drag_across_a_web_label_opens_no_display,
 test:tests.rs::a_selection_drag_along_a_web_label_shows_its_address_afterwards,
 test:tests/web_menu.rs::command_help_never_covers_the_menu, test:tests/web_menu.rs::warned_copy_supersedes_file_copy,
