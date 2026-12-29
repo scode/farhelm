@@ -46,30 +46,62 @@ pub(crate) struct LookupError {
     pub(crate) stderr: String,
 }
 
+/// Choose advice by the name of the shell we actually tried. Even an
+/// unsupported shell can return a usable PATH, so this is only for failures.
+fn is_supported_login_shell(shell: &str) -> bool {
+    matches!(
+        Path::new(shell).file_name().and_then(|name| name.to_str()),
+        Some("bash" | "zsh")
+    )
+}
+
 impl std::fmt::Display for LookupError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let supported = is_supported_login_shell(&self.shell);
         match &self.failure {
             Failure::Start(error) => {
                 let reason = escaped(&error.to_string());
                 write!(
                     f,
                     "Farhelm couldn't read your login shell's PATH — {reason}. \
-                    Check that your login shell can run and your temporary folder is writable, \
-                    then reopen Farhelm."
-                )
+                    Check that your login shell can run and your temporary folder is writable"
+                )?;
+                f.write_str(if supported {
+                    ", then reopen Farhelm."
+                } else {
+                    "."
+                })?;
             }
-            Failure::NoPath => f.write_str(
-                "Your login shell didn't return a usable PATH. \
-                Check that your shell startup files set PATH and finish without errors, \
-                then reopen Farhelm.",
-            ),
-            Failure::Timeout => write!(
-                f,
-                "Your login shell didn't return PATH within {} seconds. \
-                Check your shell startup files for commands that take too long or wait for input, then reopen Farhelm.",
-                TIMEOUT.as_secs()
-            ),
-        }?;
+            Failure::NoPath => {
+                f.write_str("Your login shell didn't return a usable PATH.")?;
+                if supported {
+                    f.write_str(
+                        " Check that your shell startup files set PATH and finish without errors, \
+                        then reopen Farhelm.",
+                    )?;
+                }
+            }
+            Failure::Timeout => {
+                write!(
+                    f,
+                    "Your login shell didn't return PATH within {} seconds.",
+                    TIMEOUT.as_secs()
+                )?;
+                if supported {
+                    f.write_str(
+                        " Check your shell startup files for commands that take too long or wait for input, \
+                        then reopen Farhelm.",
+                    )?;
+                }
+            }
+        }
+        if !supported {
+            // Reopening alone can leave the old SHELL in the app's environment.
+            f.write_str(
+                " Farhelm supports only bash and zsh as login shells. Agents and terminal tabs also need one of them. \
+                Switch your login shell to bash or zsh, log out and back in, then reopen Farhelm.",
+            )?;
+        }
         write!(f, " Shell: {}", escaped(&self.shell))?;
         if let Some(status) = self.status {
             write!(f, " ({status})")?;
@@ -272,6 +304,68 @@ mod tests {
     use std::fs;
     use std::os::unix::fs::PermissionsExt as _;
     use std::path::PathBuf;
+
+    /// An unfamiliar shell can fail even with perfectly good startup files.
+    /// Switching shells won't fix a temporary folder we can't write, though.
+    #[test]
+    fn unsupported_shell_advice_keeps_the_cause_and_any_temporary_folder_remedy() {
+        for (failure, cause) in [
+            (
+                Failure::Start(io::Error::other("permission denied")),
+                "permission denied",
+            ),
+            (Failure::Timeout, "within 30 seconds"),
+            (Failure::NoPath, "usable PATH"),
+        ] {
+            let start = matches!(failure, Failure::Start(_));
+            let message = LookupError {
+                failure,
+                shell: "/opt/bin/fish".into(),
+                status: None,
+                stderr: "wrong\nsyntax".into(),
+            }
+            .to_string();
+            assert!(message.contains(cause), "{message}");
+            assert!(message.contains("supports only bash and zsh"), "{message}");
+            assert!(
+                message.contains("Switch your login shell to bash or zsh, log out and back in"),
+                "{message}"
+            );
+            assert!(!message.contains("startup files"), "{message}");
+            assert_eq!(
+                message.contains("login shell can run and your temporary folder is writable"),
+                start,
+                "{message}"
+            );
+            assert!(
+                message.ends_with("Shell: /opt/bin/fish. Error output: wrong<U+000A>syntax"),
+                "{message}"
+            );
+        }
+    }
+
+    /// Only the basename matters. A newline in the directory must neither
+    /// change the advice nor split a refusal across multiple log lines.
+    #[test]
+    fn supported_shells_keep_their_startup_file_advice() {
+        for (shell, shown) in [("bash", "bash"), ("/bad\ndir/zsh", "/bad<U+000A>dir/zsh")] {
+            let message = LookupError {
+                failure: Failure::NoPath,
+                shell: shell.into(),
+                status: None,
+                stderr: String::new(),
+            }
+            .to_string();
+            assert_eq!(
+                message,
+                format!(
+                    "Your login shell didn't return a usable PATH. \
+                     Check that your shell startup files set PATH and finish without errors, \
+                     then reopen Farhelm. Shell: {shown}."
+                )
+            );
+        }
+    }
 
     /// An executable fixture supplies only the startup behavior. The lookup
     /// still spawns, detaches, waits for and reads from a real process.

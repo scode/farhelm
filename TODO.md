@@ -216,12 +216,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   launch times out connecting. Effort: `efforts/user-experience-tweaks.md`. Plan:
   `plans/queue/sandbox-environment-errors.md`.
 
-- **Installer shell/network guidance and Mac startup alerts.** Warn in the Mac installer and desktop login-shell refusal
-  when the login shell is not bash or zsh, show the real connection error (and a ~/.curlrc proxy hint when applicable)
-  instead of HTTP 000 when get.farhelm.io is unreachable, and retitle and clarify Mac startup failure alerts with the
-  background-service log path and reinstall steps. Effort: `efforts/user-experience-tweaks.md`. Plan:
-  `plans/queue/installer-startup-guidance.md`.
-
 - - **Session list row actions, groups, ordering, and hover cards.** Keep marked sessions selected when New group… is
     refused, give disabled Restart/Replace accurate single-cause and mixed-cause help, give skipped bulk Suspend, Stop
     and suspend, and Resume sessions plain state-specific reasons, explain why held row-menu metadata items and the held

@@ -122,8 +122,8 @@ test:crates/farhelm/tests/e2e/session_lifecycle.rs::the_scope_opt_out_reaches_a_
 ### R-99TQH: How a failed supervisor reports its error
 
 This is how Rust prints an error that `main` returns, with a backtrace after it when `RUST_BACKTRACE` asks for one. The
-desktop app finds the error in the supervisor's log by this form. Another form, or an exit that bypasses the return,
-would leave its refusal with only the log's name.
+desktop app finds the error in the supervisor's log by this form. Another form, or an exit that bypasses the return, can
+leave the app without an error to quote (R-WEQAE).
 
 enforced_by:
 test:crates/farhelm/tests/supervisor_tether.rs::supervisor_startup_failure_is_not_held_open_by_the_stdin_tether, review

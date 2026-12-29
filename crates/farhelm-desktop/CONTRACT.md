@@ -94,7 +94,7 @@ The user-facing promises are in the product parts this module implements; the bu
 
 ## Summary
 
-**The local supervisor**
+**Supervisor**
 
 - R-V1563: Reuse an answering local supervisor (unless it is the app's own outdated/wedged one) or start one detached;
   it outlives the app.
@@ -107,7 +107,7 @@ The user-facing promises are in the product parts this module implements; the bu
   Strip a Farhelm session's marker, token, socket and agent-reporter variables from the started supervisor's environment
   (a cheap safeguard for unsupported manual launches inside a Farhelm session, detail).
 
-**Versions inside Farhelm.app**
+**Bundle versions**
 
 - R-KG9RG: In a `Contents/Versions/` bundle, start the supervisor from the compiled version's folder (never falling back
   to the forwarder); `FARHELM_DESKTOP_FARHELM` overrides.
@@ -119,10 +119,10 @@ The user-facing promises are in the product parts this module implements; the bu
   after 5 s (wording in R-HYEXX).
 - R-HYEXX: Missing own version picks refusal wording from the installation record (cases in detail).
 
-**Startup output and inputs**
+**Startup**
 
-- R-8A7GJ: Pre-window desktop refusals print one `farhelm-desktop: ...` stderr line and exit 1 (plus Console and
-  critical alert on macOS).
+- R-8A7GJ: Pre-window refusals exit 1 with one `farhelm-desktop: ...` stderr line. Mac Console keeps the prefix. The
+  critical alert drops it. See detail for retry and Mac reinstall advice.
 - R-9ZXFW: Fill embedded helm `HelmArgs` from `FARHELM_HELM_PAYLOAD_DIR`, ensure-hosts (agent builds only), and
   `FARHELM_DESKTOP_DEVBUILD=1` (`scripts/devbuild-mac.sh` only).
 - R-RAW9Z: `desktop.sock` (0600) is the Linux second-launch socket, active only while running; second launches pass
@@ -237,11 +237,15 @@ test:src/bundle.rs::the_installers_release_marker_is_in_this_refusal
 
 ### R-8A7GJ: Pre-window refusals
 
-The line is plain text. On macOS it also goes to Console and to a critical native alert.
+The line is plain text. Farhelm advises opening the app again and, on macOS only (R-8QWNH), explains how to install the
+latest version if the window fails to open, the embedded helm fails to become ready or exits early, the local supervisor
+fails to serve or connect in time, or a managed supervisor exits without a quoted error. Every other refusal keeps its
+own text.
 
 Why: a Finder or Spotlight launch has no terminal, so it needs a visible diagnostic.
 
-enforced_by: test:src/lib.rs::native_refusal_commands_escape_each_surface_exactly, review
+enforced_by: test:src/lib.rs::native_refusal_commands_escape_each_surface_exactly,
+test:src/lib.rs::internal_startup_failures_offer_reinstall_only_on_mac, review
 
 ### R-9ZXFW: What the app hands its embedded helm
 

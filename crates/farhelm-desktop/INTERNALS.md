@@ -56,7 +56,8 @@ identity-checked stop in `crates/farhelm-supervisor/src/managed_supervisor.rs`.
   and one still exiting refuses the launch.
 - R-WEQAE: The app starts its supervisor detached: in its own session, stdin and stdout on `/dev/null`, stderr appended
   to `supervisor.log` (mode 0600) in the state directory, which is moved aside at 16 MiB. If that supervisor exits
-  during startup, the refusal names the log and quotes the error it wrote, if any.
+  during startup, the refusal names the log and quotes the error it wrote, if any. If it doesn't answer or connect in
+  time, the refusal names the log.
 - R-JGC69: `supervisor.log` is rotated only when a supervisor is about to start; a failed rotation falls back to
   appending.
 - R-MPHND: The app does not pass `--exit-on-stdin-close` to its supervisor; the option stays for tests.
@@ -277,10 +278,12 @@ more aside as `supervisor.log.1`.
 
 The quoted error is the one a failed `farhelm supervisor run` ends with (R-99TQH), the last in the log since this start,
 on one line, bounded and control-escaped. When there is none, as after a panic or a kill, or the log cannot be read, the
-refusal only names the log.
+refusal names the log without quoting an error and adds the advice in R-8A7GJ.
 
 enforced_by: test:src/lib.rs::the_supervisor_log_is_appended_to_and_rotated_at_its_size,
-test:src/lib.rs::an_exited_supervisor_is_reported_with_its_error_and_its_log, review
+test:src/lib.rs::an_exited_supervisor_is_reported_with_its_error_and_its_log,
+test:src/lib.rs::waiting_for_the_managed_supervisor_gives_up_after_the_wait,
+test:src/lib.rs::supervisor_readiness_deadline_bounds_a_server_that_never_answers, review
 
 ### R-JGC69: When the log rotates
 
