@@ -598,12 +598,11 @@ pub(crate) struct Deps {
 
 // ===== The version readout ==================================================
 
-/// How the sidebar's version readout presents the updater's state.
+/// Present the same warnings in Settings and the sidebar regardless of check progress.
 ///
 /// Pure, so every state's look and words are tested without a component tree.
 /// `update_ready` turns the readout red with an up-arrow (R-NR7SZ). Activity
-/// also drives the inline progress and outcome, whose expiry belongs to the
-/// component; the hover wording persists.
+/// also drives both outcomes. Only the sidebar's short status expires.
 pub fn readout(state: &UpdaterState) -> farhelm_gui::update_readout::Readout {
     let mut readout = activity_readout(state);
     let mut warnings = Vec::new();
@@ -613,58 +612,80 @@ pub fn readout(state: &UpdaterState) -> farhelm_gui::update_readout::Readout {
             state.running
         ));
     }
-    if let Some(reason) = state.withdrawn_wait() {
+    let withdrawn_wait = state.installed.as_deref().zip(state.withdrawn_wait());
+    if let Some((version, reason)) = withdrawn_wait {
         warnings.push(format!(
-            "The installed update (Farhelm {}) was withdrawn: {reason}. Reinstall manually before restarting — a normal relaunch may open the withdrawn version, and Farhelm won't replace it automatically.",
-            state.installed.as_deref().unwrap_or_default()
+            "The installed update (Farhelm {version}) was withdrawn: {reason}. Reinstall manually before restarting — a normal relaunch may open the withdrawn version, and Farhelm won't replace it automatically."
         ));
     }
     readout.withdrawn = !warnings.is_empty();
-    if !warnings.is_empty() {
-        readout.tooltip = format!("{} {}", warnings.join(" "), readout.tooltip);
+    let withdrawal = warnings.join(" ");
+    if readout.withdrawn {
+        readout.tooltip = format!("{withdrawal} {}", readout.tooltip);
     }
-    if let Some(kind) = state.interrupted {
-        // Shown whatever the updater is doing, with the warning mark the
-        // reinstall notice uses: no check installs anything, the user's own
-        // included, and nothing else on screen would say so. The command goes
-        // last, as there.
-        let lead = match kind {
-            Interrupted::Install => format!(
-                "A previous Farhelm install didn't finish, so updates are paused. {} \
-                 Finish installing by running this in a terminal: {REINSTALL_COMMAND}",
-                readout.tooltip
-            ),
-            Interrupted::Uninstall => format!(
-                "A previous Farhelm uninstall didn't finish, so updates are paused. {} \
-                 Run ~/.local/bin/farhelm uninstall again to finish removing it, or reinstall by \
-                 running this in a terminal: {REINSTALL_COMMAND}",
-                readout.tooltip
-            ),
-        };
-        return farhelm_gui::update_readout::Readout {
-            needs_reinstall: true,
-            tooltip: lead,
-            ..readout
-        };
+
+    // The hover includes the activity, which can tell the user to click the version. Settings
+    // supplies its own outcome. Both keep any withdrawals and end with the command to run.
+    readout.needs_reinstall = state.interrupted.is_some() || state.reinstall.is_some();
+    if readout.needs_reinstall {
+        readout.tooltip = recovery_advice(state, &readout.tooltip);
+        readout.warning = Some(recovery_advice(state, &withdrawal));
+    } else if readout.withdrawn {
+        readout.warning = Some(withdrawal);
     }
-    let Some(reason) = state.reinstall else {
-        return readout;
-    };
-    // The command ends the hover so punctuation cannot be mistaken for part of it.
-    let tooltip = match reason {
-        ReinstallReason::Verification => format!(
-            "Farhelm can no longer verify updates, so it can't update itself. {} \
-             Reinstall by running this in a terminal: {REINSTALL_COMMAND}",
-            readout.tooltip
+    // A failed check can outlive a change of installed version or advisory. Compare
+    // the complete refusal against today's warnings on every readout. Even another
+    // withdrawal can be about a different release and needs its own explanation.
+    if let Activity::Failed(reason) = &state.activity {
+        readout.warning_covers_failure = state
+            .interrupted
+            .is_some_and(|kind| reason == interrupted_refusal(kind))
+            || withdrawn_wait
+                .is_some_and(|(version, _)| *reason == withdrawn_wait_refusal(version));
+    }
+    readout
+}
+
+/// The warning for this particular unfinished operation includes the same remedy.
+fn interrupted_refusal(kind: Interrupted) -> &'static str {
+    match kind {
+        Interrupted::Install => {
+            "a previous Farhelm install didn't finish — run the installer again"
+        }
+        Interrupted::Uninstall => {
+            "a previous Farhelm uninstall didn't finish — run uninstall again or reinstall"
+        }
+    }
+}
+
+/// Keep the installed version in the refusal so a later withdrawal warning can
+/// stand in for it only while the same version is waiting for restart.
+fn withdrawn_wait_refusal(version: &str) -> String {
+    format!(
+        "the installed update (Farhelm {version}) was withdrawn — reinstall manually before restarting"
+    )
+}
+
+/// An unfinished install or uninstall pauses all updates, so its remedy takes precedence
+/// over any older verification or upgrade-floor warning.
+fn recovery_advice(state: &UpdaterState, detail: &str) -> String {
+    let space = if detail.is_empty() { "" } else { " " };
+    match (state.interrupted, state.reinstall) {
+        (Some(Interrupted::Install), _) => format!(
+            "A previous Farhelm install didn't finish, so updates are paused.{space}{detail} \
+             Finish installing by running this in a terminal: {REINSTALL_COMMAND}"
         ),
-        ReinstallReason::UpgradeFloor => upgrade_floor_reinstall_tooltip(&readout.tooltip),
-    };
-    // Shown whatever the updater is doing: this app can no longer update
-    // itself, and nothing else on screen would say so.
-    farhelm_gui::update_readout::Readout {
-        needs_reinstall: true,
-        tooltip,
-        ..readout
+        (Some(Interrupted::Uninstall), _) => format!(
+            "A previous Farhelm uninstall didn't finish, so updates are paused.{space}{detail} \
+             Run ~/.local/bin/farhelm uninstall again to finish removing it, or reinstall by \
+             running this in a terminal: {REINSTALL_COMMAND}"
+        ),
+        (None, Some(ReinstallReason::Verification)) => format!(
+            "Farhelm can no longer verify updates, so it can't update itself.{space}{detail} \
+             Reinstall by running this in a terminal: {REINSTALL_COMMAND}"
+        ),
+        (None, Some(ReinstallReason::UpgradeFloor)) => upgrade_floor_reinstall_tooltip(detail),
+        (None, None) => detail.to_owned(),
     }
 }
 
@@ -712,6 +733,8 @@ fn activity_readout(state: &UpdaterState) -> farhelm_gui::update_readout::Readou
         update_ready: ready,
         needs_reinstall: false,
         withdrawn: false,
+        warning: None,
+        warning_covers_failure: false,
         tooltip,
         activity: state.activity.clone(),
         notice_id: state.notice_id,
@@ -1198,15 +1221,7 @@ impl Engine {
             // release advisories), and the restart offer of a withdrawn one
             // must still go away.
             self.refresh_advisories();
-            return CheckResult::Interrupted(match kind {
-                Interrupted::Install => {
-                    "a previous Farhelm install didn't finish — run the installer again".to_string()
-                }
-                Interrupted::Uninstall => {
-                    "a previous Farhelm uninstall didn't finish — run uninstall again or reinstall"
-                        .to_string()
-                }
-            });
+            return CheckResult::Interrupted(interrupted_refusal(kind).to_owned());
         }
         let expectation = snapshot.expectation();
         let probe = (self.deps.probe)();
@@ -1243,9 +1258,7 @@ impl Engine {
                 .unwrap_or_else(|| status.running.clone());
             let waiting = newer_installed(status.installed.as_deref(), &status.running);
             let refusal = if waiting && status.advisories.reason(&baseline).is_some() {
-                Some(format!(
-                    "the installed update (Farhelm {baseline}) was withdrawn — reinstall manually before restarting"
-                ))
+                Some(withdrawn_wait_refusal(&baseline))
             } else if build_is_newer(&latest, &baseline) {
                 // Only a release this check would install can be refused.
                 // When `/latest` still names the release already in place
@@ -2859,6 +2872,10 @@ mod tests {
             );
             let shown = readout(&published);
             assert!(shown.needs_reinstall, "{kind:?}: the warning mark");
+            let warning = shown.warning.as_deref().unwrap();
+            assert!(warning.starts_with(words));
+            assert!(warning.ends_with(REINSTALL_COMMAND));
+            assert!(!warning.contains("this highlights"));
             assert!(
                 shown
                     .tooltip
@@ -2866,6 +2883,16 @@ mod tests {
                 "{kind:?}: {}",
                 shown.tooltip
             );
+
+            // A user check publishes the precise refusal for the same unfinished operation.
+            // Settings can leave its explanation to the warning. The hover still has both.
+            rig.shared.check_now();
+            rig.engine.wake_once();
+            let manual = readout(&rig.published());
+            assert!(matches!(manual.activity, Activity::Failed(_)));
+            assert!(manual.warning_covers_failure);
+            assert_eq!(manual.warning, shown.warning);
+            assert!(manual.tooltip.contains("The update check failed:"));
 
             let installed = Arc::clone(&rig.installed);
             rig.engine.deps.snapshot =
@@ -3365,6 +3392,10 @@ mod tests {
             let shown = readout(&state);
             assert!(shown.needs_reinstall);
             assert!(shown.tooltip.contains("farhelm uninstall first"));
+            let warning = shown.warning.as_deref().unwrap();
+            assert!(warning.contains("farhelm uninstall first"));
+            assert!(warning.ends_with(REINSTALL_COMMAND));
+            assert!(!warning.contains("this highlights") && !warning.contains("check failed"));
             assert!(!shown.tooltip.contains("can no longer verify"));
             assert!(shown.tooltip.ends_with(REINSTALL_COMMAND));
 
@@ -4645,6 +4676,13 @@ mod tests {
                 let state = rig.published();
                 let shown = readout(&state);
                 assert!(shown.withdrawn && shown.tooltip.contains("Farhelm 1.0.0 was withdrawn"));
+                assert!(
+                    shown
+                        .warning
+                        .as_deref()
+                        .unwrap()
+                        .starts_with("Farhelm 1.0.0 was withdrawn")
+                );
                 assert!(state.reinstall.is_none());
                 assert_eq!(rig.shared.status.lock().unwrap().current, Activity::Idle);
                 assert!(!rig.shared.status.lock().unwrap().user_waiting);
@@ -4687,12 +4725,21 @@ mod tests {
                             .contains("Reinstall manually before restarting")
                 );
                 assert!(!shown.tooltip.contains("Restart to update"));
+                assert_eq!(shown.warning_covers_failure, manual);
                 assert!(state.reinstall.is_none());
                 assert_eq!(rig.shared.status.lock().unwrap().current, Activity::Idle);
                 if manual {
                     assert!(
                         matches!(state.activity, Activity::Failed(ref reason) if reason.contains("reinstall manually before restarting"))
                     );
+                    // A changed Installed record can leave this failure in the readout.
+                    // A warning for another release no longer explains the old refusal.
+                    let mut changed = state;
+                    changed.installed = Some("1.2.0".into());
+                    changed.advisories = withdrawn(&["1.2.0"]);
+                    let later = readout(&changed);
+                    assert!(later.withdrawn && !later.warning_covers_failure);
+                    assert_eq!(later.activity, shown.activity);
                 }
                 // A callback retained from an older menu must also be refused.
                 let handle = UpdaterHandle {
@@ -4881,7 +4928,8 @@ mod tests {
 
     /// Withdrawal and verification advice must coexist through every activity,
     /// including a safe waiting update. Keep the reinstall command last so its
-    /// hover remains copyable; a withdrawn wait never promises restart recovery.
+    /// hover remains copyable. Settings needs the same advice without the hover's
+    /// activity. A withdrawn wait never promises restart recovery.
     #[farhelm_testtrace::test]
     fn withdrawal_readout_preserves_activity_and_other_warnings() {
         for installed in ["1.1.0", "1.2.0"] {
@@ -4898,6 +4946,16 @@ mod tests {
                 let shown = readout(&state);
                 assert_eq!(shown.activity, activity);
                 assert!(shown.withdrawn && shown.needs_reinstall);
+                assert!(
+                    !shown.warning_covers_failure,
+                    "the warnings cannot explain an offline check"
+                );
+                let warning = shown.warning.as_deref().unwrap();
+                assert!(warning.contains("Farhelm 1.0.0 was withdrawn"));
+                assert!(warning.contains("can no longer verify"));
+                assert!(warning.ends_with(REINSTALL_COMMAND));
+                assert_eq!(warning.contains("Reinstall manually"), installed == "1.1.0");
+                assert!(!warning.contains("Click to restart") && !warning.contains("offline"));
                 assert!(shown.tooltip.contains("Farhelm 1.0.0 was withdrawn"));
                 assert!(shown.tooltip.ends_with(REINSTALL_COMMAND));
                 assert_eq!(shown.update_ready, installed == "1.2.0");
@@ -5015,6 +5073,7 @@ mod tests {
     #[farhelm_testtrace::test]
     fn the_readout_is_red_exactly_when_a_newer_version_is_installed() {
         let ready = readout(&state(Some("1.1.0"), Activity::Idle));
+        assert_eq!(ready.warning, None);
         assert!(ready.update_ready);
         assert_eq!(
             ready.tooltip,

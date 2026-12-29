@@ -123,6 +123,8 @@ fn golden_readout(activity: Activity, ready: bool) -> Readout {
         update_ready: ready,
         needs_reinstall: false,
         withdrawn: false,
+        warning: None,
+        warning_covers_failure: false,
         tooltip: "Golden scene readout".to_string(),
         activity,
         notice_id: 1,

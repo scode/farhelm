@@ -11,7 +11,7 @@
 - [Dictation](#dictation) (6)
 - [Files and attachments](#files-and-attachments) (4)
 - [Host setup and connections](#host-setup-and-connections) (33)
-- [Installation and updates](#installation-and-updates) (12)
+- [Installation and updates](#installation-and-updates) (11)
 - [Keyboard and accessibility](#keyboard-and-accessibility) (7)
 - [Launch templates](#launch-templates) (14)
 - [Launcher](#launcher) (33)
@@ -472,10 +472,6 @@
 - [`uninstall-refusals-hide-the-way-out.md`](uninstall-refusals-hide-the-way-out.md) — Uninstall on a host that is
   reachable but not connected says only to try again once it is connected, not that Update starts its stopped service,
   or that Remove drops the host.
-
-- [`settings-update-check-shows-no-result.md`](settings-update-check-shows-no-result.md) — Settings, App, Check for
-  updates goes back to its old label whatever happened. Up to date, Check failed and an installed update show only
-  beside the version behind the dimmed dialog, and the failure's reason can't be read until Settings closes.
 
 - [`update-reminder-cannot-be-snoozed.md`](update-reminder-cannot-be-snoozed.md) — Once an update waits, the version
   pill flashes and an arrow bounces every 15 minutes of active use until the user restarts. Opening the menu doesn't

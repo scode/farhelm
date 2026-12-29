@@ -16,8 +16,7 @@ pub const REINSTALL_COMMAND: &str = "curl -fsSL https://get.farhelm.io/install.s
 
 /// The updater activity exposed to presentation, without a renderer dependency.
 ///
-/// The native worker publishes non-idle check states only for a run the user
-/// requested or joined.
+/// Idle means there's no activity to show. A quiet automatic check may still be running (R-KQ5YV).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum Activity {
     #[default]
@@ -27,25 +26,30 @@ pub enum Activity {
     Installing(String),
     /// This latest stable release is no newer than the installed version.
     UpToDate(String),
-    /// A user-visible check or install failure; its reason stays in the hover.
+    /// Settings shows the reason under Version. The sidebar keeps it in the hover.
     Failed(String),
     /// Relaunch failed, which is not an outcome of checking for updates.
     RestartFailed,
 }
 
-/// How the sidebar's version readout looks for the updater's current state
+/// What the sidebar and Settings show for the updater's current state
 /// (see `farhelm_desktop::updater::readout`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Readout {
     /// A newer version is installed than the one running and is not known to
     /// be withdrawn: the readout turns red with an up-arrow.
     pub update_ready: bool,
-    /// This app can no longer verify its updates and must be reinstalled:
-    /// the readout carries a warning mark, and the hover text says how.
+    /// Recovery requires running the installer or finishing an uninstall.
     pub needs_reinstall: bool,
     /// A running or waiting release was withdrawn. The same warning mark can
     /// carry both withdrawal and reinstall advice; the hover preserves both.
     pub withdrawn: bool,
+    /// Recovery advice without the sidebar's activity or click instructions.
+    /// Settings adds its own outcome and escapes this text once, including any advisory reason.
+    pub warning: Option<String>,
+    /// The current warning already explains this exact failed check. Settings
+    /// can say that it failed without repeating the cause and remedy.
+    pub warning_covers_failure: bool,
     /// The readout's hover text.
     pub tooltip: String,
     /// Activity identity, kept apart from installation and verification changes
@@ -276,14 +280,15 @@ pub fn idle_tooltip(running: &str) -> String {
     }
 }
 
-/// Lead with the recovery required after an upgrade-floor refusal while
-/// keeping the current activity's hover text. The command comes last for
-/// someone reading it from the hover and typing it into a terminal.
-pub fn upgrade_floor_reinstall_tooltip(activity: &str) -> String {
+/// Keep the command last so someone can type it into a terminal. The sidebar
+/// includes its activity in `detail`. Settings passes only withdrawal advice,
+/// which can be empty, since it shows the outcome separately.
+pub fn upgrade_floor_reinstall_tooltip(detail: &str) -> String {
+    let space = if detail.is_empty() { "" } else { " " };
     format!(
         "This installation can't update directly to the newer release. Stop your local sessions and terminal tabs, \
          quit Farhelm, and run farhelm uninstall first (your data stays on disk, though it may not carry over \
-         cleanly). {activity} Reinstall by running this in a terminal: {REINSTALL_COMMAND}"
+         cleanly).{space}{detail} Reinstall by running this in a terminal: {REINSTALL_COMMAND}"
     )
 }
 
@@ -302,6 +307,8 @@ mod tests {
             update_ready: true,
             needs_reinstall: false,
             withdrawn: false,
+            warning: None,
+            warning_covers_failure: false,
             tooltip: String::new(),
             activity: Activity::Idle,
             notice_id: 1,
@@ -394,6 +401,8 @@ mod tests {
                         update_ready: ready,
                         needs_reinstall: warning,
                         withdrawn: false,
+                        warning: None,
+                        warning_covers_failure: false,
                         tooltip: String::new(),
                         activity,
                         notice_id: 0,
@@ -430,6 +439,8 @@ mod tests {
             update_ready,
             needs_reinstall,
             withdrawn,
+            warning: None,
+            warning_covers_failure: false,
             tooltip: String::new(),
             activity: Activity::Idle,
             notice_id: 0,
@@ -639,6 +650,8 @@ mod tests {
                         update_ready,
                         needs_reinstall: false,
                         withdrawn: false,
+                        warning: None,
+                        warning_covers_failure: false,
                         tooltip: String::new(),
                         activity: activity.clone(),
                         notice_id: 1,

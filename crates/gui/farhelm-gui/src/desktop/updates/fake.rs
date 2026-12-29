@@ -14,6 +14,8 @@ pub(crate) fn readout_saying(tooltip: &str) -> Readout {
         update_ready: false,
         needs_reinstall: false,
         withdrawn: false,
+        warning: None,
+        warning_covers_failure: false,
         tooltip: tooltip.to_string(),
         activity: Activity::Idle,
         notice_id: 0,
