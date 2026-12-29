@@ -31,8 +31,8 @@
 //!
 //! A run that failed (its start, or a `/clear` it could not set up) or whose protocol stream ended while the agent
 //! still ran takes no more prompts, as an ended agent takes none: the activity line says so in red, a calm line
-//! replaces the editor, and the outbox accounts for what was waiting ([`Closed`]). None of these words name a
-//! remedy: whether Restart can help depends on why the run failed.
+//! replaces the editor, and the outbox accounts for what was waiting ([`Closed`]). Only a lost connection gets a
+//! next step here. For a failed setup, whether Restart can help depends on why it failed.
 //!
 //! ## Motion
 //!
@@ -532,11 +532,13 @@ pub(crate) const ENDED_TEXT: &str = "The agent exited. You can still read the tr
 pub(crate) const FAILED_TEXT: &str =
     "The agent couldn't start taking prompts. The transcript above is still available.";
 
-/// The calm line in the editor's place once the agent's protocol session was lost while its process still ran
-/// (`DirectAgentPhase::SessionLost`; the supervisor's R-ZE9PQ says when). It says what Farhelm knows, not why: an agent
-/// that hangs with its stream open stays ready, so this is never "stopped responding" (R-0HQSX).
-pub(crate) const LOST_TEXT: &str =
-    "Lost connection to the agent. The transcript above is still available.";
+/// Distinguish agent loss from a viewer reconnecting to the helm without guessing the cause (R-0HQSX, R-F20D9, R-ZE9PQ).
+pub(crate) const LOST_RESTART_TEXT: &str = "Farhelm lost contact with the agent and can't reconnect. \
+    Use Restart to continue. The transcript above is still available.";
+
+/// The fallback for Exit::Stop, when the row offers no Restart (R-F20D9).
+pub(crate) const LOST_REPLACE_TEXT: &str = "Farhelm lost contact with the agent and can't reconnect. \
+    Use Replace to start over. The transcript above is still available.";
 
 /// One state of the activity line that is no turn (see [`DirectAgentView::activity_line`]): the glyph drawn before its
 /// words, if any, and the words. Each glyph is paired with words, so the state never rests on its color or its glyph
@@ -2163,12 +2165,16 @@ pub(crate) enum Closed {
 }
 
 impl Closed {
-    /// The calm line drawn where the editor was.
-    pub(crate) fn line(self) -> &'static str {
+    /// Read the current Restart offer when drawing the line or refusing input. The session row can change
+    /// independently of the stream that told us the connection was lost.
+    fn line(self, exit: Exit) -> &'static str {
         match self {
             Closed::Ended => ENDED_TEXT,
             Closed::Failed => FAILED_TEXT,
-            Closed::Lost => LOST_TEXT,
+            Closed::Lost => match exit {
+                Exit::Restart => LOST_RESTART_TEXT,
+                Exit::Stop => LOST_REPLACE_TEXT,
+            },
         }
     }
 }
@@ -5332,7 +5338,7 @@ impl DirectAgentView {
             return;
         }
         if let Some(closed) = self.closed() {
-            self.refusal = Some(ViewRefusal::Static(closed.line()));
+            self.refusal = Some(ViewRefusal::Static(closed.line(self.exit)));
             cx.notify();
             return;
         }
@@ -7418,7 +7424,8 @@ impl DirectAgentView {
             return refuse(self, PERMISSION_COMMAND_WAIT, cx);
         }
         if let Some(closed) = self.closed() {
-            return refuse(self, closed.line(), cx);
+            let line = closed.line(self.exit);
+            return refuse(self, line, cx);
         }
         let (Some(handle), Some(attachment), true) =
             (&self.handle, self.attachment, self.is_live() && !self.inert)
@@ -7763,7 +7770,7 @@ impl DirectAgentView {
             return Err(Refusal::Replacing.help());
         }
         if let Some(closed) = self.closed() {
-            return Err(closed.line().into());
+            return Err(closed.line(self.exit).into());
         }
         if !self.is_live() || self.inert || self.composer.is_none() {
             return Err("Not connected to the agent. Try again once it reconnects.".into());
@@ -13252,7 +13259,7 @@ impl DirectAgentView {
             Some(AttachmentRefusal::Replacing) => Some("Can't attach files during Replace.".into()),
             Some(AttachmentRefusal::Closed) => self
                 .closed()
-                .map(|reason| SharedString::from(reason.line())),
+                .map(|reason| SharedString::from(reason.line(self.exit))),
             Some(AttachmentRefusal::Limit(words)) => Some(words.clone().into()),
             None => None,
         };
@@ -13986,18 +13993,19 @@ impl Render for DirectAgentView {
         // reader announces why the editor went (R-R6TZG). Its words are the app's own, with nothing from the host in its
         // name to escape.
         let ended = self.closed().map(|closed| {
+            let line = closed.line(self.exit);
             div()
                 .id(ENDED_ID)
                 .debug_selector(|| ENDED_ID.into())
                 .role(Role::Status)
-                .aria_label(closed.line())
+                .aria_label(line)
                 .flex_none()
                 .px(px(PANE_PADDING))
                 .py(px(6.))
                 .border_t_1()
                 .border_color(tone_color(Tone::Dim).opacity(0.3))
                 .text_color(tone_color(Tone::Dim))
-                .child(closed.line())
+                .child(line)
         });
         // Records the transcript's scroll offset as this frame leaves it. GPUI clamps the offset and applies a scroll
         // to the bottom while the transcript prepaints, after this render, and this canvas prepaints after the

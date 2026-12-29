@@ -6,7 +6,7 @@
 - [Agent setup and restart](#agent-setup-and-restart) (5)
 - [Checkouts and trash](#checkouts-and-trash) (6)
 - [Containers and sandboxes](#containers-and-sandboxes) (16)
-- [Conversations and agent activity](#conversations-and-agent-activity) (22)
+- [Conversations and agent activity](#conversations-and-agent-activity) (20)
 - [Credentials and sign-in](#credentials-and-sign-in) (2)
 - [Dictation](#dictation) (1)
 - [Files and attachments](#files-and-attachments) (3)
@@ -168,14 +168,6 @@
 - [`edits-shown-without-line-numbers.md`](edits-shown-without-line-numbers.md) — An edit is shown, and put up for
   approval, as bare changed lines with no line number or surrounding line, so the user can't see which part of the file
   it changes.
-
-- [`closed-chat-line-lacks-next-step.md`](closed-chat-line-lacks-next-step.md) — When a chat agent failed to start or
-  its session was lost, the line in the editor's place names no next step, and 'Lost connection to the agent' reads like
-  a network drop that will mend itself although it is final.
-
-- [`start-failure-uses-protocol-terms.md`](start-failure-uses-protocol-terms.md) — When a chat agent dies while
-  starting, the session's error reads 'the agent ended before its session opened', about a session the user has open,
-  and doesn't say that Replace is what to do next.
 
 - [`ran-command-has-no-clean-copy.md`](ran-command-has-no-clean-copy.md) — Copying the row of a command the agent ran
   gives `run cargo test 84 lines · failed 0:12`, and opening the row never shows the bare command, so rerunning it means

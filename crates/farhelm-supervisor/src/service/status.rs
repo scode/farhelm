@@ -319,7 +319,7 @@ fn session_status(
     // host recorded: the failure explains it. Everything else goes through
     // the same precedence as a terminal's evidence ([`entry_evidence`]).
     //
-    // One report yields to the record: "ended before its session opened"
+    // One report yields to the record. ENDED_BEFORE_OPENING (R-BDDCN)
     // is also what a user's Stop during startup looks like from inside the
     // runtime, which cannot see the Stop. When the record holds that Stop,
     // the session is Exited with its annotation (R-158VX). A run that had
@@ -2442,8 +2442,8 @@ mod tests {
     ///
     /// Why it matters: the runtime cannot see a Stop, so an agent the user ends
     /// while its protocol session is still opening (a login shell, a checkout
-    /// being prepared, the handshake) reaches it as "the agent ended before its
-    /// session opened", the same report an agent that died on its own gives.
+    /// being prepared, the handshake) gives the same report as an agent
+    /// that died on its own, even after adoption from an older checkpoint.
     /// R-158VX says a session stopped before its agent finished starting is
     /// Exited with that annotation; listing it as an Error would blame the
     /// agent for the user's own Stop.
@@ -2456,37 +2456,15 @@ mod tests {
     /// quotes is `runtime::tests::an_early_end_is_flagged_whatever_stderr_it_quotes`.
     #[tokio::test]
     async fn a_stop_during_a_direct_agents_startup_is_exited_not_its_early_end_error() {
-        use crate::direct_agent::checkpoint::ExitV1;
         use crate::direct_agent::driver::DriverPhase;
-        use crate::direct_agent::runtime::{CoreStatus, ENDED_BEFORE_OPENING, Link};
+        use crate::direct_agent::runtime::{CoreStatus, Link, tests::adopted_early_ends};
         use crate::direct_agent::{DirectAgentHandle, DirectStatus};
 
-        // The report as the runtime lists it: with the agent's last stderr
-        // line after it, which the ranking must not depend on.
-        let early_end = format!("{ENDED_BEFORE_OPENING}: zsh: terminated");
-        let with = |recorded: LastOutcome, error: &str| {
+        let with = |recorded: LastOutcome, core: &CoreStatus| {
             let mut entry = entry_with(None, recorded);
             entry.direct = Some(DirectAgentHandle::reporting(DirectStatus {
                 link: Link::Connected,
-                core: Some(CoreStatus {
-                    run_id: None,
-                    phase: DriverPhase::Failed(error.to_string()),
-                    turn: None,
-                    waiting: false,
-                    exit: Some(ExitV1 {
-                        code: None,
-                        signal: Some(15),
-                    }),
-                    error: Some(error.to_string()),
-                    last_activity_ms: 0,
-                    conversation: None,
-                    yolo_latched: false,
-                    permission_summary: None,
-                    ended_before_opening: error.starts_with(ENDED_BEFORE_OPENING),
-                    restart_settling: false,
-                    has_background_work: false,
-                    background_work_unknown: false,
-                }),
+                core: Some(core.clone()),
                 refused_before: false,
             }));
             entry
@@ -2495,38 +2473,46 @@ mod tests {
             exit_code: None,
             annotation: Some("stopped by user".to_string()),
         };
-
-        assert_eq!(
-            session_status(&with(stopped.clone(), &early_end)),
-            (
-                SessionStatus::Exited { exit_code: None },
-                Some("stopped by user".to_string())
-            ),
-            "a Stop during startup is the user's ending, with its annotation"
-        );
-        assert!(
-            matches!(
-                session_status(&with(LastOutcome::StopRequested, &early_end)).0,
-                SessionStatus::Exited { .. }
-            ),
-            "a Stop still recording its outcome does not read as the agent's failure"
-        );
-        let plain = LastOutcome::Exited {
-            exit_code: None,
-            annotation: None,
+        let reports = adopted_early_ends();
+        for early_end in &reports {
+            assert_eq!(
+                session_status(&with(stopped.clone(), early_end)),
+                (
+                    SessionStatus::Exited { exit_code: None },
+                    Some("stopped by user".to_string())
+                ),
+                "a Stop during startup is the user's ending, with its annotation"
+            );
+            assert!(
+                matches!(
+                    session_status(&with(LastOutcome::StopRequested, early_end)).0,
+                    SessionStatus::Exited { .. }
+                ),
+                "a Stop still recording its outcome does not read as the agent's failure"
+            );
+            let plain = LastOutcome::Exited {
+                exit_code: None,
+                annotation: None,
+            };
+            assert_eq!(
+                session_status(&with(plain, early_end)).0,
+                SessionStatus::Error {
+                    failed_run: None,
+                    detail: early_end.error.clone().unwrap(),
+                    agent_ended: false,
+                },
+                "an agent that ended on its own before opening is a failed start"
+            );
+        }
+        let failed = "the agent could not continue conversation c-1";
+        let report = CoreStatus {
+            phase: DriverPhase::Failed(failed.into()),
+            error: Some(failed.into()),
+            ended_before_opening: false,
+            ..reports[0].clone()
         };
         assert_eq!(
-            session_status(&with(plain, &early_end)).0,
-            SessionStatus::Error {
-                failed_run: None,
-                detail: early_end.clone(),
-                agent_ended: false,
-            },
-            "an agent that ended on its own before opening is a failed start"
-        );
-        let failed = "the agent could not continue conversation c-1";
-        assert_eq!(
-            session_status(&with(stopped, failed)).0,
+            session_status(&with(stopped, &report)).0,
             SessionStatus::Error {
                 failed_run: None,
                 detail: failed.to_string(),

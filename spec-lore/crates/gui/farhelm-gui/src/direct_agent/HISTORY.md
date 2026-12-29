@@ -4,6 +4,10 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## Chat diagnostics
 
+- 2026-12-29 (R-F20D9) "Lost connection" sounded like a temporary network drop. The agent link cannot recover, so the
+  line now names Restart where available and Replace otherwise. The December 11 rule against promising a way back still
+  applies when the agent ended or setup failed. See plan `chat-supervisor-notices-copy`.
+
 - 2026-12-29 (R-9AFFA) The viewer can keep startup notices that a fresh snapshot loses after a long replay. The
   maintainer chose oldest-first trimming at the supervisor, leaving the attached viewer's limits unchanged.
 

@@ -125,26 +125,27 @@ part's; how the surface keeps them is in `INTERNALS.md`.
   activity line. A refusal of the user's own input stays below a reply or thought still arriving and never splits it.
   Update replies and thoughts in place by item ID. An empty replacement withdraws the item from every surface. Startup
   notices hide on ready/lost, and closed surfaces replace the editor with a calm status line and leave the draft
-  available to copy. After a reboot show the last known waiting messages with Copy and mark uncertain delivery. While
-  connected, the activity line above the editor shows what became of the user's stop while the turn it was for still
-  runs, else a ready agent's waiting request, else its blocking or open form, else a turn's current operation, else
-  `Sending` for a prompt on its way to an idle agent, else a setting change or `/clear` unanswered for a second, on one
-  line, with the open turn's time beside its status and a selected tool call's time after five seconds (detail). For an
-  idle, ready agent with none of these it is not drawn, and the lit elbow and an accessible `Ready` say so. Show a
-  pending or unverified pair on the strip. Follow R-QHC43 for its qualifier, keeping the status accessible even where
-  only the pair fits. Lead the permanent ribbon with the known launch agent, after any picked command. Use bold prompt
-  green on dark green for the name, with its decorative mark where available and space permits. Keep the full name
-  accessible once even when hidden. Give Model, Effort and Permissions the same normal terminal foreground and weight
-  and keep supplied spelling. Stack labels above values before cutting the pill and then values. Drop the logo before
-  shortening or hiding the name last (detail). Fit context only in spare rule space, dropping its gauge first, then the
-  whole reading (R-3VV6W). Shrink permission details before scrolling options to keep the draft or open form visible.
-  For R-3WY57's reply ages and live and frozen turn, tool, subagent and approval times, use one shared clock at a time
-  and expose values on demand (detail). Pin subagents above the line. Show confirmed background work on an otherwise
-  idle agent. An optional form keeps Answer on the line even between turns unless a permission request waits. Each
-  undelivered prompt's warning quotes its start where available, says whether it might have reached the agent and counts
-  the prompt's files. For a lasting refusal (R-48MNQ) the card holds no pulse or spinner handle and draws no spinner
-  even under reduced motion. Inset each work summary and its expanded contents together where space permits. Keep reply
-  bullets aligned and preserve the narrow-pane failure indication.
+  available to copy. On loss say Farhelm can't reconnect and suggest Restart if offered, otherwise Replace. Promise no
+  way back on exit or failed setup. After a reboot show the last known waiting messages with Copy and mark uncertain
+  delivery. While connected, the activity line above the editor shows what became of the user's stop while the turn it
+  was for still runs, else a ready agent's waiting request, else its blocking or open form, else a turn's current
+  operation, else `Sending` for a prompt on its way to an idle agent, else a setting change or `/clear` unanswered for a
+  second, on one line, with the open turn's time beside its status and a selected tool call's time after five seconds
+  (detail). For an idle, ready agent with none of these it is not drawn, and the lit elbow and an accessible `Ready` say
+  so. Show a pending or unverified pair on the strip. Follow R-QHC43 for its qualifier, keeping the status accessible
+  even where only the pair fits. Lead the permanent ribbon with the known launch agent, after any picked command. Use
+  bold prompt green on dark green for the name, with its decorative mark where available and space permits. Keep the
+  full name accessible once even when hidden. Give Model, Effort and Permissions the same normal terminal foreground and
+  weight and keep supplied spelling. Stack labels above values before cutting the pill and then values. Drop the logo
+  before shortening or hiding the name last (detail). Fit context only in spare rule space, dropping its gauge first,
+  then the whole reading (R-3VV6W). Shrink permission details before scrolling options to keep the draft or open form
+  visible. For R-3WY57's reply ages and live and frozen turn, tool, subagent and approval times, use one shared clock at
+  a time and expose values on demand (detail). Pin subagents above the line. Show confirmed background work on an
+  otherwise idle agent. An optional form keeps Answer on the line even between turns unless a permission request waits.
+  Each undelivered prompt's warning quotes its start where available, says whether it might have reached the agent and
+  counts the prompt's files. For a lasting refusal (R-48MNQ) the card holds no pulse or spinner handle and draws no
+  spinner even under reduced motion. Inset each work summary and its expanded contents together where space permits.
+  Keep reply bullets aligned and preserve the narrow-pane failure indication.
 - R-XJGTX: Desktop side of R-Q52B9: transcript and editor follow shared terminal text size and its shortcut never
   reaches the editor.
 - R-99F5K: On every platform opening a qualifying web label with a primary click requires full, presented, uncovered
@@ -1010,8 +1011,10 @@ first and the whole reading next. Never cut a number, reflow the strip or change
 counts accessible even when the reading doesn't fit.
 
 Closing (R-0HQSX): once the agent has ended, could not be set up to take prompts or lost its connection, a calm line
-replaces the prompt editor and says which of the three happened, without blame and without promising a way back. Keep
-the unsent draft text available to copy from this session, including on the recovery card.
+replaces the prompt editor and says which of the three happened, without blame. For a lost connection it also says that
+Farhelm can't reconnect and names the way on: Restart where the session offers it, otherwise Replace. For an ended agent
+or a failed setup it promises no way back, since what helps depends on why it stopped. Keep the unsent draft text
+available to copy from this session, including on the recovery card.
 
 While a form waits, `Stop turn` (omitted for an optional form between turns) and `Answer →` or `Minimize` end the
 activity line, on a row of their own when the line would keep less than 180 px. While a permission request waits, omit
@@ -1024,6 +1027,7 @@ the answers joined with `·` for several, or `Question declined`, `Question dism
 sent and what was skipped, and for a form nobody answered only its message.
 
 enforced_by: test:tests/work.rs::a_running_command_previews_the_latest_output_until_it_succeeds,
+test:tests.rs::a_lost_connection_names_the_current_way_forward,
 test:tests/slash_menu.rs::a_full_strip_leaves_the_menus_keys_visible,
 test:transcript.rs::failed_and_cancelled_commands_preview_the_end_unless_refused,
 test:transcript.rs::a_command_finishing_keeps_the_body_as_the_toggle_changes_ends,
