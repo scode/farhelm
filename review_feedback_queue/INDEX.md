@@ -19,10 +19,6 @@ consequences.
 - [`cross-project-pending-host-name.md`](cross-project-pending-host-name.md) — A rare name collision after forgetting a
   host can delete that old sandbox and its sessions while leaving the intended sandbox untracked.
 
-- [`trailing-click-begun-restart-authorize-stop.md`](trailing-click-begun-restart-authorize-stop.md) — Work that starts
-  while the user holds Restart can be stopped when the button is released. The user began the click before the stop
-  warning appeared.
-
 - [`trailing-trash-delete-all-rebuilds-checkout.md`](trailing-trash-delete-all-rebuilds-checkout.md) — If Trash
   refreshes before Delete all opens its question, different checkouts could be deleted under identical totals. The
   timing of that substitution remains unverified.

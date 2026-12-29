@@ -812,10 +812,11 @@ pub(crate) struct Launcher {
     launch_revision: u64,
     /// The [`Self::launch_revision`] each frame showed.
     launch_frame: ActionFrame<u64>,
-    /// New and Clone need the installation shown asleep. Source actions have no target here,
-    /// but changing either warning (wake or draft loss) still resets their mouse-down guard.
-    /// Track these apart from availability, which the press can change by settling a typed model.
-    wake_frame: ActionFrame<Option<WakeTarget>, (bool, bool)>,
+    /// New and Clone need the installation shown asleep. In Restart with and Replace with, a change
+    /// to whether the press wakes the host, loses a draft or stops work requires a fresh press
+    /// (R-G9KB0, R-XRNS6, R-6S5D7). Availability stays in `source_frame` because mouse-down
+    /// itself can make the action available by applying a typed model.
+    wake_frame: ActionFrame<Option<WakeTarget>, (bool, bool, bool)>,
     /// A keyboard event can redraw the launcher and recover focus from a removed chip before the user sees the
     /// new focus. An Enter in that gap cannot authorize a launch from the unseen frame.
     custom_chips_frame: ActionFrame<Vec<String>>,
@@ -1859,6 +1860,13 @@ impl Launcher {
     /// (R-BFTM7). A checkout's wait for its folder is one of the others, so a launch can't start waiting for that
     /// without the typed model.
     fn refusal(&self, cx: &App) -> Option<Refusal> {
+        self.launch_refusal(false, cx)
+    }
+
+    /// Mouse-down can settle a typed model before the click runs. For that press alone,
+    /// check what would prevent reaching the model choice, including a busy session or
+    /// unreachable host. The settled draft still has to pass every check before launch.
+    fn launch_refusal(&self, allow_model_choice: bool, cx: &App) -> Option<Refusal> {
         if crate::hosts::host_change_in_flight(cx) {
             return Some(launch::HOST_CHANGE_IN_FLIGHT.into());
         }
@@ -1900,6 +1908,8 @@ impl Launcher {
         if self.model_pending() {
             let reason = if self.model_waits_for_catalog(cx) {
                 wait_for_models
+            } else if allow_model_choice {
+                return self.draft.place_refusal(target);
             } else if restart {
                 "Choose a model before restarting"
             } else {
@@ -3680,10 +3690,22 @@ impl Render for Launcher {
         let wake = self.wake_target(cx);
         let wake_action = self.wake_frame.capture(
             wake.clone(),
-            (self.press_wakes(cx), source.loses_draft),
+            (
+                self.press_wakes(cx),
+                source.loses_draft,
+                source.stop_working,
+            ),
             window,
         );
         let source_action = if self.ends_a_run() {
+            // Keep this frame's listener to explain a refusal, but don't let a later
+            // ready frame reuse its press (R-XRNS6). Mouse-down itself can settle a
+            // typed model. A busy session or an unreachable host still needs a new click.
+            let can_press = refusal.is_none()
+                || (self.model_pending() && self.launch_refusal(true, cx).is_none());
+            if launch_busy || !can_press {
+                self.wake_frame.clear();
+            }
             let action = SourceAction {
                 consent: source,
                 available: refusal.is_none() && !launch_busy,
@@ -4428,10 +4450,9 @@ impl Render for Launcher {
                 if !launcher.accepts_default_folder(folder_action.as_ref(), cx) {
                     return;
                 }
-                // A click runs on release. The launch revision, wake and draft-loss warnings must already
-                // have been on screen when the button went down.
-                // Whether the action is available is not held to that: going down on Launch can itself apply the model
-                // typed in the field, which makes it available.
+                // GPUI runs the latest handler on release. The launch revision and the warnings in
+                // wake_frame must predate mouse-down, even if applying a typed model on mouse-down
+                // first made the action available.
                 let saw_launch =
                     launcher.shows_launch_revision(launch_action.shown_before_press(cx));
                 let shown_wake = wake_action.shown_before_press(cx);

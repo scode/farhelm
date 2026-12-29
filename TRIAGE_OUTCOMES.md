@@ -174,22 +174,6 @@
   length, and update/add tests.
 - Execution: planned in `plans/queue/cross-project-sandbox-name.md`
 
-## trailing-click-begun-restart-authorize-stop.md
-
-- Outcome: `fix code`
-- Assessment: Confirmed on main (`2f226eacb`) by reading
-  `crates/gui/farhelm-gui/src/launcher/view.rs:2017-2025, 2965-2986, 3625-3645, 4369-4405` and
-  `vendor/gpui/src/elements/div.rs:2708-2711`, not reproduced. `"launcher-launch"` calls `source_action.shown()` instead
-  of `shown_before_press(cx)`, so a mouse press begun on **Restart** in **Restart with…** and released after the button
-  changes to **Stop and restart** stops the working agent. Bucket: `highest`.
-- Decision: One question settled 4 findings: "Holding the mouse button down on Restart, Replace, Stop, or Save again
-  while what it acts on changes: should releasing that click be ignored?" The maintainer chose "Ignore held clicks
-  across changes in all four places" on 2026-12-28. For this finding that means `fix code`.
-- Completion criteria: Check `source` consent on `"launcher-launch"` with `shown_before_press(cx)` while keeping button
-  `available` separate so clicking Launch after typing a model name still commits the model and launches. Add a
-  held-click test covering **Restart** changing to **Stop and restart** while mouse-down.
-- Execution: planned in `plans/queue/held-click-consent-changes.md`
-
 ## trailing-held-stop-acquire-consent-close.md
 
 - Outcome: `fix code`
