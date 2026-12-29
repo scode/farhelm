@@ -39,6 +39,7 @@ use super::answers::ARM_DELAY;
 use super::card::BOX_MIN_HEIGHT;
 use super::card_tests::{assert_fact_label, texts_within};
 use super::model::{OWN_HOST_HELP, TunnelOffer};
+use super::model_tests::custom_agents;
 use super::region::{self, Place, place};
 use crate::actions::{FOCUS_APPROVAL_CHORD, FOCUS_APPROVAL_SHORTCUT_NAME};
 use crate::focus;
@@ -272,7 +273,8 @@ fn open_with<'a>(
     install: fn(&mut Window, &mut gpui::App),
 ) -> (FakeHelm, &'a mut VisualTestContext, FocusHandle) {
     let (mut helm, _connection) = started(cx);
-    helm.connect(vec![waiting(approvals)]);
+    // The client only applies later registration changes to a collection installed at connect.
+    helm.connect(vec![waiting(approvals), custom_agents(&[])]);
     cx.run_until_parked();
     let terminal = cx.update(|cx| cx.focus_handle().tab_stop(true));
     let held = terminal.clone();
@@ -469,6 +471,71 @@ fn stop_facts_pause_every_answer_without_moving_the_bar(cx: &mut TestAppContext)
     click(cx, answers[1]);
     let (_, body) = one_command(&mut helm, Method::Post, "/api/approvals/a");
     assert_eq!(body, json!({"answer":"always_allow_own_host"}));
+}
+
+/// A rename can change what the user is about to approve without changing the request or moving
+/// the answers. Even a press held across the pause must expire. Updating a different registration
+/// leaves the displayed offer alone (R-4VRJV).
+#[gpui::test]
+fn a_custom_agent_rename_pauses_answers_without_moving_the_bar(cx: &mut TestAppContext) {
+    let mut request = stop("a", "box");
+    request.action = ApprovalAction::TemplateWrite {
+        name: "review".into(),
+        replaces_existing: false,
+        fields: TemplateFields {
+            agent: Some(LaunchHarness::Custom),
+            custom_agent: Some(Some("acme-code".into())),
+            ..TemplateFields::default()
+        },
+        host_name: None,
+    };
+    let (mut helm, cx, _) = open(cx, &[request]);
+    let allow = "approval-a-answer-allow";
+    let deny = "approval-a-answer-deny";
+    let register = |helm: &mut FakeHelm, name: &str, other: &str| {
+        let agents = custom_agents(&[("acme-code", name), ("other", other)]);
+        helm.push(CollectionChanges {
+            collection: agents.collection,
+            meta: agents.meta,
+            upsert: agents.entries,
+            remove: vec![],
+        });
+    };
+    assert_fact_label(&frame(cx), "Custom agent ID: acme-code");
+    assert!(answers_presses(cx, allow));
+    register(&mut helm, "Acme One", "Other");
+    settle(cx);
+    assert!(!answers_presses(cx, allow));
+    test_support::advance(cx, ARM_DELAY);
+    test_support::show_next_frame(cx);
+    let before = frame(cx);
+    assert_fact_label(&before, "Custom agent: Acme One");
+    assert!(answers_presses(cx, allow) && answers_presses(cx, deny));
+    let position = drawn_at(&before, allow);
+    let left = gpui::MouseButton::Left;
+    cx.simulate_mouse_down(position.center(), left, Modifiers::none());
+    register(&mut helm, "Acme Two", "Other");
+    settle(cx);
+    let after = frame(cx);
+    assert_fact_label(&after, "Custom agent: Acme Two");
+    assert_eq!(drawn_at(&after, allow), position, "premise: same geometry");
+    test_support::advance(cx, Duration::from_millis(699));
+    assert!(!answers_presses(cx, allow) && !answers_presses(cx, deny));
+    test_support::advance(cx, Duration::from_millis(1));
+    test_support::show_next_frame(cx);
+    assert!(answers_presses(cx, allow) && answers_presses(cx, deny));
+    cx.simulate_mouse_up(position.center(), left, Modifiers::none());
+    settle(cx);
+    assert!(
+        helm.commands().is_empty(),
+        "a press on the old name survived"
+    );
+    register(&mut helm, "Acme Two", "Renamed");
+    settle(cx);
+    assert!(answers_presses(cx, allow) && answers_presses(cx, deny));
+    click(cx, allow);
+    let (_, body) = one_command(&mut helm, Method::Post, "/api/approvals/a");
+    assert_eq!(body, json!({"answer": "allow"}));
 }
 
 const STOP_SUMMARY: &str = "approval-a-stop-tab-summary";

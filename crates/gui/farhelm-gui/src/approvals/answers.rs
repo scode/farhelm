@@ -37,9 +37,9 @@ use crate::ticker::{self, Deadline};
 /// noticed when nothing moved (the old app's `ARM_DELAY_MS`).
 pub const ARM_DELAY: Duration = Duration::from_millis(700);
 
-/// The answer bar's pause. Disarmed from the moment the region changes the list, the expanded request or its
-/// Stop facts ([`Arming::observe_card`]) or draws the bar somewhere else ([`Arming::moved`]). Each pause
-/// replaces the previous deadline, so an older pause can never arm a newer card (R-4VRJV).
+/// The answer bar's pause (R-4VRJV). A change to the list, the expanded request or its live facts
+/// ([`Arming::observe_card`]) disarms the bar, as does drawing it somewhere else ([`Arming::moved`]).
+/// Each pause replaces the previous deadline, so an older pause can never arm a newer card.
 ///
 /// It is the region's own state, not a copy of the store: what it remembers is what the region last showed, which is
 /// only ever compared with what it shows now.
@@ -47,6 +47,7 @@ pub const ARM_DELAY: Duration = Duration::from_millis(700);
 pub struct Arming {
     shown: Option<(Vec<String>, Option<String>)>,
     stop: Option<StopFacts>,
+    custom_agent_name: Option<String>,
     /// A click can span a pause, even two changes that cancel each other out. Its handler must belong
     /// to the latest pause even when the request id and the facts are back to their old values.
     revision: u64,
@@ -75,7 +76,7 @@ impl Arming {
         }
     }
 
-    /// Fixtures that exercise only list and selection changes have no Stop readings.
+    /// Fixtures that exercise only list and selection changes have no live facts.
     #[cfg(test)]
     pub fn observe(
         &mut self,
@@ -83,11 +84,13 @@ impl Arming {
         expanded: Option<String>,
         cx: &mut Context<Self>,
     ) {
-        self.observe_card(waiting, expanded, None, cx);
+        self.observe_card(waiting, expanded, None, None, cx);
     }
 
-    /// The region now shows `waiting` (ids, oldest first) with `expanded` expanded. A change disarms the buttons and
-    /// starts a new pause, except to an empty list, which only disarms; the same presentation again changes nothing.
+    /// Pause on a change to the waiting IDs in order, the expanded ID, or the expanded card's Stop reading
+    /// or custom agent name. Either fact can change while the bar stays put (R-4VRJV). An empty list only
+    /// disarms the buttons.
+    ///
     /// Call it from the update that changed what is shown (a store change, a header chosen), never while drawing: a
     /// notify requested while drawing is dropped.
     pub(super) fn observe_card(
@@ -95,15 +98,20 @@ impl Arming {
         waiting: Vec<String>,
         expanded: Option<String>,
         stop: Option<StopFacts>,
+        custom_agent_name: Option<String>,
         cx: &mut Context<Self>,
     ) {
         let shown = (waiting, expanded);
-        if self.shown.as_ref() == Some(&shown) && self.stop == stop {
+        if self.shown.as_ref() == Some(&shown)
+            && self.stop == stop
+            && self.custom_agent_name == custom_agent_name
+        {
             return;
         }
         let empty = shown.0.is_empty();
         self.shown = Some(shown);
         self.stop = stop;
+        self.custom_agent_name = custom_agent_name;
         if empty {
             // Nothing is shown, so nothing can be pressed: no pause runs and nothing redraws, so a window with no
             // request waiting sees no frame from the answer bar. The next request to show starts its pause, being a

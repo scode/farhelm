@@ -12,6 +12,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use farhelm_helm_client::Collections;
 use farhelm_proto::approvals::{
     ApprovalAction, ApprovalAnswer, ApprovalSession, LaunchVerb, PendingApproval, StopFacts,
     StopStatus,
@@ -29,7 +30,8 @@ use gpui::{
 };
 
 use super::card::{CardState, NARROW_WIDTH, card};
-use super::model::{Card, Fact, TRUSTED_WORKSPACE, TunnelOffer, facts, sentence_case};
+use super::model::{Card, Fact, TRUSTED_WORKSPACE, TunnelOffer, sentence_case};
+use super::model_tests::{catalog, facts};
 use crate::host_text::HostText;
 use crate::host_text::tests::{painted_words, paints_isolated};
 use crate::layers;
@@ -97,9 +99,18 @@ struct Drawn {
 
 /// Open a window that draws `drawn`'s card, re-reading `drawn` on every frame.
 fn open(cx: &mut TestAppContext, drawn: Rc<RefCell<Drawn>>) -> &mut VisualTestContext {
+    open_with_catalog(cx, drawn, Collections::default())
+}
+
+/// Supply registrations separately because a waiting request carries only the ID.
+fn open_with_catalog(
+    cx: &mut TestAppContext,
+    drawn: Rc<RefCell<Drawn>>,
+    collections: Collections,
+) -> &mut VisualTestContext {
     test_support::open(cx, move |_, cx| {
         let drawn = drawn.borrow();
-        let model = Card::of(&drawn.approval, TunnelOffer::NotOffered);
+        let model = Card::of(&drawn.approval, TunnelOffer::NotOffered, &collections);
         let pressed = drawn.pressed.clone();
         let state = CardState {
             width: px(drawn.width),
@@ -501,10 +512,10 @@ fn the_card_paints_its_badge_heading_count_from_line_facts_and_answers(cx: &mut 
         (Some(Role::Region), Some("Command"))
     );
     assert_eq!(
-        texts.iter().filter(|text| *text == "claude").count(),
-        2,
-        "the Agent fact's value and the command box both show the agent: {texts:?}"
+        painted(&nodes, "approval-req-1-fact-agent"),
+        ["Claude Code"]
     );
+    assert_fact_label(&nodes, "Agent: Claude Code");
     // The old markup's roles: the heading was an `h2`, and the From line's parts are labelled values.
     assert_eq!(
         node(&nodes, "approval-req-1-heading").role,
@@ -586,6 +597,44 @@ fn remote_loopback_warning_names_the_host_in_the_card_and_accessible_text(cx: &m
     assert!(paints_isolated(&drawn, &host), "{drawn}");
     assert_eq!(painted_words(&drawn), spoken);
     assert_eq!(answer_names(&nodes), ["Open", "Deny"]);
+}
+
+/// A display name can change or be shared. The separate ID must remain legible and unambiguous.
+/// Feed the renderer characters the registration form refuses so ordinary escaping and identity
+/// spelling visibly differ, both on screen and for a screen reader.
+#[gpui::test]
+fn custom_agent_names_are_escaped_and_ids_use_identity_spelling(cx: &mut TestAppContext) {
+    let mut approval = launch("build");
+    let ApprovalAction::Launch { launch, .. } = &mut approval.action else {
+        unreachable!()
+    };
+    *launch = SessionLaunch::Command(CommandLaunch {
+        command: "saved-agent".into(),
+        resume: None,
+        yolo: true,
+        agent: Some(LaunchHarness::Custom),
+        custom_agent: Some("acme code".into()),
+    });
+    let drawn = Rc::new(RefCell::new(Drawn {
+        approval,
+        width: 660.,
+        busy: false,
+        refusal: None,
+        pressed: Rc::default(),
+    }));
+    let name = "Acme \u{202e}Code";
+    let nodes = frame(open_with_catalog(cx, drawn, catalog("acme code", name)));
+    assert_fact_label(&nodes, "Declared agent: Custom agent");
+    let id = "approval-req-1-fact-custom agent";
+    let shown = escaped(name);
+    let drawn = painted(&nodes, id).join("");
+    assert!(paints_isolated(&drawn, &shown), "{drawn}");
+    assert_fact_label(&nodes, &format!("Custom agent: {shown}"));
+    assert_eq!(
+        painted(&nodes, "approval-req-1-fact-custom agent ID"),
+        ["acme<U+0020>code"]
+    );
+    assert_fact_label(&nodes, "Custom agent ID: acme<U+0020>code");
 }
 
 /// Host names in answer labels and the From line are host text: escaped where shown and in the button's accessible
@@ -785,7 +834,7 @@ fn a_host_removal_paints_its_notes_and_only_allow_and_deny(cx: &mut TestAppConte
         host_name: "build-box".to_owned(),
         destination: "ops@build-box.example".to_owned(),
     };
-    let notes = Card::of(&approval, TunnelOffer::NotOffered).notes;
+    let notes = Card::of(&approval, TunnelOffer::NotOffered, &Collections::default()).notes;
     assert_eq!(notes.len(), 2, "premise: a host removal has two notes");
     let drawn = Rc::new(RefCell::new(Drawn {
         approval,

@@ -5,6 +5,7 @@
 //! basis for the user's decision before an agent acts. A fact left out, a value shown as the app's own words, or an
 //! Always allow offered where R-KWAT6 forbids it would let an approval cover something the user never saw.
 
+use farhelm_helm_client::Collections;
 use farhelm_proto::approvals::{
     ApprovalAction, ApprovalAnswer, ApprovalLaunchKind, ApprovalSession, HostFieldChange,
     LaunchVerb, PendingApproval, QuickLaunchCard, StopFacts, StopStatus, TemplateKeyCard,
@@ -14,6 +15,7 @@ use farhelm_proto::environment::{CreationOwnership, CreationScope};
 use farhelm_proto::host_appearance::{HostColor, HostIcon};
 use farhelm_proto::launcher::{TemplateDestination, TemplateFields, TemplateNameKind};
 use farhelm_proto::recipes::RecipeSize;
+use farhelm_proto::ui_channel::{Collection, CollectionState, KeyedEntry};
 use farhelm_proto::{
     AgentKind, CommandLaunch, DeleteGuard, LaunchHarness, LaunchPermission, LaunchSelection, Place,
     SessionLaunch, SessionRef,
@@ -22,8 +24,8 @@ use farhelm_proto::{
 use super::model::{
     ALLOW_HELP, Answer, AnswerHelp, AnswerLabel, COPY, COPY_HELP, COPY_ID, Card, ChipKind, Chips,
     DENY_HELP, FROM_COPY_NAME, FROM_HOST, FROM_ID_LABEL, Fact, LeadNote, ON_HOST_ONLY,
-    OWN_HOST_HELP, Shape, TRUSTED_WORKSPACE, TUNNEL_HELP, TunnelOffer, count, facts, kind,
-    selected, summary,
+    OWN_HOST_HELP, Shape, TRUSTED_WORKSPACE, TUNNEL_HELP, TunnelOffer, count, custom_agent_name,
+    kind, selected, summary,
 };
 use crate::host_text::HostText;
 use crate::permission::Shield;
@@ -92,6 +94,44 @@ fn request(id: &str, host: &str, action: ApprovalAction) -> PendingApproval {
         own_host_session_action: false,
         expires_at_ms: 1,
     }
+}
+
+/// Most requests carry everything the card needs, even with an empty catalog.
+fn card_of(approval: &PendingApproval, tunnel: TunnelOffer) -> Card {
+    Card::of(approval, tunnel, &Collections::default())
+}
+
+/// Facts before the card separates out its boxes, with no registrations to look up.
+pub(super) fn facts(action: &ApprovalAction) -> Vec<Fact> {
+    super::model::facts(action, &Collections::default())
+}
+
+/// The same registrations feed the window tests and the model. A different command in the catalog
+/// lets the tests catch a card that substitutes it for the saved launch.
+pub(super) fn custom_agents(entries: &[(&str, &str)]) -> CollectionState {
+    CollectionState {
+        collection: Collection::CustomAgents,
+        meta: crate::test_support::meta(&entries.iter().map(|&(id, _)| id).collect::<Vec<_>>()),
+        entries: entries
+            .iter()
+            .map(|&(id, name)| KeyedEntry {
+                key: id.into(),
+                value: serde_json::json!({
+                    "id": id, "display_name": name, "command": "current-agent",
+                    "supports_resumption": true, "supports_reporting": false,
+                }),
+            })
+            .collect(),
+    }
+}
+
+/// Use the client's ordinary decoder so the model sees the same lookup keys as the region.
+pub(super) fn catalog(id: &str, name: &str) -> Collections {
+    let mut collections = Collections::default();
+    collections.install(&[
+        farhelm_helm_client::collections::decode_state(custom_agents(&[(id, name)])).unwrap(),
+    ]);
+    collections
 }
 
 /// A host value fact, written the way the tests expect it.
@@ -235,7 +275,7 @@ fn facts_keep_their_layout_contracts() {
         Shape::OneLine
     );
 
-    let card = Card::of(
+    let card = card_of(
         &request("r", "host", create(command("agent --go", false, None))),
         TunnelOffer::NotOffered,
     );
@@ -366,13 +406,13 @@ fn the_from_line_keeps_its_parts_apart_and_the_full_reference_raw() {
         host_name: None,
         launch_kind: None,
     };
-    let from = Card::of(&approval, TunnelOffer::NotOffered).from;
+    let from = card_of(&approval, TunnelOffer::NotOffered).from;
     assert_eq!(from.host, HostText::from_host("build\u{202e}host"));
     assert_eq!(from.title, Some(HostText::from_host("“quoted” title")));
     assert_eq!(from.id, reference("1234567\u{200b}middle\u{202e}"));
 
     approval.session = unknown("not a reference");
-    let from = Card::of(&approval, TunnelOffer::NotOffered).from;
+    let from = card_of(&approval, TunnelOffer::NotOffered).from;
     assert_eq!((from.title, from.id.as_str()), (None, "not a reference"));
 }
 
@@ -449,6 +489,106 @@ fn launch_chips_follow_the_session_lists_shield_for_every_mode() {
                 );
             }
         }
+    }
+}
+
+/// The wire words can be unfamiliar or ambiguous, in particular for the two generations of Grok.
+/// Pin the names a user recognizes from the rest of the app (R-PQBQ7).
+#[test]
+fn launch_cards_name_agents_by_product() {
+    for (harness, product) in [
+        (LaunchHarness::AntigravityAcp, "Antigravity (Farhelm)"),
+        (LaunchHarness::CodexDirect, "Codex (Farhelm)"),
+        (LaunchHarness::Grok, "Grok (old)"),
+        (LaunchHarness::GrokBuild, "Grok Build 2.x"),
+        (LaunchHarness::Claude, "Claude Code"),
+        (LaunchHarness::Muse, "Muse Code"),
+    ] {
+        let action = create(agent(selection(harness), &["agent"]));
+        assert!(
+            facts(&action).contains(&Fact::Words("agent", product)),
+            "{harness:?}"
+        );
+    }
+}
+
+/// The ID distinguishes registrations that share a name. Check the exact rows on either side of
+/// deletion and the name that controls the pause, since missing either update could leave a stale offer.
+fn assert_custom_agent(action: ApprovalAction, label: &'static str) {
+    let approval = request("r", "box", action);
+    let registered = catalog("acme-code", "Acme Code");
+    let missing = Collections::default();
+    let saved = Card::of(&approval, TunnelOffer::NotOffered, &missing);
+    let named = Card::of(&approval, TunnelOffer::NotOffered, &registered);
+    assert_eq!(
+        named.boxes, saved.boxes,
+        "a registration cannot change the commands"
+    );
+    for (card, collections, name) in [
+        (named, &registered, Some("Acme Code")),
+        (saved, &missing, None),
+    ] {
+        assert!(card.facts.contains(&Fact::Words(label, "Custom agent")));
+        let mut expected = Vec::new();
+        if let Some(name) = name {
+            expected.push(value("custom agent", name));
+        }
+        expected.push(Fact::Identity("custom agent ID", "acme-code".into()));
+        let rows: Vec<_> = card
+            .facts
+            .into_iter()
+            .filter(|row| matches!(row.key(), "custom agent" | "custom agent ID"))
+            .collect();
+        assert_eq!(rows, expected, "{}", card.heading);
+        assert_eq!(
+            custom_agent_name(&approval.action, collections).as_deref(),
+            name
+        );
+    }
+}
+
+/// Both an agent selection and a command declaration name a registration. Restart can still
+/// run the saved launch after that registration disappears, so it needs the same ID fallback.
+#[test]
+fn custom_launch_and_restart_cards_keep_the_registration_id() {
+    let structured = agent(
+        LaunchSelection {
+            custom_agent: Some("acme-code".into()),
+            ..selection(LaunchHarness::Custom)
+        },
+        &["saved-agent"],
+    );
+    let declared = SessionLaunch::Command(CommandLaunch {
+        command: "saved-agent".into(),
+        resume: Some("saved-agent --resume {conversation}".into()),
+        agent: Some(LaunchHarness::Custom),
+        custom_agent: Some("acme-code".into()),
+        yolo: true,
+    });
+    assert_custom_agent(
+        ApprovalAction::LaunchEnvironment {
+            verb: LaunchVerb::Create,
+            scope: environment_scope(Place::TensorlakeAccount),
+            place_name: None,
+            cwd: "~".into(),
+            repo: None,
+            title: None,
+            launch: structured.clone(),
+            source: None,
+            prompt: None,
+        },
+        "agent",
+    );
+    for (launch, label) in [(structured, "agent"), (declared, "declared agent")] {
+        assert_custom_agent(create(launch.clone()), label);
+        assert_custom_agent(
+            ApprovalAction::Restart {
+                target: unknown(&reference("target")),
+                stop_if_running: false,
+                launch: Some(launch),
+            },
+            label,
+        );
     }
 }
 
@@ -636,7 +776,7 @@ fn a_command_launch_card_shows_both_commands_and_its_claim() {
     );
     assert!(facts.contains(&Fact::Words("title", "generated")));
     let yolo = create(command("agent --yolo", true, None));
-    let yolo_facts = super::model::facts(&yolo);
+    let yolo_facts = self::facts(&yolo);
     let rows = chips(&yolo_facts);
     assert_eq!(
         (rows[0].kind, rows[0].warning()),
@@ -683,7 +823,7 @@ fn an_agent_wrapper_card_names_the_agents_prefix() {
         source: None,
         prompt: Some("first".into()),
     };
-    let card = Card::of(&request("r", "host", action), TunnelOffer::NotOffered);
+    let card = card_of(&request("r", "host", action), TunnelOffer::NotOffered);
     assert_eq!(card.kind, "launch_with_agent_wrapper");
     assert_eq!(
         card.boxes,
@@ -739,7 +879,7 @@ fn named_launch_card_shows(conversation: &str) {
         );
         let mut ordinary = request("r", "box", create(launch.clone()));
         ordinary.own_host_session_action = true;
-        let fresh = Card::of(&ordinary, TunnelOffer::NotOffered);
+        let fresh = card_of(&ordinary, TunnelOffer::NotOffered);
         let mut expected = fresh.facts.clone();
         expected.insert(3, target.clone());
         for prompt in [None, Some("check\nthis\u{202e}")] {
@@ -757,7 +897,7 @@ fn named_launch_card_shows(conversation: &str) {
             };
             let mut approval = request("r", "box", action);
             approval.own_host_session_action = !agent_wrapper;
-            let card = Card::of(&approval, TunnelOffer::NotOffered);
+            let card = card_of(&approval, TunnelOffer::NotOffered);
             assert_eq!(card.kind, "launch_with_conversation");
             assert_eq!(
                 card.heading,
@@ -830,7 +970,7 @@ fn command_cards_explain_what_runs_before_goal_consent() {
     };
     for action in [named(true), named(false), restart] {
         let approval = request("r", "source", action);
-        let card = Card::of(&approval, TunnelOffer::NotOffered);
+        let card = card_of(&approval, TunnelOffer::NotOffered);
         assert!(matches!(card.facts[0], Fact::Words("goal check", words)
             if words.contains("runs the command below, including any wrapper")
                 && words.contains("If no goal is active, this approval lets Farhelm resume")
@@ -906,9 +1046,13 @@ fn resuming_a_goal_warns_before_the_commands_and_only_offers_direct_allow() {
     ] {
         let mut approval = request("r", "box", action);
         approval.own_host_session_action = true;
-        let card = Card::of(&approval, TunnelOffer::NotOffered);
+        let card = card_of(&approval, TunnelOffer::NotOffered);
         assert_eq!(offered(&card), DIRECT);
         assert_eq!(card.facts[0], Fact::Words("goal", state));
+        assert!(
+            card.facts
+                .contains(&Fact::Words("agent", "Codex (Farhelm)"))
+        );
         assert!(!card.facts.iter().any(|fact| fact.key() == "goal check"));
         assert!(matches!(card.facts[1], Fact::Words("risk", words)
             if words.contains("work on its own") && words.contains("spend money before")));
@@ -969,7 +1113,7 @@ fn an_environment_launch_card_names_the_new_machine_and_its_cost() {
         summary(&sandbox),
         "Start a session in a new sandbox or container and send a first message"
     );
-    let card = Card::of(&request("r", "host", sandbox), TunnelOffer::NotOffered);
+    let card = card_of(&request("r", "host", sandbox), TunnelOffer::NotOffered);
     assert_eq!(
         offered(&card),
         vec![ApprovalAnswer::Allow, ApprovalAnswer::Deny],
@@ -1119,7 +1263,7 @@ fn a_launch_says_in_its_heading_that_it_sends_a_first_message() {
                 plain.to_owned()
             };
             assert_eq!(summary(&action), heading, "{at}: the waiting list");
-            let card = Card::of(&request("r", "box", action), TunnelOffer::NotOffered);
+            let card = card_of(&request("r", "box", action), TunnelOffer::NotOffered);
             assert_eq!(card.heading, heading, "{at}: the card");
             let boxes: Vec<Fact> = card
                 .boxes
@@ -1182,7 +1326,7 @@ fn restart_heading_and_waiting_label_follow_the_launch() {
             launch,
         };
         assert_eq!(summary(&action), heading, "the waiting list");
-        let card = Card::of(&request("r", "box", action), TunnelOffer::NotOffered);
+        let card = card_of(&request("r", "box", action), TunnelOffer::NotOffered);
         assert_eq!(card.heading, heading, "the card");
     }
 }
@@ -1229,7 +1373,7 @@ fn direct_agent_cards_show_the_start_command_and_explain_protocol_resume() {
         };
         for action in [create(launch), restart] {
             let restarting = matches!(action, ApprovalAction::Restart { .. });
-            let card = Card::of(&request("r", "box", action), TunnelOffer::NotOffered);
+            let card = card_of(&request("r", "box", action), TunnelOffer::NotOffered);
             assert_eq!(card.boxes, vec![boxed("command", command)]);
             let chip = chips(&card.facts)[0];
             assert_eq!(chip.kind, permission);
@@ -1431,7 +1575,7 @@ fn stop_tab_summary_warns_unless_the_card_shows_zero() {
             target: unknown("target"),
             facts,
         };
-        let card = Card::of(&request("r", "host", action), TunnelOffer::NotOffered);
+        let card = card_of(&request("r", "host", action), TunnelOffer::NotOffered);
         let summary = card.stop_tab_summary.expect("every Stop carries a summary");
         assert_eq!(summary.text, text);
         assert_eq!(summary.closes_tabs, closes_tabs, "{text}");
@@ -1743,23 +1887,39 @@ fn a_template_card_shows_every_field_it_sets() {
     assert_eq!(summary(&action), "Create a launch template");
 }
 
-/// The approval distinguishes which registered agent a template will run and an edit that clears that choice.
+/// Both writing and deleting a template disclose its registration. An explicit reset has to
+/// stay distinguishable from a template that still points to a deleted registration.
 #[test]
 fn a_template_card_names_the_custom_agent_registration() {
-    let card = |custom_agent| ApprovalAction::TemplateWrite {
+    let fields = TemplateFields {
+        agent: Some(LaunchHarness::Custom),
+        custom_agent: Some(Some("acme-code".into())),
+        ..TemplateFields::default()
+    };
+    let write = |fields| ApprovalAction::TemplateWrite {
         name: "review".into(),
         replaces_existing: true,
-        fields: TemplateFields {
-            agent: Some(LaunchHarness::Custom),
-            custom_agent,
-            ..TemplateFields::default()
-        },
+        fields,
         host_name: None,
     };
-    assert!(
-        facts(&card(Some(Some("acme-code".into())))).contains(&value("custom agent", "acme-code"))
+    assert_custom_agent(write(fields.clone()), "agent");
+    assert_custom_agent(
+        ApprovalAction::TemplateDelete {
+            name: "review".into(),
+            fields,
+            host_name: None,
+        },
+        "agent",
     );
-    assert!(facts(&card(Some(None))).contains(&Fact::Words("custom agent", "none")));
+    let clear = write(TemplateFields {
+        custom_agent: Some(None),
+        ..TemplateFields::default()
+    });
+    assert!(facts(&clear).contains(&Fact::Words("custom agent", "none")));
+    assert_eq!(
+        custom_agent_name(&clear, &catalog("acme-code", "Acme Code")),
+        None
+    );
 }
 
 /// Historical container fields describe a retired choice, not a runnable option, and an explicit reset stays distinct
@@ -1912,7 +2072,7 @@ fn a_template_write_leaving_a_prefix_offers_allow_or_deny_only() {
         fields,
         host_name: None,
     };
-    let card = Card::of(&request("r", "host", action), TunnelOffer::NotOffered);
+    let card = card_of(&request("r", "host", action), TunnelOffer::NotOffered);
     assert!(card.boxes.contains(&boxed("wrapper prefix", "wrap")));
     assert_eq!(
         offered(&card),
@@ -1989,7 +2149,7 @@ fn a_host_edit_card_shows_an_alias_removal_and_omits_untouched_fields() {
 /// all when none was made, so an ordinary SSH add reads exactly as before.
 #[test]
 fn host_cards_offer_allow_or_deny_only_and_say_why() {
-    let tailscale_add = Card::of(
+    let tailscale_add = card_of(
         &request(
             "r",
             "host",
@@ -2010,7 +2170,7 @@ fn host_cards_offer_allow_or_deny_only_and_say_why() {
         ]
     );
     assert_eq!(tailscale_add.facts[2].label(), "Tailscale host");
-    let add = Card::of(
+    let add = card_of(
         &request(
             "r",
             "host",
@@ -2041,7 +2201,7 @@ fn host_cards_offer_allow_or_deny_only_and_say_why() {
     assert_eq!(add.notes.len(), 1);
     assert!(add.notes[0].starts_with("Each host change needs your approval"));
 
-    let remove = Card::of(
+    let remove = card_of(
         &request(
             "r",
             "host",
@@ -2139,7 +2299,7 @@ fn link_cards_offer_the_answers_their_kind_and_platform_allow() {
         )
     };
 
-    let public = Card::of(
+    let public = card_of(
         &link("https://example.com/", false, false, false),
         TunnelOffer::Offered,
     );
@@ -2156,7 +2316,7 @@ fn link_cards_offer_the_answers_their_kind_and_platform_allow() {
             && help.contains("Permissions") && !help.contains("templates")));
     assert_eq!(public.lead_note, None);
 
-    let local = Card::of(
+    let local = card_of(
         &link("http://printer.local/", true, false, false),
         TunnelOffer::NotOffered,
     );
@@ -2166,7 +2326,7 @@ fn link_cards_offer_the_answers_their_kind_and_platform_allow() {
         if help.contains("covers only local-network links") && help.contains("“Open local-network links without asking”")
             && help.contains("Permissions") && !help.contains("templates")));
 
-    let preapproved = Card::of(
+    let preapproved = card_of(
         &link("https://example.com/", false, true, false),
         TunnelOffer::NotOffered,
     );
@@ -2179,7 +2339,7 @@ fn link_cards_offer_the_answers_their_kind_and_platform_allow() {
     assert_eq!(preapproved.answers[1].help, AnswerHelp::Words(DENY_HELP));
 
     let loopback = link("http://localhost:8123/app", true, false, true);
-    let tunnel = Card::of(&loopback, TunnelOffer::Offered);
+    let tunnel = card_of(&loopback, TunnelOffer::Offered);
     assert_eq!(
         offered(&tunnel),
         vec![
@@ -2210,7 +2370,7 @@ fn link_cards_offer_the_answers_their_kind_and_platform_allow() {
         })
     );
     assert_eq!(tunnel.answers[2].label, AnswerLabel::Words("Deny"));
-    let default_port = Card::of(
+    let default_port = card_of(
         &link("http://localhost/", true, false, true),
         TunnelOffer::Offered,
     );
@@ -2228,7 +2388,7 @@ fn link_cards_offer_the_answers_their_kind_and_platform_allow() {
         ("http://localhost/", 80),
         ("https://[::1]/", 443),
     ] {
-        let linux = Card::of(&link(url, true, false, true), TunnelOffer::NotOffered);
+        let linux = card_of(&link(url, true, false, true), TunnelOffer::NotOffered);
         assert_eq!(
             linux.lead_note,
             Some(LeadNote::RemoteLoopback {
@@ -2251,7 +2411,7 @@ fn link_cards_offer_the_answers_their_kind_and_platform_allow() {
 
     for platform in [TunnelOffer::Offered, TunnelOffer::NotOffered] {
         for url in ["http://localhost:8123/app", "http://localhost:0/"] {
-            let ordinary = Card::of(&link(url, true, false, false), platform);
+            let ordinary = card_of(&link(url, true, false, false), platform);
             assert_eq!(
                 ordinary.lead_note,
                 Some(LeadNote::LocalNetwork),
@@ -2347,7 +2507,7 @@ fn session_cards_offer_the_own_host_grant_only_when_eligible() {
         let kind = kind(&action);
         let mut approval = request("card", host, action);
         approval.own_host_session_action = eligible;
-        let card = Card::of(&approval, TunnelOffer::Offered);
+        let card = card_of(&approval, TunnelOffer::Offered);
         let answers = offered(&card);
         let own = answers
             .iter()
@@ -2398,7 +2558,7 @@ fn a_card_answers_under_its_approval_id_with_the_old_help() {
             target: unknown(&reference("peer")),
         },
     );
-    let card = Card::of(&approval, TunnelOffer::NotOffered);
+    let card = card_of(&approval, TunnelOffer::NotOffered);
     assert_eq!(card.id, "a1b2-random");
     assert_ne!(card.id, card.from.id);
     assert_eq!(
@@ -2446,10 +2606,9 @@ type WholeCard = (
     &'static [ApprovalAnswer],
 );
 
-/// Every kind from the old app, card by card: the original heading, every fact and box in order, the notes, and the
-/// answers. Why: the port keeps the old wording exactly, and a card that dropped or reordered a fact, a note, or a
-/// heading reworded by accident, would still pass a test that only checks that facts exist. The shortcut card's
-/// moves are pinned whole by their own test. Named launches have their own test because they add a new card kind.
+/// Pin each old card's heading, ordered facts and boxes, notes and answers, with agent names per R-PQBQ7.
+/// Checking only that facts exist would miss a reordered fact, a dropped note or an accidental rewording.
+/// Shortcut moves and named launches have their own tests.
 /// Two headings deliberately differ from the old app. A launch that carries a first message says that it sends one
 /// (R-2Q33Z), and Restart qualifies the promise to resume when it can start fresh or lacks launch details (R-6CE4M).
 /// Only Stop adds the summary beside the answers. Even an older Stop payload with both readings
@@ -2524,7 +2683,7 @@ fn every_kind_shows_exactly_the_old_cards_content() {
                 value("folder", "/w"),
                 value("title", "child"),
                 guarded_chips(),
-                value("agent", "codex"),
+                Fact::Words("agent", "Codex"),
                 value("model", "gpt-test"),
                 Fact::Words("effort", "agent's default"),
                 Fact::Words("resume command", "none"),
@@ -2551,7 +2710,7 @@ fn every_kind_shows_exactly_the_old_cards_content() {
                 Fact::Words("title", "generated"),
                 Fact::Permission(chips(&facts(&create(declared.clone())))[0].clone()),
                 Fact::Words("resume command", "none"),
-                value("declared agent", "claude"),
+                Fact::Words("declared agent", "Claude Code"),
             ],
             vec![boxed("command", "agent"), boxed("initial prompt", "first")],
             &ORDINARY,
@@ -2575,7 +2734,7 @@ fn every_kind_shows_exactly_the_old_cards_content() {
                 value("folder", "/w"),
                 Fact::Words("title", "generated"),
                 guarded_chips(),
-                value("agent", "codex"),
+                Fact::Words("agent", "Codex"),
                 value("model", "gpt-test"),
                 Fact::Words("effort", "agent's default"),
                 Fact::Words("resume command", "none"),
@@ -2634,7 +2793,7 @@ fn every_kind_shows_exactly_the_old_cards_content() {
             target_facts(vec![
                 Fact::Words("if busy", "cancel"),
                 guarded_chips(),
-                value("agent", "codex"),
+                Fact::Words("agent", "Codex"),
                 value("model", "gpt-test"),
                 Fact::Words("effort", "agent's default"),
                 Fact::Words("resume command", "none"),
@@ -2659,7 +2818,7 @@ fn every_kind_shows_exactly_the_old_cards_content() {
             vec![
                 value("template", "t"),
                 value("launch kind", "agent"),
-                value("agent", "codex"),
+                Fact::Words("agent", "Codex"),
                 Fact::Words("model", "agent's default"),
                 value("effort", "high"),
             ],
@@ -2749,7 +2908,7 @@ fn every_kind_shows_exactly_the_old_cards_content() {
                 value("folder", "/w"),
                 Fact::Words("title", "generated"),
                 chip_of(&wrapped),
-                value("agent", "claude"),
+                Fact::Words("agent", "Claude Code"),
                 Fact::Words("model", "agent's default"),
                 Fact::Words("effort", "agent's default"),
                 Fact::Words("resume command", "none"),
@@ -2850,7 +3009,7 @@ fn every_kind_shows_exactly_the_old_cards_content() {
     let mut kinds = std::collections::BTreeSet::new();
     for (action, heading, facts, boxes, answers) in cases {
         let stop = matches!(action, ApprovalAction::Stop { .. });
-        let card = Card::of(&request("r", "host", action), TunnelOffer::Offered);
+        let card = card_of(&request("r", "host", action), TunnelOffer::Offered);
         assert_eq!(card.stop_tab_summary.is_some(), stop, "{heading}");
         assert_eq!(card.heading, heading, "{}", card.kind);
         assert_eq!(card.facts, facts, "{}", card.kind);

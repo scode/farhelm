@@ -460,8 +460,8 @@ impl Region {
             .unwrap_or_default()
     }
 
-    /// Reconcile the choice and refusal with the waiting requests. A change to the list or the expanded
-    /// request disarms the answers for 700 ms.
+    /// Reconcile the choice and refusal with the waiting requests. A catalog push can change the expanded
+    /// card's name without changing the pushed request, so check the name on every store update (R-4VRJV).
     fn observe(&mut self, cx: &mut Context<Self>) {
         let waiting = Self::waiting(cx);
         self.last_stop_tabs.retain(|id, _| super::waiting(id, cx));
@@ -482,9 +482,13 @@ impl Region {
         let selected = model::selected(&waiting, self.chosen.as_deref());
         let expanded = selected.map(|approval| approval.id.clone());
         let stop = selected.and_then(stop_reading).cloned();
+        let custom_agent_name = selected.and_then(|approval| {
+            let store = session::current_store(cx)?;
+            model::custom_agent_name(&approval.action, store.read(cx).collections())
+        });
         let ids = waiting.into_iter().map(|approval| approval.id).collect();
         self.arming.update(cx, |arming, cx| {
-            arming.observe_card(ids, expanded, stop, cx)
+            arming.observe_card(ids, expanded, stop, custom_agent_name, cx)
         });
         cx.notify();
     }
@@ -554,7 +558,10 @@ impl Region {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let model = Card::of(approval, self.tunnel);
+        let Some(store) = session::current_store(cx) else {
+            return div().into_any_element();
+        };
+        let model = Card::of(approval, self.tunnel, store.read(cx).collections());
         let key = OpKey::approval(&approval.id);
         let operations = session::current_operations(cx);
         let answering = operations
