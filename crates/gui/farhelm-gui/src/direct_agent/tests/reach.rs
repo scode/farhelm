@@ -341,6 +341,44 @@ fn scrolling_from_one_table_to_the_next_shows_the_same_at_every_step() {
     }
 }
 
+/// A burst longer than two views puts the selection out of reach of the new end. Holding
+/// the offset alone would then leave blank space under the pointer (R-9AFFA). Keep drawing
+/// the selected rows in place until release copies them and takes the reader to the new end.
+#[test]
+fn a_drag_keeps_the_selected_rows_drawn_until_release() {
+    seen(Rendering::InReachForDriver, |h| {
+        h.attach(snapshot(vec![long_reply(100)], None, Vec::new()));
+        let (bottom, max) = h.scroll();
+        assert!(max > px(0.) && bottom == -max);
+        let height = h.read(|view, _| view.scroll_view().size.height);
+        let at = h.start_row_drag("line 95", "line 96");
+        let nodes = test_support::frame(h.cx);
+        assert!(
+            !nodes
+                .iter()
+                .any(|node| node.label.as_deref() == Some("line 1")),
+            "the driver must leave distant rows out"
+        );
+        let work = h.work_of(|h| h.send(reply(&"\nmore".repeat(200))));
+        assert_eq!(
+            work.total(Stage::GapsSeen),
+            0,
+            "blank space during the burst"
+        );
+        let (held, grown) = h.scroll();
+        assert!(grown - max > height * 2., "the burst must exceed two views");
+        assert_eq!(held, bottom);
+        assert_eq!(h.row_bounds("line 96").center(), at);
+        assert_eq!(h.pill(), None);
+
+        h.cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+        settle(h.cx);
+        assert_eq!(h.clipboard_text().as_deref(), Some("line 95\nline 96"));
+        assert_eq!(h.scroll().0, -grown);
+        assert_eq!(h.pill(), None);
+    });
+}
+
 /// Why this matters: one sequence of steps in a hundred can be the one that shows a difference, and that many take too
 /// long for every run of the tests.
 ///
@@ -548,7 +586,7 @@ fn a_screen_reader_that_connects_late_gets_every_row() {
             ("focus", |h| {
                 h.choose();
                 // Only visible tables participate, so bring the first back before reaching its Copy button.
-                keys(h.cx, "shift-tab home shift-tab shift-tab");
+                keys(h.cx, "shift-tab shift-tab home shift-tab shift-tab");
             }),
             ("a wider pane", |h| h.pane_width(620.)),
             ("a narrower pane", |h| h.pane_width(480.)),

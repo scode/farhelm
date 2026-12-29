@@ -1916,7 +1916,7 @@ fn reading_back_while_the_agent_writes_leaves_the_draft_alone() {
         assert!(h.paints("Context 42%"));
         assert_eq!(h.read(|view, _| view.transcript().generation()), generation);
         assert_eq!(h.row_bounds("line 1"), first);
-        assert_eq!(h.pill(), None);
+        assert_eq!(h.pill().as_deref(), Some("↓ Latest"));
         assert_eq!(places(&mut h), before);
         assert!(h.editor_focused());
         for line in 61..=65 {

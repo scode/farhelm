@@ -6,7 +6,7 @@
 - [Agent setup and restart](#agent-setup-and-restart) (5)
 - [Checkouts and trash](#checkouts-and-trash) (6)
 - [Containers and sandboxes](#containers-and-sandboxes) (16)
-- [Conversations and agent activity](#conversations-and-agent-activity) (19)
+- [Conversations and agent activity](#conversations-and-agent-activity) (17)
 - [Credentials and sign-in](#credentials-and-sign-in) (2)
 - [Dictation](#dictation) (1)
 - [Files and attachments](#files-and-attachments) (3)
@@ -157,10 +157,6 @@
   agent's conversation does not scroll it, and there is no copy control for a reply, so a long answer copies only the
   part that was on screen.
 
-- [`transcript-has-no-scrollbar.md`](transcript-has-no-scrollbar.md) — An agent's conversation in the Farhelm interface
-  has no scrollbar, so in a long one the user can't see where they are, drag to an earlier part, or get back to the end
-  with a click when nothing new arrived.
-
 - [`reply-markdown-cannot-be-copied.md`](reply-markdown-cannot-be-copied.md) — Copying an agent's reply gives the drawn
   text without its Markdown, so a pull request description or README pasted elsewhere has lost its headings, code
   fences, tables and links, and nothing offers the original.
@@ -183,10 +179,6 @@
 - [`revealed-link-address-not-clickable.md`](revealed-link-address-not-clickable.md) — A named link to a `file://`
   address, or to a path with a line and column, looks like any link, but clicking it only reveals text that cannot be
   clicked either, with no reason given.
-
-- [`following-moves-text-during-drag.md`](following-moves-text-during-drag.md) — While the user drags a selection at the
-  end of an agent's conversation, new output keeps scrolling the text under the pointer, so the release copies other
-  lines than intended.
 
 - [`table-arrows-ignore-clicks.md`](table-arrows-ignore-clicks.md) — The arrows at the ends of a wide reply table's
   scrollbar look like scroll buttons and explain themselves on hover, but clicking them does nothing.

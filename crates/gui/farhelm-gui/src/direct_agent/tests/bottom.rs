@@ -6,11 +6,15 @@
 //!
 //! Opening work at the bottom suspends following even if a fold puts the reader right back at the bottom. Check both
 //! sides of the point where the pane fills, including which line stays in place when a command's preview changes.
+//! On overflow the reader can get back to the end with the scrollbar or Latest. A press that moves nothing has to
+//! leave the reading position alone.
 
 use super::super::transcript::RowText;
-use super::super::view::TRANSCRIPT_ID;
+use super::super::view::{NEW_LINES_ID, TRANSCRIPT_ID};
 use super::*;
 use crate::launcher::view_tests::with_real_text_system;
+
+const SCROLLBAR: &str = "direct-agent-scrollbar";
 
 /// What the transcript keeps around its rows, and how tall one unwrapped line is. Lines have a fractional height and
 /// GPUI puts each on a whole device pixel, so one line's own bounds don't give it.
@@ -89,6 +93,286 @@ impl Harness<'_> {
         let bottom = self.seen().bottom() - edges.below;
         assert_place(self.row_bounds(last).bottom(), bottom, last);
     }
+}
+
+/// A keyboard tab switch need not move the pointer. The transcript must forget both
+/// an existing hover and one delivered to its last frame after the switch.
+#[gpui::test]
+fn returning_to_chat_does_not_restore_a_stale_scrollbar_hover(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(vec![long_reply(100)], None, vec![]));
+    let inside = h.seen().center();
+    let away = gpui::point(px(-10.), px(-10.));
+    for late in [false, true] {
+        h.rest_on(if late { away } else { inside });
+        assert_eq!(h.read(|view, _| view.scrollbar_shown()), !late);
+        let view = h.view.clone();
+        h.cx.update(|window, cx| {
+            view.update(cx, |view, cx| view.tab_hidden(cx));
+            if late {
+                window.dispatch_event(
+                    gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
+                        position: inside,
+                        pressed_button: None,
+                        modifiers: Modifiers::none(),
+                    }),
+                    cx,
+                );
+            }
+            assert!(!view.read(cx).scrollbar_shown());
+        });
+        h.show(false);
+        h.rest_on(away);
+        h.show(true);
+        assert!(!h.read(|view, _| view.scrollbar_shown()));
+    }
+}
+
+/// The track must appear on the first overflow, even if the agent goes quiet then.
+/// Following output alone leaves the thumb hidden. A scroll shows it briefly and
+/// a drag back to the end resumes following without taking focus from the draft.
+#[gpui::test]
+fn transcript_scrollbar_tracks_user_scrolling_without_taking_focus(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(vec![long_reply(1)], None, vec![]));
+    h.choose();
+    assert!(h.editor_focused());
+    let away = gpui::point(px(-10.), px(-10.));
+    h.rest_on(away);
+    advance(h.cx, Duration::from_secs(1));
+    assert_eq!(h.scroll().1, px(0.));
+    assert!(!test_support::drawn(h.cx, SCROLLBAR));
+
+    h.send(more(&"\nnext".repeat(100)));
+    // Check the frame the append caused before asking for any more frames.
+    let bar = test_support::bounds(h.cx, SCROLLBAR);
+    let pane = h.seen();
+    assert_eq!(bar.top_right(), pane.top_right());
+    assert_eq!(bar.bottom_right(), pane.bottom_right());
+    assert_eq!(bar.size.width, px(8.));
+    let shown = |h: &mut Harness<'_>| h.read(|view, _| view.scrollbar_shown());
+    let (offset, max) = h.scroll();
+    assert!(max > pane.size.height);
+    assert_eq!(offset, -max);
+    assert!(!shown(&mut h), "following output is not a user scroll");
+
+    keys(h.cx, "shift-pageup");
+    assert!(h.scroll().0 > offset);
+    advance(h.cx, Duration::from_millis(799));
+    assert!(shown(&mut h));
+    advance(h.cx, Duration::from_millis(1));
+    assert!(!shown(&mut h));
+    h.rest_on(pane.center());
+    assert!(shown(&mut h));
+
+    let top = gpui::point(bar.center().x, bar.top() + px(2.));
+    let bottom = gpui::point(bar.center().x, bar.bottom() + px(20.));
+    h.rest_on(top);
+    h.cx.simulate_mouse_down(top, MouseButton::Left, Modifiers::none());
+    settle(h.cx);
+    assert_eq!(h.scroll().0, px(0.));
+    assert_eq!(h.pill().as_deref(), Some("↓ Latest"));
+    assert!(test_support::bounds(h.cx, NEW_LINES_ID).right() <= bar.left());
+    assert!(h.editor_focused());
+    h.cx.simulate_mouse_move(bottom, MouseButton::Left, Modifiers::none());
+    settle(h.cx);
+    assert_eq!(h.scroll().0, -max);
+    assert!(h.read(|view, _| view.following()));
+    assert_eq!(h.pill(), None);
+    // Let the last move's hold expire with the pointer outside the transcript.
+    // Only the release can start the next one.
+    advance(h.cx, Duration::from_secs(1));
+    h.cx.simulate_mouse_up(bottom, MouseButton::Left, Modifiers::none());
+    settle(h.cx);
+    assert!(shown(&mut h));
+    advance(h.cx, Duration::from_millis(800));
+    assert!(!shown(&mut h));
+    assert!(h.editor_focused());
+}
+
+/// An open form can leave just 17 px for the transcript. Even there the thumb
+/// must have enough travel to drag up and back down in the same gesture.
+#[gpui::test]
+fn a_one_line_transcript_can_drag_back_to_the_end(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(vec![long_reply(100)], None, vec![]));
+    let height = h.seen().size.height;
+    h.resize(PANE.1 - f32::from(height) + 17.);
+    let bar = test_support::bounds(h.cx, SCROLLBAR);
+    assert_place(bar.size.height, px(17.), "the compact track");
+    let (offset, max) = h.scroll();
+    assert!(max > bar.size.height && offset == -max);
+    let grab = gpui::point(bar.center().x, bar.bottom() - px(3.));
+    h.rest_on(grab);
+    h.cx.simulate_mouse_down(grab, MouseButton::Left, Modifiers::none());
+    settle(h.cx);
+    assert_eq!(h.scroll().0, -max);
+    let drag = |h: &mut Harness<'_>, y| {
+        h.cx.simulate_mouse_move(gpui::point(grab.x, y), MouseButton::Left, Modifiers::none());
+        settle(h.cx);
+        h.scroll().0
+    };
+    let middle = drag(&mut h, grab.y - px(4.));
+    assert!(middle > -max && middle < px(0.), "{middle:?} of {max:?}");
+    assert_eq!(drag(&mut h, bar.top()), px(0.));
+    assert_eq!(drag(&mut h, grab.y), -max);
+    h.cx.simulate_mouse_up(grab, MouseButton::Left, Modifiers::none());
+    settle(h.cx);
+    assert!(h.read(|view, _| view.following()));
+}
+
+/// A large append shrinks the thumb even when the reader stays at the top.
+/// Pressing the newly exposed track must jump there. The agent can go quiet
+/// at this point, so there may be no later frame to correct a stale thumb.
+#[gpui::test]
+fn the_scrollbar_uses_the_new_extent_on_the_frame_that_grew(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(vec![long_reply(50)], None, vec![]));
+    h.wheel(100_000.);
+    settle(h.cx);
+    let (offset, old_max) = h.scroll();
+    assert!(old_max > px(0.) && offset == px(0.));
+    let bar = test_support::bounds(h.cx, SCROLLBAR);
+    let height = f32::from(bar.size.height);
+    let thumb = |max| height * height / (height + f32::from(max));
+    let y = thumb(old_max) / 2.;
+    assert!(y > 20., "the press clears even a minimum-sized thumb");
+    let at = gpui::point(bar.center().x, bar.top() + px(y));
+    h.rest_on(at);
+    assert!(h.read(|view, _| view.scrollbar_shown()));
+
+    h.cx.update(|_, cx| crate::render_count::reset(cx));
+    h.send(more(&"\nnext".repeat(300)));
+    assert_eq!(
+        h.cx.update(|_, cx| crate::render_count::count("direct-agent", cx)),
+        1,
+        "an append to an overflowing transcript needs only one frame"
+    );
+    // h.scroll() would redraw and give the bar a second chance to catch up.
+    let (offset, max) = h.read(|view, _| (view.scroll_offset(), view.scroll_max()));
+    assert_eq!(offset, px(0.));
+    assert!(thumb(max) < y - 1., "the press is now on the track");
+    h.click_at(at);
+    assert!(h.scroll().0 < px(0.), "a thumb press would stay at the top");
+}
+
+/// The scrollbar is tall and sits at the right edge. Its help belongs to
+/// the left, at the pointer's height, even after the pointer moves down it.
+#[gpui::test]
+fn transcript_scrollbar_help_appears_to_its_left(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(vec![long_reply(100)], None, vec![]));
+    let node = test_support::frame(h.cx)
+        .into_iter()
+        .find(|node| node.element_id.as_deref() == Some(SCROLLBAR))
+        .expect("the transcript overflows");
+    assert_eq!(node.label.as_deref(), Some("Transcript history"));
+    assert_eq!(node.role, Some(gpui::Role::ScrollBar));
+    let bar = node.bounds;
+    for y in [bar.top() + px(90.), bar.bottom() - px(90.)] {
+        h.rest_on(gpui::point(bar.center().x, y));
+        advance(h.cx, crate::layers::HOVER_DELAY);
+        let help =
+            h.cx.update(|window, cx| crate::layers::shown_tooltip(window, cx))
+                .unwrap();
+        assert_eq!(
+            help.text.as_ref(),
+            "Drag to scroll back through the conversation"
+        );
+        let card = test_support::bounds(h.cx, "tooltip-card");
+        assert!(card.right() < bar.left());
+        assert_place(card.center().y, y, "the scrollbar's help");
+    }
+}
+
+/// A full-width address ends right beside the track. A wider hit area than
+/// the pane's padding would make the last characters scroll the transcript.
+#[test]
+fn the_scrollbar_leaves_the_right_edge_of_a_row_clickable() {
+    with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        let url = "https://example.com/this-link-fills-the-line";
+        h.attach(snapshot(
+            vec![more(&format!("{}{url}\nafter", "above\n".repeat(80)))],
+            None,
+            vec![],
+        ));
+        // Fit the pane to the address the text system actually drew. Leave one
+        // pixel for rounding before the eight pixels of right padding.
+        let pane = h.seen();
+        let y = h.link_point(80, 0).y;
+        let width = (0..f32::from(pane.size.width) as usize)
+            .rev()
+            .find(|x| {
+                let at = gpui::point(pane.left() + px(*x as f32), y);
+                h.read(|view, _| view.links.on_link(80, at))
+            })
+            .expect("the address is clickable");
+        h.pane_width(width as f32 + 10.);
+        let bar = test_support::bounds(h.cx, SCROLLBAR);
+        let at = gpui::point(bar.left() - px(3.), h.link_point(80, 0).y);
+        assert!(
+            h.read(|view, _| view.links.on_link(80, at)),
+            "the last character is here"
+        );
+        h.rest_on(at);
+        h.click_at(at);
+        assert_eq!(h.cx.opened_url().as_deref(), Some(url));
+    });
+}
+
+/// A fold can leave the inspected work exactly at the bottom. Grabbing
+/// and releasing the thumb there must not count as asking to follow again.
+#[gpui::test]
+fn grabbing_the_slider_at_the_bottom_keeps_work_under_inspection(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(
+        vec![long_reply(100), running_read("a"), read_finished("a")],
+        None,
+        vec![],
+    ));
+    h.open_work();
+    let call = h.rows().len() - 1;
+    h.click_drawer(call);
+    assert_eq!(h.pill().as_deref(), Some("↓ Latest"));
+    h.click_drawer(call);
+    let (offset, max) = h.scroll();
+    assert!(max > px(0.) && offset == -max);
+    assert!(h.read(|view, _| view.transcript().inspecting() && !view.following()));
+    assert_eq!(h.pill(), None);
+    let bar = test_support::bounds(h.cx, SCROLLBAR);
+    let thumb = gpui::point(bar.center().x, bar.bottom() - px(5.));
+    h.rest_on(thumb);
+    h.click_at(thumb);
+    assert_eq!(h.scroll().0, offset);
+    assert!(h.read(|view, _| view.transcript().inspecting() && !view.following()));
+    h.send(three_line_notice());
+    assert_eq!(h.scroll().0, offset);
+    assert_eq!(h.pill().as_deref(), Some("↓ 3 new lines"));
+}
+
+/// Latest disappears on activation. A keyboard reader must land back in
+/// the draft, with the transcript following, even if no new lines arrived.
+#[gpui::test]
+fn activating_latest_returns_focus_to_the_editor(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(vec![long_reply(100)], None, vec![]));
+    h.choose();
+    assert!(h.editor_focused());
+    keys(h.cx, "shift-pageup");
+    assert_eq!(h.pill().as_deref(), Some("↓ Latest"));
+    keys(h.cx, "shift-tab");
+    assert_eq!(
+        test_support::focused_id(h.cx).as_deref(),
+        Some(NEW_LINES_ID)
+    );
+    keys(h.cx, "enter");
+    settle(h.cx);
+    assert_eq!(h.pill(), None);
+    assert!(h.editor_focused());
+    let (offset, max) = h.scroll();
+    assert_eq!(offset, -max);
+    assert!(h.read(|view, _| view.following()));
 }
 
 /// Why: the answer, the current work and the draft are read together, so a conversation that has only begun belongs next
@@ -176,7 +460,8 @@ fn a_short_conversation_stays_on_the_prompt_through_resizes() {
 /// pane where its rows happened to be (R-Q76YA).
 ///
 /// Spec: forty reads above a short reply are unfolded, which fills the pane and holds the reader at its top, and folded
-/// again. The reply is right above the prompt as before, nothing scrolls, and the next line of the reply is followed.
+/// again. The scrollbar and Latest disappear. The reply is right above the prompt as before, nothing scrolls, and the
+/// next line of the reply is followed.
 #[test]
 fn folding_a_long_output_brings_the_conversation_back_to_the_prompt() {
     let edges = Edges::measure();
@@ -198,7 +483,10 @@ fn folding_a_long_output_brings_the_conversation_back_to_the_prompt() {
         let (offset, max) = h.scroll();
         assert!(max > px(0.), "the premise: the reads fill the pane");
         assert_eq!(offset, px(0.), "the reader stays with what they opened");
+        assert_eq!(h.pill().as_deref(), Some("↓ Latest"));
         h.click_work("40 reads");
+        assert!(!test_support::drawn(h.cx, SCROLLBAR));
+        assert!(!test_support::drawn(h.cx, NEW_LINES_ID));
         assert_eq!(h.scroll(), (px(0.), px(0.)));
         assert_place(h.row_bounds("line 1").top(), resting, "folded again");
         h.send(more("\nline 4"));
@@ -391,7 +679,7 @@ fn expanding_command_output_at_the_bottom_keeps_the_start_in_sight() {
                 "above the command",
             );
             assert!(!h.read(|view, _| view.following()));
-            assert_eq!(h.pill(), None);
+            assert_eq!(h.pill().as_deref(), Some("↓ Latest"));
             if completed {
                 assert_place(h.row_bounds("out 13").top(), toggle.top(), "line 13");
             } else {
@@ -446,7 +734,7 @@ fn finishing_an_expanded_command_preserves_the_visible_output() {
                 RowText::App("Show first 12 lines".into())
             );
             assert_place(h.row_bounds(held).top(), before.top(), held);
-            assert_eq!(h.pill(), None);
+            assert_eq!(h.pill().as_deref(), Some("↓ Latest"));
         });
     }
 }

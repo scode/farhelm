@@ -1425,8 +1425,7 @@ consequences.
   next paste is whatever was copied before.
 
 - [`new-lines-button-undercounts-output.md`](new-lines-button-undercounts-output.md) — A reader who scrolled up in an
-  agent's conversation is told `1 new line` when a whole paragraph has arrived, and gets no button at all while a
-  paragraph already begun keeps growing.
+  agent's conversation is told `1 new line` when a whole paragraph has arrived.
 
 - [`copy-table-drops-link-addresses.md`](copy-table-drops-link-addresses.md) — Copy table promises to copy every row,
   but a table of named links arrives as names only, with no address and no word that anything was left out.
