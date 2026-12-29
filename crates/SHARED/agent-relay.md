@@ -47,8 +47,8 @@ agent-cli parts, and in open-url-and-tunnels for links.
   `APPROVAL_WAIT`.
 - R-VG710: Verbs that may launch an environment (create-environment, create, clone) add `ENVIRONMENT_LAUNCH_WAIT` (30
   min) to the relay's budget plus the approval wait, in one span.
-- R-B227N: The CLI has no deadline of its own and, for a verb that may wait for the user, prints once that it is waiting
-  for the user after the request has waited two seconds.
+- R-B227N: The CLI has no deadline of its own and, for a verb that may wait for the user, prints R-M5C5G's one waiting
+  line after the request has waited two seconds.
 - R-AWNXH: The relay's extra 30 seconds is an allowance, not a guarantee: slow helm resolution before the wait can still
   time out at the relay, and the CLI then reports the outcome unknown (known gap).
 
@@ -278,7 +278,12 @@ Beyond R-M5C5G (the CLI says once on stderr, after a couple of seconds, that it 
 deadline of its own, and the line comes once a request of a verb that may wait for the user
 (`AgentVerb::may_wait_for_user`: every acting verb, no listing) has waited two seconds (`APPROVAL_NOTICE_DELAY`).
 
-enforced_by: test:crates/farhelm/tests/spawn_cli.rs::a_slow_answer_prints_one_waiting_line_on_stderr
+The CLI picks the line's wording from the verb alone. Only the helm knows whether a create's templates or a clone's
+source lead to a new environment (R-VG710), so for a non-spawn create that names templates and no host, or a clone that
+names no host, the line says that one may be built.
+
+enforced_by: test:crates/farhelm/tests/spawn_cli.rs::a_slow_answer_prints_one_waiting_line_on_stderr,
+test:crates/farhelm/src/agent_client.rs::approval_notice_depends_on_possible_environment_build
 
 ### R-AWNXH: The extra 30 seconds is an allowance
 

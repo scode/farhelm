@@ -11,18 +11,17 @@
 //!
 //! ## Why the verb list is generated
 //!
-//! The verbs come from [`crate::AgentCmd`]'s own clap definition, walked
-//! at runtime — never from a list transcribed here. The failure this
-//! avoids is specific and silent: a verb added to the enum but forgotten
-//! here is a verb no agent ever discovers, and nothing about the build or
-//! the tests would say so. Generating from clap means a new verb, its
-//! arguments, and its one-line meaning (the doc comment clap already reads
-//! for `--help`) appear in this text the moment the variant exists.
+//! The verbs come from the clap definitions of [`crate::AgentCmd`] and
+//! [`crate::Cmd::Spawn`]. Walking `AgentCmd` keeps a new verb discoverable
+//! even if its author never touches this file. Adding another top-level
+//! command for agents takes an explicit choice here, just as spawn does.
+//! Both sources supply their own arguments and descriptions from `--help`.
 //!
-//! The consequence to know about: the `///` doc comment on an `AgentCmd`
-//! variant is agent-facing prose, not just help text. Write it as a
+//! The consequence to know about: the `///` doc comment on either kind of
+//! verb is agent-facing prose, not just help text. Write it as a
 //! sentence that stands on its own.
 
+#[cfg(test)]
 use crate::AgentCmd;
 use clap::{Command, Subcommand};
 
@@ -31,44 +30,25 @@ use clap::{Command, Subcommand};
 /// Built fresh on each call rather than cached: this runs once per process,
 /// in a command whose entire job is to print it.
 pub fn text() -> String {
-    render(&agent_command())
+    let cli = built_cli();
+    let spawn = cli.find_subcommand("spawn").expect("Cmd declares spawn");
+    render(
+        cli.find_subcommand("agent").expect("Cmd declares agent"),
+        spawn,
+    )
 }
 
-/// [`crate::AgentCmd`]'s clap definition, built and ready to introspect.
-///
-/// Two details are load-bearing and both mirror how `farhelm agent` is
-/// actually declared in `main.rs`.
-///
-/// `Command::build` is what populates the derived state this module reads —
-/// argument value ranges in particular are inferred there, not at
-/// declaration — so introspecting an unbuilt command reports a boolean flag
-/// as if it took a value.
-///
-/// `disable_help_subcommand` is the same setting the real `agent` command
-/// carries, and for the same reason: without it clap synthesizes its own
-/// `help` subcommand during the build, which would then appear in this
-/// listing as a verb with clap's boilerplate description, alongside
-/// farhelm's own [`crate::AgentCmd::Help`]. Keeping the two commands
-/// configured alike is what makes this listing a description of the real
-/// CLI rather than of a near-copy.
-fn agent_command() -> Command {
-    let mut agent =
-        AgentCmd::augment_subcommands(Command::new("agent").disable_help_subcommand(true));
-    agent.build();
-    agent
+/// Build the same command tree the parser sees. Without the build step
+/// clap has yet to infer value ranges and a boolean looks like it takes
+/// an argument.
+fn built_cli() -> Command {
+    let mut cli = crate::Cmd::augment_subcommands(Command::new("farhelm"));
+    cli.build();
+    cli
 }
 
-/// [`text`], with the verb source passed in.
-///
-/// Split out so the renderer can be exercised against a synthetic command
-/// carrying required options and boolean flags, so the rendering contract
-/// does not depend only on today's verb inventory. Lifecycle verbs require
-/// explicit session targets; those real usages are pinned against the
-/// clap-derived command as well — see the
-/// `a_lifecycle_verb_with_arguments_renders_its_real_command_line` test for
-/// that literal check. `agent` must already be built (see
-/// [`agent_command`]).
-fn render(agent: &Command) -> String {
+/// Build the manual from the two commands that expose actions to agents.
+fn render(agent: &Command, spawn: &Command) -> String {
     let mut out = String::new();
     out.push_str(
         "Farhelm supervises coding agents in real terminals: sessions on one or many hosts, all\n\
@@ -88,7 +68,7 @@ fn render(agent: &Command) -> String {
          Available CLI verbs (the source of truth for actions):\n\
          \n",
     );
-    for line in verb_lines(agent) {
+    for line in verb_lines(agent, Some(spawn)) {
         out.push_str("  ");
         out.push_str(&line);
         out.push('\n');
@@ -503,10 +483,12 @@ const MAX_USAGE_WIDTH: usize = 52;
 /// verb — name plus arguments — so a verb that grows a `--cwd` shows it
 /// here without anyone remembering to come back.
 ///
+/// Synthetic agent commands can omit spawn. Production passes both built
+/// commands so they share the same alignment and argument formatting.
 /// Hidden verbs and hidden arguments are left out. A removed spelling is
 /// kept hidden only so that using it earns a refusal naming its
 /// replacement; listing it here would teach agents to use it.
-fn verb_lines(agent: &Command) -> Vec<String> {
+fn verb_lines(agent: &Command, spawn: Option<&Command>) -> Vec<String> {
     // A verb with verbs of its own (`template create`, `template edit`, ...)
     // is listed as its subverbs, each under its full name: the group itself
     // takes no arguments and does nothing alone.
@@ -517,19 +499,24 @@ fn verb_lines(agent: &Command) -> Vec<String> {
             let nested: Vec<(String, &Command)> = verb
                 .get_subcommands()
                 .filter(|sub| !sub.is_hide_set() && sub.get_name() != "help")
-                .map(|sub| (format!("{} {}", verb.get_name(), sub.get_name()), sub))
+                .map(|sub| (format!("agent {} {}", verb.get_name(), sub.get_name()), sub))
                 .collect();
             if nested.is_empty() {
-                vec![(verb.get_name().to_string(), verb)]
+                vec![(format!("agent {}", verb.get_name()), verb)]
             } else {
                 nested
             }
         })
+        .chain(
+            spawn
+                .filter(|verb| !verb.is_hide_set())
+                .map(|verb| (verb.get_name().to_string(), verb)),
+        )
         .collect();
     let usages: Vec<String> = verbs
         .iter()
         .map(|(name, verb)| {
-            let mut usage = format!("farhelm agent {name}");
+            let mut usage = format!("farhelm {name}");
             // Render a required group once at its first member. Listing the
             // flags individually would make every choice look optional.
             // Conditional requirements such as a launch's YOLO answer depend
@@ -555,13 +542,24 @@ fn verb_lines(agent: &Command) -> Vec<String> {
                             let members: Vec<String> = group
                                 .get_args()
                                 .filter_map(|id| {
-                                    verb.get_arguments().find(|member| member.get_id() == id)
+                                    verb.get_arguments().find(|member| {
+                                        member.get_id() == id && !member.is_hide_set()
+                                    })
                                 })
                                 .map(|member| {
                                     arg_spelling(member).trim_matches(['[', ']']).to_string()
                                 })
                                 .collect();
-                            usage.push_str(&format!("({})", members.join(" | ")));
+                            // Spawn accepts several launch edits together. A pipe
+                            // would teach callers to choose just one of them.
+                            if (**group).clone().is_multiple() {
+                                usage.push_str(&format!(
+                                    "(at least one of: {})",
+                                    members.join(", ")
+                                ));
+                            } else {
+                                usage.push_str(&format!("({})", members.join(" | ")));
+                            }
                         } else {
                             usage.pop();
                         }
@@ -629,6 +627,11 @@ fn arg_spelling(arg: &clap::Arg) -> String {
 mod tests {
     use super::*;
 
+    /// Exercise the renderer with the real help settings and argument ranges.
+    fn agent_command() -> Command {
+        built_cli().find_subcommand("agent").unwrap().clone()
+    }
+
     /// Spawn can use shared files despite a checkout template. Clone
     /// from a sandbox or container starts in a new environment. Check
     /// both exceptions in the rendered advice without fixing line breaks.
@@ -642,6 +645,37 @@ mod tests {
             "For a sandbox or container source, omit --host and --cwd",
         ] {
             assert!(manual.contains(advice), "missing {advice:?}");
+        }
+    }
+
+    /// Spawn lives outside the agent subcommands. Its prose examples alone
+    /// cannot establish that the list teaches the current launch syntax.
+    #[farhelm_testtrace::test]
+    fn spawn_usage_lists_combinable_launch_flags() {
+        let manual = text();
+        let verbs = manual
+            .split_once("Available CLI verbs (the source of truth for actions):")
+            .unwrap()
+            .1
+            .trim()
+            .split("\n\n")
+            .next()
+            .unwrap();
+        let line = verbs
+            .lines()
+            .map(str::trim)
+            .find(|line| line.starts_with("farhelm spawn "))
+            .unwrap();
+        assert_eq!(
+            line,
+            "farhelm spawn [--cwd <DIR>] [--title <TITLE>] [--conversation <ID>] \
+            (at least one of: --inherit-agent, --template <NAME>, --prompt <TEXT>, --prompt-file <PATH>, \
+            --agent <TYPE>, --model <ID>, --effort <LEVEL>, --permissions <MODE>, --wrapper <COMMAND>, \
+            --command <CMD>, --yolo, --no-yolo, --resume-command <CMD>, --no-resume-command) \
+            [--idempotency-key <KEY>]  Create a session on the host that runs this one"
+        );
+        for hidden in ["--parent", "--profile-id", "--confirm-yolo"] {
+            assert!(!verbs.contains(hidden), "advertised {hidden}");
         }
     }
 
@@ -1077,7 +1111,7 @@ mod tests {
                     ),
             );
         agent.build();
-        let lines = verb_lines(&agent);
+        let lines = verb_lines(&agent, None);
         assert_eq!(lines.len(), 1);
         assert_eq!(
             lines[0],
@@ -1112,7 +1146,7 @@ mod tests {
                     ),
             );
         agent.build();
-        let lines = verb_lines(&agent);
+        let lines = verb_lines(&agent, None);
         assert_eq!(
             lines[0], "farhelm agent short  Short.",
             "the short verb is padded to its own width, not to the long one's"
@@ -1146,7 +1180,7 @@ mod tests {
     /// spaces after it either way.
     #[farhelm_testtrace::test]
     fn a_lifecycle_verb_with_arguments_renders_its_real_command_line() {
-        let lines = verb_lines(&agent_command());
+        let lines = verb_lines(&agent_command(), None);
         for expected in [
             "farhelm agent rename <TITLE> --session <SESSION> --expected-title <EXPECTED_TITLE>  \
              Rename an explicitly named session if its title is unchanged",
@@ -1181,7 +1215,7 @@ mod tests {
     /// synthetic fixture: exactly two spaces before the description.
     #[farhelm_testtrace::test]
     fn a_creating_verb_renders_its_real_command_line() {
-        let lines = verb_lines(&agent_command());
+        let lines = verb_lines(&agent_command(), None);
         for expected in [
             "farhelm agent create [--cwd <DIR>] [--gh <REPO>] [--conversation <ID>] [--host <NAME>] \
              [--recipe <NAME>] [--container-host <NAME>] [--template <NAME>] [--prompt <TEXT>] [--prompt-file <PATH>] \

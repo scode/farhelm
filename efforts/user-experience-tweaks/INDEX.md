@@ -2,7 +2,7 @@
 
 [Effort brief](../user-experience-tweaks.md)
 
-- [Agent commands](#agent-commands) (14)
+- [Agent commands](#agent-commands) (12)
 - [Agent setup and restart](#agent-setup-and-restart) (12)
 - [Checkouts and trash](#checkouts-and-trash) (10)
 - [Containers and sandboxes](#containers-and-sandboxes) (22)
@@ -33,10 +33,6 @@
   `farhelm agent sessions` or `farhelm spawn` in an ordinary terminal answers "FARHELM_SUPERVISOR_SOCK is required; …
   will not guess which supervisor to dial" and never says the command works only inside a session.
 
-- [`recipe-create-silent-while-building.md`](recipe-create-silent-while-building.md) — After the user allows
-  `farhelm agent create --recipe`, nothing is printed while the sandbox or container is built, and the only line on
-  screen says Farhelm waits up to 9 minutes, so a normal build looks stuck.
-
 - [`agent-create-relative-folder-refused-late.md`](agent-create-relative-folder-refused-late.md) —
   `farhelm agent create --cwd ./api` asks the user for approval and then fails with "a relative path would resolve
   against the supervisor process, not the client", without saying to give the full path.
@@ -52,10 +48,6 @@
 - [`agent-host-states-use-internal-words.md`](agent-host-states-use-internal-words.md) — `farhelm agent hosts` prints
   "version-skew" or "unreachable-reprobing" where the app says "Needs update", "Too new" or "Unreachable, retrying", so
   an agent cannot say what to do and the user cannot match its answer.
-
-- [`agent-manual-never-spells-spawn-command.md`](agent-manual-never-spells-spawn-command.md) — The agent manual lists
-  only `farhelm agent …` commands and then talks about "spawn", never writing `farhelm spawn`, so an agent types
-  `farhelm agent spawn` and gets a usage error.
 
 - [`second-supervisor-refusal-cites-spec-file.md`](second-supervisor-refusal-cites-spec-file.md) — Running
   `farhelm supervisor run` where Farhelm's service already runs warns about "starting read-only" and fails by citing a
