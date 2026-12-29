@@ -707,7 +707,7 @@ pub enum HostState {
 
 impl HostState {
     /// A short, stable label for this state's PHASE — what the diagnostic
-    /// trail logs on a transition and what a UI chip is keyed off.
+    /// trail logs on a transition and what agent host listings report.
     ///
     /// Stable across changes to a variant's payload on purpose: a refresh
     /// failure or a further retry within the same phase must not read as a
@@ -1735,12 +1735,12 @@ pub struct HostStatus {
     /// Ownership from the same registry capture as this state and client,
     /// available even while disconnected. It is not supervisor policy.
     pub is_session_owned: bool,
-    /// The provider that made this host's disposable machine, from the same
-    /// registry capture; `None` for the local host and ordinary SSH hosts.
-    /// Only for wording a refusal: `state` carries no provider, and a
-    /// suspended sandbox and a paused container need different words
-    /// (`environment::suspended_refusal`).
-    pub provider: Option<farhelm_proto::ProviderKind>,
+    /// Refusals need the name and available remedies at the time of the
+    /// routing decision. A second registry read could name a new destination
+    /// for the old one's failure.
+    pub name: String,
+    /// Also determines the provider for idle suspension and refusal wording.
+    pub kind: HostKind,
     pub state: HostState,
     /// `None` in every state except [`HostState::Connected`]. Not an error
     /// case to paper over: it is the "refuse with the host's state named"
@@ -2861,7 +2861,8 @@ impl ConnectionManager {
         Some(HostStatus {
             entry_uuid: handle.row.entry_uuid.clone(),
             is_session_owned: handle.row.is_session_owned(),
-            provider: handle.row.kind.environment_provider(),
+            name: handle.row.display_name(),
+            kind: handle.row.kind,
             client: match sealed {
                 Some(_) => None,
                 None => published.client.clone(),
@@ -9688,8 +9689,7 @@ mod tests {
             .into_iter()
             .find(|row| row.id == host)
             .unwrap();
-        let refusal =
-            crate::sessions::session_refusal_for_test(host, manager.status(host).unwrap());
+        let refusal = crate::sessions::session_refusal_for_test(&manager, host);
         manager.shutdown_and_wait().await;
 
         assert!(
@@ -10082,10 +10082,7 @@ mod tests {
             .await;
             let error = host.first_error().await;
             let report = host.report();
-            let refusal = crate::sessions::session_refusal_for_test(
-                host.host,
-                host.manager.status(host.host).unwrap(),
-            );
+            let refusal = crate::sessions::session_refusal_for_test(&host.manager, host.host);
             assert!(
                 refusal.contains(&error) && !refusal.contains("private banner"),
                 "{refusal}"

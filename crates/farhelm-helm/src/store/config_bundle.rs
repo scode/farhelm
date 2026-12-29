@@ -7170,9 +7170,31 @@ mod tests {
         }
     }
 
+    /// A destination earlier versions could save must not block moving
+    /// the whole configuration. Neither end may reinterpret its port.
+    #[farhelm_testtrace::test]
+    async fn a_saved_bare_port_survives_export_and_import() {
+        let (_source_dir, source) = store().await;
+        source.plant_host_with_port_for_tests().await;
+        let bundle = source
+            .export_config_bundle(ExportConfigRequest::default())
+            .await
+            .unwrap();
+        let (_dest_dir, destination) = store().await;
+        identify(&destination);
+        import(&destination, &bundle.bytes).await;
+        assert_eq!(
+            one::<String>(
+                &destination,
+                "SELECT destination FROM hosts WHERE kind = 'ssh'"
+            ),
+            "build:2222"
+        );
+    }
+
     /// A refusal reaches the user and the log. Decoder messages can quote
     /// secrets or other untrusted text (R-TD045, R-B0G9T). Reject invalid
-    /// credentials, ntfy tokens, template fields, voice settings and
+    /// destinations, credentials, ntfy tokens, template fields, voice settings and
     /// feedback contacts without repeating the planted value.
     #[farhelm_testtrace::test]
     async fn refusals_never_echo_bundle_values() {
@@ -7186,6 +7208,11 @@ mod tests {
             .await
             .expect("export");
         let edits = [
+            (
+                "SSH destination",
+                "UPDATE hosts SET destination = '-SECRET-planted' WHERE kind = 'ssh'",
+                "a remote host in the bundle has a destination Farhelm cannot connect to",
+            ),
             (
                 "voice shortcut",
                 "UPDATE preferences SET voice_shortcut = 'SECRET-planted'",

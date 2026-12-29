@@ -88,12 +88,10 @@ struct EnsureHost {
 /// re-added entry is a new registration, held to the full remote-path rule;
 /// see [`HelmStore::ensure_ssh_hosts`]).
 ///
-/// ALL-OR-NOTHING, at the store: parsing and per-entry validation happen
-/// here, and the registration itself is one transaction
-/// ([`HelmStore::ensure_ssh_hosts`]). A loop of individual adds could not
-/// promise that — each would commit on its own, so a failure halfway would
-/// leave a helm running with part of its guaranteed fleet, which looks
-/// healthy and is not.
+/// Parsing happens here. [`HelmStore::ensure_ssh_hosts`] validates the
+/// entries and applies the stricter checks for new destinations inside
+/// the transaction that registers them. A loop of individual adds would
+/// leave a partial fleet in the registry on a failure halfway through.
 pub(crate) async fn ingest(store: &HelmStore, path: &Path) -> anyhow::Result<()> {
     let text = tokio::fs::read_to_string(path)
         .await
@@ -425,6 +423,20 @@ mod tests {
         );
     }
 
+    /// A file that was accepted before the bare port check must not
+    /// prevent a restart. Only new entries get the stricter check.
+    #[farhelm_testtrace::test]
+    async fn a_saved_bare_port_survives_startup() {
+        let (store, dir) = fresh_store().await;
+        store.plant_host_with_port_for_tests().await;
+        let before = store.list_hosts().await.unwrap();
+        drop(store);
+        let store = HelmStore::open(&dir.path().join("helm.db")).await.unwrap();
+        let path = write_file(&dir, r#"{ hosts: [{ ssh: "build:2222" }] }"#).await;
+        ingest(&store, &path).await.unwrap();
+        assert_eq!(store.list_hosts().await.unwrap(), before);
+    }
+
     /// A malformed file, an unusable destination, and a repeated
     /// destination must all fail startup — and must write NOTHING, so a
     /// helm never comes up with a partially applied guarantee. The
@@ -443,12 +455,27 @@ mod tests {
             (
                 "option-shaped destination",
                 r#"{ hosts: [{ ssh: "user@ok" }, { ssh: "-oProxyCommand=touch /tmp/pwned" }] }"#,
-                "entry 1",
+                "entry 1: An SSH destination can't start with '-'",
             ),
             (
                 "empty destination",
                 r#"{ hosts: [{ ssh: "" }] }"#,
-                "entry 0",
+                "entry 0: The SSH destination is empty",
+            ),
+            (
+                "reserved destination",
+                r#"{ hosts: [{ ssh: "podman:container" }] }"#,
+                "entry 0: Farhelm reserves the podman: prefix",
+            ),
+            (
+                "bare port",
+                r#"{ hosts: [{ ssh: "user@ok" }, { ssh: "user@build:2222" }] }"#,
+                "entry 1: SSH reads host:port as a host name. Use ssh://user@host:2222",
+            ),
+            (
+                "Tailscale bare port",
+                r#"{ hosts: [{ ssh: "user@ok" }, { ssh: "build:2222", tailscale: true }] }"#,
+                "entry 1 names \"build:2222\", which Tailscale cannot use: Tailscale mode needs a node name",
             ),
             (
                 "an address Tailscale cannot use",
@@ -458,7 +485,7 @@ mod tests {
             (
                 "NUL in the destination",
                 "{ hosts: [{ ssh: \"good.example\\u0000evil.example\" }] }",
-                "NUL",
+                "entry 0: The SSH destination contains a NUL byte",
             ),
             (
                 "repeated destination",

@@ -304,13 +304,14 @@ place that can run it) and not as raw text, so an imported configuration cannot 
 agents as stored rows load: templates pass the non-grandfathered field invariants (`TEMPLATE_FIELDS_CAP`, placement
 exclusivity including `manifest.local_host_templates`, prompt/permission/wrapper/effort/container checks, custom-agent
 ID shape, and the session name kind rules of R-E1FN4) while grandfathered save-only checks (R-WQSFF, R-SN1KA, R-7K330,
-R-GAE06, R-ZKT83, R-HBESS, and R-MDN9D's legacy command-agent and placeholder checks) stay loadable. Refused: an
-environment host, a host ID below 1, anything but one row for the exporting machine, two hosts under one name, an
-override for a host the bundle lacks, a `manifest.local_host_templates` entry that is missing or already carries a host
-or launch target, and a manifest claiming no credentials over a database holding any secret or reference to one. With a
-confirmed digest, any other bundle is refused before unpacking (R-MSEN9, R-D49ES). Refusals are fixed sentences that
-name no bundle value but the manifest's `farhelm_version` (validated as printable ASCII of at most 64 bytes) and no
-decoder or SQLite diagnostic (R-TD045); a state folder that is not valid UTF-8 is refused by name (R-039HR).
+R-GAE06, R-ZKT83, R-HBESS, and R-MDN9D's legacy command-agent and placeholder checks) stay loadable. An SSH destination
+written as `host:port` loads too, because earlier versions could save one (R-X2H20). Refused: an environment host, a
+host ID below 1, anything but one row for the exporting machine, two hosts under one name, an override for a host the
+bundle lacks, a `manifest.local_host_templates` entry that is missing or already carries a host or launch target, and a
+manifest claiming no credentials over a database holding any secret or reference to one. With a confirmed digest, any
+other bundle is refused before unpacking (R-MSEN9, R-D49ES). Refusals are fixed sentences that name no bundle value but
+the manifest's `farhelm_version` (validated as printable ASCII of at most 64 bytes) and no decoder or SQLite diagnostic
+(R-TD045); a state folder that is not valid UTF-8 is refused by name (R-039HR).
 
 enforced_by: test:crates/farhelm-helm/src/store/config_bundle.rs::hostile_archives_and_databases_are_refused,
 test:crates/farhelm-helm/src/store/config_bundle.rs::an_oversized_extended_header_is_refused_unread,

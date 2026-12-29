@@ -10,7 +10,7 @@
 - [Credentials and sign-in](#credentials-and-sign-in) (11)
 - [Dictation](#dictation) (6)
 - [Files and attachments](#files-and-attachments) (7)
-- [Host setup and connections](#host-setup-and-connections) (39)
+- [Host setup and connections](#host-setup-and-connections) (35)
 - [Installation and updates](#installation-and-updates) (20)
 - [Keyboard and accessibility](#keyboard-and-accessibility) (8)
 - [Launch templates](#launch-templates) (16)
@@ -18,7 +18,7 @@
 - [Notifications and feedback](#notifications-and-feedback) (7)
 - [Prompts and forms](#prompts-and-forms) (21)
 - [Requests and approvals](#requests-and-approvals) (6)
-- [Sessions and window controls](#sessions-and-window-controls) (49)
+- [Sessions and window controls](#sessions-and-window-controls) (48)
 - [Settings and configuration transfer](#settings-and-configuration-transfer) (9)
 - [Terminal and shell tabs](#terminal-and-shell-tabs) (21)
 - [Tunnels](#tunnels) (3)
@@ -557,10 +557,6 @@
   covers remote Linux hosts and the user's own Mac but not remote Macs, the one kind that stays down until the user
   chooses Update in the host's menu.
 
-- [`ssh-destination-form-omits-ports.md`](ssh-destination-form-omits-ports.md) — A user whose SSH server uses another
-  port is never told how to enter it: 'host:2222' fails like an unknown machine, and '-p 2222 host' or an empty field
-  gets only '... is not a usable ssh destination'.
-
 - [`host-upload-shows-no-amount.md`](host-upload-shows-no-amount.md) — While Farhelm is copied to a slow host the row
   shows only the step and a clock; the helm knows how many bytes have arrived but does not show it, so slow and stuck
   look alike.
@@ -1079,10 +1075,6 @@
 
 - [`new-group-refusal-loses-marks.md`](new-group-refusal-loses-marks.md) — A refused New group loses the marked sessions
   even though none moved.
-
-- [`offline-host-refusal-names-number.md`](offline-host-refusal-names-number.md) — Restart, Replace, Rename or Delete of
-  a session on an offline host fails with "host 3 is unreachable-reprobing, so this operation is refused and nothing was
-  queued", an internal number and state the app shows nowhere else.
 
 - [`unavailable-card-lowercases-farhelm.md`](unavailable-card-lowercases-farhelm.md) — `Notice::heading`
   (`session_pane/unavailable.rs:205`) lowers the whole cause, so the card says "host managed by another farhelm".

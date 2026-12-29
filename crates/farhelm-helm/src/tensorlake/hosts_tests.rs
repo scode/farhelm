@@ -4835,7 +4835,7 @@ mod grouped {
         tokio::select! {
             reply = reply_of(post(&harness, host, &sessions)) => {
                 assert_eq!(reply.status, StatusCode::CONFLICT, "{}", reply.body);
-                assert!(reply.body.contains("being deleted"), "{}", reply.body);
+                assert!(reply.body.contains("Farhelm is deleting the Tensorlake sandbox"), "{}", reply.body);
             }
             stop = next_stop(&mut peer) => panic!("Stop after seal: {stop:?}"),
         }

@@ -3120,6 +3120,73 @@ mod tests {
         assert_eq!(row.alias.as_deref(), Some("Old box"));
     }
 
+    /// A new bare port must be explained before SSH starts. Once that same
+    /// address is on file, Add names the existing entry and Set up again
+    /// still reaches discovery and registers its answer on the same entry.
+    #[farhelm_testtrace::test]
+    async fn a_bare_port_stops_add_but_not_setup_of_a_saved_host() {
+        let harness = harness().await;
+        let root = tempfile::tempdir().unwrap();
+        let backend = FakeBackend::supervisor(root.path().to_path_buf());
+        let provisioner = service(&harness, backend.clone(), root.path());
+        let destination = "build:2222";
+        assert!(probe_unused(&backend));
+        let error = provisioner
+            .probe(new_entry_probe(destination, None))
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(
+                error.downcast_ref::<ProvisioningRequestError>(),
+                Some(ProvisioningRequestError::InvalidProbe(message))
+                    if message.contains("ssh://user@host:2222")
+            ),
+            "{error:#}"
+        );
+        assert!(probe_unused(&backend));
+
+        let host = harness.store.plant_host_with_port_for_tests().await;
+        harness
+            .store
+            .update_alias(host, Some("Build box"))
+            .await
+            .unwrap();
+        let error = provisioner
+            .probe(new_entry_probe(destination, None))
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(
+                error.downcast_ref::<HostStoreError>(),
+                Some(HostStoreError::AlreadyAdded(name)) if name == "Build box"
+            ),
+            "{error:#}"
+        );
+        assert!(probe_unused(&backend));
+
+        let response = provisioner
+            .probe(ProbeRequest {
+                target: ProbeDestination::SshHost {
+                    host,
+                    destination: destination.to_owned(),
+                },
+                new_entry: None,
+                remote_farhelm: None,
+                remote_state_dir: None,
+            })
+            .await
+            .unwrap();
+        assert!(matches!(response, ProbeResponse::Discovered { host_id, .. } if host_id == host));
+        assert!(!probe_unused(&backend));
+        assert_eq!(
+            stored_row(&harness.store, host)
+                .await
+                .destination
+                .as_deref(),
+            Some(destination)
+        );
+    }
+
     /// The add host dialog's alias is checked before ssh: a taken alias and
     /// a malformed one are refused without probing the destination.
     ///
