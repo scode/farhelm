@@ -85250,3 +85250,34 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: change `qoxtunxuyympmstotnuwtvxrntmwpxnx`, bookmark
   `plan/keep-replace-warnings-visible/04-notice-keeps-launch`,
   [#7230](https://github.com/scode/farhelm/pull/7230/changes).
+
+## mac-lock-command-ownership.md
+
+- Outcome: `discard`
+- Assessment: Already addressed on main (`2f226eacb`) by `60a7efd33`
+  ([#7055](https://github.com/scode/farhelm/pull/7055/changes)). `cannot_lock` in `crates/farhelm/src/uninstall.rs`
+  (lines 723-736) now uses `MAC_MANUAL_REMOVAL_COMMAND_STEP`
+  (`crates/farhelm-supervisor/src/installation/mod.rs:68-69`), qualifying `~/.local/bin/farhelm` removal with "only if
+  it belongs to this installation. Leave other links and wrappers alone." Pinned by
+  `a_refusal_keeps_its_causes_and_one_period_before_the_note`.
+- Decision: Already fixed in `60a7efd33` (#7055); recorded `discard` and removed from the queue immediately on
+  2026-12-28 under `review_feedback_queue/.agents/triage.md`, "Preparing each item".
+- Completion criteria: Feedback file and `review_feedback_queue/INDEX.md` entry removed during triage.
+- Execution: complete (queue cleanup during triage on 2026-12-28; fixed in `60a7efd33` / #7055).
+
+## trailing-clear-cache-promises-sessions-trash.md
+
+- Outcome: `other`
+- Assessment: Confirmed on main (`2f226eacb`) by reading `crates/gui/farhelm-gui/src/settings/checkouts.rs:126-132`
+  (`CACHE_NOTE`: "Free up space on a host without touching your sessions or Trash.") and
+  `crates/farhelm-supervisor/src/spare_checkouts.rs:192-215, 576-592`. Reaching loss requires both an upgrade from
+  Farhelm v0.47.0 or earlier (before `2ed2a85ff` refused roots inside `.farhelm-spares`) and manually configuring a
+  checkout root inside Farhelm's hidden `.farhelm-spares/<ns>/<repo>` ready-checkout folder while that slot stayed
+  unused. `CONTRACT/checkouts.md` R-B9MTB and R-457RG already accept removing such older nested checkouts, and
+  `CONTRACT/global.md` R-765KA covers ordinary-operation statements.
+- Decision: Covered by `review_feedback_queue/FILTER.md`, "Upgrades from older releases combined with another rare
+  condition" (requires both state from an older release <= v0.47.0 and an unusual manual root configuration inside
+  `.farhelm-spares`). Removed from the queue immediately on 2026-12-28 under `review_feedback_queue/.agents/triage.md`,
+  "Preparing each item".
+- Completion criteria: Feedback file and `review_feedback_queue/INDEX.md` entry removed during triage.
+- Execution: complete (queue cleanup during triage on 2026-12-28).
