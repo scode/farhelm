@@ -45,7 +45,7 @@ use super::dirs::{self, EntryKind};
 use super::{
     InstallState, MAC_MANUAL_REMOVAL_COMMAND_STEP, MAC_MANUAL_REMOVAL_RESTART_STEP,
     OwnershipRecord, RECORD_FILE, RECORD_LIMIT, full_sync, lock_installation,
-    take_compat_lock_folder,
+    mac_manual_removal_app_step, take_compat_lock_folder,
 };
 use std::fs::File;
 use std::io;
@@ -262,7 +262,7 @@ fn unsupported_refusal(applications: &Path) -> Refusal {
             "The installed Farhelm, if any, keeps working on its current version.",
             "To remove it, quit Farhelm and everything started from it.",
             MAC_MANUAL_REMOVAL_RESTART_STEP,
-            "Then delete ~/Applications/Farhelm.app.",
+            &mac_manual_removal_app_step("~/Applications/Farhelm.app"),
             MAC_MANUAL_REMOVAL_COMMAND_STEP,
         ],
     )

@@ -4811,3 +4811,6 @@ retired: R-QKS1Y
   cannot establish ownership. A user may already have a backup directory named `.farhelm.old`.
 - 2026-12-28 (R-S2GM6, R-D9RM5) The maintainer chose to check that a hook folder is a real directory before recommending
   deletion. A user file or symlink can occupy the same path.
+- 2026-12-28 (R-99RQA) The maintainer chose to have users check the Mac app after rebooting because the named path can
+  now hold something else. On 2026-12-29 the maintainer confirmed the same check for both uninstall lock refusals and
+  the installer.

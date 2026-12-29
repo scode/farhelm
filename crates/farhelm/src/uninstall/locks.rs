@@ -46,7 +46,7 @@
 use super::ownership::{FLAT_RECORD, lsof_command, pasteable, remove_by_hand};
 use anyhow::{Context as _, Result, bail};
 use farhelm_supervisor::installation::{
-    MAC_MANUAL_REMOVAL_COMMAND_STEP, MAC_MANUAL_REMOVAL_RESTART_STEP,
+    MAC_MANUAL_REMOVAL_COMMAND_STEP, MAC_MANUAL_REMOVAL_RESTART_STEP, mac_manual_removal_app_step,
 };
 use std::{
     fs,
@@ -213,10 +213,9 @@ fn unsupported_refusal(lock_path: &Path, app_root: &Path) -> anyhow::Error {
     anyhow::anyhow!(
         "{} is on a volume where files cannot be locked, so uninstall cannot tell what \
          still uses Farhelm. Nothing was removed. To remove Farhelm anyway, quit it and \
-         everything started from it. {MAC_MANUAL_REMOVAL_RESTART_STEP} Then delete \
-         {} by hand. {MAC_MANUAL_REMOVAL_COMMAND_STEP}",
+         everything started from it. {MAC_MANUAL_REMOVAL_RESTART_STEP} {} {MAC_MANUAL_REMOVAL_COMMAND_STEP}",
         super::path_text(lock_path),
-        super::path_text(app_root)
+        mac_manual_removal_app_step(&super::path_text(app_root))
     )
 }
 
@@ -516,7 +515,7 @@ mod tests {
 
     /// The installation lock can fail before uninstall stops the supervisor.
     /// Name the failed lock separately from the moved app, escape its newline,
-    /// and put the restart before deletion while sparing unrelated commands.
+    /// and require an app check after rebooting while sparing unrelated commands.
     /// Exercise the message directly since the test volume supports locks.
     #[test]
     fn an_unsupported_installation_lock_requires_restart_before_deletion() {
@@ -529,8 +528,9 @@ mod tests {
              still uses Farhelm. Nothing was removed. To remove Farhelm anyway, quit it and \
              everything started from it. Farhelm's background service keeps running after you quit \
              the app, so reboot your Mac with \"Reopen windows when logging back in\" turned off. \
-             Don't open Farhelm again until you've finished removing it. Then delete \"/example/Moved\\x0aApps/Farhelm.app\" \
-             by hand. Remove the command at ~/.local/bin/farhelm only if it belongs to this installation. \
+             Don't open Farhelm again until you've finished removing it. After rebooting, check that \
+             \"/example/Moved\\x0aApps/Farhelm.app\" is the Farhelm app you meant to remove. If it is, \
+             delete it by hand. Otherwise, leave it alone. Remove the command at ~/.local/bin/farhelm only if it belongs to this installation. \
              Leave other links and wrappers alone."
         );
     }

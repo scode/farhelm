@@ -157,23 +157,6 @@
   paths and supervisor restart.
 - Execution: planned in `plans/queue/rename-preserves-status-loss.md`
 
-## trailing-manual-uninstall-says-delete-preview.md
-
-- Outcome: `fix spec+code`
-- Assessment: Confirmed on main (`2f226eacb`) by reading `crates/farhelm/src/uninstall.rs:450-505` and
-  `crates/farhelm/src/uninstall/locks.rs:185-187, 208-219, 519-534`, not reproduced. On a lockless Mac volume,
-  `unsupported_refusal` returns before post-confirmation recheck and tells the user to reboot and
-  `"Then delete <app.root> by hand."` unconditionally, qualifying only `~/.local/bin/farhelm` in the next sentence.
-  Bucket: `highest`.
-- Decision: One question settled 3 findings: "Uninstall telling you to delete files by hand: should Farhelm check or
-  qualify what it names?" The maintainer chose "Fix all three (qualify Linux and Mac advice; check Antigravity folder
-  type)" on 2026-12-28. For this finding that means `fix spec+code` (update `CONTRACT/install-local.md` R-99RQA).
-- Completion criteria: Qualify the Mac manual-removal app deletion step in `locks.rs::unsupported_refusal` (and
-  `uninstall.rs::cannot_lock` if shared) to tell the user to verify after rebooting that the named path is still the
-  Farhelm app they meant to remove before deleting it by hand. Update `CONTRACT/install-local.md` R-99RQA,
-  `docs/install_uninstall.md`, and unit tests.
-- Execution: planned in `plans/queue/uninstall-manual-advice.md`
-
 ## cross-project-pending-host-name.md
 
 - Outcome: `fix spec+code`
