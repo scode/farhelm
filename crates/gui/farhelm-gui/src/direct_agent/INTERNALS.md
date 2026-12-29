@@ -125,10 +125,11 @@ links are found and followed.
   send only finished chips' paths, and refuse new offers on closed surfaces while their draft's chips (file uploads
   admitted before closure that finish after it included; a dictated recording waits instead, R-27FD6) stay visible and
   removable beside the closed line unless inert (detail). A history walk keeps each upload and its slot with its
-  receiving draft, even if that draft moves into history. While Replace holds a live editor read-only (R-DEXZZ), visibly
-  refuse new drops, file and image pastes and Paste via file upload before upload. Keep the draft's chips, including
-  ordinary files that finish meanwhile, visible and unavailable for removal but keyboard-reachable. If a recording
-  finishes uploading, keep it locally (R-27FD6).
+  receiving draft, even if that draft moves into history, except that a voice upload whose owning draft is still in
+  history when it finishes makes no chip there and stays on the saved-recording bar instead (R-27FD6). While Replace
+  holds a live editor read-only (R-DEXZZ), visibly refuse new drops, file and image pastes and Paste via file upload
+  before upload. Keep the draft's chips, including ordinary files that finish meanwhile, visible and unavailable for
+  removal but keyboard-reachable. If a recording finishes uploading, keep it locally (R-27FD6).
 - R-F8PMQ: The editor's draft, chips and recordings are kept per UI session and session key, with what the draft is
   (R-51AQN), and a view made again opens on them, including after Restart. On exit keep the draft text available to copy
   under the same session key. A history walk skips entries with neither nonblank text nor restorable chips. Each choice
@@ -1293,8 +1294,10 @@ holds the live editor read-only. Submission takes the remaining chips' raw host 
 chips, leaving outstanding uploads for the next draft. Completing an ordinary upload while browsing history appends its
 chip once to the draft that reserved it. If the draft moves to history first, keep its place even for an upload alone
 until it finishes. Submitting that draft itself leaves its pending uploads for its successor. During a walk check
-dictation's slot on the set-aside draft (R-04EA0, R-27FD6). Removing a chip drops its path from the prompt and leaves
-the uploaded file alone. Refuse a kept draft with more than 32 chips by count, leaving it intact. A handed-back prompt's
+dictation's slot on the set-aside draft (R-04EA0, R-27FD6). If a voice upload's owning draft is in prompt history when
+the upload finishes (not brought back to the active draft before completion), it makes no chip in history and stays on
+the saved-recording bar for a new Send (R-27FD6, R-3J7J9). Removing a chip drops its path from the prompt and leaves the
+uploaded file alone. Refuse a kept draft with more than 32 chips by count, leaving it intact. A handed-back prompt's
 attachments (taken back, refused or cut off) come back as chips only into an editable prompt box with no text, chips or
 uploads under way and no history walk under way (the editor then shows an entry, not the draft the walk set aside,
 R-F8PMQ); otherwise keep them with the prompt in history and give a reminder only for files that cannot be restored
@@ -1303,7 +1306,9 @@ R-F8PMQ); otherwise keep them with the prompt in history and give a reminder onl
 The terminal set alone routes carried upload notices once a remembered tab's restore settles (R-6YTCT, R-P79B4). Only
 when no shell tab is chosen does it hand them to the direct-agent surface.
 
-enforced_by: test:tests.rs::a_dropped_file_rides_the_next_prompt_as_a_removable_chip,
+enforced_by: test:tests/undelivered.rs::a_late_recording_stays_on_the_bar,
+test:tests/undelivered.rs::recalled_recordings_follow_an_edit_or_a_submission,
+test:tests.rs::a_dropped_file_rides_the_next_prompt_as_a_removable_chip,
 test:tests.rs::replace_keeps_attachment_chips_reachable_but_unavailable,
 test:tests.rs::replace_refuses_new_attachments_and_keeps_admitted_uploads,
 test:tests.rs::a_background_upload_joins_the_kept_draft_once,
@@ -1478,10 +1483,13 @@ A recording belongs to its chip. Removing the chip drops the recording and leave
 recording with its length and path.
 
 The shown entry and the set-aside draft each keep their own chips, recordings and ranges (R-F8PMQ). During a walk,
-reserve a new recording's slot on the set-aside draft. Insert the instruction with the recording on the draft that owns
-that slot (R-1S9PD).
+reserve a new recording's slot on the set-aside draft. Insert the instruction with the recording only while that slot
+belongs to the active draft (shown or set aside); if the owning draft is in prompt history when the upload finishes,
+insert nothing into history and keep the recording on its bar (R-27FD6, R-3J7J9, R-1S9PD).
 
-enforced_by: test:tests.rs::recording_ranges_follow_edits_and_chip_removal,
+enforced_by: test:tests/undelivered.rs::a_late_recording_preserves_a_command_fill,
+test:tests/undelivered.rs::recalled_recordings_follow_an_edit_or_a_submission,
+test:tests.rs::recording_ranges_follow_edits_and_chip_removal,
 test:tests.rs::a_recording_follows_text_accepted_by_unmarking,
 test:tests.rs::an_upload_keeps_recording_ranges_current_during_composition,
 test:tests.rs::recalled_text_never_borrows_the_drafts_recording_range,

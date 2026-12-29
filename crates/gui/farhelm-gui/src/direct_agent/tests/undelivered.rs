@@ -967,12 +967,10 @@ fn a_late_file_only_entry_does_not_move_the_walk(cx: &mut TestAppContext) {
     assert!(h.sent().is_empty());
 }
 
-/// Editing the earlier prompt ends the walk before the recorder gets its
-/// answer. The recording must be released into the displaced draft, with
-/// its instruction measured in that draft's bytes. Only Enter may send it.
-#[gpui::test]
-fn a_late_recording_follows_the_displaced_draft(cx: &mut TestAppContext) {
-    let mut h = harness(cx);
+/// Move the draft owning the recording to history by editing a different prompt.
+/// The new draft stays in the editor. Quit and Replace tests must clear it themselves to
+/// isolate the history-only case (R-WP6AH, R-CR7XB).
+fn displaced_recording(h: &mut Harness<'_>) -> FakeAnswer<String> {
     h.attach(snapshot(vec![user_prompt("earlier")], None, vec![]));
     h.choose();
     assert!(h.editor_focused());
@@ -982,24 +980,56 @@ fn a_late_recording_follows_the_displaced_draft(cx: &mut TestAppContext) {
     assert_eq!(h.read(|v, cx| v.draft(cx)).as_deref(), Some("earlier"));
     h.type_in("!");
     assert_eq!(h.history(), ["earlier", "é"]);
-    upload.answer(Ok("/srv/late.wav".into()));
+    upload
+}
+
+/// The bar must retain both the reason and the path, including after reopening the folder.
+/// Send needs that path to reuse the file in the same session (R-37E83).
+fn moved_recording(h: &mut Harness<'_>) -> recordings::Kept {
+    let kept = h.kept_recording().expect("recording on the bar");
+    assert_eq!(kept.reason, Some(Stopped::NotSent(Undelivered::DraftMoved)));
+    assert_eq!(
+        h.cx.update(|_, cx| recordings::host_path(kept.id, cx))
+            .as_deref(),
+        Some("/srv/late.wav")
+    );
+    kept
+}
+
+/// History alone cannot protect audio. A new Send must attach the original host
+/// file to the current draft exactly once, without posting the prompt.
+#[gpui::test]
+fn a_late_recording_stays_on_the_bar(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    displaced_recording(&mut h).answer(Ok("/srv/late.wav".into()));
     h.present();
-    assert_eq!(h.kept_recording(), None);
+    let kept = moved_recording(&mut h);
     assert_eq!(h.read(|v, cx| v.draft(cx)).as_deref(), Some("earlier!"));
     assert!(h.read(|v, _| v.chips()).is_empty());
     keys(h.cx, "up");
-    assert_eq!(h.read(|v, cx| v.draft(cx)).as_deref(), Some("é\nListen"));
+    assert_eq!(h.read(|v, cx| v.draft(cx)).as_deref(), Some("é"));
+    assert!(h.read(|v, _| v.chips()).is_empty());
+    keys(h.cx, "down");
+    let view = h.view.clone();
+    h.cx.update(|_, cx| view.update(cx, |v, cx| v.voice_attach(kept.id, None, cx)));
+    h.present();
+    h.assert_uploads_done();
+    assert_eq!(h.kept_recording(), None);
     assert_eq!(h.read(|v, _| v.chips()), ["/srv/late.wav"]);
     assert!(h.sent().is_empty());
     keys(h.cx, "enter");
     assert_eq!(
         h.sent(),
-        [recorded_prompt("é\nListen", "/srv/late.wav", Some(3..9))]
+        [recorded_prompt(
+            "earlier!\nListen",
+            "/srv/late.wav",
+            Some(9..15)
+        )]
     );
 }
 
-/// A command fill changes the displayed spelling without ending the walk. Dictation
-/// must keep the fill and measure the same instruction separately in each copy.
+/// A command fill changes the displayed spelling without ending the walk.
+/// Neither that copy nor the stored entry can take delivery of the recording.
 #[gpui::test]
 fn a_late_recording_preserves_a_command_fill(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -1019,18 +1049,99 @@ fn a_late_recording_preserves_a_command_fill(cx: &mut TestAppContext) {
     assert_eq!(h.read(|v, cx| v.draft(cx)).as_deref(), Some("/model "));
     upload.answer(Ok("/srv/late.wav".into()));
     h.present();
-    assert_eq!(
-        h.read(|v, cx| v.draft(cx)).as_deref(),
-        Some("/model \nListen")
-    );
-    assert_eq!(h.history(), ["earlier", "/model\nListen"]);
-    keys(h.cx, "ctrl-c");
+    moved_recording(&mut h);
+    assert_eq!(h.read(|v, cx| v.draft(cx)).as_deref(), Some("/model "));
+    assert!(h.read(|v, _| v.chips()).is_empty());
+    assert_eq!(h.history(), ["earlier", "/model"]);
     h.read(|_, cx| {
-        let saved = crate::drafts::prompt_history("s1", cx);
-        assert_eq!(saved[0].recordings[0].instruction, Some(7..13));
-        assert_eq!(saved[1].recordings[0].instruction, Some(8..14));
+        let [saved] = crate::drafts::prompt_history("s1", cx) else {
+            panic!("only the displaced draft belongs to local history");
+        };
+        assert!(saved.recordings.is_empty());
+        assert!(saved.attachments.is_empty());
     });
     assert!(h.sent().is_empty());
+}
+
+/// Unlike viewing a history entry, editing it resumes its uploads. Enter
+/// leaves the audio for the next draft and must not send a second prompt.
+#[gpui::test]
+fn recalled_recordings_follow_an_edit_or_a_submission(cx: &mut TestAppContext) {
+    for send in [false, true] {
+        let mut h = harness(cx);
+        let upload = displaced_recording(&mut h);
+        keys(h.cx, "up");
+        assert_eq!(h.read(|v, cx| v.draft(cx)).as_deref(), Some("é"));
+        if send {
+            keys(h.cx, "enter");
+            assert_eq!(h.sent(), [send_prompt("é")]);
+        } else {
+            h.type_in("!");
+        }
+        upload.answer(Ok("/srv/late.wav".into()));
+        h.present();
+        assert_eq!(h.kept_recording(), None);
+        assert_eq!(h.read(|v, _| v.chips()), ["/srv/late.wav"]);
+        let expected = if send { "Listen" } else { "é!\nListen" };
+        assert_eq!(h.read(|v, cx| v.draft(cx)).as_deref(), Some(expected));
+        assert!(h.sent().is_empty());
+    }
+}
+
+/// Exercise the retained draft checks for Quit and skipped Replace (R-WP6AH, R-CR7XB).
+/// Reopen the saved recording from disk and send to a different session, where
+/// the old path is useless. Only the original audio can produce the upload.
+#[gpui::test]
+fn a_displaced_recording_survives_quit_and_can_move_to_another_session(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().unwrap();
+    let mut h = harness(cx);
+    h.cx.update(|_, cx| recordings::open(folder.path().to_owned(), cx));
+    let upload = displaced_recording(&mut h);
+    keys(h.cx, "ctrl-c");
+    assert!(h.read(|_, cx| crate::drafts::unfinished(cx).is_empty()));
+    assert!(!h.read(|_, cx| crate::drafts::replacement_loss("s1", cx)));
+    upload.answer(Ok("/srv/late.wav".into()));
+    h.present();
+    let kept = moved_recording(&mut h);
+    assert!(h.read(|_, cx| recordings::is_saved(kept.id, cx)));
+    h.cx.update(|_, cx| {
+        recordings::install(cx);
+        recordings::open(folder.path().to_owned(), cx);
+    });
+    settle(h.cx);
+    let reopened = moved_recording(&mut h);
+    assert_eq!(reopened.id, kept.id);
+
+    let (mut requests, transfers) = FakeTransfers::new();
+    let queue = h.read(|v, _| v.attachments().downgrade());
+    h.cx.update(|_, cx| {
+        recordings::sending(reopened.id, "s2", None, cx).unwrap();
+        assert!(recordings::host_path(reopened.id, cx).is_none());
+        assert!(recordings::upload(
+            reopened.id,
+            "voice.wav".into(),
+            Some(transfers),
+            queue,
+            cx
+        ));
+    });
+    settle(h.cx);
+    let mut uploads = requests.take();
+    assert_eq!(uploads.len(), 1);
+    let FakeTransfer::Upload {
+        session,
+        source,
+        answer,
+        ..
+    } = uploads.remove(0)
+    else {
+        panic!("expected a new upload");
+    };
+    assert_eq!(session, "s2");
+    let wav = crate::voice::wav(&vec![0; 6 * crate::voice::SAMPLE_RATE as usize]);
+    assert_eq!(source, UploadSource::Bytes(wav));
+    answer.answer(Ok("/srv/new.wav".into()));
+    settle(h.cx);
 }
 
 /// Recalling an upload's owner and editing it takes the upload back from history.

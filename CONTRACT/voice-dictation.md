@@ -45,16 +45,16 @@ connection for dictation.
   switch), which also shows a persistent, actionable error even in an inactive window. Warn if macOS cannot confirm the
   mic stopped.
 - R-3J7J9: A recording kept after it stopped stays, across switching, quitting and crashes, until it is delivered (the
-  host has the file, and it is in the agent's terminal or the session's chat draft) or the user discards it. Its session
-  shows why it was kept, its length, Send, Continue and Discard, and warns plainly if it was recovered and audio may be
-  missing. With several, the one shown stays until the user deals with it, and later ones wait behind it. While that
-  isn't shown, a window notice names it and gives the same warning. Hide notice lasts until the recording stops again
-  (including a cancelled continuation), saving it first fails or Farhelm restarts, unless the session is gone. If the
-  session is gone, the notice still warns and offers to send it to the open session. A kept recording is never sent
-  unasked. Later clicks of a double-click cannot operate kept Discard, Continue or Send, or live Send or Cancel while
-  opening the microphone or listening. A continued recording also stays local at ten minutes of audio, with no further
-  continuation (R-MC1DX). If saving fails, say that quitting loses the recording, on the bar also for one it isn't
-  showing. Farhelm saves it privately on this computer until delivery or discard.
+  host has the file, and it is in the agent's terminal or the session's active chat draft, not prompt history) or the
+  user discards it. Its session shows why it was kept, its length, Send, Continue and Discard, and warns plainly if it
+  was recovered and audio may be missing. With several, the one shown stays until the user deals with it, and later ones
+  wait behind it. While that isn't shown, a window notice names it and gives the same warning. Hide notice lasts until
+  the recording stops again (including a cancelled continuation), saving it first fails or Farhelm restarts, unless the
+  session is gone. If the session is gone, the notice still warns and offers to send it to the open session. A kept
+  recording is never sent unasked. Later clicks of a double-click cannot operate kept Discard, Continue or Send, or live
+  Send or Cancel while opening the microphone or listening. A continued recording also stays local at ten minutes of
+  audio, with no further continuation (R-MC1DX). If saving fails, say that quitting loses the recording, on the bar also
+  for one it isn't showing. Farhelm saves it privately on this computer until delivery or discard.
 - R-MC1DX: Send closes the microphone and uploads a WAV as a temporary prompt attachment. Until delivery, keep the local
   recording under R-3J7J9. If a listening microphone doesn't close within ten seconds of Send, send nothing, keep the
   recording and say so (R-3J7J9). If the upload fails, keep the recording with the reason, Send to retry and Discard. If
@@ -68,15 +68,16 @@ connection for dictation.
   buttonless pointer motion arrives, a focus-taking layer is ever open, or marked text is present at either end or when
   the audio is handed over for upload. A missed permission prompt can still get Enter.
 - R-27FD6: For a directly integrated agent, check the attachment limit before recording. Preserve drafts and IME
-  composition. Adding audio leaves the caret and selections in place, including on a recalled draft. Attach the WAV as a
-  removable chip, or keep the recording if the agent has ended, the chat isn't shown or is inert, or no slot is left
-  (R-3J7J9). Insert the preamble literally even for a later Enter, except during composition (explain the omission).
-  Auto-send only into an otherwise empty draft on the same visible live surface with no history walk, other upload,
-  permission request, blocking form (open or put away) or focus-taking layer, and no `/clear` or Replace lock since
-  Send. Bypass slash-command dispatch. For steerable agents, require confirmed audio support before recording and again
-  for immediate send, and withhold auto-send if the turn changed (R-P8XKC). When Replace locks the editor (R-DEXZZ),
-  stop an open recording, even one closing after Send, and keep it locally without uploading. Let an upload in progress
-  finish. If still locked then, leave the draft alone and keep the recording with the reason.
+  composition. Adding audio leaves the caret and selections in place, including when the draft is set aside during a
+  history walk. Attach the WAV as a removable chip, or keep the recording if the agent has ended, the chat isn't shown
+  or is inert, its owning draft is in prompt history when the upload finishes, or no slot is left (R-3J7J9). Insert the
+  preamble literally even for a later Enter, except during composition (explain the omission). Auto-send only into an
+  otherwise empty draft on the same visible live surface with no history walk, other upload, permission request,
+  blocking form (open or put away) or focus-taking layer, and no `/clear` or Replace lock since Send. Bypass
+  slash-command dispatch. For steerable agents, require confirmed audio support before recording and again for immediate
+  send, and withhold auto-send if the turn changed (R-P8XKC). When Replace locks the editor (R-DEXZZ), stop an open
+  recording, even one closing after Send, and keep it locally without uploading. Let an upload in progress finish. If
+  still locked then, leave the draft alone and keep the recording with the reason.
 
 ## Rules
 
@@ -295,14 +296,15 @@ Whatever ends a recording other than Send or the user throwing it away leaves a 
 (R-PPJJJ, R-2P4J5). After quitting or a crash the next start offers it and sends nothing by itself.
 
 Delivered means that the host has the file and the prompt is in the agent's terminal (R-D30DP) or in the chat view's
-draft (R-27FD6; during composition, only the file). Then delete the copy on this computer. Quit still finishes deleting
-what was discarded or delivered, in the short time it has and without waiting for uploads (R-WP6AH). A deletion that
-fails or takes longer goes unmentioned because the window is closing. The next start offers the recording again if its
-description and audio are still readable (R-37E83). After delivery the draft's own rules apply, so quitting can lose a
-draft (R-F8PMQ), while the file stays on the host (R-A24HN). Before delivery a failed, refused or cut-off upload brings
-the recording back with the reason. A recording sent to another session belongs to that one from then on, so it comes
-back there. While it uploads, its session says so and offers no buttons, or mentions it with a recording that waits
-there. No window notice shows it.
+active draft — either shown in the prompt box or set aside during an active history walk, never an entry in prompt
+history (R-27FD6; during composition, only the file). Then delete the copy on this computer. Quit still finishes
+deleting what was discarded or delivered, in the short time it has and without waiting for uploads (R-WP6AH). A deletion
+that fails or takes longer goes unmentioned because the window is closing. The next start offers the recording again if
+its description and audio are still readable (R-37E83). After delivery the draft's own rules apply, so quitting can lose
+a draft (R-F8PMQ), while the file stays on the host (R-A24HN). Before delivery a failed, refused or cut-off upload
+brings the recording back with the reason. A recording sent to another session belongs to that one from then on, so it
+comes back there. While it uploads, its session says so and offers no buttons, or mentions it with a recording that
+waits there. No window notice shows it.
 
 Show it on its session's main surface where the recording status goes (R-EF4P7), without taking focus. Say why it was
 kept, how long it is and that it is saved on this computer. Offer Discard, a microphone choice, Continue and Send. Only
@@ -350,7 +352,9 @@ part is missing, so then the warning may be absent (accepted, R-DCCV6).
 
 Uninstall keeps recordings with other user data (R-S2GM6). A settings export never includes them (R-GTD84).
 
-enforced_by: test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_lost_microphone_keeps_the_audio_to_send,
+enforced_by:
+test:crates/gui/farhelm-gui/src/direct_agent/tests/undelivered.rs::a_displaced_recording_survives_quit_and_can_move_to_another_session,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_lost_microphone_keeps_the_audio_to_send,
 test:crates/gui/farhelm-gui/src/voice/files.rs::replace_reasons_never_resume_the_microphone,
 test:crates/gui/farhelm-gui/src/voice/notice.rs::a_locked_destination_explains_why_send_is_unavailable,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_replace_refuses_new_and_kept_recordings,
@@ -498,26 +502,28 @@ rules, but never auto-send it, even if Replace has already failed or been cancel
 
 Check for room under the 32-attachment limit (R-PRYFD) before opening the microphone. After upload, add the WAV as a
 removable chip and append the preamble without replacing draft text. Keep each caret and selection where it was just
-before the append, including selection direction, whether the receiving draft is shown, recalled or set aside. If the
-agent ended during the upload or no slot is left, add nothing to the draft and keep the recording with the reason. A new
-Send attaches the uploaded file, or uploads the whole recording again if the user has added audio since (R-D30DP).
-Auto-send only if the editor was empty, no history walk, other attachment or unfinished upload is present (R-F8PMQ), the
-same live surface is visible and ready to send and no focus-taking layer, permission request (R-N40W8) or blocking form
-(R-YC4WY, open or put away) is present. A nonblocking question arriving during recording or upload doesn't by itself
-prevent auto-send. Otherwise, while that surface is still shown, keep the prompt as a draft. If it isn't shown or is
-inert when the upload ends, or the user left before the recorder had finished (R-2P4J5), leave the draft alone and keep
-the recording for a new Send (R-3J7J9). A `/clear` that Farhelm runs between Send and delivery counts too, including
-while the microphone delivers its last audio. The prompt then waits in the draft, so that it doesn't open the new
-conversation by itself. A fresh conversation also makes the surface attach again. That stops a recording whose
-microphone is still open or closing and keeps it for a new Send (R-3J7J9), while an upload already under way still ends
-in the draft. A `/clear` that opens no new conversation leaves an open recording alone, with its ordinary Send. The
-ten-minute cap initiates no handoff. A later Send starts the usual checks. Respect parked and closed surface rules
-(R-CZFGC) and the usual prompt and attachment bounds. If the user started composing marked text during upload, leave the
-composition intact and explain that only the WAV was attached. Submit directly as a user prompt. Even a preamble of
-`/clear` must never dispatch a built-in command (R-QHC43, R-P8XKC). When the preamble supplies the first word, the draft
-counts as a message until the user edits that word (R-51AQN).
+before the append, including selection direction, whether the receiving active draft is shown or set aside during a
+history walk. If the agent ended during the upload, the owning draft is in prompt history when the upload finishes (even
+while being viewed in a history walk without returning to the active draft), or no slot is left, add nothing to the
+draft or history and keep the recording with the reason on its bar (R-3J7J9). A new Send attaches the uploaded file, or
+uploads the whole recording again if the user has added audio since (R-D30DP). Auto-send only if the editor was empty,
+no history walk, other attachment or unfinished upload is present (R-F8PMQ), the same live surface is visible and ready
+to send and no focus-taking layer, permission request (R-N40W8) or blocking form (R-YC4WY, open or put away) is present.
+A nonblocking question arriving during recording or upload doesn't by itself prevent auto-send. Otherwise, while that
+surface is still shown, keep the prompt as a draft. If it isn't shown or is inert when the upload ends, or the user left
+before the recorder had finished (R-2P4J5), leave the draft alone and keep the recording for a new Send (R-3J7J9). A
+`/clear` that Farhelm runs between Send and delivery counts too, including while the microphone delivers its last audio.
+The prompt then waits in the draft, so that it doesn't open the new conversation by itself. A fresh conversation also
+makes the surface attach again. That stops a recording whose microphone is still open or closing and keeps it for a new
+Send (R-3J7J9), while an upload already under way still ends in the draft. A `/clear` that opens no new conversation
+leaves an open recording alone, with its ordinary Send. The ten-minute cap initiates no handoff. A later Send starts the
+usual checks. Respect parked and closed surface rules (R-CZFGC) and the usual prompt and attachment bounds. If the user
+started composing marked text during upload, leave the composition intact and explain that only the WAV was attached.
+Submit directly as a user prompt. Even a preamble of `/clear` must never dispatch a built-in command (R-QHC43, R-P8XKC).
+When the preamble supplies the first word, the draft counts as a message until the user edits that word (R-51AQN).
 
-enforced_by:
+enforced_by: test:crates/gui/farhelm-gui/src/direct_agent/tests/undelivered.rs::a_late_recording_stays_on_the_bar,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/undelivered.rs::recalled_recordings_follow_an_edit_or_a_submission,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::a_dictated_prompt_stays_a_draft_while_a_form_waits,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_replace_stops_recording_before_and_after_send,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_replace_keeps_an_upload_that_finishes_while_locked,

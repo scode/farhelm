@@ -9,6 +9,10 @@ where a later entry describes one of those decisions at more length, it repeats 
 
 ## Maintainer-confirmed decisions
 
+- 2026-12-28 (R-3J7J9, R-27FD6) The maintainer chose to keep the local recording on its bar if its draft moved into
+  prompt history before upload finished. Quit and Replace can lose history without asking. A later Send to the same
+  session can reuse the host file. See triage outcome `trailing-recording-delivered-history-loses-local.md`.
+
 - 2026-12-28 (R-DEXZZ, R-0HQSX, R-WCVME) A Replace warning could cover an earlier draft and miss a message typed while
   Replace ran or waited for YOLO confirmation. In triage the maintainer chose to keep the source chat's prompt box
   read-only from confirmation through that wait, with the draft available to copy and Cancel beside the box while the

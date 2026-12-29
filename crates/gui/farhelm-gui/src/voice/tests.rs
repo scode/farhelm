@@ -301,6 +301,10 @@ mod saved {
                 Stopped::NotSent(Undelivered::Full),
             ),
             (
+                r#"{"why":"not_sent","detail":"draft_moved"}"#,
+                Stopped::NotSent(Undelivered::DraftMoved),
+            ),
+            (
                 r#"{"why":"microphone","detail":"Unplugged."}"#,
                 Stopped::Microphone("Unplugged.".into()),
             ),

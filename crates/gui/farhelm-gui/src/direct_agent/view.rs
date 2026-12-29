@@ -2320,7 +2320,7 @@ fn follow_instructions(recordings: &mut [PromptRecording], old: &str, new: &str)
     }
 }
 
-/// Append to the receiving draft, even if the walk has moved it to history.
+/// Append to the active draft, whether in the editor or set aside for a history walk.
 /// Only the preamble itself can fold. The separating newline stays ordinary text.
 fn append_instruction(draft: &mut Kept, preamble: &str, record: &mut PromptRecording) {
     let mut text = draft.text.clone();
@@ -2604,8 +2604,7 @@ struct Browse {
     draft: PromptDraft,
     /// Only this walk can put the original selections back. A draft saved to history is recalled like any other.
     selections: PromptSelections,
-    /// Where the last step left the caret, until the user moves it. An audio upload can
-    /// lengthen the entry without moving the caret, so the current end won't do.
+    /// Where the last history step left the caret, until the user moves it.
     recall_caret: Option<usize>,
     /// In attachment order. These ids belong to the view and never enter history.
     chip_ids: Vec<usize>,
@@ -7730,18 +7729,24 @@ impl DirectAgentView {
     /// synchronous with the `Uploaded` event (see `Attachments::finished`). The bound here is defensive. By now the
     /// file is on the host, so a refusal must say that it was uploaded.
     ///
-    /// A recording counts as delivered once the draft has it. Out of the user's sight, or without an editor to take its
-    /// instruction because the agent has ended or Replace holds the editor, it waits at its bar instead.
-    /// Files get their chip either way, even in a parked editor. With no editor attached the queue writes
-    /// directly to the kept draft (R-1S9PD).
+    /// Only the active draft can take delivery of a recording (R-27FD6, R-3J7J9), and not while Replace holds the
+    /// editor read-only (R-DEXZZ). Browsing history sets that draft aside, so it can still take the audio. Even a
+    /// visible history entry is outside the retained draft (R-WP6AH). Its recording waits on the bar instead.
+    /// Ordinary files still follow their draft into history or a parked editor (R-1S9PD).
     fn uploaded(&mut self, uploaded: &Uploaded, window: &mut Window, cx: &mut Context<Self>) {
         // The last frame can still hold a subscriber for the same queue after another editor took over.
         if !self.attachments.read(cx).is_attached(cx.entity_id()) {
             return;
         }
         if let Some(id) = uploaded.recording() {
+            // Both keep the recording on its bar. Replace goes first because its reason also says why Send
+            // is unavailable there for now.
             if self.replace_locked(cx) {
                 recordings::not_sent_stopped(id, Refusal::Replacing.stopped(), cx);
+                return;
+            }
+            if uploaded.history.is_some() {
+                recordings::not_sent(id, Undelivered::DraftMoved, cx);
                 return;
             }
             if self.closed().is_some() || self.composer.is_none() {
@@ -7767,11 +7772,6 @@ impl DirectAgentView {
                     .as_ref()
                     .is_some_and(|walk| walk.shown == Some(HistorySource::Local(index)))
             });
-            let marked = shown
-                && self
-                    .composer
-                    .as_ref()
-                    .is_some_and(|composer| composer.state.holds_marked_text(window, cx));
             let Some(draft) = drafts::append_attachment(
                 &self.target.session,
                 uploaded,
@@ -7781,10 +7781,7 @@ impl DirectAgentView {
                 self.upload_full(uploaded, cx);
                 return;
             };
-            // The editor holds a copy. Update it only while the walk still shows this
-            // very draft. Replacing all its text for a file would move the caret, and
-            // doing so for dictation during composition would discard marked text.
-            let mut instruction = None;
+            // Only the active draft set aside for the walk can receive dictation here.
             if let (Some(preamble), Some(duration_ms)) =
                 (uploaded.voice_preamble(), uploaded.voice_duration_ms())
             {
@@ -7793,31 +7790,12 @@ impl DirectAgentView {
                     duration_ms,
                     instruction: None,
                 };
-                if !marked {
-                    append_instruction(&mut draft.draft, preamble, &mut record);
-                }
-                if shown {
-                    instruction = Some((preamble, record.clone()));
-                }
+                append_instruction(&mut draft.draft, preamble, &mut record);
                 draft.recordings.push(record);
             }
+            // A recalled entry is a copy. Add its file chip without disturbing the caret.
             if shown {
                 self.add_chip(uploaded.name().clone(), uploaded.path().to_owned());
-                if let Some((preamble, mut record)) = instruction {
-                    if marked {
-                        self.refusal = Some(ViewRefusal::Static(
-                            "Audio attached without a preamble. Finish typing.",
-                        ));
-                    } else if let Some(composer) = &self.composer {
-                        // Tab can fill a command without ending the walk. Measure the
-                        // displayed instruction against that fill, not the stored text.
-                        append_instruction(&mut self.slash.draft, preamble, &mut record);
-                        composer
-                            .state
-                            .append_to_prompt(self.slash.draft.text.clone(), window, cx);
-                    }
-                    self.recordings.push(record);
-                }
             } else if uploaded.history.is_none()
                 && let Some(walk) = &mut self.history
             {

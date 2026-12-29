@@ -12942,9 +12942,10 @@ fn voice_appends_to_a_late_draft(cx: &mut TestAppContext) {
     assert_eq!(h.sent(), [send_prompt("mine\nListen")]);
 }
 
-/// An upload can land while its draft is back on screen under Up. Both there and in the ordinary
-/// editor, the user's latest backwards selection must survive the append. Undo removes only the
-/// suffix, so the recording still goes with the prompt.
+/// The user's latest backwards selection must survive an upload that ends in the ordinary editor.
+/// Undo removes only the suffix, so the recording still goes with the prompt. If the draft has moved
+/// to history, showing it with Up doesn't make it the active draft (R-27FD6). The recording then
+/// waits on its bar, and the text, selection and history walk must stay as they were.
 #[gpui::test]
 fn voice_preserves_the_selection_at_completion(cx: &mut TestAppContext) {
     for (recalled, select) in [(false, true), (true, true), (true, false)] {
@@ -12975,18 +12976,29 @@ fn voice_preserves_the_selection_at_completion(cx: &mut TestAppContext) {
         assert_eq!(h.read(|_, cx| editor.selections(cx)), expected);
         upload.answer(Ok("/srv/one.wav".into()));
         h.present();
-        assert_eq!(h.draft_text(), "éme\nListen");
         assert_eq!(h.read(|_, cx| editor.selections(cx)), expected);
         assert!(h.sent().is_empty());
         assert!(h.editor_focused());
-        if !select {
-            // The upload left the caret on the first row. Down can only restore the draft
-            // in one step if the append didn't count as moving the caret.
-            keys(h.cx, "down");
-            assert_eq!(h.draft_text(), "earlier!");
+        if recalled {
+            assert_eq!(h.draft_text(), "éme");
+            assert!(h.read(|view, _| view.chips()).is_empty());
+            assert_eq!(
+                h.kept_recording().and_then(|kept| kept.reason),
+                Some(Stopped::NotSent(Undelivered::DraftMoved))
+            );
+            if select {
+                keys(h.cx, "enter");
+                assert_eq!(h.sent(), [send_prompt("éme")]);
+                assert!(h.kept_recording().is_some());
+            } else {
+                // The upload must leave the walk open, so Down still restores the draft.
+                keys(h.cx, "down");
+                assert_eq!(h.draft_text(), "earlier!");
+            }
             app.quit();
             continue;
         }
+        assert_eq!(h.draft_text(), "éme\nListen");
         h.undo();
         assert_eq!(h.draft_text(), "éme");
         keys(h.cx, "enter");

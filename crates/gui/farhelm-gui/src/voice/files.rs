@@ -78,6 +78,8 @@ pub(crate) enum Undelivered {
     Disconnected,
     /// The chat's draft holds as many attachments as it can.
     Full,
+    /// The draft that reserved the upload slot is now only in prompt history.
+    DraftMoved,
 }
 
 impl Undelivered {
@@ -169,6 +171,9 @@ impl Stopped {
             }
             Self::NotSent(Undelivered::Full) => {
                 "Not sent to the agent because all attachment slots are in use."
+            }
+            Self::NotSent(Undelivered::DraftMoved) => {
+                "Not sent to the agent because you switched to an earlier prompt."
             }
             Self::NotReady => "The microphone wasn't ready after 10 minutes.",
             Self::Switched => "Recording stopped when you switched away.",

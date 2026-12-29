@@ -1,25 +1,5 @@
 # Triage outcomes
 
-## trailing-recording-delivered-history-loses-local.md
-
-- Outcome: `fix spec+code`
-- Assessment: Confirmed on main (`2f226eacb`) by reading
-  `crates/gui/farhelm-gui/src/direct_agent/view.rs:2592-2645, 6250-6289, 7155-7225`, `drafts.rs:822-842, 1203-1251`,
-  `voice/recordings.rs:488-490, 668-675`, and existing test `a_late_recording_follows_the_displaced_draft`
-  (`direct_agent/tests/undelivered.rs:974-1002`), not run chained with skipped Replace. When a voice upload finishes
-  after its draft was moved into prompt history, Farhelm attaches it only to hidden history and deletes the local saved
-  recording, so Quit forgets the in-app path and a later skipped Replace deletes the host file too. Bucket: `highest`
-  (via Replace; `high` for Quit alone).
-- Decision: Maintainer chose "Keep the local recording in the saved-recording bar until it reaches an active prompt box"
-  (`fix spec+code`) on 2026-12-28 (because the fix is simple). Update `CONTRACT/voice-dictation.md` R-3J7J9 / R-27FD6
-  and `crates/gui/farhelm-gui/src/direct_agent/INTERNALS.md` R-04EA0 / R-1S9PD.
-- Completion criteria: When a voice upload finishes and its owning draft is in prompt history (not the active draft
-  shown in the prompt box), keep the recording in the saved-recording bar (reusing the already-uploaded host file on a
-  later Send) instead of attaching it only to hidden history and calling `recordings::delivered`. Update R-3J7J9,
-  R-27FD6, R-04EA0, R-1S9PD, and `a_late_recording_follows_the_displaced_draft` (plus a test for Replace/Quit
-  protection).
-- Execution: planned in `plans/queue/voice-upload-in-prompt-history.md`
-
 ## trailing-cancelling-composition-upload-turn-returned.md
 
 - Outcome: `fix code`
