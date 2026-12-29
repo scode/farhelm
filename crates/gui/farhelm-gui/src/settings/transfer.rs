@@ -19,8 +19,9 @@
 //!   inspection's SHA-256, frozen into the question, and accepts a version mismatch only from the question that warned
 //!   about it. The operation store runs the request on its key ([`OpKey::config_import`]) as [`Work::ImportConfig`],
 //!   so the launcher refuses a launch meanwhile (R-0762X) and the key is freed when the request ends even if this
-//!   page is gone; an import is in turn refused while a launch, a host-registry change, another Settings save, an
-//!   unanswered Tensorlake key question, or a leftover list's Delete question or Delete is out (R-818J3). An import
+//!   page is gone. In turn, the app refuses an import during a launch, a host-registry change, work a close waits
+//!   for or a cache clear started since Settings opened. An unanswered recipe Delete, a Tensorlake key question
+//!   or a leftover list's Delete question or pending Delete also blocks import (R-818J3). An import
 //!   that did, or may have, replaced the configuration resets every lazily loaded Settings section and the choices
 //!   that save at once ([`SettingsDialog::configuration_replaced`]), so each reads what the helm now holds the next
 //!   time it shows. It also clears the attention list's earlier Always update failure (R-Q69SB) and closes the
@@ -954,6 +955,10 @@ fn transfers(cx: &App) -> Option<Transfers> {
 /// Tensorlake), refuses it too (R-818J3): the import drops those pages, which would dismiss the question unanswered
 /// while the container or sandbox it asks about is still there (R-2805S), and lose a failed Delete's reason, the same
 /// harm a closing Save waits on them for (R-56SP9). A cache clear has its only outcome on its page too.
+///
+/// Check the UI session's operations for an unanswered recipe Delete even after Settings closes and reopens
+/// (R-818J3). The helm's inspection can't see a Delete still queued behind another command. Importing over HTTP
+/// could get there first, leaving the queued Delete to remove an imported recipe of the same name.
 fn transfer_refusal(
     card: Card,
     dialog: &WeakEntity<SettingsDialog>,
@@ -982,6 +987,12 @@ fn transfer_refusal(
         Some(
             "Not imported: Farhelm is clearing a host's cache. Wait for it to finish, then import again.",
         )
+    } else if session::current_operations(cx).is_some_and(|operations| {
+        operations
+            .read(cx)
+            .any_in_flight(|work| work == Work::DeleteRecipe)
+    }) {
+        Some("Not imported: a recipe is being deleted. Wait for it to finish, then import again.")
     } else if crate::hosts::launch_in_flight(cx) {
         Some("Not imported: a session is starting. Wait for it to start, then import again.")
     } else if crate::hosts::host_change_in_flight(cx) {

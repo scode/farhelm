@@ -325,6 +325,7 @@ pub(crate) fn status(
         | Work::RemoveHost
         | Work::ForgetHost
         | Work::Save
+        | Work::DeleteRecipe
         | Work::Rename
         | Work::Delete(_)
         | Work::Stop

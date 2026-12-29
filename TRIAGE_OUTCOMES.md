@@ -273,20 +273,3 @@
   covers an unreadable later launch with a failed settlement. The same check should also fix
   `trailing-direct-retry-overlapping-agent.md`, which is still undecided: say in the PR whether it does.
 - Execution: planned in `plans/queue/chat-sessions-after-failures.md`
-
-## trailing-import-overtakes-recipe-deletion.md
-
-- Outcome: `fix spec+code`
-- Assessment: The user deletes a recipe while something slow holds up the queue, then imports a configuration with a
-  recipe of the same name. The delayed Delete removes the imported one. Confirmed. The delay can last up to about 20
-  seconds, and the recipe can be imported again. Checked on main (`18aa078e2`) by reading the code
-  (`crates/farhelm-helm/src/environment/recipes.rs`, `crates/farhelm-helm/src/ui_channel.rs`,
-  `crates/gui/farhelm-gui/src/settings/editing.rs`), not reproduced. Bucket: `highest`.
-- Decision: One question settled 5 findings: "Which very rare failures that can cost a session, an agent or a recipe are
-  worth guarding against?" The maintainer chose "Fix items 22, 24, 26, accept 23 and 25" on 2026-12-28. For this finding
-  that means `fix spec+code`. The item's text said that an import waits until a recipe Delete has been answered. Rule to
-  change: R-818J3 (`CONTRACT/settings-and-preferences.md`).
-- Completion criteria: Importing a configuration is refused, with the reason, while a recipe Delete is unanswered,
-  including one started before Settings was closed and reopened. Keep the helm's own check. A test covers a Delete still
-  waiting in the queue.
-- Execution: planned in `plans/queue/import-waits-for-recipe-delete.md`

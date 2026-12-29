@@ -3465,6 +3465,11 @@ retired: R-M5WZD
   failure. A refused Save whose reload matches the draft can still leave an unseen failure. Source is plan
   `modal-configuration-transfers`.
 
+- 2026-12-28 (R-818J3) The maintainer decided that an import waits until a recipe Delete has been answered. Until then
+  only the helm's inspection looked for a running Delete. It can't see one still waiting behind other requests, which
+  could then delete an imported recipe of the same name. Recipe builds still don't refuse the press. Source is triage
+  outcome `trailing-import-overtakes-recipe-deletion.md`, plan `import-waits-for-recipe-delete`.
+
 ## Desktop app chrome
 
 - 2026-11-13 (R-NHE74): the maintainer decided that the desktop app's open-source notices live in an Open-Source Notices

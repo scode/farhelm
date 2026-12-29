@@ -109,6 +109,7 @@ pub(super) fn prefix(work: Work) -> Option<&'static str> {
         | Work::Delete(_)
         | Work::EnvironmentDelete
         | Work::Save
+        | Work::DeleteRecipe
         | Work::Probe
         | Work::Setup
         | Work::TunnelOpen
@@ -389,6 +390,7 @@ fn waiting(work: Work) -> Option<(&'static str, &'static str)> {
         Work::Rename
         | Work::Delete(_)
         | Work::Save
+        | Work::DeleteRecipe
         | Work::Stop
         | Work::Seen { .. }
         | Work::Probe
@@ -743,6 +745,7 @@ mod tests {
         for work in [
             Work::Rename,
             Work::Save,
+            Work::DeleteRecipe,
             Work::Delete(farhelm_proto::DeleteGuard::Unconditional),
         ] {
             assert_eq!(prefix(work), None, "{work:?}");

@@ -2178,12 +2178,13 @@ impl SettingsDialog {
     /// A configuration import replaced what every lazily loaded section shows: forget each one, with its drafts, failure
     /// lines and refused presses, so it is made again, and reads the imported configuration, the next time it shows
     /// ([`SettingsDialog::show`]). The import question named the drafts this discards before the user confirmed, and
-    /// an import never starts while a save, Test, Clear or Delete of theirs is out (`forms_busy`).
+    /// an import never starts while work a close waits for is out (`forms_busy`).
     ///
-    /// A cache clear and a leftover Delete can outlive an ordinary close, but either refuses an import while it
-    /// runs (R-818J3). Only their old outcomes can be dropped here. Other work that carries on by itself (a recipe
-    /// build or delete, Create SSH key) can still be running when its page goes. That drops only the
-    /// page's wait for the answer, never the helm's work: the remade page reads the work's state from the helm, and the
+    /// A cache clear or leftover Delete started in this dialog refuses an import while it runs. Only their old
+    /// outcomes can be dropped here. An unanswered recipe Delete refuses the import even across an ordinary close
+    /// and reopen (R-818J3). Other work that carries on by itself (a recipe build, a recipe Delete still cleaning
+    /// up after its answer, Create SSH key) can still be running when its page goes. Only the page's wait ends
+    /// here (R-S6GA7). The remade page reads the work's state from the helm, and the
     /// helm refuses the import itself while a recipe still has unfinished work (R-CC2S1).
     ///
     /// Immediate choices (switches, Appearance, Terminal's link choice and Hosts' idle timeout) already show the pushed

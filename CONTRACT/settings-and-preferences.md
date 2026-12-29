@@ -140,12 +140,13 @@ error rule and its full list of best-effort exceptions are in the global part.
   covered or interrupted imports follow R-YBFYG and R-818J3. A destination or file chosen after Settings has gone
   exports or imports nothing, and a notice says so.
 - R-818J3: An import is refused while a Settings save, Test, Clear or Delete a close waits for, a leftover list's Delete
-  question or Delete, a **Clear cache** started since Settings opened and still running, an unanswered Tensorlake key
-  question, a launch or a host-registry change is in flight. If another question, dialog or menu covers the transfer
-  when the file is chosen, import nothing and post a notice. A launch is refused while an import is out. During
-  inspection, moving on (R-8E0C9) prevents the question opening and the page says so. A path that is not valid UTF-8 is
-  refused before sending, and a blocker that needs a deletion, or this machine's own host never having connected to this
-  Farhelm or having an unresolved identity conflict (R-CC2S1), withholds the confirming answer.
+  question or Delete, a recipe Delete not yet answered, a **Clear cache** started since Settings opened and still
+  running, an unanswered Tensorlake key question, a launch or a host-registry change is in flight. If another question,
+  dialog or menu covers the transfer when the file is chosen, import nothing and post a notice. A launch is refused
+  while an import is out. During inspection, moving on (R-8E0C9) prevents the question opening and the page says so. A
+  path that is not valid UTF-8 is refused before sending, and a blocker that needs a deletion, or this machine's own
+  host never having connected to this Farhelm or having an unresolved identity conflict (R-CC2S1), withholds the
+  confirming answer.
 
 ## Rules
 
@@ -728,15 +729,19 @@ started since Settings opened that is still running, refuses them too, since the
 dismiss the question unanswered or lose the outcome (R-2805S, R-56SP9). If another question, dialog or menu covers the
 transfer when the file is chosen, import nothing and post a notice. A file or destination path that is not valid UTF-8
 is refused before sending. If the user moves on during the inspection, no question opens and the page says so (R-51X61).
-A recipe build or Delete does not refuse the press; the helm's inspection names it as work to wait for (R-TV26A). Two
-kinds of blocker withhold the confirming answer (R-D49ES). A sandbox, a container, or a recipe's built images or
-unfinished work has to be deleted, which the open question leaves no way to do. This machine's own host never having
-connected to this Farhelm, or having an unresolved identity conflict (R-CC2S1), may need Take over or another step in
-Hosts. It clears once that host connects or its new identity is adopted, also while the question is open, but the open
-question does not see that, so the user chooses the file again.
+A recipe Delete that has not been answered also refuses **Import configuration…** and the confirming answer, even if
+Settings was closed and reopened since it started. It could still be waiting behind other requests and would then delete
+an imported recipe of the same name. A recipe build, or a Delete still cleaning up after its answer, does not refuse the
+press. The helm's inspection names it as work to wait for (R-TV26A). Two kinds of blocker withhold the confirming answer
+(R-D49ES). A sandbox, a container, or a recipe's built images or unfinished work has to be deleted, which the open
+question leaves no way to do. This machine's own host never having connected to this Farhelm, or having an unresolved
+identity conflict (R-CC2S1), may need Take over or another step in Hosts. It clears once that host connects or its new
+identity is adopted, also while the question is open, but the open question does not see that, so the user chooses the
+file again.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::an_import_is_refused_at_the_answer_and_at_the_press_while_other_work_is_out,
+test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::a_queued_recipe_delete_refuses_import_after_reopening_settings,
 test:crates/gui/farhelm-gui/src/settings/checkouts.rs::clear_cache_refuses_import_but_allows_close,
 test:crates/gui/farhelm-gui/src/settings/tests.rs::idle_auto_suspend_saves_only_minutes_and_blocks_import_and_close,
 test:crates/gui/farhelm-gui/src/settings/containers_tests.rs::an_import_is_refused_while_a_leftover_delete_question_is_open,

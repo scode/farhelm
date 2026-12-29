@@ -28,10 +28,10 @@
 //!   already out, and always offers Keep editing, Discard and Save. A close while a delete is out closes at once: the
 //!   recipe is going, and the delete goes on as a save does. Both are recorded in
 //!   `docs/gpui/parity/settings-and-hosts.md`, "Deviations".
-//! - **Delete is the recipe's own work.** `DELETE /api/tensorlake/recipes/<name>`, under the recipe's key, as Save. A
-//!   done answer closes the editor; the helm has pushed the recipe gone. A refusal the helm gives at once (the recipe in
-//!   use, or already being deleted) stays in the editor and leaves the key, as Save's do. A cleanup still running at the
-//!   helm's 20-second bound (a 504 saying the deletion carries on) closes the editor too, and its words stay on the
+//! - **Delete is the recipe's own work.** `DELETE /api/tensorlake/recipes/<name>` takes the recipe's key as
+//!   [`Work::DeleteRecipe`]. A done answer closes the editor without a new read (R-6XCCZ). An immediate refusal
+//!   stays in the editor and leaves the key, as a refused save does. The 504 that says cleanup carries on
+//!   (R-4PAYJ) closes the editor too, and its words stay on the
 //!   recipe's key, so the row says the deletion carries on until the push takes the recipe away, or, if the cleanup
 //!   fails, says to delete it again to see why; the old app had no such bound and waited (decided by this area on
 //!   2026-11-15, recorded in `docs/gpui/parity/settings-and-hosts.md`, "Deviations"). The status alone tells the two
@@ -46,11 +46,10 @@
 //!   answer sends the list back as the consent, which covers nothing else: if something new can't be confirmed, the
 //!   question comes again (R-MSEN9, R-G6YCY). If both questions come up, the last request carries both answers. If the
 //!   editor closed meanwhile, the recipe's row says in words what could not be confirmed and names Delete.
-//! - **The words outlive the recipe on its key, harmlessly.** Once the recipe leaves the list its key keeps the 504's
-//!   words, drawn under no row. A recipe created again under that name cannot show them: every create in this app goes
-//!   through the editor's Save on the same key, and a start on a key clears its refusal. So nothing forgets the key
-//!   when the recipe leaves (the migration's orchestrator decided on 2026-11-15; a memo of listed names would also miss
-//!   a recipe that left while Settings was closed).
+//! - **The words outlive the recipe on its key.** Once the recipe leaves the list its key keeps the 504's
+//!   words, drawn under no row. Creating a recipe in the editor starts a Save on that key and clears the refusal.
+//!   Import can bring the name back without that Save, so the imported row can show the old message. Tracking
+//!   names on this page would miss a recipe that left while Settings was closed.
 
 use farhelm_helm_client::Method;
 use farhelm_proto::tensorlake::{ForgetEntries, RecordedEntry, UnconfirmedCleanup};
@@ -377,7 +376,7 @@ impl Editor {
                 forget: given.tensorlake.clone(),
             })
             .and_then(|consent| serde_json::to_value(consent).ok());
-        let command = Command::new(Work::Save, Method::Delete, path, body, shown);
+        let command = Command::new(Work::DeleteRecipe, Method::Delete, path, body, shown);
         let key = OpKey::recipe(&name);
         let settling = key.clone();
         let recipe = name.clone();
@@ -444,7 +443,12 @@ impl Editor {
                             &recipe,
                             unconfirmed(refusal).as_ref(),
                         );
-                        operations.note(&settling, Work::Save, HostText::from_host(words), cx);
+                        operations.note(
+                            &settling,
+                            Work::DeleteRecipe,
+                            HostText::from_host(words),
+                            cx,
+                        );
                     }
                 });
             })
