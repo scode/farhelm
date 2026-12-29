@@ -78,6 +78,9 @@ export function query({ prompt, options }) {
           continue;
         }
         if (message.message.content === "tools") {
+          yield {type:"system",subtype:"api_retry",uuid:"a",session_id:"s",error:"private"};
+          yield {type:"system",subtype:"api_retry",uuid:"b",session_id:"s",
+            usage_limit:{rate_limit_type:"private",resets_at:99},error:"private"};
           yield {type:"tool_progress",tool_use_id:"t",parent_tool_use_id:null,elapsed_time_seconds:31,
             heartbeat:true,task_id:"task",description:"private"};
           yield {type:"tool_progress",tool_use_id:"u",parent_tool_use_id:"p",
@@ -509,6 +512,9 @@ test("file changes stay with one result and retain counts across cuts", { timeou
 // Never copy its private fields or guess which of two calls it describes.
 test("separate progress and single-result tool evidence", { timeout: 5000 }, async (t) => {
   const f = await scenario(t, "tools");
+  const retry = { type: "system", subtype: "api_retry", session_id: "s" };
+  assert.deepEqual((await f.next()).event, { ...retry, uuid: "a" });
+  assert.deepEqual((await f.next()).event, { ...retry, uuid: "b", waiting_for_limit: true });
   assert.deepEqual((await f.next()).event, {
     type: "tool_progress", tool_use_id: "t", parent_tool_use_id: null, elapsed_time_seconds: 31,
     heartbeat: true, task_id: "task",

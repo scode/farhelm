@@ -1317,9 +1317,9 @@ test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_restore_refuses_
 Keep at most 64 unread Claude input UUIDs, each paired with one sent, unread prompt in the record. Keep prompt text in
 the existing queue and journal. A saved adapter command must still fit one 1 MiB frame including its newline.
 
-Keep at most 256 recent Claude reply event IDs for duplicate detection and 256 completed text blocks for retraction.
-Ignore unknown or evicted retraction targets. Refuse more than 256 pending text blocks in one attempt. Bound each
-identifier to 256 bytes. Keep reply text only in the transcript.
+Keep at most 256 recent Claude reply and retry event IDs together for duplicate detection and 256 completed text blocks
+for retraction. Ignore unknown or evicted retraction targets. Refuse more than 256 pending text blocks in one attempt.
+Bound each identifier to 256 bytes. Keep reply text only in the transcript.
 
 Keep up to 256 open Claude root calls and 256 recent result envelope IDs. Bound IDs, including assistant message UUIDs,
 and tool names to 256 bytes. On overflow retire the oldest open call without a finish time and warn that the work may
@@ -2787,7 +2787,9 @@ leaves viewers attached.
 For Claude, append only to an open text block in the current root stream. Match completed text in opening order within
 its message, even across stream stop. Show unmatched answers separately. Never append result text again. Mark
 interrupted or incomplete previews and keep the preview when the final text was omitted. Withdraw tracked answers by the
-SDK event IDs Claude supersedes or retracts. A fallback alone doesn't identify the affected reply.
+SDK event IDs Claude supersedes or retracts. A fallback alone doesn't identify the affected reply. Distinguish a root
+retry, which ends the current preview, from a subagent retry, which leaves it alone. Explain when Claude reports waiting
+for a usage limit to reset. Omit the account details.
 
 Show a root tool from its complete assistant block. Only a root result for that open ID or a matching notification as
 described below can finish it. Ignore duplicate result envelopes in the retained window. A launch in the background, a
@@ -2937,6 +2939,7 @@ unverified display pair with it.
 
 enforced_by: test:transcript.rs::subagents_give_way_before_pending_decisions,
 test:claude/tasks.rs::bounded_task_activity, test:claude/tasks.rs::progress_belongs_to_one_run,
+test:claude/mod.rs::child_retry_preserves_root_preview, test:claude/replies.rs::retry_retires_the_partial,
 test:claude/replies.rs::completions_follow_text_openings, test:claude/replies.rs::fallback_withdraws_only_named_replies,
 test:claude/mod.rs::unfinished_reply_precedes_turn_end, test:claude/tools.rs::reused_call_after_adoption,
 test:claude/tools.rs::background_flags_belong_to_the_tool, test:claude/tools.rs::foreground_agent_report,

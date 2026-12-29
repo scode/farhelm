@@ -496,6 +496,8 @@ function project(e) {
         effort: e.effort,
         scope: e.scope,
         original_model: e.original_model,
+        // Explain a long retry without forwarding account details.
+        waiting_for_limit: subtype === "api_retry" && e.usage_limit != null ? true : undefined,
         fallback_model: e.fallback_model,
         retracted_message_uuids: subtype === "model_refusal_fallback" ? e.retracted_message_uuids : undefined,
         clear: subtype === "commands_changed" ? clear : undefined,
