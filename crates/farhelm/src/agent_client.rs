@@ -442,15 +442,9 @@ pub(crate) async fn spawn_session(env: &SessionEnv, args: SpawnArgs) -> anyhow::
 
 /// A spawn's working directory as it crosses the wire.
 ///
-/// `~`-prefixed paths are forwarded verbatim: the SUPERVISOR owns that
-/// contract (R-A9P49 — `~` expands against its own home, `~user` is its
-/// refusal to give), and a spawn always targets the same host it runs on,
-/// so nothing is gained by resolving locally. Absolutizing them here would
-/// instead manufacture `<cwd>/~...` — a path that at best fails as
-/// nonexistent and at worst names a real directory literally called
-/// `~user`, silently dodging the supervisor's refusal. Ordinary relative
-/// paths keep resolving against this process's cwd, which is the spelling a
-/// shell user means.
+/// Keep tilde paths intact (R-K5YDV, R-A9P49). Joining them to the
+/// current directory like ordinary relative paths could silently
+/// select a real folder named `~user`.
 fn spawn_cwd(cwd: PathBuf) -> anyhow::Result<String> {
     let cwd = if cwd.is_absolute() || cwd.to_str().is_some_and(|c| c.starts_with('~')) {
         cwd

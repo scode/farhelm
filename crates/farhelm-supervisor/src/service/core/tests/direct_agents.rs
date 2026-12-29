@@ -6198,8 +6198,8 @@ fn waiting_starter() -> (
 /// Specified: an idle session whose earlier launch record names a first
 /// stage that still runs, with a viewer attached; while the settle waits on
 /// that first stage, a prompt that keeps the agent working is sent to the
-/// runtime and is taken. The Restart without consent then fails as a
-/// `Conflict` asking for consent to stop the working agent. The runtime is
+/// runtime and is taken. Restart then returns `RestartNeedsStopConsent`
+/// asking for consent to stop the working agent. The runtime is
 /// the one published before, not closed and still connected; the viewer was
 /// not detached, sees the prompt, and its input still reaches the runtime
 /// (answering a request that is not waiting brings its warning); nothing
@@ -6269,7 +6269,7 @@ async fn a_restart_refuses_a_prompt_sent_while_it_settles_and_keeps_the_viewer()
     let refused = error
         .downcast_ref::<RequestError>()
         .unwrap_or_else(|| panic!("a request error: {error:#}"));
-    assert_eq!(refused.kind, ErrorKind::Conflict);
+    assert_eq!(refused.kind, ErrorKind::RestartNeedsStopConsent);
     assert!(
         refused.message.contains("confirm stopping it"),
         "the refusal asks for consent: {}",
@@ -6339,8 +6339,8 @@ async fn a_restart_refuses_a_prompt_sent_while_it_settles_and_keeps_the_viewer()
 /// session reads idle at the first check; its earlier launch record names a
 /// first stage that still runs. While the settle waits on that first stage,
 /// a prompt that keeps the agent working is sent and held, the gate is
-/// opened, and the held prompt sets the agent working. The Restart without
-/// consent then fails as a `Conflict` asking for consent; the runtime is the
+/// opened, and the held prompt sets the agent working. Restart then
+/// returns `RestartNeedsStopConsent`. The runtime is the
 /// one published before, not closed; nothing was swept and no generation
 /// was claimed.
 #[cfg(target_os = "linux")]
@@ -6439,7 +6439,7 @@ async fn a_restart_refuses_when_a_clear_finishing_while_it_settles_sets_the_agen
     let refused = error
         .downcast_ref::<RequestError>()
         .unwrap_or_else(|| panic!("a request error: {error:#}"));
-    assert_eq!(refused.kind, ErrorKind::Conflict);
+    assert_eq!(refused.kind, ErrorKind::RestartNeedsStopConsent);
     assert!(
         refused.message.contains("confirm stopping it"),
         "the refusal asks for consent: {}",
@@ -7046,7 +7046,7 @@ fn restart_rechecks_background_work_at_close() {
             let reading = result.expect_err("closing would stop a working child");
             assert!(!runtime.is_closed());
             let refusal = restart_close_refusal(&reading, runtime.socket(), false);
-            assert_eq!(refusal.kind, ErrorKind::Conflict);
+            assert_eq!(refusal.kind, ErrorKind::RestartNeedsStopConsent);
             assert!(refusal.message.contains("working"), "{}", refusal.message);
             assert!(
                 runtime
@@ -15399,8 +15399,9 @@ async fn a_recovered_chat_without_work_restarts_unasked() {
 }
 
 /// A backup can hide a working agent, even one that has since switched
-/// conversations. Restart must reconnect that agent before complaining of
-/// a mismatch. With consent the next attempt carries its transcript. A
+/// conversations. Restart must report missing stop consent before a
+/// conversation mismatch, even if it cannot save the recovered generation.
+/// With consent the next attempt carries the reconnected agent's transcript. A
 /// first attempt with consent needs no intermediate adoption (R-BQ832).
 #[cfg(target_os = "linux")]
 #[farhelm_testtrace::test(flavor = "multi_thread")]
@@ -15466,6 +15467,7 @@ async fn a_recovered_working_chat_requires_consent_before_restart() {
                     .restart_session(&id, false, None, None)
                     .await
                     .unwrap_err();
+                assert_eq!(error_kind(&refusal), ErrorKind::RestartNeedsStopConsent);
                 assert!(
                     format!("{refusal:#}").contains("confirm stopping it"),
                     "{refusal:#}"
@@ -15478,6 +15480,7 @@ async fn a_recovered_working_chat_requires_consent_before_restart() {
                 .restart_session(&id, false, None, None)
                 .await
                 .expect_err("consent required");
+            assert_eq!(error_kind(&error), ErrorKind::RestartNeedsStopConsent);
             assert!(
                 format!("{error:#}").contains("confirm stopping it"),
                 "{error:#}"

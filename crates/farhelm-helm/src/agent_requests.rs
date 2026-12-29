@@ -2085,7 +2085,8 @@ fn asker_scoped_intent_key(
 ///
 /// ## What this function does NOT decide
 ///
-/// The working directory. A directory that does not exist on the target is
+/// Whether the working directory exists. We check the spelling before
+/// any card (R-K5YDV). A directory that does not exist on the target is
 /// the TARGET supervisor's refusal, reported verbatim through
 /// [`AgentOutcome::Err`] like every other create precondition — this side
 /// never stats a path on another machine, and could not.
@@ -2220,6 +2221,7 @@ async fn create_for_agent(
             }
         });
     }
+    check_launch_folder(&resolved.resolution.cwd)?;
     // A named goal check executes the launch too. Pin its connection before
     // resolving trust, so the check cannot run on a replacement installation
     // that the eventual create would refuse.
@@ -3320,6 +3322,17 @@ async fn approved_until(
     Ok(answer)
 }
 
+/// Give the same remedy whether the helm already sees the work or only
+/// the supervisor sees it when asked to restart.
+fn restart_needs_stop_consent() -> anyhow::Error {
+    crate::SupervisorError::helm(
+        ErrorKind::Conflict,
+        "the target session's agent is working; pass --stop-if-running to stop and restart it"
+            .into(),
+    )
+    .into()
+}
+
 /// A plain Restart can run only the stored command. It needs no new
 /// YOLO check (R-8TVE4), but the asking host still
 /// needs permission to run it, including for the goal check.
@@ -3331,7 +3344,7 @@ async fn agent_restart(
     stop_if_running: bool,
 ) -> anyhow::Result<AgentReply> {
     let (claim, client) = crate::sessions::route_active_session(state, target).await?;
-    let shown = cached_launch(state, target).await.ok_or_else(|| {
+    let info = cached_restart_target(state, target).await.ok_or_else(|| {
         crate::SupervisorError::helm(
             ErrorKind::Unavailable,
             "Farhelm cannot read this session's launch right now, so it cannot show you \
@@ -3340,12 +3353,23 @@ async fn agent_restart(
         )
     })?;
     crate::sessions::require_restartable_launch(
-        &shown,
+        &info.launch,
         "start a new session with another agent or command",
         Some("Start a new session with --agent grok-build."),
     )?;
-    crate::sessions::check_launch_endpoint(state, target.host, &shown).await?;
-    let description = crate::approvals::describe_session(state, target, &claim.entry_uuid).await;
+    crate::sessions::check_launch_endpoint(state, target.host, &info.launch).await?;
+    // The cache can lag in either direction. Only refuse early for a
+    // resumable target (R-CRBR1). Without Resume the flag wouldn't help.
+    if !stop_if_running
+        && info.restart_offer == farhelm_proto::RestartOffer::Resume
+        && info.reports_work()
+    {
+        return Err(restart_needs_stop_consent());
+    }
+    let description =
+        crate::approvals::describe_session_with_info(state, target, &claim.entry_uuid, Some(&info))
+            .await;
+    let shown = info.launch;
     let deadline = state.approvals.deadline();
     let changed = || {
         crate::SupervisorError::helm(
@@ -3366,7 +3390,9 @@ async fn agent_restart(
         )
         .await?;
         // Restart with can change the launch while either card waits.
-        // This cache check only improves the error (R-6HNVR).
+        // This cache check only improves the error (R-6HNVR, R-QK3AE).
+        // Compare only the launch so a change in activity while the card
+        // waits reaches the dispatch check (R-2AHS7).
         if cached_launch(state, target).await.as_ref() != Some(&shown) {
             return Err(anyhow::Error::new(changed()));
         }
@@ -3424,7 +3450,21 @@ async fn agent_restart(
         Some(shown),
         goal_consent,
     )
-    .await?;
+    .await
+    .map_err(|error| {
+        // R-R73TB. This peer refusal asks for confirmation the CLI gives
+        // by flag. A false report can only block Restart on that host.
+        // Preserve every other refusal and any uncertainty about whether
+        // Restart ran (R-MBTTZ).
+        if !stop_if_running
+            && crate::error_kind_is_a_supervisor_reply(&error)
+            && crate::error_kind(&error) == ErrorKind::RestartNeedsStopConsent
+        {
+            restart_needs_stop_consent()
+        } else {
+            error
+        }
+    })?;
     Ok(agent_restarted_reply(
         state,
         &claim,
@@ -3434,15 +3474,24 @@ async fn agent_restart(
     ))
 }
 
-/// A session's stored launch as the helm's cache knows it, for a restart
-/// card. Read only on the resolved entry, so another entry's equal suffix
-/// cannot supply the launch. `None` when the cache does not know the pair.
-async fn cached_launch(state: &AppState, key: &SessionKey) -> Option<farhelm_proto::SessionLaunch> {
+/// Take the launch, offer and work reading from one row on the resolved
+/// entry. Another entry's equal suffix cannot supply any of them.
+async fn cached_restart_target(
+    state: &AppState,
+    key: &SessionKey,
+) -> Option<farhelm_proto::SessionInfo> {
     state
         .store
         .cached_session(key.host, &key.session_id)
         .await
-        .ok()?
+        .ok()
+        .flatten()
+}
+
+/// Read only the part of the session a Restart card pins (R-QK3AE).
+async fn cached_launch(state: &AppState, key: &SessionKey) -> Option<farhelm_proto::SessionLaunch> {
+    cached_restart_target(state, key)
+        .await
         .map(|info| info.launch)
 }
 
@@ -4336,6 +4385,40 @@ fn with_launch_kind(
     fields
 }
 
+/// Judge the final folder before a trust lookup or card (R-A9P49). A
+/// later flag can override a bad folder in an older template or source.
+fn check_launch_folder(cwd: &str) -> anyhow::Result<()> {
+    if let Some(issue) = farhelm_proto::launcher::check_folder_spelling(cwd) {
+        return Err(crate::sessions::invalid_request(folder_remedy(issue)));
+    }
+    Ok(())
+}
+
+/// A clone can inherit a bad folder without the caller passing --cwd.
+/// Name the option that fixes it without attributing the path to it.
+fn folder_remedy(issue: farhelm_proto::launcher::TemplateSaveIssue) -> String {
+    use farhelm_proto::launcher::TemplateSaveIssue::*;
+    let reason = match issue {
+        EmptyFolder => "The folder path is empty",
+        NamedHome => "Farhelm does not support ~user",
+        RelativeFolder => "The folder path is relative",
+        ModelNotOffered
+        | BlankModel
+        | ModelWhitespace
+        | OtherAgentsModel(_)
+        | InvalidCustomModel(_)
+        | EffortNotOffered
+        | UnsupportedEffort
+        | InvalidCustomEffort(_)
+        | PermissionsNotOffered
+        | UnsupportedPermissions
+        | PromptNotOffered => unreachable!("only folder issues have a folder remedy"),
+    };
+    format!(
+        "{reason}. Use --cwd with an absolute path, ~, or a path starting with ~/ on the target host"
+    )
+}
+
 /// Give a remedy the requesting verb accepts, without echoing stored
 /// text. Omitting a flag on edit would keep the incompatible choice.
 /// Use the merged template and the validator's catalog for suggestions
@@ -4402,15 +4485,7 @@ fn template_save_remedy(
         PermissionsNotOffered => unavailable("permissions"),
         UnsupportedPermissions => replace("permissions", "choose a mode this agent type offers"),
         PromptNotOffered => unavailable("prompt"),
-        EmptyFolder => {
-            "The folder path is empty. Give --cwd an absolute path, ~, or a path starting with ~/"
-                .into()
-        }
-        NamedHome => {
-            "--cwd does not support ~user. Use an absolute path, ~, or a path starting with ~/"
-                .into()
-        }
-        RelativeFolder => "Start --cwd with / or ~/, or use ~ for the home folder".into(),
+        EmptyFolder | NamedHome | RelativeFolder => folder_remedy(issue),
     }
 }
 
@@ -4715,6 +4790,7 @@ async fn clone_for_agent(
     let mode = crate::sessions::mode_from_source(&source, CLONE_REMEDY)?;
     let (host, host_name) = resolve_host(state, origin, target_host).await?;
     let mut cwd = request.cwd.unwrap_or(source.cwd);
+    check_launch_folder(&cwd)?;
     let (claim, client) = crate::sessions::host_client(state, host)?;
     // The source's words must be vouched for before changing any of them.
     // Otherwise normalization could erase the mismatch a forged source
@@ -8516,6 +8592,167 @@ mod tests {
         assert!(h.state.approvals.list().is_empty(), "no card was shown");
     }
 
+    /// Keep the launch capable of resume so only its offer and activity
+    /// vary. Disable standing grants so a valid request has to show a card.
+    async fn restart_fleet(
+        status: SessionStatus,
+        has_background_work: bool,
+        restart_offer: RestartOffer,
+    ) -> (
+        Harness,
+        HostId,
+        crate::rest_harness::FakeSupervisor,
+        SessionInfo,
+    ) {
+        let launch = copied_wrapped_claude_launch();
+        let target = SessionInfo {
+            invocation: launch.display_command(),
+            agent_kind: launch.agent_kind(),
+            launch,
+            restart_offer,
+            has_background_work,
+            ..session_info("target", status)
+        };
+        let (client, peer) = tokio::io::duplex(64 * 1024);
+        let ((h, local), supervisor) = tokio::join!(
+            spliced_local_fleet(client, vec![session("asker", 1), target.clone()]),
+            crate::rest_harness::FakeSupervisor::accept(peer)
+        );
+        h.store
+            .set_commands_without_asking(local, false)
+            .await
+            .unwrap();
+        let host = host_row(&h, local).await.unwrap();
+        assert!(!host.commands_without_asking && !host.own_sessions_without_asking);
+        assert_eq!(
+            h.store
+                .cached_session(local, "target")
+                .await
+                .unwrap()
+                .as_ref(),
+            Some(&target)
+        );
+        (h, local, supervisor, target)
+    }
+
+    /// A resumable agent can be waiting for input and still have work to
+    /// stop. Neither that nor ordinary Running should cost an approval only
+    /// to tell the caller which flag was missing.
+    #[farhelm_testtrace::test]
+    async fn working_restarts_need_stop_consent_before_approval() {
+        for (status, background) in [
+            (SessionStatus::Running, false),
+            (SessionStatus::Waiting, true),
+        ] {
+            let (h, local, _supervisor, _) =
+                restart_fleet(status, background, RestartOffer::Resume).await;
+            let _gui = h.manager.ui_seat().hold();
+            let outcome = crate::rest_harness::within_reply_bound(
+                HelmAgentRequests::for_state(&h.state).handle(
+                    origin_of(&h, local),
+                    "asker",
+                    AgentVerb::Restart {
+                        session_id: Some(full_id(&h, local, "target")),
+                        stop_if_running: false,
+                    },
+                ),
+            )
+            .await;
+            assert!(h.state.approvals.list().is_empty());
+            let (kind, message) = refused(outcome);
+            assert_eq!(kind, ErrorKind::Conflict);
+            assert!(
+                message.contains("target session") && message.contains("--stop-if-running"),
+                "{message}"
+            );
+        }
+    }
+
+    /// The supervisor gets the final say if work starts while approval
+    /// waits. Only its typed consent refusal merits the flag advice. A
+    /// session without a conversation must keep its own explanation.
+    #[farhelm_testtrace::test]
+    async fn agent_restart_preserves_the_supervisors_consent_check() {
+        use crate::rest_harness::within_reply_bound;
+        use RestartOffer::{NotCaptured, Resume};
+        use SessionStatus::{Idle, Running, Unknown, Waiting};
+        use farhelm_proto::ControlMsg;
+
+        for (status, offer, consent, kind) in [
+            (Idle, Resume, false, ErrorKind::RestartNeedsStopConsent),
+            (Waiting, Resume, false, ErrorKind::Conflict),
+            (Unknown, Resume, false, ErrorKind::Conflict),
+            (Running, NotCaptured, false, ErrorKind::Conflict),
+            (Running, Resume, true, ErrorKind::Conflict),
+        ] {
+            let (h, local, mut supervisor, mut target) = restart_fleet(status, false, offer).await;
+            let _gui = h.manager.ui_seat().hold();
+            let handler = HelmAgentRequests::for_state(&h.state);
+            let origin = origin_of(&h, local);
+            let verb = AgentVerb::Restart {
+                session_id: Some(full_id(&h, local, "target")),
+                stop_if_running: consent,
+            };
+            let mut task = tokio::spawn(async move { handler.handle(origin, "asker", verb).await });
+            let card = await_card_or_outcome(&h, &mut task).await;
+            assert!(
+                matches!(card.action, ApprovalAction::Restart { stop_if_running, .. } if stop_if_running == consent)
+            );
+            if kind == ErrorKind::RestartNeedsStopConsent {
+                // A status change mustn't invalidate the approved launch.
+                target.status = SessionStatus::Running;
+                let (claim, _) = crate::sessions::host_client(&h.state, local).unwrap();
+                crate::sessions::record_session(&h.state, &claim, &target).await;
+                assert!(
+                    h.store
+                        .cached_session(local, "target")
+                        .await
+                        .unwrap()
+                        .unwrap()
+                        .reports_work()
+                );
+            }
+            assert_eq!(
+                answer_card(&h, "allow").await,
+                axum::http::StatusCode::NO_CONTENT
+            );
+            let ControlMsg::RestartSession {
+                req_id,
+                stop_if_running,
+                expected_launch,
+                session_id,
+                ..
+            } = within_reply_bound(supervisor.recv()).await
+            else {
+                panic!("expected a restart");
+            };
+            assert_eq!(session_id, "target");
+            assert_eq!(stop_if_running, consent);
+            assert_eq!(expected_launch, Some(target.launch));
+            // Identical peer wording makes matching the message insufficient.
+            let text = "the supervisor refused this restart";
+            supervisor
+                .send(&ControlMsg::Error {
+                    req_id,
+                    kind,
+                    message: text.into(),
+                    create_unaccepted: false,
+                    lasting_refusal: false,
+                })
+                .await;
+            let (actual, message) = refused(within_reply_bound(task).await.unwrap());
+            assert_eq!(actual, ErrorKind::Conflict, "{message}");
+            if kind == ErrorKind::RestartNeedsStopConsent {
+                assert!(
+                    message.contains("target session") && message.contains("--stop-if-running"),
+                    "{message}"
+                );
+            } else {
+                assert_eq!(message, text);
+            }
+        }
+    }
+
     /// A correlated wrong reply does not establish whether restart ran.
     /// Keep its payload private and require inspection before another mutation.
     #[farhelm_testtrace::test]
@@ -10168,6 +10405,102 @@ mod tests {
             intent_key: key.map(str::to_string),
             confirm_yolo: false,
             spawn: None,
+        }
+    }
+
+    /// A folder from an older template or a live clone source needs the
+    /// same check as --cwd. With trust enabled a late check would send a
+    /// lookup to the destination even if it still prevented the card.
+    #[farhelm_testtrace::test]
+    async fn invalid_launch_folders_are_refused_before_approval() {
+        use farhelm_proto::launcher::{TemplateDestination::Folder, TemplateFields};
+        use farhelm_proto::{LaunchHarness, SpawnPlacement};
+
+        let launch = copied_wrapped_claude_launch();
+        let source = SessionInfo {
+            cwd: "old/source".into(),
+            invocation: launch.display_command(),
+            agent_kind: launch.agent_kind(),
+            launch,
+            ..session("source", 2)
+        };
+        let (client, peer) = tokio::io::duplex(64 * 1024);
+        let (created, browsed) = spawn_create_responder_with_membership(peer, None, None, false);
+        let (h, local, _) = creating_fleet(client, vec![session("asker", 1), source]).await;
+        h.store
+            .set_commands_without_asking(local, false)
+            .await
+            .unwrap();
+        let host = host_row(&h, local).await.unwrap();
+        assert!(!host.commands_without_asking && !host.own_sessions_without_asking);
+        h.store
+            .set_agent_trust(LaunchHarness::Claude, true)
+            .await
+            .unwrap();
+        assert!(
+            h.store
+                .resolve_checkout_config(None)
+                .await
+                .unwrap()
+                .claude_trust
+        );
+        put_template(
+            &h,
+            "legacy",
+            TemplateFields {
+                host: Some("identity-builder".into()),
+                destination: Some(Folder("old/template".into())),
+                agent: Some(LaunchHarness::Claude),
+                ..Default::default()
+            },
+        )
+        .await;
+        let create = |folder: &str, spawn: bool| AgentVerb::Create {
+            conversation: None,
+            host: (!spawn).then(|| "user@builder".into()),
+            templates: vec![],
+            edits: TemplateFields {
+                agent: Some(LaunchHarness::Claude),
+                destination: Some(Folder(folder.into())),
+                ..Default::default()
+            },
+            intent_key: None,
+            confirm_yolo: false,
+            spawn: spawn.then(SpawnPlacement::default),
+        };
+        let clone = |cwd: Option<&str>| AgentVerb::Clone {
+            source_session_id: Some(full_id(&h, local, "source")),
+            host: Some("user@builder".into()),
+            cwd: cwd.map(str::to_owned),
+            title: None,
+            intent_key: None,
+            confirm_yolo: false,
+        };
+        let _gui = h.manager.ui_seat().hold();
+        let handler = HelmAgentRequests::for_state(&h.state);
+        for (verb, reason) in [
+            (create("./api", false), "relative"),
+            (create("~bob", false), "~user"),
+            (create("~bob", true), "~user"),
+            (create("", false), "empty"),
+            (template_create(&["legacy"], None), "relative"),
+            (clone(Some("./api")), "relative"),
+            (clone(None), "relative"),
+        ] {
+            let outcome = crate::rest_harness::within_reply_bound(handler.handle(
+                origin_of(&h, local),
+                "asker",
+                verb,
+            ))
+            .await;
+            let (kind, message) = refused(outcome);
+            assert_eq!(kind, ErrorKind::InvalidRequest, "{message}");
+            for part in [reason, "--cwd", "absolute path", "~,", "~/", "target host"] {
+                assert!(message.contains(part), "missing {part} in {message}");
+            }
+            assert!(h.state.approvals.list().is_empty());
+            assert!(browsed.lock().unwrap().is_empty());
+            assert!(created.lock().unwrap().is_empty());
         }
     }
 

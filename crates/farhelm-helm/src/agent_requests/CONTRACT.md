@@ -44,8 +44,8 @@ see on the command line is in the agent-cli parts. Rules for changing the verb h
 
 - R-DYWG3: The helm checks that an agent request's connection is still the current one for that host row.
 - R-1QASV: The four lifecycle verbs (rename, stop, restart, delete) and the two creating verbs (create, clone) go
-  through the same helm functions as their REST routes, so shared refusals read exactly as in the UI and agent creates
-  publish like the dialog's.
+  through the same helm functions as their REST routes, so shared refusals read exactly as in the UI, except that a
+  restart refused because the target is working names `--stop-if-running`, and agent creates publish like the dialog's.
 - R-V6QWK: The failed request's class, not the verb's, picks the error vocabulary; clone's source listing failure is a
   retry-safe listing failure.
 
@@ -214,12 +214,18 @@ enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::a_superseded_connec
 
 ### R-1QASV: One path with REST
 
-Each verb uses the corresponding REST operation's routing, supervisor call and result handling (R-86HKJ, R-D3VHJ). A
-refusal that comes out of the shared operation (an unknown session, a disconnected host, a title the owning supervisor
-rejects) is the identical sentence the UI would have shown, and a session an agent creates is seeded into the helm's
-cache and published exactly as one the create dialog made.
+Each verb uses the corresponding REST operation's routing, supervisor call and result handling (R-86HKJ, R-D3VHJ). For
+an unknown session, a disconnected host or a title the owning supervisor rejects, the refusal is the identical sentence
+the UI would have shown, and a session an agent creates is seeded into the helm's cache and published exactly as one the
+create dialog made.
+
+The one shared refusal reworded for the command line is the supervisor's `ErrorKind::RestartNeedsStopConsent`: its
+wording asks for a confirmation a command line cannot give (R-R73TB). Delete's override refusals change only their kind
+and keep the supervisor's words (R-BE18C). Checks the agent path makes before the shared operation (R-CRBR1 judged on
+the last listed status, R-K5YDV) have their own wording.
 
 enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::rename_refusal_reaches_the_agent_verbatim,
+test:crates/farhelm-helm/src/agent_requests.rs::agent_restart_preserves_the_supervisors_consent_check,
 test:crates/farhelm-helm/src/agent_requests.rs::a_create_refusal_from_the_target_reaches_the_agent_verbatim,
 test:crates/farhelm-helm/src/agent_requests.rs::a_lifecycle_verb_on_an_unknown_session_is_not_found,
 test:crates/farhelm-helm/src/agent_requests.rs::a_lifecycle_verb_on_a_disconnected_hosts_session_is_a_conflict, review

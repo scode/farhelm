@@ -137,7 +137,7 @@ async fn a_second_restart_cannot_reap_the_agent_the_first_one_just_launched() {
             .downcast_ref::<SupervisorError>()
             .expect("classified")
             .kind(),
-        ErrorKind::Conflict
+        ErrorKind::RestartNeedsStopConsent
     );
     // The whole point: something is still running when the dust settles.
     wait_for_live_status(&h.client, &session.id, 30).await;

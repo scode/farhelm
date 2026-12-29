@@ -18,8 +18,7 @@ The helm passes the host's words through and the app draws them behind "Restart:
 sandboxes. Sessions update by themselves. The texts, all in `crates/farhelm-supervisor/src/`:
 
 - `service/core.rs:4114-4128`: "send the restart again with that consent", when the agent started working and the click
-  asked nothing. `farhelm agent restart` without `--stop-if-running` gets the same sentence, which does not name the
-  flag.
+  asked nothing.
 - `service/core.rs:4166-4172`, `13604-13610` and `13637-13643`, and `service/core/direct_agents.rs:3398-3402`: "Refresh
   the session rather than retrying". For an agent that has not reported its conversation yet, trying again a little
   later is what works.

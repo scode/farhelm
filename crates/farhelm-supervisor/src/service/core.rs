@@ -4333,8 +4333,9 @@ pub(super) fn stop_needs_consent(
     alive && !stop_if_running && status.reports_work(has_background_work)
 }
 
-/// [`refuse_unconsented_stop`] for a status read by the caller
-/// ([`stop_needs_consent`]).
+/// Every Restart check, including the last reading at close, must give
+/// the helm the same kind so it can name the missing CLI option. Stop
+/// shares [`stop_needs_consent`] but has its own refusal.
 pub(super) fn refuse_unconsented_stop_reading(
     alive: bool,
     stop_if_running: bool,
@@ -4343,7 +4344,7 @@ pub(super) fn refuse_unconsented_stop_reading(
 ) -> Result<(), RequestError> {
     if stop_needs_consent(alive, stop_if_running, status, has_background_work) {
         return Err(RequestError::new(
-            ErrorKind::Conflict,
+            ErrorKind::RestartNeedsStopConsent,
             "this session's agent is working; restarting it stops the agent and its whole \
              process tree first, so confirm stopping it and send the restart again with that \
              consent",
@@ -24392,10 +24393,10 @@ pub(crate) mod tests {
     /// confirmation, so the GUI now asks only when the status reads working,
     /// and the supervisor must apply the same rule from its own reading or
     /// an idle agent's unconfirmed restart would still be refused (R-ZHVGQ).
-    /// Specified: with the agent working, an
-    /// unconfirmed restart is a `Conflict` and the agent keeps running; with
-    /// the same agent idle or waiting, the unconfirmed restart stops it and
-    /// relaunches. The reading is set directly because this fixture runs no
+    /// While the agent works, Restart returns `RestartNeedsStopConsent`
+    /// and leaves the agent running. Once idle or waiting for input alone,
+    /// it stops and relaunches without consent.
+    /// The reading is set directly because this fixture runs no
     /// activity sampler: a new launch reads working until sampled, which is
     /// also the premise asserted first.
     #[farhelm_testtrace::test(flavor = "multi_thread")]
@@ -24462,7 +24463,7 @@ pub(crate) mod tests {
                 .restart_session(&created.id, false, None, None)
                 .await
                 .expect_err("a working agent needs stop consent");
-            assert_eq!(error_kind(&error), ErrorKind::Conflict);
+            assert_eq!(error_kind(&error), ErrorKind::RestartNeedsStopConsent);
             assert!(format!("{error:#}").contains("is working"), "{error:#}");
             assert_eq!(
                 live_pid().await,

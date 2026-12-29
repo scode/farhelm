@@ -979,7 +979,9 @@ async fn restart_and_clear_forget_an_unavailable_effort_after_warning_once() {
 }
 
 /// An authenticated CLI Restart must refuse a working agent until the caller
-/// consents, then resume with the same pair as the UI.
+/// consents, tell the caller which flag gives consent, then resume with
+/// the same pair as the UI. The helm may learn about the work from the
+/// listing or only at dispatch. Either refusal needs the same remedy.
 /// New sessions, including those copied from a running session, use its
 /// launch. Exercise the helm's history too, since that is where the
 /// launcher gets the choices it offers again (R-QHC43, R-KJ5VF).
@@ -1065,7 +1067,10 @@ async fn agent_restart_keeps_the_choices_but_new_sessions_use_the_launch() {
     .await;
     let message = String::from_utf8_lossy(&refused.stderr);
     assert!(
-        !refused.status.success() && message.contains("confirm stopping it"),
+        !refused.status.success()
+            && message.contains(
+                "the target session's agent is working; pass --stop-if-running to stop and restart it"
+            ),
         "{message}"
     );
     wait_for_status(&h, &id, SessionStatus::Running).await;

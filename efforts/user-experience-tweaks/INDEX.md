@@ -2,7 +2,7 @@
 
 [Effort brief](../user-experience-tweaks.md)
 
-- [Agent commands](#agent-commands) (12)
+- [Agent commands](#agent-commands) (10)
 - [Agent setup and restart](#agent-setup-and-restart) (12)
 - [Checkouts and trash](#checkouts-and-trash) (10)
 - [Containers and sandboxes](#containers-and-sandboxes) (22)
@@ -33,17 +33,9 @@
   `farhelm agent sessions` or `farhelm spawn` in an ordinary terminal answers "FARHELM_SUPERVISOR_SOCK is required; …
   will not guess which supervisor to dial" and never says the command works only inside a session.
 
-- [`agent-create-relative-folder-refused-late.md`](agent-create-relative-folder-refused-late.md) —
-  `farhelm agent create --cwd ./api` asks the user for approval and then fails with "a relative path would resolve
-  against the supervisor process, not the client", without saying to give the full path.
-
 - [`crlf-prompt-file-refused-misleadingly.md`](crlf-prompt-file-refused-misleadingly.md) — A prompt file saved with
   Windows line endings is refused because it contains "control characters other than newline and tab", which does not
   tell the user that the line endings are the problem.
-
-- [`agent-restart-refusal-omits-stop-option.md`](agent-restart-refusal-omits-stop-option.md) — `farhelm agent restart`
-  on a working session is refused, after the user approved it, with "confirm stopping it and send the restart again with
-  that consent", without naming `--stop-if-running`.
 
 - [`agent-host-states-use-internal-words.md`](agent-host-states-use-internal-words.md) — `farhelm agent hosts` prints
   "version-skew" or "unreachable-reprobing" where the app says "Needs update", "Too new" or "Unreachable, retrying", so

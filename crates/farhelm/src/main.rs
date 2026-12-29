@@ -91,11 +91,10 @@ enum Cmd {
             .args(LAUNCH_FLAG_IDS)
     ))]
     Spawn {
-        /// Child working directory. Relative paths resolve against this
-        /// process's real current directory before crossing the wire;
-        /// `~` and `~/path` are forwarded as written and expand on the
-        /// supervisor (`~user` forms are refused there). Required with
-        /// `--inherit-agent`; otherwise a template may set the folder.
+        /// Child working folder. Relative paths resolve against the current
+        /// folder. `~` and `~/path` expand on the supervisor. Farhelm rejects
+        /// `~user` before approval. Required with `--inherit-agent`. Otherwise
+        /// a template may set the folder.
         #[arg(long, value_name = "DIR")]
         cwd: Option<PathBuf>,
         /// Optional display title; omitted derives from the directory.

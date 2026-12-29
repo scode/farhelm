@@ -42,6 +42,8 @@ use crate::hosts::{HostStateView, HostView};
 pub(crate) struct Resolution<L = SessionLaunch> {
     /// Transient first message, kept outside the compiled reusable launch.
     pub(crate) prompt: Option<String>,
+    /// For an existing folder this retains the request's spelling until
+    /// create_for_agent checks it. A checkout has no path yet.
     pub(crate) cwd: String,
     /// A fresh checkout destination. Its exact cwd is previewed only after
     /// keyed recovery, so an accepted retry does not propose another clone.
@@ -338,7 +340,14 @@ fn resolve_with(
     }
 
     let (cwd, github_repo) = match state.destination {
-        Some(TemplateDestination::Folder(folder)) if !folder.is_empty() => (folder, None),
+        // Ordinary creates check the resolved spelling in create_for_agent,
+        // including an explicitly empty folder. Recipe launches bypass that
+        // check, so keep refusing an empty destination here.
+        Some(TemplateDestination::Folder(folder))
+            if state.target.is_none() || !folder.is_empty() =>
+        {
+            (folder, None)
+        }
         Some(TemplateDestination::Github(repo)) if spawn => {
             return Err(invalid(format!(
                 "farhelm spawn cannot create a managed checkout of {repo}; \

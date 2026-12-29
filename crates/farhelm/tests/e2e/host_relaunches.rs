@@ -1528,7 +1528,7 @@ async fn assert_the_restarted_agent_is_found(restored: RestoredBackup) {
             .downcast_ref::<SupervisorError>()
             .expect("classified")
             .kind(),
-        ErrorKind::Conflict,
+        ErrorKind::RestartNeedsStopConsent,
         "{refused:#}"
     );
     assert_eq!(host_process(&newest_socket), Some(newest_pid));
@@ -1570,8 +1570,8 @@ async fn assert_the_restarted_agent_is_found(restored: RestoredBackup) {
 /// session restarted and the copy put back, the next supervisor holds the
 /// same host process at the same socket, with the terminal's history, and has
 /// started no agent; the session lists as running with no annotation; a
-/// Restart without consent is refused as a conflict and leaves the agent
-/// alone; and one with consent succeeds the first time. The same with a
+/// Restart without consent returns `RestartNeedsStopConsent` and leaves
+/// the agent alone. One with consent succeeds the first time. The same with a
 /// backup two Restarts old, and with one that lists the session as ended.
 #[farhelm_testtrace::test]
 async fn an_agent_restarted_after_the_restored_backup_is_found() {

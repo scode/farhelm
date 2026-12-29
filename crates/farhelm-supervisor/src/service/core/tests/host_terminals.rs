@@ -8287,7 +8287,7 @@ async fn a_terminal_restart_names_the_damaged_record_and_both_delete_routes() {
 /// program running and the session reading as working, and a second
 /// stand-in host tagged as its generation-1 agent, named by a launch record
 /// whose first stage has ended, with its program running: a Restart without
-/// consent fails as a conflict, and both programs still run.
+/// consent returns `RestartNeedsStopConsent` and both programs still run.
 #[farhelm_testtrace::test(flavor = "multi_thread")]
 async fn a_restart_without_consent_touches_no_program_of_a_working_host_agent() {
     let state = StateDir::new();
@@ -8314,7 +8314,11 @@ async fn a_restart_without_consent_touches_no_program_of_a_working_host_agent() 
         .restart_session(&session.id, false, None, None)
         .await
         .expect_err("a working agent is not restarted without consent");
-    assert_eq!(error_kind(&refused), ErrorKind::Conflict, "{refused:#}");
+    assert_eq!(
+        error_kind(&refused),
+        ErrorKind::RestartNeedsStopConsent,
+        "{refused:#}"
+    );
     assert!(
         runs(session.current_host.child_pid()),
         "the working agent's program still runs"
@@ -8338,7 +8342,7 @@ async fn a_restart_without_consent_touches_no_program_of_a_working_host_agent() 
 /// reading idle, whose earlier launch record names a first stage that
 /// still runs; while the settle waits for that first stage (its waiting
 /// seam), the session's reading turns to working and the first stage ends;
-/// the Restart without consent fails as a conflict, the seam fired, and
+/// the Restart returns `RestartNeedsStopConsent`, the seam fired, and
 /// both programs still run.
 #[farhelm_testtrace::test(flavor = "multi_thread")]
 async fn a_restart_asks_again_for_consent_after_settling_earlier_starts() {
@@ -8391,7 +8395,11 @@ async fn a_restart_asks_again_for_consent_after_settling_earlier_starts() {
         waited.load(std::sync::atomic::Ordering::SeqCst),
         "premise: the settle waited for the first stage"
     );
-    assert_eq!(error_kind(&refused), ErrorKind::Conflict, "{refused:#}");
+    assert_eq!(
+        error_kind(&refused),
+        ErrorKind::RestartNeedsStopConsent,
+        "{refused:#}"
+    );
     assert!(
         runs(session.current_host.child_pid()),
         "the working agent's program still runs"
