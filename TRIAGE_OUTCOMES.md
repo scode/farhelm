@@ -170,23 +170,6 @@
   kills. Update R-JGQCF / R-BYFGV and add tests for both successful and failed Stops.
 - Execution: planned in `plans/queue/idle-chat-stop-reject-message.md`
 
-## trailing-repeated-primary-screen-redraws-across.md
-
-- Outcome: `fix spec+code`
-- Assessment: Confirmed on main (`2f226eacb`) by reading
-  `vendor/alacritty_terminal/src/grid/resize.rs:28-55, 141-152, 365-424`,
-  `crates/farhelm-terminal-emulator/src/snapshot/mod.rs:686-692`, and `emulator.rs:134-141`, not run live. Live resizing
-  passes `usize::MAX` (leaving live memory unbounded on repeated zero-scroll full-screen redraws + resizes), while
-  checkpoint restore caps resize surplus at 1,000,000 cells. Bucket: `highest` (borderline `high`/`other`).
-- Decision: Maintainer chose "Apply the same 1-million-character resize-surplus cap live too" (`fix spec+code`) on
-  2026-12-28. Update `CONTRACT/session-view.md` R-KXZG3 and `crates/farhelm-terminal-emulator/CONTRACT.md` R-GW0RR /
-  R-B1E1E.
-- Completion criteria: Cap resize-kept scrollback surplus at 1,000,000 cells during live resizing in
-  `vendor/alacritty_terminal/src/grid/resize.rs` (updating its patch file under `vendor/`), matching recovery and viewer
-  bounds and setting the trimmed-history notice if ever exceeded, without losing history on ordinary resizing or a
-  single full-screen resize at max geometry. Update the spec rules and add tests.
-- Execution: planned in `plans/queue/resize-scrollback-surplus.md`
-
 ## trailing-reboot-during-catch-up-loses.md
 
 - Outcome: `fix code`

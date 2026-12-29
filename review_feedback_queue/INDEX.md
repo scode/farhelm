@@ -30,10 +30,6 @@ consequences.
 - [`trailing-guarded-desktop-stop-accept-turn.md`](trailing-guarded-desktop-stop-accept-turn.md) — Stopping an idle
   direct agent without confirming work can end a prompt the session accepts while Stop is pending.
 
-- [`trailing-repeated-primary-screen-redraws-across.md`](trailing-repeated-primary-screen-redraws-across.md) — Older
-  output kept during resizing can disappear on supervisor restart even when the entire checkpoint fits and no output
-  scrolled.
-
 - [`trailing-cancelling-quit-tunnel-warning-expires.md`](trailing-cancelling-quit-tunnel-warning-expires.md) — When an
   approval expires behind the Quit question, cancelling Quit can leave the next Enter on Discard for a kept recording.
 
@@ -5498,9 +5494,6 @@ consequences.
 
 - [`trailing-rtl-test-lacks-glyphs-scripts.md`](trailing-rtl-test-lacks-glyphs-scripts.md) — The table test can catch
   changes to line breaks, but cannot check wrapping with actual Hebrew or Arabic letters.
-
-- [`trailing-repeated-redraws-during-resizing-make.md`](trailing-repeated-redraws-during-resizing-make.md) — After
-  enough width changes with in-place redraws, the oldest retained output can be missing even on a fresh attachment.
 
 - [`trailing-backward-clock-step-give-newer.md`](trailing-backward-clock-step-give-newer.md) — After a supervisor
   restart with a temporarily unavailable shell and a backward clock adjustment, a newly opened tab can keep the original

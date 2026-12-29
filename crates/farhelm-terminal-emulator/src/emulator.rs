@@ -110,7 +110,8 @@ fn config(scrollback_lines: usize) -> Config {
 
 impl Emulator {
     /// A terminal host budgets logical content. Resizing can temporarily move part of a full
-    /// screen into an already full history, so only a scroll caused by output enforces the limit.
+    /// screen into an already full history. Allow one screen at the largest supported
+    /// size until output scrolls again.
     /// The primary grid owns the accounting even when a full-screen application hides it.
     pub fn with_content_budget(size: Size, lines: usize) -> Self {
         let mut emulator = Self::new(size, lines);
@@ -135,8 +136,16 @@ impl Emulator {
             // A previous viewport can contribute at most 1,000 rows of 1,000 cells
             // at the grid protocol's largest geometry. Never give an untrusted
             // checkpoint unlimited credit for blank lines that could later widen.
-            let surplus = if resized { 1_000_000 } else { 0 };
-            primary.set_history_budget(lines.saturating_mul(ORDINARY), ORDINARY, surplus, evicted);
+            // Apply the same cap live so recovery need not trim that surplus.
+            const RESIZE_SURPLUS: usize = 1_000_000;
+            let initial_surplus = if resized { RESIZE_SURPLUS } else { 0 };
+            primary.set_history_budget(
+                lines.saturating_mul(ORDINARY),
+                ORDINARY,
+                initial_surplus,
+                RESIZE_SURPLUS,
+                evicted,
+            );
         }
     }
 
@@ -380,7 +389,7 @@ impl Emulator {
 
     /// How much of the checkpoint countdown is left. Narrow rows can use up
     /// the count while the oldest line still fits. Keep the last tick until
-    /// actual output displaces it, even across another checkpoint.
+    /// output or the resize surplus cap displaces it, even across another checkpoint.
     pub fn trim_remaining(&self) -> Option<u64> {
         let primary = self.primary_grid();
         let mark = self.trimmed?;

@@ -547,8 +547,8 @@ records" after the records).
   Neither decreases. Both fields are skipped by serde and left out of `PartialEq`.
 - Why Farhelm needs it: the grid stream sends scrollback to viewers as appended ranges.
 - Upstream code: `alacritty_terminal/src/grid/mod.rs`, `Grid::scroll_up` and `Grid::clear_history`.
-- Patch hunks (`alacritty_terminal`): `grid/mod.rs` `@@ -135,6 +198,30 @@`, `@@ -147,9 +234,99 @@`,
-  `@@ -270,6 +447,11 @@`, `@@ -381,6 +577,15 @@`. The tests in `term/mod.rs` `@@ -3299,4 +3835,1087 @@`.
+- Patch hunks (`alacritty_terminal`): `grid/mod.rs` `@@ -135,6 +200,30 @@`, `@@ -147,9 +236,106 @@`,
+  `@@ -270,6 +456,11 @@`, `@@ -381,6 +586,15 @@`. The tests in `term/mod.rs` `@@ -3299,4 +3835,1087 @@`.
 - Tests: `term::tests::history_counters`, `term::tests::history_counters_clear_and_reset` (vendored).
 - Upstream status: not yet reported. Upstreamable as is: additive. Checked against alacritty `aecf0f6` on 2026-11-03:
   still missing.
@@ -590,7 +590,7 @@ records" after the records).
   its spacer loses its spacer flag, so the reflow advances.
 - Why Farhelm needs it: a viewer can resize a terminal to one column while it shows wide text.
 - Upstream code: `alacritty_terminal/src/grid/resize.rs`, `Grid::shrink_columns`.
-- Patch hunks (`alacritty_terminal`): `grid/resize.rs` `@@ -280,12 +315,29 @@`; the test in `term/mod.rs`
+- Patch hunks (`alacritty_terminal`): `grid/resize.rs` `@@ -280,12 +319,29 @@`; the test in `term/mod.rs`
   `@@ -3299,4 +3835,1087 @@`, shared with the previous record.
 - Tests: `term::tests::a_one_column_grid_drops_wide_characters` (vendored, its resize half, on a timed thread);
   `resizing_to_one_column_with_wide_characters` and `narrow_terminals_survive_any_output` (`tests/narrow.rs`, each
@@ -1138,8 +1138,10 @@ the first line. The supervisor opts the primary grid into a content budget so a 
 `Grid::set_history_budget` charges a logical line for its cells, with a minimum of 200 even for a blank line. A wrapped
 row counts in full except for padding before a wide character. A final row counts through its last occupied cell. The
 supervisor allows 2,400,000 cells. Each scroll updates the two ends of a queue of line lengths and removes the oldest
-display rows needed to fit. A resize rebuilds the lengths without evicting anything. Rows release spare capacity after
-splitting or joining so the grid doesn't keep the allocations for earlier widths.
+display rows needed to fit. A resize rebuilds the lengths and allows up to 1,000,000 extra cells, enough for one screen
+at the largest supported size. Repeated redraws between resizes can move more than that into history without scrolling.
+The grid then drops the oldest rows until the surplus fits. Rows release spare capacity after splitting or joining so
+the grid doesn't keep the allocations for earlier widths.
 
 Version 1 checkpoints pay the new limit on upgrade. Version 2 can also hold content moved from the screen during a
 resize. The reader allows up to one maximum viewport for that surplus until the next output scroll.
@@ -1157,9 +1159,9 @@ limit. Discarding all of them could force the very next scroll to allocate anoth
 The supervisor opts into this policy. See the emulator's `tests/history.rs`, `tests/snapshot.rs` and `tests/memory.rs`.
 The patch shares the counter fields, initialization and clear hunks above. Remaining hunks follow.
 
-- `grid/mod.rs` `@@ -19,6 +23,65 @@`, `@@ -293,6 +475,18 @@`, `@@ -302,6 +496,8 @@`.
-- `grid/resize.rs` `@@ -19,6 +22,12 @@`, `@@ -26,13 +35,24 @@`, `@@ -98,7 +118,8 @@`, `@@ -128,6 +149,10 @@`,
-  `@@ -206,6 +231,9 @@`, `@@ -232,6 +260,10 @@`, `@@ -242,7 +274,8 @@`, `@@ -256,6 +289,8 @@`, `@@ -280,12 +315,29 @@`
+- `grid/mod.rs` `@@ -19,6 +23,67 @@`, `@@ -293,6 +484,18 @@`, `@@ -302,6 +505,8 @@`.
+- `grid/resize.rs` `@@ -19,6 +22,12 @@`, `@@ -26,13 +35,28 @@`, `@@ -98,7 +122,8 @@`, `@@ -128,6 +153,10 @@`,
+  `@@ -206,6 +235,9 @@`, `@@ -232,6 +264,10 @@`, `@@ -242,7 +278,8 @@`, `@@ -256,6 +293,8 @@`, `@@ -280,12 +319,29 @@`
   (before the one-column fix).
 - `grid/row.rs` `@@ -17,7 +20,9 @@`, `@@ -55,6 +60,33 @@`, `@@ -62,6 +94,15 @@` (reserve after the row growth fix),
   `@@ -78,6 +119,9 @@`, `@@ -139,6 +183,8 @@`, `@@ -195,6 +241,10 @@`.

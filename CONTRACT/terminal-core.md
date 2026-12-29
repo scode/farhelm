@@ -114,9 +114,9 @@ bar, the replay floor) the session-view part; Restart's terminal the sessions-re
 - R-DQE5Y: Scrollback stays while a full-screen program shows and after it exits, but cannot be scrolled to while a
   running program shows its full-screen display; how the program ended shows below the last row; otherwise every
   retained line and the lost-output notice can be scrolled to.
-- R-1Q9ZE: Changing width, height or font size alone never evicts history, including in hidden tabs. Show when new
-  output displaces older content. When an append cannot show a change, resend all retained history once it settles, not
-  at every step of a resize drag.
+- R-1Q9ZE: Ordinary width, height or font size changes preserve history even in hidden tabs, up to the 1,000,000-cell
+  surplus cap (R-KXZG3). Show when output or that cap displaces older content. When an append cannot show a change,
+  resend all retained history once it settles, not at every step of a resize drag.
 
 **Gaps in a terminal's output**
 
@@ -535,6 +535,8 @@ or lines the viewer was still owed fell off the scrollback's far end. A window d
 scrollback once, or for a long drag once during it and once when it stops.
 
 enforced_by: test:crates/farhelm-supervisor/src/grid_output/tests.rs::a_resize_preserves_history_across_reattachment,
+test:crates/farhelm-supervisor/src/grid_output/tests.rs::clearing_a_blank_screen_keeps_resize_history,
+test:crates/farhelm-terminal-emulator/tests/snapshot.rs::redraws_hit_the_live_limit_before_a_full_checkpoint,
 test:crates/farhelm-supervisor/src/grid_output/tests.rs::a_partial_append_drops_only_the_evicted_prefix,
 test:crates/farhelm-supervisor/src/service/grid_stream/tests.rs::a_resize_drag_resets_history_once_it_settles,
 test:crates/farhelm-supervisor/src/service/grid_stream/tests.rs::eviction_at_the_cap_resets_the_viewers_history,

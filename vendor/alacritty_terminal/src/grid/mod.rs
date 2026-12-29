@@ -29,6 +29,8 @@ use self::storage::Storage;
 #[derive(Clone, Debug, Default)]
 struct HistoryBudget {
     limit: usize,
+    /// Extra cells a resize can move into history before it must drop old rows.
+    resize_surplus: usize,
     minimum: usize,
     used: usize,
     /// (cells, rows). A blank final row contributes no cells but still ends a wrap.
@@ -281,14 +283,21 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
     }
 
     /// Farhelm patch: opt into a content limit instead of a fixed number of display rows.
-    /// A restored old grid needs an immediate cut. A new checkpoint can contain extra rows
-    /// moved out of the viewport by resizing, which stay until output next scrolls.
-    pub fn set_history_budget(&mut self, limit: usize, minimum: usize, surplus: usize, evicted: bool) {
+    /// The caller chooses the allowance for existing rows separately from
+    /// the allowance for later resizes (R-GW0RR).
+    pub fn set_history_budget(
+        &mut self,
+        limit: usize,
+        minimum: usize,
+        initial_surplus: usize,
+        resize_surplus: usize,
+        evicted: bool,
+    ) {
         assert!(minimum > 0 && limit >= minimum);
         self.compact_replay = false;
         self.max_scroll_limit = i32::MAX as usize;
-        let budget = HistoryBudget { limit, minimum, evicted, ..Default::default() };
-        self.account_history(budget, self.history_size(), limit.saturating_add(surplus));
+        let budget = HistoryBudget { limit, minimum, resize_surplus, evicted, ..Default::default() };
+        self.account_history(budget, self.history_size(), limit.saturating_add(initial_surplus));
     }
 
     /// Farhelm patch: history may be compact and already sent to the viewer.

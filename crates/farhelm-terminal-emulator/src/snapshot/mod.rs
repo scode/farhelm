@@ -58,9 +58,10 @@
 //!    history is then marked trimmed: [`Emulator::history_trimmed`] says so
 //!    after a restore, so that the viewer can tell the user history was
 //!    trimmed, until new rows cover both the configured allowance and the
-//!    number of rows held at the cut. In a budgeted terminal, output must
-//!    also have displaced history since that cut. The blob carries the
-//!    remaining count across restores. Clearing history ends the mark.
+//!    number of rows held at the cut. In a budgeted terminal, output or the
+//!    resize surplus cap must also have displaced history since that cut. The
+//!    blob carries the remaining count across restores. Clearing history ends
+//!    the mark.
 //! 3. With no history left either, the screens' contents, keeping as many
 //!    titles as then fit, marked ([`Restored::screens_dropped`]): the
 //!    supervisor then asks the program to redraw, as after a gap in the
