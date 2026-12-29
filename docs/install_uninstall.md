@@ -54,19 +54,22 @@ with an up-arrow in front of it, and its hover says which version is installed. 
 update** to quit Farhelm and open it again on the new version (your sessions keep running), or **what's new** to see the
 release notes; quitting and reopening Farhelm any other way finishes the update too. To check right away, choose **check
 for updates** in the `?` menu or **update** in the menu of the **local (this machine)** host. When no update is waiting,
-selecting the version number also checks; its hover then says how the check went. An automatic install failure shows
-**check failed** beside the version immediately, with the reason in its hover. If the app cannot check which release is
-latest, that notice appears only after automatic checks have failed for at least three days; finding the latest release
-successfully ends that streak. Failed automatic work is logged and tried again at the next check, without changing the
-daily schedule. To stop the automatic checks and installs, untick **install updates automatically** in the settings
-dialog (the gear at the foot of the navigation rail). This also stops an update whose installer has not started yet,
-unless you have asked for a check meanwhile; an installer that has already started finishes, including its download of
-the new version. The running app also pauses automatic checks and installs if it cannot read the saved setting. You can
-still check on demand or run the installer yourself. With automatic updates on, a version you pinned with
-`FARHELM_VERSION` that is older than the latest stable release is replaced by it at the next automatic check, which
-includes the one at startup. This applies only to the app installed at `~/Applications/Farhelm.app`; a build from main
-never updates itself. If you move the app out of `~/Applications` while it runs, a check you ask for fails and says that
-this copy can't be updated.
+selecting the version number also checks. Hover over it to see how the check went. You can also choose **Check for
+updates** in **Settings → App**. While Farhelm still reports the result, you can see it and any recovery steps under
+**Version** there, even after the result disappears from the sidebar.
+
+An automatic install failure shows **check failed** beside the version immediately, with the reason in its hover. If the
+app cannot check which release is latest, that notice appears only after automatic checks have failed for at least three
+days; finding the latest release successfully ends that streak. Failed automatic work is logged and tried again at the
+next check, without changing the daily schedule. To stop the automatic checks and installs, untick **install updates
+automatically** in the settings dialog (the gear at the foot of the navigation rail). This also stops an update whose
+installer has not started yet, unless you have asked for a check meanwhile; an installer that has already started
+finishes, including its download of the new version. The running app also pauses automatic checks and installs if it
+cannot read the saved setting. You can still check on demand or run the installer yourself. With automatic updates on, a
+version you pinned with `FARHELM_VERSION` that is older than the latest stable release is replaced by it at the next
+automatic check, which includes the one at startup. This applies only to the app installed at
+`~/Applications/Farhelm.app`; a build from main never updates itself. If you move the app out of `~/Applications` while
+it runs, a check you ask for fails and says that this copy can't be updated.
 
 Farhelm keeps drafts in its prompt box, first messages you edit in the launcher and partial answers to agents' questions
 in memory only. If **Restart to update**, the app menu’s **Quit Farhelm** (Cmd+Q) or closing the main window would

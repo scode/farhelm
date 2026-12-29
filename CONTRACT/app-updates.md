@@ -106,11 +106,11 @@ the installer itself promises is in the updater-installer shared contract and th
 - R-38TP3: A user-started or user-joined check spins the refresh glyph with Checking…, then Installing…; with no glyph
   while an update waits, a separate spinner shows progress.
 - R-2NWB4: The Settings Check for updates button shows Checking… or Installing… while progress is reported and cannot be
-  activated until it ends.
-- R-M0TFZ: Up to date shows for about five seconds; Check failed has a warning look and stays until the next check
-  starts or the user clicks it, with the reason in the hover (exceptions in detail).
+  activated until it ends. A line under the version shows the updater's current outcome or warning (cases in detail).
+- R-M0TFZ: Beside the version, Up to date shows for about five seconds; Check failed has a warning look and stays until
+  the next check starts or the user clicks it, with the reason in the hover (exceptions in detail).
 - R-C5R6A: An automatically shown failure (or a user failure replacing it) stays until a check succeeds, a newer version
-  is installed, or the user dismisses it (more in detail).
+  is installed, or the user dismisses it beside the version (more in detail).
 - R-ZD7S5: An installed update takes over with the red readout; an up-to-date answer while an update waits shows nothing
   beside it; a failure to restart into an update stays in the hover only.
 - R-CN3TN: Inline update progress and outcomes are announced to screen readers; spinners stop moving under reduced
@@ -455,8 +455,8 @@ test:crates/gui/farhelm-gui/src/sidebar/tests.rs::the_header_shows_the_wordmark_
 
 The local host row's Update (R-TSR6T in the hosts-ui part) and both Check for updates commands still check while an
 unwithdrawn update waits. Selecting the version checks when it is a check button (R-VA304). The update pill opens its
-menu (R-R5MY8). The result appears beside the version in the sidebar. A check installs a newer unwithdrawn release if
-there is one, unless a withdrawn update waits (R-DCHSH).
+menu (R-R5MY8). The result appears beside the version in the sidebar and under the version in Settings → App (R-2NWB4).
+A check installs a newer unwithdrawn release if there is one, unless a withdrawn update waits (R-DCHSH).
 
 Accepted: a third version can then replace a folder, because the user asked; with the default state directory the
 running version's record still protects the version that is running.
@@ -477,24 +477,33 @@ test:crates/gui/farhelm-gui/src/update_readout/view/tests.rs::a_visible_check_sp
 test:crates/gui/farhelm-gui/src/update_readout/view/tests.rs::a_waiting_update_shows_progress_with_its_own_spinner,
 test:crates/farhelm-desktop/src/updater.rs::a_request_during_an_automatic_run_joins_it
 
-### R-2NWB4: The Settings button while a check runs
+### R-2NWB4: Update progress and results in Settings
+
+The line comes from the same updater state as the sidebar's readout: up to date, a failed check with its reason, an
+update waiting for a restart, or the reinstall, interrupted-install or withdrawal warning. The sidebar's expiry and
+dismissal do not hide it. It offers no restart of its own, and there is no line when there is nothing to report.
 
 enforced_by:
-test:crates/gui/farhelm-gui/src/settings/tests.rs::app_version_checks_once_and_follows_the_updaters_busy_state
+test:crates/gui/farhelm-gui/src/settings/tests.rs::app_version_checks_once_and_follows_the_updaters_busy_state,
+test:crates/gui/farhelm-gui/src/settings/tests.rs::app_reports_a_waiting_update_alongside_a_check_failure,
+test:crates/gui/farhelm-gui/src/settings/tests.rs::app_keeps_the_warning_after_the_outcome,
+test:crates/gui/farhelm-gui/src/settings/tests.rs::app_keeps_results_after_sidebar_expiry_and_dismissal
 
 ### R-M0TFZ: Up to date and Check failed
 
-Both show beside the version. Exceptions: an automatically shown failure stays longer (R-C5R6A); an up-to-date answer
-yields to a waiting update, and a failed restart has no inline outcome (R-ZD7S5).
+Settings → App keeps both for as long as the updater reports them, except that a waiting update replaces Up to date
+there too (R-2NWB4). Exceptions beside the version: an automatically shown failure stays longer (R-C5R6A); an up-to-date
+answer yields to a waiting update, and a failed restart has no outcome beside the version (R-ZD7S5).
 
 enforced_by: test:crates/gui/farhelm-gui/src/update_readout/view/tests.rs::up_to_date_shows_for_five_seconds,
 test:crates/gui/farhelm-gui/src/update_readout/view/tests.rs::check_failed_stays_until_dismissed_or_the_next_check
 
 ### R-C5R6A: An automatic failure stays
 
-A newer version installed by any route counts. Later unsuccessful work does not silently clear it. A user's check takes
-precedence with its progress and outcome. After dismissal, a later automatic failure shows again only if it qualifies
-under the same rules. Selecting the version retries.
+A newer version installed by any route counts. Later unsuccessful work does not silently clear it. Dismissing it hides
+it only beside the version; Settings → App still shows it (R-2NWB4). A user's check takes precedence with its progress
+and outcome. After dismissal, a later automatic failure shows again only if it qualifies under the same rules. Selecting
+the version retries.
 
 enforced_by:
 test:crates/farhelm-desktop/src/updater.rs::automatic_notice_survives_failed_runs_and_dismissal_until_a_new_qualifying_failure,

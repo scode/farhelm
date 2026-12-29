@@ -2025,10 +2025,11 @@ fn app_is_listed_under_general_while_the_desktop_updater_runs(cx: &mut TestAppCo
 }
 
 /// A publishing updater redraws the version row in an already-open App section. The check retains focus during
-/// progress, so a repeat keypress neither starts another check nor presses the automatic-updates switch.
+/// progress, so a repeat keypress neither starts another check nor presses the automatic-updates switch. Its
+/// result belongs under Version and says when it applied, since automatic checks can be off indefinitely.
 #[gpui::test]
 fn app_version_checks_once_and_follows_the_updaters_busy_state(cx: &mut TestAppContext) {
-    use super::app::{CHECK_ID, VERSION_ID};
+    use super::app::{CHECK_ID, OUTCOME_ID, VERSION_ID};
     use crate::desktop::updates::fake::readout_saying;
     use crate::update_readout::Activity;
 
@@ -2042,6 +2043,7 @@ fn app_version_checks_once_and_follows_the_updaters_busy_state(cx: &mut TestAppC
         Some(farhelm_proto::BUILD_VERSION)
     );
     assert_eq!(label(cx, CHECK_ID).as_deref(), Some("Check for updates"));
+    assert_eq!(label(cx, OUTCOME_ID), None);
     click(cx, CHECK_ID);
     assert_eq!(seen.checks.get(), 1);
     reach(cx, CHECK_ID);
@@ -2069,6 +2071,7 @@ fn app_version_checks_once_and_follows_the_updaters_busy_state(cx: &mut TestAppC
             check_in_frame(cx),
             Some((Some(expected.into()), true, false))
         );
+        assert_eq!(label(cx, OUTCOME_ID), None);
         keys(cx, "space");
         click(cx, CHECK_ID);
         assert_eq!(seen.checks.get(), 1, "{expected} refuses another check");
@@ -2083,8 +2086,216 @@ fn app_version_checks_once_and_follows_the_updaters_busy_state(cx: &mut TestAppC
         check_in_frame(cx),
         Some((Some("Check for updates".into()), true, true))
     );
+    assert_eq!(
+        label(cx, OUTCOME_ID).as_deref(),
+        Some("Up to date at the last check (Farhelm 1.2.3).")
+    );
+    assert!(bounds(cx, OUTCOME_ID).top() >= bounds(cx, VERSION_ID).bottom());
+    assert!(frame(cx).iter().any(|node| {
+        node.element_id.as_deref() == Some(OUTCOME_ID) && node.role == Some(Role::Status)
+    }));
     click(cx, CHECK_ID);
     assert_eq!(seen.checks.get(), 2);
+}
+
+/// A waiting update can outlive a failed check or restart. Keep the check failure and explain
+/// how to finish the update from outside Settings. Only the sidebar describes a failed restart.
+#[gpui::test]
+fn app_reports_a_waiting_update_alongside_a_check_failure(cx: &mut TestAppContext) {
+    use super::app::OUTCOME_ID;
+    use crate::desktop::updates::fake::readout_saying;
+    use crate::update_readout::Activity;
+
+    let (_helm, cx, _gear) = open_rail(cx, &Preferences::default());
+    let (feed, _) = keep_updater(cx, false, &Rc::default(), &Rc::default());
+    open_settings(cx);
+    click_section(cx, Section::App);
+    for activity in [
+        Activity::Idle,
+        Activity::UpToDate("1.2.3".into()),
+        Activity::RestartFailed,
+        Activity::Failed("offline.".into()),
+    ] {
+        let mut readout = readout_saying("Click to restart and update, or see what's new.");
+        readout.update_ready = true;
+        readout.activity = activity.clone();
+        feed.publish(Some(readout));
+        settle(cx);
+        let words = label(cx, OUTCOME_ID).unwrap();
+        assert!(
+            words.contains("installed and waiting for a restart"),
+            "{words}"
+        );
+        assert!(words.contains("Close Settings"), "{words}");
+        assert!(words.contains("quit and reopen Farhelm"), "{words}");
+        assert!(
+            !words.contains("Click to restart") && !words.contains("Up to date"),
+            "{words}"
+        );
+        assert_eq!(
+            words.contains("The update check failed: offline."),
+            matches!(activity, Activity::Failed(_))
+        );
+        assert!(!words.contains("could not restart"), "{words}");
+    }
+    let mut readout = readout_saying("Farhelm could not restart itself.");
+    readout.activity = Activity::RestartFailed;
+    feed.publish(Some(readout));
+    settle(cx);
+    assert_eq!(label(cx, OUTCOME_ID), None);
+}
+
+/// The warning is independent of progress and can include an advisory reason. Escaping twice
+/// would obscure that reason. Reusing the hover would repeat failures and add sidebar instructions.
+/// Omit the check's explanation only while the warning supplies the same cause and remedy.
+#[gpui::test]
+fn app_keeps_the_warning_after_the_outcome(cx: &mut TestAppContext) {
+    use super::app::OUTCOME_ID;
+    use crate::desktop::updates::fake::readout_saying;
+    use crate::update_readout::{Activity, REINSTALL_COMMAND};
+
+    let (_helm, cx, _gear) = open_rail(cx, &Preferences::default());
+    let (feed, _) = keep_updater(cx, true, &Rc::default(), &Rc::default());
+    open_settings(cx);
+    click_section(cx, Section::App);
+    let mut readout = readout_saying("Click to restart and update, or see what's new.");
+    readout.withdrawn = true;
+    readout.warning = Some("Farhelm 1.0.0 was withdrawn: bad\u{202e}build.".into());
+    let warning = "Farhelm 1.0.0 was withdrawn: bad<U+202E>build.";
+    for activity in [Activity::Idle, Activity::Checking] {
+        readout.activity = activity;
+        feed.publish(Some(readout.clone()));
+        settle(cx);
+        assert_eq!(label(cx, OUTCOME_ID).as_deref(), Some(warning));
+    }
+    readout.activity = Activity::Idle;
+    readout.update_ready = true;
+    feed.publish(Some(readout.clone()));
+    settle(cx);
+    let words = label(cx, OUTCOME_ID).unwrap();
+    assert!(
+        words.contains("waiting for a restart") && words.ends_with(warning),
+        "{words}"
+    );
+    assert!(!words.contains("Click to restart"), "{words}");
+
+    readout.update_ready = false;
+    readout.withdrawn = false;
+    readout.needs_reinstall = true;
+    readout.activity = Activity::Failed("bad\u{202e}signature.".into());
+    readout.tooltip = "The update check failed: bad\u{202e}signature.".into();
+    readout.warning = Some(format!("Reinstall with {REINSTALL_COMMAND}"));
+    feed.publish(Some(readout));
+    settle(cx);
+    let expected = format!(
+        "The update check failed: bad<U+202E>signature. Reinstall with {REINSTALL_COMMAND}"
+    );
+    let node = frame(cx)
+        .into_iter()
+        .find(|node| node.element_id.as_deref() == Some(OUTCOME_ID))
+        .unwrap();
+    assert_eq!(node.role, Some(Role::Alert));
+    assert_eq!(test_support::spoken(&node), Some(expected.as_str()));
+    assert!(painted(cx).contains("bad<U+202E>signature"));
+
+    for (failure, warning, ready) in [
+        (
+            "a previous Farhelm install didn't finish — run the installer again",
+            "A previous Farhelm install didn't finish. Run the installer again.",
+            true,
+        ),
+        (
+            "the installed update (Farhelm 1.1.0) was withdrawn — reinstall manually before restarting",
+            "The installed update (Farhelm 1.1.0) was withdrawn. Reinstall manually before restarting.",
+            false,
+        ),
+    ] {
+        let mut readout = readout_saying(failure);
+        readout.activity = Activity::Failed(failure.into());
+        readout.update_ready = ready;
+        readout.needs_reinstall = ready;
+        readout.withdrawn = !ready;
+        readout.warning = Some(warning.into());
+        readout.warning_covers_failure = true;
+        feed.publish(Some(readout.clone()));
+        settle(cx);
+        let words = label(cx, OUTCOME_ID).unwrap();
+        assert!(words.starts_with("The update check failed. "), "{words}");
+        assert!(
+            !words.contains(failure) && words.ends_with(warning),
+            "{words}"
+        );
+        assert_eq!(words.contains("waiting for a restart"), ready);
+
+        // The same warning can still be up when a different check fails.
+        readout.activity = Activity::Failed("offline".into());
+        readout.warning_covers_failure = false;
+        feed.publish(Some(readout));
+        settle(cx);
+        let words = label(cx, OUTCOME_ID).unwrap();
+        assert!(
+            words.starts_with("The update check failed: offline. "),
+            "{words}"
+        );
+        assert!(words.ends_with(warning), "{words}");
+    }
+}
+
+/// Exercise both displays on the same feed. A check's answer should still be available
+/// when the user opens Settings after the success expired or they dismissed a failure.
+#[gpui::test]
+fn app_keeps_results_after_sidebar_expiry_and_dismissal(cx: &mut TestAppContext) {
+    use super::app::OUTCOME_ID;
+    use crate::desktop::updates::{self, fake::readout_saying};
+    use crate::update_readout::{Activity, view::UP_TO_DATE_FOR};
+
+    // The small Rail fixture has no version readout. Install the updater before
+    // opening MainView so the real sidebar sees the same publications as Settings.
+    let (mut helm, _connection) = started(cx);
+    let feed = Rc::default();
+    let host = fake_host(&feed, &Rc::default(), false);
+    cx.update(|cx| updates::keep(Some(host), cx));
+    helm.connect(vec![
+        preferences_state(&Preferences::default()),
+        test_support::sessions(&[]),
+    ]);
+    cx.run_until_parked();
+    let (_, cx) = test_support::open_view(cx, MainView::new);
+    cx.simulate_resize(size(px(1600.), px(1000.)));
+    settle(cx);
+    let mut readout = readout_saying("Up to date");
+    readout.activity = Activity::UpToDate("1.2.3".into());
+    feed.publish(Some(readout));
+    settle(cx);
+    assert_eq!(
+        label(cx, "app-update-status").as_deref(),
+        Some("Up to date")
+    );
+    test_support::advance(cx, UP_TO_DATE_FOR);
+    assert_eq!(label(cx, "app-update-status"), None);
+    click(cx, "app-settings-toggle");
+    click_section(cx, Section::App);
+    assert_eq!(
+        label(cx, OUTCOME_ID).as_deref(),
+        Some("Up to date at the last check (Farhelm 1.2.3).")
+    );
+    keys(cx, "escape");
+    assert!(!any_open(cx));
+
+    let mut readout = readout_saying("Check failed");
+    readout.activity = Activity::Failed("offline".into());
+    readout.notice_id = 1;
+    feed.publish(Some(readout));
+    settle(cx);
+    assert!(label(cx, "app-update-failure").is_some());
+    click(cx, "app-update-failure");
+    assert_eq!(label(cx, "app-update-failure"), None);
+    click(cx, "app-settings-toggle");
+    click_section(cx, Section::App);
+    assert_eq!(
+        label(cx, OUTCOME_ID).as_deref(),
+        Some("The update check failed: offline.")
+    );
 }
 
 /// The App switch reads the helm choice and writes the running version with it. This lets re-enabling defer
