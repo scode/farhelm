@@ -17,3 +17,4 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`credential-copy-cleanup`](reports/credential-copy-cleanup.report.md) landed 2026-12-29 in #7215, #7225, #7228: Don't leave copies of sign-ins and tokens behind after an interrupted upload, a failed export or a removal.
 - [`chat-sessions-after-failures`](reports/chat-sessions-after-failures.report.md) landed 2026-12-29 in #7214, #7223: Don't lose a chat with unread output in a bulk Replace, or start a second agent when a create is repeated after a restore.
 - [`keep-replace-warnings-visible`](reports/keep-replace-warnings-visible.report.md) landed 2026-12-29 in #7212, #7213, #7226, #7230: Keep what a Replace would lose in view while its question is answered, and name the session a Replace is about.
+- [`prompt-setting-help`](reports/prompt-setting-help.report.md) landed 2026-12-29 in #7177, #7231, #7232, #7233: Choose Model, Effort and Permissions in the prompt strip and by command.
