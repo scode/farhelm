@@ -2968,6 +2968,7 @@ fn permission_choices_belong_to_one_live_offer() {
         summary: PermissionSummary::default(),
 
         restore_on_clear: None,
+        clear_unavailable: None,
         unavailable: None,
     };
     let mut change = PermissionChange {
@@ -3020,6 +3021,21 @@ fn permission_choices_belong_to_one_live_offer() {
     offer.pending.as_mut().unwrap().dispatched = true;
     assert!(!offer.permits(&change));
     offer.pending = None;
+    // Background work can hold back a choice but not a clear. The two reasons
+    // must stay independent in both directions.
+    let restore = PermissionChange {
+        target: PermissionTarget::RestoreOnClear,
+        ..change.clone()
+    };
+    change.target = PermissionTarget::Choose("b".into());
+    offer.restore_on_clear = Some(offer.choices[0].clone());
+    offer.unavailable = Some("background work".into());
+    assert!(offer.actionable() && offer.permits(&restore));
+    assert!(!offer.permits(&change));
+    offer.clear_unavailable = Some("a turn runs".into());
+    assert!(!offer.actionable() && !offer.permits(&restore));
+    offer.unavailable = None;
+    assert!(offer.permits(&change) && !offer.permits(&restore));
     offer.choices.push(offer.choices[0].clone());
     assert!(message(&offer).encode().is_err());
     let bytes = serde_json::to_vec(&message(&offer)).unwrap();

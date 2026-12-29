@@ -62,8 +62,8 @@ part; each harness's own status reading is in its harness part.
   permission modes.
 - R-X3YRS: A definite no-checks reading for Claude, Grok, Muse or Cursor or an unrestricted direct root report latches a
   warning. Distinguish observation, acceptance, possible bypass and missing evidence even on a YOLO launch.
-- R-P951M: Observed YOLO latches for the run. Restart, Replace and resume start a new run. Direct root evidence survives
-  supervisor recovery and clear.
+- R-P951M: Observed YOLO latches for the run. Restart, Replace and resume start a new run. A supervisor restart clears a
+  terminal agent's latch until new definite evidence. Direct root evidence survives supervisor recovery and clear.
 - R-SGT28: Status-line permission reading is advisory and best effort: a missed or late reading is outside the
   guarantee, and it cannot see allow rules, hooks or policy (accepted).
 - R-9K96Q: The observed permission mode is display only: host YOLO guards, spawned-session permission inheritance and
@@ -394,8 +394,8 @@ field are the supervisor's rules.
 For legacy inference a directly integrated agent has no status line to read: its protocol reports the mode, and a switch
 to an unrestricted mode during the run latches the same evidence for the rest of that run, as does a switch to one the
 user asked for that was still unanswered when output was lost (R-2G0T3) or when the user stopped waiting for it
-(R-HCKBW). Its hover and screen-reader text say the agent reported such a switch over its protocol, or was asked for one
-that Farhelm never received confirmation of, and keep the launch description.
+(R-HCKBW). Its hover and screen-reader text say only that the agent may have run without permission checks, since the
+old flag cannot say which case applies, and keep the launch description.
 
 For Codex (Farhelm), the opening reply or a root settings update reporting unrestricted access latches the warning even
 though it also fails a Guarded run (R-072SE). A child's update or an inability to verify Guarded alone gives no such

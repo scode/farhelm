@@ -249,9 +249,9 @@ impl Summary {
 /// choices it set explicitly before the permission (its model, effort and a retired container, as the launcher's
 /// recent setups name them, [`explicit_before_permissions`]), joined by ` · `. Any
 /// other launch names the program its recorded command line runs, in the monospace face. Append `YOLO observed` when
-/// the supervisor observed a mode without checks (the agent's status line, or a direct agent's protocol evidence: a
-/// reported switch, or one Farhelm never received confirmation of, R-3CZP5), even for a launch that was YOLO already:
-/// seeing a mode and choosing it are different facts. The launch facts before it stay, so a Guarded launch that
+/// the supervisor observed a mode without checks (the agent's status line, or a direct agent's reported switch), even
+/// for a launch that was YOLO already: seeing a mode and choosing it are different facts. A direct agent's unconfirmed
+/// switch, pending request or missing evidence gets its own words (R-X3YRS). The launch facts before it stay, so a Guarded launch that
 /// switched reads `… · Guarded · YOLO observed` for a direct agent. A terminal keeps the comma before the observation.
 /// The actions menu's header describes only the stored launch. This line is where the
 /// observation shows besides the shield.

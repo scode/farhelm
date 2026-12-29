@@ -31,7 +31,39 @@
           "id": "auto",
           "name": "Auto"
         }
-      ]
+      ],
+      "permissions": {
+        "binding": null,
+        "choices": [
+          {
+            "explanation": "Your permission rules still apply.",
+            "id": "default",
+            "name": "Default",
+            "risk": "restricted"
+          },
+          {
+            "explanation": "Allow edits and safe commands automatically. Your permission rules still apply.",
+            "id": "auto",
+            "name": "Auto",
+            "risk": "restricted"
+          }
+        ],
+        "clear_unavailable": null,
+        "current": "auto",
+        "pending": null,
+        "restore_on_clear": null,
+        "scope": "immediately",
+        "summary": {
+          "accepted_unrestricted": false,
+          "launch_bypass": false,
+          "observed_unrestricted": false,
+          "pending_elevation": false,
+          "possible_bypass": false,
+          "risk": "restricted",
+          "source": "reported"
+        },
+        "unavailable": "Can't change permissions: the agent is waiting for permission. Answer the request or press Escape, then try again."
+      }
     },
     "pending_permissions": [
       {
@@ -210,5 +242,5 @@
       "uncertain": false
     }
   },
-  "status": "CoreStatus { run_id: None, phase: Ready, turn: Some(ActiveTurn { turn: 1, started_at_ms: 1004, uncertain: false }), waiting: true, exit: None, error: None, last_activity_ms: 1006, conversation: Some(\"conv-1\"), yolo_latched: false, ended_before_opening: false, restart_settling: false, has_background_work: false, background_work_unknown: false }"
+  "status": "CoreStatus { run_id: None, phase: Ready, turn: Some(ActiveTurn { turn: 1, started_at_ms: 1004, uncertain: false }), waiting: true, exit: None, error: None, last_activity_ms: 1006, conversation: Some(\"conv-1\"), yolo_latched: false, permission_summary: Some(PermissionSummary { risk: Restricted, source: Reported, observed_unrestricted: false, accepted_unrestricted: false, possible_bypass: false, pending_elevation: false, launch_bypass: false }), ended_before_opening: false, restart_settling: false, has_background_work: false, background_work_unknown: false }"
 }

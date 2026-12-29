@@ -594,7 +594,7 @@ pub enum ErrorKind {
     /// carries it.
     ///
     /// A supervisor also answers a management request (a stop, restart,
-    /// rename, tab open or close, or directory browse)
+    /// rename, tab open or close, permission change, or directory browse)
     /// with this kind, and [`HOST_BUSY_REFUSAL`], when every one of its
     /// management slots is taken. That is the same promise: nothing
     /// happened, and the same request works once the host is less busy.
@@ -612,6 +612,9 @@ pub enum ErrorKind {
     /// working, and may still complete. That difference decides whether a
     /// retry is free, which is exactly the sort of thing a coarse
     /// classification exists to tell a caller without parsing prose.
+    ///
+    /// A supervisor also sends it for a permission change that its runtime
+    /// took but whose save it could not confirm.
     Timeout,
     /// A non-displacing attach (`Attach::if_unowned`) was refused because
     /// another client holds the terminal. Added with `PROTOCOL_VERSION` 31,

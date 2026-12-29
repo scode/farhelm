@@ -2,7 +2,26 @@
   "snapshot": {
     "conversation": 0,
     "meta": {
-      "mid_turn_behavior": "split"
+      "mid_turn_behavior": "split",
+      "permissions": {
+        "binding": null,
+        "choices": [],
+        "clear_unavailable": null,
+        "current": null,
+        "pending": null,
+        "restore_on_clear": null,
+        "scope": "immediately",
+        "summary": {
+          "accepted_unrestricted": false,
+          "launch_bypass": true,
+          "observed_unrestricted": false,
+          "pending_elevation": false,
+          "possible_bypass": true,
+          "risk": "unknown",
+          "source": "unknown"
+        },
+        "unavailable": "The agent hasn't supplied a usable list of modes."
+      }
     },
     "pending_permissions": [
       {
@@ -199,5 +218,5 @@
       "uncertain": false
     }
   },
-  "status": "CoreStatus { run_id: None, phase: Ready, turn: Some(ActiveTurn { turn: 1, started_at_ms: 4, uncertain: false }), waiting: true, exit: None, error: None, last_activity_ms: 8, conversation: None, yolo_latched: false, ended_before_opening: false, restart_settling: false, has_background_work: false, background_work_unknown: false }"
+  "status": "CoreStatus { run_id: None, phase: Ready, turn: Some(ActiveTurn { turn: 1, started_at_ms: 4, uncertain: false }), waiting: true, exit: None, error: None, last_activity_ms: 8, conversation: None, yolo_latched: false, permission_summary: Some(PermissionSummary { risk: Unknown, source: Unknown, observed_unrestricted: false, accepted_unrestricted: false, possible_bypass: true, pending_elevation: false, launch_bypass: true }), ended_before_opening: false, restart_settling: false, has_background_work: false, background_work_unknown: false }"
 }

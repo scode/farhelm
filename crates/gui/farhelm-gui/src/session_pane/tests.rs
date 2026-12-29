@@ -4213,6 +4213,54 @@ mod voice {
         assert_eq!(test_support::label(cx, HINT_ID), Some(hint));
     }
 
+    /// The permission menu names its keys in its own footer, and the editor behind it still owns Escape. While that
+    /// Escape would discard speech, neither the footer nor the empty result may offer it to close the menu (R-P8XKC).
+    #[gpui::test]
+    fn voice_hides_the_permission_menus_escape(cx: &mut TestAppContext) {
+        use farhelm_proto::direct_agent::{DirectAgentOutput, SessionMeta, permissions::*};
+
+        const KEYS: &str = "permission-keys";
+        let (cx, view, _mic, mut agent, _helm) = live_editor(cx, None, vec![]);
+        agent.output(DirectAgentOutput::SessionMetaUpdated(SessionMeta {
+            permissions: Some(Box::new(PermissionOffer {
+                binding: Some(PermissionBinding {
+                    viewer: [1; 16],
+                    run: [2; 16],
+                    conversation: 1,
+                    revision: 1,
+                }),
+                scope: PermissionScope::Immediately,
+                choices: vec![PermissionChoice {
+                    id: "plan".into(),
+                    name: "Plan".into(),
+                    explanation: None,
+                    risk: PermissionRisk::Unknown,
+                }],
+                current: None,
+                pending: None,
+                summary: Default::default(),
+                restore_on_clear: None,
+                clear_unavailable: None,
+                unavailable: None,
+            })),
+            ..Default::default()
+        }));
+        settle(cx);
+        cx.simulate_input("/permission ");
+        settle(cx);
+        assert!(test_support::label(cx, KEYS).unwrap().contains("Esc Close"));
+        assert!(cx.update(controller::press));
+        cx.update(controller::release);
+        settle(cx);
+        assert!(cx.update(|window, cx| view.read(cx).slash_open(window, cx)));
+        assert_eq!(test_support::label(cx, KEYS), None);
+        keys(cx, "escape");
+        settle(cx);
+        assert!(!cx.update(|_, cx| controller::active(cx)));
+        assert!(cx.update(|window, cx| view.read(cx).slash_open(window, cx)));
+        assert!(test_support::label(cx, KEYS).unwrap().contains("Esc Close"));
+    }
+
     /// Hands-free dictation keeps listening through an Escape aimed at the vanished menu. A deliberate later
     /// Escape must still cancel it before it reaches the program.
     #[gpui::test]

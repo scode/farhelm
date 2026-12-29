@@ -2667,10 +2667,12 @@ async fn handle_permission_change(
         // the new name without crediting a replacement run for the save.
         let current = sup.sessions.lock().await.get(&session_id).cloned();
         let Some(entry) = current.filter(|now| saved && now.generation == entry.generation) else {
+            // The runtime took the change, so this is no refusal. The app
+            // reads a conflict as proof that nothing happened (R-QHC43).
             return reply_error(
                 &tx,
                 req_id,
-                ErrorKind::Conflict,
+                ErrorKind::Timeout,
                 "Farhelm couldn't confirm the change. Check Permissions.",
             )
             .await;
@@ -4926,7 +4928,7 @@ mod tests {
                         );
                     } else {
                         assert!(
-                            matches!(reply, ControlMsg::Error {kind: ErrorKind::Conflict, message, ..}
+                            matches!(reply, ControlMsg::Error {kind: ErrorKind::Timeout, message, ..}
                             if message.contains("couldn't confirm"))
                         );
                     }

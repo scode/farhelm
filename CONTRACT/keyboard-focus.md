@@ -188,8 +188,8 @@ the test in R-8E0C9.
   hover only shades a row for clicking.
 - R-N1BTB: While a submenu is open its parent item stays highlighted too; the keyboard focus ring is on the focused item
   only.
-- R-G9FHQ: Keys typed before a menu finishes appearing apply in order, as if typed slowly. For a live permission setting
-  an early Enter only reveals the choice.
+- R-G9FHQ: Keys typed before a menu finishes appearing apply in order, as if typed slowly. For a live permission
+  setting, or a `/clear` that would change permissions, an early Enter only reveals the choice.
 - R-8Y6EZ: In every menu, an item with a submenu opens it beside the item as soon as the pointer rests on it, with no
   delay.
 - R-714H9: Focus stays on a submenu's parent item until the pointer moves into the submenu or Right or Enter moves it in
@@ -919,6 +919,7 @@ its form (R-5YFKT).
 Why: for the Settings exceptions, the newer answer wins.
 
 enforced_by:
+test:crates/gui/farhelm-gui/src/direct_agent/tests/slash_menu.rs::an_open_permission_menu_takes_new_evidence_while_unavailable,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/strip.rs::a_setting_survives_app_switching_but_not_a_hidden_tab,
 test:crates/gui/farhelm-gui/src/prompt_tests.rs::a_question_closes_when_its_subject_is_gone,
 test:crates/gui/farhelm-gui/src/session_list/marking_tests.rs::the_marked_menu_closes_when_its_offers_change,
@@ -1007,13 +1008,14 @@ test:crates/gui/farhelm-gui/src/session_list/menu_tests.rs::hovering_switches_su
 
 ### R-G9FHQ: Keys typed early apply in order
 
-Preserve key order. A live permission setting needs a fresh Enter after the whole highlighted choice and its warning
-appear (R-51AQN).
+Preserve key order. A live permission setting, or a `/clear` that would change permissions, needs a fresh Enter after
+the whole highlighted choice and its warning appear (R-51AQN, R-QHC43).
 
-Other keys keep their ordinary behavior.
+Apart from that Enter, none are dropped or reordered.
 
 enforced_by:
-test:crates/gui/farhelm-gui/src/direct_agent/tests/slash_menu.rs::permission_fast_arrow_and_held_enter_need_a_new_press
+test:crates/gui/farhelm-gui/src/direct_agent/tests/slash_menu.rs::permission_fast_arrow_and_held_enter_need_a_new_press,
+review
 
 ### R-8Y6EZ: Submenus open on hover at once
 
@@ -1070,11 +1072,11 @@ test:crates/gui/farhelm-gui/src/components/tests/scroll_box.rs::a_labelled_box_i
 
 ### R-HHRNV: Button-only regions on macOS
 
-A question is destructive if it offers a danger-tier answer. The default Tab order includes text fields, pop-ups and all
-enabled answers to a destructive question, including Cancel. Once focus is inside the approval region, Tab and Shift+Tab
-also reach its enabled buttons and waiting request headers with Keyboard navigation off, except while a raised tunnel
-warning is open (R-EN4P4). Keyboard-only users reach other buttons with the system's Keyboard navigation setting or
-Option-Tab. For Tab from chat to permission answers, see R-N40W8.
+A question is destructive if it offers a danger-tier answer. The default Tab order includes text fields, pop-ups, a
+direct agent's prompt settings (R-QHC43) and all enabled answers to a destructive question, including Cancel. Once focus
+is inside the approval region, Tab and Shift+Tab also reach its enabled buttons and waiting request headers with
+Keyboard navigation off, except while a raised tunnel warning is open (R-EN4P4). Keyboard-only users reach other buttons
+with the system's Keyboard navigation setting or Option-Tab. For Tab from chat to permission answers, see R-N40W8.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/focus_tests.rs::tab_skips_buttons_unless_every_control_is_reached_and_option_tab_reaches_them,

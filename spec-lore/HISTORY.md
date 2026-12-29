@@ -9,6 +9,10 @@ where a later entry describes one of those decisions at more length, it repeats 
 
 ## Maintainer-confirmed decisions
 
+- 2026-12-28 (R-072SE, R-3CZP5, R-QHC43, R-H7VBZ) The maintainer approved showing the permission setting Codex accepts
+  for the next turn. Codex 0.180.0 kept a turn override for later work without sending a settings update in a trial. The
+  reply establishes acceptance. Only an actual report can establish what Codex reported about enforcement.
+
 - 2026-12-28 (R-QHC43, R-51AQN, R-P2EH0, R-G9FHQ, R-YA7TT, R-QJB3P, R-X3YRS, R-P951M) The maintainer chose one explicit
   selection of a disclosed native permission change. Even an arrow pick needs the whole choice and warning on screen. An
   early Enter only reveals them. A second press after presentation may apply the choice. Launch consent stays separate.

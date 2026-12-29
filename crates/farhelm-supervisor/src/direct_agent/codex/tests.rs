@@ -141,6 +141,602 @@ fn opened() -> Value {
     })
 }
 
+/// Use the real handshake and the exact same mode identities as the
+/// viewer. A selection alone must never write a turn to the agent.
+fn choose_permission(driver: &mut CodexDriver, name: &str) {
+    choose_for(driver, name, &plan());
+}
+
+/// A Full access launch must retain its own profile checks on the way
+/// back to a restricted setting.
+fn choose_for(driver: &mut CodexDriver, name: &str, launch: &LaunchPlan) {
+    use farhelm_proto::direct_agent::permissions::*;
+    let offer = driver.permission_offer(launch).expect("native options");
+    assert_eq!(offer.unavailable, None);
+    let id = offer
+        .choices
+        .iter()
+        .find(|c| c.name == name)
+        .unwrap()
+        .id
+        .clone();
+    let mut out = Effects::observed(100);
+    driver
+        .change_permission(
+            &PermissionChange {
+                binding: PermissionBinding {
+                    viewer: [1; 16],
+                    run: [2; 16],
+                    conversation: 0,
+                    revision: 1,
+                },
+                request: [offer.pending.map_or(1, |p| p.request[0] + 1); 16],
+                target: PermissionTarget::Choose(id),
+            },
+            launch,
+            &mut out,
+        )
+        .unwrap();
+    assert!(out.outbound.is_empty());
+}
+
+/// A staged elevation must be replaceable or cancellable before the
+/// viewer sends a new prompt. Neither a Stop nor a gap proves acceptance.
+#[test]
+fn only_a_new_accepted_turn_can_change_permissions() {
+    for case in [
+        "cancel",
+        "replace",
+        "lost",
+        "stop",
+        "ambiguous",
+        "autonomous",
+    ] {
+        let mut driver = opening();
+        step(&mut driver, json!({"id":6,"result":opened()}));
+        choose_permission(&mut driver, "Full access");
+        let offer = driver.permission_offer(&plan()).unwrap();
+        assert!(offer.summary.pending_elevation);
+        assert!(!offer.pending.unwrap().dispatched);
+        if case == "autonomous" {
+            let out = step(
+                &mut driver,
+                json!({"method":"turn/started","params":{"threadId":"root","turn":{"id":"other"}}}),
+            );
+            assert!(driver.permission_offer(&plan()).unwrap().pending.is_none());
+            assert!(
+                out.events
+                    .iter()
+                    .any(|e| matches!(e,Event::Notice {text,..} if text.contains("expired")))
+            );
+            continue;
+        }
+        if case == "cancel" {
+            choose_permission(&mut driver, "Workspace write");
+        }
+        if case == "replace" {
+            choose_permission(&mut driver, "Read-only");
+        }
+        let start = sent(&send(&mut driver, "one", PromptIntent::Default, None), 0);
+        let policy = &start["params"]["sandboxPolicy"];
+        match case {
+            "cancel" => assert!(policy.is_null()),
+            "replace" => assert_eq!(policy, &json!({"type":"readOnly","networkAccess":false})),
+            "lost" => {
+                let mut out = Effects::observed(200);
+                driver.on_gap(&[], &plan(), 200, &mut out);
+            }
+            "ambiguous" => {
+                step(
+                    &mut driver,
+                    json!({"id":start["id"],"error":{"code":-32000,"message":"outcome unknown"}}),
+                );
+            }
+            "stop" => {
+                stop(&mut driver, StopTarget::Turn { turn: 1 });
+            }
+            _ => unreachable!(),
+        }
+        let offer = driver.permission_offer(&plan()).unwrap();
+        assert!(!offer.summary.accepted_unrestricted);
+        if case == "stop" {
+            // Stop requests an interrupt. Only a subsequent start reply
+            // can establish acceptance, and a lost reply never does.
+            assert_eq!(driver.phase(), DriverPhase::Ready);
+            assert!(offer.pending.unwrap().dispatched);
+            assert!(!offer.summary.guarded(false));
+            let mut lost = CodexDriver::restore(driver.save()).unwrap();
+            lost.on_gap(&[], &plan(), 150, &mut Effects::observed(150));
+            let warning = lost.permission_offer(&plan()).unwrap().summary;
+            assert!(warning.possible_bypass && !warning.accepted_unrestricted);
+            let reply = step(
+                &mut driver,
+                json!({"id":start["id"],"result":{"turn":{"id":"mine"}}}),
+            );
+            assert_eq!(sent(&reply, 0)["method"], "turn/interrupt");
+            assert_eq!(sent(&reply, 0)["params"]["turnId"], "mine");
+            assert!(
+                driver
+                    .permission_offer(&plan())
+                    .unwrap()
+                    .summary
+                    .accepted_unrestricted
+            );
+        } else if matches!(case, "lost" | "ambiguous") {
+            assert!(!offer.summary.guarded(false));
+            assert!(offer.pending.is_none());
+            step(
+                &mut driver,
+                json!({"id":start["id"],"result":{"turn":{"id":"late"}}}),
+            );
+            let late = driver.permission_offer(&plan()).unwrap();
+            assert!(!late.summary.accepted_unrestricted);
+            assert_ne!(late.current.as_deref(), Some("dangerFullAccess"));
+            assert!(!late.summary.guarded(false));
+        }
+    }
+}
+
+/// A prompt echo can prove receipt without proving that the server
+/// accepted the override. Losing the answer must leave no way to
+/// continue under permissions the viewer never saw confirmed.
+#[test]
+fn a_prompt_echo_cannot_confirm_an_override() {
+    let mut driver = opening();
+    step(&mut driver, json!({"id":6,"result":opened()}));
+    choose_permission(&mut driver, "Full access");
+    let start = sent(&send(&mut driver, "first", PromptIntent::Default, None), 0);
+    step(
+        &mut driver,
+        json!({"method":"item/started","params":{"threadId":"root","turnId":"mine","item":{"type":"userMessage","clientId":start["params"]["clientUserMessageId"]}}}),
+    );
+    let offer = driver.permission_offer(&plan()).unwrap();
+    assert!(!offer.summary.accepted_unrestricted);
+    assert!(offer.pending.unwrap().dispatched);
+    let mut out = Effects::observed(150);
+    driver.on_gap(&[], &plan(), 150, &mut out);
+    assert!(matches!(driver.phase(), DriverPhase::Failed(_)));
+    assert!(
+        driver
+            .permission_offer(&plan())
+            .unwrap()
+            .summary
+            .possible_bypass
+    );
+}
+
+/// Old formats have no permission RPC correlation. Pin the format 14
+/// record and reject flipping the dispatch bit on a saved turn.
+#[test]
+fn the_saved_override_requires_its_pending_start() {
+    let mut driver = opening();
+    step(&mut driver, json!({"id":6,"result":opened()}));
+    choose_permission(&mut driver, "Full access");
+    send(&mut driver, "first", PromptIntent::Default, None);
+    let mut saved = driver.save();
+    assert_eq!(
+        saved["permissions"],
+        json!({
+            "active":"Workspace","source":"reported","requirements_ok":true,"eligible":true,
+            "candidate":false,"exclude_slash":false,"exclude_env":false,"observed":false,
+            "accepted":false,"possible":false,
+            "pick":{"mode":"Full","request":vec![1;16],"dispatched":true}
+        })
+    );
+    assert!(state_fits_format(13, &saved).is_err());
+    assert!(state_fits_format(14, &saved).is_ok());
+    CodexDriver::restore(saved.clone()).unwrap();
+    saved["permissions"]["pick"]["dispatched"] = false.into();
+    assert!(CodexDriver::restore(saved).is_err());
+}
+
+/// Reports lack a turn ID. Both the old and requested policy are legal
+/// before the reply, in either order. Afterwards the reply decides which
+/// one is authoritative, independently of the last report we saw.
+#[test]
+fn permission_reports_straddle_acceptance_and_refusal() {
+    for accepted in [true, false] {
+        for first_full in [true, false] {
+            for after_full in [true, false] {
+                let mut driver = opening();
+                step(&mut driver, json!({"id":6,"result":opened()}));
+                choose_permission(&mut driver, "Full access");
+                let start = sent(&send(&mut driver, "first", PromptIntent::Default, None), 0);
+                assert_eq!(start["params"]["sandboxPolicy"]["type"], "dangerFullAccess");
+                assert_eq!(start["params"]["approvalPolicy"], "never");
+                let report = |full: bool| {
+                    let mut message = settings_update("root");
+                    if full {
+                        let settings = &mut message["params"]["threadSettings"];
+                        settings["sandboxPolicy"] = json!({"type":"dangerFullAccess"});
+                        settings["approvalPolicy"] = json!("never");
+                    }
+                    message
+                };
+                let mut child = report(true);
+                child["params"]["threadId"] = json!("child");
+                step(&mut driver, child);
+                let waiting = driver.permission_offer(&plan()).unwrap();
+                assert!(!waiting.summary.observed_unrestricted);
+                assert!(waiting.pending.unwrap().dispatched);
+                for full in [first_full, !first_full] {
+                    step(&mut driver, report(full));
+                    assert_eq!(driver.phase(), DriverPhase::Ready);
+                }
+                let reply = if accepted {
+                    json!({"id":start["id"],"result":{"turn":{"id":"turn"}}})
+                } else {
+                    json!({"id":start["id"],"error":{"code":-32602,"message":"refused"}})
+                };
+                step(&mut driver, reply);
+                let offer = driver.permission_offer(&plan()).unwrap();
+                assert!(offer.summary.observed_unrestricted);
+                assert_eq!(offer.summary.accepted_unrestricted, accepted);
+                assert!(offer.pending.is_none());
+                step(&mut driver, report(after_full));
+                assert_eq!(driver.phase() == DriverPhase::Ready, accepted == after_full);
+                assert!(
+                    driver
+                        .permission_offer(&plan())
+                        .unwrap()
+                        .summary
+                        .observed_unrestricted
+                );
+                if accepted == after_full {
+                    let current = driver.permission_offer(&plan()).unwrap();
+                    assert_eq!(
+                        current.summary.source,
+                        farhelm_proto::direct_agent::permissions::PermissionEvidence::Reported
+                    );
+                    step(&mut driver, report(!after_full));
+                    assert_ne!(driver.phase(), DriverPhase::Ready);
+                }
+            }
+        }
+    }
+}
+
+/// The two temporary directories have independent permissions. A
+/// detour through Full access must never widen either one on return.
+#[test]
+fn workspace_exclusions_survive_a_full_access_turn() {
+    for slash in [true, false] {
+        for env in [true, false] {
+            let mut driver = opening();
+            let mut initial = opened();
+            initial["sandbox"]["excludeSlashTmp"] = json!(slash);
+            initial["sandbox"]["excludeTmpdirEnvVar"] = json!(env);
+            step(&mut driver, json!({"id":6,"result":initial}));
+            choose_permission(&mut driver, "Full access");
+            let full = sent(&send(&mut driver, "full", PromptIntent::Default, None), 0);
+            step(
+                &mut driver,
+                json!({"id":full["id"],"result":{"turn":{"id":"first"}}}),
+            );
+            step(
+                &mut driver,
+                json!({"method":"turn/completed","params":{"threadId":"root","turn":{"id":"first","status":"completed"}}}),
+            );
+            choose_permission(&mut driver, "Workspace write");
+            let back = sent(&send(&mut driver, "back", PromptIntent::Default, None), 0);
+            let params = &back["params"];
+            assert_eq!(params["approvalPolicy"], "on-request");
+            assert_eq!(params["approvalsReviewer"], "auto_review");
+            assert_eq!(
+                params["sandboxPolicy"],
+                json!({"type":"workspaceWrite","writableRoots":[],"networkAccess":false,"excludeSlashTmp":slash,"excludeTmpdirEnvVar":env})
+            );
+            step(
+                &mut driver,
+                json!({"id":back["id"],"result":{"turn":{"id":"second"}}}),
+            );
+            let mut report = settings_update("root");
+            report["params"]["threadSettings"]["sandboxPolicy"] = params["sandboxPolicy"].clone();
+            step(&mut driver, report.clone());
+            assert_eq!(driver.phase(), DriverPhase::Ready);
+            let offer = driver.permission_offer(&plan()).unwrap();
+            assert!(offer.summary.accepted_unrestricted);
+            assert!(!offer.summary.observed_unrestricted);
+            // Changing either exclusion on its own must not pass a check
+            // that only compares the sandbox type.
+            for (field, changed) in [("excludeSlashTmp", !slash), ("excludeTmpdirEnvVar", !env)] {
+                let mut drift = CodexDriver::restore(driver.save()).unwrap();
+                let mut update = report.clone();
+                update["params"]["threadSettings"]["sandboxPolicy"][field] = json!(changed);
+                step(&mut drift, update);
+                assert_ne!(drift.phase(), DriverPhase::Ready);
+            }
+        }
+    }
+}
+
+/// Exercise the full handshake on an unrestricted launch so the
+/// disclosure and managed-policy cases see the same opening evidence.
+fn full_opening(source: &str) -> (CodexDriver, LaunchPlan) {
+    let launch = LaunchPlan {
+        guarded: false,
+        guarded_reviewer: None,
+        ..plan()
+    };
+    let mut driver = CodexDriver::new(17);
+    driver.begin(&launch, &mut Effects::observed(100));
+    let mut message = |id: u64, result: Value| {
+        let mut out = Effects::observed(100);
+        driver.on_line(
+            &serde_json::to_vec(&json!({"id":id,"result":result})).unwrap(),
+            Some(&[]),
+            &launch,
+            100,
+            &mut out,
+            id,
+        );
+        out
+    };
+    message(1, json!({"codexHome":"/codex"}));
+    message(
+        2,
+        json!({"providerId":"openai","required":false,"status":null,"error":null}),
+    );
+    message(3, json!({"data":[],"nextCursor":null}));
+    let requirements = if source == "requirements" {
+        json!({"allowedPermissionProfiles":[],"defaultPermissions":null})
+    } else if source == "sandbox" {
+        json!({"allowedPermissionProfiles":null,"defaultPermissions":null,"allowedSandboxModes":["danger-full-access"]})
+    } else if source == "approval" {
+        json!({"allowedPermissionProfiles":null,"defaultPermissions":null,"allowedApprovalPolicies":["never"]})
+    } else {
+        Value::Null
+    };
+    message(4, json!({"requirements":requirements}));
+    let mut config = json!({"config":{"model_provider":"openai","default_permissions":null},"layers":[{"name":{"type":"project"},"config":{}}]});
+    if source == "config" {
+        config["config"]["default_permissions"] = json!("managed");
+    }
+    if source == "project" {
+        config["layers"][0]["config"]["default_permissions"] = json!("managed");
+    }
+    message(5, config);
+    let mut result = opened();
+    result["sandbox"] = json!({"type":"dangerFullAccess"});
+    result["approvalPolicy"] = json!("never");
+    message(6, result);
+    assert_eq!(driver.phase(), DriverPhase::Ready);
+
+    (driver, launch)
+}
+
+/// A Full access launch does not establish that a restricted override
+/// would be honored. Check each source of a profile independently.
+#[test]
+fn managed_profiles_withhold_both_restricted_choices_on_yolo() {
+    for source in [
+        "requirements",
+        "config",
+        "project",
+        "sandbox",
+        "approval",
+        "none",
+    ] {
+        let (mut driver, launch) = full_opening(source);
+        let offer = driver.permission_offer(&launch).unwrap();
+        assert!(offer.summary.observed_unrestricted);
+        for name in ["Read-only", "Workspace write"] {
+            assert_eq!(
+                offer.choices.iter().any(|c| c.name == name),
+                source == "none"
+            );
+        }
+        if source != "none" {
+            assert!(offer.unavailable.is_some());
+            assert!(
+                offer
+                    .choices
+                    .iter()
+                    .any(|c| Some(&c.id) == offer.current.as_ref() && c.name == "Full access")
+            );
+        }
+        if source == "none" {
+            choose_for(&mut driver, "Workspace write", &launch);
+            let mut out = Effects::observed(100);
+            driver
+                .on_input(
+                    DirectAgentInput::SendPrompt {
+                        prompt_id: "first".into(),
+                        intent: PromptIntent::Default,
+                        steer_turn: None,
+                        text: "hello".into(),
+                        attachments: vec![],
+                        recordings: vec![],
+                    },
+                    &launch,
+                    100,
+                    &mut out,
+                )
+                .unwrap();
+            let request = sent(&out, 0);
+            for key in ["excludeSlashTmp", "excludeTmpdirEnvVar"] {
+                assert_eq!(request["params"]["sandboxPolicy"][key], true);
+            }
+        }
+    }
+}
+
+/// A gap can hide a permission change even without an outstanding
+/// request. Only a new root report can restore a green shield.
+#[test]
+fn a_gap_withdraws_permission_evidence_until_the_root_reports() {
+    let mut driver = opening();
+    step(&mut driver, json!({"id":6,"result":opened()}));
+    assert!(
+        driver
+            .permission_offer(&plan())
+            .unwrap()
+            .summary
+            .guarded(false)
+    );
+    driver.on_gap(&[], &plan(), 100, &mut Effects::observed(100));
+    live_step(&mut driver, settings_update("child"));
+    let offer = driver.permission_offer(&plan()).unwrap();
+    assert!(!offer.summary.guarded(false));
+    assert!(offer.current.is_none());
+    live_step(&mut driver, settings_update("root"));
+    assert!(
+        driver
+            .permission_offer(&plan())
+            .unwrap()
+            .summary
+            .guarded(false)
+    );
+}
+
+/// Even a choice that has yet to reach Codex changes what the viewer
+/// expects from the next prompt. Clearing it requires disclosure.
+#[test]
+fn a_staged_restriction_cannot_disappear_on_clear() {
+    let (mut driver, launch) = full_opening("none");
+    let mut out = Effects::observed(100);
+    choose_for(&mut driver, "Read-only", &launch);
+    let offer = driver.permission_offer(&launch).unwrap();
+    assert_eq!(offer.restore_on_clear.unwrap().name, "Full access");
+    assert!(
+        driver
+            .on_input(DirectAgentInput::NewConversation, &launch, 110, &mut out)
+            .is_err()
+    );
+    assert!(driver.permission_offer(&launch).unwrap().pending.is_some());
+}
+
+/// `/clear` leaves background work running, so that work alone must not
+/// refuse the clear that also restores permissions. It still holds back a
+/// pick, which would change permissions under work already under way.
+#[test]
+fn background_work_blocks_a_pick_but_not_a_restoring_clear() {
+    use farhelm_proto::direct_agent::permissions::*;
+    let mut driver = opening();
+    step(&mut driver, json!({"id":6,"result":opened()}));
+    choose_permission(&mut driver, "Read-only");
+    let start = sent(&send(&mut driver, "first", PromptIntent::Default, None), 0);
+    step(
+        &mut driver,
+        json!({"id":start["id"],"result":{"turn":{"id":"first"}}}),
+    );
+    step(
+        &mut driver,
+        json!({"method":"turn/completed","params":{"threadId":"root","turn":{"id":"first","status":"completed"}}}),
+    );
+    link_worker(&mut driver);
+    let offer = driver.permission_offer(&plan()).unwrap();
+    assert!(offer.unavailable.is_some());
+    assert_eq!(offer.clear_unavailable, None);
+    let change = |target| PermissionChange {
+        request: [4; 16],
+        binding: PermissionBinding {
+            viewer: [1; 16],
+            run: [2; 16],
+            conversation: 0,
+            revision: 2,
+        },
+        target,
+    };
+    let mut out = Effects::observed(100);
+    let pick = change(PermissionTarget::Choose("dangerFullAccess".into()));
+    assert!(driver.change_permission(&pick, &plan(), &mut out).is_err());
+    assert!(out.outbound.is_empty());
+    let clear = change(PermissionTarget::RestoreOnClear);
+    driver
+        .change_permission(&clear, &plan(), &mut out)
+        .expect("background work leaves the clear available");
+    assert_eq!(sent(&out, 0)["method"], "config/read");
+    let offer = driver.permission_offer(&plan()).unwrap();
+    assert!(offer.clear_unavailable.is_some(), "one clear at a time");
+}
+
+/// A failed clear must leave the current policy untouched. A fresh
+/// root must use the original launch settings even after a live pick.
+#[test]
+fn permission_clear_requires_disclosure_and_checks_the_new_root() {
+    use farhelm_proto::direct_agent::permissions::*;
+    for valid in [false, true] {
+        let mut driver = opening();
+        step(&mut driver, json!({"id":6,"result":opened()}));
+        choose_permission(&mut driver, "Full access");
+        let start = sent(&send(&mut driver, "first", PromptIntent::Default, None), 0);
+        step(
+            &mut driver,
+            json!({"id":start["id"],"result":{"turn":{"id":"first"}}}),
+        );
+        step(
+            &mut driver,
+            json!({"method":"turn/completed","params":{"threadId":"root","turn":{"id":"first","status":"completed"}}}),
+        );
+        let offer = driver.permission_offer(&plan()).unwrap();
+        assert_eq!(offer.restore_on_clear.unwrap().name, "Workspace write");
+        let mut out = Effects::observed(100);
+        assert!(
+            driver
+                .on_input(DirectAgentInput::NewConversation, &plan(), 100, &mut out)
+                .is_err()
+        );
+        let change = PermissionChange {
+            request: [4; 16],
+            binding: PermissionBinding {
+                viewer: [1; 16],
+                run: [2; 16],
+                conversation: 0,
+                revision: 2,
+            },
+            target: PermissionTarget::RestoreOnClear,
+        };
+        // A live request, even for the same root, can make this
+        // disclosure stale. The adapter must check under the input lock.
+        let mut busy = CodexDriver::restore(driver.save()).unwrap();
+        step(
+            &mut busy,
+            json!({"method":"turn/started","params":{"threadId":"root","turn":{"id":"goal"}}}),
+        );
+        assert!(
+            busy.permission_offer(&plan())
+                .unwrap()
+                .unavailable
+                .is_some()
+        );
+        assert!(busy.change_permission(&change, &plan(), &mut out).is_err());
+        assert!(out.outbound.is_empty());
+        driver
+            .change_permission(&change, &plan(), &mut out)
+            .unwrap();
+        assert!(
+            driver
+                .change_permission(&change, &plan(), &mut out)
+                .is_err()
+        );
+        let config = sent(&out, 0);
+        let out = step(
+            &mut driver,
+            json!({"id":config["id"],"result":{"config":{"model_provider":"openai"},"layers":[]}}),
+        );
+        let open = sent(&out, 0);
+        assert_eq!(open["params"]["sandbox"], "workspace-write");
+        let mut result = opened();
+        result["thread"]["id"] = json!("new");
+        if !valid {
+            result["sandbox"]["networkAccess"] = json!(true);
+        }
+        let out = step(&mut driver, json!({"id":open["id"],"result":result}));
+        assert_eq!(out.fresh_transcript, valid);
+        let offer = driver.permission_offer(&plan()).unwrap();
+        assert_eq!(
+            offer.current.as_deref(),
+            Some(if valid {
+                "workspaceWrite"
+            } else {
+                "dangerFullAccess"
+            })
+        );
+        assert!(offer.summary.accepted_unrestricted);
+    }
+}
+
 /// A server request sharing our numeric ID, its text spelling and a
 /// repeated reply cannot consume the pending gateway read. Timeout must
 /// survive adoption and permanently bar a late successful answer. Name

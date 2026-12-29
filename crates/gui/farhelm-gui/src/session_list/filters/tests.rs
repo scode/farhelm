@@ -668,7 +668,12 @@ fn a_refused_or_lost_query_puts_the_answered_choice_back_with_one_line() {
         let mut choice = Choice::default();
         let number = choice.choose(idle_on_2, None).unwrap();
         let answer = operations::answer(answer, "PUT /ui/session-query");
-        choice.settle(number, idle_on_2, None, answer.map(|_| ()));
+        choice.settle(
+            number,
+            idle_on_2,
+            None,
+            answer.map(|_| ()).map_err(|failure| failure.words),
+        );
         assert_eq!(choice.chosen(), Query::default(), "{line}");
         let words = choice.refusal().expect("the refusal is kept");
         let shown = refusal_sentence(words).accessible_name();

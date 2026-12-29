@@ -4,6 +4,37 @@
 
 use super::*;
 
+/// A model read may still be outstanding when the permission becomes
+/// active. One prompt must carry both selections, with independent evidence.
+#[test]
+fn model_and_permission_share_only_the_turn_start() {
+    let mut driver = ready();
+    pick(&mut driver, "model", "text").unwrap();
+    choose_permission(&mut driver, "Read-only");
+    let start = only(
+        &send(&mut driver, "both", PromptIntent::Default, None),
+        "turn/start",
+    );
+    assert_eq!(start["params"]["model"], "text");
+    assert_eq!(start["params"]["sandboxPolicy"]["type"], "readOnly");
+    let out = step(
+        &mut driver,
+        json!({"id":start["id"],"result":{"turn":{"id":"first"}}}),
+    );
+    read_id(&out);
+    let offer = driver.permission_offer(&plan()).unwrap();
+    assert_eq!(offer.current.as_deref(), Some("readOnly"));
+    assert_eq!(
+        offer.summary.source,
+        farhelm_proto::direct_agent::permissions::PermissionEvidence::Accepted
+    );
+    let steer = only(
+        &send(&mut driver, "steer", PromptIntent::Default, Some(1)),
+        "turn/steer",
+    );
+    assert!(steer["params"].get("sandboxPolicy").is_none());
+}
+
 /// Start with a model that takes recordings. The other model has no
 /// advertised effort, so its provider's explicit null matters.
 fn ready() -> CodexDriver {

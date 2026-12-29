@@ -142,8 +142,12 @@ pub struct PermissionOffer {
     pub summary: PermissionSummary,
 
     pub restore_on_clear: Option<PermissionChoice>,
-    /// A reason to refuse all writes, including restore on clear.
+    /// A reason to refuse every choice. A clear has its own reasons, since
+    /// it can go ahead over background work or without a list of choices.
     pub unavailable: Option<String>,
+    /// A reason to refuse `RestoreOnClear`, in the words an ordinary refused
+    /// `/clear` uses. Absent when there is nothing to restore.
+    pub clear_unavailable: Option<String>,
 }
 
 impl PermissionChoice {
@@ -177,6 +181,9 @@ impl PermissionOffer {
         if let Some(reason) = &self.unavailable {
             check_label("permission availability", reason)?;
         }
+        if let Some(reason) = &self.clear_unavailable {
+            check_label("clear availability", reason)?;
+        }
         if let Some(current) = &self.current {
             check_id("current permission setting", current)?;
         }
@@ -195,12 +202,23 @@ impl PermissionOffer {
         Ok(())
     }
 
+    /// Whether a clear can restore the launch permissions now. Nothing about
+    /// the choices matters here, only what would refuse any `/clear`.
+    pub fn can_restore(&self) -> bool {
+        self.restore_on_clear.is_some() && self.clear_unavailable.is_none()
+    }
+
+    /// Whether a viewer could act on this offer at all. Withhold the binding
+    /// otherwise, so a stale screen has nothing to send.
+    pub fn actionable(&self) -> bool {
+        self.unavailable.is_none() || self.can_restore()
+    }
+
     /// The shared check is deliberately independent of display text.
     /// A staged change can be replaced or cancelled by choosing the
     /// current setting. A dispatched change cannot be superseded.
     pub fn permits(&self, change: &PermissionChange) -> bool {
         if self.binding != Some(change.binding)
-            || self.unavailable.is_some()
             || self.validate().is_err()
             || self
                 .pending
@@ -210,8 +228,11 @@ impl PermissionOffer {
             return false;
         }
         match &change.target {
-            PermissionTarget::RestoreOnClear => self.restore_on_clear.is_some(),
+            PermissionTarget::RestoreOnClear => self.can_restore(),
             PermissionTarget::Choose(id) => {
+                if self.unavailable.is_some() {
+                    return false;
+                }
                 let selected = self
                     .pending
                     .as_ref()

@@ -504,6 +504,7 @@ answer, or setting: `send_prompt`, `respond_permission`, `respond_question`, `st
 `set_config_option` and `set_mode` do not, and an undecodable message does not. `respond_question` counts whether it
 submits, declines or cancels, which the path doesn't read. `stop` counts whatever its target, including a waiting
 prompt. The path doesn't read that target. The verdict runs on the same non-blocking per-session path as a grid frame's.
+A `/clear` that restores permissions comes through the permission route instead and starts that path itself (R-X79PX).
 
 The same verdict resets the host's idle clock (R-AM9XZ). Recording input takes no database or fleet feed write. An
 attention route call, including a switch to a session, does not count as terminal input.

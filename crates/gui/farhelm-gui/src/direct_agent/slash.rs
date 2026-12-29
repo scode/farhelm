@@ -917,10 +917,20 @@ impl Refusal {
             Refusal::EmptyChoices(command) => {
                 option_for(*command, meta).is_some_and(|option| !option.choices.is_empty())
             }
-            Refusal::PermissionUnavailable(_) => meta
+            // A pick and a clear can be refused for different reasons. Only
+            // the one shown counts, so it goes even if something else still
+            // blocks both. A new run may have no offer yet, and then nothing gives that reason any more.
+            Refusal::PermissionUnavailable(Some(reason)) => {
+                meta.permissions.as_ref().is_none_or(|offer| {
+                    offer.unavailable.as_ref() != Some(reason)
+                        && offer.clear_unavailable.as_ref() != Some(reason)
+                })
+            }
+            // Without a reason only a usable offer answers it.
+            Refusal::PermissionUnavailable(None) => meta
                 .permissions
                 .as_ref()
-                .is_some_and(|offer| offer.binding.is_some() && offer.unavailable.is_none()),
+                .is_some_and(|offer| offer.binding.is_some()),
             Refusal::NoChoice(..) => false,
         }
     }
@@ -933,7 +943,7 @@ impl Entry {
             Entry::Restore(offer) => Run::Restore(
                 offer
                     .binding
-                    .filter(|_| self.offered(meta) && permission_available(offer)),
+                    .filter(|_| self.offered(meta) && offer.can_restore()),
             ),
             Entry::Builtin(Builtin::Clear)
                 if meta
@@ -1092,20 +1102,22 @@ pub(super) fn warn_about_permissions(offer: &PermissionOffer) -> bool {
 
 /// Give the shortcuts their own line so the command never wraps into
 /// the evidence about which mode is in effect.
+///
+/// List only keys that do something now. `tab_completes` is `None` for the
+/// strip's menus, where Tab doesn't complete anything.
 pub(super) fn permission_keys(
     palette: &Palette,
-    slash: bool,
+    tab_completes: Option<bool>,
     enter_selects: bool,
 ) -> impl IntoElement {
     // Enter still submits the editor's draft during a hover preview.
-    let keys = if slash && !enter_selects {
-        "↑ ↓ Choose · Tab Complete · Esc Close"
-    } else if slash {
-        "↑ ↓ Choose · Tab Complete · Enter Select · Esc Close"
-    } else if enter_selects {
-        "↑ ↓ Choose · Enter Select · Esc Close · /permission"
-    } else {
-        "Click to choose · /permission"
+    let keys = match (tab_completes, enter_selects) {
+        (Some(true), true) => "↑ ↓ Choose · Tab Complete · Enter Select · Esc Close",
+        (Some(true), false) => "↑ ↓ Choose · Tab Complete · Esc Close",
+        (Some(false), true) => "↑ ↓ Choose · Enter Select · Esc Close",
+        (Some(false), false) => "↑ ↓ Choose · Esc Close",
+        (None, true) => "↑ ↓ Choose · Enter Select · Esc Close · /permission",
+        (None, false) => "Click to choose · /permission",
     };
     div()
         .id("permission-keys")
@@ -1447,6 +1459,30 @@ impl Entry {
     pub(super) fn permission_disabled(&self) -> bool {
         self.permission_offer()
             .is_some_and(|offer| !permission_available(offer))
+    }
+
+    /// The same permission choice in two offers that both refuse it. Neither
+    /// row can act, so an open menu can take the new evidence and reason in
+    /// place. Two available rows never match here, since a pick is consent to
+    /// one exact offer ([`Self::same_action`]).
+    pub(super) fn same_disabled(&self, other: &Self) -> bool {
+        match (self, other) {
+            (
+                Self::Choice {
+                    command: Builtin::Permission,
+                    id: a,
+                    name: an,
+                    ..
+                },
+                Self::Choice {
+                    command: Builtin::Permission,
+                    id: b,
+                    name: bn,
+                    ..
+                },
+            ) => a == b && an == bn && self.permission_disabled() && other.permission_disabled(),
+            _ => false,
+        }
     }
 
     pub(super) fn permission_offer(&self) -> Option<&PermissionOffer> {
@@ -2426,6 +2462,8 @@ impl Render for SlashMenu {
         let command_width = (px(COMMAND_TEXT_WIDTH) - (px(MENU_WIDTH) - menu_width)).max(px(0.));
         let connection = view.read(cx).connection();
         let agent = view.read(cx).slash_agent();
+        // The editor still has focus here, so Escape would discard the speech instead of closing the menu (R-P8XKC).
+        let dictating = crate::voice::controller::active(cx);
         let palette = theme::palette(cx);
         let surface = layers::surface(cx).on_children_prepainted(self.recorder(shown.clone()));
         // Where not one row fits above the anchor the layer manager draws none of this ([`MENU_MIN_ROOM`]); where it
@@ -2487,7 +2525,11 @@ impl Render for SlashMenu {
                 div()
                     .flex_none()
                     .px(px(8.))
-                    .child("No matching mode. Edit the name or press Esc.")
+                    .child(if dictating {
+                        "No matching mode. Edit the name."
+                    } else {
+                        "No matching mode. Edit the name or press Esc."
+                    })
                     .into_any_element(),
             );
         }
@@ -2532,11 +2574,14 @@ impl Render for SlashMenu {
                     }))
                     .child(note.clone().named_by_parent())
                     .when(
-                        shown.permission_available && !shown.entries.is_empty(),
+                        shown.permission_available && !shown.entries.is_empty() && !dictating,
                         |d| {
                             d.child(permission_keys(
                                 palette,
-                                true,
+                                Some(shown.selected().is_some_and(|entry| {
+                                    view.read(cx)
+                                        .permission_tab_completes(entry, shown.entries.len())
+                                })),
                                 shown.selected().is_some_and(|entry| {
                                     view.read(cx).permission_enter_selects(entry)
                                 }),
@@ -2661,23 +2706,26 @@ fn row(
     let words = HostSentence::new(SharedString::from(format!("{id}-words")));
     let (words, help) = match &entry {
         Entry::Restore(offer) => {
-            let choice = offer.restore_on_clear.as_ref().expect("restoration row");
-            (
-                if offer.summary.launch_bypass
-                    && offer.scope
-                        == farhelm_proto::direct_agent::permissions::PermissionScope::Immediately
-                {
-                    words
-                        .text("/clear — Start a new conversation. Mode returns to ")
-                        .host(&HostText::from_host(choice.name.as_str()))
-                        .text(". Skip permissions stays on.")
-                } else {
-                    words
-                        .text("/clear — Start a new conversation. Permissions return to ")
-                        .host(&HostText::from_host(choice.name.as_str()))
-                },
-                HoverHelp::tooltip(Builtin::Clear.description()),
-            )
+            use farhelm_proto::direct_agent::permissions::PermissionScope;
+            let keeps_bypass =
+                offer.summary.launch_bypass && offer.scope == PermissionScope::Immediately;
+            let words = match &offer.restore_on_clear {
+                Some(choice) if keeps_bypass => words
+                    .text("/clear — Start a new conversation. Mode returns to ")
+                    .host(&HostText::from_host(choice.name.as_str()))
+                    .text(". Skip permissions stays on."),
+                Some(choice) => words
+                    .text("/clear — Start a new conversation. Permissions return to ")
+                    .host(&HostText::from_host(choice.name.as_str())),
+                // The catalog builds this row only from an offer that names what clearing restores. An offer
+                // without one restores nothing, so its row would be the ordinary /clear.
+                None => words.text(format!(
+                    "/{} — {}",
+                    Builtin::Clear.name(),
+                    Builtin::Clear.description()
+                )),
+            };
+            (words, HoverHelp::tooltip(Builtin::Clear.description()))
         }
         Entry::Builtin(builtin) => (
             words.text(format!("/{} — {}", builtin.name(), builtin.description())),

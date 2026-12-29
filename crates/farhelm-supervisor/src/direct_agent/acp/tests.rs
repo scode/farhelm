@@ -5585,12 +5585,14 @@ fn live_permissions_compare_clear_with_the_launch_policy() {
     }
 }
 
-/// The disclosure authorizes restoration for one conversation only.
-/// An invalid menu or busy session cannot turn clear into a side door.
+/// The disclosure authorizes restoration for one conversation only, and
+/// never while the agent is busy. Losing the list of modes stops picks. It
+/// must not stop the clear too, or the user has no way out but Restart. The
+/// new conversation still has to confirm its asking mode.
 #[test]
-fn live_permissions_restore_only_with_a_valid_idle_offer() {
+fn live_permissions_restore_on_an_idle_clear_even_without_a_menu() {
     use farhelm_proto::direct_agent::permissions::PermissionTarget::*;
-    for outcome in ["invalid", "busy", "refused", "success", "missing"] {
+    for outcome in ["invalid", "lost", "busy", "refused", "success", "missing"] {
         let mut agent = idle(LaunchPlan {
             guarded: true,
             ..plan()
@@ -5609,10 +5611,18 @@ fn live_permissions_restore_only_with_a_valid_idle_offer() {
                 bad["options"][1]["value"] = json!("default");
                 agent.update(json!({"sessionUpdate":"config_option_update","configOptions":[bad]}));
             }
+            "lost" => agent.gap(),
             "busy" => agent.input(prompt("working")).unwrap(),
             _ => {}
         }
-        if matches!(outcome, "invalid" | "busy") {
+        if matches!(outcome, "invalid" | "lost") {
+            let offer = agent.driver.permission_offer(&agent.plan).unwrap();
+            assert!(offer.unavailable.is_some() && offer.can_restore());
+            assert!(live_change(&mut agent, Choose("auto".into())).is_err());
+        }
+        if outcome == "busy" {
+            let offer = agent.driver.permission_offer(&agent.plan).unwrap();
+            assert!(offer.clear_unavailable.unwrap().contains("still working"));
             let before = agent.sent.len();
             assert!(live_change(&mut agent, RestoreOnClear).is_err());
             assert!(agent.input(DirectAgentInput::NewConversation).is_err());

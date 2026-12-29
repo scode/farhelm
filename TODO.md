@@ -50,10 +50,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   [Planning boundary for Claude](efforts/direct-agent-experience.md#planning-boundary-for-claude). Land this before
   shared conversation history. Effort: `efforts/direct-agent-experience.md`. Plan: `plans/queue/claude-conversation.md`.
 
-- **Choose Model, Effort and Permissions above the agent prompt.** Match the reviewed menus, share permission choices
-  with `/permission` and distinguish native settings from Farhelm's risk assessment. Effort:
-  `efforts/direct-agent-experience.md`. Plan: `plans/queue/prompt-setting-help.md`.
-
 ## Plan follow-ups
 
 ## Near term

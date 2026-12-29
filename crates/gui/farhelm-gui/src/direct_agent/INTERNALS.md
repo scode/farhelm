@@ -730,12 +730,13 @@ GPUI orders tab stops as they are drawn. From the prompt editor, Shift+Tab (repe
 buttons, the "Missing attachments" stop while that reminder shows (R-A70GF) and any permission buttons in the tab order,
 then the "Permission details" stop when a request is pending, the voice indicator's controls while it shows, and the
 upload strip's buttons and stop while they show, before reaching "Transcript". This works even with the slash-command
-menu open. Plain Tab from the editor then completes the highlighted row (R-Y35VV, R-51AQN). With the menu closed and no
-composition in progress, plain Tab from the editor visibly focuses the first answer on an uncovered permission bar, even
-on macOS and during the answer guard. This is local to the chat. Further presses walk the answers, then continue past
-the editor so Tab cannot trap the user in the bar. With no answers, or after the last one, go to Queue when shown, then
-to the named scroll stop for the escaped copy of the draft (R-67S0N) when shown, otherwise to whatever the window draws
-next. Return focus to the editor on Queue or when a focused Queue disappears at turn end.
+menu open. Plain Tab from the editor then completes the highlighted row (R-Y35VV, R-51AQN). With several permission
+choices listed, it completes only one the user picked. With the menu closed and no composition in progress, plain Tab
+from the editor visibly focuses the first answer on an uncovered permission bar, even on macOS and during the answer
+guard. This is local to the chat. Further presses walk the answers, then continue past the editor so Tab cannot trap the
+user in the bar. With no answers, or after the last one, go to Queue when shown, then to the named scroll stop for the
+escaped copy of the draft (R-67S0N) when shown, otherwise to whatever the window draws next. Return focus to the editor
+on Queue or when a focused Queue disappears at turn end.
 
 On a closed surface the read-only draft is a named stop whenever it is drawn, short text included. It comes after the
 attachment chips and before Copy draft. An inert surface draws neither.

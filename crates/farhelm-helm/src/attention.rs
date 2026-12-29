@@ -8,9 +8,10 @@
 //! (`sessions`). A question the supervisor detects on screen (`SessionStatus::Waiting`) is a separate thing that none
 //! of this touches: it clears only when the supervisor sees the question go (R-ECBZT).
 //!
-//! This module holds the user's half: the attention route the desktop app calls, and the hook the terminal socket
-//! calls for every input frame. Both also hand the attention to the ntfy alerts ([`crate::ntfy::Alerts::note_attention`]),
-//! which is the only per-session evidence the alerts may take that the user is already looking.
+//! This module holds the user's half: the attention route the desktop app calls, the hook the terminal socket calls for
+//! every input frame, and [`user_input`] for a `/clear` that arrives as a request. All of them also hand the attention
+//! to the ntfy alerts ([`crate::ntfy::Alerts::note_attention`]), which is the only per-session evidence the alerts may
+//! take that the user is already looking.
 //!
 //! It also holds the ONE EXIT for a mark: every removal, whether the user's, a lifecycle path's, the host refresh's
 //! ([`clear`]) or the per-host cap's eviction ([`cleared_marks`]), ends in [`cleared_marks`], so whatever must follow a
@@ -209,9 +210,16 @@ pub(crate) fn terminal_input(
         StreamKind::Grid => counts_as_attention(frame),
         StreamKind::DirectAgent => direct_input_counts_as_attention(frame),
     };
-    if !counts {
-        return;
+    if counts {
+        user_input(state, key);
     }
+}
+
+/// Apply the attention rules to input already known to be the user's own. [`terminal_input`] ends here, and so does a
+/// `/clear` that restores permissions, which reaches the helm as a request rather than a frame (R-X79PX).
+///
+/// Never waits, for the reasons [`terminal_input`] gives.
+pub(crate) fn user_input(state: &Arc<AppState>, key: &SessionKey) {
     state.manager.activity().record(key.host);
     state.ntfy.note_attention(key);
     if !state.store.may_be_blocked(key) || !state.attention.begin(key, Instant::now()) {
@@ -226,7 +234,7 @@ pub(crate) fn terminal_input(
                 host = key.host,
                 session_id = crate::manager::peer_text(&key.session_id).as_str(),
                 %error,
-                "could not clear the session's blocked mark after its terminal input; trying again on later input"
+                "could not clear the session's blocked mark after user input; trying again on later input"
             );
         }
         state.attention.finish(&key, result.is_ok(), Instant::now());
@@ -267,6 +275,16 @@ impl Clears {
                 true
             }
         }
+    }
+
+    /// Whether no clear is claimed for `key`, so a test can tell input that never counted from a clear still running.
+    #[cfg(test)]
+    pub(crate) fn idle(&self, key: &SessionKey) -> bool {
+        !self
+            .0
+            .lock()
+            .expect("attention clears poisoned")
+            .contains_key(key)
     }
 
     /// Release the claim [`Self::begin`] took, remembering a failure's time.

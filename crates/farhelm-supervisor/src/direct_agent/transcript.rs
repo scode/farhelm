@@ -3699,6 +3699,7 @@ mod tests {
             summary: PermissionSummary::default(),
 
             restore_on_clear: None,
+            clear_unavailable: None,
             unavailable: None,
         };
         let remaining = MAX_PERMISSION_OFFER_BYTES - serde_json::to_vec(&offer).unwrap().len();

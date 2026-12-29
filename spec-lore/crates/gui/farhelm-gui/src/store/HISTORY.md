@@ -59,3 +59,5 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   Source: the TODO to name the original session, plan `menu-escape-focus-and-waiting-forms`.
 - 2026-12-28 (R-H800G): the loss check may keep whether a session last offered a message to copy, since a filter can
   hide the row before Quit or Replace checks it. Source: plan `visible-quit-warnings`.
+- 2026-12-28 (R-B403W): permission changes and a `/clear` that restores permissions are helm commands rather than chat
+  input, so their uncertain outcomes joined the list. Source: plan `prompt-setting-help`.

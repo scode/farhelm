@@ -4670,6 +4670,7 @@ mod permission_tests {
             },
 
             restore_on_clear: None,
+            clear_unavailable: None,
             unavailable: None,
         }));
         core.driver = Box::new(Offering {
@@ -4881,6 +4882,8 @@ mod permission_tests {
 
     /// A hidden restore target cannot authorize a generic clear.
     /// Offer an alternative when no typed confirmation is possible.
+    /// Choices that can't be made now don't stop a review of the restore,
+    /// so only a refused clear may say to try later.
     #[test]
     fn permission_clear_requires_a_reviewable_restore() {
         let (handle, offer) = offering();
@@ -4894,9 +4897,12 @@ mod permission_tests {
                 .viewer_input(seen, DirectAgentInput::NewConversation)
                 .unwrap_err()
         };
+        assert!(clear().contains("Type /clear"));
+        offer.lock().unwrap().clear_unavailable = Some("Busy".into());
         assert!(clear().contains("Try clearing later"));
         let mut modes = offer.lock().unwrap();
         modes.unavailable = None;
+        modes.clear_unavailable = None;
         modes.choices[0].id.clear();
         drop(modes);
         assert!(clear().contains("Start a new session"));
@@ -12476,7 +12482,7 @@ async fn an_orderly_stop_saves_through_output_within_its_deadline() {
 /// bytes at the assigned position in that save, even after adoption.
 async fn saved_permission_write(
     handle: &DirectAgentHandle,
-    mut receipt: tokio::sync::oneshot::Receiver<()>,
+    mut receipt: Option<tokio::sync::oneshot::Receiver<()>>,
     request: [u8; 16],
 ) -> serde_json::Value {
     use agent_host::protocol::ClientMessage;
@@ -12496,10 +12502,14 @@ async fn saved_permission_write(
                     checkpoint.permission_history.unwrap().last_request,
                     Some(request)
                 );
-                assert!(matches!(
-                    receipt.try_recv(),
-                    Err(tokio::sync::oneshot::error::TryRecvError::Empty)
-                ));
+                // Codex acknowledged the staged choice before this turn.
+                // ACP acknowledges the change with this very write.
+                if let Some(receipt) = &mut receipt {
+                    assert!(matches!(
+                        receipt.try_recv(),
+                        Err(tokio::sync::oneshot::error::TryRecvError::Empty)
+                    ));
+                }
                 let [intent] = checkpoint.intents.as_slice() else {
                     panic!("expected just the native write")
                 };
@@ -12508,7 +12518,9 @@ async fn saved_permission_write(
             }
             ClientMessage::Input(bytes) => {
                 assert_eq!(saved.as_ref(), Some(bytes));
-                receipt.try_recv().expect("save acknowledged");
+                if let Some(receipt) = &mut receipt {
+                    receipt.try_recv().expect("save acknowledged");
+                }
                 assert!(
                     written
                         .replace(serde_json::from_slice(bytes).unwrap())
@@ -12530,6 +12542,119 @@ async fn saved_permission_write(
     ));
     drop(connection);
     tokio::time::timeout(WAIT, host).await.unwrap().unwrap()
+}
+
+/// A saved choice belongs to its viewer. The host needs another
+/// checkpoint covering the turn itself, even after acknowledging the
+/// stage. A remote sender or takeover must instead expire it visibly.
+#[farhelm_testtrace::test]
+async fn codex_permission_write_requires_the_current_viewer_and_save() {
+    use farhelm_proto::direct_agent::permissions::PermissionTarget;
+    use serde_json::json;
+    for sender in ["viewer", "remote", "replacement", "adoption"] {
+        let mut core = guarded_codex_core();
+        core.begin(1);
+        for (id, result) in [
+            (1, json!({"codexHome":"/codex"})),
+            (
+                2,
+                json!({"providerId":"openai","required":false,"status":null,"error":null}),
+            ),
+            (3, json!({"data":[],"nextCursor":null})),
+            (4, json!({"requirements":null})),
+            (
+                5,
+                json!({"config":{"model_provider":"openai","developer_instructions":null},"layers":[]}),
+            ),
+            (
+                6,
+                json!({"thread":{"id":"root","cwd":core.plan.cwd,"modelProvider":"openai","parentThreadId":null,"ephemeral":false,"source":"appServer"},
+                "model":"example","reasoningEffort":null,"modelProvider":"openai","cwd":core.plan.cwd,
+                "approvalPolicy":"on-request","approvalsReviewer":"auto_review",
+                "sandbox":{"type":"workspaceWrite","networkAccess":false,"excludeTmpdirEnvVar":false,"excludeSlashTmp":false,"writableRoots":[]}}),
+            ),
+        ] {
+            stdout(
+                &mut core,
+                &agent_line(json!({"id":id,"result":result})),
+                id + 1,
+            );
+        }
+        // Attach only after the host has saved the new root. This
+        // checkpoint cannot cover either the stage or the prompt.
+        let opening = core.input_mark();
+        all_written(&mut core);
+        core.run_id = Some(FailedRun::Id([2; 16]));
+        let handle = serving(core);
+        // The real acknowledgment also withdraws the previous capture.
+        // Until then the host must not see any input for this new root.
+        assert!(
+            accept_checkpoint(&handle.shared, opening, None)
+                .await
+                .is_ok()
+        );
+        let (_, _, seen, _) = handle.attach().unwrap();
+        let binding = with_core(&handle, |core| core.live_offer().unwrap().binding.unwrap());
+        let mut receipt = handle
+            .change_permission(
+                seen,
+                PermissionChange {
+                    request: [3; 16],
+                    binding,
+                    target: PermissionTarget::Choose("dangerFullAccess".into()),
+                },
+            )
+            .unwrap();
+        with_core(&handle, |core| {
+            assert!(core.intents.is_empty());
+            core.recorded_through(core.input_mark());
+        });
+        receipt.try_recv().unwrap();
+        // A durable stage does not survive loss of its attachment.
+        // Rebuilding after dispatch instead has a specific RPC to follow.
+        if sender == "adoption" {
+            let core = with_core(&handle, |core| {
+                restored_codex_core(core.checkpoint_body(), core.offset())
+            });
+            assert!(core.live_offer().unwrap().pending.is_none());
+            let DirectAgentOutput::Snapshot(snapshot) = core.snapshot() else {
+                unreachable!()
+            };
+            assert!(snapshot.transcript.iter().any(|event|matches!(event,DirectAgentOutput::Notice{text,..} if text.contains("expired"))));
+            continue;
+        }
+        if sender == "viewer" {
+            handle.viewer_input(seen, identified("local")).unwrap();
+            with_core(&handle, |core| {
+                let restored = restored_codex_core(core.checkpoint_body(), core.offset());
+                let pending = restored.live_offer().unwrap().pending.unwrap();
+                assert!(pending.dispatched);
+                assert_eq!(pending.request, [3; 16]);
+            });
+            let start = saved_permission_write(&handle, None, [3; 16]).await;
+            assert_eq!(start["method"], "turn/start");
+            assert_eq!(start["params"]["sandboxPolicy"]["type"], "dangerFullAccess");
+            continue;
+        }
+        if sender == "remote" {
+            assert!(handle.input(identified("remote")).is_err());
+        } else {
+            assert!(handle.attach().is_err());
+        }
+        with_core(&handle, |core| {
+            assert!(core.intents.is_empty());
+            core.recorded_through(core.input_mark());
+        });
+        let (DirectAgentOutput::Snapshot(snapshot), _, next, _) = handle.attach().unwrap() else {
+            unreachable!()
+        };
+        assert!(snapshot.transcript.iter().any(
+            |event| matches!(event,DirectAgentOutput::Notice{text,..} if text.contains("expired"))
+        ));
+        handle.viewer_input(next, identified("different")).unwrap();
+        let start = saved_permission_write(&handle, None, [3; 16]).await;
+        assert!(start["params"].get("sandboxPolicy").is_none());
+    }
 }
 
 /// A real ACP offer belongs to the attachment that read it. Only the
@@ -12571,7 +12696,7 @@ async fn acp_permission_write_requires_the_current_viewer_and_save() {
     assert!(handle.change_permission(seen, change.clone()).is_err());
     change.binding = with_core(&handle, |core| core.live_offer().unwrap().binding.unwrap());
     let receipt = handle.change_permission(seen, change).unwrap();
-    let write = saved_permission_write(&handle, receipt, [3; 16]).await;
+    let write = saved_permission_write(&handle, Some(receipt), [3; 16]).await;
     // Even after the receipt, the native reply is outstanding. A
     // remote prompt must not bypass the editor's wait or enter the queue.
     assert!(handle.input(identified("remote")).is_err());

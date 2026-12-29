@@ -2305,9 +2305,7 @@ impl Core {
             offer.summary.possible_bypass |= history.possible_bypass;
         }
         offer.binding = match (self.permission_viewer, self.run_id) {
-            (Some(viewer), Some(FailedRun::Id(run)))
-                if !self.ended() && offer.unavailable.is_none() =>
-            {
+            (Some(viewer), Some(FailedRun::Id(run))) if !self.ended() && offer.actionable() => {
                 Some(PermissionBinding {
                     viewer,
                     run,
@@ -2327,6 +2325,7 @@ impl Core {
             offer.current = None;
             offer.pending = None;
             offer.restore_on_clear = None;
+            offer.clear_unavailable = None;
             offer.unavailable = Some("The agent sent invalid permission choices.".into());
         }
         Some(offer)
@@ -5390,7 +5389,20 @@ impl DirectAgentHandle {
                         }
                     })
                 }
-                Some(core) => core.on_input(input, now_ms()),
+                // A remote prompt carries no viewer authority. Expire
+                // an undispatched choice before it can ride that turn.
+                Some(core) => {
+                    if matches!(input, DirectAgentInput::SendPrompt { .. })
+                        && core.expire_staged_permission()
+                    {
+                        Err(
+                            "A pending permission change expired. Try sending the prompt again."
+                                .into(),
+                        )
+                    } else {
+                        core.on_input(input, now_ms())
+                    }
+                }
                 None => Err("The agent process isn't ready yet. Try again shortly.".to_string()),
             }
         };

@@ -69,6 +69,7 @@ impl CodexDriver {
             Call::Start
         };
         policy::configure(config, plan, &mut params, &self.provider)?;
+        self.permissions.configure(config, plan, &self.provider);
         self.settings.opening(plan, &mut params);
         if let Some(instructions) = policy::instructions(config, plan) {
             params["developerInstructions"] = Value::String(instructions);
@@ -197,6 +198,7 @@ impl CodexDriver {
         self.root = Some(root.to_owned());
         self.publish_mcp_failures(root, out);
         self.confirmed = resume;
+        self.permissions.opened(result, plan);
         self.settings.opened(plan, result, end_offset, out);
         if let Some((_, turn)) = self.resume_turn.take() {
             self.turn_started(&json!({"turn":{"id":turn}}), out)?;
@@ -216,8 +218,26 @@ impl CodexDriver {
         now_ms: u64,
         out: &mut Effects,
     ) -> Result<(), String> {
+        if let Some(reason) = self.clear_refusal() {
+            return Err(reason.into());
+        }
+        let id = self.next_id;
+        self.request(
+            Call::ClearConfig,
+            json!({"cwd":plan.cwd,"includeLayers":true}),
+            now_ms,
+            out,
+        )?;
+        self.clearing = Some(id);
+        Ok(())
+    }
+
+    /// Why a clear can't start now, or `None`. The permission offer shows the
+    /// same answer, so the row that restores permissions is refused exactly
+    /// when an ordinary `/clear` would be. Background work isn't a reason.
+    pub(super) fn clear_refusal(&self) -> Option<&'static str> {
         if self.phase() != DriverPhase::Ready || self.recovery.is_some() {
-            return Err("the agent's session is not ready".into());
+            return Some("the agent's session is not ready");
         }
         let obstacle = if self.clearing.is_some() {
             Some(ClearObstacle::Clearing)
@@ -232,18 +252,7 @@ impl CodexDriver {
         } else {
             None
         };
-        if let Some(obstacle) = obstacle {
-            return Err(obstacle.reason().into());
-        }
-        let id = self.next_id;
-        self.request(
-            Call::ClearConfig,
-            json!({"cwd":plan.cwd,"includeLayers":true}),
-            now_ms,
-            out,
-        )?;
-        self.clearing = Some(id);
-        Ok(())
+        obstacle.map(ClearObstacle::reason)
     }
 
     /// A refused candidate leaves the old session's policy intact. No
@@ -305,6 +314,19 @@ impl CodexDriver {
         self.requests.end(out);
         self.projection.clear();
         out.fresh_transcript = true;
+        let restoring = self.permissions.restores(plan);
+        self.permissions.opened(result, plan);
+        if restoring {
+            let name = if plan.guarded {
+                "Workspace write"
+            } else {
+                "Full access"
+            };
+            out.notice(
+                NoticeKind::Info,
+                format!("New conversation. Permissions returned to {name}."),
+            );
+        }
         self.publish_mcp_failures(root, out);
         self.settings.opened(plan, result, end_offset, out);
         let background = self.roster.clear();

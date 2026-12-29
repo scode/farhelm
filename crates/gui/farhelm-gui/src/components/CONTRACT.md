@@ -151,6 +151,8 @@ host text (`crates/gui/farhelm-gui/src/host_text.rs`), and the ticker with local
 - R-WFSDX: The quick-launch sequence pill's entrance (R-20AN9) goes through the transition owner.
 - R-20AN9: The quick-launch sequence pill fades in over 200 ms at full size, without scaling, and has no entrance motion
   under reduced motion.
+- R-RP3SV: A prompt setting menu fades in over 100 ms without moving its rows, and has no entrance motion under reduced
+  motion.
 - R-R7J8W: The launcher's permission-escalation banner slides in over 200 ms and its outline fades over 2.5 s.
 - R-R29H5: The banner's slide is a layout offset, not a transform.
 - R-QM4AY: The terminal scrollbar shows and hides without a fade (known gap).
@@ -819,6 +821,13 @@ Why: scaling the pill needs a GPUI patch (GPUI transforms only sprites, not quad
 size instead would re-lay out the text every frame and fill the glyph atlas, which never evicts.
 
 enforced_by: test:crates/gui/farhelm-gui/src/templates/armed_tests.rs::the_pill_fades_in_once_per_sequence
+
+### R-RP3SV: The setting menu fades in
+
+The hover preview and the focused menu both use the one-shot transition owner (`components::setting_entrance`). Rows
+take clicks at their final position from the first frame.
+
+enforced_by: review
 
 ### R-R7J8W: The escalation banner's motions
 

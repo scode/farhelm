@@ -4031,8 +4031,8 @@ impl AcpDriver {
             // An answer to nothing this driver is waiting for: a request
             // whose turn already ended here (a cancel that ended an
             // uncertain turn), a mode or setting change lost output retired
-            // (`retire_setting_changes`, which already counted a switch to a
-            // mode that does not ask as made), or a confused agent. What the
+            // (`retire_setting_changes`, which already kept the warning such a
+            // switch needs), or a confused agent. What the
             // agent reports in it is given up: the warning at retirement
             // already said its outcome is unknown.
             return;
@@ -6140,6 +6140,14 @@ impl DirectAgentDriver for AcpDriver {
             current,
             pending,
             summary,
+            // The new conversation gets its own list of modes, so losing this
+            // one's leaves the clear as the way out. The runtime still refuses
+            // it over a list it can't show for review.
+            clear_unavailable: restore_on_clear
+                .is_some()
+                .then(|| self.new_conversation_refusal(plan))
+                .flatten()
+                .map(farhelm_proto::direct_agent::clear_refused),
             restore_on_clear,
             unavailable,
         }))

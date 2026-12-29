@@ -202,11 +202,12 @@ session-creation and agent-cli-launch parts cover launching them. Their alerts a
   shows a pill naming a pick when the menu isn't drawn. After any pill, lead with the session's short agent name when
   known, even before settings arrive. Keep that identity accessible once in full even if hidden (mark and fit in
   detail). Show reported settings only, except that Codex (Farhelm) shows the host-accepted Model and Effort together
-  immediately. Hover Model, Effort or available Permissions to preview choices, or click or use the keyboard to choose
-  without disturbing the draft. Leave a known unsent idle pick unqualified. Show other pending and unconfirmed picks
-  with a muted status where it fits (detail). Keep confirmed values available during work, explain when idle picks
-  expire and give retry advice once if verification fails. Refuse `/clear` while checking a switch after a turn (timing
-  in detail).
+  immediately. Show a staged Codex permission with `Next turn` even while idle. Distinguish acceptance from a settings
+  report (R-072SE). Hover Model, Effort or available Permissions to preview choices, or click or use the keyboard to
+  choose without disturbing the draft. Leave a known unsent idle Model or Effort pick unqualified. Show other pending
+  and unconfirmed picks with a muted status where it fits (detail). Keep confirmed values available during work, explain
+  when idle picks expire and give retry advice once if verification fails. Refuse `/clear` while checking a switch after
+  a turn (timing in detail).
 - R-3VV6W: While connected, ready and still open, Antigravity (Farhelm) and Codex (Farhelm) show the last available
   context reading for this run, conversation and model on the prompt strip, even when idle or waiting for an answer
   (resets and size limits in detail). Use spare space only, dropping the eight segments before the percentage (rounding
@@ -1253,7 +1254,9 @@ When a reconnect cuts off a `/clear` or a setting change before its outcome is k
 neither done nor pending, a note outside the transcript says that it may not have gone through, or gives the refusal
 that arrived. Except for explicit next-turn choices (R-H7VBZ), a setting change sent during a turn isn't shown as
 pending until that turn ends, so its note can appear while the change still waits. The note goes once the change shows
-as made or pending, or when the user acts in the chat again (R-A70GF).
+as made or pending, or when the user acts in the chat again (R-A70GF). A late refusal of a permission change, or of a
+`/clear` that restores permissions, replaces it. A new conversation settles any earlier permission choice, and so does a
+later one whose confirmation arrives before a reconnect.
 
 An agent command whose name holds a space, a control character or an invisible or direction-changing character isn't
 listed. It can still be typed, as far as its characters can be (accepted gap).
@@ -1289,17 +1292,21 @@ query the launch catalog. Explain missing choices. Keep the menu above the promp
 show it over a request, during a drag or while another menu is open. Reject a press spanning a move, replacement or
 withdrawal. Close on loss of the setting or eligibility (R-2805S).
 
-In Codex (Farhelm), show the pick on the strip as soon as the host accepts it. A newer pending pick wins over an
-unverified attempt, which wins over the reported pair. Take Model and Effort together. Never borrow a missing effort
-from the previous model. Where it fits (R-F20D9), show a muted `Next turn` inside each changed setting for an unsent
-pick during work. Compare IDs against the same snapshot. Where the change is uncertain, show one cue on the last setting
-in the pair. Show a single `Checking` for a sent switch awaiting confirmation, `Unconfirmed` if verification failed or
-`Pending` if the host gives no phase for a pending pick. Leave confirmed settings and an idle pick with a known phase
-unqualified. During work also give the confirmed values in the menu and the strip's accessible description. Keep the
-menu's current marks on the reported settings. Mark the pick distinctly. Explain in both places that an idle pick
-applies to the next new turn and is discarded on Restart or successful `/clear`. If verification fails, say once that
-the choice may have applied and choosing again retries it. A choice for the next turn counts as accepted for persistence
-below only once Codex confirms it (R-H7VBZ). Queue never runs a built-in command.
+For Codex permissions, keep the current value visible in the menu while the strip shows the staged choice with
+`Next turn`. Explain that the choice persists for subsequent turns from all senders. After the turn is accepted, name
+the accepted setting separately from any actual report (R-072SE).
+
+In Codex (Farhelm), show the Model and Effort pick on the strip as soon as the host accepts it. A newer pending pick
+wins over an unverified attempt, which wins over the reported pair. Take Model and Effort together. Never borrow a
+missing effort from the previous model. Where it fits (R-F20D9), show a muted `Next turn` inside each changed setting
+for an unsent pick during work. Compare IDs against the same snapshot. Where the change is uncertain, show one cue on
+the last setting in the pair. Show a single `Checking` for a sent switch awaiting confirmation, `Unconfirmed` if
+verification failed or `Pending` if the host gives no phase for a pending pick. Leave confirmed settings and an idle
+pick with a known phase unqualified. During work also give the confirmed values in the menu and the strip's accessible
+description. Keep the menu's current marks on the reported settings. Mark the pick distinctly. Explain in both places
+that an idle pick applies to the next new turn and is discarded on Restart or successful `/clear`. If verification
+fails, say once that the choice may have applied and choosing again retries it. A choice for the next turn counts as
+accepted for persistence below only once Codex confirms it (R-H7VBZ). Queue never runs a built-in command.
 
 On one row each label stands before its value. In a pane 430 px wide or less, or where the complete strip excluding
 optional context doesn't fit on one row, each label goes above its value, in the same order. A label is never cut, since
@@ -1326,6 +1333,10 @@ as `/clear`), Farhelm's built-in always lists first and is highlighted by defaul
 prompt that comes back stays a message until its first word is edited (R-51AQN).
 
 enforced_by: test:crates/gui/farhelm-gui/src/direct_agent/tests/slash_menu.rs::permission_waits_for_the_helm,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/slash_menu.rs::only_a_refusal_settles_a_permission_change_across_a_reconnect,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/slash_menu.rs::a_refused_clear_leaves_an_earlier_one_in_doubt,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/slash_menu.rs::a_newer_choice_or_conversation_settles_an_earlier_one,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/slash_menu.rs::permission_clear_refreshes_after_work_ends,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/strip.rs::hovering_and_picking_a_model_keeps_the_editor,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/strip.rs::the_settings_share_a_stop_before_transcript,
 test:crates/farhelm/tests/e2e/direct_agents.rs::taking_back_and_stopping_clears_the_way_for_a_clear,

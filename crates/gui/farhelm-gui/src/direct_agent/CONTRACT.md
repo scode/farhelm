@@ -311,9 +311,9 @@ on a message that was still on its way, one that has gone to the agent is noted 
 stop that may not have gone through. A setting can still be waiting while a turn hides it (R-ZE9PQ), even across several
 turns with no wait shown in between. Show the note until the value or a pending change shows up. A refusal that arrived
 before the reconnect is quoted instead, until the user's next action, and tied to an action only if it names one
-(R-MG4R6). With several possible recipients, including an unanswered permission choice, quote the refusal separately and
-keep checking the actions. A permission choice alone leaves no note. Any other outcome that the conversation already
-showed leaves no note at a later reconnect.
+(R-MG4R6). With several possible recipients, including an unanswered permission request, quote the refusal separately
+and keep checking the actions. An answer to a permission request alone leaves no note. Any other outcome that the
+conversation already showed leaves no note at a later reconnect.
 
 What the note says is checked again with every snapshot and live event, and each part goes once it is no longer true.
 Sending a message, a `/clear`, a stop, a take-back or a Restart from this app clears the whole note. A setting change
@@ -634,7 +634,8 @@ test:tests.rs::a_cut_back_old_recalled_prompt_with_a_hidden_argument_stays_a_pro
 test:tests.rs::a_paste_into_an_old_recalled_prompts_hidden_argument_keeps_it_a_prompt,
 test:tests.rs::the_key_hint_offers_escape_only_while_a_turn_runs,
 test:tests.rs::the_key_hint_names_the_menus_keys_while_the_menu_is_open,
-test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_hides_the_prompt_hint_until_escape_or_send
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_hides_the_prompt_hint_until_escape_or_send,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_hides_the_permission_menus_escape
 
 ### R-XJGTX: The surface follows the terminal text size
 

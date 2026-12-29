@@ -501,7 +501,10 @@ impl CodexDriver {
         } else {
             let mut settings = self.settings.clone();
             settings.start(&mut params);
+            let mut permissions = self.permissions.clone();
+            permissions.start(&mut params);
             self.request(Call::TurnStart, params, now_ms, out)?;
+            self.permissions = permissions;
             self.settings = settings;
         }
         let message = out.outbound.last_mut().expect("request produced an intent");
@@ -620,6 +623,9 @@ impl CodexDriver {
                 false
             }
         };
+        if !steer {
+            self.permissions.reply(accepted, out);
+        }
         let submission = self.input.submission.take().expect("checked submission");
         let prompt = submission.prompt;
         if accepted {
@@ -677,7 +683,10 @@ impl CodexDriver {
         now_ms: u64,
         out: &mut Effects,
     ) -> Result<(), String> {
-        if self.input.starting()
+        // The echo identifies the message but says nothing about a
+        // permission override. Keep that RPC pending for its own reply.
+        if !self.permissions.dispatched()
+            && self.input.starting()
             && self
                 .input
                 .submission
@@ -719,6 +728,7 @@ impl CodexDriver {
     /// It never proves the pending prompt arrived on its own.
     pub(super) fn turn_started(&mut self, params: &Value, out: &mut Effects) -> Result<(), String> {
         let peer = turn_id(&params["turn"]["id"])?;
+        self.permissions.intervened(out);
         if let Some(active) = &self.active_turn {
             if active == peer {
                 return Ok(());
@@ -961,6 +971,8 @@ impl CodexDriver {
             return Ok(());
         }
         if self.input.starting() {
+            // Stop alone settles neither the prompt nor its override.
+            // Keep the RPC until we know which turn to interrupt.
             self.input.turn.as_mut().expect("matching turn").stopping = true;
         } else {
             self.interrupt(now_ms, out)?;
@@ -1019,6 +1031,7 @@ impl CodexDriver {
         self.pending
             .retain(|p| !matches!(p.call, Call::TurnStart | Call::Steer));
         if submission.prompt.steer_turn.is_none() {
+            self.permissions.reply(false, out);
             self.reject_start(out);
         } else if let Some((reason, at)) = self.input.turn.as_ref().and_then(|t| t.finish) {
             self.end_turn(reason, at, out);

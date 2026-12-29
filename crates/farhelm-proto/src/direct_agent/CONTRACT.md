@@ -102,8 +102,8 @@ than a grid is R-HJEGZ.
 
 Validate the whole offer before display filtering. Limit it to 32 choices and 16 KiB encoded. Reject missing or
 duplicate IDs. Duplicate labels need an explicit pick. Carry pending identity and dispatch state separately from current
-evidence. Only the typed helm route can apply a live permission choice. Generic mode or configuration input conveys no
-such consent.
+evidence. Give separate reasons for refusing a choice and refusing a clear that restores permissions. Only the typed
+helm route can apply a live permission choice. Generic mode or configuration input conveys no such consent.
 
 The direct-agent stream carries keyed reply and thought changes, tool calls with a coarse kind and a diff, patch or text
 body, where an event with a body can mark its diffs as shortened and carry the whole edit's line counts and the number

@@ -58,5 +58,5 @@
       "uncertain": false
     }
   },
-  "status": "CoreStatus { run_id: None, phase: Ready, turn: Some(ActiveTurn { turn: 1, started_at_ms: 1000, uncertain: false }), waiting: false, exit: None, error: None, last_activity_ms: 1100, conversation: Some(\"019435b7-ae5c-7be2-b081-dc2e37731aa7\"), yolo_latched: false, ended_before_opening: false, restart_settling: false, has_background_work: false, background_work_unknown: false }"
+  "status": "CoreStatus { run_id: None, phase: Ready, turn: Some(ActiveTurn { turn: 1, started_at_ms: 1000, uncertain: false }), waiting: false, exit: None, error: None, last_activity_ms: 1100, conversation: Some(\"019435b7-ae5c-7be2-b081-dc2e37731aa7\"), yolo_latched: false, permission_summary: None, ended_before_opening: false, restart_settling: false, has_background_work: false, background_work_unknown: false }"
 }

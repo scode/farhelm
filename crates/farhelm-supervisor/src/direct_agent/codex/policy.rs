@@ -237,6 +237,381 @@ pub(super) fn unrestricted(sandbox: &Value) -> bool {
     sandbox["type"] == "dangerFullAccess"
 }
 
+// ---- Native permissions on the root thread -----------------------------------
+
+use super::{Effects, NoticeKind};
+use farhelm_proto::direct_agent::permissions::{
+    PendingPermissionChange, PermissionChoice, PermissionEvidence, PermissionOffer, PermissionRisk,
+    PermissionScope, PermissionSummary,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+
+/// Stable turn overrides are combinations, never arbitrary fields from
+/// the viewer. The IDs belong to Farhelm, not to a Codex profile list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+enum Mode {
+    Read,
+    Workspace,
+    Full,
+}
+
+impl Mode {
+    fn choice(self) -> PermissionChoice {
+        let (name, explanation) = match self {
+            Self::Read => ("Read-only", "Read files without requesting more access."),
+            Self::Workspace => (
+                "Workspace write",
+                "Write in the workspace. Review requests outside it automatically.",
+            ),
+            Self::Full => (
+                "Full access",
+                "Can change or delete files outside the workspace without asking.",
+            ),
+        };
+        PermissionChoice {
+            id: match self {
+                Self::Read => "readOnly",
+                Self::Workspace => "workspaceWrite",
+                Self::Full => "dangerFullAccess",
+            }
+            .into(),
+            name: name.into(),
+            explanation: Some(explanation.into()),
+            risk: if self == Self::Full {
+                PermissionRisk::Unrestricted
+            } else {
+                PermissionRisk::Restricted
+            },
+        }
+    }
+
+    fn launch(plan: &LaunchPlan) -> Self {
+        if plan.guarded {
+            Self::Workspace
+        } else {
+            Self::Full
+        }
+    }
+}
+
+/// A staged choice belongs to one attachment. Once dispatched it belongs
+/// to the one outstanding turn/start RPC. Keep the previous policy until
+/// its reply, since settings notifications have no turn identifier.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Pick {
+    request: [u8; 16],
+    mode: Mode,
+    dispatched: bool,
+}
+
+/// The two exclusions describe the verified launch workspace even while
+/// another policy is active. Do not reconstruct either from the other.
+/// Checkpoint only decisions and evidence, never the configuration itself.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Live {
+    requirements_ok: bool,
+    eligible: bool,
+    candidate: bool,
+    active: Option<Mode>,
+    pick: Option<Pick>,
+    exclude_slash: bool,
+    exclude_env: bool,
+    source: PermissionEvidence,
+    observed: bool,
+    accepted: bool,
+    possible: bool,
+}
+
+impl Live {
+    /// A legacy root must first pass a new opening. Its old settings
+    /// say nothing about which overrides this host would honor.
+    pub(super) fn empty(&self) -> bool {
+        self == &Self::default()
+    }
+
+    /// An override can only travel with the single pending start. A
+    /// staged choice has no RPC and must expire on adoption instead.
+    pub(super) fn validate(
+        &self,
+        starting: bool,
+        root: bool,
+        provider: &str,
+    ) -> Result<(), String> {
+        if self.active.is_some() && !root
+            || self.eligible
+                && (self.active.is_none() || !self.requirements_ok || provider != "openai")
+            || self.pick.as_ref().is_some_and(|p| {
+                !self.eligible
+                    || self.uncertain()
+                    || self.active == Some(p.mode)
+                    || p.dispatched != starting
+            })
+            || self.active == Some(Mode::Full) && !(self.accepted || self.observed)
+        {
+            return Err("Inconsistent Codex permission checkpoint.".into());
+        }
+        Ok(())
+    }
+
+    pub(super) fn requirements(&mut self, result: &Value, plan: &LaunchPlan) {
+        let mut guarded = plan.clone();
+        guarded.guarded = true;
+        // A list of managed combinations isn't an invitation to
+        // approximate them. Withhold overrides unless all three
+        // presets can use the unmodified sandbox and approval policies.
+        let managed = &result["requirements"];
+        self.requirements_ok = requirements(result, &guarded).is_ok()
+            && managed["allowedSandboxModes"].is_null()
+            && managed["allowedApprovalPolicies"].is_null()
+            && managed["autoReview"].is_null();
+    }
+
+    /// A clear can fail after reading another configuration. Keep the
+    /// candidate decision separate until the new root is committed.
+    pub(super) fn configure(&mut self, config: &Value, plan: &LaunchPlan, provider: &str) {
+        let mut guarded = plan.clone();
+        guarded.guarded = true;
+        self.candidate = self.requirements_ok
+            && provider == "openai"
+            && config["config"]["projects"][plan.cwd.as_str()]["trust_level"] != "untrusted"
+            && configure(config, &guarded, &mut json!({}), provider).is_ok();
+    }
+
+    /// Only the verified opening reply establishes a fresh baseline.
+    /// A full-access opening has no temporary directory policy to inherit.
+    pub(super) fn opened(&mut self, result: &Value, plan: &LaunchPlan) {
+        self.active = Some(Mode::launch(plan));
+        self.pick = None;
+        self.eligible = self.candidate && result["activePermissionProfile"].is_null();
+        self.candidate = false;
+        self.observed |= !plan.guarded;
+        self.source = PermissionEvidence::Reported;
+        let sandbox = &result["sandbox"];
+        self.exclude_slash = sandbox["excludeSlashTmp"].as_bool().unwrap_or(true);
+        self.exclude_env = sandbox["excludeTmpdirEnvVar"].as_bool().unwrap_or(true);
+    }
+
+    pub(super) fn restores(&self, plan: &LaunchPlan) -> bool {
+        // Clearing a staged restriction can expose the launch policy
+        // even when no override has reached the server yet.
+        self.pick.is_some()
+            || self.active.is_some_and(|m| m != Mode::launch(plan))
+            || self.uncertain()
+    }
+
+    fn uncertain(&self) -> bool {
+        self.active.is_some() && self.source == PermissionEvidence::Unknown
+    }
+
+    /// Keep the previous active choice visible while a pick waits. A
+    /// warning about unrestricted access survives both rejection and clear.
+    pub(super) fn offer(
+        &self,
+        plan: &LaunchPlan,
+        unavailable: Option<String>,
+        clear_refusal: Option<&str>,
+    ) -> Option<Box<PermissionOffer>> {
+        let active = self.active?;
+        let choices = if self.eligible {
+            [Mode::Read, Mode::Workspace, Mode::Full]
+                .into_iter()
+                .map(Mode::choice)
+                .collect()
+        } else {
+            // Preserve the native label for the current value. The
+            // unavailable reason keeps this display-only row inert.
+            vec![active.choice()]
+        };
+        let pending = self.pick.as_ref().map(|p| PendingPermissionChange {
+            request: p.request,
+            choice: p.mode.choice().id,
+            dispatched: p.dispatched,
+        });
+        let summary = PermissionSummary {
+            source: self.source,
+            risk: if self.uncertain() {
+                PermissionRisk::Unknown
+            } else {
+                active.choice().risk
+            },
+            pending_elevation: self.pick.as_ref().is_some_and(|p| {
+                p.mode == Mode::Full || active == Mode::Read && p.mode == Mode::Workspace
+            }),
+            accepted_unrestricted: self.accepted,
+            observed_unrestricted: self.observed,
+            possible_bypass: self.possible,
+            ..Default::default()
+        };
+        Some(Box::new(PermissionOffer {
+            choices,
+            binding: None,
+            scope: PermissionScope::NextTurn,
+            current: (!self.uncertain()).then(|| active.choice().id),
+            pending,
+            summary,
+            restore_on_clear: self.restores(plan).then(|| Mode::launch(plan).choice()),
+            clear_unavailable: clear_refusal
+                .filter(|_| self.restores(plan))
+                .map(farhelm_proto::direct_agent::clear_refused),
+            unavailable: unavailable.or_else(|| {
+                (!self.eligible)
+                    .then(|| "This Codex configuration does not support permission changes.".into())
+            }),
+        }))
+    }
+
+    /// Selecting the current policy cancels a staged change. It never
+    /// sends a redundant override on the next turn.
+    pub(super) fn stage(&mut self, id: &str, request: [u8; 16]) -> Result<(), String> {
+        let mode = [Mode::Read, Mode::Workspace, Mode::Full]
+            .into_iter()
+            .find(|m| m.choice().id == id)
+            .ok_or("Unknown Codex permission setting.")?;
+        self.pick = (self.active != Some(mode)).then_some(Pick {
+            mode,
+            request,
+            dispatched: false,
+        });
+        Ok(())
+    }
+
+    pub(super) fn dispatched(&self) -> bool {
+        self.pick.as_ref().is_some_and(|p| p.dispatched)
+    }
+
+    pub(super) fn expire(&mut self) -> bool {
+        self.pick.take_if(|p| !p.dispatched).is_some()
+    }
+
+    /// An autonomous turn consumes no viewer authority, even if the
+    /// viewer is still connected when it starts.
+    pub(super) fn intervened(&mut self, out: &mut Effects) {
+        if self.expire() {
+            out.notice(
+                NoticeKind::Warning,
+                "The permission change expired before your next turn. Choose again in Permissions."
+                    .into(),
+            );
+        }
+    }
+
+    /// Called on a tentative copy. A failed enqueue must not leave a
+    /// dispatched correlation for a request the agent never received.
+    pub(super) fn start(&mut self, params: &mut Value) {
+        let Some(pick) = self.pick.as_mut().filter(|p| !p.dispatched) else {
+            return;
+        };
+        pick.dispatched = true;
+        params["approvalPolicy"] = if pick.mode == Mode::Workspace {
+            "on-request"
+        } else {
+            "never"
+        }
+        .into();
+        params["sandboxPolicy"] = match pick.mode {
+            Mode::Read => json!({"type":"readOnly","networkAccess":false}),
+            Mode::Full => json!({"type":"dangerFullAccess"}),
+            Mode::Workspace => {
+                params["approvalsReviewer"] = "auto_review".into();
+                json!({"type":"workspaceWrite","writableRoots":[],"networkAccess":false,
+                    "excludeSlashTmp":self.exclude_slash,"excludeTmpdirEnvVar":self.exclude_env})
+            }
+        };
+    }
+
+    /// Only a matching accepted turn proves acceptance. Settings may
+    /// never arrive, so distinguish that evidence from a later report.
+    pub(super) fn reply(&mut self, accepted: bool, out: &mut Effects) {
+        let Some(pick) = self.pick.take_if(|p| p.dispatched) else {
+            return;
+        };
+        if accepted {
+            self.active = Some(pick.mode);
+            self.source = PermissionEvidence::Accepted;
+            self.accepted |= pick.mode == Mode::Full;
+        } else {
+            out.notice(
+                NoticeKind::Warning,
+                "The turn didn't start. Permissions did not change.".into(),
+            );
+        }
+    }
+
+    /// A gap can hide a settings change even without an outstanding
+    /// override. Keep the expected policy for checking the next report,
+    /// but withdraw the evidence that would turn the shield green.
+    pub(super) fn gap(&mut self, out: &mut Effects) {
+        self.source = PermissionEvidence::Unknown;
+        self.lost(out);
+    }
+
+    /// Losing an override's answer leaves a possible grant. A late
+    /// answer after protocol failure cannot settle that request.
+    pub(super) fn lost(&mut self, out: &mut Effects) {
+        self.intervened(out);
+        if let Some(pick) = self.pick.take() {
+            self.source = PermissionEvidence::Unknown;
+            self.possible |= pick.mode == Mode::Full;
+            out.notice(
+                NoticeKind::Warning,
+                "Codex may have changed permissions. Check the session before continuing.".into(),
+            );
+        }
+    }
+
+    /// Notifications name the thread, not the request. Before a reply
+    /// either policy may be in effect. Afterwards only the winner fits.
+    pub(super) fn report(
+        &mut self,
+        settings: &Value,
+        plan: &LaunchPlan,
+        provider: &str,
+    ) -> Result<(), String> {
+        let Some(active) = self.active else {
+            return updated(settings, plan, provider);
+        };
+        let sandbox = &settings["sandboxPolicy"];
+        self.observed |= unrestricted(sandbox);
+        let fits = |mode| {
+            let mut expected = plan.clone();
+            expected.guarded = mode == Mode::Workspace;
+            match mode {
+                Mode::Read => {
+                    check_target(settings, plan, provider).is_ok()
+                        && settings.get("activePermissionProfile") == Some(&Value::Null)
+                        && settings["approvalPolicy"] == "never"
+                        && *sandbox == json!({"type":"readOnly","networkAccess":false})
+                }
+                Mode::Workspace => {
+                    updated(settings, &expected, provider).is_ok()
+                        && sandbox["excludeSlashTmp"] == self.exclude_slash
+                        && sandbox["excludeTmpdirEnvVar"] == self.exclude_env
+                }
+                Mode::Full => {
+                    updated(settings, &expected, provider).is_ok()
+                        && *sandbox == json!({"type":"dangerFullAccess"})
+                }
+            }
+        };
+        if fits(active) {
+            self.source = PermissionEvidence::Reported;
+            return Ok(());
+        }
+        if self
+            .pick
+            .as_ref()
+            .is_some_and(|p| p.dispatched && fits(p.mode))
+        {
+            return Ok(());
+        }
+        self.source = PermissionEvidence::Unknown;
+        Err("Codex reported permissions that do not match this conversation.".into())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

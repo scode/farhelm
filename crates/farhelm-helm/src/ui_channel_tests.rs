@@ -1685,6 +1685,20 @@ async fn lifecycle_routes_answer_504_when_the_host_never_answers() {
         ("stop", serde_json::json!({})),
         ("restart", serde_json::json!({ "stop_if_running": false })),
         ("replace", serde_json::json!({})),
+        (
+            "permissions",
+            serde_json::to_value(farhelm_proto::direct_agent::permissions::PermissionChange {
+                binding: farhelm_proto::direct_agent::permissions::PermissionBinding {
+                    viewer: [1; 16],
+                    run: [2; 16],
+                    conversation: 0,
+                    revision: 1,
+                },
+                request: [3; 16],
+                target: farhelm_proto::direct_agent::permissions::PermissionTarget::RestoreOnClear,
+            })
+            .unwrap(),
+        ),
     ] {
         let response = http_response(
             &harness,

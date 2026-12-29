@@ -3963,6 +3963,7 @@ async fn a_late_permission_reply_survives_an_older_refresh() {
                 summary: Default::default(),
 
                 restore_on_clear: None,
+                clear_unavailable: None,
                 unavailable: None,
             }),
         })
@@ -4019,6 +4020,96 @@ async fn a_late_permission_reply_survives_an_older_refresh() {
     assert!(row.permission_summary.unwrap().pending_elevation);
     assert!(row.permission_summary.unwrap().launch_bypass);
     assert_eq!(row.tabs[0].id, "new");
+}
+
+/// A `/clear` that restores permissions doesn't travel through the terminal
+/// stream. It must still clear the blocked mark as an ordinary `/clear`
+/// does, while a permission choice must leave the mark alone (R-X79PX).
+/// Refuse both at the preflight so the listing can't clear the mark.
+#[farhelm_testtrace::test]
+async fn only_a_restoring_clear_counts_as_attention_on_the_permission_route() {
+    use farhelm_proto::{ControlMsg, ErrorKind, direct_agent::permissions::*};
+    use tower::ServiceExt;
+
+    let mut fixture = ActionHost::new().await;
+    let key = store::SessionKey::new(fixture.host, "sess-1");
+    let keys = [key.clone()];
+    let mut events = fixture.helm.manager.events().subscribe();
+    assert!(
+        fixture
+            .helm
+            .store
+            .mark_blocked(&key)
+            .await
+            .unwrap()
+            .newly_blocked
+    );
+    for target in [
+        PermissionTarget::Choose("full".into()),
+        PermissionTarget::RestoreOnClear,
+    ] {
+        let restores = target == PermissionTarget::RestoreOnClear;
+        let change = PermissionChange {
+            request: [3; 16],
+            binding: PermissionBinding {
+                viewer: [1; 16],
+                run: [2; 16],
+                conversation: 1,
+                revision: 7,
+            },
+            target,
+        };
+        let request = axum::http::Request::post(
+            fixture
+                .helm
+                .local_session_uri("/api/sessions/sess-1/permissions"),
+        )
+        .header("host", "127.0.0.1:7433")
+        .header("content-type", "application/json")
+        .body(axum::body::Body::from(serde_json::to_vec(&change).unwrap()))
+        .unwrap();
+        let router = fixture.helm.router();
+        let call = tokio::spawn(async move { router.oneshot(request).await.unwrap() });
+        let ControlMsg::ReadPermissionOffer { req_id, .. } = fixture.peer.recv().await else {
+            panic!("the helm reads the offer first");
+        };
+        if !restores {
+            // A counted input claims its clear before the request goes out.
+            // Without a claim there is nothing left to wait for.
+            assert!(fixture.helm.state.attention.idle(&key));
+        }
+        fixture
+            .peer
+            .send(&ControlMsg::Error {
+                req_id,
+                kind: ErrorKind::Conflict,
+                message: "changed".into(),
+                create_unaccepted: false,
+                lasting_refusal: false,
+            })
+            .await;
+        assert!(!call.await.unwrap().status().is_success());
+        let blocked = || async {
+            !fixture
+                .helm
+                .store
+                .blocked_sessions(&keys)
+                .await
+                .unwrap()
+                .is_empty()
+        };
+        if restores {
+            tokio::time::timeout(Duration::from_secs(5), async {
+                while blocked().await {
+                    events.changed().await.unwrap();
+                }
+            })
+            .await
+            .expect("a restoring clear clears the mark");
+        } else {
+            assert!(blocked().await, "a choice leaves the mark");
+        }
+    }
 }
 
 /// After a disconnect there is no caller left to receive the new tab's

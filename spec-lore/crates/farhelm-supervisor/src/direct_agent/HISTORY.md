@@ -804,3 +804,6 @@ cited rule; nothing here is a current rule.
 - 2026-12-27 (R-ACCKR) The maintainer asked for Up to restore attachments. Advising the user to add every file again
   could leave two copies on the same prompt. New warnings still count the files but advise adding only those missing on
   recall. Keep stored warnings and the existing limits on the undelivered list. See plan `recall-prompt-attachments`.
+- 2026-12-28 (R-2G0T3, R-3CZP5): For a live permission change the maintainer chose to keep a possible bypass apart from
+  a confirmed mode. This replaces the 2026-12-14 choice to count a retired switch as made, which now applies only to
+  switches from before live permission requests. See plan `prompt-setting-help`.

@@ -319,7 +319,7 @@ elevation, unresolved risk or run-long warning (R-X3YRS, R-P951M). A restored or
 this. A shield grants no authority. Keep terminal rules unchanged (R-SGT28).
 
 enforced_by:
-test:crates/farhelm-proto/src/direct_agent/tests.rs::a_restriction_alone_does_not_establish_guarded_permissions
+test:crates/farhelm-proto/src/direct_agent/tests.rs::a_restriction_alone_does_not_establish_guarded_permissions, review
 
 ### R-53A55: Guarded is the default
 
@@ -652,7 +652,10 @@ No client can skip it: on a host that asks before YOLO launches, every create, c
 with that counts as YOLO and reaches the helm without the override is refused before the helm sends a launch or restart
 request to the supervisor.
 
-enforced_by: test:crates/farhelm-helm/src/sessions_tests.rs::a_late_permission_reply_survives_an_older_refresh,
+enforced_by: test:crates/farhelm-proto/src/direct_agent/tests.rs::permission_choices_belong_to_one_live_offer,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::permission_authority_ends_with_its_own_viewer,
+test:crates/farhelm-supervisor/src/service/handlers.rs::permission_commands_require_the_viewers_connection_and_save,
+test:crates/farhelm-helm/src/sessions_tests.rs::a_late_permission_reply_survives_an_older_refresh,
 test:crates/farhelm-helm/src/sessions_tests.rs::a_yolo_create_on_a_host_that_asks_is_refused_until_confirmed,
 test:crates/farhelm-helm/src/sessions_tests.rs::restart_with_yolo_rejects_a_stale_connection_before_dispatch
 
