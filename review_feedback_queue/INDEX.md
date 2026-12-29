@@ -13,6 +13,31 @@ consequences.
 
 ## Highest priority: security or data loss
 
+- [`trailing-skip-single-replace-send-screen.md`](trailing-skip-single-replace-send-screen.md) — With confirmations
+  skipped, a queue acknowledgment during a held Replace can remove the only warning and let the press end the working
+  session.
+
+- [`template-reused-after-save.md`](template-reused-after-save.md) — A queued successful save reply can mask a later
+  template deletion and reattach the draft to a replacement
+
+- [`stale-lock-retry-advice.md`](stale-lock-retry-advice.md) — Linux uninstall can suggest removing a stale lock without
+  checking who owns it
+
+- [`marked-stop-first-tab.md`](marked-stop-first-tab.md) — Marked Stop still closes a first tab that appears during a
+  held click with confirmations skipped
+
+- [`replace-with-new-recovery.md`](replace-with-new-recovery.md) — Replace with can delete a newly refused message
+  during hook setup when the original warning covered a draft
+
+- [`pin-unlocks-replace-draft.md`](pin-unlocks-replace-draft.md) — Pinning a session after a Replace timeout unlocks the
+  draft before late deletion
+
+- [`replace-late-refused-copy.md`](replace-late-refused-copy.md) — Replace snapshots recovery IDs too late, so a warning
+  for a draft can cover a newly refused queued message.
+
+- [`bulk-replace-late-launch-copy.md`](bulk-replace-late-launch-copy.md) — Queued bulk Replace can absorb a late launch
+  recovery copy after confirmation.
+
 ## High priority: material UX degradation
 
 - [`cjk-punctuation-joins-printed-links.md`](cjk-punctuation-joins-printed-links.md) — `URLS` and `SENTENCE_END`
@@ -614,8 +639,9 @@ consequences.
 - [`trailing-inherited-headless-desktop.md`](trailing-inherited-headless-desktop.md) — With GPUI_HEADLESS present, even
   empty or set to 0, a launch in a Wayland session can appear to do nothing while the desktop app stays running.
 
-- [`trailing-terminal-retry-missing-launch-records.md`](trailing-terminal-retry-missing-launch-records.md) — A retry
-  after a startup directory read failure can report success forever for a session that never started.
+- [`trailing-terminal-retry-missing-launch-records.md`](trailing-terminal-retry-missing-launch-records.md) — After a
+  launch directory read failure, a placeholder can make every retry report success for a terminal session that never
+  started.
 
 - [`trailing-sandbox-install-after-owner-change.md`](trailing-sandbox-install-after-owner-change.md) — Setup can
   overwrite an installation even after Hosts has learned that another helm manages it.
@@ -756,6 +782,15 @@ consequences.
 - [`save-as-template-ignores-later-edits.md`](save-as-template-ignores-later-edits.md) — With Save as template open the
   launcher can still be edited, but the panel keeps the old values: choosing the recipe it asks for changes nothing, and
   Save stores the earlier choices (`templates/save.rs:36`).
+
+- [`failed-session-refresh-looks-healthy.md`](failed-session-refresh-looks-healthy.md) — A connected host can show
+  outdated sessions and a green permission shield while a refresh is pending or after it fails.
+
+- [`recording-hide-before-failure.md`](recording-hide-before-failure.md) — A Hide press begun on “saved” can dismiss the
+  first failed-save warning unseen
+
+- [`codex-permission-echo.md`](codex-permission-echo.md) — Ignoring a Codex echo can lose Restart eligibility, prompt
+  receipt and a simultaneous model confirmation
 
 ## Other: correctness, diagnostics, cleanup, or convenience
 
@@ -1782,10 +1817,6 @@ consequences.
 - [`leftover-sandbox-delete-omits-unpushed-work.md`](leftover-sandbox-delete-omits-unpushed-work.md) — Deleting a
   leftover Tensorlake sandbox in Settings says that its files, sessions and snapshots go, but not that unpushed changes
   and running processes go too, which the same question for a container does say.
-
-- [`failed-session-refresh-looks-healthy.md`](failed-session-refresh-looks-healthy.md) — When Farhelm stays connected to
-  a host but can no longer save or read its session list, the host stays green and "Connected" and its sessions keep old
-  statuses, with the reason only in Hosts details.
 
 - [`adopt-breaks-templates-and-recents.md`](adopt-breaks-templates-and-recents.md) — After Adopt, templates for sessions
   directly on the host are refused with "names an install no host here has", although the same host is listed and
@@ -3838,8 +3869,8 @@ consequences.
 - [`trailing-recording-retry-chip-name.md`](trailing-recording-retry-chip-name.md) — Chat can offer to remove
   voice-2.wav when the recording actually going to the agent is voice-1.wav.
 
-- [`trailing-switched-send-mic-failure.md`](trailing-switched-send-mic-failure.md) — If the microphone fails while
-  finishing a recording, switching away can send the audio to the host without the required fresh Send.
+- [`trailing-switched-send-mic-failure.md`](trailing-switched-send-mic-failure.md) — Switching sessions after the last
+  microphone samples arrive but before the error arrives can upload a failed recording without another Send.
 
 - [`trailing-chat-second-voice-autosubmit.md`](trailing-chat-second-voice-autosubmit.md) — After switching away and
   returning, a later dictation can go straight to the agent ahead of a recording still uploading instead of waiting in
@@ -4940,9 +4971,8 @@ consequences.
 - [`trailing-stale-answer-press-start-ssh.md`](trailing-stale-answer-press-start-ssh.md) — Someone trying to open a
   waiting sign-in question can instead start a new connection attempt.
 
-- [`trailing-shared-cargo-targets-make-provisioning.md`](trailing-shared-cargo-targets-make-provisioning.md) — A local
-  test can pass against another checkout’s build, or fail because the two builds differ, when workspaces share build
-  output.
+- [`trailing-shared-cargo-targets-make-provisioning.md`](trailing-shared-cargo-targets-make-provisioning.md) —
+  Concurrent builds sharing Cargo output can replace a provisioning or Claude host test binary between build and use.
 
 - [`trailing-moved-update-tests-pass-restarting.md`](trailing-moved-update-tests-pass-restarting.md) — A broken update
   that leaves the old supervisor running could pass the checks intended to prove that a session survives a restart.
@@ -6076,9 +6106,6 @@ consequences.
   the wrapper and undoing, saving a template with the default checklist can pin a remembered prefix or explicitly clear
   one on later use.
 
-- [`trailing-skip-single-replace-send-screen.md`](trailing-skip-single-replace-send-screen.md) — With Skip enabled, a
-  press can replace immediately even though the session still showed an at-risk message when the user clicked.
-
 - [`trailing-recovery-card-test-cannot-detect.md`](trailing-recovery-card-test-cannot-detect.md) — The test could pass
   if recovering text unnecessarily opened a chat connection.
 
@@ -6151,3 +6178,165 @@ consequences.
 
 - [`trailing-refusal-matrix-would-accept-update.md`](trailing-refusal-matrix-would-accept-update.md) — A test meant to
   catch misleading update recommendations would pass if the runtime classified an unknown older format as newer.
+
+- [`host-proof-evidence-root.md`](host-proof-evidence-root.md) — Scripted proof drops the configured evidence root and
+  records under /tmp instead
+
+- [`host-proof-ssh-preflight.md`](host-proof-ssh-preflight.md) — The self-SSH preflight can hang indefinitely before the
+  recorder starts
+
+- [`host-proof-import-order.md`](host-proof-import-order.md) — The startup test can pass after the helper imports the
+  SDK before checking trust
+
+- [`host-proof-cancel-cleanup.md`](host-proof-cancel-cleanup.md) — Cancelling a local scripted proof leaves the detached
+  agent host running across reruns
+
+- [`host-proof-cancel-test.md`](host-proof-cancel-test.md) — The cancellation test passes even if the runner waits
+  before forwarding cancellation
+
+- [`closing-mute-submenu.md`](closing-mute-submenu.md) — A closing marked-session menu still accepts a mute duration
+  through its submenu
+
+- [`wayland-event-time-test.md`](wayland-event-time-test.md) — Wayland’s late-press regression test bypasses the event
+  time handoff it is meant to protect
+
+- [`imported-recipe-old-warning.md`](imported-recipe-old-warning.md) — An imported recipe can show a previous recipe’s
+  deletion warning after cleanup finishes
+
+- [`stop-warning-unpresented.md`](stop-warning-unpresented.md) — A key event can consume the changed Stop warning before
+  it reaches the screen during keyboard recovery
+
+- [`launcher-notice-previous-form.md`](launcher-notice-previous-form.md) — Open launcher can reopen the prior form when
+  the click starts just after the new notice appears
+
+- [`delete-late-unread-poll.md`](delete-late-unread-poll.md) — A failed Delete can copy the old chat's unread flag
+  before its final poll updates it
+
+- [`auto-dismiss-enter-test.md`](auto-dismiss-enter-test.md) — The prompt menu test misses a fresh Enter reaching chat
+  after automatic dismissal
+
+- [`effort-pick-changed-model.md`](effort-pick-changed-model.md) — An Effort choice shown for one Codex model can apply
+  to a different model
+
+- [`model-menu-effort-mark.md`](model-menu-effort-mark.md) — The Model menu loses the next-turn or checking mark on an
+  effort-only switch
+
+- [`staged-permission-width.md`](staged-permission-width.md) — A narrow pane can hide Next turn for staged Codex
+  permissions despite conflicting layout rules
+
+- [`disabled-permission-focus.md`](disabled-permission-focus.md) — The keyboard menu puts focus on disabled permission
+  choices instead of the named explanation
+
+- [`empty-menu-explanation-test.md`](empty-menu-explanation-test.md) — The empty-menu test passes without proving that
+  keyboard users can reach or read the explanation
+
+- [`model-effort-focus-help.md`](model-effort-focus-help.md) — Model and Effort menu items have no hover or keyboard
+  focus help
+
+- [`oversized-permission-choice.md`](oversized-permission-choice.md) — Enter silently keeps scrolling a permission
+  choice that cannot fit in either menu
+
+- [`slash-late-permission-row.md`](slash-late-permission-row.md) — A late /permission command moves the highlight off
+  /clear in the open slash menu
+
+- [`permission-dismisses-model-warning.md`](permission-dismisses-model-warning.md) — Changing Permissions removes an
+  unrelated reconnect warning about a lost model change
+
+- [`permission-cancel-description.md`](permission-cancel-description.md) — Both menus describe cancelling a staged Codex
+  permission as an expiring next-turn change
+
+- [`permission-filter-evidence-test.md`](permission-filter-evidence-test.md) — The empty permission filter test can pass
+  after losing the evidence it promises to retain
+
+- [`observed-access-hides-unknown.md`](observed-access-hides-unknown.md) — A prior unrestricted report hides unknown
+  current access in session hover and accessible text
+
+- [`permission-receipt-after-exit.md`](permission-receipt-after-exit.md) — An agent exit before the matching permission
+  receipt leaves an acknowledged command in the draft
+
+- [`permission-revision-size.md`](permission-revision-size.md) — An exact-fit permission menu can disconnect the viewer
+  when its revision gains a digit
+
+- [`original-format-fourteen-fixtures.md`](original-format-fourteen-fixtures.md) — Later commit replaced eleven frozen
+  format 14 checkpoint blobs and lost the original adoption checks
+
+- [`restart-late-permission-reply.md`](restart-late-permission-reply.md) — A delayed permission reply can put the
+  previous run’s warnings on a restarted session
+
+- [`rename-stale-shield.md`](rename-stale-shield.md) — A delayed Rename reply can remove a newer warning and briefly
+  return the shield to green
+
+- [`permission-refresh-tab-test.md`](permission-refresh-tab-test.md) — Tab update masks missing permission-specific
+  refresh invalidation in the late-reply test
+
+- [`permission-timeout-wording.md`](permission-timeout-wording.md) — Permission timeout omits that the helm is still
+  waiting and the change may yet apply
+
+- [`clear-mode-promise.md`](clear-mode-promise.md) — /clear promises a specific Antigravity mode even though the new
+  conversation chooses its own
+
+- [`mode-switch-stale-wait.md`](mode-switch-stale-wait.md) — The editor keeps telling users to wait after Antigravity
+  finishes changing modes
+
+- [`grouped-mode-switch.md`](grouped-mode-switch.md) — Grouped Antigravity modes work at setup but disable live
+  switching
+
+- [`clear-receipt-stale-command.md`](clear-receipt-stale-command.md) — An acknowledged /clear can leave the picked
+  command in the editor when metadata wins the race
+
+- [`clear-receipt-refusal-test.md`](clear-receipt-refusal-test.md) — The late /clear receipt test injects a refusal the
+  typed route cannot emit
+
+- [`clear-restoration-hold.md`](clear-restoration-hold.md) — Prompts are refused instead of held while a restoring
+  /clear awaits its HTTP receipt
+
+- [`clear-mode-after-menu-loss.md`](clear-mode-after-menu-loss.md) — A mode change first reported after menu loss skips
+  the /clear disclosure
+
+- [`filtered-clear-stale-row.md`](filtered-clear-stale-row.md) — Filtering out /clear during a mode update can bring
+  back a stale row that keeps refusing Enter
+
+- [`plan-only-clear-restoration.md`](plan-only-clear-restoration.md) — A valid Plan-only update hides the Guarded
+  restoration on /clear
+
+- [`clear-stale-return-note.md`](clear-stale-return-note.md) — Restoring /clear can leave an old returned-message note
+  beside a new draft
+
+- [`antigravity-pending-strip.md`](antigravity-pending-strip.md) — The Antigravity strip replaces the reported mode with
+  an unanswered choice
+
+- [`codex-switch-status-contract.md`](codex-switch-status-contract.md) — The status contract still says an unrestricted
+  Codex report fails a Guarded run even during an allowed switch
+
+- [`codex-opening-warning-evidence.md`](codex-opening-warning-evidence.md) — A refused Codex opening downgrades observed
+  unrestricted access to a possible bypass in the session list
+
+- [`staged-clear-delivery-contract.md`](staged-clear-delivery-contract.md) — The dormant supervisor delivery contract
+  promises queueing during Codex Clear but a staged pick causes a refusal
+
+- [`lost-codex-current-shield.md`](lost-codex-current-shield.md) — A lost Codex session can retain a green shield after
+  an unidentified permissions update
+
+- [`evicted-permission-refusal.md`](evicted-permission-refusal.md) — Evicting a reconnected chat loses a late permission
+  refusal while keeping its uncertainty note
+
+- [`permission-refusal-reason-test.md`](permission-refusal-reason-test.md) — The late permission refusal test accepts
+  any refusal text in place of the host’s reason
+
+- [`replace-clears-undo.md`](replace-clears-undo.md) — A failed or cancelled Replace clears Undo in the surviving chat
+  draft
+
+- [`hidden-replace-return-placement.md`](hidden-replace-return-placement.md) — Hidden chat returns can land in the
+  editor after Replace unlocks instead of staying in history
+
+- [`offline-launch-copy-twice.md`](offline-launch-copy-twice.md) — Offline Copy lists a queued launch message twice if
+  the first catch-up breaks before the ledger
+
+- [`takeover-mismatch-clear.md`](takeover-mismatch-clear.md) — A takeover reported with a protocol mismatch leaves
+  messages waiting for /clear instead of returning them
+
+- [`quit-filtered-draft-label.md`](quit-filtered-draft-label.md) — Quit shows only the ID when a draft starts after the
+  session row is filtered out
+
+- [`failed-stop-disabled-answer.md`](failed-stop-disabled-answer.md) — A failed Stop can leave a live chat unable to
+  answer its permission request until reconnect
