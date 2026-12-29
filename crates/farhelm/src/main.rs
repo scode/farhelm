@@ -1773,7 +1773,9 @@ struct InstallArgs {
 /// Run the locked install and leave its outcome where `install.sh` reads
 /// it: `install-result` (`updated` or `installed` on the first line, then
 /// the notes for the closing message as they are to be printed) on
-/// success, `install-failure` (the error
+/// success. A separate optional `install-previous` gives newer scripts
+/// the previous version without changing the old result format (R-C9Q55).
+/// On failure, write `install-failure` (the error
 /// line, then advice lines) on a refusal. A program that cannot even write
 /// those reports on stderr, which the script shows as is. A refusal exits
 /// with its own status (`STATE_CHANGED` when the updater's expectation no
@@ -1807,6 +1809,13 @@ fn run_install(args: InstallArgs) -> anyhow::Result<()> {
                 report.push('\n');
             }
             std::fs::write(args.staging.join("install-result"), report)?;
+            if let Some(previous) = done.previous {
+                // Losing a more precise report cannot undo a successful install.
+                let _ = std::fs::write(
+                    args.staging.join("install-previous"),
+                    format!("{previous}\n"),
+                );
+            }
             Ok(())
         }
         Err(refusal) => {

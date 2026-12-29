@@ -106,6 +106,9 @@ pub struct Installed {
     /// An existing installation was updated (the closing message then says
     /// to reopen Farhelm), as opposed to a fresh install.
     pub updated: bool,
+    /// Only a completed install can substantiate a version comparison.
+    /// A repair must not tell someone the broken copy was already usable.
+    pub previous: Option<String>,
     /// Notes for the closing message (a foreign file kept aside).
     pub notes: Vec<String>,
 }
@@ -199,15 +202,7 @@ fn install_with_floor(
     hook: StepHook<'_>,
 ) -> Result<Installed, Refusal> {
     let app_path = request.applications.join(APP_NAME);
-    let fail = |what: &str, error: &dyn std::fmt::Display| {
-        Refusal::new(
-            format!(
-                "installing {} failed at: {what}: {error}",
-                app_path.display()
-            ),
-            &["Re-run the installer to retry."],
-        )
-    };
+    let fail = |what: &str, error| Phase::BeforeCommit.failure(&app_path, None, what, error);
     let lock =
         lock_installation(&request.applications, request.lock_wait).map_err(
             |error| match error {
@@ -220,7 +215,10 @@ fn install_with_floor(
                     )
                 },
                 super::InstallLockError::Unsupported(path) => unsupported_refusal(&path),
-                other => fail("taking the installation lock", &other),
+                super::InstallLockError::Io { path, error } => fail(
+                    &format!("taking the installation lock on {}", path.display()),
+                    error,
+                ),
             },
         )?;
     let compat = take_compat_lock_folder(&lock).map_err(|error| match error {
@@ -233,19 +231,31 @@ fn install_with_floor(
             ),
             &[],
         ),
-        other => fail("taking the lock folder", &other),
+        super::CompatLockError::Io { what, path, error } => {
+            fail(&format!("{what} {}", path.display()), error)
+        }
     })?;
     let applications = lock.applications();
     let ctx = Context {
         request,
         applications,
         app_path: &app_path,
+        phase: std::cell::Cell::new(Phase::BeforeCommit),
     };
     let outcome = ctx.run(floor, hook);
     // The folder goes whatever happened; the kernel lock goes with `lock`.
     let released = compat.release();
     let installed = outcome?;
-    released.map_err(|error| fail("removing the lock folder", &error))?;
+    released.map_err(|cause| {
+        let mut refusal = match cause {
+            super::CompatLockError::Io { what, path, error } => {
+                ctx.fail(&format!("{what} {}", path.display()), error)
+            }
+            other => ctx.fail("removing the lock folder", io::Error::other(other)),
+        };
+        refusal.advice.extend_from_slice(&installed.notes);
+        refusal
+    })?;
     Ok(installed)
 }
 
@@ -268,11 +278,68 @@ fn unsupported_refusal(applications: &Path) -> Refusal {
     )
 }
 
-/// One run's fixed inputs.
+/// What the installer can promise if the next operation fails. Only
+/// advance this after the corresponding evidence or commit point.
+#[derive(Clone, Copy)]
+enum Phase {
+    BeforeCommit,
+    UpdatingIntact,
+    AfterCommit,
+}
+
+impl Phase {
+    /// Only the Terminal link lives outside Applications. App Management
+    /// advice there would send someone to the wrong permissions control.
+    fn failure(self, app: &Path, bin: Option<&Path>, step: &str, error: io::Error) -> Refusal {
+        let app_name = app.display();
+        let message = match self {
+            Self::BeforeCommit => format!("Could not finish installing Farhelm at {app_name}."),
+            Self::UpdatingIntact => format!(
+                "Could not finish updating Farhelm at {app_name}. If Farhelm opened before, it still does, on the old or the new version."
+            ),
+            // An update follows the open bundle if Finder moves it. The
+            // requested destination may now belong to a different app.
+            Self::AfterCommit => {
+                let failed = if bin.is_some() {
+                    "Setting up the farhelm command failed."
+                } else {
+                    "A finishing step failed."
+                };
+                format!("Farhelm is installed. {failed} The original destination was {app_name}.")
+            }
+        };
+        let mut refusal = Refusal::new(message, &[]);
+        match error.kind() {
+            io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => {
+                refusal.advice.push("Free some disk space.".into())
+            }
+            io::ErrorKind::PermissionDenied => {
+                if bin.is_none()
+                    && error.raw_os_error() == Some(rustix::io::Errno::PERM.raw_os_error())
+                {
+                    refusal.advice.push("Allow your terminal to manage apps in System Settings > Privacy & Security > App Management.".into());
+                }
+                let folder = bin.or_else(|| app.parent()).unwrap_or(app);
+                refusal.advice.push(format!(
+                    "Check that you have permission to write to {}.",
+                    folder.display()
+                ));
+            }
+            _ => {}
+        }
+        refusal.advice.push("Re-run the installer.".into());
+        refusal.advice.push(format!("{step}: {error}"));
+        refusal
+    }
+}
+
+/// A single locked run. Nested filesystem helpers report the phase of
+/// their caller, including pruning after the ownership record is complete.
 struct Context<'a> {
     request: &'a InstallRequest,
     applications: BorrowedFd<'a>,
     app_path: &'a Path,
+    phase: std::cell::Cell<Phase>,
 }
 
 /// The device and inode of the entry at the app's place when it was
@@ -296,14 +363,10 @@ enum Found {
 }
 
 impl Context<'_> {
-    fn fail(&self, what: &str, error: &dyn std::fmt::Display) -> Refusal {
-        Refusal::new(
-            format!(
-                "installing {} failed at: {what}: {error}",
-                self.app_path.display()
-            ),
-            &["Re-run the installer to retry."],
-        )
+    fn fail(&self, what: &str, error: impl Into<io::Error>) -> Refusal {
+        self.phase
+            .get()
+            .failure(self.app_path, None, what, error.into())
     }
 
     fn run(&self, floor: &str, hook: StepHook<'_>) -> Result<Installed, Refusal> {
@@ -338,16 +401,13 @@ impl Context<'_> {
         if self.request.update_only {
             self.check_update_only(&found)?;
         }
-        let updated = match found {
+        let (updated, previous) = match found {
             Found::Ours {
                 contents,
                 record,
                 versioned: true,
                 ..
-            } => {
-                self.update(contents.as_fd(), &record, hook)?;
-                true
-            }
+            } => (true, self.update(contents.as_fd(), &record, hook)?),
             Found::Ours {
                 record,
                 versioned: false,
@@ -355,15 +415,19 @@ impl Context<'_> {
                 ..
             } => {
                 self.rebuild(Some(&record), Some(identity), hook)?;
-                true
+                (true, None)
             }
             Found::Replaceable { existing } => {
                 self.rebuild(None, existing, hook)?;
-                existing.is_some()
+                (existing.is_some(), None)
             }
         };
         let notes = self.place_link(hook)?;
-        Ok(Installed { updated, notes })
+        Ok(Installed {
+            updated,
+            previous,
+            notes,
+        })
     }
 
     /// Classify what is at the app's place, refusing anything this installer
@@ -371,7 +435,7 @@ impl Context<'_> {
     fn inspect(&self) -> Result<Found, Refusal> {
         let app_path = self.app_path;
         let kind = dirs::entry_kind(self.applications, APP_NAME)
-            .map_err(|error| self.fail("inspecting the app", &error))?;
+            .map_err(|error| self.fail("inspecting the app", error))?;
         let not_a_bundle = || {
             Refusal::new(
                 format!(
@@ -382,7 +446,7 @@ impl Context<'_> {
             )
         };
         let identity = dirs::identity_at(self.applications, APP_NAME)
-            .map_err(|error| self.fail("inspecting the app", &error))?;
+            .map_err(|error| self.fail("inspecting the app", error))?;
         match kind {
             EntryKind::Absent => return Ok(Found::Replaceable { existing: None }),
             EntryKind::Folder => {}
@@ -393,13 +457,13 @@ impl Context<'_> {
             // script's check never approves one.
             EntryKind::File | EntryKind::Other => return Err(not_a_bundle()),
         }
-        let identity =
-            identity.ok_or_else(|| self.fail("inspecting the app", &"it disappeared"))?;
+        let identity = identity
+            .ok_or_else(|| self.fail("inspecting the app", io::Error::other("it disappeared")))?;
         let app = dirs::open_folder(self.applications, APP_NAME)
-            .map_err(|error| self.fail("opening the app", &error))?
-            .ok_or_else(|| self.fail("opening the app", &"it disappeared"))?;
+            .map_err(|error| self.fail("opening the app", error))?
+            .ok_or_else(|| self.fail("opening the app", io::Error::other("it disappeared")))?;
         let contents_kind = dirs::entry_kind(app.as_fd(), "Contents")
-            .map_err(|error| self.fail("inspecting the app", &error))?;
+            .map_err(|error| self.fail("inspecting the app", error))?;
         if contents_kind == EntryKind::Symlink {
             return Err(self
                 .require_folder(contents_kind, &app_path.join("Contents"))
@@ -429,7 +493,7 @@ impl Context<'_> {
         let mut versioned = false;
         for name in ["MacOS", "Resources", "Versions"] {
             let kind = dirs::entry_kind(contents.as_fd(), name)
-                .map_err(|error| self.fail("inspecting the app", &error))?;
+                .map_err(|error| self.fail("inspecting the app", error))?;
             self.require_folder(kind, &app_path.join("Contents").join(name))?;
             if name == "Versions" {
                 versioned = kind == EntryKind::Folder;
@@ -437,10 +501,10 @@ impl Context<'_> {
         }
         if versioned {
             let versions = dirs::open_folder(contents.as_fd(), "Versions")
-                .map_err(|error| self.fail("opening Versions", &error))?
-                .ok_or_else(|| self.fail("opening Versions", &"it disappeared"))?;
+                .map_err(|error| self.fail("opening Versions", error))?
+                .ok_or_else(|| self.fail("opening Versions", io::Error::other("it disappeared")))?;
             let kind = dirs::entry_kind(versions.as_fd(), version)
-                .map_err(|error| self.fail("inspecting the app", &error))?;
+                .map_err(|error| self.fail("inspecting the app", error))?;
             self.require_folder(kind, &app_path.join("Contents/Versions").join(version))?;
             for (parent, name, label) in [
                 (
@@ -656,29 +720,30 @@ impl Context<'_> {
         contents: BorrowedFd<'_>,
         record: &OwnershipRecord,
         hook: StepHook<'_>,
-    ) -> Result<(), Refusal> {
+    ) -> Result<Option<String>, Refusal> {
+        let complete = record.state == InstallState::Complete;
         let request = self.request;
         let version = request.version.as_str();
         let staged = |name: &str| request.staging.join(name);
         let mut record = record.advanced(InstallState::Installing);
         record.link = path_bytes(&request.link);
         self.write_record(contents, &record)?;
-        step(hook, Step::RecordInstalling).map_err(|e| self.fail("stopping", &e))?;
+        step(hook, Step::RecordInstalling).map_err(|e| self.fail("stopping", e))?;
 
         // Repair what a killed older run left inside the app, exactly as
         // older installers do (this module's own leftovers beside the app
         // went before inspection).
         let macos = dirs::open_or_create_folder(contents, "MacOS")
-            .map_err(|e| self.fail("recreating the app's folders", &e))?;
+            .map_err(|e| self.fail("recreating the app's folders", e))?;
         let resources = dirs::open_or_create_folder(contents, "Resources")
-            .map_err(|e| self.fail("recreating the app's folders", &e))?;
+            .map_err(|e| self.fail("recreating the app's folders", e))?;
         let versions = dirs::open_folder(contents, "Versions")
-            .map_err(|e| self.fail("opening Versions", &e))?
-            .ok_or_else(|| self.fail("opening Versions", &"it disappeared"))?;
+            .map_err(|e| self.fail("opening Versions", e))?
+            .ok_or_else(|| self.fail("opening Versions", io::Error::other("it disappeared")))?;
         for folder in [contents, macos.as_fd(), resources.as_fd(), versions.as_fd()] {
-            dirs::remove_temporaries(folder).map_err(|e| self.fail("removing leftovers", &e))?;
+            dirs::remove_temporaries(folder).map_err(|e| self.fail("removing leftovers", e))?;
         }
-        step(hook, Step::Repaired).map_err(|e| self.fail("stopping", &e))?;
+        step(hook, Step::Repaired).map_err(|e| self.fail("stopping", e))?;
 
         let previous_installed = dirs::read_small(versions.as_fd(), "installed", 4096)
             .ok()
@@ -698,6 +763,14 @@ impl Context<'_> {
                 && dirs::same_contents(folder.as_fd(), "farhelm", &staged("farhelm"))
                     .unwrap_or(false)
         });
+        // The record has already advanced to Installing. Use its entry
+        // state and the existing comparison, never an extra pre-lock probe.
+        let previous = previous_installed.as_deref().filter(|name| {
+            complete && is_version_folder_name(name) && (*name != version || intact)
+        });
+        if previous.is_some() {
+            self.phase.set(Phase::UpdatingIntact);
+        }
         if !intact {
             // A differing program is replaced only under its exclusive
             // version lock, held until its folder is out of the app and gone,
@@ -710,7 +783,7 @@ impl Context<'_> {
                 .as_ref()
                 .map(|folder| dirs::entry_kind(folder.as_fd(), "farhelm"))
                 .transpose()
-                .map_err(|e| self.fail(&format!("inspecting the {version} folder"), &e))?;
+                .map_err(|e| self.fail(&format!("inspecting the {version} folder"), e))?;
             let _replacing = match existing.as_ref() {
                 Some(folder) if program_kind == Some(EntryKind::File) => {
                     match dirs::open_file(folder.as_fd(), "farhelm") {
@@ -735,14 +808,14 @@ impl Context<'_> {
                             Err(std::fs::TryLockError::Error(error)) => {
                                 return Err(self.fail(
                                     &format!("locking the {version} folder's farhelm"),
-                                    &error,
+                                    error,
                                 ));
                             }
                         },
                         Ok(None) => None,
                         Err(error) => {
                             return Err(self
-                                .fail(&format!("opening the {version} folder's farhelm"), &error));
+                                .fail(&format!("opening the {version} folder's farhelm"), error));
                         }
                     }
                 }
@@ -750,13 +823,13 @@ impl Context<'_> {
             };
             let stage = self.stage_folder()?;
             let folder = dirs::open_or_create_folder(stage.fd(), "version")
-                .map_err(|e| self.fail(&format!("creating the {version} folder"), &e))?;
+                .map_err(|e| self.fail(&format!("creating the {version} folder"), e))?;
             dirs::replace_file_from(folder.as_fd(), "farhelm", &staged("farhelm"), 0o755)
-                .map_err(|e| self.fail("copying farhelm", &e))?;
-            full_sync(folder.as_fd()).map_err(|e| self.fail("flushing the new version", &e))?;
-            step(hook, Step::VersionStaged).map_err(|e| self.fail("stopping", &e))?;
+                .map_err(|e| self.fail("copying farhelm", e))?;
+            full_sync(folder.as_fd()).map_err(|e| self.fail("flushing the new version", e))?;
+            step(hook, Step::VersionStaged).map_err(|e| self.fail("stopping", e))?;
             let occupied = dirs::entry_kind(versions.as_fd(), version)
-                .map_err(|e| self.fail("inspecting Versions", &e))?
+                .map_err(|e| self.fail("inspecting Versions", e))?
                 != EntryKind::Absent;
             // The folder being replaced (incomplete, or with a differing
             // program locked above) is swapped with the new one in a single
@@ -790,7 +863,7 @@ impl Context<'_> {
                     Err(error) => {
                         return Err(self.fail(
                             &format!("swapping the new {version} folder into place"),
-                            &error,
+                            error,
                         ));
                     }
                 };
@@ -798,30 +871,30 @@ impl Context<'_> {
                 if occupied {
                     let trash = self.trash_folder()?;
                     rustix::fs::renameat(versions.as_fd(), version, trash.fd(), version).map_err(
-                        |e| self.fail(&format!("moving the damaged {version} folder aside"), &e),
+                        |e| self.fail(&format!("moving the damaged {version} folder aside"), e),
                     )?;
                     replaced = Some(trash);
-                    step(hook, Step::VersionNameEmpty).map_err(|e| self.fail("stopping", &e))?;
+                    step(hook, Step::VersionNameEmpty).map_err(|e| self.fail("stopping", e))?;
                 }
                 rustix::fs::renameat(stage.fd(), "version", versions.as_fd(), version).map_err(
-                    |e| self.fail(&format!("moving the {version} folder into place"), &e),
+                    |e| self.fail(&format!("moving the {version} folder into place"), e),
                 )?;
             }
-            full_sync(versions.as_fd()).map_err(|e| self.fail("flushing Versions", &e))?;
-            step(hook, Step::VersionSwapped).map_err(|e| self.fail("stopping", &e))?;
+            full_sync(versions.as_fd()).map_err(|e| self.fail("flushing Versions", e))?;
+            step(hook, Step::VersionSwapped).map_err(|e| self.fail("stopping", e))?;
             // The displaced folder's move out of `Versions/` is on disk before
             // it is deleted, whichever way it left.
-            full_sync(stage.fd()).map_err(|e| self.fail("flushing the staging folder", &e))?;
+            full_sync(stage.fd()).map_err(|e| self.fail("flushing the staging folder", e))?;
             if let Some(trash) = replaced.as_ref() {
-                full_sync(trash.fd()).map_err(|e| self.fail("flushing the trash", &e))?;
+                full_sync(trash.fd()).map_err(|e| self.fail("flushing the trash", e))?;
             }
-            full_sync(self.applications).map_err(|e| self.fail("flushing ~/Applications", &e))?;
+            full_sync(self.applications).map_err(|e| self.fail("flushing ~/Applications", e))?;
             stage.remove();
             if let Some(trash) = replaced {
                 trash.remove();
             }
         }
-        step(hook, Step::VersionPlaced).map_err(|e| self.fail("stopping", &e))?;
+        step(hook, Step::VersionPlaced).map_err(|e| self.fail("stopping", e))?;
 
         dirs::replace_file_from(
             macos.as_fd(),
@@ -829,24 +902,24 @@ impl Context<'_> {
             &staged("farhelm-desktop"),
             0o755,
         )
-        .map_err(|e| self.fail("replacing the app's main program", &e))?;
-        step(hook, Step::AppProgram).map_err(|e| self.fail("stopping", &e))?;
+        .map_err(|e| self.fail("replacing the app's main program", e))?;
+        step(hook, Step::AppProgram).map_err(|e| self.fail("stopping", e))?;
         dirs::replace_file_from(
             resources.as_fd(),
             "Farhelm.icns",
             &staged("Farhelm.icns"),
             0o644,
         )
-        .map_err(|e| self.fail("replacing the icon", &e))?;
-        step(hook, Step::Icon).map_err(|e| self.fail("stopping", &e))?;
+        .map_err(|e| self.fail("replacing the icon", e))?;
+        step(hook, Step::Icon).map_err(|e| self.fail("stopping", e))?;
         if !dirs::same_contents(macos.as_fd(), "farhelm", &staged("forwarder")).unwrap_or(false) {
             dirs::replace_file_from(macos.as_fd(), "farhelm", &staged("forwarder"), 0o755)
-                .map_err(|e| self.fail("replacing the forwarder", &e))?;
+                .map_err(|e| self.fail("replacing the forwarder", e))?;
         }
-        step(hook, Step::Forwarder).map_err(|e| self.fail("stopping", &e))?;
+        step(hook, Step::Forwarder).map_err(|e| self.fail("stopping", e))?;
         // The barrier an older app's updater depends on: the program is on
         // disk before the Installed record names the new version.
-        full_sync(macos.as_fd()).map_err(|e| self.fail("flushing MacOS", &e))?;
+        full_sync(macos.as_fd()).map_err(|e| self.fail("flushing MacOS", e))?;
 
         dirs::replace_file(
             versions.as_fd(),
@@ -854,26 +927,27 @@ impl Context<'_> {
             &mut format!("{version}\n").as_bytes(),
             0o644,
         )
-        .map_err(|e| self.fail("replacing the Installed record", &e))?;
-        step(hook, Step::InstalledRecord).map_err(|e| self.fail("stopping", &e))?;
+        .map_err(|e| self.fail("replacing the Installed record", e))?;
+        step(hook, Step::InstalledRecord).map_err(|e| self.fail("stopping", e))?;
         dirs::replace_file_from(contents, "Info.plist", &staged("Info.plist"), 0o644)
-            .map_err(|e| self.fail("replacing Info.plist", &e))?;
-        step(hook, Step::InfoPlist).map_err(|e| self.fail("stopping", &e))?;
+            .map_err(|e| self.fail("replacing Info.plist", e))?;
+        step(hook, Step::InfoPlist).map_err(|e| self.fail("stopping", e))?;
 
         for (folder, what) in [
             (versions.as_fd(), "flushing Versions"),
             (resources.as_fd(), "flushing Resources"),
             (contents, "flushing Contents"),
         ] {
-            full_sync(folder).map_err(|e| self.fail(what, &e))?;
+            full_sync(folder).map_err(|e| self.fail(what, e))?;
         }
         let record = record.advanced(InstallState::Complete);
         self.write_record(contents, &record)?;
-        step(hook, Step::RecordComplete).map_err(|e| self.fail("stopping", &e))?;
+        self.phase.set(Phase::AfterCommit);
+        step(hook, Step::RecordComplete).map_err(|e| self.fail("stopping", e))?;
 
         self.prune(versions.as_fd(), previous_installed.as_deref())?;
-        step(hook, Step::Pruned).map_err(|e| self.fail("stopping", &e))?;
-        Ok(())
+        step(hook, Step::Pruned).map_err(|e| self.fail("stopping", e))?;
+        Ok(previous.map(str::to_owned))
     }
 
     /// Write `record` durably inside `contents`: flushed under a temporary
@@ -890,7 +964,7 @@ impl Context<'_> {
             0o600,
         )
         .and_then(|()| full_sync(contents))
-        .map_err(|e| self.fail("writing installer ownership metadata", &e))
+        .map_err(|e| self.fail("writing installer ownership metadata", e))
     }
 
     /// Remove every version that today's rule lets go and nothing holds.
@@ -908,7 +982,7 @@ impl Context<'_> {
                 keep.push(line.to_string());
             }
         }
-        let names = dirs::list(versions).map_err(|e| self.fail("listing Versions", &e))?;
+        let names = dirs::list(versions).map_err(|e| self.fail("listing Versions", e))?;
         let mut trash: Option<StagedFolder<'_>> = None;
         for name in names {
             if keep.contains(&name)
@@ -940,8 +1014,8 @@ impl Context<'_> {
             drop(held);
         }
         if let Some(bin) = trash {
-            full_sync(versions).map_err(|e| self.fail("flushing Versions", &e))?;
-            full_sync(bin.fd()).map_err(|e| self.fail("flushing the trash", &e))?;
+            full_sync(versions).map_err(|e| self.fail("flushing Versions", e))?;
+            full_sync(bin.fd()).map_err(|e| self.fail("flushing the trash", e))?;
             bin.remove();
         }
         Ok(())
@@ -1005,24 +1079,16 @@ impl Context<'_> {
             full_sync(stage.fd())?;
             Ok(app)
         };
-        build().map_err(|e| self.fail("building the app", &e))?;
-        step(hook, Step::BundleBuilt).map_err(|e| self.fail("stopping", &e))?;
+        build().map_err(|e| self.fail("building the app", e))?;
+        step(hook, Step::BundleBuilt).map_err(|e| self.fail("stopping", e))?;
         // The app being replaced moves aside first, and only if it is still
         // the one inspected: Finder can put another app at the place at any
         // moment, and that one must neither be deleted with the previous app
         // nor be replaced. Publishing never replaces anything either.
         let no_replace = rustix::fs::RenameFlags::NOREPLACE;
         if let Some(expected) = existing {
-            rustix::fs::renameat(self.applications, APP_NAME, stage.fd(), "previous").map_err(
-                |e| {
-                    self.fail(
-                        "moving the previous bundle aside (grant your terminal App Management in \
-                         System Settings > Privacy & Security if this said 'Operation not \
-                         permitted')",
-                        &e,
-                    )
-                },
-            )?;
+            rustix::fs::renameat(self.applications, APP_NAME, stage.fd(), "previous")
+                .map_err(|e| self.fail("moving the previous bundle aside", e))?;
             if dirs::identity_at(stage.fd(), "previous").ok().flatten() != Some(expected) {
                 // Put back what was moved; if that fails it stays in the
                 // staging folder, which the next run restores from.
@@ -1065,10 +1131,11 @@ impl Context<'_> {
                     no_replace,
                 );
             }
-            return Err(self.fail("moving the staged bundle into place", &error));
+            return Err(self.fail("moving the staged bundle into place", error));
         }
-        full_sync(self.applications).map_err(|e| self.fail("flushing ~/Applications", &e))?;
-        step(hook, Step::BundlePlaced).map_err(|e| self.fail("stopping", &e))?;
+        self.phase.set(Phase::AfterCommit);
+        full_sync(self.applications).map_err(|e| self.fail("flushing ~/Applications", e))?;
+        step(hook, Step::BundlePlaced).map_err(|e| self.fail("stopping", e))?;
         stage.remove();
         Ok(())
     }
@@ -1077,17 +1144,17 @@ impl Context<'_> {
 
     /// [`remove_leftovers`] for this run, refusing on any failure.
     fn remove_own_leftovers(&self) -> Result<(), Refusal> {
-        remove_leftovers(self.applications).map_err(|e| self.fail(&e.what, &e.error))
+        remove_leftovers(self.applications).map_err(|e| self.fail(&e.what, e.error))
     }
 
     fn stage_folder(&self) -> Result<StagedFolder<'_>, Refusal> {
         StagedFolder::create(self.applications, STAGE_PREFIX)
-            .map_err(|e| self.fail("creating a private work directory in ~/Applications", &e))
+            .map_err(|e| self.fail("creating a private work directory in ~/Applications", e))
     }
 
     fn trash_folder(&self) -> Result<StagedFolder<'_>, Refusal> {
         StagedFolder::create(self.applications, TRASH_PREFIX)
-            .map_err(|e| self.fail("creating a trash folder in ~/Applications", &e))
+            .map_err(|e| self.fail("creating a trash folder in ~/Applications", e))
     }
 
     // -- the Terminal link -------------------------------------------------
@@ -1099,6 +1166,11 @@ impl Context<'_> {
     /// placement, with any earlier preservation notes kept in the refusal.
     fn place_link(&self, hook: StepHook<'_>) -> Result<Vec<String>, Refusal> {
         let bin = &self.request.bin_dir;
+        let fail = |what: &str, error| {
+            self.phase
+                .get()
+                .failure(self.app_path, Some(bin), what, error)
+        };
         let forwarder = self.app_path.join("Contents/MacOS/farhelm");
         let mut notes = Vec::new();
         let with_notes = |mut refusal: Refusal, notes: &[String]| {
@@ -1110,8 +1182,7 @@ impl Context<'_> {
         for name in ["farhelm", "farhelm-desktop"] {
             let dest = bin.join(name);
             let meta = std::fs::symlink_metadata(&dest);
-            step(hook, Step::LinkChecked)
-                .map_err(|e| with_notes(self.fail("stopping", &e), &notes))?;
+            step(hook, Step::LinkChecked).map_err(|e| with_notes(fail("stopping", e), &notes))?;
             let recorded = match meta {
                 Err(_) => continue,
                 Ok(meta) if meta.file_type().is_symlink() => {
@@ -1145,22 +1216,22 @@ impl Context<'_> {
             if std::fs::symlink_metadata(&kept).is_ok() {
                 kept = bin.join(format!("{name}.replaced-{stamp}-{}", std::process::id()));
             }
-            std::fs::rename(&dest, &kept).map_err(|_| {
-                with_notes(Refusal::new(
-                    format!(
-                        "could not keep the existing {} as {}; move it aside and re-run the installer",
-                        dest.display(),
-                        kept.display()
+            std::fs::rename(&dest, &kept).map_err(|error| {
+                with_notes(
+                    fail(
+                        &format!(
+                            "keeping the existing {} as {}",
+                            dest.display(),
+                            kept.display()
+                        ),
+                        error,
                     ),
-                    &[],
-                ), &notes)
+                    &notes,
+                )
             })?;
             if recorded.is_some_and(|digest| sha256_of(&kept).as_deref() == Some(digest.as_str())) {
                 std::fs::remove_file(&kept).map_err(|e| {
-                    with_notes(
-                        self.fail("removing the recorded old-layout copy", &e),
-                        &notes,
-                    )
+                    with_notes(fail("removing the recorded old-layout copy", e), &notes)
                 })?;
                 continue;
             }
@@ -1186,7 +1257,7 @@ impl Context<'_> {
                         &[],
                     )
                 } else {
-                    self.fail("creating the Terminal link", &error)
+                    fail("creating the link for the farhelm command", error)
                 };
                 with_notes(refusal, &notes)
             })?;
@@ -1202,8 +1273,8 @@ impl Context<'_> {
         }
         File::open(bin)
             .and_then(|folder| full_sync(folder.as_fd()))
-            .map_err(|e| with_notes(self.fail("flushing ~/.local/bin", &e), &notes))?;
-        step(hook, Step::Link).map_err(|e| with_notes(self.fail("stopping", &e), &notes))?;
+            .map_err(|e| with_notes(fail("flushing ~/.local/bin", e), &notes))?;
+        step(hook, Step::Link).map_err(|e| with_notes(fail("stopping", e), &notes))?;
         Ok(notes)
     }
 }

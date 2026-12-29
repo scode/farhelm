@@ -135,9 +135,31 @@ write_binary() {
   mkdir -p "$dir"
   if [ "$member" = farhelm ]; then
     local quoted=${REAL_FARHELM//\'/\'\\\'\'}
-    # shellcheck disable=SC2016 # The wrapper's own $1, $2 and $@ are meant literally.
-    printf '#!/bin/sh\ncase "${1:-} ${2:-}" in\n  "--version "*) echo "%s"; exit 0 ;;\n  "internal version-lock") exit 2 ;;\nesac\nexec '"'"'%s'"'"' "$@"\n' \
-      "$content" "$quoted" >"$dir/$member"
+    # Only the fixture wrapper sees these switches. Capture exactly what
+    # an older script would read, or hide the optional file to model an
+    # older binary after the real locked work succeeds.
+    {
+      printf "#!/bin/sh\nreal='%s'\n" "$quoted"
+      # shellcheck disable=SC2016 # The positional parameter belongs to the wrapper.
+      printf 'if [ "$1" = --version ]; then echo "%s"; exit 0; fi\n' "$content"
+      cat <<'WRAPPER'
+case "${1:-} ${2:-}" in
+  "internal version-lock") exit 2 ;;
+  "internal install")
+    if [ -n "${TEST_RESULT_LINE:-}" ]; then
+      "$real" "$@" || exit $?
+      [ "$3" = --staging ] || exit 1
+      sed -n 1p "$4/install-result" >"$TEST_RESULT_LINE" || exit 1
+      case "${TEST_PREVIOUS:-}" in
+        absent) rm -f "$4/install-previous" || exit 1 ;;
+        multiline) printf '1.2.3\n\n' >"$4/install-previous" || exit 1 ;;
+      esac
+      exit 0
+    fi ;;
+esac
+exec "$real" "$@"
+WRAPPER
+    } >"$dir/$member"
   else
     printf '#!/bin/sh\necho "%s"\n' "$content" >"$dir/$member"
   fi
@@ -836,10 +858,11 @@ echo
 echo "== update: the same release again =="
 FORWARDER_INODE=$(stat -c %i "$APP1/Contents/MacOS/farhelm")
 VERSION_DIR_INODE=$(stat -c %i "$APP1/Contents/Versions/1.2.3")
-run_install "$MAC_TOOLS" "$HOME1" "$BASE/good" 1.2.3
+run_install "$MAC_TOOLS" "$HOME1" "$BASE/good" 1.2.3 TEST_RESULT_LINE="$WORKDIR/same-result"
+check "same-release preserves updated marker" [ "$(cat "$WORKDIR/same-result")" = updated ]
 check "same-release update exits 0" [ "$RC" -eq 0 ]
-check "same-release update reports ready" contains "$OUT" "Farhelm 1.2.3 is ready."
-check "same-release update gives restart advice" contains "$OUT" "Quit and reopen Farhelm to finish updating."
+check "same-release reports refresh" contains "$OUT" "Farhelm 1.2.3 was already installed. The installer refreshed its files."
+check "same-release update gives restart advice" contains "$OUT" "If Farhelm is open and still shows an older version, quit and reopen it."
 check "same-release update keeps the one version" [ "$(versions_of "$APP1")" = 1.2.3 ]
 check "same-release update keeps the existing version folder itself" \
   [ "$(stat -c %i "$APP1/Contents/Versions/1.2.3")" = "$VERSION_DIR_INODE" ]
@@ -898,9 +921,10 @@ with open(sys.argv[1], "rb") as source:
     if "NSMicrophoneUsageDescription" in plistlib.load(source):
         sys.exit("Fixture still has a microphone usage description")
 PY
-run_install "$MAC_TOOLS" "$HOME1" "$BASE/good-v2" 1.2.4
+run_install "$MAC_TOOLS" "$HOME1" "$BASE/good-v2" 1.2.4 TEST_RESULT_LINE="$WORKDIR/new-result"
+check "new-release preserves updated marker" [ "$(cat "$WORKDIR/new-result")" = updated ]
 check "new-release update exits 0" [ "$RC" -eq 0 ]
-check "new-release update reports ready" contains "$OUT" "Farhelm 1.2.4 is ready."
+check "new-release update reports ready" contains "$OUT" "Farhelm 1.2.4 is ready (was 1.2.3)."
 check "new-release update keeps the old version beside the new" [ "$(versions_of "$APP1")" = "1.2.3 1.2.4" ]
 check "new-release update: the old version folder is untouched" \
   [ "$("$APP1/Contents/Versions/1.2.3/farhelm" --version)" = "farhelm 1.2.3" ]
@@ -2000,9 +2024,9 @@ assert_closing_message_contract() {
   check "report ($label): install succeeds" [ "$RC" -eq 0 ]
   local expected
   if [ "$is_update" = yes ]; then
-    expected='✅ Farhelm 1.2.4 is ready.
+    expected='✅ Farhelm 1.2.4 is ready (was 1.2.3).
 
-   Quit and reopen Farhelm to finish updating. Your sessions keep running.'
+   If Farhelm is open, quit and reopen it to finish updating. Your sessions keep running.'
   else
     expected='✅ Farhelm 1.2.4 is installed.
 
@@ -2036,6 +2060,23 @@ assert_closing_message_contract() {
 assert_closing_message_contract fresh no /bin/zsh
 assert_closing_message_contract update yes ""
 assert_closing_message_contract fish no /opt/homebrew/bin/fish
+
+# A new script can install a release predating install-previous. Neither
+# missing nor malformed metadata should turn an update into a fresh install.
+for mode in absent multiline; do
+  compat_home=$(mktemp -d "$WORKDIR/compat.XXXXXX")
+  run_install "$MAC_TOOLS" "$compat_home" "$BASE/good" 1.2.3
+  check "previous version ($mode): installed premise" [ "$RC" -eq 0 ]
+  # Start with a known version so only the handoff can lose it.
+  check "previous version ($mode): complete installation" assert_current_record "$compat_home"
+  check "previous version ($mode): known starting version" \
+    [ "$(cat "$compat_home/Applications/Farhelm.app/Contents/Versions/installed")" = 1.2.3 ]
+  run_install "$MAC_TOOLS" "$compat_home" "$BASE/good-v2" 1.2.4 TEST_RESULT_LINE="$WORKDIR/result-$mode" TEST_PREVIOUS="$mode"
+  check "previous version ($mode): successful update" [ "$RC" -eq 0 ]
+  check "previous version ($mode): real update" [ "$(cat "$WORKDIR/result-$mode")" = updated ]
+  check "unknown previous version reports plain update" contains "$OUT" "Farhelm 1.2.4 is ready."
+  check "previous version ($mode): conditional restart" contains "$OUT" "If Farhelm is open, quit and reopen it"
+done
 
 # NO_COLOR must not be needed to make redirected output safe to consume.
 # Both unset and set cases are covered; the exact-report cases above use unset.
