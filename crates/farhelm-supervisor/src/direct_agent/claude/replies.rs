@@ -3,7 +3,7 @@
 //! and Claude can publish a completion before the corresponding stop.
 //! Keep the text in the transcript. All we need here are the joins.
 
-use super::{Effects, INVALID, NoticeKind};
+use super::{Effects, INVALID, NoticeKind, valid};
 use farhelm_proto::direct_agent::DirectAgentOutput as Event;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -53,12 +53,6 @@ pub(super) struct Replies {
     attempt: Option<Attempt>,
     recent: VecDeque<String>,
     completed: VecDeque<Completed>,
-}
-
-/// These SDK identifiers are opaque. Bound the checkpoint cost
-/// without assuming the format of a derived block UUID.
-fn valid(id: &str) -> bool {
-    !id.is_empty() && id.len() <= 256 && !id.chars().any(char::is_control)
 }
 
 impl Replies {
