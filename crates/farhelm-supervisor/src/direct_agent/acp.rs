@@ -304,10 +304,10 @@ const MAX_NEXT_COUNT: u64 = u64::MAX / 2;
 /// message within [`STEP_BOUND`].
 const MAX_RESTORED_PROMPT_BYTES: usize = 64 * 1024;
 
-/// The most kinds of unhandled update remembered, each shown once.
+/// The most distinct unhandled kinds remembered for diagnostics.
 const MAX_UNHANDLED_KINDS: usize = 64;
 
-/// The most bytes of one update kind shown as unhandled.
+/// The most bytes kept for one unhandled kind in a checkpoint.
 const MAX_UNHANDLED_KIND_BYTES: usize = 128;
 
 /// The longest failure detail a run keeps ([`Phase::Failed`]), in bytes.
@@ -381,8 +381,7 @@ fn response_error(error: &Value, line: &[u8]) -> String {
 /// effect and gets the runtime's own warning.
 const DAMAGED_MESSAGE: &str = "Farhelm ignored an unreadable message from the agent.";
 
-/// The most lines of non-protocol stdout shown as notices; the rest are
-/// counted silently.
+/// Cap stray lines separately before and after the initialize reply.
 const NOISE_NOTICES: u32 = 3;
 
 /// The most requests this driver has unanswered at once: one per startup
@@ -621,9 +620,9 @@ pub(crate) struct AcpState {
     yolo: bool,
     #[serde(default, skip_serializing_if = "LiveModes::empty")]
     live_modes: LiveModes,
-    /// Update kinds already shown as unhandled.
+    /// Distinct kinds logged so far. Several can share one notice.
     unhandled: Vec<String>,
-    /// Lines of stdout that were not protocol messages.
+    /// Stray stdout lines since launch or the successful initialize reply.
     noise_lines: u32,
     /// The agent's `initialize` was answered, advertising neither
     /// `session/resume` nor `session/load`: Farhelm knows this agent can
@@ -4210,6 +4209,9 @@ impl AcpDriver {
                     .resume
                     .is_some_and(|value| !value.is_null());
                 self.state.continues_none = !self.can_continue();
+                // Startup banners disappear once ready. They mustn't spend
+                // the warnings that tell the user about later stray output.
+                self.state.noise_lines = 0;
                 self.open(plan, out);
             }
             // The agent's own message is clamped like every other refusal's
@@ -4588,6 +4590,22 @@ impl AcpDriver {
         if !other_conversation && params.session_id.is_some() {
             self.request_observed(params.tool_call.tool_call_id.as_deref(), out);
         }
+        // Even a request with unusable options can name a running action.
+        // During replay or a switch the same ID may belong to another run.
+        let key = params.tool_call.tool_call_id.as_deref().map(tool_wire_id);
+        let running = key.as_deref().and_then(|key| self.running_call(key));
+        let title = params
+            .tool_call
+            .title
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| {
+                if other_conversation || self.loading() || self.state.phase != Phase::Ready {
+                    return None;
+                }
+                self.state.calls[running?].action.as_ref()?.title.as_deref()
+            });
+        let mut next_step = None;
         let refusal = if let Phase::Failed { .. } = self.state.phase {
             Some("after its session failed to start")
         } else if self.state.phase == Phase::Clearing {
@@ -4621,6 +4639,7 @@ impl AcpDriver {
             );
             return;
         } else if self.state.permissions.len() >= MAX_PENDING_PERMISSIONS {
+            next_step = Some("Answer or refuse a waiting permission request first.");
             Some("while too many requests were waiting")
         } else if params.options.is_empty() {
             Some("and offered no choice")
@@ -4651,7 +4670,7 @@ impl AcpDriver {
             )
         };
         if let Some(refusal) = refusal {
-            cancel_permission(id, refusal, out);
+            cancel_permission(id, title, refusal, next_step, out);
             return;
         }
         // The call the request is about, by the stream ID its start and
@@ -4665,8 +4684,6 @@ impl AcpDriver {
         // calls a `session/load` replays are forgotten once it finishes
         // ([`AcpDriver::forget_replayed_calls`]). A request about a call
         // that Farhelm ended is refused below.
-        let key = params.tool_call.tool_call_id.as_deref().map(tool_wire_id);
-        let running = key.as_deref().and_then(|key| self.running_call(key));
         // Without a loss, a call not remembered here is taken as a new one,
         // and the request as all there is to say about it (R-2G0T3 accepts
         // that it can be one Farhelm ended and has since forgotten). After one, the call's start or
@@ -4679,7 +4696,16 @@ impl AcpDriver {
         if running.is_none()
             && let Some(loss) = self.state.tool_state_lost
         {
-            cancel_permission(id, loss.refusal(), out);
+            cancel_permission(
+                id,
+                title,
+                loss.refusal(),
+                Some(
+                    "Farhelm will keep refusing requests like this until the agent finishes a turn \
+                 (stopping it may not be enough) or you use /clear. Let the turn finish, then ask again.",
+                ),
+                out,
+            );
             return;
         }
         // A call that ended here without the agent saying so may still be at
@@ -4715,7 +4741,9 @@ impl AcpDriver {
             if ended_here || adopted {
                 cancel_permission(
                     id,
+                    title,
                     "about a tool call whose earlier details Farhelm did not keep",
+                    None,
                     out,
                 );
                 return;
@@ -4732,8 +4760,17 @@ impl AcpDriver {
         // one that gives a new diff shows that one. A new call has nothing
         // reported yet. All of it whole, or the request is not held: the ask
         // bar must never show part of what the user approves.
+        const DESCRIBE: &str =
+            "Ask the agent to describe the change in plain text or in smaller steps.";
+        const SMALLER: &str = "Ask the agent for smaller changes.";
         let Some(supplied) = Supplied::of(&params.tool_call) else {
-            cancel_permission(id, "with details Farhelm cannot show in full", out);
+            cancel_permission(
+                id,
+                title,
+                "with details Farhelm cannot show in full",
+                Some(DESCRIBE),
+                out,
+            );
             return;
         };
         // A running call whose action the driver did not keep (past the
@@ -4755,7 +4792,7 @@ impl AcpDriver {
                     } else {
                         "about a tool call whose earlier details Farhelm did not keep"
                     };
-                    cancel_permission(id, refusal, out);
+                    cancel_permission(id, title, refusal, call.unshowable.then_some(DESCRIBE), out);
                     return;
                 }
             },
@@ -4791,7 +4828,9 @@ impl AcpDriver {
             if details.body.len() + lead.len() > DIRECT_AGENT_MAX_LIST {
                 cancel_permission(
                     id,
+                    Some(own),
                     "with more details beside its tool call's own title than Farhelm shows",
+                    Some(SMALLER),
                     out,
                 );
                 return;
@@ -4830,7 +4869,9 @@ impl AcpDriver {
         if fit_permissions(self.state.permissions.iter_mut().chain([&mut wait])).is_err() {
             cancel_permission(
                 wait.rpc_id,
+                Some(&wait.title),
                 "with more text than Farhelm holds for the requests waiting on the user",
+                Some(SMALLER),
                 out,
             );
             return;
@@ -5157,12 +5198,10 @@ impl AcpDriver {
                         );
                         out.event(event);
                     }
-                    // The user's own words come back only as a `session/load`
-                    // replays the conversation: that is a load's history, a
-                    // `UserPrompt` with no turn after it (R-6A50T). Outside a
-                    // load, a viewer would take one as the relay of a prompt
-                    // it sent and wait for a turn that never starts, so it is
-                    // shown as an update Farhelm does not handle (R-GB1W8).
+                    // Outside a load the viewer would mistake an echo for a
+                    // prompt it sent and wait for a turn that never starts.
+                    // An unreadable block can't stand in for a prompt even
+                    // during replay (R-6A50T, R-GB1W8).
                     ("user_message_chunk", Some(text)) if self.loading() => {
                         out.event(DirectAgentOutput::UserPrompt {
                             text,
@@ -5174,7 +5213,22 @@ impl AcpDriver {
                         })
                     }
                     ("user_message_chunk", Some(_)) => self.unhandled("user_message_chunk", out),
-                    (_, None) => self.unhandled(&format!("{kind} content"), out),
+                    ("user_message_chunk", None) => {
+                        self.unhandled("user_message_chunk content", out)
+                    }
+                    (_, None) => {
+                        // Leave a mark at every gap in the reply. A single
+                        // compatibility notice would hide later omissions.
+                        let message = match update["content"]["type"].as_str() {
+                            Some("image") => "The agent sent an image that Farhelm can't show.",
+                            Some("audio") => "The agent sent audio that Farhelm can't show.",
+                            Some("resource" | "resource_link") => {
+                                "The agent sent a resource that Farhelm can't show."
+                            }
+                            _ => "The agent sent content that Farhelm can't show.",
+                        };
+                        out.notice(NoticeKind::Info, message.to_string());
+                    }
                     _ => {}
                 }
             }
@@ -5249,16 +5303,22 @@ impl AcpDriver {
             "session_info_update" => {}
             other => {
                 let other = if other.is_empty() { "update" } else { other };
-                self.unhandled(other, out);
+                // Checkpoints also store private diagnostic keys here.
+                // They contain spaces, unlike ACP identifiers. An agent
+                // sending one as an update mustn't spend its real notice.
+                if other.contains(' ') {
+                    self.unhandled(&format!("update {other}"), out);
+                } else {
+                    self.unhandled(other, out);
+                }
             }
         }
     }
 
-    /// Skip a line of the agent's output that is not a protocol message
-    /// (R-GB1W8): the first [`NOISE_NOTICES`] such lines of a run each
-    /// become a warning quoting it, so a stray banner is visible without a
-    /// chatty agent flooding the transcript. A blank line is skipped
-    /// silently.
+    /// A wrapper can print a banner before the agent answers initialize.
+    /// Show it with the other startup output. A line that looks like a
+    /// message can mean something was lost even then, so keep its warning
+    /// visible after startup (R-GB1W8).
     ///
     /// Where the agent may ask forms, a line that looks like a message is
     /// not quoted, since it may hold a form, and what a form says stays out of
@@ -5271,33 +5331,58 @@ impl AcpDriver {
             return;
         }
         self.state.noise_lines = self.state.noise_lines.saturating_add(1);
-        if self.state.noise_lines <= NOISE_NOTICES {
-            const IGNORED: &str =
-                "ignored a line of the agent's output that is not a protocol message";
-            let message_like = matches!(line.trim_ascii_start().first(), Some(b'{' | b'['));
-            let warning = if self.state.forms_offered && message_like {
-                IGNORED.to_string()
-            } else {
-                format!(
-                    "{IGNORED}: {}",
-                    clamp_text(&String::from_utf8_lossy(line), 240)
-                )
-            };
-            out.notice(NoticeKind::Warning, warning);
+        if self.state.noise_lines > NOISE_NOTICES {
+            return;
+        }
+        let message_like = matches!(line.trim_ascii_start().first(), Some(b'{' | b'['));
+        let excerpt = || clamp_text(&String::from_utf8_lossy(line), 240);
+        if self.state.phase == Phase::Initializing && !message_like {
+            out.notice(NoticeKind::CheckoutPrep, excerpt());
+        } else if self.state.forms_offered && message_like {
+            out.notice(
+                NoticeKind::Warning,
+                "Ignored an unreadable line of output from the agent.".to_string(),
+            );
+        } else {
+            out.notice(
+                NoticeKind::Warning,
+                format!("Ignored unexpected output from the agent: {}", excerpt()),
+            );
         }
     }
 
-    /// Show `kind` as an unhandled update, once per kind per run.
+    /// Remember each distinct kind for debugging, but show each explanation
+    /// only once. Derive both decisions from the same checkpointed list so
+    /// adoption doesn't repeat the notices (R-GB1W8).
     fn unhandled(&mut self, kind: &str, out: &mut Effects) {
         let kind = clamp_text(kind, MAX_UNHANDLED_KIND_BYTES);
-        if self.state.unhandled.contains(&kind) || self.state.unhandled.len() >= MAX_UNHANDLED_KINDS
-        {
+        let seen = &mut self.state.unhandled;
+        if seen.contains(&kind) {
             return;
         }
-        // No leading dot: a viewer draws every notice behind its own gutter
-        // mark, so one in the text showed twice.
-        out.notice(NoticeKind::Info, format!("unhandled {kind}"));
-        self.state.unhandled.push(kind);
+        let first = unhandled_notice(&kind).filter(|message| {
+            !seen
+                .iter()
+                .any(|old| unhandled_notice(old) == Some(*message))
+        });
+        if seen.len() >= MAX_UNHANDLED_KINDS {
+            // A full checkpoint, even from an older build, has many
+            // generic kinds. Trade one for a missing explanation. The
+            // list stays full, so the displaced kind can't be logged again.
+            let generic = unhandled_notice("message");
+            if first.is_none() || first == generic {
+                return;
+            }
+            let Some(slot) = seen.iter().position(|old| unhandled_notice(old) == generic) else {
+                return;
+            };
+            seen.swap_remove(slot);
+        }
+        tracing::debug!(kind = unhandled_log_label(&kind), "Unhandled ACP update");
+        if let Some(message) = first {
+            out.notice(NoticeKind::Info, message.to_string());
+        }
+        seen.push(kind);
     }
 
     // ---- Tool calls -----------------------------------------------------------
@@ -6395,7 +6480,9 @@ impl DirectAgentDriver for AcpDriver {
                     let wait = self.state.permissions.remove(index);
                     cancel_permission(
                         wait.rpc_id,
+                        Some(&wait.title),
                         "about an action Farhelm did not keep, offering no choice that refuses",
+                        None,
                         out,
                     );
                     out.event(DirectAgentOutput::PermissionResolved {
@@ -7461,16 +7548,33 @@ fn withdraw_permission(wait: PermissionWait, answer: bool, out: &mut Effects) {
 /// say why in a warning notice: a request this driver will not hold, or
 /// will not let be approved (`refusal` completes "the agent asked for
 /// permission ...").
-fn cancel_permission(id: Value, refusal: &str, out: &mut Effects) {
+///
+/// The title identifies the request without reconstructing an action from
+/// paths or private tool inputs. Only suggest a remedy when the cause is known.
+fn cancel_permission(
+    id: Value,
+    title: Option<&str>,
+    refusal: &str,
+    next_step: Option<&str>,
+    out: &mut Effects,
+) {
     out.send(
         OutboundKind::PermissionAnswer,
         &json!({ "jsonrpc": "2.0", "id": id,
                  "result": { "outcome": { "outcome": "cancelled" } } }),
     );
-    out.notice(
-        NoticeKind::Warning,
-        format!("the agent asked for permission {refusal}; the request was cancelled"),
-    );
+    let mut text = String::from("Farhelm refused a request");
+    if let Some(title) = title.map(str::trim)
+        && !matches!(title, "" | GENERIC_PERMISSION_TITLE)
+    {
+        text.push_str(&format!(" for \"{}\"", clamp_label(title)));
+    }
+    text.push_str(&format!(": the agent asked for permission {refusal}."));
+    if let Some(step) = next_step {
+        text.push(' ');
+        text.push_str(step);
+    }
+    out.notice(NoticeKind::Warning, text);
 }
 
 /// Answer the agent's form `id` without its contents: `decline` or `cancel`,
@@ -7602,6 +7706,42 @@ fn permission_request(wait: &PermissionWait) -> PermissionRequest {
                 },
             })
             .collect(),
+    }
+}
+
+/// Older checkpoints remember reply and thought omissions as unhandled
+/// kinds. They never spent the compatibility notice for unknown updates.
+fn unhandled_notice(kind: &str) -> Option<&'static str> {
+    match kind {
+        "agent_message_chunk content" | "agent_thought_chunk content" => None,
+        "tool_call without a readable ID" | "tool_call_update without a readable ID" => {
+            Some("The agent reported tool activity that Farhelm couldn't match to a tool call.")
+        }
+        "user_message_chunk content" => Some("Part of an earlier message can't be shown here."),
+        _ => Some("The agent sent an update that this version of Farhelm doesn't show."),
+    }
+}
+
+/// Only short protocol identifiers belong in the log. Both method and
+/// update names come from the agent and can contain arbitrary text.
+fn unhandled_log_label(kind: &str) -> &str {
+    let label = match kind {
+        "tool_call without a readable ID" => "tool_call_without_id",
+        "tool_call_update without a readable ID" => "tool_call_update_without_id",
+        "user_message_chunk content" => "user_message_chunk_content",
+        _ => kind.strip_prefix("notification ").unwrap_or(kind),
+    };
+    if label.len() <= 64
+        && label.split('/').all(|part| {
+            !part.is_empty()
+                && part
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+        })
+    {
+        label
+    } else {
+        "unknown"
     }
 }
 

@@ -720,11 +720,13 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
   routine MCP startup quiet. Show failures once per attempt and root warnings safely. For unknown root updates give one
   compatibility notice and log only a safe method identifier (detail). Codex accepts only a consistent latest-call
   breakdown for the confirmed root's active turn and known effective model, as a display proxy (R-K9N6P, exclusions,
-  resets and recovery in detail). On ACP unhandled agent updates show once as a dim notice, unhandled agent requests are
-  refused (except under a waiting request's ID, R-FW5K0), and non-protocol output is noticed a few times then skipped,
-  though a broken JSON line can count as lost output, which is always noticed, or make later permission requests be
-  cancelled (R-2G0T3; detail). Consume session info and usage quietly. Keep only valid context for the current ready
-  run, conversation and model (validation and resets in detail).
+  resets and recovery in detail). On ACP mark each non-text reply or thought part in place. Show one dim notice each for
+  unreadable tool IDs, non-text user messages and other unknown updates. Log distinct kinds as safe identifiers within
+  the diagnostic limit (detail). Show banners before the initialize reply as startup output and reset the warning count
+  on that reply. Unhandled requests are refused (except under a waiting request's ID, R-FW5K0), and non-protocol output
+  is noticed a few times then skipped, though a broken JSON line can count as lost output, which is always noticed, or
+  make later permission requests be cancelled (R-2G0T3; detail). Consume session info and usage quietly. Keep only valid
+  context for the current ready run, conversation and model (validation and resets in detail).
 - R-FW5K0: Codex root forms require explicit submission and can be nonblocking. Refuse secret or ambiguous questions. On
   a connection that was offered ACP forms, hold each form of the open turn for the user and answer its request exactly
   once, in the agent's own names and types. Refuse a malformed one as invalid, cancel one that comes outside the
@@ -2158,12 +2160,21 @@ metadata and ordered journal tail. A notice already in a transcript stays.
 Output on the protocol stream that is not a protocol message is noticed a few times, quoted except where R-FW5K0 forbids
 it, and otherwise skipped, except that a damaged protocol message is handled as an overlong line is, as lost output that
 is always noticed unless it counts as a notification (R-2G0T3), and that a damaged notification, another line that
-starts as a JSON object but does not parse, or a tool message without a readable call ID, which is noticed once per
-kind, can make later permission requests be cancelled (R-2G0T3). A reply naming a request id but carrying neither a
-result nor an error (a null result is a result) is such output: it answers nothing, so the request it names stays
-pending until a real reply comes, a setup step such as Guarded's mode switch (R-3CZP5) included. A request whose id is
-too long, or not a string or number, is dropped with a warning and no reply, which would copy it (R-PS4ZX); a permission
-request with an overlong option id or kind is answered cancelled, with a notice.
+starts as a JSON object but does not parse, or a tool message without a readable call ID, which is noticed once, can
+make later permission requests be cancelled (R-2G0T3). A reply naming a request id but carrying neither a result nor an
+error (a null result is a result) is such output: it answers nothing, so the request it names stays pending until a real
+reply comes, a setup step such as Guarded's mode switch (R-3CZP5) included. A request whose id is too long, or not a
+string or number, is dropped with a warning and no reply, which would copy it (R-PS4ZX); a permission request with an
+overlong option id or kind is answered cancelled, with a notice.
+
+Before the agent answers `initialize`, a line that doesn't look like a message shows as a startup notice (R-20EX4). A
+banner from the agent or its wrapper is ordinary startup output. Start the count again when the agent answers
+`initialize`, so those lines never use up the warnings after it. Each reply or thought part that isn't text leaves a dim
+notice in its place, every time, so nothing is missing without a mark. Name an image, audio or a resource where known.
+Otherwise just say content. Non-text user messages the agent sends back share one neutral dim notice per run, during
+replay or outside it. Other unhandled updates share one plain dim notice per run. Log each distinct kind once as a short
+sanitized ASCII identifier until the record of 64 kinds fills. After that, log a new kind only if it needs its own first
+notice.
 
 `elicitation/create` is one more unhandled request on a connection that was not offered forms, and R-FW5K0's on one that
 was. `$/cancel_request` is handled on every connection, without a notice or a reply of its own: it takes back the
@@ -2172,6 +2183,12 @@ waiting form it names (R-FW5K0). One that names anything else, a permission requ
 An unhandled request under the ID of one that still waits gets no refusal. It ends the session's protocol (R-FW5K0).
 
 enforced_by: test:codex/requests/tests.rs::unsupported_callbacks_get_their_own_negative_results,
+test:acp/tests.rs::each_non_text_reply_or_thought_leaves_a_notice_in_place,
+test:acp/tests.rs::non_text_user_chunks_share_one_notice_across_load_and_live_updates,
+test:acp/tests.rs::legacy_content_keys_leave_one_notice_for_unknown_updates,
+test:acp/tests.rs::unhandled_log_labels_only_admit_short_identifiers,
+test:acp/tests.rs::a_full_diagnostic_list_leaves_room_for_distinct_notices,
+test:acp/tests.rs::unknown_update_names_cannot_spend_private_notices,
 test:crates/farhelm-supervisor/src/direct_agent/codex/tests.rs::context_reports_the_latest_call_only,
 test:codex/tests.rs::mcp_startup_is_quiet_until_a_server_fails,
 test:codex/tests.rs::mcp_cancellation_during_a_turn_stop_is_unexpected,

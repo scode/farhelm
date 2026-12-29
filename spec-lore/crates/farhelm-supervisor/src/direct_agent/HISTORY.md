@@ -5,6 +5,11 @@ cited rule; nothing here is a current rule.
 
 ## Chat diagnostics
 
+- 2026-12-29 (R-GB1W8) One notice for all missing reply parts hid gaps in later answers. Mark each missing reply or
+  thought part where it belongs. An echoed user message can come from earlier history, so use one neutral notice. Other
+  unknown updates share a plain explanation, with safe identifiers in the log. Count startup banners separately so they
+  cannot hide warnings after initialization. See plan `chat-supervisor-notices-copy`.
+
 - 2026-12-29 (R-8SQ2T) The maintainer chose to clean stderr before counting or cutting lines. This keeps terminal
   formatting out of the space set aside for a failure message. A repeated permission request may need to restore the
   original text in the drawer even when the stored action is identical (R-2G0T3, R-TVR0D).

@@ -919,7 +919,10 @@ fn an_unreadable_form_is_not_quoted() {
             );
         } else {
             let warned = only_warning(&events, &line);
-            assert!(warned.contains("not a protocol message"), "{warned}");
+            assert_eq!(
+                warned,
+                "Ignored an unreadable line of output from the agent."
+            );
         }
     }
     let mut agent = mid_turn();
