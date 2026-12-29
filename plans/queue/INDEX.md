@@ -12,7 +12,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [in-flight 9b31a7] `quit-tunnel-warning-timer.md` — Keep safe focus return when a card tunnel warning expires behind Quit, expires before its first paint, or uncovers a newly destructive control.
 - [in-flight 6def02] `resize-scrollback-surplus.md` — Stop blank-screen clears from evicting resize scrollback surplus and cap live resize surplus at 1,000,000 cells.
 - [in-flight 1fdb1e] `ctrl-c-cancel-turn-commands.md` — Keep Ctrl+C from cancelling a chat turn while a minimized blocking question still shows on screen.
-- [pending] `idle-chat-stop-reject-message.md` — Reject incoming chat messages once Stop passes its idle check.
+- [in-flight 9be5bf] `idle-chat-stop-reject-message.md` — Reject incoming chat messages once Stop passes its idle check.
 - [pending] `rename-preserves-status-loss.md` — Preserve the permanent status-loss mark across late rename replies.
 - [pending] `trash-delete-all-snapshot.md` — Bind Trash Delete all controls to their presented checkout batches.
 - [pending] `cross-project-sandbox-name.md` — Lengthen generated Tensorlake sandbox name suffixes from 4 to 12 hex characters.
