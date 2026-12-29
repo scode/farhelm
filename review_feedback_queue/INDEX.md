@@ -49,10 +49,6 @@ consequences.
   choosing the first agent can leave its higher permissions below the visible area. Pressing Enter again can launch
   without the user seeing the new mode.
 
-- [`trailing-manual-uninstall-says-delete-preview.md`](trailing-manual-uninstall-says-delete-preview.md) — If another
-  folder now occupies the selected app's old location, the new instructions tell the user to delete that folder after
-  restarting.
-
 - [`trailing-clearing-blank-screen-evicts-resize.md`](trailing-clearing-blank-screen-evicts-resize.md) — After shrinking
   a full terminal onto a blank last row, a program clearing the already blank screen can permanently discard older
   output. Reconnecting can make lines disappear.

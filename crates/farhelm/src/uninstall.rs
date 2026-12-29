@@ -20,7 +20,7 @@
 
 use anyhow::{Context as _, Result, bail};
 use farhelm_supervisor::installation::{
-    MAC_MANUAL_REMOVAL_COMMAND_STEP, MAC_MANUAL_REMOVAL_RESTART_STEP,
+    MAC_MANUAL_REMOVAL_COMMAND_STEP, MAC_MANUAL_REMOVAL_RESTART_STEP, mac_manual_removal_app_step,
 };
 use std::{
     ffi::OsString,
@@ -732,9 +732,9 @@ fn cannot_lock(version: &str, program: &Path, root: &Path, error: std::io::Error
     anyhow::anyhow!(
         "{} Where files cannot be locked, uninstall cannot tell what still uses Farhelm. To \
          remove Farhelm anyway, quit it and everything started from it. \
-         {MAC_MANUAL_REMOVAL_RESTART_STEP} Then delete {} by hand. {MAC_MANUAL_REMOVAL_COMMAND_STEP}",
+         {MAC_MANUAL_REMOVAL_RESTART_STEP} {} {MAC_MANUAL_REMOVAL_COMMAND_STEP}",
         nothing_removed(&step, error.into()),
-        path_text(root)
+        mac_manual_removal_app_step(&path_text(root))
     )
 }
 
@@ -2156,8 +2156,9 @@ mod tests {
                  cannot tell what still uses Farhelm. To remove Farhelm anyway, quit it and \
                  everything started from it. Farhelm's background service keeps running after you \
                  quit the app, so reboot your Mac with \"Reopen windows when logging back in\" \
-                 turned off. Don't open Farhelm again until you've finished removing it. Then \
-                 delete {} by hand. Remove the command at ~/.local/bin/farhelm only if \
+                 turned off. Don't open Farhelm again until you've finished removing it. After \
+                 rebooting, check that {} is the Farhelm app you meant to remove. If it is, delete \
+                 it by hand. Otherwise, leave it alone. Remove the command at ~/.local/bin/farhelm only if \
                  it belongs to this installation. Leave other links and wrappers alone. \
                  Uninstall had already stopped the \
                  desktop app's supervisor. If you keep Farhelm, open it to start the supervisor again.",

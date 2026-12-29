@@ -63,6 +63,18 @@ pub const MAC_MANUAL_REMOVAL_RESTART_STEP: &str = "Farhelm's background service 
     after you quit the app, so reboot your Mac with \"Reopen windows when logging back in\" \
     turned off. Don't open Farhelm again until you've finished removing it.";
 
+/// The app check that follows [`MAC_MANUAL_REMOVAL_RESTART_STEP`] in Mac lock refusals.
+///
+/// The installer can fail to lock before checking ownership, and uninstall
+/// can fail before rechecking the preview. Even a checked path can change
+/// over a reboot. Pass the path as shown to the user, already escaped (R-99RQA).
+pub fn mac_manual_removal_app_step(app_path: &str) -> String {
+    format!(
+        "After rebooting, check that {app_path} is the Farhelm app you meant to remove. \
+         If it is, delete it by hand. Otherwise, leave it alone."
+    )
+}
+
 /// A failed lock tells us nothing about who put the Terminal command there. Keep its removal
 /// conditional and separate from the instruction to delete the app (R-99RQA).
 pub const MAC_MANUAL_REMOVAL_COMMAND_STEP: &str = "Remove the command at ~/.local/bin/farhelm \

@@ -222,9 +222,9 @@ The list can include programs keeping sessions alive without holding the lock. D
 appears in the list. Quit Farhelm Desktop and stop any Farhelm commands you started, then run uninstall again.
 
 On a volume where files cannot be locked, Mac uninstall refuses and explains how to remove Farhelm by hand. Note the app
-path in the message from `farhelm uninstall` before you follow its restart steps. After the restart, move the app at
-that path to the Trash, even if you moved it out of Applications. Remove the command at `~/.local/bin/farhelm` only if
-it belongs to this installation. Leave other links and wrappers alone.
+path in the message from `farhelm uninstall` before you follow its reboot steps. After rebooting, check that the app at
+that path is the Farhelm app you meant to remove. If it is, move it to the Trash. Otherwise, leave it alone. Remove the
+command at `~/.local/bin/farhelm` only if it belongs to this installation. Leave other links and wrappers alone.
 
 If you interrupt an uninstall after confirming (Ctrl-C, a closed terminal), the app records that an uninstall was
 interrupted and the retry finishes it; on Linux it can leave `.farhelm-install.lock` in the installation's directory,

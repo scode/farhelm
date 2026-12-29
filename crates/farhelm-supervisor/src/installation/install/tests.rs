@@ -173,7 +173,7 @@ fn a_fresh_install_builds_the_app_with_a_new_installation_id() {
 
 /// On a volume without locks, the installer leaves the app usable. Only
 /// someone choosing manual removal needs to restart before deleting it. Check the full advice
-/// so an earlier unconditional instruction cannot contradict the command ownership check.
+/// so neither the app nor the command is recommended for unconditional deletion.
 #[farhelm_testtrace::test]
 fn an_unsupported_volume_refusal_puts_the_restart_before_deletion() {
     let refusal = unsupported_refusal(Path::new("/example/Applications"));
@@ -189,7 +189,8 @@ fn an_unsupported_volume_refusal_puts_the_restart_before_deletion() {
          To remove it, quit Farhelm and everything started from it. \
          Farhelm's background service keeps running after you quit the app, so reboot your Mac \
          with \"Reopen windows when logging back in\" turned off. Don't open Farhelm again until \
-         you've finished removing it. Then delete ~/Applications/Farhelm.app. \
+         you've finished removing it. After rebooting, check that ~/Applications/Farhelm.app is \
+         the Farhelm app you meant to remove. If it is, delete it by hand. Otherwise, leave it alone. \
          Remove the command at ~/.local/bin/farhelm only if it belongs to this installation. \
          Leave other links and wrappers alone."
     );
