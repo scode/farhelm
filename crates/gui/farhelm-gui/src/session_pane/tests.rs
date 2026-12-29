@@ -4146,6 +4146,73 @@ mod voice {
         );
     }
 
+    /// Following the hint to stop a turn or close the menu would discard speech.
+    /// Hide the whole hint from the moment the microphone starts opening. Escape
+    /// should bring it back with both the turn and any open menu intact.
+    #[gpui::test]
+    fn voice_hides_the_prompt_hint_until_escape_or_send(cx: &mut TestAppContext) {
+        use crate::direct_agent::view::prompt_strip::HINT_ID;
+
+        let (cx, view, mic, mut agent, _helm) = live_editor(cx, None, vec![]);
+        agent.output(
+            farhelm_proto::direct_agent::DirectAgentOutput::TurnStarted {
+                turn: 1,
+                started_at_ms: 0,
+            },
+        );
+        settle(cx);
+        for (index, expected) in [(0, "Esc cancels the turn"), (1, "Esc closes")] {
+            if index == 1 {
+                // Start the second case outside the first cancellation's double-Escape guard.
+                test_support::advance(cx, Duration::from_millis(501));
+                cx.simulate_input("/");
+                settle(cx);
+                assert!(cx.update(|window, cx| view.read(cx).slash_open(window, cx)));
+            }
+            let hint = test_support::label(cx, HINT_ID).unwrap();
+            assert!(hint.contains(expected), "{hint}");
+            assert!(cx.update(|window, cx| view.read(cx).voice_focused(window, cx)));
+            assert!(cx.update(controller::press));
+            cx.update(controller::release);
+            settle(cx);
+            assert!(cx.update(|_, cx| matches!(
+                controller::status(cx).unwrap().phase,
+                controller::Phase::Opening
+            )));
+            assert_eq!(test_support::label(cx, HINT_ID), None);
+
+            mic.starts.borrow()[index]
+                .events
+                .try_send(VoiceEvent::Ready)
+                .unwrap();
+            settle(cx);
+            assert!(cx.update(|_, cx| matches!(
+                controller::status(cx).unwrap().phase,
+                controller::Phase::Listening { .. }
+            )));
+            assert_eq!(test_support::label(cx, HINT_ID), None);
+
+            agent.received();
+            keys(cx, "escape");
+            settle(cx);
+            assert!(!cx.update(|_, cx| controller::active(cx)));
+            assert!(agent.received().is_empty());
+            assert_eq!(test_support::label(cx, HINT_ID), Some(hint));
+        }
+
+        // After Send, Escape belongs to the menu again even while the last audio is due.
+        test_support::advance(cx, Duration::from_millis(501));
+        let hint = test_support::label(cx, HINT_ID).unwrap();
+        assert!(cx.update(controller::press));
+        cx.update(controller::release);
+        settle(cx);
+        assert_eq!(test_support::label(cx, HINT_ID), None);
+        cx.update(|window, cx| controller::send(window, cx));
+        settle(cx);
+        assert!(cx.update(|_, cx| controller::draining(cx) && !controller::active(cx)));
+        assert_eq!(test_support::label(cx, HINT_ID), Some(hint));
+    }
+
     /// Hands-free dictation keeps listening through an Escape aimed at the vanished menu. A deliberate later
     /// Escape must still cancel it before it reaches the program.
     #[gpui::test]

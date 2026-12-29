@@ -13,9 +13,6 @@ consequences.
 
 ## Highest priority: security or data loss
 
-- [`trailing-escape-hint-discards-dictation.md`](trailing-escape-hint-discards-dictation.md) — Pressing Escape to
-  dismiss the menu can discard a new recording or the part added since Continue.
-
 - [`trailing-moved-export-folder-keeps-copy.md`](trailing-moved-export-folder-keeps-copy.md) — Renaming the folder
   containing an in-progress export can leave a partial file behind even on normal quit. It may contain the credentials
   the user chose to include.

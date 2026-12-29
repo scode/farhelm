@@ -1253,6 +1253,7 @@ impl DirectAgentView {
     /// The key hint speaks for the editor, so a closed or inert surface has none. It follows the
     /// slash-command menu while drawn, offering Enter and Tab only with a highlight
     /// (R-P8XKC). A waiting form suppresses the editor's send hint.
+    /// Dictation hides both hints because Escape cancels the recording first (R-Y35VV).
     pub(super) fn prompt_strip(&self, window: &Window, cx: &App) -> Strip {
         let meta = self.transcript.meta();
         let idle = self.transcript.turn().is_none();
@@ -1309,7 +1310,9 @@ impl DirectAgentView {
         let pick = pick
             .filter(|_| menu.is_none())
             .map(|row| Pick::new(self.agent, row, window));
-        let hint = (pick.is_none() && hint_fits)
+        // Match voice_key_down. Escape can discard speech even while the microphone
+        // opens, but after Send it belongs to the menu or editor again.
+        let hint = (pick.is_none() && hint_fits && !crate::voice::controller::active(cx))
             .then(|| {
                 if let Some(menu) = &menu {
                     // A pick absent from this opening leaves no highlight.
