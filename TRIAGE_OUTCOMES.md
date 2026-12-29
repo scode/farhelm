@@ -15,7 +15,7 @@
 - Completion criteria: A press ends when its button becomes unavailable, for every button, preferably at the shared
   cause in the vendored GPUI (with its patch file, `vendor/README.md`) and not control by control. Tests cover an
   approval answer and a tab close: press, unavailable, release, available again, press elsewhere, release on the button.
-- Execution: pending
+- Execution: planned in `plans/queue/ignore-stray-clicks.md`
 
 ## trailing-wayland-double-close-delay.md
 
@@ -29,7 +29,7 @@
   maintainer chose "Fix items 1-5, drop 6-9" on 2026-12-28. For this finding that means `fix code`.
 - Completion criteria: Count double-clicks by the events' own timestamps, with wrapping subtraction. A test covers a
   late second press and two slow, separate clicks. Update the vendored patch file (`vendor/README.md`).
-- Execution: pending
+- Execution: planned in `plans/queue/ignore-stray-clicks.md`
 
 ## trailing-marked-menu-shift-before-close.md
 
@@ -45,7 +45,7 @@
 - Completion criteria: On the frame where the marked menu closes because its actions changed, no item can be chosen, as
   the single-session menu already does. Tests cover Delete (a session becoming unread) and Restart/Replace (a mute
   running out) in a menu at the window's bottom edge. R-2805S says so for the marked menu.
-- Execution: pending
+- Execution: planned in `plans/queue/ignore-stray-clicks.md`
 
 ## trailing-upload-failure-shifts-discard.md
 
@@ -62,7 +62,7 @@
 - Completion criteria: A recording shown in its session's bar stays there until the user deals with it. One that comes
   back or is loaded meanwhile waits behind it, and the count updates. Tests cover a failed upload and a late startup
   load.
-- Execution: pending
+- Execution: planned in `plans/queue/protect-dictated-speech.md`
 
 ## trailing-shared-replace-notice-changes-target.md
 
@@ -78,7 +78,7 @@
   named both parts below. Rules to change: R-9JKB8, and R-G2CDR if its text needs it.
 - Completion criteria: The form identifies an untitled session by folder and host. Open launcher and Dismiss act on the
   failed launch the notice showed when the press began. Tests cover both.
-- Execution: pending
+- Execution: planned in `plans/queue/keep-replace-warnings-visible.md`
 
 ## trailing-saved-take-hides-quit-warning.md
 
@@ -93,7 +93,7 @@
 - Completion criteria: While any recording waiting in a session isn't saved, the user is told that quitting loses it,
   also when the bar shows a saved one, and it is clear that the warning is about another recording than the one shown. A
   test covers two waiting recordings with different outcomes. Shares its fix with `trailing-dismissed-save-failure.md`.
-- Execution: pending
+- Execution: planned in `plans/queue/protect-dictated-speech.md`
 
 ## trailing-dismissed-save-failure.md
 
@@ -106,7 +106,7 @@
   `fix spec+code`. Rule to change: R-3J7J9 (how long Hide notice lasts).
 - Completion criteria: A failed save brings a hidden notice back with the warning. Hiding the notice that already says
   so still works. A test covers hiding first and failing later, with another session open.
-- Execution: pending
+- Execution: planned in `plans/queue/protect-dictated-speech.md`
 
 ## trailing-escape-hint-discards-dictation.md
 
@@ -121,7 +121,7 @@
   to change: R-P8XKC.
 - Completion criteria: The hint, visible and accessible, is hidden from when the microphone opens until dictation ends,
   and returns afterwards. No change to what Escape does. A test covers an open slash menu and a running turn.
-- Execution: pending
+- Execution: planned in `plans/queue/protect-dictated-speech.md`
 
 ## trailing-interrupted-microphone-buffer-loss.md
 
@@ -139,7 +139,7 @@
   before that is kept or uploaded, never into a later one. A test sends samples and interrupts before the GUI task runs.
   If this takes more than about 100 lines of diff (code, tests and docs, without this file, the queue removal and the
   changelog fragment), block and bring it back.
-- Execution: pending
+- Execution: planned in `plans/queue/protect-dictated-speech.md`
 
 ## trailing-interrupted-recipe-upload-copy.md
 
@@ -155,7 +155,7 @@
   finding that means `fix code`.
 - Completion criteria: Sending a credential to a sandbox or container never puts it in a named file on the user's
   computer, so neither Quit nor a crash can leave one. Covered by a test.
-- Execution: pending
+- Execution: planned in `plans/queue/credential-copy-cleanup.md`
 
 ## trailing-moved-export-folder-keeps-copy.md
 
@@ -173,7 +173,7 @@
   the handle Farhelm still has. Never touch an export that was put in place. Accepted remainders, as shown to the
   maintainer: an empty hidden file, and the full one if the user quits in the same moment as the rename. A test renames
   the folder during the write.
-- Execution: pending
+- Execution: planned in `plans/queue/credential-copy-cleanup.md`
 
 ## trailing-stalled-sweep-delays-removal.md
 
@@ -188,7 +188,7 @@
   finding that means `fix code`.
 - Completion criteria: Remove the credential first, look for leftovers, then remove it again in case a late upload put
   its copy in place. All steps must succeed for the removal to count. A test covers a look that never finishes.
-- Execution: pending
+- Execution: planned in `plans/queue/credential-copy-cleanup.md`
 
 ## trailing-bulk-replace-warning-below-fold.md
 
@@ -203,7 +203,7 @@
 - Completion criteria: The bulk Restart/Replace question has the same fixed summary above its list as Stop and Delete.
   It counts sessions that lose terminal tabs, unsent text or an agent that may still run. A session gaining its first
   tab changes the summary. Tests cover a long list and a late tab below the visible part.
-- Execution: pending
+- Execution: planned in `plans/queue/keep-replace-warnings-visible.md`
 
 ## trailing-launcher-replace-hidden-tab-warning.md
 
@@ -219,7 +219,7 @@
 - Completion criteria: The launcher's warning about the old session stays in view while an inline question is answered.
   If the window is too small for that, a changed warning is brought into view. A test covers 720x560 with a tab
   appearing while the answers are in view. Update the reference images.
-- Execution: pending
+- Execution: planned in `plans/queue/keep-replace-warnings-visible.md`
 
 ## trailing-launcher-replace-held-tab-count.md
 
@@ -237,7 +237,7 @@
   it is: different tab counts still carry the same permission. A test holds a press across a change from one tab to two.
   If this takes more than about 100 lines of diff (code, tests and docs, without this file, the queue removal and the
   changelog fragment), block and bring it back.
-- Execution: pending
+- Execution: planned in `plans/queue/keep-replace-warnings-visible.md`
 
 ## trailing-bulk-replace-unread-during-pinning.md
 
@@ -254,7 +254,7 @@
 - Completion criteria: When Farhelm loses the agent before finishing its check of the process, bulk Replace leaves the
   session alone unless all output is known to have been read. A test: the first answer is caught up, the second reports
   more output, the check fails and the host dies.
-- Execution: pending
+- Execution: planned in `plans/queue/chat-sessions-after-failures.md`
 
 ## trailing-retry-after-unsettled-restore.md
 
@@ -272,7 +272,7 @@
   unreadable, counts as already started or as not yet known. The clean-up of a refused retry uses the same check. A test
   covers an unreadable later launch with a failed settlement. The same check should also fix
   `trailing-direct-retry-overlapping-agent.md`, which is still undecided: say in the PR whether it does.
-- Execution: pending
+- Execution: planned in `plans/queue/chat-sessions-after-failures.md`
 
 ## trailing-import-overtakes-recipe-deletion.md
 
@@ -289,4 +289,4 @@
 - Completion criteria: Importing a configuration is refused, with the reason, while a recipe Delete is unanswered,
   including one started before Settings was closed and reopened. Keep the helm's own check. A test covers a Delete still
   waiting in the queue.
-- Execution: pending
+- Execution: planned in `plans/queue/import-waits-for-recipe-delete.md`
