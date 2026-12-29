@@ -13,3 +13,4 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`folder-choice-feedback`](reports/folder-choice-feedback.report.md) landed 2026-12-28 in #7187, #7188: Ignore clicks on replaced Folder choices and explain folders skipped by Browse.
 - [`import-waits-for-recipe-delete`](reports/import-waits-for-recipe-delete.report.md) landed 2026-12-29 in #7217: Make a configuration import wait until a recipe Delete has been answered.
 - [`ignore-stray-clicks`](reports/ignore-stray-clicks.report.md) landed 2026-12-29 in #7224, #7227, #7229: Ignore clicks that land on a control that just changed, close two tabs with two clicks, and choose nothing in a marked-sessions menu that is closing.
+- [`protect-dictated-speech`](reports/protect-dictated-speech.report.md) landed 2026-12-29 in #7218, #7219, #7220, #7221, #7222: Keep the last words of a recording, keep the shown recording under Discard, and warn when one can't be saved.
