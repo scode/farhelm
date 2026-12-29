@@ -4833,6 +4833,7 @@ fn status_refusal(error: String, command: Option<CommandFailure>) -> AttemptOutc
             || ConnectionFailure {
                 sign_in: None,
                 detail: format!("{}\nChecking host status", display_lines(&error)),
+                sign_in_outcome: None,
             },
             CommandFailure::into_view,
         )),
@@ -6190,6 +6191,7 @@ impl HostActor {
                         // Only an observed status command can say whether SSH ran.
                         ConnectionFailure {
                             sign_in: None,
+                            sign_in_outcome: None,
                             detail: progress.status_command.as_ref().map_or_else(
                                 || error.clone(),
                                 |command| format!("{error}\n{}", command.detail()),
@@ -6224,6 +6226,7 @@ impl HostActor {
                 *diagnostic = Some(ConnectionFailure {
                     sign_in: None,
                     detail: format!("{error}\n{}{}", ssh.stdout_lead(), command.detail()),
+                    sign_in_outcome: None,
                 });
             } else if diagnostic.is_none() {
                 *diagnostic = Some(failure_summary(
@@ -11531,8 +11534,10 @@ mod tests {
                 on_question(false);
             }
             Box::pin(std::future::ready(if let Some(reason) = sign_in_error {
-                Err(anyhow::Error::new(crate::ssh_sign_in::SignInNeeded)
-                    .context(CommandFailure::reason("SSH sign-in", true, reason)))
+                let refusal = farhelm_proto::ui_channel::SignInOutcome::Rejected;
+                let evidence = CommandFailure::reason("SSH sign-in", true, reason)
+                    .with_sign_in_outcome(Some(refusal));
+                Err(anyhow::Error::new(crate::ssh_sign_in::SignInNeeded).context(evidence))
             } else {
                 Ok(())
             }))
@@ -12509,7 +12514,7 @@ mod tests {
     }
 
     /// A retry can reset progress or ask a question before the next failure.
-    /// Keep the previous answer until the dial settles, but never carry its
+    /// Keep the previous refusal until the dial settles, but never carry its
     /// output over to another destination. A silent hello holds the retry
     /// open so a subsequent failure cannot masquerade as retention.
     #[farhelm_testtrace::test(start_paused = true)]
@@ -12548,6 +12553,10 @@ mod tests {
                 .contains("private sign-in evidence")
         );
         assert!(!format!("{first:?}").contains("private sign-in evidence"));
+        assert_eq!(
+            first.connection_failure.as_ref().unwrap().sign_in_outcome,
+            Some(farhelm_proto::ui_channel::SignInOutcome::Rejected)
+        );
         fixture
             .transport
             .edit(host, |script| script.sign_in_error = "replacement evidence");

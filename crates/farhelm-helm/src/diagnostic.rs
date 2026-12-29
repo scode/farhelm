@@ -7,7 +7,7 @@ use std::fmt::{self, Write as _};
 use std::os::unix::ffi::OsStrExt as _;
 use std::process::ExitStatus;
 
-use farhelm_proto::ui_channel::ConnectionFailure;
+use farhelm_proto::ui_channel::{ConnectionFailure, SignInOutcome};
 
 use crate::manager::peer_text_capped;
 
@@ -70,6 +70,9 @@ pub(crate) struct CommandFailure {
     /// Settings and the launcher can show a failed prerequisite without
     /// exposing the full invocation behind the host alias (R-SD8RV).
     inline: Option<String>,
+    /// Keep the interactive client's outcome with its evidence. The final
+    /// socket check can have a different exit status and diagnosis.
+    sign_in_outcome: Option<SignInOutcome>,
     /// Byte ranges inserted by the formatter. A sign-in can have two
     /// commands, and arbitrary peer text can look like either one.
     invocations: Vec<std::ops::Range<usize>>,
@@ -168,6 +171,7 @@ impl CommandFailure {
             public: step.to_owned(),
             detail: format!("{step} · SSH started: {ssh}"),
             inline: None,
+            sign_in_outcome: None,
             invocations: Vec::new(),
         }
         .with_cause(reason)
@@ -283,7 +287,14 @@ impl CommandFailure {
         ConnectionFailure {
             detail: self.detail,
             sign_in: None,
+            sign_in_outcome: None,
         }
+    }
+
+    /// Only the local GUI gets the reason a sign-in is waiting for Retry.
+    pub(crate) fn with_sign_in_outcome(mut self, outcome: Option<SignInOutcome>) -> Self {
+        self.sign_in_outcome = outcome;
+        self
     }
 
     /// Outside Hosts the invocation would disclose the destination behind
@@ -296,6 +307,7 @@ impl CommandFailure {
         ConnectionFailure {
             detail: self.detail,
             sign_in: Some(card),
+            sign_in_outcome: self.sign_in_outcome,
         }
     }
 }

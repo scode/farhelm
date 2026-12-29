@@ -3,8 +3,9 @@
 use farhelm_helm_client::fake::FakeHelm;
 use farhelm_proto::provisioning::{ProvisioningOperation, ProvisioningView, RunStatus};
 use farhelm_proto::ui_channel::{
-    Collection, CollectionChanges, CollectionState, ConnectionStage, HostStateView, HostView,
-    KeyedEntry, Preferences, SshConnectionPurpose, SshQuestion,
+    Collection, CollectionChanges, CollectionState, ConnectionFailure, ConnectionStage,
+    HostStateView, HostView, KeyedEntry, Preferences, SignInOutcome, SshConnectionPurpose,
+    SshQuestion,
 };
 use gpui::{Modifiers, TestAppContext, VisualTestContext, point, px, size};
 use serde_json::json;
@@ -49,6 +50,8 @@ pub(crate) fn remote(id: i64, alias: &str, state: HostStateView) -> HostView {
     )
 }
 
+/// Start a fresh sessions attempt. Tests continuing it supply the original
+/// attempt id and clear first_prompt if SSH already took an answer.
 pub(crate) fn question(id: &str, host: i64, prompt: &str, notice: bool) -> SshQuestion {
     SshQuestion {
         id: id.to_owned(),
@@ -58,6 +61,8 @@ pub(crate) fn question(id: &str, host: i64, prompt: &str, notice: bool) -> SshQu
         startup: false,
         new_address: None,
         prompt: prompt.to_owned(),
+        first_prompt: !notice,
+        repeated_prompt: false,
         notice,
         link: None,
         expires_at: i64::MAX,
@@ -803,6 +808,169 @@ fn explicit_sign_in_waits_for_the_requested_hosts_question(cx: &mut TestAppConte
         label(app.cx, "ssh-sign-in-question-0").as_deref(),
         Some("Verification code:")
     );
+}
+
+/// Keep the previous attempt's evidence on the build box even during a retry.
+/// The command belongs in Hosts alone. Only the shorter error belongs on the card.
+fn last_attempt(app: &mut MainWindow, state: HostStateView, outcome: Option<SignInOutcome>) {
+    let mut build = remote(2, "build-box", state);
+    build.connection_failure = Some(ConnectionFailure {
+        detail: "SSH sign-in\nCommand: ssh private.invalid".into(),
+        sign_in: Some("SSH sign-in".into()),
+        sign_in_outcome: outcome,
+    });
+    let state = hosts(&[
+        host(1, "local", connected()),
+        build,
+        remote(3, "bench-box", connected()),
+    ]);
+    app.helm.push(CollectionChanges {
+        collection: state.collection,
+        meta: state.meta,
+        upsert: state.entries,
+        remove: Vec::new(),
+    });
+    settle(app.cx);
+}
+
+/// A refusal describes the previous attempt. It says nothing about the
+/// passphrase just entered when SSH goes on to ask for a code.
+#[gpui::test]
+fn only_the_first_prompt_of_a_sessions_retry_explains_the_refusal(cx: &mut TestAppContext) {
+    let mut app = open(cx, &[], connecting(2, None));
+    last_attempt(&mut app, connecting(2, None), Some(SignInOutcome::Rejected));
+    let first = question(FIRST, 2, "Key passphrase:", false);
+    let second = SshQuestion {
+        attempt: first.attempt.clone(),
+        first_prompt: false,
+        ..question(SECOND, 2, "Verification code:", false)
+    };
+    publish(&mut app.helm, &[first], &[], app.cx);
+    click(app.cx, ANSWER);
+    assert!(answer_focused(app.cx));
+    assert_eq!(
+        label(app.cx, "ssh-sign-in-explanation").as_deref(),
+        Some("The last sign-in was not accepted.")
+    );
+    keys(app.cx, "a enter");
+    let command = app
+        .helm
+        .commands()
+        .into_iter()
+        .find(|cmd| cmd.path == format!("/api/ssh-questions/{FIRST}"))
+        .unwrap();
+    publish(&mut app.helm, &[second], &[FIRST], app.cx);
+    app.helm.reply(command.id, 204, None);
+    settle(app.cx);
+    assert_eq!(
+        label(app.cx, "ssh-sign-in-question-0").as_deref(),
+        Some("Verification code:")
+    );
+    assert_eq!(label(app.cx, "ssh-sign-in-explanation"), None);
+}
+
+/// Setup can ask about a host with a refused sessions connection, even when
+/// checking a different address. Only a repeat within this attempt merits a notice.
+#[gpui::test]
+fn setup_prompts_explain_repeats_without_blaming_an_earlier_sign_in(cx: &mut TestAppContext) {
+    for (address, repeated) in [(None, false), (Some("new.invalid"), false), (None, true)] {
+        let mut app = open(cx, &[], HostStateView::SignInNeeded);
+        last_attempt(
+            &mut app,
+            HostStateView::SignInNeeded,
+            Some(SignInOutcome::Rejected),
+        );
+        let setup = SshQuestion {
+            purpose: SshConnectionPurpose::Setup,
+            new_address: address.map(str::to_owned),
+            repeated_prompt: repeated,
+            first_prompt: !repeated,
+            ..question(FIRST, 2, "Key passphrase:", false)
+        };
+        publish(&mut app.helm, &[setup], &[], app.cx);
+        click(app.cx, ANSWER);
+        assert_eq!(
+            label(app.cx, "ssh-sign-in-question-0").as_deref(),
+            Some("Key passphrase:")
+        );
+        let expected = repeated.then_some(
+            "SSH is asking this again. Another server on the way may need the same answer, or the previous one may not have been accepted.",
+        );
+        assert_eq!(
+            label(app.cx, "ssh-sign-in-explanation").as_deref(),
+            expected
+        );
+    }
+}
+
+/// An earlier SSH error alone doesn't establish a refusal. Neither a cancelled
+/// nor an expired question gives the user a reason to change the next answer.
+#[gpui::test]
+fn a_sessions_retry_without_a_refusal_shows_only_the_prompt(cx: &mut TestAppContext) {
+    for outcome in [
+        None,
+        Some(SignInOutcome::Cancelled),
+        Some(SignInOutcome::Expired),
+    ] {
+        let mut app = open(cx, &[], connecting(2, None));
+        last_attempt(&mut app, connecting(2, None), outcome);
+        publish(
+            &mut app.helm,
+            &[question(FIRST, 2, "Key passphrase:", false)],
+            &[],
+            app.cx,
+        );
+        click(app.cx, ANSWER);
+        assert!(answer_focused(app.cx));
+        assert_eq!(label(app.cx, "ssh-sign-in-explanation"), None);
+    }
+}
+
+/// The status and action stay the same across failed attempts. Each surface
+/// must still expose the specific outcome, even if the phase never changes.
+#[gpui::test]
+fn sign_in_outcomes_reach_the_sidebar_hosts_and_session_card(cx: &mut TestAppContext) {
+    for surface in SURFACES {
+        let mut app = open_on(cx, surface);
+        if surface == IN_HOSTS {
+            click(app.cx, "host-details-toggle");
+        }
+        for (outcome, words) in [
+            (SignInOutcome::Rejected, "SSH refused the last sign-in."),
+            (SignInOutcome::Cancelled, "The last sign-in was cancelled."),
+            (SignInOutcome::Expired, "The last sign-in prompt expired."),
+        ] {
+            last_attempt(&mut app, HostStateView::SignInNeeded, Some(outcome));
+            assert_eq!(label(app.cx, surface).as_deref(), Some("Sign in"));
+            match surface {
+                IN_HOSTS => {
+                    assert_eq!(
+                        label(app.cx, "host-status-2").as_deref(),
+                        Some("Sign-in needed")
+                    );
+                    assert!(
+                        crate::hosts::tests::details(&frame(app.cx), 2)
+                            .iter()
+                            .any(|line| line == words)
+                    );
+                }
+                ON_CARD => {
+                    let detail = label(app.cx, "session-unavailable-detail").unwrap();
+                    assert!(
+                        detail.ends_with(&format!("{words} SSH sign-in")),
+                        "{detail}"
+                    );
+                    assert!(!detail.contains("private.invalid"));
+                }
+                _ => {
+                    let row = label(app.cx, "host-attention-open-2").unwrap();
+                    let clause = words.trim_end_matches('.');
+                    assert!(row.contains(&format!("Sign-in needed — {clause}")), "{row}");
+                    assert!(!row.contains(".;"), "{row}");
+                }
+            }
+        }
+    }
 }
 
 /// The three places that draw Sign in for a host, each by its button's id: the sidebar's attention row, the host's row

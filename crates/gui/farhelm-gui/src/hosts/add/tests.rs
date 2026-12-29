@@ -408,6 +408,8 @@ fn ssh_add_resumes_its_unchanged_probe_after_the_setup_master_answers(cx: &mut T
     settle(cx);
     assert_eq!(probe_work(cx), Some(Work::Probe));
     assert!(inline_answer_has_focus(cx));
+    // A draft has no earlier sessions sign-in to retry.
+    assert_eq!(label(cx, "ssh-sign-in-explanation"), None);
 
     type_text(cx, "123456");
     keys(cx, "enter");
@@ -653,6 +655,8 @@ fn inline_question(attempt: &str) -> SshQuestion {
         startup: false,
         new_address: None,
         prompt: "Verification code:".into(),
+        first_prompt: true,
+        repeated_prompt: false,
         notice: false,
         link: None,
         expires_at: i64::MAX,

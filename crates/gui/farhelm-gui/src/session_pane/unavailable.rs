@@ -21,8 +21,8 @@
 //!   does, where the row still says that the host is being deleted; under it the explanation, which is the host's
 //!   remedy where waiting will not help and otherwise says what is known: that the host isn't responding and Farhelm
 //!   keeps trying, that it isn't connected, that it is suspended or changing, or that it is being deleted; then the
-//!   smaller diagnostics, the host's evidence line from the Hosts panel. For a failed sign-in this includes SSH's own
-//!   error when available. The remedy and the evidence come from the host's phase lines (`hosts::identity::phase`), so
+//!   smaller diagnostics, the host's evidence line from the Hosts panel. For a failed sign-in the helm's known outcome
+//!   precedes SSH's own error when available. The remedy and evidence come from the host's phase lines (`hosts::identity::phase`), so
 //!   the card and the host's row say the same thing. A session's own environment is the exception while it is
 //!   suspended, starting or being deleted: the card then uses the provider's words (`environment_ui`). After a failed
 //!   deletion they send the reader to Hosts, where Retry is (R-4S0RT). If the provider confirms a machine is gone,
@@ -286,13 +286,19 @@ pub(crate) fn notice<'a>(
     let evidence_line = || named(detail.clone(), false).text(": ");
     let evidence = |host: &HostView| {
         // Use the card text when available. The full diagnostic can name the destination behind an alias (R-SD8RV).
-        if host.state == HostStateView::SignInNeeded
-            && let Some(message) = host
+        if host.state == HostStateView::SignInNeeded {
+            let Some(message) = host
                 .connection_failure
                 .as_ref()
                 .and_then(|f| f.sign_in.as_deref())
-        {
-            return crate::hosts::diagnostic_lines(evidence_line(), message);
+            else {
+                return phase::host_evidence(evidence_line(), host, &twin, zone);
+            };
+            let line = match crate::sign_in::outcome_words(host) {
+                Some(words) => evidence_line().text(words).text(" "),
+                None => evidence_line(),
+            };
+            return crate::hosts::diagnostic_lines(line, message);
         }
         phase::evidence(evidence_line(), &host.state, &twin, zone)
     };

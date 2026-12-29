@@ -142,9 +142,11 @@ itself in the session-list part.
 - R-6KH77: The attention list above sessions has one row per host with its rail mark, short name (or, for an unaliased
   session-owned environment, its Hosts label, R-3YMM2), state and the action that state offers.
 - R-9ZQ3Y: SSH sign-in rows (Waiting for sign-in / Answer; Sign-in needed / Sign in) count as problems and take
-  precedence over the host's other status; with no question open, Sign in is unavailable and says why while a session
-  launch this window sent is pending, another request that holds that host's actions is in flight, or a setup, update,
-  uninstall or address-change check the user started on that host has not finished its own sign-in.
+  precedence over the host's other status. **Sign-in needed** also states whether the last sign-in was refused,
+  cancelled or expired when the running helm knows which (R-K0SBY). With no question open, Sign in is unavailable and
+  says why while a session launch this window sent is pending, another request that holds that host's actions is in
+  flight, or a setup, update, uninstall or address-change check the user started on that host has not finished its own
+  sign-in.
 - R-2CZJV: For other hosts, live setup, update or uninstall progress shows ahead of a required update or a problem, and
   a problem shows ahead of an optional update (a required protocol-skew update takes precedence over a credential,
   setup, Update or uninstall warning).
@@ -743,6 +745,10 @@ test:crates/gui/farhelm-gui/src/session_list/attention/tests.rs::the_list_draws_
 
 ### R-9ZQ3Y: SSH sign-in rows
 
+When the running helm knows how the last sign-in ended, the attention list, Hosts and the unavailable session card say
+whether SSH refused sign-in, the user cancelled or the question expired (R-K0SBY). A dropped connection after an answer
+or a wait restored after a helm restart keeps the general **Sign-in needed** wording.
+
 An open SSH question shows **Waiting for sign-in** with **Answer**. A connection that needs a fresh sign-in shows
 **Sign-in needed** with **Sign in**. These rows appear among the problems and take precedence over the rest of the
 host's status.
@@ -760,7 +766,8 @@ test:crates/gui/farhelm-gui/src/session_list/attention/tests.rs::update_actions_
 test:crates/gui/farhelm-gui/src/sign_in/tests.rs::sign_in_says_what_it_waits_for_on_every_surface,
 test:crates/gui/farhelm-gui/src/sign_in/tests.rs::sign_in_waits_between_the_questions_of_a_setup_check,
 test:crates/gui/farhelm-gui/src/sign_in/tests.rs::a_run_in_progress_does_not_hold_sign_in_back,
-test:crates/gui/farhelm-gui/src/sign_in/tests.rs::a_question_can_be_answered_during_a_launch, review
+test:crates/gui/farhelm-gui/src/sign_in/tests.rs::a_question_can_be_answered_during_a_launch,
+test:crates/gui/farhelm-gui/src/sign_in/tests.rs::sign_in_outcomes_reach_the_sidebar_hosts_and_session_card, review
 
 ### R-2CZJV: Which reason a host's row shows
 

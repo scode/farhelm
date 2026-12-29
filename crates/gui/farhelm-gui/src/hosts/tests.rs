@@ -1933,6 +1933,7 @@ fn revealing_a_failure_keeps_the_setup_folded(cx: &mut TestAppContext) {
     row.connection_failure = Some(farhelm_proto::ui_channel::ConnectionFailure {
         detail: "ssh: connection closed".into(),
         sign_in: None,
+        sign_in_outcome: None,
     });
     let running = setup_run(
         RunStatus::Running,
@@ -1998,6 +1999,7 @@ fn attention_explains_a_restored_sign_in_wait(cx: &mut TestAppContext) {
     listed[1].connection_failure = Some(farhelm_proto::ui_channel::ConnectionFailure {
         detail: "SSH sign-in · Exit status: 255".into(),
         sign_in: None,
+        sign_in_outcome: None,
     });
     push(&mut fake, hosts(&listed), cx);
     let nodes = frame(cx);
@@ -2147,6 +2149,7 @@ fn attention_reveals_and_copies_only_the_chosen_hosts_connection_failure() {
             listed[target].connection_failure = Some(ConnectionFailure {
                 detail: "ssh: closed\u{202e}".into(),
                 sign_in: None,
+                sign_in_outcome: None,
             });
             push(&mut fake, hosts(&listed), cx);
             assert_eq!(label(&frame(cx), "host-failure-40"), "ssh: closed<U+202E>");

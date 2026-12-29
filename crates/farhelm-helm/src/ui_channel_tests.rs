@@ -3258,7 +3258,7 @@ async fn ssh_expiry_travels_with_the_removal_of_only_the_timed_out_answer_prompt
         harness.state.manager.activity().clone(),
     );
     let questions = &harness.state.ssh_questions;
-    let open = |id: &str, notice| {
+    let open = |id: &str, notice: bool| {
         questions.open(
             SshQuestion {
                 id: id.into(),
@@ -3268,6 +3268,8 @@ async fn ssh_expiry_travels_with_the_removal_of_only_the_timed_out_answer_prompt
                 startup: false,
                 new_address: None,
                 prompt: "Verification code:".into(),
+                first_prompt: !notice,
+                repeated_prompt: false,
                 notice,
                 link: None,
                 // All four have the same display time. Only the lease knows how the question ended.
@@ -3331,6 +3333,8 @@ async fn ssh_answers_reach_only_the_waiting_attempt() {
         startup: false,
         new_address: None,
         prompt: "Verification code:".into(),
+        first_prompt: true,
+        repeated_prompt: false,
         notice: false,
         link: None,
         expires_at: crate::manager::unix_millis() + 120_000,
@@ -4614,7 +4618,8 @@ async fn every_pushed_collection_round_trips_through_its_proto_type() {
     assert_eq!(entry["id"].as_str(), Some(id.as_str()));
     asking.abort();
 
-    // Every optional field is set, so none of them can drop out unnoticed.
+    // Exercise both optional strings. A notice takes no answer, so neither
+    // prompt flag applies to it.
     let question = SshQuestion {
         id: "question-1".into(),
         attempt: "attempt-1".into(),
@@ -4623,6 +4628,8 @@ async fn every_pushed_collection_round_trips_through_its_proto_type() {
         startup: true,
         new_address: Some("me@new-box".into()),
         prompt: "Approve this sign-in in your browser.".into(),
+        first_prompt: false,
+        repeated_prompt: false,
         notice: true,
         link: Some("https://login.example.com/a/1".into()),
         expires_at: crate::manager::unix_millis() + 120_000,

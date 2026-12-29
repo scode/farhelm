@@ -387,7 +387,10 @@ impl Render for SignInForm {
                 Some("Touch your security key to continue.".into()),
                 &self.question.prompt,
             ),
-            None => (None, &self.question.prompt),
+            None => (
+                crate::sign_in::prompt_notice(&self.question, cx).map(str::to_owned),
+                &self.question.prompt,
+            ),
         };
         div()
             .min_w_0()

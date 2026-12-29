@@ -1128,6 +1128,16 @@ pub const DEFAULT_IDLE_AUTO_SUSPEND_MINUTES: u32 = 30;
 
 // Host entries.
 
+/// What the running helm can say about an unsuccessful sign-in. A refusal
+/// doesn't establish which answer was wrong, or even that any was wrong.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum SignInOutcome {
+    Rejected,
+    Cancelled,
+    Expired,
+}
+
 /// Evidence from a completed connection attempt for the local GUI. An SSH
 /// error can include an echoed answer (R-9AFPY), so Debug omits the payload.
 #[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -1138,6 +1148,10 @@ pub struct ConnectionFailure {
     /// arguments belong only in host details (R-SD8RV).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sign_in: Option<String>,
+    /// Only the wait for Retry survives a restart. Leave the outcome absent
+    /// then and whenever SSH didn't give us enough evidence (R-K0SBY).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sign_in_outcome: Option<SignInOutcome>,
 }
 
 impl std::fmt::Debug for ConnectionFailure {
@@ -1802,6 +1816,13 @@ pub struct SshQuestion {
     /// Host-supplied text, with original line breaks. The view escapes it before presenting it. With a `link`, this is
     /// Farhelm's own explanation instead.
     pub prompt: String,
+    /// First question taking an answer in this attempt. Notices don't count.
+    #[serde(default)]
+    pub first_prompt: bool,
+    /// SSH has already asked this exact question and received an answer
+    /// in this attempt. A jump host and the target can ask alike.
+    #[serde(default)]
+    pub repeated_prompt: bool,
     /// A notice has no answer, only Cancel, and goes once SSH no longer waits for what it names. There are two kinds: a
     /// security-key touch, and with a `link`, Tailscale's browser check.
     pub notice: bool,
@@ -2006,6 +2027,24 @@ mod tests {
         assert!(!debug.contains("sample-private-token") && !debug.contains("body:"));
     }
 
+    /// An older snapshot carries no evidence of a refusal. In particular
+    /// it can't justify showing the retry notice above a question.
+    #[test]
+    fn missing_sign_in_evidence_does_not_invent_a_refusal_or_repeat() {
+        let failure: ConnectionFailure = serde_json::from_value(serde_json::json!({
+            "detail": "SSH sign-in",
+            "sign_in": "Permission denied"
+        }))
+        .unwrap();
+        assert_eq!(failure.sign_in_outcome, None);
+        let question: SshQuestion = serde_json::from_value(serde_json::json!({
+            "id": "q", "attempt": "a", "host": 1, "purpose": "sessions",
+            "prompt": "Code:", "notice": false, "expires_at": 1
+        }))
+        .unwrap();
+        assert!(!question.first_prompt && !question.repeated_prompt);
+    }
+
     /// The GUI must receive SSH's error even if it echoes an answer. Debug
     /// must omit it both before and after the channel turns it into JSON.
     #[test]
@@ -2013,8 +2052,10 @@ mod tests {
         let failure = ConnectionFailure {
             detail: "private-ssh-error".into(),
             sign_in: Some("private-ssh-error".into()),
+            sign_in_outcome: Some(SignInOutcome::Rejected),
         };
         let value = serde_json::json!({ "connection_failure": failure });
+        assert_eq!(value["connection_failure"]["sign_in_outcome"], "rejected");
         assert_eq!(value["connection_failure"]["detail"], failure.detail);
         assert!(!format!("{failure:?}").contains(&failure.detail));
         let entry = KeyedEntry {

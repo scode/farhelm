@@ -1238,6 +1238,7 @@ fn connection_updates_keep_rerun_and_remove_actionable(cx: &mut TestAppContext) 
             row.connection_failure = Some(farhelm_proto::ui_channel::ConnectionFailure {
                 detail: "connection refused".into(),
                 sign_in: None,
+                sign_in_outcome: None,
             });
             row.incarnation += 1;
             row.trash_epoch += 1;
