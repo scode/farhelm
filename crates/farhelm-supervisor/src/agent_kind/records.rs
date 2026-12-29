@@ -20,22 +20,39 @@ pub struct RecordCorrelators {
     pub created_at: i64,
 }
 
-/// Read the bounded header of one reported record.
-/// `Ok(None)` means the path disappeared or the integration positively does not
-/// recognize it. I/O and parse failures remain errors so the caller can refuse
-/// Resume without inventing a replacement identity.
-pub async fn read_record(
+/// Read the bounded Pi or OMP header at Restart. Only a missing file
+/// warrants a notification, so reserve `Ok(None)` for that case. Keep
+/// I/O errors typed so a temporary read failure can leave Resume available.
+pub(crate) async fn read_resume_record(
     path: &Path,
     integration: &dyn AgentIntegration,
 ) -> anyhow::Result<Option<RecordCorrelators>> {
-    let Some(text) = read_header(path, RECORD_PREFIX_BYTES, |first| {
+    let file = match open_regular_file(path).await {
+        Ok(None) => return Ok(None),
+        Ok(Some(file)) => file,
+        Err(error) => {
+            // The OS can refuse to open a socket or symlink before the
+            // descriptor check, with different errors on different hosts.
+            // Only a positive observation of the wrong file type turns
+            // an I/O error into evidence against the saved target.
+            if error.is::<std::io::Error>()
+                && tokio::fs::symlink_metadata(path)
+                    .await
+                    .is_ok_and(|m| !m.is_file())
+            {
+                anyhow::bail!("{} is not a regular session file", path.display());
+            }
+            return Err(error);
+        }
+    };
+    let text = read_open_header(file, path, RECORD_PREFIX_BYTES, |first| {
         integration.record_header_has_prelude(first)
     })
-    .await?
-    else {
-        return Ok(None);
-    };
-    integration.parse_record(&text)
+    .await?;
+    let record = integration
+        .parse_record(&text)?
+        .ok_or_else(|| anyhow::anyhow!("unrecognized session file header"))?;
+    Ok(Some(record))
 }
 
 /// Open a vendor record without following a symlink or blocking on a FIFO.
@@ -114,26 +131,28 @@ pub(crate) async fn read_start(path: &Path, limit: usize) -> anyhow::Result<Opti
 /// String without another allocation. Malformed bytes keep the existing lossy
 /// decoding behavior, including a code point cut by the byte ceiling.
 pub(crate) async fn read_first_line(path: &Path, limit: usize) -> anyhow::Result<Option<String>> {
-    read_header(path, limit, |_| false).await
-}
-
-/// Stop after the header, including one integration-authorized prelude.
-///
-/// OMP's optional title precedes its actual session header. Reading that second
-/// line is necessary to keep its existing format contract; other integrations
-/// stop after the first newline. Both lines share one byte ceiling (`limit`) and one open
-/// descriptor. Buffered I/O may fetch a small suffix beyond the last newline,
-/// but the returned buffer contains only the relevant records.
-async fn read_header(
-    path: &Path,
-    limit: usize,
-    has_prelude: impl FnOnce(&str) -> bool,
-) -> anyhow::Result<Option<String>> {
-    use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
-
     let Some(file) = open_regular_file(path).await? else {
         return Ok(None);
     };
+    read_open_header(file, path, limit, |_| false)
+        .await
+        .map(Some)
+}
+
+/// OMP's optional title and the session header that follows it share one
+/// byte limit and one open descriptor. Other integrations stop at the first
+/// newline. Buffered reads may fetch more, but we return only those lines.
+///
+/// Once open, a read error belongs to this descriptor. A different file
+/// appearing at the path during the read mustn't change that verdict.
+async fn read_open_header(
+    file: tokio::fs::File,
+    path: &Path,
+    limit: usize,
+    has_prelude: impl FnOnce(&str) -> bool,
+) -> anyhow::Result<String> {
+    use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
+
     let mut buffer = Vec::new();
     let mut reader = BufReader::new(file.take(limit as u64));
     reader.read_until(b'\n', &mut buffer).await.map_err(|e| {
@@ -146,7 +165,7 @@ async fn read_header(
     }
     let text = String::from_utf8(buffer)
         .unwrap_or_else(|error| String::from_utf8_lossy(&error.into_bytes()).into_owned());
-    Ok(Some(text))
+    Ok(text)
 }
 
 /// Read one complete small vendor file as strict UTF-8.
@@ -406,25 +425,33 @@ mod tests {
             bytes.extend_from_slice(header);
             bytes.extend(vec![0xff; RECORD_PREFIX_BYTES]);
             std::fs::write(&path, bytes).unwrap();
-            let text = read_header(&path, RECORD_PREFIX_BYTES, |first| {
+            let file = open_regular_file(&path).await.unwrap().unwrap();
+            let text = read_open_header(file, &path, RECORD_PREFIX_BYTES, |first| {
                 omp.record_header_has_prelude(first)
             })
             .await
-            .unwrap()
             .unwrap();
             assert_eq!(text.as_bytes(), [prelude.as_bytes(), header].concat());
             assert_eq!(
-                read_record(&path, omp).await.unwrap().unwrap().conversation,
+                read_resume_record(&path, omp)
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .conversation,
                 "omp-id-1"
             );
             if prelude.is_empty() {
                 assert_eq!(
-                    read_record(&path, pi).await.unwrap().unwrap().conversation,
+                    read_resume_record(&path, pi)
+                        .await
+                        .unwrap()
+                        .unwrap()
+                        .conversation,
                     "omp-id-1"
                 );
             } else {
                 assert!(
-                    read_record(&path, pi).await.is_err(),
+                    read_resume_record(&path, pi).await.is_err(),
                     "Pi cannot skip OMP's title slot"
                 );
             }
@@ -448,7 +475,7 @@ mod tests {
             ] {
                 let padding = " ".repeat(bytes - header.len() - 1);
                 std::fs::write(&path, format!("{header}{padding}}}\n")).unwrap();
-                let read = read_record(&path, integration).await;
+                let read = read_resume_record(&path, integration).await;
                 if fits {
                     assert_eq!(read.unwrap().unwrap().conversation, "id-1", "{kind:?}");
                 } else {

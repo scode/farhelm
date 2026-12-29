@@ -1061,14 +1061,14 @@ fn mismatch_refusal(
     let message = if !recordable {
         format!(
             "This session's agent reported a conversation Farhelm cannot record, so it cannot \
-             be resumed. Nothing was restarted. To resume the saved conversation, use Restart \
+             be resumed. Nothing was restarted. To resume the saved conversation in the app, use Restart \
              with… and enter “{saved}”."
         )
     } else {
         let offer_both = |reason: String| {
             format!(
                 "{reason} Restart would resume the saved conversation (“{saved}”) instead, so \
-                 nothing was restarted. Use Restart with… and enter either conversation ID."
+                 nothing was restarted. In the app, use Restart with… and enter either conversation ID."
             )
         };
         match source {
@@ -1103,7 +1103,7 @@ pub(super) fn unsaved_conversation_refusal(
     )?;
     Some(format!(
         "Farhelm has no saved conversation to resume for this session. The last conversation \
-         Farhelm saw was “{id}”. To resume it, use Restart with… and enter that ID."
+         Farhelm saw was “{id}”. To resume it in the app, use Restart with… and enter that ID."
     ))
 }
 
@@ -1138,7 +1138,7 @@ pub(super) fn restart_carry(
     if !named && run.unconfirmed {
         return Err(super::RequestError::new(
             super::ErrorKind::Conflict,
-            "Codex hasn't confirmed a message in this conversation. Use Replace to start over.",
+            "Codex hasn't confirmed a message in this conversation. To start over, use Replace in the app.",
         ));
     }
     if !named
@@ -1317,15 +1317,15 @@ pub(super) fn restart_close_refusal(
 /// it while the session's offer is not `resume` (R-0B625); the failed
 /// run's error names it too. With nothing captured only Replace is left.
 pub(super) fn continues_none_refusal(captured: Option<&str>) -> String {
-    let base = "this session cannot be restarted with its current launch: its agent can neither \
-                resume nor load a conversation, so a Restart would fail";
+    let base = "This session cannot be restarted with its current launch. Its agent can neither \
+                resume nor load a conversation.";
     match captured {
         Some(conversation) => format!(
-            "{base}. Restart with a launch whose agent can continue, naming conversation \
-             {}, continues it; Replace starts the session over",
+            "{base} In the app, use Restart with… to enter conversation ID {} and choose a launch \
+             that can continue it. To start over, use Replace in the app.",
             super::truncate_for_error(conversation)
         ),
-        None => format!("{base}. Replace starts the session over"),
+        None => format!("{base} To start over, use Replace in the app."),
     }
 }
 
@@ -4157,8 +4157,8 @@ impl Supervisor {
         if !runs_direct(entry.snapshot.kind) || !runs_direct(launch.agent_kind()) {
             return Err(RequestError::new(
                 ErrorKind::Conflict,
-                "Restart with cannot switch a session between a directly integrated agent and \
-                 an agent in a terminal; start a new session instead",
+                "Restart can't switch between a chat in Farhelm and an agent in a terminal. \
+                 Start a new session instead.",
             )
             .into());
         }
@@ -4190,12 +4190,17 @@ impl Supervisor {
                     .filter(|value| crate::agent_kind::accepts_reported_conversation(kind, value))
             });
         let Some(conversation) = conversation else {
-            return Err(RequestError::new(
-                ErrorKind::Conflict,
-                "this session cannot be restarted: the agent has not reported its conversation \
-                 yet. Refresh the session rather than retrying",
-            )
-            .into());
+            // Even a stale Resume offer can leave us with no usable ID.
+            // Give it the same explanation as an unavailable offer.
+            let reason = farhelm_proto::RestartOffer::NotCaptured
+                .unavailable_reason(
+                    kind,
+                    launch.launch_kind(),
+                    false,
+                    &snapshot.persistent_hook_setup,
+                )
+                .expect("NotCaptured always has a reason");
+            return Err(RequestError::new(ErrorKind::Conflict, format!("{reason}.")).into());
         };
         let was_running = direct_restart_may_stop(
             old_status
@@ -4560,8 +4565,7 @@ impl Supervisor {
                 self.reopen_previous_runtime(entry, None).await;
                 return Err(RequestError::new(
                     ErrorKind::Conflict,
-                    "this session's restart offer changed while the restart was being prepared; \
-                     nothing was relaunched — refresh the session and try again",
+                    super::RESTART_CONVERSATION_CHANGED,
                 )
                 .into());
             }

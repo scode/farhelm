@@ -3166,14 +3166,7 @@ impl SessionSnapshot {
         if let Some(reason) = self.tracking_skip.and_then(|skip| {
             skip.restart_blocker(self.kind, farhelm_proto::ReadinessWording::Neutral)
         }) {
-            let remedy = match self.launch_kind {
-                LaunchKind::Legacy => {
-                    "Replace with… opens this session's command in the session launcher"
-                }
-                LaunchKind::Agent | LaunchKind::Command => {
-                    self.kind.uncaptured_restart_remedy(self.launch_kind)
-                }
-            };
+            let remedy = self.kind.uncaptured_restart_remedy(self.launch_kind);
             return Some(format!("{reason}. {remedy}"));
         }
         self.restart_offer.unavailable_reason(
@@ -4278,23 +4271,21 @@ mod container_restart_validation_tests {
 fn restart_with_refusal(stored: &SessionLaunch, replacement: &SessionLaunch) -> Option<String> {
     if let SessionLaunch::Legacy { .. } = stored {
         return Some(
-            "this session was created before launch kinds, so Restart with cannot change its \
-             launch; use Replace with to start it over with a new launch"
+            "Farhelm can't change how this older session starts. To start over, use Replace with… in the app."
                 .to_string(),
         );
     }
     if stored.launch_kind() != replacement.launch_kind() {
-        return Some(format!(
-            "Restart with keeps the launch kind; this session is a {} launch, not a {} launch",
-            stored.launch_kind().word(),
-            replacement.launch_kind().word()
-        ));
+        return Some(
+            "Restart can't switch between Agent and Command. To start over, use Replace with… in the app."
+                .to_string(),
+        );
     }
     if stored.agent_type() != replacement.agent_type()
         || stored.custom_agent() != replacement.custom_agent()
     {
         return Some(
-            "Restart with keeps the agent type; use Replace with to change it".to_string(),
+            "Restart can't change the agent or shell selection. To change it, use Replace with… in the app.".to_string(),
         );
     }
     // A directly integrated agent resumes over its protocol, so its launch
@@ -4304,8 +4295,8 @@ fn restart_with_refusal(stored: &SessionLaunch, replacement: &SessionLaunch) -> 
         farhelm_proto::StreamKind::Grid => {
             if !replacement.has_resume() {
                 return Some(
-                    "Restart with resumes the session's conversation, so the launch needs a \
-                     resume command"
+                    "Restart resumes the session's conversation, so the launch needs a \
+                     resume command."
                         .to_string(),
                 );
             }
@@ -4370,13 +4361,17 @@ pub(super) fn refuse_unconsented_stop_reading(
     if stop_needs_consent(alive, stop_if_running, status, has_background_work) {
         return Err(RequestError::new(
             ErrorKind::RestartNeedsStopConsent,
-            "this session's agent is working; restarting it stops the agent and its whole \
-             process tree first, so confirm stopping it and send the restart again with that \
-             consent",
+            "This session's agent is working, so nothing was restarted. To stop it and restart, \
+             choose Restart again in the app to confirm, or pass --stop-if-running to farhelm agent restart.",
         ));
     }
     Ok(())
 }
+
+/// Both restart paths check the conversation again after stopping the old
+/// agent. A conflict there can leave a previously running session stopped.
+const RESTART_CONVERSATION_CHANGED: &str = "The conversation changed while Farhelm was preparing \
+    to restart. Any running agent was stopped and no new one started. Try Restart again.";
 
 /// The command a restart runs: the session's resume command filled with its
 /// captured conversation, or a refusal when the session's CURRENT offer is
@@ -4389,9 +4384,8 @@ pub(super) fn refuse_unconsented_stop_reading(
 /// command. Its one exception is decided elsewhere and later: the fresh Claude
 /// start of R-KFY26 (`Supervisor::restart_session_named`,
 /// `Supervisor::fresh_restart_argv`); this function still returns the resume
-/// command for it. The refusal is a `Conflict` naming the offer's reason,
-/// because the client's next move is to refresh and show that reason rather
-/// than to retry.
+/// command for it. The refusal is a `Conflict` carrying the same reason
+/// and next steps the caller would get at the initial offer check.
 ///
 /// One function for both halves deliberately: the offer and the argv are
 /// two statements of the same fact, and computing them apart is how a build
@@ -4410,10 +4404,7 @@ fn relaunch_argv(snapshot: &SessionSnapshot) -> anyhow::Result<Vec<String>> {
     if let Some(reason) = snapshot.unavailable_reason(false) {
         return Err(RequestError::new(
             ErrorKind::Conflict,
-            format!(
-                "this session cannot be restarted: {reason}. Refresh the session rather than \
-                 retrying"
-            ),
+            format!("This session cannot be restarted. {reason}."),
         )
         .into());
     }
@@ -9329,21 +9320,21 @@ impl Supervisor {
     /// Resume request lose its meaning. The parser and verifier are dispatched
     /// from the session's STORED kind: each vendor's records have their own
     /// shape, and a locator reported under one vendor's prefix is never decoded
-    /// by another's rules. A failed check replaces only the exact locator and
-    /// generation read by the caller with a non-resumable token. The request
-    /// then conflicts, and a refresh exposes `NotCaptured`; a concurrent newer
+    /// by another's rules. An OS read error leaves Resume available for
+    /// another attempt. An absent or invalid target withdraws the offer
+    /// conditionally, and only a missing file warrants a notification.
     #[warn(clippy::wildcard_enum_match_arm)]
-    /// report fails the comparison and remains the durable answer. Codex and
-    /// Grok preserve their offers on OS read failures so the user can retry;
-    /// only an unavailable or inconsistent target is durably withdrawn.
     async fn verify_report_only_resume(
         &self,
         session_id: &str,
         snapshot: &SessionSnapshot,
+        launch: &SessionLaunch,
     ) -> anyhow::Result<()> {
         match snapshot.kind {
-            AgentKind::Codex => return self.verify_codex_resume(session_id, snapshot).await,
-            AgentKind::Grok => return self.verify_grok_resume(session_id, snapshot).await,
+            AgentKind::Codex => {
+                return self.verify_codex_resume(session_id, snapshot, launch).await;
+            }
+            AgentKind::Grok => return self.verify_grok_resume(session_id, snapshot, launch).await,
             // Pi and OMP share the typed-locator check below; any other kind
             // has no locator and is refused there.
             AgentKind::Pi
@@ -9375,13 +9366,22 @@ impl Supervisor {
             .ok_or_else(|| anyhow::anyhow!("a resume offer has no durable session file"))?;
         let integration = crate::agent_kind::integration_for(snapshot.kind)
             .expect("a locator-reporting kind has a report-only integration");
-        let verified = match crate::agent_kind::read_record(Path::new(path), integration).await {
-            Ok(Some(record)) => record.conversation == locator.session_id,
-            Ok(None) | Err(_) => false,
+        let missing = match crate::agent_kind::read_resume_record(Path::new(path), integration)
+            .await
+        {
+            Ok(Some(record)) if record.conversation == locator.session_id => return Ok(()),
+            Ok(None) => true,
+            Err(error) if record_read_is_transient(&error) => {
+                return Err(RequestError::new(
+                    ErrorKind::Conflict,
+                    format!(
+                        "Farhelm couldn't read the {} session file ({error:#}). Please try Restart again.",
+                        vendor.name()
+                    ),
+                ).into());
+            }
+            Ok(Some(_)) | Err(_) => false,
         };
-        if verified {
-            return Ok(());
-        }
 
         let replacement = crate::agent_kind::encode_locator(
             vendor,
@@ -9391,7 +9391,8 @@ impl Supervisor {
                 session_file: None,
             },
         )?;
-        self.store
+        let withdrawn = self
+            .store
             .replace_reported_conversation_if_current(
                 session_id,
                 snapshot.generation,
@@ -9400,11 +9401,63 @@ impl Supervisor {
             )
             .await
             .with_context(|| format!("invalidating a stale {} resume locator", vendor.name()))?;
+        let problem = if missing {
+            format!("The {} session file at {path} was missing.", vendor.name())
+        } else {
+            format!(
+                "Farhelm couldn't verify the {} conversation in {path}.",
+                vendor.name()
+            )
+        };
+        self.refuse_invalid_resume(
+            session_id,
+            snapshot.generation,
+            launch,
+            withdrawn,
+            missing,
+            problem,
+        )
+        .await
+    }
+
+    /// File verification precedes the stop. If a newer report won the
+    /// conditional write, the problem describes an obsolete conversation.
+    /// Don't tell the user to replace it or leave a warning in the bell.
+    async fn refuse_invalid_resume(
+        &self,
+        session_id: &str,
+        generation: i64,
+        launch: &SessionLaunch,
+        withdrawn: bool,
+        missing: bool,
+        problem: String,
+    ) -> anyhow::Result<()> {
+        use crate::service::notifications::{
+            NotificationKind, resume_recovery_advice, resume_withdrawn_text,
+        };
+        if !withdrawn {
+            return Err(RequestError::new(
+                ErrorKind::Conflict,
+                "The conversation changed while Farhelm was preparing to restart. Nothing was \
+                 stopped or restarted. Try Restart again.",
+            )
+            .into());
+        }
+        if missing {
+            self.notify_session(
+                session_id,
+                generation,
+                NotificationKind::ResumeWithdrawn,
+                &resume_withdrawn_text(launch),
+            )
+            .await;
+        }
         Err(RequestError::new(
             ErrorKind::Conflict,
-            "this session's restart offer changed while the restart was being prepared; its \
-             exact session file could not be verified, so nothing was relaunched — refresh \
-             the session and re-present the offer",
+            format!(
+                "{problem} Nothing was stopped or restarted. {}",
+                resume_recovery_advice(launch)
+            ),
         )
         .into())
     }
@@ -14424,7 +14477,7 @@ impl Supervisor {
             let launch = restart_with.as_ref().ok_or_else(|| {
                 RequestError::new(
                     ErrorKind::InvalidRequest,
-                    "a named restart requires Restart with an agent launch",
+                    "To specify a conversation, choose an agent launch in the app.",
                 )
             })?;
             validate_named_start(launch, named)
@@ -14657,16 +14710,10 @@ impl Supervisor {
             && snapshot.restart_offer == RestartOffer::NotCaptured
             && snapshot.captured_conversation.is_some()
         {
-            let reason = match snapshot.launch_kind {
-                LaunchKind::Agent => format!(
-                    "{refusal}. {}",
-                    snapshot
-                        .kind
-                        .uncaptured_restart_remedy(snapshot.launch_kind)
-                ),
-                LaunchKind::Command | LaunchKind::Legacy => refusal.to_owned(),
-            };
-            return Err(RequestError::new(ErrorKind::Conflict, reason).into());
+            let advice = super::notifications::resume_recovery_advice(&entry.info.launch);
+            return Err(
+                RequestError::new(ErrorKind::Conflict, format!("{refusal} {advice}")).into(),
+            );
         }
         // Both unnamed forms need this before the offer's generic reason.
         // A direct agent can have named a conversation without ever getting
@@ -14714,12 +14761,11 @@ impl Supervisor {
         if named_start.is_none()
             && let Some(reason) = snapshot.unavailable_reason(ended)
         {
-            let mut message = format!("this session cannot be restarted: {reason}");
-            // The terminal Restart with dialog displays the reason itself.
-            if restart_with.is_none() || direct {
-                message.push_str(". Refresh the session rather than retrying");
-            }
-            return Err(RequestError::new(ErrorKind::Conflict, message).into());
+            return Err(RequestError::new(
+                ErrorKind::Conflict,
+                format!("This session cannot be restarted. {reason}."),
+            )
+            .into());
         }
         // A directly integrated agent restarts into a fresh agent host with
         // its transcript carried over, resuming over its protocol.
@@ -14812,7 +14858,7 @@ impl Supervisor {
         // mistake that refusal for a stale resume locator.
         ensure_cwd_usable(&entry.info.cwd).await?;
         if named_start.is_none() && crate::agent_kind::verifies_resume_target(snapshot.kind) {
-            self.verify_report_only_resume(session_id, &snapshot)
+            self.verify_report_only_resume(session_id, &snapshot, &entry.info.launch)
                 .await?;
         }
         // The VERIFIED path travels with the relaunch rather than being
@@ -15243,13 +15289,9 @@ impl Supervisor {
         let mut claim = match claim {
             crate::store::RelaunchDecision::Claimed(claim) => claim,
             crate::store::RelaunchDecision::OfferChanged => {
-                return Err(RequestError::new(
-                    ErrorKind::Conflict,
-                    "this session's restart offer changed while the restart was being \
-                     prepared (its conversation identity or readiness changed); nothing was relaunched — refresh \
-                     the session and re-present the offer",
-                )
-                .into());
+                return Err(
+                    RequestError::new(ErrorKind::Conflict, RESTART_CONVERSATION_CHANGED).into(),
+                );
             }
             crate::store::RelaunchDecision::Gone => {
                 return Err(RequestError::new(
@@ -19877,6 +19919,7 @@ pub(crate) mod tests {
     // which runs on Linux only.
     #[cfg(target_os = "linux")]
     mod failed_creates;
+    mod file_resume;
     pub(crate) mod host_terminals;
     mod ownership;
     mod persistent_hooks;
@@ -21263,7 +21306,7 @@ pub(crate) mod tests {
     /// `NoConversationReporting` fixture to prove it stays unused) — must
     /// never come back. A `Conflict` rather than a bad request, because an
     /// offer can change under a client between listing and restarting,
-    /// and the reason is what the client shows after refreshing.
+    /// and the refusal itself needs to explain what the user can do.
     #[farhelm_testtrace::test]
     fn only_a_resume_offer_relaunches() {
         for offer in [
@@ -21865,20 +21908,20 @@ pub(crate) mod tests {
         assert_eq!(restart_with_refusal(&first_custom, &first_custom), None);
         for (stored, replacement, says) in [
             (&legacy, &resumable, "Replace with"),
-            (&resumable, &agent, "keeps the launch kind"),
+            (&resumable, &agent, "can't switch between Agent and Command"),
             (
                 &resumable,
                 &command(
                     LaunchHarness::Codex,
                     Some("claude --resume {conversation} {farhelm_args}"),
                 ),
-                "keeps the agent type",
+                "can't change the agent or shell selection",
             ),
             // Two registrations can use unrelated conversation stores. Restart with must keep the original ID.
             (
                 &first_custom,
                 &custom("other-agent"),
-                "keeps the agent type",
+                "can't change the agent or shell selection",
             ),
             (
                 &resumable,
@@ -22217,6 +22260,7 @@ pub(crate) mod tests {
                 .expect("seed the Codex row");
             let mut entry = entry_with(None, outcome.clone());
             entry.info.id = id.to_string();
+            entry.info.launch = sup.store.session(id).await.unwrap().unwrap().launch;
             entry.info.cwd = canonical.clone();
             entry.canonical_cwd = Some(canonical.clone());
             sup.sessions
@@ -22244,6 +22288,8 @@ pub(crate) mod tests {
             let timing = "For Codex sessions, Restart normally becomes available once the user \
                           submits the first prompt";
             if captured.is_none() {
+                assert!(message.contains("Replace with… in the app"), "{message}");
+                assert!(!message.contains("Restart with"), "{message}");
                 let expected = if outcome == LastOutcome::Running {
                     timing
                 } else {
@@ -22251,12 +22297,14 @@ pub(crate) mod tests {
                 };
                 assert!(message.contains(expected), "{outcome:?}: {message}");
                 assert!(
-                    !message.contains("no verified foreground resume target"),
+                    !message.contains("couldn't verify which Codex conversation"),
                     "{message}"
                 );
             } else {
                 assert!(
-                    message.contains("no verified foreground resume target"),
+                    message.contains("couldn't verify which Codex conversation")
+                        && message.contains("Nothing was stopped or restarted")
+                        && !message.contains("missing"),
                     "{message}"
                 );
                 assert!(message.contains("Restart with… in the app"), "{message}");
@@ -24422,7 +24470,8 @@ pub(crate) mod tests {
     /// and the supervisor must apply the same rule from its own reading or
     /// an idle agent's unconfirmed restart would still be refused (R-ZHVGQ).
     /// While the agent works, Restart returns `RestartNeedsStopConsent`
-    /// and leaves the agent running. Once idle or waiting for input alone,
+    /// and leaves the agent running. The refusal must explain how to
+    /// confirm in either client. Once idle or waiting for input alone,
     /// it stops and relaunches without consent.
     /// The reading is set directly because this fixture runs no
     /// activity sampler: a new launch reads working until sampled, which is
@@ -24492,7 +24541,15 @@ pub(crate) mod tests {
                 .await
                 .expect_err("a working agent needs stop consent");
             assert_eq!(error_kind(&error), ErrorKind::RestartNeedsStopConsent);
-            assert!(format!("{error:#}").contains("is working"), "{error:#}");
+            let message = format!("{error:#}");
+            for expected in [
+                "is working",
+                "Restart again in the app",
+                "--stop-if-running",
+                "farhelm agent restart",
+            ] {
+                assert!(message.contains(expected), "{message}");
+            }
             assert_eq!(
                 live_pid().await,
                 Some(before),
@@ -25081,7 +25138,7 @@ pub(crate) mod tests {
         let ready = sup.session_snapshot(&created.id).await.unwrap().unwrap();
         assert_eq!(ready.restart_offer, farhelm_proto::RestartOffer::Resume);
         if fail_reporter {
-            sup.verify_report_only_resume(&created.id, &ready)
+            sup.verify_report_only_resume(&created.id, &ready, &launch)
                 .await
                 .expect("fixture premise: the old exact record is resumable");
         }
@@ -25256,7 +25313,7 @@ pub(crate) mod tests {
             .restart_session(&created.id, true, None, None)
             .await
             .expect_err("plain Restart must not reopen the old conversation");
-        assert!(format!("{refusal:#}").contains("this session cannot be restarted"));
+        assert!(format!("{refusal:#}").contains("This session cannot be restarted"));
         if let Some(skip) = expected_skip {
             let reason = skip
                 .restart_blocker(harness.agent_kind(), ReadinessWording::Neutral)
@@ -25861,7 +25918,8 @@ pub(crate) mod tests {
             .expect("a vscode transcript is a root conversation");
         let ready = sup.session_snapshot(id).await.unwrap().unwrap();
         assert_eq!(ready.restart_offer, RestartOffer::Resume);
-        sup.verify_report_only_resume(id, &ready)
+        let launch = sup.store.session(id).await.unwrap().unwrap().launch;
+        sup.verify_report_only_resume(id, &ready, &launch)
             .await
             .expect("Restart's check takes the same header");
 
@@ -26051,11 +26109,16 @@ pub(crate) mod tests {
         assert!(sup.store.report_pin(old_id).await.unwrap().is_some());
     }
 
-    /// Seed the durable result of an ownership-proven Grok report without
+    /// Seed the durable result of an admitted file-backed report without
     /// manufacturing a process ancestry. Corridor tests own that proof;
     /// service tests use this seam to exercise reload and publication after
     /// the report's atomic store transaction has already succeeded.
-    async fn seed_grok_row(sup: &Arc<Supervisor>, id: &str, launch: SessionLaunch, captured: &str) {
+    async fn seed_reported_row(
+        sup: &Arc<Supervisor>,
+        id: &str,
+        launch: SessionLaunch,
+        captured: &str,
+    ) {
         sup.store
             .insert_session(
                 StoredSession {
@@ -26063,7 +26126,9 @@ pub(crate) mod tests {
                     persistent_hook_setup: Default::default(),
                     setup_persistent_hooks_on_create: false,
                     conversation_source: Some("hook".to_string()),
-                    capture_ownership_version: 1,
+                    capture_ownership_version: i64::from(
+                        crate::agent_kind::ownership_proof_implemented(launch.agent_kind()),
+                    ),
                     omp_reporter_asset: None,
                     omp_launch_program: None,
                     launch_hooked: false,
@@ -26071,7 +26136,7 @@ pub(crate) mod tests {
                     launch_boot_ended: false,
                     failed_before_host: false,
                     id: id.to_string(),
-                    title: "grok".to_string(),
+                    title: launch.integration_display_name().unwrap().to_string(),
                     created_at: now_unix(),
                     last_activity_at: now_unix(),
                     last_work_started_at: 0,
@@ -26092,7 +26157,7 @@ pub(crate) mod tests {
                 None,
             )
             .await
-            .expect("insert Grok fixture row");
+            .expect("insert admitted report");
     }
 
     /// A report waits for a busy capture claim until the local transaction
@@ -26540,7 +26605,7 @@ pub(crate) mod tests {
         );
     }
 
-    /// Both exact-file integrations must keep an admitted offer after an OS
+    /// All exact-file integrations must keep an admitted offer after an OS
     /// read failure, then accept a retry. Replacing only the private record
     /// directory with a file produces ENOTDIR without relying on permissions,
     /// root privileges, or a test-process environment mutation.
@@ -26548,12 +26613,22 @@ pub(crate) mod tests {
         sup: &Arc<Supervisor>,
         id: &str,
         records: &Path,
+        file: &Path,
     ) {
         let ready = sup.session_snapshot(id).await.unwrap().unwrap();
         assert_eq!(ready.restart_offer, RestartOffer::Resume);
+        let launch = sup.store.session(id).await.unwrap().unwrap().launch;
+        assert!(file.starts_with(records) && file.is_file());
+        sup.verify_report_only_resume(id, &ready, &launch)
+            .await
+            .expect("fixture verifies before the read failure");
         let saved = records.with_extension("saved");
         std::fs::rename(records, &saved).unwrap();
         std::fs::write(records, b"not a directory").unwrap();
+        assert_eq!(
+            file.metadata().unwrap_err().raw_os_error(),
+            Some(libc::ENOTDIR)
+        );
         let refusal = sup
             .restart_session(id, true, None, None)
             .await
@@ -26572,10 +26647,11 @@ pub(crate) mod tests {
         std::fs::remove_file(records).unwrap();
         std::fs::rename(saved, records).unwrap();
         assert_eq!(error_kind(&refusal), ErrorKind::Conflict);
-        assert!(
-            refusal.to_string().contains("try Restart again"),
-            "{refusal:#}"
-        );
+        let message = refusal.to_string();
+        assert!(message.contains("try Restart again"), "{message}");
+        assert!(message.contains(file.to_str().unwrap()), "{message}");
+        let reason = std::io::Error::from_raw_os_error(libc::ENOTDIR).to_string();
+        assert!(message.contains(&reason), "{message}");
         let after = sup.session_snapshot(id).await.unwrap().unwrap();
         assert_eq!(
             after.generation, ready.generation,
@@ -26592,7 +26668,7 @@ pub(crate) mod tests {
                 .unwrap()
                 .is_empty()
         );
-        sup.verify_report_only_resume(id, &after)
+        sup.verify_report_only_resume(id, &after, &launch)
             .await
             .expect("restored IO must allow retry");
     }
@@ -26727,7 +26803,7 @@ pub(crate) mod tests {
             ),
         ];
         for (id, launch, _) in &launches {
-            seed_grok_row(&sup, id, launch.clone(), &token).await;
+            seed_reported_row(&sup, id, launch.clone(), &token).await;
         }
         drop(sup);
         let sup = Supervisor::new_with_exe(state.path(), dummy_exe())
@@ -26831,7 +26907,7 @@ pub(crate) mod tests {
             "the fixture must establish ready exact evidence before persistence"
         );
         let token = locator.encode().expect("encode ready Grok locator");
-        seed_grok_row(&sup, &id, launch.clone(), &token).await;
+        seed_reported_row(&sup, &id, launch.clone(), &token).await;
         assert!(
             !sup.sessions.lock().await.contains_key(&id),
             "the durable report precedes publication in this fixture"
@@ -26873,7 +26949,7 @@ pub(crate) mod tests {
             "Resume substitutes the verified UUID rather than its file path"
         );
 
-        assert_resume_read_failure_is_retryable(&sup, &id, &root).await;
+        assert_resume_read_failure_is_retryable(&sup, &id, &root, &transcript).await;
         let moved = transcript.with_extension("moved");
         std::fs::rename(&transcript, &moved).expect("hide the verified transcript");
         sup.capture_now().await;
@@ -26886,7 +26962,7 @@ pub(crate) mod tests {
             RestartOffer::Resume,
             "the capture pass cannot inspect a missing file"
         );
-        sup.verify_report_only_resume(&id, &ready)
+        sup.verify_report_only_resume(&id, &ready, &entry.info.launch)
             .await
             .expect_err("Restart detects missing transcript");
         sup.capture_now().await;
@@ -26926,7 +27002,7 @@ pub(crate) mod tests {
         assert_eq!(
             texts,
             vec![crate::service::notifications::resume_withdrawn_text(
-                "Grok Build 2.x"
+                &entry.info.launch
             )]
         );
         let warning = sup.store.session_notifications(&id).await.unwrap();
@@ -26963,7 +27039,7 @@ pub(crate) mod tests {
         );
         let ready = sup.session_snapshot(&id).await.unwrap().unwrap();
         std::fs::remove_file(&transcript).unwrap();
-        sup.verify_report_only_resume(&id, &ready)
+        sup.verify_report_only_resume(&id, &ready, &entry.info.launch)
             .await
             .expect_err("recurring missing file");
         sup.capture_now().await;
@@ -27030,6 +27106,7 @@ pub(crate) mod tests {
         );
         entry.info.id = id.clone();
         entry.snapshot = program_snapshot("codex");
+        entry.info.launch = sup.store.session(&id).await.unwrap().unwrap().launch;
         let entry = Arc::new(entry);
         sup.sessions
             .lock()
@@ -27048,7 +27125,7 @@ pub(crate) mod tests {
                 .unwrap()
                 .is_empty()
         );
-        assert_resume_read_failure_is_retryable(&sup, &id, &records).await;
+        assert_resume_read_failure_is_retryable(&sup, &id, &records, &file).await;
         let ready = sup.session_snapshot(&id).await.unwrap().unwrap();
         std::fs::remove_file(&file).unwrap();
         sup.capture_now().await;
@@ -27061,7 +27138,7 @@ pub(crate) mod tests {
             RestartOffer::Resume,
             "neither listing nor a pass reads the missing transcript"
         );
-        sup.verify_report_only_resume(&id, &ready)
+        sup.verify_report_only_resume(&id, &ready, &entry.info.launch)
             .await
             .expect_err("Restart detects missing transcript");
         sup.capture_now().await;
@@ -27100,7 +27177,7 @@ pub(crate) mod tests {
         );
         let ready = sup.session_snapshot(&id).await.unwrap().unwrap();
         std::fs::remove_file(&file).unwrap();
-        sup.verify_report_only_resume(&id, &ready)
+        sup.verify_report_only_resume(&id, &ready, &entry.info.launch)
             .await
             .expect_err("recurring missing transcript");
         sup.capture_now().await;
@@ -27201,7 +27278,7 @@ pub(crate) mod tests {
         assert_eq!(error_kind(&error), ErrorKind::Conflict, "{error:#}");
         let message = format!("{error:#}");
         assert!(
-            message.contains("no verified foreground resume target"),
+            message.contains("couldn't verify which Codex conversation"),
             "{message}"
         );
         assert!(!message.contains("FARHELM_AGENT_HOOKS"), "{message}");
@@ -27545,126 +27622,6 @@ pub(crate) mod tests {
         assert_eq!(
             super::super::status::entry_info(&entry).restart_offer,
             RestartOffer::Resume
-        );
-    }
-
-    /// A report before publication and a later file withdrawal must both reach
-    /// the offer users see. Neither transition can rely on a vendor scan for Pi.
-    /// The fixture has no terminal: the store, capture pass, verifier, and reply
-    /// builder are the real boundaries under test, without launching a model.
-    #[farhelm_testtrace::test]
-    async fn pi_report_before_publication_and_missing_file_refresh_the_offer() {
-        let state = StateDir::new();
-        let sup = Supervisor::new_with_exe(state.path(), dummy_exe())
-            .await
-            .unwrap();
-        let id = uuid::Uuid::new_v4().to_string();
-        let file = state.path().join("pi session.jsonl");
-        std::fs::write(&file, "{\"type\":\"session\",\"id\":\"pi-exact\"}\n").unwrap();
-        let token = crate::agent_kind::encode_locator(
-            crate::agent_kind::LocatorVendor::Pi,
-            crate::agent_kind::SessionLocator {
-                version: 1,
-                session_id: "pi-exact".into(),
-                session_file: Some(file.to_str().unwrap().to_owned()),
-            },
-        )
-        .unwrap();
-        let integration = program_snapshot("pi");
-        sup.store
-            .insert_session(
-                StoredSession {
-                    tracking_skip: None,
-                    persistent_hook_setup: Default::default(),
-                    setup_persistent_hooks_on_create: false,
-                    id: id.clone(),
-                    title: "Pi".into(),
-                    created_at: now_unix(),
-                    last_activity_at: now_unix(),
-                    last_work_started_at: 0,
-                    creation_seq: 0,
-                    cwd: state.path().to_str().unwrap().into(),
-                    launch: farhelm_proto::SessionLaunch::Legacy {
-                        invocation: "pi".into(),
-                        agent_kind: AgentKind::Pi,
-                        resume_template: integration.resume_template.clone(),
-                    },
-                    terminal_address: String::new(),
-                    terminal_kind: crate::store::TerminalKind::Host,
-                    outcome: LastOutcome::Exited {
-                        exit_code: Some(0),
-                        annotation: None,
-                    },
-                    canonical_cwd: None,
-                    captured_conversation: None,
-                    generation: 0,
-                    launch_scoped: false,
-                    conversation_source: None,
-                    capture_ownership_version: 0,
-                    omp_reporter_asset: None,
-                    omp_launch_program: None,
-                    launch_hooked: false,
-                    handoff_marker_expected: false,
-                    launch_boot_ended: false,
-                    failed_before_host: false,
-                },
-                None,
-            )
-            .await
-            .unwrap();
-        assert!(!sup.sessions.lock().await.contains_key(&id));
-        sup.report_conversation(
-            &id,
-            reported(farhelm_proto::ReportVendor::Pi, token.clone(), "startup"),
-        )
-        .await
-        .unwrap();
-        let mut entry = entry_with(
-            None,
-            LastOutcome::Exited {
-                exit_code: Some(0),
-                annotation: None,
-            },
-        );
-        entry.info.id = id.clone();
-        entry.snapshot = integration;
-        let entry = Arc::new(entry);
-        assert_eq!(
-            entry.run.capture.lock().unwrap().committed_conversation(),
-            None
-        );
-        sup.sessions
-            .lock()
-            .await
-            .insert(id.clone(), Arc::clone(&entry));
-        sup.capture_now().await;
-        assert_eq!(
-            super::super::status::entry_info(&entry).restart_offer,
-            RestartOffer::Resume
-        );
-        let snapshot = sup.session_snapshot(&id).await.unwrap().unwrap();
-        sup.verify_report_only_resume(&id, &snapshot)
-            .await
-            .expect("matching exact file");
-
-        std::fs::remove_file(&file).unwrap();
-        let error = sup
-            .verify_report_only_resume(&id, &snapshot)
-            .await
-            .expect_err("missing file cannot resume");
-        assert_eq!(error_kind(&error), ErrorKind::Conflict);
-        sup.capture_now().await;
-        assert_eq!(
-            super::super::status::entry_info(&entry).restart_offer,
-            RestartOffer::NotCaptured
-        );
-        let withdrawn = sup.session_snapshot(&id).await.unwrap().unwrap();
-        assert_eq!(
-            error_kind(
-                &relaunch_argv(&withdrawn).expect_err("a withdrawn resume relaunches nothing")
-            ),
-            ErrorKind::Conflict,
-            "a failed file check makes Restart unavailable rather than starting Pi fresh"
         );
     }
 

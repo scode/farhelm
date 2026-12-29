@@ -2927,8 +2927,8 @@ async fn assert_late_checkout_notice(method: &'static str) {
 /// gains an unread notice under the session's host that says the action failed,
 /// carries the session's title from when the request began (the helm lists the
 /// session no longer), and gives the supervisor's reason. Replace's detail also
-/// names both sessions, and says that both still exist. Even a refusal that
-/// could have offered force-delete in time reaches only the bell this late.
+/// distinguishes the new session from the older one the user can delete.
+/// A late refusal that could have offered force-delete reaches only the bell.
 #[farhelm_testtrace::test]
 async fn a_late_delete_or_replace_failure_reaches_the_feed() {
     use farhelm_proto::ErrorKind;
@@ -2978,11 +2978,13 @@ async fn a_late_delete_or_replace_failure_reaches_the_feed() {
         );
         assert!(detail.contains(REASON), "{method}: {detail}");
         if method == "POST" {
+            assert!(detail.starts_with("The new session started"), "{detail}");
+            assert!(detail.contains("the original (older) session"), "{detail}");
+            assert!(detail.contains("Delete the original"), "{detail}");
             assert!(
-                detail.contains("sess-1") && detail.contains("replacement"),
+                !detail.contains("sess-1") && !detail.contains("replacement"),
                 "{detail}"
             );
-            assert!(detail.contains("Both sessions still exist"), "{detail}");
         }
         late.finish().await;
     }
@@ -3093,13 +3095,59 @@ async fn a_late_delete_or_replace_that_lost_its_answer_is_unconfirmed() {
         assert!(!detail.is_empty());
         if method == "POST" {
             assert!(
-                detail.contains("can't tell whether")
-                    && !detail.contains("Both sessions still exist"),
+                detail.contains("couldn't confirm that the original (older) session was removed"),
+                "{detail}"
+            );
+            assert!(
+                detail.ends_with(
+                    "If the original is still listed once the host is connected, delete it."
+                ),
                 "{detail}"
             );
         }
         late.finish().await;
     }
+}
+
+/// A reply of the wrong kind leaves the connection up. A late notice must
+/// leave removal open without inventing a disconnect, and must make sense
+/// even when neither session's row is in view (R-BBMQG).
+#[farhelm_testtrace::test]
+async fn late_replace_reports_unconfirmed_removal_without_ids() {
+    use farhelm_proto::notices::{LateAction, LateOutcome, NoticeContent};
+
+    let mut late = LateOperation::begin("POST").await;
+    let notice = late
+        .notice_once_ended(|late| {
+            late.answer(|req_id| farhelm_proto::ControlMsg::SessionStopped {
+                req_id,
+                notice: None,
+            });
+        })
+        .await;
+    let NoticeContent::LateDelete {
+        detail,
+        problem: Some(problem),
+    } = notice.content
+    else {
+        panic!("expected a late problem in the bell");
+    };
+    assert_eq!(
+        (problem.action, problem.outcome),
+        (LateAction::Replace, LateOutcome::Unconfirmed)
+    );
+    assert_eq!(problem.session_title, LateOperation::TITLE);
+    assert_eq!(
+        problem.session_id,
+        Some(late.harness.local_session_ref("sess-1"))
+    );
+    assert_eq!(
+        detail,
+        "The new session started, but Farhelm couldn't confirm that the original (older) \
+         session was removed (the supervisor answered DeleteSession with an unexpected SessionStopped). \
+         If the original is still listed once the host is connected, delete it."
+    );
+    late.finish().await;
 }
 
 /// The supervisor may have started the replacement and lost only the answer,
@@ -3134,24 +3182,15 @@ async fn a_late_replace_that_lost_its_creates_answer_says_what_may_exist() {
     assert_eq!(problem.session_title, LateOperation::TITLE);
     assert_eq!(
         detail,
-        format!(
-            "The original session {} was not removed, but its replacement may have started. Check \
-         the session list before replacing it again. The host didn't confirm the launch: the \
-         supervisor connection closed after the request was sent",
-            late.harness.local_session_ref("sess-1")
-        )
+        "The original (older) session wasn't removed, but its replacement may have started. \
+         Check the session list before replacing it again. The host didn't confirm the launch: \
+         the supervisor connection closed after the request was sent"
     );
     late.finish().await;
 }
 
-/// Replace in a sandbox or container opens its error with a line about the
-/// environment. Under a notice that says the outcome could not be confirmed,
-/// "did not finish" would contradict it and may be false (R-WBB7X).
-///
-/// Specified: that line says that Replace did not finish for a refusal, and
-/// that Farhelm could not confirm it once an answer was lost. Both say that the
-/// environment was kept. After a create that lost its answer, all of it reads
-/// as whole sentences and keeps what is known of the original.
+/// An ordinary refusal before creation still names the retained environment.
+/// Only an unanswered request should leave the outcome open (R-WBB7X).
 #[test]
 fn an_environments_replace_error_claims_a_failure_only_when_it_is_known() {
     use anyhow::Error;
@@ -3160,29 +3199,85 @@ fn an_environments_replace_error_claims_a_failure_only_when_it_is_known() {
         farhelm_proto::ErrorKind::Conflict,
         "refused".into(),
     ));
-    let lost = Error::new(ReplacementExists {
-        message: "the original's fate is unknown".into(),
-        original_unknown: true,
-    });
-    for (error, opening) in [
-        (refused, "Replace did not finish."),
-        (lost, "Farhelm could not confirm that Replace finished."),
-    ] {
-        let own = format!("{error:#}");
-        assert_eq!(
-            format!("{:#}", environment_retained("box", error)),
-            format!("{opening} Environment box and its files were kept: {own}")
-        );
-    }
-    let unanswered =
-        super::mark_unanswered_create(Error::new(crate::SupervisorTransportError::SentUnanswered));
-    let advised = super::advise_unanswered(unanswered, "The original was not removed".into());
     assert_eq!(
-        format!("{:#}", environment_retained("box", advised)),
-        "Farhelm could not confirm that Replace finished. Environment box and its files were \
-         kept. The original was not removed. The host didn't confirm the launch: the supervisor \
-         connection closed after the request was sent"
+        format!("{:#}", environment_retained("box", refused)),
+        "Replace did not finish. Environment box and its files were kept: refused"
     );
+}
+
+/// The same error chain goes to rows, launcher alerts and late notices.
+/// Compare the whole chain so a raw ID or a reference like "this one"
+/// can't creep in. Host reasons may already end in punctuation. Prepending
+/// a sandbox's name must keep both the sentences and the outcome intact.
+#[test]
+fn partial_replace_messages_identify_the_original_without_ids() {
+    use crate::{SupervisorTransportError, client::supervisor_reply_error_for_test};
+    use farhelm_proto::ErrorKind;
+
+    let refused = |kind, reason: &str| {
+        ReplacementExists::removal_error(
+            supervisor_reply_error_for_test(kind, reason.into()).into(),
+        )
+    };
+    let unanswered = super::mark_unanswered_create(SupervisorTransportError::SentUnanswered.into());
+    let definite = "The new session started, but the original (older) session couldn't be removed: \
+                    busy. Delete the original when you're ready.";
+    let conflict = "The new session started. Delete the original (older) session when you're ready. \
+                    Farhelm couldn't remove it: confirmation required";
+    for (error, unknown, words) in [
+        (refused(ErrorKind::Conflict, "busy"), false, definite),
+        (refused(ErrorKind::Conflict, "busy."), false, definite),
+        (
+            refused(ErrorKind::DeleteNeedsForce, "confirmation required"),
+            false,
+            conflict,
+        ),
+        (
+            refused(ErrorKind::DeleteNeedsUnconditional, "confirmation required"),
+            false,
+            conflict,
+        ),
+        (
+            anyhow::anyhow!("no pins table").context(ReplacementExists::copy_failed()),
+            false,
+            "The new session started. Delete the original (older) session when you're ready. \
+             Farhelm couldn't copy its group, pin or mute settings: no pins table",
+        ),
+        (
+            ReplacementExists::removal_error(SupervisorTransportError::NotSent.into()),
+            false,
+            "The new session started, but the original (older) session couldn't be removed: \
+             the supervisor connection closed before the request was sent. Delete the original when you're ready.",
+        ),
+        (
+            ReplacementExists::removal_error(SupervisorTransportError::SentUnanswered.into()),
+            true,
+            "The new session started, but Farhelm couldn't confirm that the original (older) \
+             session was removed (the supervisor connection closed after the request was sent). \
+             If the original is still listed once the host is connected, delete it.",
+        ),
+        (
+            super::advise_unanswered(unanswered, super::REPLACE_CREATE_UNCONFIRMED.into()),
+            true,
+            "The original (older) session wasn't removed, but its replacement may have started. \
+             Check the session list before replacing it again. The host didn't confirm the launch: \
+             the supervisor connection closed after the request was sent",
+        ),
+    ] {
+        assert_eq!(format!("{error:#}"), words);
+        assert_eq!(super::outcome_is_unconfirmed(&error), unknown, "{words}");
+        let opening = if unknown {
+            "Farhelm could not confirm that Replace finished."
+        } else {
+            "Replace did not finish."
+        };
+        let retained = environment_retained("box", error);
+        assert_eq!(
+            format!("{retained:#}"),
+            format!("{opening} Environment box and its files were kept. {words}")
+        );
+        assert_eq!(super::outcome_is_unconfirmed(&retained), unknown, "{words}");
+    }
 }
 
 /// A Delete exists to make the session go away, so finding it already gone is
@@ -4946,11 +5041,11 @@ async fn replace_and_stop_never_offer_a_delete_override() {
         );
         assert_eq!(status, axum::http::StatusCode::CONFLICT, "{text}");
         assert!(says_the_replacement_exists(&headers));
-        for id in ["sess-1", "sess-2"] {
-            assert!(text.contains(&helm.local_session_ref(id)), "{text}");
-        }
-        assert!(text.contains("confirmation-required"), "{text}");
-        assert!(text.contains("Both sessions still exist"), "{text}");
+        assert_eq!(
+            text,
+            "The new session started. Delete the original (older) session when you're ready. \
+             Farhelm couldn't remove it: x-farhelm-delete-confirm-force: confirmation-required"
+        );
         assert_delete_confirmation(&headers, None);
     }
 }
@@ -8564,15 +8659,11 @@ async fn a_create_refusal_leaves_the_source_listed() {
     peer.await.unwrap();
 }
 
-/// An EXPLICIT supervisor refusal of the delete, after a successful create,
-/// must not hide either session: the reply names both ids and says both
-/// rows stay listed, definitely — `do_replace_session`'s asymmetric
-/// failure rule (see its own doc), for the branch where the refusal itself
-/// proves the delete did not happen. Rolling the create back would kill an
-/// agent the caller just asked for, and plain failure would hide a session
-/// the caller was never told still exists.
+/// A refusal after creation leaves both rows. Rolling the create back would
+/// kill the agent the user asked for, so the reply says which session to
+/// delete and why Farhelm couldn't remove it.
 #[farhelm_testtrace::test]
-async fn a_delete_failure_after_a_successful_create_reports_both_ids_and_leaves_both_rows() {
+async fn a_delete_failure_after_a_successful_create_explains_cleanup_and_leaves_both_rows() {
     use farhelm_proto::io::{FrameReader, FrameWriter, handshake, parse_control};
     use farhelm_proto::{ControlMsg, ErrorKind, Frame, SessionInfo};
 
@@ -8676,11 +8767,10 @@ async fn a_delete_failure_after_a_successful_create_reports_both_ids_and_leaves_
         "{body}"
     );
     assert!(says_the_replacement_exists(&headers), "{headers:?}");
-    assert!(body.contains("sess-1"), "must name the source: {body}");
-    assert!(body.contains("sess-2"), "must name the replacement: {body}");
-    assert!(
-        body.contains("Both sessions still exist"),
-        "an explicit supervisor refusal is a DEFINITE answer, not an unknown outcome: {body}"
+    assert_eq!(
+        body,
+        "The new session started, but the original (older) session couldn't be removed: \
+         supervisor lost the process table entry. Delete the original when you're ready."
     );
 
     // See `replace_of_a_live_raw_session_creates_a_new_id_and_removes_the_old`'s
@@ -9085,7 +9175,7 @@ async fn a_replace_that_cannot_read_the_viewer_state_starts_nothing() {
 
 /// A delete whose frame reaches the peer, but whose CONNECTION ends before
 /// any reply comes back, is NOT the same failure as an explicit refusal —
-/// `do_replace_session`'s own doc draws the line between them. The
+/// `ReplacementExists::removal_error` draws the line between them. The
 /// supervisor may have completed the deletion and lost only the
 /// confirmation, so the reply must not claim the source definitely still
 /// exists (unlike the explicit-refusal test above); it must say the
@@ -9203,17 +9293,12 @@ async fn a_delete_lost_after_the_supervisor_applied_it_reports_an_unknown_outcom
         axum::http::StatusCode::INTERNAL_SERVER_ERROR,
         "{body}"
     );
-    assert!(body.contains("sess-1"), "must name the source: {body}");
-    assert!(body.contains("sess-2"), "must name the replacement: {body}");
     assert!(says_the_replacement_exists(&headers), "{headers:?}");
-    assert!(
-        !body.contains("Both sessions still exist"),
-        "a lost reply is not proof the source survived: {body}"
-    );
-    assert!(
-        body.contains("can't tell whether")
-            && body.contains("Check it before deleting or retrying"),
-        "the honest reply says the outcome is unknown and must be checked before cleanup: {body}"
+    assert_eq!(
+        body,
+        "The new session started, but Farhelm couldn't confirm that the original (older) \
+         session was removed (the supervisor connection closed after the request was sent). \
+         If the original is still listed once the host is connected, delete it."
     );
 
     peer.await.unwrap();
@@ -9224,8 +9309,8 @@ async fn a_delete_lost_after_the_supervisor_applied_it_reports_an_unknown_outcom
 /// nothing was launched, although the replacement is running (R-WBB7X).
 ///
 /// Specified: with the pins table lost during the create, the create is answered
-/// and no removal follows; the reply is an internal error that names both sessions,
-/// says that the original was not removed, and carries the marker.
+/// and no removal follows. The reply carries the marker and explains how
+/// to clean up after the failed copy.
 #[farhelm_testtrace::test]
 async fn a_replace_that_could_not_copy_the_viewer_state_says_the_replacement_exists() {
     use farhelm_proto::ControlMsg;
@@ -9285,11 +9370,10 @@ async fn a_replace_that_could_not_copy_the_viewer_state_says_the_replacement_exi
     );
     assert!(says_the_replacement_exists(&headers), "{headers:?}");
     assert!(
-        body.starts_with(&format!(
-            "Created replacement session {}. The original {} wasn't removed because Farhelm couldn't copy its group, pin or mute settings",
-            harness.local_session_ref("sess-2"),
-            harness.local_session_ref("sess-1")
-        )),
+        body.starts_with(
+            "The new session started. Delete the original (older) session when you're ready. \
+             Farhelm couldn't copy its group, pin or mute settings: "
+        ),
         "{body}"
     );
     finished.send(()).unwrap();
@@ -9425,14 +9509,10 @@ async fn a_create_that_lost_its_answer_may_still_start() {
                 "{case}: the request has ended: {headers:?}"
             );
             let advice = if route == "replace" {
-                format!(
-                    "The original session {} was not removed, but its replacement may have \
-                 started. Check the session list before replacing it again.",
-                    harness.local_session_ref("sess-1")
-                )
+                "The original (older) session wasn't removed, but its replacement may have \
+                 started. Check the session list before replacing it again."
             } else {
                 "The session may still start. Check the session list before launching again."
-                    .to_owned()
             };
             let cause = if wrong_reply {
                 "the supervisor answered CreateSession with an unexpected SessionDeleted"
@@ -10279,13 +10359,11 @@ async fn a_replace_with_override_whose_create_fails_leaves_the_source_untouched(
     peer.await.unwrap();
 }
 
-/// A "replace with" override whose DELETE fails after a successful create
-/// still answers with the message naming both ids — the same asymmetric
-/// failure rule an unqualified replace's own delete-failure gets
-/// (`a_delete_failure_after_a_successful_create_reports_both_ids_and_leaves_both_rows`),
-/// unaffected by which fields the create half actually launched.
+/// Replace with can change the title, so the launcher needs the same
+/// cleanup advice as plain Replace even when the rows look different.
+/// A refused removal leaves both rows and tells the user which to delete.
 #[farhelm_testtrace::test]
-async fn a_replace_with_override_whose_delete_fails_after_a_successful_create_reports_both_ids() {
+async fn a_replace_with_override_whose_delete_fails_after_a_successful_create_explains_cleanup() {
     use farhelm_proto::io::{FrameReader, FrameWriter, handshake, parse_control};
     use farhelm_proto::{ControlMsg, ErrorKind, Frame, SessionInfo};
 
@@ -10402,11 +10480,10 @@ async fn a_replace_with_override_whose_delete_fails_after_a_successful_create_re
         axum::http::StatusCode::INTERNAL_SERVER_ERROR,
         "{body}"
     );
-    assert!(body.contains("sess-1"), "must name the source: {body}");
-    assert!(body.contains("sess-2"), "must name the replacement: {body}");
-    assert!(
-        body.contains("Both sessions still exist"),
-        "an explicit supervisor refusal is a DEFINITE answer, not an unknown outcome: {body}"
+    assert_eq!(
+        body,
+        "The new session started, but the original (older) session couldn't be removed: \
+         supervisor lost the process table entry. Delete the original when you're ready."
     );
 
     harness.refresh_to_completion(local).await;

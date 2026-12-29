@@ -3232,6 +3232,9 @@ retired: R-ZP6WB
   made single Replace refuse a visibly mismatched failed run before creating the replacement, while unseen shell tabs
   and changes during creation still leave both sessions running; source: maintainer review of the
   `safe-session-replacement` plan
+- 2026-12-29 (R-5ET5A, R-FZD2N) In plan `session-errors-and-retry` the maintainer chose to describe the original (older)
+  session and the new one in a partial Replace result and log their full IDs. The same advice has to make sense away
+  from the original row, in the Replace with… launcher and the Notifications bell.
 - 2026-12-13 (R-0H21T, R-74JV4): narrowed R-0H21T's detail from leaving the folder "where it is" to leaving it behind,
   after a failed move possibly at its journaled archive destination, so that it matches its own summary and R-74JV4;
   this refines the 2026-09-28 confirmation that archiving never blocks Delete without changing what it promises
@@ -3258,6 +3261,11 @@ retired: R-ZP6WB
   decision kept on a session whose Delete carries on. Farhelm still never removes it early on its own.
 
 ## Restart and resume
+
+- 2026-12-29 (R-ATR1C, R-A4311, R-EXQ3H) In plan `session-errors-and-retry` the maintainer reversed the 2026-12-24
+  discard of `pi-omp-restart-lost-on-read-failure.md`. A temporary read error no longer costs Pi or OMP the chance to
+  resume. Like Codex and Grok (R-816JY), they keep the offer for another try. A missing file still withdraws the offer
+  and now also notifies. A mismatched or invalid target still withdraws it silently.
 
 - 2026-12-26 (R-Q8HQG, R-N3XXK): A connection can drop after the host has restarted the agent. Calling that a failure
   invites another Restart. The maintainer adopted Q2 of

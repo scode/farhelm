@@ -2132,9 +2132,9 @@ fn replace_the_open_session_from_bs_button(cx: &mut TestAppContext, confirm: Con
     assert_eq!(label_of(cx, "session-outcome-n"), None);
 }
 
-/// The hold on a Replace's source ends with the Replace however it ends. A Replace can be refused after the helm already
-/// removed its source (the helm's "whether the original … was removed is unknown"), and then the list must move on as
-/// for any removal rather than keep a selection that is gone. Those words belong to the source, whose row is gone, so
+/// Replace can lose the reply after the host has already removed the original.
+/// The list must release the selection it held for Replace, even on that error.
+/// The words belong to the source, whose row is gone, so
 /// nothing shows them (recorded in the parity file's deviations). Specified: with a's Replace sent, a pushed removal of
 /// a with n listed keeps a selected; a refusal then moves the selection off a, to n, and the refusal's words are
 /// painted nowhere.
@@ -2148,15 +2148,21 @@ fn a_replace_refused_after_its_source_went_lets_the_selection_move_on(cx: &mut T
     ));
     test_support::settle(cx);
     assert_eq!(selected(cx).as_deref(), Some("a"), "the premise: a is held");
-    let words = "created replacement session n but whether the original a was removed is unknown after a lost reply; \
-                 the replacement exists — check a before deleting it or retrying";
-    fake.reply(id, 500, Some(json!(words)));
+    let words = "The new session started, but Farhelm couldn't confirm that the original (older) \
+                 session was removed (a lost reply). If the original is still listed once the host \
+                 is connected, delete it.";
+    fake.reply_marked(
+        id,
+        500,
+        vec![crate::operations::HelmMarker::ReplacementExists],
+        Some(json!(words)),
+    );
     test_support::settle(cx);
     assert_eq!(selected(cx).as_deref(), Some("n"));
     assert!(
         !texts(cx)
             .iter()
-            .any(|text| text.contains("whether the original")),
+            .any(|text| text.contains("The new session started")),
         "the source's refusal has no row to show on"
     );
 }
@@ -3081,7 +3087,7 @@ fn guard_now(cx: &mut VisualTestContext, key: &str) -> Option<DeleteGuard> {
 /// header): the Replace question warns only about leftover jobs and conversation loss; the helm refuses the confirmed Replace for YOLO and the YOLO
 /// question is drawn. The helm then lists a running with a tab, so its row now gives no guard. The question stays
 /// open. `consent` (the permanent answer once its host write succeeds) sends one Replace of a with `confirm_yolo` and
-/// `only_if_nothing_alive` set; the helm's refusal saying both sessions still exist shows as "Replace: …" where the
+/// `only_if_nothing_alive` set; the helm's explanation of how to clean up shows as "Replace: …" where the
 /// Replace was asked (a's row line, or the header's); and the refusal moves nothing: the open session stays the same
 /// and a is still listed. After the permanent answer the line also says that the host no longer asks (R-WCVME).
 pub(crate) fn nothing_alive_guard_survives(
@@ -3167,16 +3173,18 @@ pub(crate) fn nothing_alive_guard_survives(
         "the question's guard, with consent"
     );
 
-    // The helm's words when the supervisor refuses the source's removal after the replacement was made
-    // (`farhelm-helm`'s `sessions.rs`); the reason between the colon and "both sessions still exist" stands in for the
-    // supervisor's own.
-    let words = "created replacement session a2 but could not remove the original a: the session is alive; both \
-                 sessions still exist";
-    fake.reply(again, 500, Some(json!(words)));
+    let words = "The new session started, but the original (older) session couldn't be removed: \
+                 the session is alive. Delete the original when you're ready.";
+    fake.reply_marked(
+        again,
+        500,
+        vec![crate::operations::HelmMarker::ReplacementExists],
+        Some(json!(words)),
+    );
     test_support::settle(cx);
     let setting = match consent {
-        Consent::Once => String::new(),
-        Consent::StopAsking => format!(".{NOW_ALLOWED}"),
+        Consent::Once => "",
+        Consent::StopAsking => NOW_ALLOWED,
     };
     assert_eq!(
         label_of(cx, line),

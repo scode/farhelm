@@ -14,6 +14,10 @@ current rule.
 
 ## Decisions
 
+- 2026-12-29 (R-WBB7X) In plan `session-errors-and-retry` the maintainer chose to keep full session IDs in the helm log
+  and tell the user which session to check or delete in plain words. If the host never confirmed the create, the helm
+  only knows the original's ID and the user needs to check whether the replacement started before trying again.
+
 - 2026-12-27 (R-B2QVC) The desktop app asks the supervisor to check for work at Stop time when the user did not
   authorize stopping a working agent. This authority belongs to each session even when one question covers a group.
   Omission keeps the previous HTTP defaults. Source is the `confirm-stop-work` plan.

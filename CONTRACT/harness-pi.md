@@ -24,8 +24,10 @@ harness-codex part).
 
 **Conversation tracking**
 
-- R-ATR1C: A Pi report without a session file withdraws the old resume target; before a resume the exact file's first
-  record must match, or the offer is withdrawn and the stale request refused, never launched fresh.
+- R-ATR1C: A Pi report without a session file withdraws the old resume target. Before a resume the exact file's first
+  record must match. A failed check withdraws the offer and refuses the stale request. Only a missing file also
+  notifies. An OS read error keeps Resume and refuses only that Restart with a retry message naming the file and the
+  error (R-816JY). Neither case launches fresh.
 - R-8C92G: A child Pi that loads Farhelm's reporter (passed on by a third-party extension, say) can replace or withdraw
   the session's Resume target (accepted).
 
@@ -58,12 +60,17 @@ review
 ### R-ATR1C: Pi's resume target and its check
 
 Before a Pi resume, Farhelm reads the bounded first record of that exact file without following symlinks and requires
-its session ID to match. A failed check withdraws the durable resume offer, which makes Restart unavailable, and rejects
-the stale Resume request so the user can refresh; it never silently launches fresh under that request.
+its session ID to match. A missing file, a symlink, anything else that isn't a regular file, an invalid header and a
+different ID all fail the check. A failed check withdraws the durable resume offer, which makes Restart unavailable, and
+rejects the stale Resume request. Only a missing file also notifies (R-H13YT). Any other OS error while opening or
+reading the file refuses that Restart with a retry message naming the file and the error and keeps the offer (R-816JY).
+No outcome launches fresh under that request.
 
 enforced_by:
-test:crates/farhelm-supervisor/src/service/core.rs::pi_report_before_publication_and_missing_file_refresh_the_offer,
-review
+test:crates/farhelm-supervisor/src/service/core/tests/file_resume.rs::pi_report_before_publication_and_missing_file_refresh_the_offer,
+test:crates/farhelm-supervisor/src/service/core/tests/file_resume.rs::pi_and_omp_notify_only_when_withdrawing_a_missing_file,
+test:crates/farhelm-supervisor/src/service/core/tests/file_resume.rs::pi_and_omp_withdraw_invalid_targets_silently,
+test:crates/farhelm-supervisor/src/service/core/tests/file_resume.rs::pi_and_omp_keep_resume_on_read_errors, review
 
 ### R-8C92G: A child Pi can move the Resume target
 

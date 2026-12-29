@@ -47,7 +47,9 @@ sessions-restart part.
 **Resume**
 
 - R-A4311: Before an OMP resume, the reported file's header (after at most one title slot) must be a version-3 session
-  header with the reported ID, or the offer is withdrawn and the request refused, never launched fresh.
+  header with the reported ID. A failed check withdraws the offer and refuses the request. Only a missing file also
+  notifies. An OS read error keeps Resume and refuses only that Restart with a retry message naming the file and the
+  error (R-816JY). Neither case launches fresh.
 - R-V8M7M: OMP's vendor isolation is enforced at the locator and report boundary, not by file bytes (a title-less OMP
   header looks like a Pi file).
 - R-X27CD: OMP can move a conversation's file without a subscribed event, so an immediate exit can leave a stale locator
@@ -166,12 +168,15 @@ review
 
 Farhelm reads a bounded prefix of the reported file without following symlinks, skips at most one leading shape-checked
 title slot (a fixed-width 256-byte record OMP rewrites in place), and requires the next record to be a `type:"session"`
-header at `version: 3` carrying the reported ID; anything else refuses. The refusal fails closed as Pi's does (R-ATR1C):
-the durable resume offer is withdrawn and the stale Resume request is rejected.
+header at `version: 3` carrying the reported ID. Any other content fails the check. What counts as a failed check, what
+withdraws the offer and what notifies are as for Pi (R-ATR1C).
 
 enforced_by:
 test:crates/farhelm-supervisor/src/agent_kind/mod.rs::omp_header_verification_accepts_only_the_session_shapes_it_parses,
-test:crates/farhelm-supervisor/src/agent_kind/mod.rs::omp_record_reads_refuse_symlinks_and_non_regular_files, review
+test:crates/farhelm-supervisor/src/agent_kind/mod.rs::omp_record_reads_refuse_symlinks_and_non_regular_files,
+test:crates/farhelm-supervisor/src/service/core/tests/file_resume.rs::pi_and_omp_notify_only_when_withdrawing_a_missing_file,
+test:crates/farhelm-supervisor/src/service/core/tests/file_resume.rs::pi_and_omp_withdraw_invalid_targets_silently,
+test:crates/farhelm-supervisor/src/service/core/tests/file_resume.rs::pi_and_omp_keep_resume_on_read_errors, review
 
 ### R-V8M7M: Vendor isolation at the locator boundary
 

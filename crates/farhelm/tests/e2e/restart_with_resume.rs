@@ -760,7 +760,7 @@ async fn restart_with_refuses_a_launch_kind_change_without_changing_settings() {
             permissions: Some(farhelm_proto::LaunchPermission::Yolo),
             ..selection
         }),
-        "keeps the launch kind",
+        "can't switch between Agent and Command",
     )
     .await;
 }
@@ -784,7 +784,7 @@ async fn restart_with_refuses_a_harness_mismatch() {
         &h,
         &session,
         composed(wrong_harness),
-        "keeps the agent type",
+        "can't change the agent or shell selection",
     )
     .await;
 }

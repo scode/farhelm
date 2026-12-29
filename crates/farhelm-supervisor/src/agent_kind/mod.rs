@@ -475,10 +475,10 @@ pub use grok::test_helper as write_grok_build_evidence;
 pub use grok::{
     encode_report as encode_grok_report, validate_event_time as validate_grok_event_time,
 };
-pub use records::{RecordCorrelators, format_rfc3339, now_unix, parse_rfc3339, read_record};
+pub use records::{RecordCorrelators, format_rfc3339, now_unix, parse_rfc3339};
 pub(crate) use records::{
     read_complete as read_complete_bounded_regular_file, read_first_line as read_record_header,
-    read_prefix as read_bounded_regular_file, read_start as read_file_start,
+    read_prefix as read_bounded_regular_file, read_resume_record, read_start as read_file_start,
 };
 
 /// The launch placeholders, defined beside [`SessionLaunch`] because the
@@ -3005,14 +3005,14 @@ pub fn verifies_resume_target(kind: AgentKind) -> bool {
 /// Resume, for a kind that must never resume without a verified target;
 /// `None` for kinds whose unverified resume is left to the offer alone.
 ///
-/// Only Codex: a legacy Codex identity is unattributed, so resuming it could
-/// select another transcript, and the restart refuses outright instead.
+/// A legacy Codex ID and a newer one whose transcript changed can both
+/// reach this check. Neither proves the user deleted a transcript. The
+/// caller has the launch and appends the recovery actions it supports.
 #[warn(clippy::wildcard_enum_match_arm)]
 pub fn unverified_resume_refusal(kind: AgentKind) -> Option<&'static str> {
     match kind {
         AgentKind::Codex => Some(
-            "this Codex conversation has no verified foreground resume target: its legacy identity is unattributed, \
-             or its exact record is unavailable; nothing was relaunched and no other transcript was selected",
+            "Farhelm couldn't verify which Codex conversation to resume. Nothing was stopped or restarted.",
         ),
         AgentKind::Claude
         | AgentKind::Goose
@@ -5553,19 +5553,24 @@ mod tests {
         std::fs::write(&real, session).expect("fixture file");
         let integration = integration_for(AgentKind::Omp).expect("OMP integration");
 
-        let parsed =
-            tokio::time::timeout(ORACLE, crate::agent_kind::read_record(&real, integration))
-                .await
-                .expect("a regular file's read completes, bounded")
-                .expect("a regular file reads")
-                .expect("a well-formed OMP header is a record");
+        let parsed = tokio::time::timeout(
+            ORACLE,
+            crate::agent_kind::read_resume_record(&real, integration),
+        )
+        .await
+        .expect("a regular file's read completes, bounded")
+        .expect("a regular file reads")
+        .expect("a well-formed OMP header is a record");
         assert_eq!(parsed.conversation, "omp-id-1");
 
         let link = dir.path().join("link.jsonl");
         std::os::unix::fs::symlink(&real, &link).expect("symlink fixture");
-        let read = tokio::time::timeout(ORACLE, crate::agent_kind::read_record(&link, integration))
-            .await
-            .expect("the symlink case completes, bounded");
+        let read = tokio::time::timeout(
+            ORACLE,
+            crate::agent_kind::read_resume_record(&link, integration),
+        )
+        .await
+        .expect("the symlink case completes, bounded");
         assert!(read.is_err(), "a symlink is refused through O_NOFOLLOW");
 
         // A FIFO named where a session file should be: opened without
@@ -5575,9 +5580,12 @@ mod tests {
         let fifo_c = std::ffi::CString::new(fifo.as_os_str().as_encoded_bytes())
             .expect("fixture path has no NUL");
         assert_eq!(unsafe { libc::mkfifo(fifo_c.as_ptr(), 0o600) }, 0);
-        let read = tokio::time::timeout(ORACLE, crate::agent_kind::read_record(&fifo, integration))
-            .await
-            .expect("the FIFO case completes, bounded");
+        let read = tokio::time::timeout(
+            ORACLE,
+            crate::agent_kind::read_resume_record(&fifo, integration),
+        )
+        .await
+        .expect("the FIFO case completes, bounded");
         assert!(read.is_err(), "a FIFO is not a regular session file");
 
         // An owned directory named where a session file should be.
@@ -5585,7 +5593,7 @@ mod tests {
         std::fs::create_dir(&directory).expect("directory fixture");
         let read = tokio::time::timeout(
             ORACLE,
-            crate::agent_kind::read_record(&directory, integration),
+            crate::agent_kind::read_resume_record(&directory, integration),
         )
         .await
         .expect("the directory case completes, bounded");

@@ -1950,6 +1950,15 @@ pub enum RestartOffer {
 pub const OLD_GROK_RESTART_UNAVAILABLE: &str = "Restart unavailable. Farhelm can’t verify that Grok Build 2.x can reopen this conversation \
      with the saved command and permissions.";
 
+/// Name the app for CLI readers (R-RAFEN) and pick the control by launch kind (R-EY4Z6).
+/// The caller supplies the final period, as for `unavailable_reason`.
+pub fn restart_replacement_advice(launch: LaunchKind) -> &'static str {
+    match launch {
+        LaunchKind::Legacy => "To start over, use Replace with… in the app",
+        LaunchKind::Agent | LaunchKind::Command => "To start over, use Replace in the app",
+    }
+}
+
 impl RestartOffer {
     /// Whether plain Restart is available.
     pub fn can_restart(self) -> bool {
@@ -2006,56 +2015,52 @@ impl RestartOffer {
         ended: bool,
         hook_setup: &PersistentHookSetup,
     ) -> Option<String> {
+        let remedy = if self == RestartOffer::NotCaptured {
+            kind.uncaptured_restart_remedy(launch_kind)
+        } else {
+            restart_replacement_advice(launch_kind)
+        };
         let reason = match self {
             RestartOffer::Resume => return None,
             RestartOffer::NotCaptured => {
                 match kind.stream_kind() {
                     StreamKind::DirectAgent => {
-                        return Some(direct_not_captured_reason(kind.display_name()));
+                        return Some(direct_not_captured_reason(kind.display_name(), launch_kind));
                     }
                     StreamKind::Grid => {}
                 }
-                let remedy = kind.uncaptured_restart_remedy(launch_kind);
                 if let Some(reason) = hook_setup.restart_blocker(kind, ReadinessWording::Neutral) {
                     return Some(format!("{reason}. {remedy}"));
                 }
                 match (kind.display_name(), kind.restart_readiness(), ended) {
                     (Some(name), Some(readiness), false) => format!(
-                        "Restart needs this session's own conversation, and none that Farhelm \
-                         can resume has been captured. For {name} sessions, Restart normally \
-                         becomes available {}. {remedy}",
+                        "Restart needs this session's own conversation, and Farhelm hasn't \
+                         captured one it can resume. For {name} sessions, Restart normally \
+                         becomes available {}",
                         readiness.clause(ReadinessWording::Neutral)
                     ),
                     (Some(name), Some(RestartReadiness::GrokBuild), true) => format!(
                         "Restart needs this session's own conversation, and Farhelm couldn't \
-                         find a saved conversation to resume for this {name} session. {remedy}"
+                         find a saved conversation to resume for this {name} session"
                     ),
                     (Some(name), Some(_), true) => format!(
                         "Restart needs this session's own conversation, and Farhelm never \
-                         captured this {name} session's conversation. {remedy}"
+                         captured this {name} session's conversation"
                     ),
-                    _ => format!(
-                        "Restart needs this session's own conversation, and none that Farhelm \
-                         can resume has been captured. {remedy}"
-                    ),
+                    _ => "Restart needs this session's own conversation, and Farhelm hasn't \
+                          captured one it can resume"
+                        .to_string(),
                 }
             }
             RestartOffer::NoConversationReporting => {
-                "Restart needs this session's own conversation, and Farhelm has no conversation \
-                 reporting for its agent; Replace starts the session over"
-                    .to_string()
+                "Farhelm can't track a conversation to resume for this session".to_string()
             }
-            RestartOffer::NoResumeCommand if launch_kind == LaunchKind::Agent => {
-                "This agent launch has no stored resume command and Replace starts the session over"
-                    .to_string()
+            RestartOffer::NoResumeCommand if launch_kind == LaunchKind::Command => {
+                "This session's command isn't configured for Resume".to_string()
             }
-            RestartOffer::NoResumeCommand => {
-                "Restart resumes through the launch's resume command, and this command launch \
-                 did not opt into Resume; Replace starts the session over"
-                    .to_string()
-            }
+            RestartOffer::NoResumeCommand => "This session has no saved resume command".to_string(),
         };
-        Some(reason)
+        Some(format!("{reason}. {remedy}"))
     }
 }
 
@@ -2068,17 +2073,22 @@ impl RestartOffer {
 /// session that kept an earlier run's capture. The fallback gives no timing and makes no claim about a capture.
 /// The way back is Restart with, naming a conversation on a launch whose agent can continue it (the
 /// supervisor's `direct_agent` R-A6JEC refuses one whose agent cannot). Replace starts over. `name` is the agent's
-/// display name, left out when the kind has none.
-fn direct_not_captured_reason(name: Option<&str>) -> String {
+/// display name, left out when the kind has none. Only an agent launch
+/// has a field for the ID.
+fn direct_not_captured_reason(name: Option<&str>, launch: LaunchKind) -> String {
     let session = match name {
         Some(name) => format!("this {name} session"),
         None => "this session".to_string(),
     };
+    let named = match launch {
+        LaunchKind::Agent => {
+            " In the app, use Restart with… to enter a conversation ID and choose a launch that can continue it."
+        }
+        LaunchKind::Command | LaunchKind::Legacy => "",
+    };
     format!(
-        "Restart needs this session's own conversation, and Farhelm has no conversation it can \
-         resume for {session}; Restart with, naming a conversation by ID on a launch whose agent \
-         can continue it, restarts the session on that conversation, and Replace starts the \
-         session over"
+        "Farhelm has no conversation it can resume for {session}.{named} {}",
+        restart_replacement_advice(launch)
     )
 }
 
@@ -2290,9 +2300,9 @@ impl AgentKind {
             Self::Custom | Self::Generic | Self::AntigravityAcp | Self::CodexDirect => false,
         };
         if launch_kind == LaunchKind::Agent && built_in_terminal {
-            "Restart with… in the app lets the user specify the conversation. Replace starts the session over"
+            "In the app, use Restart with… to specify the conversation, or Replace to start over"
         } else {
-            "Replace starts the session over"
+            restart_replacement_advice(launch_kind)
         }
     }
 
@@ -7862,9 +7872,7 @@ mod tests {
                     &PersistentHookSetup::Installed
                 )
                 .as_deref(),
-            Some(
-                "This agent launch has no stored resume command and Replace starts the session over"
-            )
+            Some("This session has no saved resume command. To start over, use Replace in the app")
         );
         assert_eq!(
             offer
@@ -7876,8 +7884,7 @@ mod tests {
                 )
                 .as_deref(),
             Some(
-                "Restart resumes through the launch's resume command, and this command launch did not opt \
-                 into Resume; Replace starts the session over"
+                "This session's command isn't configured for Resume. To start over, use Replace in the app"
             )
         );
     }
@@ -7917,7 +7924,10 @@ mod tests {
             let agent = kind.display_name().unwrap();
             assert!(missing.contains(&format!("Settings → Agents → {agent}")));
             assert!(missing.contains("start a new session"));
-            assert!(missing.contains("Restart with… in the app"), "{missing}");
+            assert!(
+                missing.contains("In the app, use Restart with…"),
+                "{missing}"
+            );
             let installed = reason(&PersistentHookSetup::Installed);
             assert!(installed.contains(timing), "{installed}");
             let failed = reason(&PersistentHookSetup::Failed {
@@ -7927,7 +7937,7 @@ mod tests {
                 failed,
                 format!(
                     "Farhelm could not set up its {agent} conversation hooks (تعذّر<U+202E>). \
-                     Restart with… in the app lets the user specify the conversation. Replace starts the session over"
+                     In the app, use Restart with… to specify the conversation, or Replace to start over"
                 )
             );
         }
@@ -8026,15 +8036,15 @@ mod tests {
                     &PersistentHookSetup::Installed,
                 )
                 .unwrap();
-            assert!(
-                reason.contains("Replace starts the session over"),
-                "{reason}"
-            );
             assert!(!reason.contains("feedback"), "{reason}");
             match kind.stream_kind() {
                 // A directly integrated kind still declares its readiness, for the agent instructions, but its
                 // refusal states none (`a_direct_agents_restart_refusal_names_no_timing`).
                 StreamKind::DirectAgent => {
+                    assert!(
+                        reason.contains("To start over, use Replace in the app"),
+                        "{reason}"
+                    );
                     assert_eq!(reason, ended, "{kind:?}");
                     assert!(!reason.contains("becomes available"), "{reason}");
                     continue;
@@ -8052,11 +8062,12 @@ mod tests {
                 ended,
                 format!(
                     "Restart needs this session's own conversation, and Farhelm {ended_reason}. \
-                     Restart with… in the app lets the user specify the conversation. Replace starts the session over"
+                     In the app, use Restart with… to specify the conversation, or Replace to start over"
                 ),
                 "an ended session will not report again"
             );
-            assert!(reason.contains("Restart with… in the app"), "{reason}");
+            assert!(reason.contains("In the app, use Restart with…"), "{reason}");
+            assert!(reason.contains("or Replace to start over"), "{reason}");
             assert!(
                 reason.contains(&format!(
                     "For {name} sessions, Restart normally becomes available {neutral}"
@@ -8084,10 +8095,9 @@ mod tests {
     /// conversation; an agent sent only to Replace would start the session over and lose it.
     #[farhelm_testtrace::test]
     fn a_direct_agents_restart_refusal_names_no_timing() {
-        let expected = "Restart needs this session's own conversation, and Farhelm has no conversation it can \
-                        resume for this Antigravity (Farhelm) session; Restart with, naming a conversation by ID on a \
-                        launch whose agent can continue it, restarts the session on that conversation, and Replace \
-                        starts the session over";
+        let expected = "Farhelm has no conversation it can resume for this Antigravity (Farhelm) session. \
+                        In the app, use Restart with… to enter a conversation ID and choose a launch that can continue it. \
+                        To start over, use Replace in the app";
         for ended in [false, true] {
             assert_eq!(
                 RestartOffer::NotCaptured
@@ -8103,10 +8113,9 @@ mod tests {
             );
         }
         assert_eq!(
-            direct_not_captured_reason(None),
-            "Restart needs this session's own conversation, and Farhelm has no conversation it can resume for \
-             this session; Restart with, naming a conversation by ID on a launch whose agent can continue it, \
-             restarts the session on that conversation, and Replace starts the session over"
+            direct_not_captured_reason(None, LaunchKind::Agent),
+            "Farhelm has no conversation it can resume for this session. In the app, use Restart with… to enter \
+             a conversation ID and choose a launch that can continue it. To start over, use Replace in the app"
         );
     }
 

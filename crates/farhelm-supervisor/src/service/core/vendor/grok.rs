@@ -20,6 +20,7 @@ impl Supervisor {
         &self,
         session_id: &str,
         snapshot: &SessionSnapshot,
+        launch: &SessionLaunch,
     ) -> anyhow::Result<()> {
         let stored = snapshot.captured_conversation.as_deref().ok_or_else(|| {
             anyhow::anyhow!("a Grok resume offer has no durable conversation locator")
@@ -35,13 +36,20 @@ impl Supervisor {
             )
             .into());
         }
+        let path = locator
+            .session_file
+            .as_deref()
+            .context("a Grok resume offer has no transcript path")?;
         let missing = match locator.verify_exact_files().await {
             Ok(true) => return Ok(()),
             Ok(false) => true,
             Err(error) if record_read_is_transient(&error) => {
                 return Err(RequestError::new(
                     ErrorKind::Conflict,
-                    "Farhelm could not read the Grok Build 2.x conversation files. Please try Restart again.",
+                    format!(
+                        "Farhelm couldn't read the Grok Build 2.x conversation files for {path} \
+                         ({error:#}). Please try Restart again."
+                    ),
                 )
                 .into());
             }
@@ -59,25 +67,26 @@ impl Supervisor {
             )
             .await
             .context("invalidating a stale Grok resume locator")?;
-        // A mismatched record gives us no reason to assume the user
-        // deleted the conversation. Only confirmed absence notifies.
-        if withdrawn && missing {
-            self.notify_session(
-                session_id,
-                snapshot.generation,
-                NotificationKind::ResumeWithdrawn,
-                &crate::service::notifications::resume_withdrawn_text(
-                    farhelm_proto::LaunchHarness::GrokBuild.display_name(),
-                ),
+        // Grok needs the saved session as well as the transcript. The
+        // verdict doesn't say which of those files was missing.
+        let problem = if missing {
+            format!(
+                "A file needed to resume the Grok Build 2.x conversation with transcript {path} was missing."
             )
-            .await;
-        }
-        Err(RequestError::new(
-            ErrorKind::Conflict,
-            "This session's exact Grok Build 2.x records could not be verified, so nothing was \
-             relaunched. The conversation may be missing or Grok may have changed its file format.",
+        } else {
+            format!(
+                "Farhelm couldn't verify the Grok Build 2.x conversation with transcript {path}."
+            )
+        };
+        self.refuse_invalid_resume(
+            session_id,
+            snapshot.generation,
+            launch,
+            withdrawn,
+            missing,
+            problem,
         )
-        .into())
+        .await
     }
 
     /// Admit a Grok callback only after establishing the reporting process's
