@@ -570,3 +570,39 @@ review, scope reassessment, or unaffected runtime checks.
 ## Release note
 
 No release note needed.
+
+## Blocked
+
+Blocked on 2026-12-29 (claim 9be5bf).
+
+### Should Farhelm identify a refused permission answer so you can try again after Stop fails?
+
+I recommend extending the chat protocol to do this. The draft closes the race where a message could start a turn just as
+Stop killed the agent. Review found a related problem when the agent is waiting for permission.
+
+If you click Allow or Reject while someone is stopping the session, Farhelm refuses the answer. If Stop then fails
+before killing the agent, for example because it cannot save the stop request, the agent still needs an answer. The
+desktop keeps the buttons disabled until you reconnect. The transcript stays readable.
+
+The desktop cannot tell whether a refusal was for that answer, a setting change or a turn cancellation. Enabling the
+buttons after any refusal could let you answer twice while the first answer is still in flight. Forcing a reconnect
+would interrupt the open chat.
+
+- **Recommended** — Allow this plan to change the protocol, supervisor and desktop together. Identify the refused
+  permission answer, show the reason and allow a fresh choice only for the matching outstanding answer. Keep the normal
+  safeguards against accidental clicks and repeated keys. Never resend automatically. This changes the plan’s
+  requirement to use existing messages. The components need matching protocol versions, using the normal version bump
+  rules.
+- **Keep the current protocol** — Accept that in this race the user has to reconnect to answer the still-open request.
+  This keeps the change within the supervisor but weakens the requirement that a failed Stop leave the request
+  answerable.
+
+### Rule changes for the recommendation
+
+The chat protocol currently says “Any other refused input that is neither a prompt nor a question response has no ID to
+name. Its viewer gets a notice of the kind `InputRefused`, which is live only as well.” (R-MG4R6). The supervisor
+likewise specifies “and is an `InputRefused` notice otherwise” (R-HCKBW).
+
+Proposed exception for both rules — “A refused permission answer goes only to the viewer that sent it, naming the
+permission request and the individual answer attempt. It is live only and does not resolve the request.” Exclude that
+refusal from snapshots alongside other live refusals (R-6A50T). Keep all other refusal handling unchanged.
