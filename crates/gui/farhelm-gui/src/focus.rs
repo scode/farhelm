@@ -1527,14 +1527,15 @@ pub fn root(element: Div, attachment: &Attachment) -> Div {
                     arm_preferred(window, cx);
                 },
                 |_, _, window, _| {
+                    layers::watch_press_departure(window);
                     window.on_mouse_event(|event: &MouseDownEvent, phase, window, cx| {
                         if phase == gpui::DispatchPhase::Capture {
                             // Every press, a double click's second one too: the ring goes with any click.
                             note_input(false, window, cx);
                             let focused = window.focused(cx);
                             note_click(event, focused, cx);
-                            // The one place that tells the tooltip about a press, so a press on empty space, which no
-                            // control hears, puts help away as well (R-MJM9P).
+                            // Controls report hits, but only this listener also hears a press on empty space,
+                            // which puts focus help away too (R-MJM9P).
                             layers::pointer_pressed(window, cx);
                         }
                     });

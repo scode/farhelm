@@ -18,7 +18,7 @@
 - [Notifications and feedback](#notifications-and-feedback) (8)
 - [Prompts and forms](#prompts-and-forms) (21)
 - [Requests and approvals](#requests-and-approvals) (6)
-- [Sessions and window controls](#sessions-and-window-controls) (50)
+- [Sessions and window controls](#sessions-and-window-controls) (49)
 - [Settings and configuration transfer](#settings-and-configuration-transfer) (9)
 - [Terminal and shell tabs](#terminal-and-shell-tabs) (21)
 - [Tunnels](#tunnels) (3)
@@ -1189,10 +1189,6 @@
 - [`rail-notices-lack-date-and-session.md`](rail-notices-lack-date-and-session.md) — Most entries in the rail's
   notifications show no date, and a Delete's cleanup notice names only the host, so after some time away the user cannot
   tell which deleted session it is about.
-
-- [`click-hides-disabled-button-reason.md`](click-hides-disabled-button-reason.md) — Many greyed buttons explain
-  themselves only in hover help, and a click removes that help until the pointer leaves and returns, so a user who tries
-  the button gets no answer.
 
 - [`half-finished-replace-names-raw-ids.md`](half-finished-replace-names-raw-ids.md) — When Replace starts the new
   session but cannot remove the old one, its message names both only by long internal ids that the app shows nowhere,

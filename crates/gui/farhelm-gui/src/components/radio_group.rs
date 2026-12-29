@@ -793,6 +793,7 @@ impl<V: Clone + PartialEq + 'static> RenderOnce for RadioGroup<V> {
             // A described option's visible line is its accessible description (module docs), so its help is the
             // tooltip alone; any other option's help is its description too, as every control's is.
             let describe = option.description.is_none();
+            option.help.unavailable = !state.enabled;
             let element = super::with_hover_help(
                 element,
                 &ids[index],

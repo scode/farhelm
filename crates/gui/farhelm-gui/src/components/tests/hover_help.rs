@@ -1,5 +1,5 @@
 //! Tests of hover help, the layer's shared rule in `components/mod.rs` (`HoverHelp` and `with_hover_help`): when a
-//! control's tooltip shows and goes, whose help wins when one control sits inside another, a press putting it away,
+//! control's tooltip shows and goes, whose help wins when one control sits inside another, how a press affects it,
 //! help that names a host value or comes in paragraphs, and help shown by keyboard focus. The tooltip itself is the
 //! layer manager's; how paragraph help is laid out is pinned in `layers/tooltip_tests.rs`.
 
@@ -12,15 +12,16 @@ use gpui::{
     TestAppContext, VisualTestContext, Window, div, point, px,
 };
 
-use crate::components::{Button, HoverHelp, Role};
+use crate::components::{Button, HoverHelp, MarkToggle, OptionRow, RadioGroup, RadioOption, Role};
 use crate::host_text::tests::{painted_words, paints_isolated};
 use crate::host_text::{HostSentence, HostText};
 use crate::layers;
 use crate::test_support::{
-    advance, bounds, center, check, focused, frame, handle, keys, open, open_dialog, redraw,
+    advance, bounds, center, check, focused, focused_id, frame, handle, keys, open, open_dialog,
+    redraw,
 };
 
-use super::{tooltip, wait_hover_delay};
+use super::{reports_unavailable, tooltip, wait_hover_delay};
 
 /// A dialog answer shares its footer placement between pointer hover and keyboard focus. The specimen uses the
 /// real frame so the test covers the policy assigned by the footer as well as the overlay's focus dispatch.
@@ -381,10 +382,18 @@ fn a_press_in_the_same_update_as_the_move_onto_a_mark_puts_the_marks_help_away(
 ) {
     let cx = open_nested(cx, row_help());
     let on_mark = on_mark_in_row(cx);
+    move_and_click(cx, on_mark);
+    wait_hover_delay(cx);
+    assert_eq!(tooltip(cx), None, "the press put the mark's help away");
+}
+
+/// Send the move and click together, as the bridge does, so the move alone can't settle the
+/// hover and replace a previous tooltip before the press arrives.
+fn move_and_click(cx: &mut VisualTestContext, at: gpui::Point<gpui::Pixels>) {
     cx.update(|window, cx| {
         window.dispatch_event(
             gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
-                position: on_mark,
+                position: at,
                 pressed_button: None,
                 modifiers: Modifiers::none(),
             }),
@@ -393,7 +402,7 @@ fn a_press_in_the_same_update_as_the_move_onto_a_mark_puts_the_marks_help_away(
         window.dispatch_event(
             gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
                 button: MouseButton::Left,
-                position: on_mark,
+                position: at,
                 modifiers: Modifiers::none(),
                 click_count: 1,
                 first_mouse: false,
@@ -403,7 +412,7 @@ fn a_press_in_the_same_update_as_the_move_onto_a_mark_puts_the_marks_help_away(
         window.dispatch_event(
             gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
                 button: MouseButton::Left,
-                position: on_mark,
+                position: at,
                 modifiers: Modifiers::none(),
                 click_count: 1,
             }),
@@ -411,8 +420,6 @@ fn a_press_in_the_same_update_as_the_move_onto_a_mark_puts_the_marks_help_away(
         );
     });
     check(cx);
-    wait_hover_delay(cx);
-    assert_eq!(tooltip(cx), None, "the press put the mark's help away");
 }
 
 /// A frame that brings a row and its mark under a still pointer (a scroll, a row appearing) tells GPUI's hover
@@ -648,7 +655,7 @@ fn only_the_control_whose_help_waits_or_shows_draws_a_bounds_tracker(cx: &mut Te
     );
 }
 
-/// A press puts a control's help away, as the old app's `tooltip.js` did on any `pointerdown`, and it stays away while
+/// A press puts an enabled control's help away, as the old app's `tooltip.js` did on any `pointerdown`. It stays away while
 /// the pointer rests there: a Settings section button's tooltip otherwise came back over the section it had just
 /// opened. Specified: with a control's help showing, a click takes it down; a move inside the control and the hover
 /// delay show nothing; moving onto the other control shows that one's help after the delay.
@@ -680,6 +687,456 @@ fn a_press_puts_a_controls_help_away_while_the_pointer_rests_on_it(cx: &mut Test
     check(cx);
     wait_hover_delay(cx);
     assert_eq!(tooltip(cx).as_deref(), Some("Give it a new title"));
+}
+
+/// A disabled button can't answer the click any other way. Show the reason on press, before
+/// the delay or even the release. Moving within the button and pressing again keep it up.
+#[gpui::test]
+fn pressing_a_disabled_button_shows_its_reason_immediately(cx: &mut TestAppContext) {
+    let cx = open(cx, |_, _| {
+        Button::new(
+            "save",
+            "Save",
+            HoverHelp::tooltip("Name required"),
+            Role::Button,
+        )
+        .disabled(true)
+        .into_any_element()
+    });
+    assert!(reports_unavailable(cx, "save"));
+    let [first, second, _] = inside(cx, "save");
+    cx.simulate_mouse_move(first, None, Modifiers::none());
+    check(cx);
+    assert_eq!(tooltip(cx), None, "the hover delay hasn't elapsed");
+    cx.simulate_mouse_down(first, MouseButton::Left, Modifiers::none());
+    check(cx);
+    assert_eq!(tooltip(cx).as_deref(), Some("Name required"));
+    cx.simulate_mouse_up(first, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_move(second, None, Modifiers::none());
+    check(cx);
+    assert_eq!(tooltip(cx).as_deref(), Some("Name required"));
+    cx.simulate_click(second, Modifiers::none());
+    check(cx);
+    assert_eq!(tooltip(cx).as_deref(), Some("Name required"));
+    key(cx, "escape");
+    wait_hover_delay(cx);
+    assert_eq!(tooltip(cx), None, "Escape cancelled even the original wait");
+}
+
+/// A busy button can still take focus. Keep it first in Tab order, with a different disabled
+/// control beside it so a test can distinguish whose help is showing.
+fn busy_scene(cx: &mut TestAppContext) -> &mut VisualTestContext {
+    let cx = open(cx, |_, _| {
+        div()
+            .flex()
+            .child(
+                Button::new("save", "Save", HoverHelp::tooltip("Saving"), Role::Button).busy(true),
+            )
+            .child(
+                Button::new(
+                    "remove",
+                    "Remove",
+                    HoverHelp::tooltip("Wait for Save"),
+                    Role::Button,
+                )
+                .disabled(true),
+            )
+            .into_any_element()
+    });
+    assert!(reports_unavailable(cx, "save"));
+    cx
+}
+
+/// Linux focuses a busy button on the primary press. That must neither dismiss a reason
+/// the user was reading nor keep the reason on screen once the pointer leaves.
+#[gpui::test]
+fn pressing_a_busy_button_keeps_pointer_help_even_when_the_click_focuses_it(
+    cx: &mut TestAppContext,
+) {
+    let cx = busy_scene(cx);
+    cx.update(|_, cx| crate::focus::set_click_focuses_controls(true, cx));
+    let save = center(cx, "save");
+    cx.simulate_mouse_move(save, None, Modifiers::none());
+    wait_hover_delay(cx);
+    assert_eq!(tooltip(cx).as_deref(), Some("Saving"));
+    assert_ne!(focused_id(cx).as_deref(), Some("save"));
+    cx.simulate_click(save, Modifiers::none());
+    redraw(cx);
+    assert_eq!(focused_id(cx).as_deref(), Some("save"));
+    assert_eq!(tooltip(cx).as_deref(), Some("Saving"));
+    cx.simulate_mouse_move(point(px(1.), px(1.)), None, Modifiers::none());
+    wait_hover_delay(cx);
+    assert_eq!(tooltip(cx), None);
+}
+
+/// After Tab the pointer may already be over the disabled button. A press there still needs
+/// its explanation before the normal hover delay, without requiring another mouse move.
+#[gpui::test]
+fn a_stationary_press_after_tab_shows_the_disabled_buttons_help(cx: &mut TestAppContext) {
+    let cx = busy_scene(cx);
+    let remove = center(cx, "remove");
+    cx.simulate_mouse_move(remove, None, Modifiers::none());
+    wait_hover_delay(cx);
+    assert_eq!(tooltip(cx).as_deref(), Some("Wait for Save"));
+    key(cx, "tab");
+    assert_eq!(focused_id(cx).as_deref(), Some("save"));
+    wait_hover_delay(cx);
+    assert_eq!(tooltip(cx).as_deref(), Some("Saving"));
+    assert!(bounds(cx, "remove").contains(&remove));
+    assert_eq!(cx.update(|window, _| window.mouse_position()), remove);
+    cx.simulate_click(remove, Modifiers::none());
+    check(cx);
+    assert_eq!(tooltip(cx).as_deref(), Some("Wait for Save"));
+    redraw(cx);
+    let [_, nearby, _] = inside(cx, "remove");
+    cx.simulate_mouse_move(nearby, None, Modifiers::none());
+    check(cx);
+    assert_eq!(tooltip(cx).as_deref(), Some("Wait for Save"));
+    cx.simulate_mouse_move(point(px(1.), px(1.)), None, Modifiers::none());
+    check(cx);
+    assert_eq!(tooltip(cx), None);
+}
+
+/// A press carries its own position. If the last move was on another button, showing that
+/// button's help instead would tell the user why a different action isn't available.
+#[gpui::test]
+fn the_press_position_wins_over_the_last_hover(cx: &mut TestAppContext) {
+    let cx = busy_scene(cx);
+    let save = center(cx, "save");
+    cx.simulate_mouse_move(save, None, Modifiers::none());
+    wait_hover_delay(cx);
+    assert_eq!(tooltip(cx).as_deref(), Some("Saving"));
+    let remove = center(cx, "remove");
+    assert!(!bounds(cx, "save").contains(&remove));
+    cx.simulate_mouse_down(remove, MouseButton::Left, Modifiers::none());
+    check(cx);
+    assert_eq!(tooltip(cx).as_deref(), Some("Wait for Save"));
+}
+
+/// With no hover yet GPUI may never report the leave. Send the move in the press's own
+/// update so a redraw can't begin the hover in between and mask a stranded tooltip.
+#[gpui::test]
+fn leaving_before_the_first_hover_cancels_the_explanation(cx: &mut TestAppContext) {
+    let cx = busy_scene(cx);
+    let remove = center(cx, "remove");
+    key(cx, "tab");
+    assert_eq!(focused_id(cx).as_deref(), Some("save"));
+    assert!(bounds(cx, "remove").contains(&remove));
+    let outside = point(px(1.), px(1.));
+    assert!(!bounds(cx, "remove").contains(&outside));
+    cx.update(|window, cx| {
+        window.dispatch_event(
+            gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+                button: MouseButton::Left,
+                position: remove,
+                modifiers: Modifiers::none(),
+                click_count: 1,
+                first_mouse: false,
+            }),
+            cx,
+        );
+        window.dispatch_event(
+            gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
+                position: outside,
+                pressed_button: Some(MouseButton::Left),
+                modifiers: Modifiers::none(),
+            }),
+            cx,
+        );
+    });
+    check(cx);
+    assert_eq!(cx.update(|window, _| window.mouse_position()), outside);
+    assert_eq!(tooltip(cx), None);
+}
+
+/// An unavailable row's capture runs before its child's. The child takes the click,
+/// so the parent must never show its reason, even briefly.
+#[gpui::test]
+fn pressing_an_enabled_child_dismisses_an_unavailable_rows_help(cx: &mut TestAppContext) {
+    let cx = open(cx, |_, _| {
+        OptionRow::new(
+            "row",
+            "Open",
+            HoverHelp::tooltip("Offline"),
+            Role::ListBoxOption,
+        )
+        .disabled(true)
+        .child(
+            Button::new(
+                "retry",
+                "Retry",
+                HoverHelp::tooltip("Connect again"),
+                Role::Button,
+            )
+            .on_click(|_, _, _| {}),
+        )
+        .into_any_element()
+    });
+    assert!(reports_unavailable(cx, "row"));
+    let retry = center(cx, "retry");
+    assert!(bounds(cx, "row").contains(&retry));
+    cx.simulate_mouse_move(retry, None, Modifiers::none());
+    wait_hover_delay(cx);
+    assert_eq!(tooltip(cx).as_deref(), Some("Connect again"));
+    cx.simulate_mouse_down(retry, MouseButton::Left, Modifiers::none());
+    check(cx);
+    assert_eq!(tooltip(cx), None);
+}
+
+/// A press hands keyboard help to the pointer. Leaving the button must hide it even though
+/// the keyboard is still there, unlike a move over the button without a press.
+#[gpui::test]
+fn pressing_a_busy_button_takes_over_its_focus_help(cx: &mut TestAppContext) {
+    let cx = busy_scene(cx);
+    key(cx, "tab");
+    assert_eq!(focused_id(cx).as_deref(), Some("save"));
+    wait_hover_delay(cx);
+    assert_eq!(tooltip(cx).as_deref(), Some("Saving"));
+    let save = center(cx, "save");
+    cx.simulate_mouse_move(save, None, Modifiers::none());
+    cx.simulate_click(save, Modifiers::none());
+    check(cx);
+    assert_eq!(tooltip(cx).as_deref(), Some("Saving"));
+    cx.simulate_mouse_move(point(px(1.), px(1.)), None, Modifiers::none());
+    check(cx);
+    assert_eq!(focused_id(cx).as_deref(), Some("save"));
+    assert_eq!(tooltip(cx), None);
+}
+
+/// A disabled button can't take keyboard focus, but its reason must replace the other button's
+/// focus help immediately, even when the move and click arrive together.
+#[gpui::test]
+fn pressing_a_disabled_button_replaces_another_buttons_focus_help(cx: &mut TestAppContext) {
+    let cx = busy_scene(cx);
+    key(cx, "tab");
+    assert_eq!(focused_id(cx).as_deref(), Some("save"));
+    wait_hover_delay(cx);
+    assert_eq!(tooltip(cx).as_deref(), Some("Saving"));
+    let remove = center(cx, "remove");
+    move_and_click(cx, remove);
+    assert_eq!(tooltip(cx).as_deref(), Some("Wait for Save"));
+    cx.simulate_mouse_move(point(px(1.), px(1.)), None, Modifiers::none());
+    check(cx);
+    assert_eq!(focused_id(cx).as_deref(), Some("save"));
+    assert_eq!(tooltip(cx), None);
+}
+
+/// The first press dismisses help and starts the work. With no new hover or even a change
+/// of wording to prompt a refresh, the second press must still see the busy state.
+#[gpui::test]
+fn pressing_again_after_save_became_busy_shows_help(cx: &mut TestAppContext) {
+    let busy = Rc::new(Cell::new(false));
+    let cx = open(cx, move |_, _| {
+        let started = busy.clone();
+        Button::new(
+            "save",
+            "Save",
+            HoverHelp::tooltip("Save the title"),
+            Role::Button,
+        )
+        .busy(busy.get())
+        .on_click(move |_, _, _| started.set(true))
+        .into_any_element()
+    });
+    let save = center(cx, "save");
+    cx.simulate_mouse_move(save, None, Modifiers::none());
+    wait_hover_delay(cx);
+    assert_eq!(tooltip(cx).as_deref(), Some("Save the title"));
+    cx.simulate_click(save, Modifiers::none());
+    redraw(cx);
+    assert!(reports_unavailable(cx, "save"));
+    assert!(bounds(cx, "save").contains(&save));
+    assert_eq!(tooltip(cx), None);
+    cx.simulate_click(save, Modifiers::none());
+    check(cx);
+    assert_eq!(tooltip(cx).as_deref(), Some("Save the title"));
+}
+
+/// A row can open a menu on the same press that requests an explanation. Opening the
+/// menu must cancel that request before the deferred card can cover the menu.
+#[gpui::test]
+fn a_surrounding_menu_cancels_the_pressed_buttons_help(cx: &mut TestAppContext) {
+    use crate::test_support::{button, drawn};
+    use gpui::{AppContext as _, Context, FocusHandle, Render};
+
+    struct Menu(FocusHandle);
+    impl Render for Menu {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            layers::panel(cx)
+                .w(px(160.))
+                .child(button("action", &self.0))
+        }
+    }
+    let cx = open(cx, |window, cx| {
+        let anchor = layers::Anchor::for_element("row-menu", window, cx);
+        div()
+            .relative()
+            .debug_selector(|| "row".into())
+            .w(px(240.))
+            .child(anchor.track())
+            .child(
+                Button::new("save", "Save", HoverHelp::tooltip("Offline"), Role::Button)
+                    .disabled(true),
+            )
+            .on_mouse_down(MouseButton::Right, move |_, window, cx| {
+                let start = cx.focus_handle();
+                let view = cx.new(|_| Menu(start.clone()));
+                let menu = layers::Popover::menu(view, cx.focus_handle(), anchor.clone(), start);
+                layers::open_popover(menu, &crate::focus::Mark::take(cx), window, cx)
+                    .expect("menu opens");
+            })
+            .into_any_element()
+    });
+    let at = center(cx, "save");
+    assert!(reports_unavailable(cx, "save"));
+    assert!(bounds(cx, "row").contains(&at));
+    cx.simulate_mouse_move(at, None, Modifiers::none());
+    cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
+    check(cx);
+    assert!(drawn(cx, "action"));
+    assert_eq!(tooltip(cx), None);
+    cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::none());
+    wait_hover_delay(cx);
+    assert!(drawn(cx, "action"));
+    assert_eq!(tooltip(cx), None);
+}
+
+/// Each disabled control wires its own availability into shared help. A radio option
+/// must win over the group's own help, including on a secondary press.
+#[gpui::test]
+fn disabled_controls_show_their_own_help_on_press(cx: &mut TestAppContext) {
+    use crate::assets::Icon;
+    use crate::components::{Checkbox, IconButton, MenuItem, Select};
+    let cx = open(cx, |_, _| {
+        div()
+            .flex()
+            .flex_col()
+            .w(px(240.))
+            .child(
+                IconButton::new(
+                    "add",
+                    Icon::Add,
+                    "Add",
+                    HoverHelp::tooltip("Full"),
+                    Role::Button,
+                )
+                .disabled(true),
+            )
+            .child(
+                Checkbox::new(
+                    "resume",
+                    "Resume",
+                    HoverHelp::tooltip("Stopped"),
+                    Role::CheckBox,
+                )
+                .disabled(true),
+            )
+            .child(
+                Select::new(
+                    "mode",
+                    "Mode",
+                    HoverHelp::tooltip("No modes"),
+                    Role::ComboBox,
+                )
+                .disabled(true),
+            )
+            .child(
+                MenuItem::new(
+                    "adjust",
+                    Icon::Adjust,
+                    "Adjust",
+                    HoverHelp::tooltip("Locked"),
+                    Role::MenuItem,
+                )
+                .disabled(true),
+            )
+            .child(
+                OptionRow::new(
+                    "row",
+                    "Open",
+                    HoverHelp::tooltip("Offline"),
+                    Role::ListBoxOption,
+                )
+                .disabled(true)
+                .child(div().child("Open")),
+            )
+            .child(
+                MarkToggle::new(
+                    "mark",
+                    "Mark read",
+                    HoverHelp::tooltip("Ended"),
+                    Role::Button,
+                )
+                .mark(div().size(px(12.))),
+            )
+            .child(
+                RadioGroup::new(
+                    "theme",
+                    "Theme",
+                    HoverHelp::tooltip("Choose"),
+                    Role::RadioGroup,
+                )
+                .option(RadioOption::new(
+                    "Light",
+                    HoverHelp::tooltip("Use light"),
+                    false,
+                ))
+                .option(
+                    RadioOption::new("Dark", HoverHelp::tooltip("Loading"), true).disabled(true),
+                ),
+            )
+            .into_any_element()
+    });
+    for (id, reason) in [
+        ("add", "Full"),
+        ("resume", "Stopped"),
+        ("mode", "No modes"),
+        ("adjust", "Locked"),
+        ("row", "Offline"),
+        ("mark", "Ended"),
+        ("theme-Dark", "Loading"),
+    ] {
+        assert!(reports_unavailable(cx, id));
+        let at = center(cx, id);
+        cx.simulate_mouse_move(at, None, Modifiers::none());
+        check(cx);
+        assert_eq!(tooltip(cx), None, "cold hover over {id}");
+        cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
+        check(cx);
+        assert_eq!(tooltip(cx).as_deref(), Some(reason), "{id}");
+        cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::none());
+        cx.simulate_mouse_move(point(px(1.), px(1.)), None, Modifiers::none());
+        wait_hover_delay(cx);
+        assert_eq!(tooltip(cx), None);
+    }
+}
+
+/// Launch on an incomplete form looks unavailable but answers a click itself. Its tooltip
+/// must get out of the way of the explanation the handler gives.
+#[gpui::test]
+fn a_refused_button_answers_the_click_and_hides_help(cx: &mut TestAppContext) {
+    let clicked = Rc::new(Cell::new(false));
+    let seen = clicked.clone();
+    let cx = open(cx, move |_, _| {
+        let answered = seen.clone();
+        Button::new(
+            "launch",
+            "Launch",
+            HoverHelp::tooltip("Pick a host"),
+            Role::Button,
+        )
+        .refused(true)
+        .on_click(move |_, _, _| answered.set(true))
+        .into_any_element()
+    });
+    let launch = center(cx, "launch");
+    cx.simulate_mouse_move(launch, None, Modifiers::none());
+    wait_hover_delay(cx);
+    assert_eq!(tooltip(cx).as_deref(), Some("Pick a host"));
+    cx.simulate_click(launch, Modifiers::none());
+    wait_hover_delay(cx);
+    assert!(clicked.get());
+    assert_eq!(tooltip(cx), None);
 }
 
 /// The value the host-sentence help tests below name: a direction override, markup-like text and a newline, which

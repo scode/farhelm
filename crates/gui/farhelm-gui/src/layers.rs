@@ -208,7 +208,7 @@ pub use tooltip::{
     BesideCues, DrawnRing, HOVER_DELAY, Help, Hint, ShownTooltip, TooltipOwner, TooltipSide,
     focus_drawn, help_drawn, hover_began, hover_ended, hover_moved, pointer_pressed, shown_tooltip,
 };
-pub(crate) use tooltip::{HelpPlacement, TallSide};
+pub(crate) use tooltip::{HelpPlacement, TallSide, capture_help_press, watch_press_departure};
 use tooltip::{Hovered, tooltip_card};
 #[cfg(test)]
 pub(crate) use tooltip::{TRACKER, show_tooltip_at};
@@ -278,7 +278,11 @@ pub struct LayerStack {
     /// Every control that takes hover help the pointer is over, innermost first; the help of the first one that has
     /// any now is the one the pointer calls for ([`hover_began`], "Nested hover help").
     hovered: Vec<Hovered>,
-    /// The first of `hovered` with help when the hover news last settled. A pointer moving inside the same control
+    /// The last help-bearing hit in this press's capture phase, if it needs an explanation.
+    /// A keyboard event can end the hover without moving the pointer off the control.
+    press_help: Option<(WeakEntity<TooltipOwner>, Hint)>,
+    /// The first of `hovered` with help when the hover news last settled, or the control whose explanation
+    /// a press called up before GPUI began that hover. A pointer moving inside the same control
     /// leaves the winner as it is, so it never shows a showing tooltip again, and a help a press put away stays away
     /// while the hover lasts ([`pointer_pressed`]; the [`tooltip`] module's NOTE says when GPUI ends it). Starting a
     /// waiting tooltip's delay over on such a move is [`hover_moved`]'s, not the winner's. A tooltip shown or waiting
@@ -545,6 +549,7 @@ pub fn attach<V: 'static>(window: &mut Window, cx: &mut Context<V>) -> Attachmen
         warm: false,
         cool_down: None,
         hovered: Vec::new(),
+        press_help: None,
         winner: None,
         round: None,
     });

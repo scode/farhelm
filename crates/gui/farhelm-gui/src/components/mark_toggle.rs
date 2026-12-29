@@ -85,14 +85,15 @@ impl MarkToggle {
 impl RenderOnce for MarkToggle {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let enabled = self.on_click.is_some();
+        // A mark that only shows something (a held status dot) has the status role and stays informational.
+        let unavailable = !enabled && self.role == Role::Button;
         let toggle = div()
             .id(ElementId::Name(self.id.clone()))
             // Tests find a control by its id; this records nothing outside test builds.
             .debug_selector(|| self.id.to_string())
             .role(self.role)
             .aria_label(self.label.clone())
-            // A mark that only shows something (a held status dot, which has the status role) is not unavailable.
-            .aria_disabled(!enabled && self.role == Role::Button)
+            .aria_disabled(unavailable)
             .flex()
             .flex_none()
             .items_center()
@@ -105,7 +106,8 @@ impl RenderOnce for MarkToggle {
             // come after its own mouse-down listeners, and the bubble phase runs them in reverse), so it still fires.
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .children(self.mark);
-        let toggle = super::with_hover_help(toggle, &self.id, &self.help, true, None, window, cx);
+        let help = self.help.unavailable(unavailable);
+        let toggle = super::with_hover_help(toggle, &self.id, &help, true, None, window, cx);
         super::activate_on_click(toggle, self.on_click)
     }
 }
