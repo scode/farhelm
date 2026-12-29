@@ -175,7 +175,10 @@ session-creation and agent-cli-launch parts cover launching them. Their alerts a
   taller than a quarter of the view. It yields to the table end without taking space, hiding actions or changing how far
   the wheel moves the transcript. The page keys go less far where they have to, so that no row passes behind it or the
   scrollbar unseen, and a drag onto it from elsewhere selects only to the first row below it.
-- R-TVR0D: Every piece of host or agent text in the surface, controls and transcript alike, is escaped (R-07RYQ).
+- R-TVR0D: Every piece of host or agent text in the surface, controls and transcript alike, is escaped (R-07RYQ). The
+  host first removes terminal color and cursor codes, and progress text a carriage return overwrote, from the agent's
+  stderr and from command output, never from permission requests, their drawers, pending calls or diffs. For ACP this
+  requires a known execute call and an explicit running or finished status (see detail for redraws and adoption).
 - R-Q52B9: A directly integrated agent's transcript and prompt editor draw at the terminal text size and step with it.
   Transcript times, stats, quiet notices and the values on the prompt strip are one point smaller, down to the smallest
   terminal size (in a pane too short beside a request, values under their labels are at most control size, detail).
@@ -1204,7 +1207,22 @@ shown back and the row they leave), subagent labels and assignments, tool header
 and accessible names, and the transcript's prose and diffs. The activity line's current operation and its accessible
 name use the same escaped host sentence, taking only the first layout line of a tool title (R-67S0N).
 
-enforced_by:
+Before a directly integrated agent's stderr (startup notices, crash notices and error excerpts), a Codex command's
+output, or the text parts of an ACP `execute` call reach the app, the host removes complete CSI sequences that set color
+or text style, move, save, restore, show or hide the cursor, or erase text at it, turns `\r\n` into `\n`, and keeps only
+what follows the last carriage return in a line (or the last non-empty piece when the line ends in one). For ACP this
+applies only to text from a `tool_call` or `tool_call_update` that itself says the call is running or finished. Text
+overwritten before a carriage return is removed without a mark (accepted). Where the host cannot tell, the text stays as
+sent and the app shows the codes (accepted): an ACP message that gives no status, or a call taken over after a
+supervisor restart until the agent names its kind again. Permission requests and the drawers they fill, also when a
+later message redraws such a drawer without new content, calls still pending, non-`execute` ACP tools, command lines,
+titles, diffs, patches, forms and prompts are left as sent, and so is every other control sequence, incomplete sequence
+and invisible or direction-changing character.
+
+enforced_by: test:crates/farhelm-supervisor/src/direct_agent/ansi.rs::progress_keeps_the_last_visible_segment,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::execute_requires_kind_and_explicit_status,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::execute_drawers_keep_the_approval_raw,
+test:crates/farhelm-supervisor/src/direct_agent/codex/projection/tools.rs::command_output_survives_split_progress_and_style,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::a_form_shows_the_agents_words_escaped_and_whole,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::prompts_prose_and_diffs_are_drawn_escaped,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_activity_line_names_the_latest_action_across_prompts,

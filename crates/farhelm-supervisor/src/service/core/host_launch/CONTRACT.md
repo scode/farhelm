@@ -83,7 +83,8 @@ create is unwound, and how the next start converges after a crash are in this mo
 **The child's environment**
 
 - R-C1KZ2: Beyond R-D454N, the host child's environment is the supervisor's, then the launch environment, then the four
-  terminal variables over both, the same for agent and tab hosts. On a Mac, `LANG=en_US.UTF-8` is added when none of
+  terminal variables over both for terminal and tab hosts; a directly integrated agent's agent host sets `TERM_PROGRAM`
+  and `TERM_PROGRAM_VERSION` and leaves `TERM` and `COLORTERM` unset. On a Mac, `LANG=en_US.UTF-8` is added when none of
   `LC_ALL`, `LC_CTYPE` and `LANG` is set.
 - R-XB5PP: The child also gets `SHELL` (the user's login shell, even under a test seam), `PWD`, and `PATH=/usr/bin:/bin`
   when nothing else gave one.
@@ -226,12 +227,11 @@ test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_retrie
 
 ### R-C1KZ2: Layers of the child's environment
 
-Beyond R-D454N (the four terminal variables are always set and nothing names tmux): the child's environment
-(`host_child_env`, the same for agent and tab hosts, and for a directly integrated agent's agent host) is built in
-layers. First the supervisor's own environment; the launch environment over it; then the terminal's own variables over
-both: `TERM=xterm-256color` (the terminal type the emulator implements), `COLORTERM=truecolor`, `TERM_PROGRAM=farhelm`,
-and `TERM_PROGRAM_VERSION` set to the launch build's version. The launch environment cannot override the four terminal
-variables.
+For terminal and tab hosts (R-D454N), `host_child_env` layers the launch environment over the supervisor's and sets
+`TERM=xterm-256color`, `COLORTERM=truecolor`, `TERM_PROGRAM=farhelm` and `TERM_PROGRAM_VERSION` (the launch build's
+version) over both. A directly integrated agent uses pipes. Its `agent_host_child_env` keeps the program and version but
+clears `TERM` and `COLORTERM` from both layers so programs have no reason to emit terminal colors. The launch shim
+clears them again for `protocol_stdio` children after login.
 
 The Mac's language default counts an empty variable as not set. It is in place before the user's startup files run, so
 what they set wins.
@@ -240,6 +240,9 @@ Why: a supervisor started from some other terminal then passes none of that term
 launchd job nor an app opened from the Dock is given a language, and programs without one garble text that is not ASCII.
 
 enforced_by:
+test:crates/farhelm-supervisor/src/service/core/host_launch.rs::pipes_keep_program_identity_without_terminal_capabilities,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::direct_restart_starts_without_terminal_capabilities,
+test:crates/farhelm-supervisor/src/launch.rs::agent_command_injects_the_spawn_contract,
 test:crates/farhelm-supervisor/src/service/core/host_launch.rs::the_child_gets_the_supervisors_environment_in_farhelms_terminal,
 test:crates/farhelm-supervisor/src/service/core/host_launch.rs::the_launch_environment_applies_under_the_terminals_variables,
 test:crates/farhelm-supervisor/src/service/core/host_launch.rs::a_mac_child_without_a_language_gets_a_utf8_one,

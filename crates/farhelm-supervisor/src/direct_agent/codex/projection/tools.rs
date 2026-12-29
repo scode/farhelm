@@ -135,7 +135,14 @@ impl Item {
                 text: command.into(),
             });
         }
-        if let Some(text) = aggregate.map(str::to_owned).or_else(|| self.tail()) {
+        // Keep raw deltas across checkpoints so a later delta can finish
+        // an escape or a progress overwrite. A front cut through an escape
+        // can leave its suffix visible. Never guess what was cut (R-TVR0D).
+        if aggregate.is_some() || self.output_cut || !self.output.is_empty() {
+            let mut text = crate::direct_agent::ansi::output(aggregate.unwrap_or(&self.output));
+            if aggregate.is_none() && self.output_cut {
+                text.insert_str(0, CUT);
+            }
             body.push(ToolBody::Text { text });
         }
         body
@@ -370,4 +377,44 @@ fn details(item: &Value) -> Vec<ToolBody> {
         _ => {}
     }
     body
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A checkpoint may bisect a repaint or an escape. Only the drawer
+    /// sees the cleaned stream, and neither path can rewrite the command.
+    #[test]
+    fn command_output_survives_split_progress_and_style() {
+        let mut item = Item {
+            key: "k".into(),
+            number: 1,
+            kind: Kind::Command,
+            revision: 0,
+            parts: 0,
+            preview_cut: false,
+            closed: false,
+            started_at_ms: None,
+            command: "raw\r\x1b[31m".into(),
+            output_cut: false,
+            output: String::new(),
+        };
+        let text = |s: &str| ToolBody::Text { text: s.to_owned() };
+        for delta in ["10%\r", "20%\x1b[3", "1m!"] {
+            item.append_output(delta, MAX_TAIL);
+            item = serde_json::from_value(serde_json::to_value(&item).unwrap()).unwrap();
+        }
+        assert_eq!(item.tail().unwrap(), "10%\r20%\x1b[31m!");
+        assert_eq!(
+            item.command_body(&item.command, None),
+            [text("raw\r\x1b[31m"), text("20%!")]
+        );
+        item.output_cut = true;
+        assert_eq!(item.command_body("", None), [text(&format!("{CUT}20%!"))]);
+        assert_eq!(
+            item.command_body("", Some("start\r\x1b[2Kdone")),
+            [text("done")]
+        );
+    }
 }

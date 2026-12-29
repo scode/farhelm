@@ -2,6 +2,11 @@
 
 Read before changing or removing a cited rule; nothing here is a current rule.
 
+## Chat diagnostics
+
+- 2026-12-29 (R-C1KZ2) The maintainer confirmed that a directly integrated agent runs over pipes and gets neither `TERM`
+  nor `COLORTERM` (chat-backend-diagnostics, colour-codes-litter-output.md).
+
 ## Decisions
 
 - 2026-12-28 (R-7FHN1) The maintainer accepted the risk that cleanup ends a live adopted tab after external socket

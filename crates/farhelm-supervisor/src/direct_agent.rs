@@ -34,6 +34,7 @@
 //! Restart, Delete and the startup reclaim of orphaned agent hosts.
 
 pub(crate) mod acp;
+mod ansi;
 pub(crate) mod antigravity;
 pub(crate) mod checkpoint;
 pub(crate) mod codex;

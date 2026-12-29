@@ -111,7 +111,8 @@ agent settings files (R-H0FBP).
 
 - R-07RYQ: Host-supplied text the GUI shows outside a terminal is escaped so invisible and direction-changing characters
   are visible (the emoji selector inside a real emoji excepted), accessible names included; raw terminal output is
-  exempt, a directly integrated agent's transcript is not.
+  exempt; a directly integrated agent's transcript is not, though its host first removes terminal color and cursor codes
+  and overwritten progress text from the agent's stderr and from command output (R-TVR0D).
 - R-ZTSHZ: Identity labels the user compares, such as installation ids in the adopt prompt, also show spaces visibly, so
   two different identities never look alike.
 
@@ -418,7 +419,12 @@ integrated agent's surface is Farhelm's own display of the agent's protocol, so 
 permission request and its options, forms and what they show back (R-YC4WY), tool headers, plan entries, notices,
 accessible names) and its transcript, the agent's prose and diffs included (R-TVR0D).
 
-enforced_by:
+Before a directly integrated agent's stderr and command output reach the app, its host removes what R-TVR0D lists. The
+app never relies on that: it escapes whatever arrives, so output the host left as sent, or that came from an older host,
+still shows the codes.
+
+enforced_by: test:crates/farhelm-supervisor/src/direct_agent/ansi.rs::leave_unrelated_controls_visible,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::execute_drawers_keep_the_approval_raw,
 test:crates/gui/farhelm-gui/src/host_text.rs::every_spoofing_string_is_shown_escaped_and_kept_raw_for_editing,
 test:crates/gui/farhelm-gui/src/host_text.rs::a_sentence_is_named_with_its_host_parts_escaped,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::prompts_prose_and_diffs_are_drawn_escaped,

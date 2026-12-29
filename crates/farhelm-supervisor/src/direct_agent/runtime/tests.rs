@@ -22,6 +22,31 @@ use crate::hosts::{AgentChildSpec, DEFAULT_AGENT_JOURNAL_CAP, HostRole, spawn_ag
 
 // ---- The core ---------------------------------------------------------------------
 
+/// An empty repaint should neither consume a notice nor displace an
+/// error. The cut marker itself must not overwrite a line ending in CR.
+#[test]
+fn stderr_cleans_progress_before_marking_a_cut() {
+    let mut run = core();
+    run.begin(1);
+    run.on_stderr_line(b"\x1b[31m\x1b[m");
+    run.on_cut_stderr_line(b"\x1b[2K");
+    assert!(run.stderr_tail.is_empty());
+    assert!(!run.take_fresh().iter().any(|event| matches!(
+        event,
+        DirectAgentOutput::Notice {
+            kind: NoticeKind::CheckoutPrep,
+            ..
+        }
+    )));
+    run.on_stderr_line(b"\x1b[31merror\x1b[m");
+    assert_eq!(run.stderr_tail.back().unwrap(), "error");
+    assert!(run.take_fresh().iter().any(|event| matches!(event,DirectAgentOutput::Notice{kind:NoticeKind::CheckoutPrep,text} if text=="error")));
+    run.on_stderr_line("fatal\u{c}\u{85}".as_bytes());
+    assert_eq!(run.stderr_tail.back().unwrap(), "fatal\u{c}\u{85}");
+    run.on_cut_stderr_line(b"10%\r20%\r");
+    assert_eq!(run.stderr_tail.back().unwrap(), &format!("20%{STDERR_CUT}"));
+}
+
 fn core() -> Core {
     core_with_initial_prompt(None)
 }

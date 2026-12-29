@@ -644,7 +644,8 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
   stderr closing is not. When a ready agent with no Error exits with a nonzero code or a signal, and not because the
   user chose Stop, Restart or Delete, an error notice just before `Exited` quotes the last stderr lines it wrote since
   it became ready, if any. While starting, nonblank stderr lines show as checkout-preparation notices in the bounded
-  transcript (R-PS4ZX).
+  transcript (R-PS4ZX). Stderr is shown without ANSI color and cursor codes or text overwritten after a carriage return
+  (R-07RYQ).
 
 **Checkpoints**
 
@@ -934,7 +935,10 @@ managed checkout's output is visible as it happens (R-20EX4). They share the tra
 (R-PS4ZX), dropping the oldest events first and marking the drop when full rather than stopping at a separate startup
 line cap.
 
+Codes and overwritten text are removed before a line is shown, cut or kept, so a line with nothing else counts as blank.
+
 enforced_by:
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::stderr_cleans_progress_before_marking_a_cut,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_ready_crash_quotes_only_post_handshake_output,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_closed_ready_stream_reports_its_tail_only_once,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::only_a_committed_stop_suppresses_the_crash_notice,
@@ -1687,7 +1691,8 @@ call shows only what the request gives.
 The "exact current action" is the one the request was asked with, fixed when it arrives. A later update to the call
 reaches its drawer in the transcript, never the pending request or the option an answer picks; a request about the call
 after that one is answered shows the call as last reported. A field a request repeats as the driver kept it for its call
-is left out of the drawer's update.
+is left out of the drawer's update unless the drawer could have lost terminal formatting or overwritten text (R-TVR0D).
+In that case send the repeated body as supplied, even after adoption.
 
 A request whose action cannot be held whole is answered cancelled at once, with a warning naming the cause: a tool call,
 or its ID, title, paths or content, given in a form Farhelm cannot read, a path the stream cannot carry, content it
@@ -1710,7 +1715,8 @@ conversation stays open. Viewers are not shown the request, and it does not make
 Once the adoption has caught up and there is room for the step (R-PS4ZX), it is answered cancelled with a warning,
 unless the agent has ended, and prompts that only it held back then go (R-S4ME6).
 
-enforced_by: test:codex/recovery.rs::descending_pages_stop_at_the_open_turn_and_merge_by_both_ids,
+enforced_by: test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::execute_drawers_keep_the_approval_raw,
+test:codex/recovery.rs::descending_pages_stop_at_the_open_turn_and_merge_by_both_ids,
 test:codex/recovery.rs::live_snapshots_win_except_for_a_withdrawal,
 test:codex/recovery.rs::only_a_completed_command_gets_an_orphan_finish,
 test:codex/recovery.rs::a_missing_anchor_or_wrong_turn_cannot_extend_the_scan,

@@ -75,6 +75,141 @@ impl AcpAdapter for BetweenTurnsOnly {
     }
 }
 
+/// Progress can exceed the entire event budget even when the result
+/// fits on one line. Only text gets that space back. A diff beside it
+/// still has to show exactly which bytes changed.
+#[test]
+fn progress_cannot_displace_the_result_or_rewrite_a_diff() {
+    let mut agent = Agent::new(plan());
+    agent.open(json!({}), json!({}));
+    agent.input(prompt("run")).unwrap();
+    let raw = "old\r\x1b[31mnew";
+    let progress = format!("{}done", "10%\r".repeat(10000));
+    agent.update(json!({"sessionUpdate":"tool_call","toolCallId":"t","title":"run","kind":"execute","status":"completed","content":[text_part(&progress),{"type":"diff","path":"/a","oldText":"old","newText":raw}]}));
+    assert_eq!(
+        latest_drawer(&agent),
+        [
+            ToolBody::Text {
+                text: "done".into()
+            },
+            ToolBody::Diff {
+                path: "/a".into(),
+                old_text: Some("old".into()),
+                new_text: raw.into(),
+                truncated: false
+            }
+        ]
+    );
+}
+
+/// Inspect the latest body replacement, regardless of the call's phase.
+fn latest_drawer(agent: &Agent) -> &[ToolBody] {
+    agent
+        .events
+        .iter()
+        .rev()
+        .find_map(|event| match event {
+            DirectAgentOutput::ToolCallStarted { body, .. }
+            | DirectAgentOutput::ToolCallUpdated {
+                body: Some(body), ..
+            }
+            | DirectAgentOutput::ToolCallFinished {
+                body: Some(body), ..
+            } => Some(body.as_slice()),
+            _ => None,
+        })
+        .expect("drawer")
+}
+
+/// A redraw cannot turn approval evidence into progress output. Even
+/// identical bytes can need a fresh drawer when they come from a request.
+#[test]
+fn execute_drawers_keep_the_approval_raw() {
+    let raw = "first\r\x1b[31mlast";
+    let literal = [ToolBody::Text { text: raw.into() }];
+    let clean = [ToolBody::Text {
+        text: "last".into(),
+    }];
+    for repeats_content in [true, false] {
+        let mut agent = Agent::new(plan());
+        agent.open(json!({}), json!({}));
+        agent.input(prompt("run")).unwrap();
+        let mut call = json!({"sessionUpdate":"tool_call","toolCallId":"t","title":"run","kind":"execute","status":"in_progress","content":[text_part(raw)]});
+        agent.update(call.clone());
+        assert_eq!(latest_drawer(&agent), clean);
+        call.as_object_mut().unwrap().remove("content");
+        agent.update(call.clone());
+        assert_eq!(latest_drawer(&agent), clean);
+        let mut request = json!({"toolCallId":"t","title":"run"});
+        if repeats_content {
+            request["content"] = json!([text_part(raw)]);
+        }
+        agent.line(ask("ask", request));
+        assert_eq!(agent.driver.view().pending_permissions[0].body, literal);
+        if repeats_content {
+            assert_eq!(latest_drawer(&agent), literal);
+            agent.update(call);
+            assert_eq!(latest_drawer(&agent), literal);
+        }
+    }
+}
+
+/// A terminal query passes through unchanged. A permission request
+/// repeating it therefore has no new drawer content to publish.
+#[test]
+fn repeated_query_needs_no_drawer_update() {
+    let mut agent = Agent::new(plan());
+    agent.open(json!({}), json!({}));
+    agent.input(prompt("run")).unwrap();
+    let content = [text_part("\x1b[6n")];
+    agent.update(json!({"sessionUpdate":"tool_call","toolCallId":"t","title":"run","kind":"execute","status":"in_progress","content":content}));
+    let from = agent.events.len();
+    agent.line(ask(
+        "ask",
+        json!({"toolCallId":"t","title":"run","content":content}),
+    ));
+    assert_eq!(agent.driver.view().pending_permissions.len(), 1);
+    assert!(!agent.events[from..].iter().any(|event| matches!(
+        event,
+        DirectAgentOutput::ToolCallUpdated { body: Some(_), .. }
+    )));
+}
+
+/// Adoption loses the live kind. Require fresh evidence of both execution
+/// and status before interpreting a replacement as terminal output.
+#[test]
+fn execute_requires_kind_and_explicit_status() {
+    let raw = "old\rnew";
+    let literal = [ToolBody::Text { text: raw.into() }];
+    let clean = [ToolBody::Text { text: "new".into() }];
+    let mut agent = Agent::new(plan());
+    agent.open(json!({}), json!({}));
+    agent.input(prompt("run")).unwrap();
+    agent.update(json!({"sessionUpdate":"tool_call","toolCallId":"t","title":"run","kind":"execute","status":"pending","content":[text_part(raw)]}));
+    assert_eq!(latest_drawer(&agent), literal);
+    let mut update =
+        json!({"sessionUpdate":"tool_call_update","toolCallId":"t","content":[text_part(raw)]});
+    agent.update(update.clone());
+    assert_eq!(latest_drawer(&agent), literal);
+    update["status"] = json!("in_progress");
+    agent.update(update.clone());
+    assert_eq!(latest_drawer(&agent), clean);
+    agent.driver = AcpDriver::restore(&ADAPTER, agent.driver.save()).unwrap();
+    agent.update(update.clone());
+    assert_eq!(latest_drawer(&agent), literal);
+    for kind in ["execute", "edit", "execute"] {
+        update["kind"] = json!(kind);
+        agent.update(update.clone());
+        assert_eq!(
+            latest_drawer(&agent),
+            if kind == "execute" { &clean } else { &literal }
+        );
+    }
+    update["status"] = json!("completed");
+    agent.update(update);
+    assert_eq!(latest_drawer(&agent), clean);
+}
+
 /// A launch plan with the given choices and nothing else.
 pub(crate) fn plan() -> LaunchPlan {
     LaunchPlan {

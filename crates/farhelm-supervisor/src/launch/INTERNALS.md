@@ -52,8 +52,8 @@ error classification, how command text is filled and turned into one Bash line, 
   Strip the private copies of Claude Code's URL and token from preparation and agent commands. Neither value enters the
   launch spec.
 - R-N26NZ: Host agent, agent-host and tab spawns inject the GitHub token and its Git settings (R-AJ5AV) into the child
-  spec's env after `host_child_env` and before the login shell, managed clone and launch shim; Restart reuses the agent
-  seam.
+  spec's env after `host_child_env` (`agent_host_child_env` for an agent host) and before the login shell, managed clone
+  and launch shim; Restart reuses the agent seam.
 - R-9T9EZ: Tests pass inherited browser state explicitly rather than editing or depending on their process environment.
 
 ## Rules
@@ -224,8 +224,8 @@ review
 
 Beyond R-865TB (the token is read afresh at every host-terminal agent spawn, tab spawn and Restart, before the login
 shell): the injection follows `host_child_env` in `ChildSpec.env` and precedes the login shell, managed clone and launch
-shim. A directly integrated agent's agent-host spawn does the same in `AgentChildSpec.env`. No protocol or terminal-host
-change is needed for it.
+shim. A directly integrated agent's agent-host spawn does the same after `agent_host_child_env`, in
+`AgentChildSpec.env`. No protocol or terminal-host change is needed for it.
 
 enforced_by:
 test:crates/farhelm-common/src/github_token.rs::each_injection_reads_the_current_file_and_preserves_unmanaged_environment,
