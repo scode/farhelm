@@ -148,9 +148,10 @@ create is unwound, and how the next start converges after a crash are in this mo
   newer than its held host (a directly integrated agent's: every record but its runtime's host's); with no held host it
   settles all of them, the current launch's included. A start that cannot be settled refuses the Restart with nothing
   stopped (how in detail).
-- R-BB0YW: Beyond R-2AHS7, Restart repeats the consent check right before the stop, after that settle; an agent that
-  started working meanwhile refuses the Restart. For Codex (Farhelm), also recheck the target and goal before closing
-  input and again after stopping a live run (R-KA324).
+- R-BB0YW: Beyond R-2AHS7, Restart repeats the consent check right before the stop, after that settle (recovered chats
+  without a live runtime check once before conversation verification, detail). Work found at the check without consent
+  prevents Restart. For Codex (Farhelm), also recheck the target and goal before closing input and again after stopping
+  a live run (R-KA324).
 - R-817Q5: Beyond R-8Y3CF, an orderly supervisor stop during the seed encode refuses the Restart with the agent stopped;
   a seed missing for another reason starts the new terminal empty.
 - R-KTME5: Beyond R-8Y3CF, only a running runtime gives a terminal's seed: a terminal session whose host ended while the
@@ -585,8 +586,11 @@ check take the status and confirmed background work from one reading. The last c
 since the published status can lag. A child starting while the parent waits can require consent even though the session
 still reads Waiting.
 
-With no runtime to close, Restart checks the newest settled host it reads before stopping anything. A refusal reconnects
-the agent (R-BQ832).
+Without a live runtime, Restart checks the newest settled host it reads once before verifying the conversation
+(including any Codex probe under R-KA324). A refusal reconnects the agent (R-BQ832).
+
+Accepted gap: Restart stops the host without checking it again after verification. With no live runtime attached to
+accept client input during verification, Farhelm accepts this risk and skips a second journal read before sweeping.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_recovered_working_chat_requires_consent_before_restart,

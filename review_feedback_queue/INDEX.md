@@ -121,9 +121,6 @@ consequences.
   available while the mouse is down, releasing Replace can delete the session and its new resume link without a fresh
   press.
 
-- [`trailing-recovered-chat-restart-stop-newly.md`](trailing-recovered-chat-restart-stop-newly.md) — A chat that starts
-  background work while Restart is checking its saved conversation can have that work stopped without permission.
-
 ## High priority: material UX degradation
 
 - [`cjk-punctuation-joins-printed-links.md`](cjk-punctuation-joins-printed-links.md) — `URLS` and `SENTENCE_END`

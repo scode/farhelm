@@ -9,6 +9,10 @@ where a later entry describes one of those decisions at more length, it repeats 
 
 ## Maintainer-confirmed decisions
 
+- 2026-12-28 (R-2AHS7, R-BB0YW, R-BQ832) The maintainer accepted a single check before conversation verification because
+  no live runtime can accept client input. Work starting after that reading can be stopped without another check. See
+  triage outcome `trailing-recovered-chat-restart-stop-newly.md`.
+
 - 2026-12-28 (R-A2A3P, R-6BT3F, R-N0Z5E, R-BDDCN, R-PR742) The maintainer accepted losing the first-report marker on a
   second supervisor restart. Delete and Replace may then run without asking when Skip session confirmations is on, as
   for a refused host after restart. Restoring an older database is unsupported and does not justify a schema migration.

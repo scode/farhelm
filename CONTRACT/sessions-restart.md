@@ -40,9 +40,9 @@ part.
   recovered chat found working still needs consent. Resuming an active or unknown Codex (Farhelm) goal always needs
   separate consent (R-D5TWK). Help for Restart, Restart with and bulk Restart explains that Restart can stop background
   jobs even when the agent is idle or has exited, and leaves separate terminal tabs running.
-- R-2AHS7: The supervisor rechecks the agent and its background work before stopping, including on a recovered chat. If
-  work started after an unconfirmed click and is still in progress, the supervisor refuses Restart. Check the goal
-  separately (R-D5TWK).
+- R-2AHS7: The supervisor rechecks the agent and its background work before stopping, including on a recovered chat
+  (single check before conversation verification without a live runtime, detail). If work started after an unconfirmed
+  click and is still in progress at that check, the supervisor refuses Restart. Check the goal separately (R-D5TWK).
 - R-9H18Q: Replace asks unless session confirmations are skipped. The marked bar's Restart/Replace asks once before any
   replacement under the same rule. Even with Skip on, always ask for a replacement that would close open terminal tabs,
   replace a session with an unreliable last status or strand an unsent draft or recovery text (R-WP6AH, R-CR7XB).
@@ -313,6 +313,10 @@ old agent stops (R-D5TWK).
 
 This refusal reconnects a directly integrated agent Farhelm lost track of, so the session shows as working. If Farhelm
 cannot move the session to that launch, it stays unknown and the next Restart checks again.
+
+Accepted gap: when Restart recovers a chat with no live runtime to accept client input, it checks the surviving agent
+once before verifying the conversation. Work that starts after that reading can be stopped without another check
+(R-BB0YW, R-BQ832).
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_recovered_chat_without_work_restarts_unasked,

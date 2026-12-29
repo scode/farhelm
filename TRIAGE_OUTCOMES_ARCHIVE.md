@@ -85500,3 +85500,21 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: change `kqzoyzzsnlnrxlxqstrnpxzqrznszkvq`, bookmark
   `plan/highest-triage-spec-clarifications/06-second-cold-restart-restored`,
   [#7248](https://github.com/scode/farhelm/pull/7248/changes).
+
+## trailing-recovered-chat-restart-stop-newly.md
+
+- Outcome: `fix spec`
+- Assessment: Mechanism confirmed on main (`2f226eacb`) in
+  `crates/farhelm-supervisor/src/service/core/direct_agents.rs:2944-2964, 3040-3046, 4315-4396, 4464`,
+  `direct_agent/runtime.rs:1043-1045, 6201-6236`, and `resume_goal.rs:217-295`; unverified whether a live disconnected
+  idle/blocked Codex agent spontaneously starts background work during `claim_resume`. Bucket: `highest` (conditional on
+  unverified trigger).
+- Decision: Maintainer chose "Keep the single pre-verification check and document it in the specification" (`fix spec`)
+  on 2026-12-28. Update `crates/farhelm-supervisor/src/service/core/host_launch/CONTRACT.md` R-BB0YW and
+  `crates/farhelm-supervisor/src/direct_agent/INTERNALS.md` R-BQ832.
+- Completion criteria: Explicitly document in R-BB0YW and R-BQ832 that when Restart recovers a chat with no live runtime
+  (so no client can send input during conversation verification), Farhelm checks the surviving agent once before
+  verifying the conversation and does not re-check afterwards, with its rationale.
+- Execution: change `uutwzsqzlplkuouvmqvszxwpsovszrmo`, bookmark
+  `plan/highest-triage-spec-clarifications/07-recovered-chat-single-check`,
+  [#7249](https://github.com/scode/farhelm/pull/7249/changes).
