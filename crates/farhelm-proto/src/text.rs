@@ -257,6 +257,37 @@ pub fn shown_chars(text: &str) -> impl Iterator<Item = (char, bool)> {
     })
 }
 
+/// `serde_json`'s compact format, except that the characters [`shown_chars`] marks become `\uXXXX`.
+///
+/// `serde_json` writes only what JSON requires as escapes: the quote, the backslash and the controls below U+0020. DEL,
+/// the C1 controls and the invisible or direction-changing characters are legal inside a JSON string, so it passes them
+/// through.
+///
+/// This works on the pieces of a string between `serde_json`'s own escapes, not on the finished text. There, the end of
+/// an escape would stand beside the next character, and an emoji selector is judged by the character before it. A piece
+/// loses nothing by being judged alone, since no character that `serde_json` escapes can be part of an emoji.
+pub struct HiddenAsEscapes;
+
+impl serde_json::ser::Formatter for HiddenAsEscapes {
+    fn write_string_fragment<W: ?Sized + std::io::Write>(
+        &mut self,
+        writer: &mut W,
+        fragment: &str,
+    ) -> std::io::Result<()> {
+        for (ch, spelled_out) in shown_chars(fragment) {
+            if spelled_out {
+                // JSON has no notation for a code point above U+FFFF other than its surrogate pair.
+                for unit in ch.encode_utf16(&mut [0; 2]) {
+                    write!(writer, "\\u{unit:04x}")?;
+                }
+            } else {
+                writer.write_all(ch.encode_utf8(&mut [0; 4]).as_bytes())?;
+            }
+        }
+        Ok(())
+    }
+}
+
 /// Whether showing `text` spells any of its characters out ([`shown_chars`]), so
 /// that what the reader sees is not the text itself.
 pub fn needs_spelling_out(text: &str) -> bool {

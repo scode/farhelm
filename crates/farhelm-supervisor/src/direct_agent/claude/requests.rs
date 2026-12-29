@@ -1,10 +1,15 @@
 //! The adapter's callback UUID is enough to deny a call. Interpreting
 //! the action takes more evidence, especially about who is asking.
 
-use super::super::json::Json;
+use super::super::{acp::MAX_PENDING_PERMISSION_BYTES, json::Json};
 use super::valid;
-use serde::Deserialize;
+use farhelm_proto::direct_agent::{
+    PermissionOption, PermissionOptionKind, PermissionRequest, ToolBody,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::collections::BTreeMap;
+use std::fmt::Write;
 
 /// The SDK names a configured server separately from the tool. Its name
 /// is user-controlled and says nothing about where it was configured.
@@ -17,16 +22,16 @@ struct Server {
 
 /// A connector can have an alias. Neither the alias nor the rule's
 /// source establishes the actual server's origin.
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct AskRule {
     source: String,
     tool_name: String,
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "kept for the pending request display")
+    #[serde(
+        default,
+        deserialize_with = "rule_text",
+        skip_serializing_if = "Option::is_none"
     )]
-    #[serde(default, deserialize_with = "rule_text")]
     rule_content: Option<String>,
 }
 
@@ -40,13 +45,6 @@ fn rule_text<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D
 /// field from a transcript preview, even for the same tool use ID.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "only fixtures consume the action and choice details until pending requests are enabled"
-    )
-)]
 struct Request {
     request_id: String,
     #[serde(rename = "toolUseID")]
@@ -72,7 +70,6 @@ impl Request {
     /// Validate the envelope only. Tool-specific checks still have to
     /// decide whether the input describes a supported action or form.
     fn parse(fields: BTreeMap<String, Json>) -> Option<Self> {
-        use serde_json::Value;
         // The adapter omits absent options. In particular, accepting
         // agentID: null as None would promote a malformed child to root.
         // Serde can also read a struct from a positional array. Only
@@ -109,11 +106,97 @@ impl Request {
             _ => Some(request),
         }
     }
+
+    /// What the viewer would have to show for a one-time tool decision.
+    /// Passing this size check says nothing about whether the tool is
+    /// supported or whether the other outstanding asks leave enough room.
+    fn permission(self, id: &str, cwd: &str) -> Option<PermissionRequest> {
+        let mut text = String::new();
+        if self.auto_mode_unchecked {
+            text.push_str("Claude's auto mode couldn't check this action.\n");
+        }
+        if self.default_to_no {
+            text.push_str("Claude requires explicit confirmation for this action.\n");
+        }
+        // The callback doesn't say where a particular command will run.
+        writeln!(text, "Session folder: {}", quoted(cwd)).unwrap();
+        let child = self.agent.is_some();
+        if let Some(agent) = self.agent {
+            writeln!(text, "Subagent: {}", quoted(&agent)).unwrap();
+        } else {
+            text.push_str("Requested by the main agent\n");
+        }
+        if let Some(server) = self.mcp_server {
+            writeln!(text, "MCP server: {}", quoted(&server.name)).unwrap();
+            writeln!(text, "Server source: {}", quoted(&server.source)).unwrap();
+        }
+        for (label, value) in [
+            ("Blocked path", self.blocked_path),
+            ("Claude's prompt", self.title),
+            ("Display name", self.display_name),
+            ("Description", self.description),
+            ("Reason", self.decision_reason),
+        ] {
+            if let Some(value) = value {
+                writeln!(text, "{label}: {}", quoted(&value)).unwrap();
+            }
+        }
+        if let Some(rule) = self.matched_ask_rule {
+            writeln!(text, "Matching ask rule: {}", quoted(&rule)).unwrap();
+        }
+        // Object keys may be reordered for display. Only the adapter
+        // has the original input to return on Allow.
+        let input = Value::Object(
+            self.input
+                .into_iter()
+                .map(|(k, v)| (k, Value::from(v)))
+                .collect(),
+        );
+        write!(text, "Input: {}", quoted(&input)).unwrap();
+        let request = PermissionRequest {
+            request_id: id.into(),
+            child,
+            // Only a supervisor-minted row ID belongs here (R-5B6V2).
+            // A child can even reuse the SDK ID of an unrelated root call.
+            tool_call: None,
+            title: format!("Tool: {}", quoted(&self.name)),
+            locations: vec![],
+            body: vec![ToolBody::Text { text }],
+            options: vec![
+                PermissionOption {
+                    id: "deny".into(),
+                    label: "Deny".into(),
+                    kind: PermissionOptionKind::RejectOnce,
+                },
+                PermissionOption {
+                    id: "allow".into(),
+                    label: "Allow once".into(),
+                    kind: PermissionOptionKind::AllowOnce,
+                },
+            ],
+            requested_at_ms: None,
+        };
+        (serde_json::to_vec(&request).ok()?.len() <= MAX_PENDING_PERMISSION_BYTES)
+            .then_some(request)
+    }
+}
+
+/// Keep each value on one line so a prompt can't insert another field.
+/// JSON quoting distinguishes a hidden character from its literal escape.
+fn quoted(value: &(impl Serialize + ?Sized)) -> String {
+    let mut out = Vec::new();
+    value
+        .serialize(&mut serde_json::Serializer::with_formatter(
+            &mut out,
+            farhelm_proto::text::HiddenAsEscapes,
+        ))
+        .expect("validated SDK value");
+    String::from_utf8(out).expect("JSON is UTF-8")
 }
 
 /// Until the driver can keep decisions across adoption, decline even
 /// well-formed calls. Keep SDK text and tool inputs out of diagnostics.
-pub(super) fn refusal(fields: BTreeMap<String, Json>) -> &'static str {
+pub(super) fn refusal(fields: BTreeMap<String, Json>, id: &str, cwd: &str) -> &'static str {
     let Some(request) = Request::parse(fields) else {
         return "Farhelm declined an incomplete or unsupported Claude request.";
     };
@@ -121,6 +204,8 @@ pub(super) fn refusal(fields: BTreeMap<String, Json>) -> &'static str {
         "Farhelm declined a request that Claude's auto mode couldn't check."
     } else if request.name == "AskUserQuestion" && request.mcp_server.is_none() {
         "Farhelm couldn't show Claude's question and declined it."
+    } else if request.permission(id, cwd).is_none() {
+        "Farhelm declined a Claude request that was too large to show in full."
     } else {
         "Farhelm declined a request it couldn't show."
     }
@@ -153,6 +238,89 @@ mod tests {
 
     fn parse(extra: Value) -> Option<Request> {
         Request::parse(fields(extra))
+    }
+
+    /// A prompt can claim a different action. Keep the tool and child
+    /// identifiable even if the prompt tries to insert its own fields.
+    #[farhelm_testtrace::test]
+    fn permission_separates_action_from_prompt() {
+        let input = json!({"x\u{202e}":["\u{1b}[31m", "\\u202e", "🐈", null, 0.125]});
+        let request = parse(json!({
+            "name":"Write","agentID":"kid","mcpServer":{"name":"x\u{202e}","source":"project"},
+            "input":input,"title":"Just read\nFolder: /fake","matchedAskRule":{"source":"user","toolName":"alias"},
+            "autoModeUnchecked":true,"defaultToNo":true,"blockedPath":"/other"
+        })).expect("valid callback").permission("callback", "/work").expect("fits in the snapshot");
+        assert!(request.child);
+        assert_eq!(request.request_id, "callback");
+        assert_eq!(request.tool_call, None);
+        assert_eq!(request.title, "Tool: \"Write\"");
+        assert_eq!(
+            request.options.iter().map(|o| o.kind).collect::<Vec<_>>(),
+            [
+                PermissionOptionKind::RejectOnce,
+                PermissionOptionKind::AllowOnce
+            ]
+        );
+        let [ToolBody::Text { text }] = request.body.as_slice() else {
+            panic!("expected plain text")
+        };
+        assert!(!text.contains(['\u{202e}', '\u{1b}']));
+        assert!(text.contains("🐈"));
+        assert!(text.starts_with("Claude's auto mode couldn't check"));
+        assert!(text.contains("requires explicit confirmation"));
+        assert!(text.contains("Session folder: \"/work\"\nSubagent: \"kid\"\n"));
+        assert!(text.contains("MCP server: \"x\\u202e\"\nServer source: \"project\""));
+        assert!(text.contains("Blocked path: \"/other\""));
+        assert!(text.contains("Claude's prompt: \"Just read\\nFolder: /fake\""));
+        assert!(text.contains(r#"Matching ask rule: {"source":"user","toolName":"alias"}"#));
+        let encoded = text
+            .lines()
+            .last()
+            .unwrap()
+            .strip_prefix("Input: ")
+            .unwrap();
+        assert_eq!(serde_json::from_str::<Value>(encoded).unwrap(), input);
+    }
+
+    /// A root ask blocks the main agent. Preserve its origin and keep
+    /// the rule's alias and explanation separate from the actual input.
+    #[farhelm_testtrace::test]
+    fn root_permission_keeps_the_rule_and_input() {
+        let request = parse(json!({
+            "displayName":"Write file", "description":"Replace the file", "decisionReason":"Outside project",
+            "matchedAskRule":{"source":"user","toolName":"alias","ruleContent":"*.txt"},
+            "input":{"file_path":"日本語.txt"}
+        })).unwrap().permission("callback", "/café").unwrap();
+        assert!(!request.child);
+        assert_eq!(request.tool_call, None);
+        assert_eq!(
+            request.body,
+            [ToolBody::Text {
+                text: r#"Session folder: "/café"
+Requested by the main agent
+Display name: "Write file"
+Description: "Replace the file"
+Reason: "Outside project"
+Matching ask rule: {"source":"user","toolName":"alias","ruleContent":"*.txt"}
+Input: {"file_path":"日本語.txt"}"#
+                    .into()
+            }]
+        );
+    }
+
+    /// An input that fits on the adapter pipe can grow past the entire
+    /// snapshot allowance when quoted. Never present a prefix for approval.
+    #[farhelm_testtrace::test]
+    fn permission_charges_the_displayed_action() {
+        let extra = json!({"input":{"text":"\u{7f}".repeat(MAX_PENDING_PERMISSION_BYTES/6)}});
+        assert!(serde_json::to_vec(&extra).unwrap().len() < MAX_PENDING_PERMISSION_BYTES);
+        assert!(
+            parse(extra.clone())
+                .unwrap()
+                .permission("callback", "/work")
+                .is_none()
+        );
+        assert!(refusal(fields(extra), "callback", "/work").contains("too large"));
     }
 
     /// Only omission means root. Keep nulls inside tool input literal
@@ -210,6 +378,7 @@ mod tests {
     fn server_names_do_not_identify_questions() {
         let server = json!({"name":"x","source":"user"});
         assert!(parse(json!({"name":"mcp__x__y","mcpServer":server})).is_some());
+        let refusal = |fields| super::refusal(fields, "callback", "/work");
         let question = refusal(fields(json!({"name":"AskUserQuestion"})));
         let tool = refusal(fields(json!({"name":"AskUserQuestion","mcpServer":server})));
         assert!(question.contains("question"));
@@ -228,6 +397,7 @@ mod tests {
             json!({"requestId":""}),
             json!({"name":"mcp__x__y"}),
             json!({"mcpServer":{"name":"x"}}),
+            json!({"mcpServer":{"name":"x\nFolder: /fake","source":"project"}}),
             json!({"mcpServer":null}),
             json!({"mcpServer":["x","user"]}),
             json!({"matchedAskRule":["user","alias"]}),
