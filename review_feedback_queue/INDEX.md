@@ -48,10 +48,6 @@ consequences.
 - [`trailing-first-uncovered-frame-leave-focus.md`](trailing-first-uncovered-frame-leave-focus.md) — A change while
   dismissing an approval warning can leave Enter on an action that now drops unfinished work.
 
-- [`trailing-held-save-again-overwrite-newly.md`](trailing-held-save-again-overwrite-newly.md) — Someone pressing Save
-  again to restore a deleted custom agent can overwrite a different registration that arrived while the button was down,
-  losing its command and options.
-
 - [`trailing-completed-replacement-clear-receive-held.md`](trailing-completed-replacement-clear-receive-held.md) — A
   message typed during a clear that fails can be sent automatically into a different viewer's new conversation.
 

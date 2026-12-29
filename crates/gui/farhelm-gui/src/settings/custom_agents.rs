@@ -843,10 +843,10 @@ impl Editor {
     /// R-2JC9M; [`SettingsDialog::page_answers`]). Every custom agent page and Add custom agent draw this row in the
     /// same pinned spot, so the element ids carry the page's key: GPUI finishes a click when the press and the release
     /// land on the same id, and a press held across a switch to another registration's page would otherwise complete
-    /// on that page's button and save or discard a draft nobody chose. Save and Discard also carry the page and the
-    /// draft revision captured for this footer, used only once the window has presented it (`frame`, which
-    /// [`SettingsDialog`] owns so that a switch away and back cannot reuse an earlier page's shown snapshot). With the
-    /// Delete question up, the row offers neither, and the snapshot is cleared.
+    /// on that page's button. Delete relies on those ids alone. Save and Discard also carry the page and draft
+    /// revision shown before the press began. A new registration under the same id can turn Save again into
+    /// an overwrite while the button is held, without changing its element id. [`SettingsDialog`] owns `frame` so
+    /// a switch away and back cannot reuse an earlier page's shown snapshot. The Delete question clears it too.
     pub(super) fn footer(
         editor: &Entity<Self>,
         section: &Section,
@@ -903,7 +903,7 @@ impl Editor {
                     .discards(true)
                     .disabled(!dirty || busy)
                     .on_click(move |_, window, cx| {
-                        let Some(action) = discard_action.shown().cloned() else {
+                        let Some(action) = discard_action.shown_before_press(cx).cloned() else {
                             return;
                         };
                         let _ = discard
@@ -921,7 +921,7 @@ impl Editor {
                     .disabled(!dirty && !busy)
                     .busy(busy)
                     .on_click(move |_, window, cx| {
-                        let Some(action) = action.shown().cloned() else {
+                        let Some(action) = action.shown_before_press(cx).cloned() else {
                             return;
                         };
                         let _ =

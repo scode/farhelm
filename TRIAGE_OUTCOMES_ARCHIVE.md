@@ -85747,3 +85747,21 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: change `plrtytyspzqkyxnzllptwlxsywpvpxnp`, bookmark
   `plan/held-click-consent-changes/02-header-stop-held-click`,
   [#7261](https://github.com/scode/farhelm/pull/7261/changes).
+
+## trailing-held-save-again-overwrite-newly.md
+
+- Outcome: `fix code`
+- Assessment: Confirmed on main (`2f226eacb`) by reading
+  `crates/gui/farhelm-gui/src/settings/custom_agents.rs:448-450, 883-888, 918-936` (unlike
+  `settings/editing.rs:924, 945`), not reproduced. Custom agent footer **Save** / **Save again** (and **Discard**) calls
+  `action.shown()` instead of `action.shown_before_press(cx)`, allowing a held press on **Save again** to become `PUT`
+  and overwrite a newly registered custom agent under the same ID. Bucket: `highest`.
+- Decision: One question settled 4 findings: "Holding the mouse button down on Restart, Replace, Stop, or Save again
+  while what it acts on changes: should releasing that click be ignored?" The maintainer chose "Ignore held clicks
+  across changes in all four places" on 2026-12-28. For this finding that means `fix code`.
+- Completion criteria: Switch Custom agents footer **Save**/**Save again** (and **Discard**) in
+  `settings/custom_agents.rs` from `action.shown()` to `action.shown_before_press(cx)` and add a test holding a press
+  across same-ID re-registration then confirming a fresh click saves.
+- Execution: change `vzlxmrszmwluxwvmqvuxwonvvryrnptr`, bookmark
+  `plan/held-click-consent-changes/03-custom-agents-footer-held-click`,
+  [#7262](https://github.com/scode/farhelm/pull/7262/changes).
