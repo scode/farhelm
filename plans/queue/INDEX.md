@@ -12,7 +12,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [complete] `ctrl-c-cancel-turn-commands.md` — Keep Ctrl+C from cancelling a chat turn while a minimized blocking question still shows on screen.
 - [pending] `idle-chat-stop-reject-message.md` — Reject incoming chat messages once Stop passes its idle check.
 - [complete] `rename-preserves-status-loss.md` — Preserve the permanent status-loss mark across late rename replies.
-- [in-flight 05af3a] `trash-delete-all-snapshot.md` — Bind Trash Delete all controls to their presented checkout batches.
+- [complete] `trash-delete-all-snapshot.md` — Bind Trash Delete all controls to their presented checkout batches.
 - [in-flight 47b3ac] `cross-project-sandbox-name.md` — Lengthen generated Tensorlake sandbox name suffixes from 4 to 12 hex characters.
 - [complete] `reboot-during-chat-catch-up.md` — Save queued chat messages for reboot recovery as soon as a reconnecting session receives them.
 - [in-flight 868a05] `voice-upload-in-prompt-history.md` — Keep a voice recording on the saved-recording bar when its owning draft moved into prompt history before upload finished.
