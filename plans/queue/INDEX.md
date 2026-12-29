@@ -5,7 +5,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [in-flight 44bc83] `claude-conversation.md` — Use Claude Code in the Farhelm agent pane.
 - [complete] `replace-readonly-prompt-box.md` — Keep a chat session's prompt box read-only while Replace is in flight, timed out, or waiting on its inline YOLO confirmation.
 - [complete] `quit-tunnel-warning-timer.md` — Keep safe focus return when a card tunnel warning expires behind Quit, expires before its first paint, or uncovers a newly destructive control.
-- [complete] `ctrl-c-cancel-turn-commands.md` — Keep Ctrl+C from cancelling a chat turn while a minimized blocking question still shows on screen.
+- [landing 5d892c] `ctrl-c-cancel-turn-commands.md` — Keep Ctrl+C from cancelling a chat turn while a minimized blocking question still shows on screen.
 - [in-flight e62e58] `idle-chat-stop-reject-message.md` — Reject incoming chat messages once Stop passes its idle check.
 - [complete] `rename-preserves-status-loss.md` — Preserve the permanent status-loss mark across late rename replies.
 - [complete] `trash-delete-all-snapshot.md` — Bind Trash Delete all controls to their presented checkout batches.
