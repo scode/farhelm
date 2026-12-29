@@ -435,6 +435,10 @@ impl SettingsDialog {
             let _ = weak.update(cx, |dialog, cx| {
                 dialog.search.clear(window, cx);
                 dialog.show(section.clone(), window, cx);
+                // Only a sidebar press follows the mark. Search also calls show, with its own target.
+                if let Some(refusal) = dialog.unseen_refusal_for(&section, cx) {
+                    dialog.scroll_to_close_refusal(&refusal, cx);
+                }
             });
         })
     }

@@ -13,7 +13,7 @@
 //!   stays listed until the user tries again. When the editor closed before the refusal came, the recipe's row names
 //!   them in one sentence instead ([`InUse::sentence`]).
 //!
-//! Both name a host as its row in Hosts does ([`identity::row_name`]), since that row is where the user has to go. A
+//! Both use the name on the row in the Hosts panel ([`identity::row_name`]) so the user can find it there. A
 //! host the pushed list doesn't have yet falls back to the name the helm sent. Names can come from outside the app, so
 //! they are drawn only through the host-text element.
 
@@ -43,8 +43,8 @@ const LIST_HEIGHT: f32 = 72.;
 pub(super) const HEADING: &str = "Hosts using this recipe";
 
 /// The preview's help: what the hosts mean for Delete, where they are, and that the list can lag.
-const GUIDANCE: &str = "This recipe can't be deleted while a host uses it. Delete these hosts in Hosts first. This \
-                        list may take a moment to update after you add or delete a host.";
+const GUIDANCE: &str = "This recipe can't be deleted while a host uses it. Delete these hosts in the Hosts panel \
+                        first. This list may take a moment to update after you add or delete a host.";
 
 /// The hosts a refused delete named, in the helm's order.
 pub(in crate::settings::recipes) struct InUse(Vec<RecipeHost>);
@@ -85,10 +85,12 @@ impl InUse {
     pub(super) fn reason(&self, recipe: &str) -> String {
         match self.0.len() {
             1 => format!(
-                "Recipe {recipe} can't be deleted because a host uses it. Delete that host in Hosts, then try again."
+                "Recipe {recipe} can't be deleted because a host uses it. Delete that host in the Hosts panel, \
+                 then try again."
             ),
             hosts => format!(
-                "Recipe {recipe} can't be deleted because {hosts} hosts use it. Delete them in Hosts, then try again."
+                "Recipe {recipe} can't be deleted because {hosts} hosts use it. Delete them in the Hosts panel, \
+                 then try again."
             ),
         }
     }
@@ -118,7 +120,7 @@ impl InUse {
             }
             sentence = sentence.line(&name.into());
         }
-        sentence.text(format!(". {remedy} in Hosts, then try again."))
+        sentence.text(format!(". {remedy} in the Hosts panel, then try again."))
     }
 
     /// The hosts in one list, for the editor's footer.
@@ -182,10 +184,11 @@ pub(super) fn warning(recipe: &str, cx: &App) -> Option<String> {
     match known(recipe, cx).len() {
         0 => None,
         1 => Some(
-            "A host uses it. Delete that host in Hosts first, or this will be refused.".to_owned(),
+            "A host uses it. Delete that host in the Hosts panel first, or this will be refused."
+                .to_owned(),
         ),
         hosts => Some(format!(
-            "{hosts} hosts use it. Delete them in Hosts first, or this will be refused."
+            "{hosts} hosts use it. Delete them in the Hosts panel first, or this will be refused."
         )),
     }
 }
@@ -267,7 +270,8 @@ mod tests {
         assert_eq!(
             cx.update(|cx| refused.sentence("rust-dev", cx).accessible_name())
                 .to_string(),
-            "Recipe rust-dev wasn't deleted because a host uses it: gpu box. Delete that host in Hosts, then try again."
+            "Recipe rust-dev wasn't deleted because a host uses it: gpu box. Delete that host in the Hosts panel, \
+             then try again."
         );
     }
 }

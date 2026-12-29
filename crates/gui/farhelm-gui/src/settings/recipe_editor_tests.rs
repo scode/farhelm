@@ -26,7 +26,7 @@ use super::tests::{
 use crate::layers;
 use crate::operations::{OpKey, Work};
 use crate::session;
-use crate::test_support::{bounds, click, focused_id, frame, keys, settle};
+use crate::test_support::{bounds, click, focus_in, focused_id, frame, keys, settle};
 
 /// Kit's Paste shortcut in a text field on this platform.
 const PASTE: &str = if cfg!(target_os = "macos") {
@@ -202,7 +202,7 @@ fn one_recipe() -> Vec<Value> {
 /// R-H6N07: "The editor replaces the list in place"; R-VZESP: it opens at its top with Back beside the title, and its
 /// actions sit in the pinned footer next to Close. The answers are pinned in the dialog's footer region, not in the
 /// scrolling body, or a long form would push Save out of view. Specified: the list offers New recipe and an Edit per
-/// row; New recipe replaces the list with the editor titled "New recipe", focus on Back; opening sends the credential
+/// row. New recipe replaces the list with the editor, ready to type a name. Opening sends the credential
 /// catalog's read and nothing else; Cancel and Save are drawn inside the dialog's pinned footer with Close; Back with a
 /// typed name, then Discard in the question it asks, sends nothing (no save, and no read of the recipes: they are
 /// pushed), closes the editor, shows the list and puts focus on New recipe.
@@ -222,7 +222,7 @@ fn new_recipe_opens_the_editor_in_place_and_back_returns_to_the_list(cx: &mut Te
         label_of(cx, "recipe-editor-title").as_deref(),
         Some("New recipe")
     );
-    assert_eq!(focused_id(cx).as_deref(), Some("recipe-back"));
+    assert!(focus_in(cx, "recipe-name"));
     let (close, save, cancel) = (
         bounds(cx, "settings-footer-close"),
         bounds(cx, "recipe-save"),
@@ -245,7 +245,9 @@ fn new_recipe_opens_the_editor_in_place_and_back_returns_to_the_list(cx: &mut Te
         "opening sends nothing beyond the credentials read"
     );
 
-    fill(cx, "recipe-name", "scratch");
+    cx.simulate_input("scratch");
+    settle(cx);
+    assert_eq!(draft(cx).name, "scratch");
     assert_eq!(
         label_of(cx, "settings-unsaved").as_deref(),
         Some("Recipe has unsaved changes")
@@ -364,7 +366,8 @@ fn while_a_save_is_out_the_form_takes_no_edit(cx: &mut TestAppContext) {
 /// scrolled, and the dialog's body keeps its scroll offset across that swap, so only the editor's own opening can bring
 /// its top back into view; with a short list the rule holds trivially, which is why the old spec seeded enough recipes
 /// to scroll first. Scroll the list with New recipe still visible, then open the editor from the New recipe button.
-/// Return to the list, scroll to the last row's Edit, and open that editor too. Back must show whole in both editors.
+/// Return to the list, scroll to the last row's Edit, and open that editor too. Back must show whole in both editors,
+/// even though it only takes focus for the saved recipe, whose name is fixed.
 #[gpui::test]
 fn the_editor_opens_at_its_top_from_a_scrolled_list(cx: &mut TestAppContext) {
     let names = ["dev-1", "dev-2", "dev-3", "dev-4", "dev-5", "dev-6"];
@@ -390,6 +393,7 @@ fn the_editor_opens_at_its_top_from_a_scrolled_list(cx: &mut TestAppContext) {
     keys(cx, "space");
     assert!(drawn(cx, "recipe-editor"));
     assert!(back_shows_whole(cx), "New recipe opens at the editor's top");
+    assert!(focus_in(cx, "recipe-name"));
 
     click(cx, "recipe-back");
     reach(cx, "recipe-edit-dev-6");
@@ -403,6 +407,7 @@ fn the_editor_opens_at_its_top_from_a_scrolled_list(cx: &mut TestAppContext) {
         Some("Recipe: dev-6")
     );
     assert!(back_shows_whole(cx), "Edit opens at the editor's top");
+    assert_eq!(focused_id(cx).as_deref(), Some("recipe-back"));
 }
 
 /// Why this matters: the editor's Cancel and Save are pinned in the dialog's footer region, outside the scrolling body
@@ -410,15 +415,14 @@ fn the_editor_opens_at_its_top_from_a_scrolled_list(cx: &mut TestAppContext) {
 /// the form, in the form's order, or the answers that keep the draft would be out of reach; the old spec
 /// `tensorlake-recipes.spec.ts`, "Settings keeps recipe answers sticky and isolated to Tensorlake in ${palette}",
 /// tabbed from the editor's last field to Cancel and then Save. Specified: with a new recipe's editor open and focus on
-/// Back, Tab walks on through the editor's fields until it reaches Cancel, and one more Tab reaches Save.
+/// Name, Tab walks on through the editor's fields until it reaches Cancel, and one more Tab reaches Save.
 #[gpui::test]
 fn tab_from_the_editors_fields_reaches_its_pinned_cancel_then_save(cx: &mut TestAppContext) {
     let (mut helm, cx) = show(cx, one_recipe());
     open_editor(&mut helm, cx, "recipe-new");
-    assert_eq!(
-        focused_id(cx).as_deref(),
-        Some("recipe-back"),
-        "the premise: focus starts on Back"
+    assert!(
+        focus_in(cx, "recipe-name"),
+        "the premise: focus starts in Name"
     );
     // The form is long (the base cards, each base's fields, packages, tunnels, the GitHub and Agents blocks), so the
     // walk is bounded by a count well above its stops rather than by a list of them that every new field would break;

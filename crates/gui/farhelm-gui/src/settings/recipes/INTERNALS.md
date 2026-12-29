@@ -4,8 +4,8 @@ Rules for changing the Recipes section and the recipe editor's focus and scroll 
 
 ## Summary
 
-- R-80DKA: Mounted in Add host, the recipe editor focuses Name; in Settings it aligns its top with the body's top and
-  focuses its heading without a second scroll.
+- R-80DKA: Mounted in Add host, the recipe editor focuses Name. In Settings it opens at its top with Back in view
+  (R-VZESP) and focuses Name for a new recipe, or Back for a saved one, whose name is fixed.
 - R-JS8ZS: The recipe editor's deferred focus targets only the editor that was mounted and yields to a field or modal
   control that already has focus.
 
@@ -13,8 +13,8 @@ Rules for changing the Recipes section and the recipe editor's focus and scroll 
 
 ### R-80DKA: Where the recipe editor puts focus
 
-The editor's Add host mount focuses Name; its Settings mount aligns the editor's top, including Back, to the existing
-body's top and focuses its heading without a second native scroll.
+The editor's Add host mount focuses Name. Its Settings mount aligns the editor's top, including Back, to the existing
+body's top. It then focuses Name for a new recipe or Back for a saved one, without a second scroll.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/settings/recipe_editor_tests.rs::the_editor_opens_at_its_top_from_a_scrolled_list,

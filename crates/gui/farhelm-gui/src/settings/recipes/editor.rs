@@ -33,10 +33,8 @@
 //!   input. When closing Settings, the close sequence decides whether to show the failed form (R-MBG7X).
 //! - **The answers stay in view.** [`Editor::footer`] gives each dialog the buttons separately from the error and
 //!   busy lines. Both dialogs pin the buttons below the scrolling notices. Settings puts Close beside them.
-//! - **Two hosts, one editor.** Where the editor is open ([`Host`]) decides the little that differs, as the old
-//!   editor's `in_add_host` did: in Settings → Recipes, Back above the title, where focus starts; in Add host, focus
-//!   starting in Name and no Back, while Add host's Escape and header close ask before closing Add host as Settings'
-//!   do. Each host decides where a departure goes.
+//! - **Two hosts, one editor.** Only Settings shows Back. Both dialogs start a new recipe in Name and ask before
+//!   closing over unsaved changes. Each [`Host`] decides where a departure goes.
 //! - **Leaving asks first, and Delete confirms.** Back, Cancel and closing Add host ask "Save these changes before
 //!   leaving?" while the form has unsaved changes. Closing Settings asks about all drafts together.
 //!   Delete's confirmation stays inline in the footer. [`leaving`] has the editor's rules.
@@ -223,7 +221,7 @@ impl Input {
 /// Where an editor is open (the module docs, "Two hosts, one editor"): what decides the parts that differ between its
 /// hosting dialogs, and where its departures go.
 pub(in crate::settings) enum Host {
-    /// Settings → Recipes, in place of the list: Back beside the title, where focus starts. Departures go to the
+    /// Settings → Recipes, in place of the list, with Back beside the title. Departures go to the
     /// section ([`Recipes::depart`]).
     Recipes(WeakEntity<Recipes>),
     /// Add host's Tensorlake sandbox, in place of its fields, for "New recipe…": no Back, and focus starting in Name.
@@ -315,7 +313,7 @@ pub(crate) struct Editor {
     leaving: Option<(Departure, Mark)>,
     /// Whether the last Save sent nothing because the recipe's key already had work in flight (a build, say).
     refused: Refused,
-    /// Back's focus handle, where focus starts when the editor opens ([`Editor::start`]).
+    /// Back takes initial focus for a saved recipe ([`Editor::start`]).
     back: FocusHandle,
     /// Save's handle survives a centered question taking and releasing focus around a refused save.
     save_focus: FocusHandle,
@@ -392,15 +390,12 @@ impl Editor {
         editor
     }
 
-    /// Where focus starts when the editor opens. In Settings, Back, at the editor's top, so moving focus there brings
-    /// the top into view, Back included, even when the list it replaces was scrolled (R-VZESP: "The editor opens
-    /// scrolled to its top, with Back beside its title"); the old editor focused its title, a heading made focusable,
-    /// and headings are not controls here, so Back, the control right above it, takes its place. In Add host, Name, as
-    /// the old editor focused there.
+    /// Start typing a new recipe's name immediately in either dialog. A saved name is fixed, so Edit starts on Back.
     pub(crate) fn start(&self, cx: &App) -> FocusHandle {
-        match self.host {
-            Host::Recipes(_) => self.back.clone(),
-            Host::AddHost(_) => self.name.state.focus_handle(cx),
+        if self.saved.is_some() {
+            self.back.clone()
+        } else {
+            self.name.state.focus_handle(cx)
         }
     }
 

@@ -646,8 +646,8 @@ fn describe(blocker: &ConfigImportBlocker) -> String {
         }
         ConfigImportBlocker::Busy { what } => format!("{what} (wait for it to finish)"),
         ConfigImportBlocker::LocalHostUnidentified => {
-            "your local host isn't connected (wait for it to connect, or open Hosts to see what it needs, such as \
-             Take over)"
+            "your local host isn't connected (wait for it to connect, or open the Hosts panel to see what it needs, \
+             such as Take over)"
                 .to_string()
         }
     }

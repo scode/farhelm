@@ -644,13 +644,13 @@ pub(crate) fn ask_first_container_for_opened(window: &mut Window, cx: &mut App) 
 /// Wait for the recipe editor's initial focus before moving the viewport in its end scene.
 #[cfg(test)]
 pub(crate) fn page_scroll_for_opened(
-    wait_for_recipe_back: bool,
+    wait_for_recipe_focus: bool,
     window: &Window,
     cx: &App,
 ) -> Option<ScrollHandle> {
     let dialog = layers::last_opened::<SettingsDialog>(cx)?;
     let dialog = dialog.read(cx);
-    if wait_for_recipe_back {
+    if wait_for_recipe_focus {
         let editor = dialog.recipes.as_ref()?.read(cx).editor()?;
         if !editor.read(cx).start(cx).is_focused(window) {
             return None;
@@ -872,9 +872,8 @@ pub(crate) struct SettingsDialog {
     shown: Section,
     /// Search temporarily replaces the page. Keep its scroll offset in the dialog so clearing the query restores it.
     page_scroll: ScrollHandle,
-    /// How the page drawn next scrolls to the refusal that stopped a waiting close ([`editing::CloseScroll`]), or to an
-    /// outcome on Export & import ([`SettingsDialog::show_transfer_outcome`]), taken by that render. Navigation and search
-    /// supersede it before layout: they drop it, since the page they show is not the refusal's.
+    /// One scroll for the next draw, requested by Save, close, a marked section or Export & import.
+    /// Navigation and search cancel it before layout so the next page can reveal its own target.
     close_scroll: Option<editing::CloseScroll>,
     /// The footer's Close button. It is the one control a close stopped by missed hosts can leave focus on without
     /// scrolling the Credentials page, so that page's editor asks focus recovery for it ([`credentials::Credentials`]).
@@ -1217,7 +1216,9 @@ impl SettingsDialog {
                         .tensorlake
                         .get_or_insert_with(|| cx.new(TensorlakeAccount::new))
                         .clone();
-                    self.recipes = Some(cx.new(|cx| recipes::Recipes::new(account, window, cx)));
+                    let scroll = self.page_scroll.clone();
+                    self.recipes =
+                        Some(cx.new(|cx| recipes::Recipes::new(account, scroll, window, cx)));
                 }
             }
         } else if let Some(recipes) = &self.recipes {
@@ -1873,6 +1874,13 @@ impl SettingsDialog {
                 ]
             }
             Section::Hosts => vec![
+                card::help(
+                    "settings-hosts-panel",
+                    "To add, edit, update, take over or remove a host, use the Hosts panel. Close Settings and choose \
+                     Hosts in the main window's navigation rail.",
+                    cx,
+                )
+                .into_any_element(),
                 card::rows(
                     [
                         self.switch(Choice::AutoUpdateRemoteHosts, preferences, window, cx),

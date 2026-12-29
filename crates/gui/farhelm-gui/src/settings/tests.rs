@@ -7343,6 +7343,79 @@ fn a_page_save_refused_with_no_input_since_shows_its_page(cx: &mut TestAppContex
     assert_refusal_seen(cx, Field::Folder);
 }
 
+/// The footer stays visible even when the reason Save failed is far below the fold. A refusal should scroll
+/// to that reason without moving focus. Clicking into search while the reply is out cancels even the scroll.
+#[gpui::test]
+fn a_refused_ntfy_page_save_scrolls_only_if_the_user_waited(cx: &mut TestAppContext) {
+    let (mut helm, cx, _) = open_rail(cx, &Preferences::default());
+    cx.simulate_resize(size(px(720.), px(560.)));
+    show_ntfy(&mut helm, cx, ntfy("https://ntfy.sh", "", "default", false));
+    into_view(cx, "ntfy-enabled");
+    click(cx, "ntfy-enabled");
+    for moved_on in [false, true] {
+        let (save, body) = save_ntfy(&mut helm, cx);
+        assert_eq!(body["enabled"], true);
+        assert_eq!(body["topic"], "");
+        // Tab to Save passes the last fields. Wheel back up without counting as new input (R-8E0C9).
+        into_view(cx, "ntfy-enabled");
+        assert!(bounds(cx, "ntfy-send-test").top() > bounds(cx, DIALOG_BODY).bottom());
+        if moved_on {
+            click(cx, "settings-search-field");
+            assert!(test_support::focus_in(cx, "settings-search-field"));
+        } else {
+            assert_eq!(focused_id(cx).as_deref(), Some(NOTIFICATIONS_SAVE));
+        }
+        let before = bounds(cx, "ntfy-enabled").top();
+        let reason = "enter a topic before enabling ntfy alerts";
+        helm.reply(save, 400, Some(json!(reason)));
+        settle(cx);
+        assert_eq!(label_of(cx, "ntfy-error").as_deref(), Some(reason));
+        if moved_on {
+            assert_eq!(bounds(cx, "ntfy-enabled").top(), before);
+            assert!(test_support::focus_in(cx, "settings-search-field"));
+        } else {
+            assert!(shows_whole(cx, "ntfy-error", DIALOG_BODY));
+            assert_eq!(focused_id(cx).as_deref(), Some(NOTIFICATIONS_SAVE));
+        }
+    }
+}
+
+/// Both paths open Checkouts, but only the sidebar mark promises the reason the command failed. A search for
+/// the folder must leave that field in view even after the frame that would have revealed the refusal.
+#[gpui::test]
+fn a_marked_section_reveals_the_refusal_but_search_reveals_its_own_control(
+    cx: &mut TestAppContext,
+) {
+    let (mut helm, cx, _) = open_rail(cx, &Preferences::default());
+    cx.simulate_resize(size(px(720.), px(560.)));
+    for search in [false, true] {
+        show_checkouts(&mut helm, cx, Value::Null, Value::Null, true);
+        assert!(
+            bounds(cx, Field::PostClone.selector()).bottom() > bounds(cx, DIALOG_BODY).bottom()
+        );
+        refuse_after(&mut helm, cx, Field::PostClone, |cx| {
+            click_section(cx, Section::Sessions);
+        });
+        assert_eq!(checkouts_row(cx).as_deref(), Some(CHECKOUTS_FAILED));
+        if search {
+            search_for(cx, "default checkout folder");
+            keys(cx, "enter");
+            assert!(test_support::focus_in(cx, Field::Folder.selector()));
+            assert!(shows_whole(cx, Field::Folder.selector(), DIALOG_BODY));
+            assert_eq!(checkouts_row(cx).as_deref(), Some("Checkouts"));
+        } else {
+            click_section(cx, Section::Checkouts);
+            assert_refusal_seen(cx, Field::PostClone);
+            assert!(
+                !shows_whole(cx, Field::Folder.selector(), DIALOG_BODY),
+                "the premise: revealing the refusal hides the search target"
+            );
+        }
+        click(cx, "settings-footer-close");
+        assert!(!any_open(cx));
+    }
+}
+
 /// R-6EQWQ and R-FCTN5: moving on spares the user a jump, but a close they asked for afterwards still has to say why it
 /// did not happen. Specified: a folder saved, Sessions opened and Close pressed while the save is out, then the save
 /// refused: Settings stays open on Checkouts with the reason, unmarked, and the next Close closes it.

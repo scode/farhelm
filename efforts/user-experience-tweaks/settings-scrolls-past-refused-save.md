@@ -14,5 +14,4 @@ button survives the switch and misses the problem. In `crates/gui/farhelm-gui/sr
 requests the scroll before focus settles. Follow Host settings in revealing the refused control after focus recovery.
 Keep scrolling to the top for questions above the control, including the Tensorlake key question.
 
-This is the close path in R-FCTN5. The separate `refused-settings-save-shows-no-reason.md` covers the page’s Save
-button.
+This is the close path in R-FCTN5. A page’s Save button now shares the scroll helper, so check that path too.

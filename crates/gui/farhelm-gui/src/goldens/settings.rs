@@ -1411,7 +1411,7 @@ pub(super) fn settings_goose_setup(state: &SceneState, window: &mut Window, cx: 
 
 /// A pending focus reveal can move the viewport back to the top. Finish only after the laid-out body reaches its end.
 struct ScrollEnd {
-    wait_for_recipe_back: bool,
+    wait_for_recipe_focus: bool,
     fraction: f32,
     done: Cell<bool>,
 }
@@ -1433,14 +1433,14 @@ pub(super) fn settings_busy_custom_agent_save_setup(
         .push(Box::new(BusySaveFocus(Cell::new(false))));
 }
 
-fn stage_scroll_end(state: &SceneState, wait_for_recipe_back: bool) {
-    stage_scroll(state, wait_for_recipe_back, 1.);
+fn stage_scroll_end(state: &SceneState, wait_for_recipe_focus: bool) {
+    stage_scroll(state, wait_for_recipe_focus, 1.);
 }
 
 /// A scroll target is relative to the laid-out content so the middle and end views survive spacing changes.
-fn stage_scroll(state: &SceneState, wait_for_recipe_back: bool, fraction: f32) {
+fn stage_scroll(state: &SceneState, wait_for_recipe_focus: bool, fraction: f32) {
     state.keep.borrow_mut().push(Box::new(ScrollEnd {
-        wait_for_recipe_back,
+        wait_for_recipe_focus,
         fraction,
         done: Cell::new(false),
     }));
@@ -1458,7 +1458,7 @@ pub(super) fn settings_scroll_end(
         .find_map(|item| item.downcast_ref::<ScrollEnd>())
         && !end.done.get()
         && let Some(scroll) =
-            crate::settings::page_scroll_for_opened(end.wait_for_recipe_back, window, cx)
+            crate::settings::page_scroll_for_opened(end.wait_for_recipe_focus, window, cx)
         && scroll.max_offset().y > px(0.)
     {
         let target = -scroll.max_offset().y * end.fraction;

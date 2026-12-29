@@ -46,7 +46,7 @@
 //!   ([`OpKey::recipe`]). Delete shares that key too, but has its own kind (`Work::DeleteRecipe`) because an
 //!   unanswered Delete blocks configuration import and a build does not (R-818J3).
 //! - **One editor in place.** New recipe and a row's Edit replace the list with an [`Editor`] (its own module docs
-//!   have its rules), with focus on its Back; Back, Cancel or a done save close it and put focus on New recipe. A
+//!   have its rules). Back, Cancel or a done save close it and put focus on New recipe. A
 //!   created or changed recipe needs no read: the helm pushes the catalog's change before it answers the save. A reply
 //!   closes only the editor that sent it, never one opened since. The editor's answers are drawn by the dialog, pinned
 //!   with its footer ([`Editor::actions`]).
@@ -80,8 +80,8 @@ use farhelm_proto::{Place, TensorlakeRecipeDetails};
 use gpui::{
     AnyElement, AnyWindowHandle, App, AppContext as _, Context, Div, ElementId, Entity, EntityId,
     FocusHandle, FontWeight, Hsla, InteractiveElement as _, IntoElement, ParentElement as _,
-    Render, Role, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Window,
-    div, px,
+    Render, Role, ScrollHandle, SharedString, Stateful, StatefulInteractiveElement as _,
+    Styled as _, Window, div, px,
 };
 
 use super::tensorlake_key::TensorlakeAccount;
@@ -475,6 +475,8 @@ pub(crate) type Source = (String, Place);
 /// The Recipes section, a view of its own that Settings makes the first time the section shows in an opening and keeps
 /// until the dialog closes (see the module docs).
 pub(super) struct Recipes {
+    /// Settings shares this scroll position between the list and the editor that replaces it.
+    page_scroll: ScrollHandle,
     /// The opening's Tensorlake account, shared with Credentials and Tensorlake, which says whether a key is saved
     /// ([`Recipes::account_check`]).
     account: Entity<TensorlakeAccount>,
@@ -507,10 +509,12 @@ impl Recipes {
     /// container host once.
     pub(super) fn new(
         account: Entity<TensorlakeAccount>,
+        page_scroll: ScrollHandle,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let recipes = Recipes {
+            page_scroll,
             account,
             pulse: None,
             clock: None,
@@ -597,8 +601,8 @@ impl Recipes {
         (self.editor.is_none() && listed).then(|| focus.clone())
     }
 
-    /// Open an editor in place of the list, for `existing` or a new recipe, with focus on its Back once it is drawn,
-    /// unless the user moves on before. New recipe and a row's Edit call it, and so does the editor's golden scene.
+    /// Open the editor at its top. Revealing Name alone could leave Back above the fold after a scrolled list.
+    /// The focus move waits for the editor to draw and yields to intervening input.
     pub(super) fn open_editor(
         &mut self,
         existing: Option<&RecipeView>,
@@ -610,6 +614,7 @@ impl Recipes {
         let editor = cx.new(|cx| Editor::new(Host::Recipes(parent), existing, window, cx));
         let target = editor.read(cx).start(cx);
         self.editor = Some(editor);
+        self.page_scroll.set_offset(gpui::Point::default());
         focus::focus_in_layer(&target, &mark, window, cx);
         cx.notify();
     }
