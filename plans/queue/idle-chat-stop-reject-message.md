@@ -571,38 +571,71 @@ review, scope reassessment, or unaffected runtime checks.
 
 No release note needed.
 
-## Blocked
+## Decisions
 
-Blocked on 2026-12-29 (claim 9be5bf).
+### 2026-12-29: answer to a blocked question
 
-### Should Farhelm identify a refused permission answer so you can try again after Stop fails?
+The question, as the executor put it:
 
-I recommend extending the chat protocol to do this. The draft closes the race where a message could start a turn just as
-Stop killed the agent. Review found a related problem when the agent is waiting for permission.
+> Blocked on 2026-12-29 (claim 9be5bf).
+>
+> ### Should Farhelm identify a refused permission answer so you can try again after Stop fails?
+>
+> I recommend extending the chat protocol to do this. The draft closes the race where a message could start a turn just
+> as Stop killed the agent. Review found a related problem when the agent is waiting for permission.
+>
+> If you click Allow or Reject while someone is stopping the session, Farhelm refuses the answer. If Stop then fails
+> before killing the agent, for example because it cannot save the stop request, the agent still needs an answer. The
+> desktop keeps the buttons disabled until you reconnect. The transcript stays readable.
+>
+> The desktop cannot tell whether a refusal was for that answer, a setting change or a turn cancellation. Enabling the
+> buttons after any refusal could let you answer twice while the first answer is still in flight. Forcing a reconnect
+> would interrupt the open chat.
+>
+> - **Recommended** — Allow this plan to change the protocol, supervisor and desktop together. Identify the refused
+>   permission answer, show the reason and allow a fresh choice only for the matching outstanding answer. Keep the
+>   normal safeguards against accidental clicks and repeated keys. Never resend automatically. This changes the plan’s
+>   requirement to use existing messages. The components need matching protocol versions, using the normal version bump
+>   rules.
+> - **Keep the current protocol** — Accept that in this race the user has to reconnect to answer the still-open request.
+>   This keeps the change within the supervisor but weakens the requirement that a failed Stop leave the request
+>   answerable.
+>
+> ### Rule changes for the recommendation
+>
+> The chat protocol currently says “Any other refused input that is neither a prompt nor a question response has no ID
+> to name. Its viewer gets a notice of the kind `InputRefused`, which is live only as well.” (R-MG4R6). The supervisor
+> likewise specifies “and is an `InputRefused` notice otherwise” (R-HCKBW).
+>
+> Proposed exception for both rules — “A refused permission answer goes only to the viewer that sent it, naming the
+> permission request and the individual answer attempt. It is live only and does not resolve the request.” Exclude that
+> refusal from snapshots alongside other live refusals (R-6A50T). Keep all other refusal handling unchanged.
 
-If you click Allow or Reject while someone is stopping the session, Farhelm refuses the answer. If Stop then fails
-before killing the agent, for example because it cannot save the stop request, the agent still needs an answer. The
-desktop keeps the buttons disabled until you reconnect. The transcript stays readable.
+The maintainer's answer:
 
-The desktop cannot tell whether a refusal was for that answer, a setting change or a turn cancellation. Enabling the
-buttons after any refusal could let you answer twice while the first answer is still in flight. Forcing a reconnect
-would interrupt the open chat.
+Answered by the landing monitor on the maintainer's behalf, under the standing delegation for blocked plans. This was
+not put to the product council, because the maintainer has already ruled on the same symptom.
 
-- **Recommended** — Allow this plan to change the protocol, supervisor and desktop together. Identify the refused
-  permission answer, show the reason and allow a fresh choice only for the matching outstanding answer. Keep the normal
-  safeguards against accidental clicks and repeated keys. Never resend automatically. This changes the plan’s
-  requirement to use existing messages. The components need matching protocol versions, using the normal version bump
-  rules.
-- **Keep the current protocol** — Accept that in this race the user has to reconnect to answer the still-open request.
-  This keeps the change within the supervisor but weakens the requirement that a failed Stop leave the request
-  answerable.
+**Keep the current protocol. Do not add a named refusal for permission answers.** The user has to click Allow or Reject
+while a Stop is running, and that Stop then has to fail before it ends the agent. In that case the buttons stay disabled
+although the agent still waits.
 
-### Rule changes for the recommendation
+On 2026-12-24 the maintainer dropped a finding with the same effect (`refused-permission-answer-locks-ask-bar.md` in the
+triage archive, "Drop them all"). There an answer was refused because the agent was too backed up to take it, and the
+buttons stayed disabled in the same way. It was judged rare and recoverable, with nothing lost. This case is rarer
+still, since it also needs a failed Stop, and the user had just asked for the session to stop. They can click Stop
+again, or stop the turn with Escape from the message box. They can also answer once the chat has reconnected.
 
-The chat protocol currently says “Any other refused input that is neither a prompt nor a question response has no ID to
-name. Its viewer gets a notice of the kind `InputRefused`, which is live only as well.” (R-MG4R6). The supervisor
-likewise specifies “and is an `InputRefused` notice otherwise” (R-HCKBW).
+- Keep refusing permission answers while Stop is running, so an Allow cannot start work that the same Stop kills.
+- The plan's requirement that a failed Stop leaves things usable holds for messages and for new input. It does not
+  promise that an answer refused during the Stop can be given again without reconnecting. This replaces anything in the
+  plan that says otherwise, including the reason given for not wedging the permission buttons. A Stop that is refused
+  before it reserves input must still never block an answer.
+- Record this as an accepted gap in one sentence in the detail of R-BYFGV. Leave R-MG4R6, R-HCKBW and R-6A50T unchanged.
+- Do not enable the buttons on a refusal that does not say what it refused, and do not resend an answer.
 
-Proposed exception for both rules — “A refused permission answer goes only to the viewer that sent it, naming the
-permission request and the individual answer attempt. It is live only and does not resolve the request.” Exclude that
-refusal from snapshots alongside other live refusals (R-6A50T). Keep all other refusal handling unchanged.
+The tradeoff is a rare dead end that takes another step to get out of, in return for no protocol change, no forced host
+updates and no new state in the desktop app.
+
+In the report, under "things you should know" or "open questions and possible follow-ups", describe this block and the
+choice, so the maintainer can revisit it.
