@@ -74,9 +74,11 @@ create is unwound, and how the next start converges after a crash are in this mo
   scope of its own and lives in the supervisor's control group.
 - R-YZJ61: A host's tag binds it to its session and launch generation; confirming the launch writes the host socket's
   name to the row's `terminal_address`.
-- R-JBGB5: A retried create that finds the interrupted attempt's host replays the session as created and starts no host;
-  a directly integrated agent's retry adopts the verified host itself (R-1PMHJ), and otherwise that host keeps running
-  and a restarted supervisor's reload adopts it by its tag.
+- R-JBGB5: A retried create that finds the interrupted attempt's host or a later launch's record under R-FHJE0 replays
+  the session as created and starts no host. When none of the signs in R-FHJE0 shows a launch and the launch records
+  can't all be listed, it is refused and stays pending. A directly integrated agent's retry recovers only a verified
+  current launch under R-1PMHJ and R-HQJ57. It adopts nothing while a later launch may still run. A terminal host is
+  left to reload (R-HQJ57).
 
 **The child's environment**
 
@@ -210,7 +212,14 @@ enforced_by: test:crates/farhelm/tests/e2e/host_restarts.rs::an_unconfirmed_host
 
 ### R-JBGB5: A retry that finds the host starts no host
 
+A launch record of a later launch counts whether or not it can be read. It shows that the session was started again
+after the interrupted attempt, so repeating the create could run a second agent in it. The retry adopts nothing on that
+record's word, and leaves the interrupted attempt's host alone while the later launch may still run (R-HQJ57).
+
 enforced_by: test:crates/farhelm/tests/e2e/host_creates.rs::an_interrupted_create_is_retried_without_a_second_agent,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_retry_replays_a_damaged_later_launch_after_settlement_failed,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_retry_waits_for_the_listing_then_replays_the_later_launch,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_retry_replays_a_published_chat_despite_an_incomplete_listing,
 test:crates/farhelm/tests/e2e/host_restarts.rs::an_unconfirmed_host_launch_is_found_by_its_tag,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_retried_create_adopts_an_unconfirmed_launch_once_its_socket_folder_passes
 

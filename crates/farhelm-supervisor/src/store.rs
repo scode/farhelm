@@ -3780,7 +3780,8 @@ fn check_legacy_launch(
 /// writes it (R-N0C8H).
 ///
 /// `true` doesn't prove that nothing ran (R-DS43B names the known gap). The
-/// caller's own probes of hosts, scopes and sentinels are separate evidence.
+/// caller's probes of hosts, scopes, sentinels and launch records are
+/// separate evidence.
 fn shows_no_launch(
     outcome_state: &str,
     terminal_address: &str,
@@ -4984,11 +4985,8 @@ impl SessionStore {
                         .context("reading the reserved session's current state")?;
                     // Row-shape launch evidence, rechecked inside this
                     // transaction because this is where it becomes a TRANSITION
-                    // rather than a reading. It is STRICTER than the check in
-                    // `service`'s `reserved_launch_evidence`: since R1.2 that one
-                    // counts only a recorded terminal address or a conversation report and
-                    // leaves the rest to its physical probes (scope, sentinel,
-                    // hosts), while this one additionally refuses a row whose
+                    // rather than a reading. Even after the caller's checks
+                    // (R-FHJE0), we must refuse to take over a row whose
                     // outcome is anything but `launching`, `interrupted`, or
                     // `error` (so `running`, `stop_requested`, or `exited` with no
                     // address and no report). `interrupted` is exempt because the
@@ -7345,7 +7343,8 @@ impl SessionStore {
     /// only while the row is still the untouched attempt: its reservation
     /// still `Pending` for this session, and the row (if any) without a sign
     /// of a launch ([`shows_no_launch`], R-DS43B). Returns `false`, having
-    /// changed nothing, when that check fails.
+    /// changed nothing, when that check fails. The store sees only the row's
+    /// signs. The caller checks the launch records first (R-DS43B).
     ///
     /// The pending reservation alone doesn't mean that nothing ran: a launch
     /// whose confirmation was never recorded leaves it pending too, and the

@@ -28,10 +28,6 @@ consequences.
   replacement fails before you click Open launcher, the button can bring back that newer form. An untitled session can
   still leave it unclear which session will be deleted.
 
-- [`trailing-retry-after-unsettled-restore.md`](trailing-retry-after-unsettled-restore.md) — Unverified after
-  investigation. A retry after restoring a backup might lose a restarted session if the supervisor could not settle the
-  original create request. Actual replacement has not been established.
-
 - [`rename-reverts-status-loss.md`](rename-reverts-status-loss.md) — With Skip enabled, a late rename reply can let
   Delete stop a running agent without the required question after Farhelm loses its status.
 
@@ -803,10 +799,6 @@ consequences.
 
 - [`trailing-terminal-retry-missing-launch-records.md`](trailing-terminal-retry-missing-launch-records.md) — A retry
   after a startup directory read failure can report success forever for a session that never started.
-
-- [`trailing-direct-retry-overlapping-agent.md`](trailing-direct-retry-overlapping-agent.md) — Likely, based on source
-  inspection. Restoring a backup made while a chat session was starting can let a retry start the same work twice if
-  startup could not list the launches.
 
 - [`trailing-sandbox-install-after-owner-change.md`](trailing-sandbox-install-after-owner-change.md) — Setup can
   overwrite an installation even after Hosts has learned that another helm manages it.

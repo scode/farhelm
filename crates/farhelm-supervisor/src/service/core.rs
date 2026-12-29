@@ -12034,11 +12034,29 @@ impl Supervisor {
         Resolution::Answer(Box::new(answer))
     }
 
+    /// Whether the session was launched again after its create. Even a
+    /// damaged later record proves a Restart by its name, but says nothing
+    /// about which host to adopt. Only a complete listing can establish
+    /// absence. An incomplete one leaves the question unresolved.
+    ///
+    /// A restored database can predate the Restart. Check the directory at
+    /// retry time, since reload may have failed to list it or to settle the key.
+    async fn later_launch_evidence(&self, id: &str) -> LaunchEvidence {
+        let records = host_handover::RecordedLaunches::read(&self.state_dir).await;
+        match records.of(id) {
+            Some(launches) if launches.iter().any(|g| *g > 0) => LaunchEvidence::Present,
+            Some(_) => LaunchEvidence::Absent,
+            None => LaunchEvidence::Unresolved(anyhow::anyhow!(
+                "the launch records could not be listed"
+            )),
+        }
+    }
+
     /// What is durably known about whether a reserved launch ever reached
     /// a terminal (PLAN_M3.md item 6's "the reserved identities' side effects").
     ///
     /// The bias is deliberate and asymmetric: relaunching requires POSITIVE
-    /// evidence of absence, and everything else counts as present. The two
+    /// evidence of absence. An inconclusive check leaves the key pending. The two
     /// wrong answers are not equally bad — a wrongly-replayed session hands
     /// the user a session that never ran (visible, recoverable, and
     /// classified honestly by the status rules), while a wrongly-relaunched
@@ -12046,8 +12064,8 @@ impl Supervisor {
     /// running, which is the exact duplicate R-VQ08N forbids and which
     /// nothing downstream can detect.
     ///
-    /// Four independent sources, any one of which is enough to say a
-    /// launch happened:
+    /// Any one of these sources can establish a launch. See R-FHJE0 for
+    /// the order of the probes.
     ///
     /// - **The durable row.** A recorded terminal address means something
     ///   once saw this session's terminal. The outcome alone does not count (R1.2): a
@@ -12070,6 +12088,7 @@ impl Supervisor {
     ///   created inside the reserved session's own terminal, and — unlike
     ///   every other source here — it survives the agent, the terminal, and
     ///   its host all being gone while a daemon it spawned runs on.
+    /// - **A later launch's record** ([`Self::later_launch_evidence`]).
     /// - **The terminal itself, right now**: for a host row the hosts in the
     ///   socket directory, by their tags ([`Self::host_launch_evidence`]; a host
     ///   carries its session and launch generation in its tag, so a host
@@ -12084,24 +12103,16 @@ impl Supervisor {
     ///
     /// A source that ERRORS is never read as absence: an unreadable
     /// sentinel or an unreachable host is exactly the situation in which a
-    /// wrong relaunch is most likely, so it yields `Unresolved`. A user
-    /// manager that cannot be asked is different only in that the other
-    /// sources are still read first: one of them may show the launch, which
-    /// settles the retry on a host whose manager stays broken.
+    /// wrong relaunch is most likely, so it yields `Unresolved`. If the user
+    /// manager cannot be asked or the launch records cannot all be listed,
+    /// the other sources still get a chance to show the launch.
     async fn reserved_launch_evidence(&self, reservation: &Reservation) -> LaunchEvidence {
         let kind = match self.store.session(&reservation.session_id).await {
             Ok(Some(row)) => {
-                // A terminal address and conversation reports are the only
-                // ROW-SHAPE evidence left here (R1.2): an outcome that is not
-                // Launching/Interrupted — including a retained
-                // create-refusal's `Error` row, which has an EMPTY address —
-                // is no longer evidence BY ITSELF. The physical probes
-                // below (scope, sentinel, host) are what distinguish a
-                // real launch from a refusal the refusal transaction
-                // wrote: a separately written Error must never imply
-                // Created, and every genuine launch leaves one of the
-                // physical traces behind. A restart since the interrupted
-                // attempt (generation past zero) launched it too.
+                // A retained refusal can have an Error row without ever
+                // starting an agent. Only an address, a conversation report
+                // or a subsequent Restart settles the question from the row
+                // alone. Otherwise check the launch itself (R-FHJE0).
                 if !row.terminal_address.is_empty()
                     || row.conversation_source.is_some()
                     || row.generation != 0
@@ -12142,9 +12153,7 @@ impl Supervisor {
             },
             None => None,
         };
-        // Generation 0: a reservation's session is one this create is
-        // still trying to launch for the FIRST time, so its evidence can
-        // only ever be its original launch's (`spec_path_for_launch`).
+        // The create itself always launches generation 0.
         match read_launch_sentinel(&self.state_dir, &reservation.session_id, 0).await {
             Ok(Some(_)) => return LaunchEvidence::Present,
             Ok(None) => {}
@@ -12153,6 +12162,13 @@ impl Supervisor {
                     e.context("reading the reserved launch's sentinel"),
                 );
             }
+        }
+        // Check for a Restart before probing the first launch. The probe
+        // can end that launch's first stage. A failed listing can only
+        // prevent relaunch, so still look for a host to replay.
+        let later = self.later_launch_evidence(&reservation.session_id).await;
+        if matches!(later, LaunchEvidence::Present) {
+            return later;
         }
         // The terminal itself, asked where the row's kind says the launch
         // started it: the hosts' tags for a host row (the launching row
@@ -12168,6 +12184,7 @@ impl Supervisor {
         };
         match (evidence, unasked) {
             (LaunchEvidence::Absent, Some(why)) => LaunchEvidence::Unresolved(why.into()),
+            (LaunchEvidence::Absent, None) => later,
             (evidence, _) => evidence,
         }
     }
@@ -12371,17 +12388,22 @@ impl Supervisor {
             // leaving it would strand a session in the list that can never
             // resolve.
             //
-            // Only while the row still looks like that untouched attempt
-            // (R-DS43B): a session that has run, or was restarted or deleted
-            // since, is no longer this retry's to remove. Nothing is recorded
-            // then, so the reply says the key is not spent.
+            // R-DS43B requires two checks. Only the launch directory can
+            // reveal a Restart since a backup. Only the deleting transaction
+            // can catch a change to the row since validation. If either
+            // check fails the key stays unspent.
             Reserved::Retry(reservation) => {
                 let settlement = Settlement {
                     intent_key: reservation.intent_key.clone(),
                     session_id: reservation.session_id.clone(),
                     outcome: ReservationOutcome::Failed { kind, message },
                 };
-                let removed = match self.store.delete_untouched_retry(settlement).await {
+                let deletion = match self.later_launch_evidence(&reservation.session_id).await {
+                    LaunchEvidence::Present => Ok(false),
+                    LaunchEvidence::Unresolved(why) => Err(why),
+                    LaunchEvidence::Absent => self.store.delete_untouched_retry(settlement).await,
+                };
+                let removed = match deletion {
                     Ok(false) => {
                         return Err(unrecorded_outcome(
                             refusal,
