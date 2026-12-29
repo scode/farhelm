@@ -616,7 +616,13 @@ fn refusal(action: Option<Request>, id: &str, cwd: &str) -> &'static str {
     } else if request.auto_mode_unchecked {
         "Farhelm declined a request that Claude's auto mode couldn't check."
     } else if request.name == "AskUserQuestion" && request.mcp_server.is_none() {
-        "Farhelm couldn't show Claude's question and declined it."
+        if request.agent.is_some() {
+            "Farhelm declined a question from a Claude subagent."
+        } else if super::forms::question(&request.input, id).is_none() {
+            "Farhelm declined an unsupported Claude question or a possible request for credentials."
+        } else {
+            "Farhelm can't send answers to Claude yet and declined the question."
+        }
     } else if request.permission(id, cwd).is_none() {
         "Farhelm declined a Claude request that was too large to show in full."
     } else {
@@ -1287,6 +1293,112 @@ Input: {"file_path":"日本語.txt"}"#
         assert_eq!(request.title.as_deref(), Some("Look up?"));
         assert_eq!(request.display_name.as_deref(), Some("Lookup"));
         assert_eq!(request.description.as_deref(), Some("Look up a value"));
+    }
+
+    /// The spaces distinguish preserving the original key and label
+    /// from returning the strings used for duplicate detection.
+    fn form_question() -> Value {
+        json!({"question":" Pick one? ","header":"Style","multiSelect":false,
+            "options":[{"label":" A ","description":"First"},{"label":"B","description":"Second"}]})
+    }
+
+    /// Claude expects exact question keys and labels. A suggestion
+    /// must never be selected on the user's behalf.
+    #[farhelm_testtrace::test]
+    fn claude_form_keeps_keys_and_labels() {
+        use farhelm_proto::direct_agent::QuestionFieldKind;
+        let mut second = form_question();
+        second["question"] = json!("Rotate the API key?");
+        second["header"] = json!("Configuration");
+        let mut third = form_question();
+        third["question"] = json!("Which token?");
+        third["header"] = json!("Selection");
+        let mut ask = json!({"name":"AskUserQuestion",
+            "input":{"questions":[form_question(),second,third]}});
+        let request = parse(ask.clone()).unwrap();
+        assert!(!request.supported_action());
+        let form = super::super::forms::question(&request.input, "handle").unwrap();
+        assert!(form.blocking && !form.consequential && form.submit_only);
+        assert_eq!(form.fields.len(), 3);
+        assert_eq!(form.fields[2].description.as_deref(), Some("Which token?"));
+        assert_eq!(form.fields[1].title, "Configuration");
+        assert_eq!(
+            form.fields[1].description.as_deref(),
+            Some("Rotate the API key?")
+        );
+        let first = &form.fields[0];
+        assert!(first.required);
+        assert_eq!(first.title, "Style");
+        assert_eq!(first.description.as_deref(), Some(" Pick one? "));
+        let QuestionFieldKind::Choice {
+            options,
+            other: true,
+            default: None,
+        } = &first.kind
+        else {
+            panic!("expected an unselected choice with a free-text alternative")
+        };
+        assert_eq!(options[0].label, " A ");
+        assert_eq!(options[1].description.as_deref(), Some("Second"));
+        Event::QuestionRequested(form).validate().unwrap();
+        assert!(super::refusal(Some(request), "handle", "/work").contains("can't send answers"));
+        ask["agentID"] = json!("kid");
+        let child = parse(ask).unwrap();
+        assert!(!child.supported_action());
+        assert!(super::refusal(Some(child), "handle", "/work").contains("subagent"));
+    }
+
+    /// Ambiguous keys could send the answer to a different question.
+    /// Refuse the entire request even when the first question fits.
+    #[farhelm_testtrace::test]
+    fn claude_form_rejects_ambiguous_or_incomplete_input() {
+        let rejected = |input: Value| {
+            let request = parse(json!({"name":"AskUserQuestion","input":input})).unwrap();
+            assert!(!request.supported_action());
+            assert!(super::super::forms::question(&request.input, "handle").is_none());
+        };
+        rejected(json!({"questions":[]}));
+        rejected(json!({"questions":[form_question()],"answers":{}}));
+        rejected(json!({"questions":[form_question(),form_question()]}));
+        let mut five = Vec::new();
+        for i in 0..5 {
+            let mut q = form_question();
+            q["question"] = json!(format!("Question {i}?"));
+            five.push(q);
+        }
+        rejected(json!({"questions":five}));
+        let mut unknown = form_question();
+        unknown["unknown"] = json!(false);
+        rejected(json!({"questions":[unknown]}));
+        let mut missing = form_question();
+        missing.as_object_mut().unwrap().remove("multiSelect");
+        rejected(json!({"questions":[missing]}));
+        let choices: Vec<_> = (0..5)
+            .map(|i| json!({"label":i.to_string(),"description":"Choice"}))
+            .collect();
+        for (path, value) in [
+            ("/question", json!("Pick one?")),
+            ("/question", json!("API key?")),
+            ("/header", json!("Password")),
+            ("/header", json!(" ")),
+            ("/multiSelect", json!(true)),
+            ("/multiSelect", json!(null)),
+            ("/options", json!([])),
+            ("/options", json!(&choices[..1])),
+            ("/options", json!(choices)),
+            ("/options/0", json!(["A", "First"])),
+            ("/options/0/label", json!(" B ")),
+            ("/options/0/description", json!(" ")),
+            ("/options/0/description", json!("x".repeat(65536))),
+        ] {
+            let mut bad = form_question();
+            bad["question"] = json!("Another?");
+            *bad.pointer_mut(path).unwrap() = value;
+            rejected(json!({"questions":[form_question(),bad]}));
+        }
+        let mut preview = form_question();
+        preview["options"][1]["preview"] = json!("more");
+        rejected(json!({"questions":[preview]}));
     }
 
     /// A server can use a built-in name. Its provenance must survive

@@ -845,3 +845,5 @@ cited rule; nothing here is a current rule.
   `claude-conversation`.
 - 2026-12-29 (R-2G0T3) The maintainer approved one-shot Claude decisions on unchanged input without saved grants.
   Cancellation, lost output and exit withdraw pending requests. See the settled choices in plan `claude-conversation`.
+- 2026-12-29 (R-FW5K0) The maintainer approved only supported root Claude forms with unique question texts. A tool
+  approval can't stand in for an answer. See the settled choices in plan `claude-conversation`.
