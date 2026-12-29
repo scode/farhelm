@@ -216,6 +216,7 @@ impl RenderOnce for OptionRow {
         } else {
             self.help
         };
+        let help = help.unavailable(self.disabled);
         let row = super::with_hover_help(row, &self.id, &help, true, None, window, cx);
         row.when_some(self.on_click.filter(|_| !self.disabled), |row, handler| {
             row.on_click(move |event, window, cx| handler(event, window, cx))

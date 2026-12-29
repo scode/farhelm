@@ -201,9 +201,11 @@ bell, the host rail's notices and downloads panels, status sounds).
 - R-KYSGE: A re-render refreshes a hovered control's help but never makes the view or changes a showing tooltip, except
   that a control drawn without help loses it (detail).
 - R-AXZPT: Hover help also shows when the keyboard moves focus onto a control, after the same delay.
+- R-EN0DJ: A press on an unavailable (disabled or busy) shared control with hover help shows that help at once, or keeps
+  it if it already shows, as pointer help. Any other press puts help away.
 - R-MJM9P: Escape with no layer open, or a press, puts focus help away until focus next lands (except an Escape
   swallowed by the after-close guard or taken by active dictation or by a direct-agent prompt editor or its form's
-  buttons, R-X7RG1).
+  buttons, R-X7RG1, and a press on the unavailable control whose help shows, which keeps it as pointer help, R-EN0DJ).
 - R-42WBP: Pointer and focus share one tooltip and the latest call wins.
 - R-GXHZE: Focus and hover help use the same placement; keyboard help uses the control's own stop.
 - R-8JZA6: Every keyboard focus landing shows help; a quiet landing (ring without help) is not built (known gap).
@@ -967,8 +969,8 @@ A re-render refreshes the help a hovered control keeps, builder and all, so a ca
 latest render described; the re-render never makes the view, nor changes a tooltip already waiting or showing. The
 exception is a control that has no help for a while, such as a transcript line while a link in it is under the pointer:
 drawn without help, it loses the tooltip that waits or shows, and once drawn with help again under the pointer it shows
-it as if the pointer had just come onto it (R-7WYCK). After a press on the control, help that returns before the pointer
-has moved stays down.
+it as if the pointer had just come onto it (R-7WYCK). After a press on the control, unless that press showed or kept its
+help (R-EN0DJ), help that returns before the pointer has moved stays down.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/layers/beside_tests.rs::a_lazy_card_shown_after_its_control_changed_is_built_for_the_latest_render,
@@ -979,16 +981,42 @@ test:crates/gui/farhelm-gui/src/layers/tooltip_tests.rs::a_tooltip_goes_and_retu
 Beyond R-7WYCK (hover text after about 300 ms, or at once when moving on): hover help also shows on keyboard focus, for
 every control that can hold focus. Focus the keyboard moves onto a control (the user's latest press was a key, as for
 the focus ring) shows its help after the same 300 ms, or at once in the grace after another, and focus leaving takes it
-down. A click that focuses a control does not show it, nor does a later key press on it, since only the move counts.
+down. A click that focuses a control does not show help for that focus (a press on an unavailable control shows its
+pointer help, R-EN0DJ), nor does a later key press on it, since only the move counts.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/components/tests/hover_help.rs::keyboard_focus_shows_a_controls_help_after_the_delay_and_a_click_does_not
+
+### R-EN0DJ: Pressing an unavailable control
+
+This applies when the unavailable control is the innermost one with help under the pointer. Its help replaces another
+control's, focus help included, and goes when the pointer leaves. A secondary press that opens a surrounding layer's
+menu still puts help away when that layer opens. A control that refuses but still takes the click (`Button::refused`)
+handles the click itself and is not unavailable here. Neither are the locked answers of a chat form, whose help only
+names the action.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/components/tests/hover_help.rs::pressing_a_disabled_button_shows_its_reason_immediately,
+test:crates/gui/farhelm-gui/src/components/tests/hover_help.rs::pressing_a_busy_button_keeps_pointer_help_even_when_the_click_focuses_it,
+test:crates/gui/farhelm-gui/src/components/tests/hover_help.rs::pressing_a_busy_button_takes_over_its_focus_help,
+test:crates/gui/farhelm-gui/src/components/tests/hover_help.rs::pressing_a_disabled_button_replaces_another_buttons_focus_help,
+test:crates/gui/farhelm-gui/src/components/tests/hover_help.rs::a_stationary_press_after_tab_shows_the_disabled_buttons_help,
+test:crates/gui/farhelm-gui/src/components/tests/hover_help.rs::the_press_position_wins_over_the_last_hover,
+test:crates/gui/farhelm-gui/src/components/tests/hover_help.rs::leaving_before_the_first_hover_cancels_the_explanation,
+test:crates/gui/farhelm-gui/src/components/tests/hover_help.rs::pressing_an_enabled_child_dismisses_an_unavailable_rows_help,
+test:crates/gui/farhelm-gui/src/components/tests/hover_help.rs::pressing_again_after_save_became_busy_shows_help,
+test:crates/gui/farhelm-gui/src/components/tests/hover_help.rs::disabled_controls_show_their_own_help_on_press,
+test:crates/gui/farhelm-gui/src/components/tests/hover_help.rs::a_surrounding_menu_cancels_the_pressed_buttons_help,
+test:crates/gui/farhelm-gui/src/components/tests/hover_help.rs::a_refused_button_answers_the_click_and_hides_help,
+test:crates/gui/farhelm-gui/src/components/tests/hover_help.rs::a_press_puts_a_controls_help_away_while_the_pointer_rests_on_it
 
 ### R-MJM9P: Putting focus help away
 
 Escape with no layer open, or a press, puts focus help away until focus next lands on a control, the same one included.
 With a layer open, Escape goes to the layer instead. An Escape swallowed by the after-close guard (R-B6QNX), or taken by
-active dictation or by a direct-agent prompt editor or those buttons (R-X7RG1, R-DBDAA), leaves focus help up.
+active dictation or by a direct-agent prompt editor or those buttons (R-X7RG1, R-DBDAA), leaves focus help up. A press
+on the unavailable control whose focus help shows keeps that help and makes it the pointer's, so it goes when the
+pointer leaves (R-EN0DJ).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/components/tests/hover_help.rs::focus_help_goes_with_focus_and_escape_keeps_it_down_until_focus_moves,

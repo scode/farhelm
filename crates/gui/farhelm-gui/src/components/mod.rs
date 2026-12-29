@@ -209,6 +209,7 @@ pub(crate) fn capitalize_validation(mut reason: String) -> String {
 pub struct HoverHelp {
     help: Help,
     placement: HelpPlacement,
+    unavailable: bool,
     clearance: Option<Rc<HelpClearance>>,
 }
 
@@ -258,8 +259,16 @@ impl HoverHelp {
         HoverHelp {
             help,
             placement: HelpPlacement::Ordinary,
+            unavailable: false,
             clearance: None,
         }
+    }
+
+    /// A press on a disabled or busy control asks for its explanation (R-EN0DJ). A button
+    /// that still takes the click to explain a refusal handles it itself.
+    pub(crate) fn unavailable(mut self, unavailable: bool) -> Self {
+        self.unavailable = unavailable;
+        self
     }
 
     /// Help shown as a tooltip, in the app's own words.
@@ -465,9 +474,9 @@ pub(crate) fn withdraw_hover_help(id: &str, window: &mut Window, cx: &mut App) {
 /// separate surface to keep it from covering its children's.
 ///
 /// Every render hands the layer manager the help as drawn ([`layers::help_drawn`]), so an outer control's help that
-/// shows later is what it says then, not what it said when the pointer arrived. A press needs no listener here: the
-/// window hears every one ([`layers::pointer_pressed`]), and one on the control keeps its help down while the pointer
-/// rests there.
+/// shows later is what it says then, not what it said when the pointer arrived. The press listener reports which
+/// control the press hit even when a key ended the hover. The window hears every press ([`layers::pointer_pressed`])
+/// including those that hit no control.
 ///
 /// `help` is `None` while a control that has help at other times has none, such as a transcript line with the pointer on
 /// a link in it. Such a control calls this in every frame rather than only when it has help: GPUI keeps an element's
@@ -515,6 +524,7 @@ pub(crate) fn with_hover_help<'a, E: StatefulInteractiveElement + ParentElement>
         _ => element,
     };
     let clearance = help.and_then(|help| help.clearance.clone());
+    let unavailable = help.is_some_and(|help| help.unavailable);
     let help = help.map(|help| Hint::placed(help.help.clone(), help.placement));
     // The bounds tracker only while this control's help waits or shows, so an idle frame draws nothing for it.
     let element = if layers::help_drawn(&owner, help.as_ref(), window, cx) {
@@ -528,6 +538,16 @@ pub(crate) fn with_hover_help<'a, E: StatefulInteractiveElement + ParentElement>
     if let (Some(focus), Some(help)) = (focus, &help) {
         layers::focus_drawn(&owner, help, focus, window, cx);
     }
+    let element = if let Some(hint) = &help {
+        // Rebuild on each render so the second press sees a control the first made busy,
+        // even when the words didn't change. An enabled child cancels its parent's explanation.
+        let explanation = unavailable.then(|| (owner.downgrade(), hint.clone()));
+        element.capture_any_mouse_down(move |_, window, cx| {
+            layers::capture_help_press(explanation.clone(), window, cx);
+        })
+    } else {
+        element
+    };
     let moved = owner.clone();
     element
         .on_hover(move |hovered, window, cx| {

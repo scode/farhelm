@@ -523,7 +523,7 @@ impl RenderOnce for Select {
         let control = super::with_hover_help(
             control,
             &self.id,
-            &self.help,
+            &self.help.unavailable(!enabled),
             true,
             Some(&focus),
             window,

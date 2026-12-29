@@ -1557,6 +1557,7 @@ impl RenderOnce for Button {
         } else {
             self.help
         };
+        let help = help.unavailable(self.disabled || self.busy);
         let button =
             super::with_hover_help(button, &self.id, &help, true, Some(&focus), window, cx);
         let button = if enabled {

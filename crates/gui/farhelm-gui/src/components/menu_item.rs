@@ -603,8 +603,8 @@ impl RenderOnce for MenuItem {
                 .debug_selector(move || ring_id)
         });
         // The help is already in the description composed above, so here it is the tooltip alone.
-        let item =
-            super::with_hover_help(item, &self.id, &self.help, false, Some(&focus), window, cx);
+        let help = self.help.unavailable(self.disabled);
+        let item = super::with_hover_help(item, &self.id, &help, false, Some(&focus), window, cx);
         let item = focus::track_button(
             item,
             &focus,

@@ -15,10 +15,11 @@
 //! A tooltip waits [`HOVER_DELAY`] (the old app's 300 ms) before it shows, through a ticker deadline, and shows at once
 //! when another tooltip is showing or one went away less than that long ago, so a user scanning a row of icons does
 //! not wait at each. A pointer moving inside the control while its help waits starts the wait again ([`hover_moved`]),
-//! so help shows only once the pointer comes to rest. Escape, a press of any mouse button anywhere in the window
-//! ([`pointer_pressed`]) or a layer opening puts the tooltip away without that grace, as in the old app. After a press
-//! made without moving, the help stays down while the pointer rests on that control, also when a redraw takes the
-//! control's help away and brings it back (`Hovered::pressed`).
+//! so help normally waits for the pointer to come to rest. A press on an unavailable control shows its explanation
+//! at once, taking it over from keyboard focus if necessary (R-EN0DJ, R-MJM9P). Any other press puts help away
+//! without that grace, as does a layer opening or an Escape that reaches the tooltip. After a dismissing press
+//! help stays down while the pointer rests on that control, even when a redraw takes its help away and brings it
+//! back (R-KYSGE, [`Hovered::pressed`]).
 //!
 //! Keyboard focus calls for help too, on every control that can hold it, as the old app showed every focus-visible
 //! control's help: focus the keyboard moves onto a control shows its help after the same delay, and focus leaving
@@ -28,7 +29,7 @@
 //! NOTE: Known deviations from the old app's `tooltip.js`, which kept a dismissed control's help down until the pointer
 //! left it: after Escape, the next pointer move brings the help back after the delay; a key other than Escape takes
 //! help down (GPUI ends every hover on a key press, and `tooltip.js` had no key handler but Escape's); after a press, a
-//! key press and then a pointer move bring the help back; a press on a control right after a key press, or a click
+//! key press and then a pointer move bring the help back; a dismissing press right after a key press, or a click
 //! whose pointer moves while the button is held, brings the help back after the delay once the button is released (GPUI
 //! ends the control's hover during either and begins it again after); and after a press on a row, a visit to one of its
 //! marks and back shows the row's help again.
@@ -69,7 +70,7 @@ pub(super) struct Hovered {
     /// control stays in the list all the same: GPUI reports only changes of its hover, so a control taken out here
     /// would never come back while the pointer stays on it.
     help: Option<Hint>,
-    /// Whether a mouse button went down on this control, the innermost one then, and the pointer has not moved since.
+    /// Whether a press put help away on this control and the pointer has not moved since.
     /// A click on a transcript heading folds rows, which takes the heading's help away for a frame; help that returns
     /// from that is not help the pointer came for, so it stays down like any other a press put away.
     pressed: bool,
@@ -681,12 +682,58 @@ pub fn hover_ended(owner: &Entity<TooltipOwner>, window: &mut Window, cx: &mut A
     });
 }
 
-/// A mouse button went down somewhere in the window: put the tooltip away, as the old `tooltip.js` did on
-/// `pointerdown` whatever the button, and make the control under the press (the innermost hovered one with help) the
-/// winner, so that its help stays down while the pointer rests there and its hover lasts (the module NOTE lists when
-/// GPUI ends it): [`settle_hover`] acts only when the winner changes. When what the click does takes the control's help
-/// away and brings it back, [`Hovered::pressed`] keeps it down. Over empty space no control is hovered, and only the
-/// tooltip goes: the help keyboard focus called up there, which a press on nothing would otherwise leave standing.
+/// GPUI hit-tests a press afresh, including when a key ended the hover under a stationary pointer.
+/// Capture visits parents before children. Keep only the last hit with help, including an enabled
+/// child's decision to dismiss it, so a losing outer card's view is never built.
+pub(crate) fn capture_help_press(
+    explanation: Option<(WeakEntity<TooltipOwner>, Hint)>,
+    window: &Window,
+    cx: &mut App,
+) {
+    if let Some(stack) = stack(window, cx) {
+        stack.update(cx, |stack, _| stack.press_help = explanation);
+    }
+}
+
+/// When a press beats the first hover after a keystroke, GPUI hasn't begun that hover yet and
+/// cannot report its end. Settle on a move or exit in that gap even over empty space. A move
+/// within the control supplies the ordinary hover before settlement and keeps the tooltip up.
+pub(crate) fn watch_press_departure(window: &mut Window) {
+    fn moved(window: &Window, cx: &mut App) {
+        let Some(stack) = stack(window, cx) else {
+            return;
+        };
+        let state = stack.read(cx);
+        if state.press_help.is_some() {
+            // A move, press and departure can share an update. A settle queued by the first move
+            // would run before the press decision, so make sure this one runs after it.
+            window.defer(cx, settle_hover);
+        } else if state
+            .winner
+            .is_some_and(|id| !state.hovered.iter().any(|h| h.id == id))
+        {
+            stack.update(cx, |stack, cx| stack.settle_after_this_event(cx));
+        }
+    }
+    window.on_mouse_event(|_: &gpui::MouseMoveEvent, phase, window, cx| {
+        if phase.capture() {
+            moved(window, cx);
+        }
+    });
+    window.on_mouse_event(|_: &gpui::MouseExitEvent, phase, window, cx| {
+        if phase.capture() {
+            moved(window, cx);
+        }
+    });
+}
+
+/// A press of any mouse button on an unavailable control asks for its help immediately (R-EN0DJ). Even if
+/// keyboard focus already showed it, the pointer owns it now, so leaving the control hides it (R-MJM9P).
+/// A surrounding menu that opens later in the same press still puts it away.
+///
+/// Other presses dismiss help, including a press on empty space while focus help shows. Record the winner either
+/// way so [`settle_hover`] leaves the decision alone. [`Hovered::pressed`] keeps dismissed help down even if the
+/// control loses its help for a frame and gets it back under a still pointer (R-KYSGE).
 ///
 /// The focus coordinator's window-wide press listener ([`crate::focus::root`]) is the one caller. It runs in the
 /// capture phase, so a child that stops the press (a text field's input) cannot hide it.
@@ -695,19 +742,37 @@ pub fn pointer_pressed(window: &mut Window, cx: &mut App) {
         return;
     };
     stack.update(cx, |stack, cx| {
-        let shown = stack.tooltip.is_some();
         // The press may come in the same update as the pointer move that brought the pointer here, before that move's
         // settle (the test bridge sends a click's move, press and release together): order the hovers by that move.
         if let Some(moved) = &stack.round {
             innermost_first(&mut stack.hovered, moved);
         }
+        stack.winner = stack.innermost_with_help().map(|hovered| hovered.id);
         if let Some(under) = stack.hovered.first_mut() {
             under.pressed = true;
         }
-        stack.winner = stack.innermost_with_help().map(|hovered| hovered.id);
-        stack.put_tooltip_away();
+        let shown = stack.tooltip.is_some();
+        // Page controls can report their hits before this listener, overlay controls after it.
+        // Dismiss the old help now, leaving this press's candidate for the end of dispatch.
+        stack.clear_tooltip();
         if shown {
             cx.notify();
+        }
+    });
+    window.defer(cx, move |window, cx| {
+        let explanation = stack.update(cx, |stack, _| {
+            let (owner, hint) = stack.press_help.take()?;
+            let owner = owner.upgrade()?;
+            let id = owner.entity_id();
+            stack.winner = Some(id);
+            // A first press may have dismissed this same button's help and made it busy.
+            if let Some(hovered) = stack.hovered.iter_mut().find(|hovered| hovered.id == id) {
+                hovered.pressed = false;
+            }
+            Some((owner, hint))
+        });
+        if let Some((owner, hint)) = explanation {
+            show_tooltip_from(&owner, hint, window.mouse_position(), window, cx);
         }
     });
 }
@@ -846,9 +911,9 @@ impl ByFocus {
 /// Pointer and focus help share the one tooltip, and the latest wins: focus landing on a control replaces the pointer's
 /// help; the pointer coming onto another control replaces focus help; the pointer leaving leaves focus help up; and
 /// focus landing on the control whose help the pointer shows makes that help focus-owned, so it stays when the pointer
-/// goes, as in the old `tooltip.js`. Escape with no layer open, or a press anywhere in the window
-/// ([`pointer_pressed`]), puts it away until focus next lands on a control, the same one included; with a layer open,
-/// Escape closes that layer instead.
+/// goes, as in the old `tooltip.js`. Escape with no layer open or a press ends focus ownership until focus next
+/// lands. A press on that same unavailable control keeps the help as pointer help ([`pointer_pressed`]).
+/// With a layer open, Escape goes to the layer instead.
 ///
 /// It reads focus as each frame renders the control, which a focus move always causes (it refreshes the window), and
 /// only to notice a landing: [`LayerStack::focused`] is the control last seen holding focus, so the next render of it
@@ -1056,6 +1121,12 @@ impl LayerStack {
     /// Take the tooltip down, and any waiting one, without the grace that lets the next one skip the delay: after
     /// Escape or a layer opening, the user has just put one away.
     pub(super) fn put_tooltip_away(&mut self) {
+        self.press_help = None;
+        self.clear_tooltip();
+    }
+
+    /// Clear the earlier request without cancelling a press still being dispatched.
+    fn clear_tooltip(&mut self) {
         self.by_focus = None;
         self.tooltip = None;
         self.tooltip_release = None;

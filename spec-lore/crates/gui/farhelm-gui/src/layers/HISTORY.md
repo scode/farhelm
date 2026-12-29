@@ -127,6 +127,11 @@ retired: R-3EVZS
 
 ## Help that comes and goes
 
+- 2026-12-29 (R-EN0DJ, R-KYSGE, R-MJM9P) A press normally puts help away so it won't cover what the click opens. On a
+  disabled or busy control that press could hide the only explanation for why nothing happened. Plan
+  `shared-control-feedback` makes this the exception to the 2026-12-24 press rule. The pointer owns the explanation even
+  when keyboard focus showed it first, so moving away is enough to dismiss it.
+
 - 2026-12-24 (R-KYSGE): the maintainer decided that "a message is tied to what it is about and goes away with it". Until
   then a control kept a showing tooltip across every re-render, and one that had help only at times, such as a
   transcript line with the pointer on a link in it, never got it back while the pointer stayed on it; source: the triage

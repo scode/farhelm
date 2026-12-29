@@ -360,7 +360,7 @@ impl RenderOnce for Checkbox {
         let control = super::with_hover_help(
             control,
             &self.id,
-            &self.help,
+            &self.help.unavailable(!enabled),
             self.description.is_none(),
             Some(&focus),
             window,

@@ -199,7 +199,7 @@ keyboard-focus part; the session list's own rows and filters are in the session-
 **Hover help: timing and coverage**
 
 - R-7WYCK: Hover text appears about 300 ms after the pointer rests or focus arrives, and at once when moving to another
-  control while one shows.
+  control while one shows or when an unavailable control is clicked (exceptions in detail).
 - R-4J7VJ: Every clickable control and meaningful icon has hover text saying what it is or does, except row-menu items
   that show a description line.
 - R-DQXPF: Hovering a live status dot, agent mark or permission mark explains it; a clickable dot also names its mark
@@ -862,8 +862,13 @@ enforced_by: review
 Hover text appears about 300 ms after the pointer rests on a control or icon that has it, or keyboard focus reaches one.
 It appears at once when moving on to another such control while one is showing.
 
+A press on an unavailable (disabled or busy) control that has hover text shows it at once, or keeps it if it already
+shows. This excludes a control that takes the click to explain itself, such as Launch on an incomplete form, and the
+locked answers of a direct agent's form, whose hover text only names the action.
+
 enforced_by:
 test:crates/gui/farhelm-gui/src/components/tests/hover_help.rs::hovering_shows_the_controls_help_after_the_hover_delay_and_leaving_hides_it,
+test:crates/gui/farhelm-gui/src/components/tests/hover_help.rs::pressing_a_disabled_button_shows_its_reason_immediately,
 test:crates/gui/farhelm-gui/src/components/tests/hover_help.rs::keyboard_focus_shows_a_controls_help_after_the_delay_and_a_click_does_not,
 review
 
