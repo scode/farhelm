@@ -10,7 +10,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [in-flight 7e5404] `uninstall-manual-advice.md` — Qualify Linux and Mac manual uninstall deletion advice and verify Antigravity's hook path is a real directory before naming it.
 - [in-flight 1b040b] `save-template-recreated-original.md` — Detach an open template draft as a new template once its original disappears from the catalog.
 - [in-flight c51c46] `held-click-consent-changes.md` — Ignore held mouse clicks across state changes on launcher Restart/Replace, session lifecycle controls, and Settings Custom agents Save again.
-- [pending] `quit-tunnel-warning-timer.md` — Keep safe focus return when a card tunnel warning expires behind Quit, expires before its first paint, or uncovers a newly destructive control.
+- [in-flight 9b31a7] `quit-tunnel-warning-timer.md` — Keep safe focus return when a card tunnel warning expires behind Quit, expires before its first paint, or uncovers a newly destructive control.
 - [pending] `resize-scrollback-surplus.md` — Stop blank-screen clears from evicting resize scrollback surplus and cap live resize surplus at 1,000,000 cells.
 - [pending] `ctrl-c-cancel-turn-commands.md` — Keep Ctrl+C from cancelling a chat turn while a minimized blocking question still shows on screen.
 - [pending] `idle-chat-stop-reject-message.md` — Reject incoming chat messages once Stop passes its idle check.
