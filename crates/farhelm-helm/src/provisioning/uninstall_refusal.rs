@@ -6,8 +6,8 @@
 use crate::manager::{HostState, peer_text};
 use crate::store::HostKind;
 
-const REMOVE_INSTEAD: &str =
-    "To stop using the host without uninstalling, remove it from the list instead";
+pub(super) const REMOVE_INSTEAD: &str =
+    "To stop using this host without uninstalling, choose Remove in this host's menu instead.";
 
 /// Why the panel's uninstall does not apply to a Tensorlake host
 /// (`HostKind::panel_uninstalls`): its removal deletes the sandbox, which is
@@ -86,7 +86,7 @@ pub(super) fn unusable_host(state: &HostState, twin: Option<(&str, HostKind)>) -
         HostState::OwnedElsewhere { owner, .. } => format!(
             concat!(
                 "Farhelm can't uninstall from this host while another Farhelm ({}) manages it. ",
-                "Use Take over in Hosts before uninstalling."
+                "Use Take over in Hosts before uninstalling"
             ),
             owner.tag
         ),
@@ -143,9 +143,10 @@ pub(super) fn unusable_host(state: &HostState, twin: Option<(&str, HostKind)>) -
 
 /// Keep connection advice independent of internal retry phases and their spelling.
 pub(super) fn not_connected() -> String {
-    "Farhelm can't uninstall from this host while it isn't connected, because it has to check \
-     that none of its sessions are running. Once the host is connected, choose uninstall again"
-        .to_string()
+    format!(
+        "Farhelm can't uninstall from this host while it isn't connected, because it has to check \
+     that none of its sessions are running. Reconnect the host, then choose Uninstall again. {REMOVE_INSTEAD}"
+    )
 }
 
 /// A fresh probe must identify the machine whose sessions were checked earlier.
@@ -285,7 +286,8 @@ mod tests {
     /// remedy reserved for the five answering-but-unusable situations.
     #[farhelm_testtrace::test]
     fn neighbouring_refusals_explain_connection_and_identity_recovery() {
-        assert!(not_connected().contains("Once the host is connected"));
+        assert!(not_connected().contains("Reconnect the host"));
+        assert!(not_connected().ends_with(REMOVE_INSTEAD));
         let text = changed_identity();
         assert!(text.contains("Choose retry in the host's menu and follow what the host list then says, then choose uninstall again"));
         assert!(!text.contains("no identity"), "{text}");

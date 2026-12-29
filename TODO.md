@@ -202,15 +202,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   template list summaries, explain the quick-launch naming dialog, and fix garbled or unnamed template refusal messages.
   Effort: `efforts/user-experience-tweaks.md`. Plan: `plans/queue/template-dialog-polish.md`.
 
-- **Hosts panel details, delete context, and setup errors.** Open the revealed host row's own explanation and remedy
-  when following Details from sidebar attention without flipping the global Details switch or unfolding a folded run;
-  list unfiltered known session titles on expanded host rows and in environment Suspend and Delete confirmations; add
-  Copy buttons to host refusal dialogs and failed setup, Update, or uninstall runs; deduplicate failed setup/update
-  messages using human step titles, real menu names, run-only preflight failures, and non-contradictory attach remedies;
-  tailor the Mac desktop-app refusal per operation; and distinguish disconnected, stopped-service, retired, and
-  unmanaged-service Uninstall refusals with working remedies and Remove guidance. Effort:
-  `efforts/user-experience-tweaks.md`. Plan: `plans/queue/hosts-panel-provisioning.md`.
-
 - **Sandbox and container build errors.** Show multi-line recipe build and Podman errors as separate lines instead of
   `<U+000A>` codes, display plain step labels and counts for snapshot builds and failures, name the container host
   machine when a container status check times out, and include the last connection error when a new sandbox or container

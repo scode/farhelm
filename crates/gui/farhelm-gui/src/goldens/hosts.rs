@@ -895,7 +895,7 @@ pub(super) fn host_update_running_hosts_panel_setup(
 pub(super) fn host_mac_update_app_refusal_setup(state: &SceneState, _: &mut Window, cx: &mut App) {
     use crate::hosts::tests::{connecting, hosts, progress, reference_hosts, run};
     use farhelm_proto::provisioning::{ProvisioningOperation, RunStatus, StepStatus};
-    let reason = "remote setup, Update and uninstall are not supported on a Mac with the Farhelm desktop app installed; update Farhelm from the desktop app on that Mac";
+    let reason = "Farhelm can't update that Mac remotely because the Farhelm desktop app is installed. Open Farhelm on that Mac to start or update it.";
     let mut listed = reference_hosts();
     listed[1].state = connecting(1, None);
     let mut update = run(2, ProvisioningOperation::Update, RunStatus::Failed);
@@ -911,7 +911,13 @@ pub(super) fn host_mac_update_app_refusal_setup(state: &SceneState, _: &mut Wind
     .map(|name| crate::hosts::progress::tests::step(name, StepStatus::Pending))
     .into();
     update.message = Some(reason.to_owned());
-    hosts_panel_scene_with(state, vec![hosts(&listed), progress(&[update])], true, cx);
+    // Leave the diagnosis below all six steps in the captured viewport.
+    hosts_panel_scene_with(
+        state,
+        vec![hosts(&listed[1..2]), progress(&[update])],
+        true,
+        cx,
+    );
 }
 
 /// `dev@new-box`'s setup at its third of eight steps, for the progress card scenes: the reference screens' new host and

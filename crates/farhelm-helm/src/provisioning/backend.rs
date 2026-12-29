@@ -239,6 +239,9 @@ pub(crate) struct Reach {
 pub(crate) enum ReachOutcome {
     Supported(Reach),
     Manual(String),
+    /// The desktop app owns startup. Only the caller knows which
+    /// operation to explain and which alternative is available.
+    MacDesktopApp,
 }
 
 /// What [`ProvisioningBackend::inspect_uninstall`] found on the host.
@@ -5098,7 +5101,7 @@ pub(super) fn parse_macos_reach_output(output: &[u8]) -> Result<ReachOutcome, Ba
         return Err(malformed());
     }
     if text[5] == "installed" {
-        return Ok(ReachOutcome::Manual("remote setup, Update and uninstall are not supported on a Mac with the Farhelm desktop app installed; update Farhelm from the desktop app on that Mac".into()));
+        return Ok(ReachOutcome::MacDesktopApp);
     }
     if !matches!(text[2], "arm64" | "aarch64") {
         return Ok(ReachOutcome::Manual(format!(
@@ -5169,10 +5172,14 @@ mod macos_reach_tests {
     /// a desktop-app owner toward starting a competing supervisor by hand.
     #[test]
     fn mac_reach_refuses_intel_missing_commands_and_desktop_ownership() {
+        assert!(matches!(
+            parse_macos_reach_output(&record("/Users/host", "arm64", "501", "", "installed"))
+                .unwrap(),
+            ReachOutcome::MacDesktopApp
+        ));
         for (arch, missing, desktop, expected) in [
             ("x86_64", "", "", "no payload"),
             ("arm64", "sha256sum", "", "sha256sum"),
-            ("arm64", "", "installed", "desktop app"),
         ] {
             let ReachOutcome::Manual(reason) =
                 parse_macos_reach_output(&record("/Users/host", arch, "501", missing, desktop))

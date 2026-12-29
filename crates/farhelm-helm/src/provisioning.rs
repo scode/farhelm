@@ -7839,6 +7839,12 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let backend = FakeBackend::absent(root.path().into());
         let service = service(&harness, backend.clone(), root.path());
+        let reason = refusal_text(service.plan_uninstall(retired).await.unwrap_err());
+        assert!(
+            reason.contains("Choose Retry")
+                && reason.ends_with(super::uninstall_refusal::REMOVE_INSTEAD),
+            "{reason}"
+        );
         let before = harness.manager.nudge_revision(waiting);
         for host in [waiting, retired] {
             report_supervisor_owner(&backend, root.path(), None);
@@ -8214,6 +8220,7 @@ mod tests {
         };
         let update = service.start_update(host, request).await.unwrap();
         payloads.downloading(2).await;
+        let desktop = matches!(current, ReachOutcome::MacDesktopApp);
         let only_facts_changed = matches!(current, ReachOutcome::Supported(_));
         *backend.reach.lock().unwrap() = current;
         payloads.release();
@@ -8225,6 +8232,18 @@ mod tests {
             assert_eq!(view.status, RunStatus::Failed, "{expected}");
             let message = view.message.unwrap();
             assert!(message.contains(expected), "{expected}: {message}");
+            if desktop {
+                assert_eq!(
+                    message,
+                    super::service::mac_app_refusal(view.operation.unwrap())
+                );
+                assert!(message.contains("Open Farhelm on that Mac"));
+                assert!(
+                    view.steps
+                        .iter()
+                        .all(|step| step.status == StepStatus::Pending)
+                );
+            }
             assert!(
                 !only_facts_changed || message.contains(remedy),
                 "{remedy}: {message}"
@@ -8246,8 +8265,8 @@ mod tests {
             distro_id: "macOS".into(),
             launchd_domain: Some("user/501".into()),
         };
-        let app = "Farhelm desktop app is installed";
-        assert_confirmation_refuses(reach.clone(), ReachOutcome::Manual(app.into()), app).await;
+        let app = "Farhelm desktop app";
+        assert_confirmation_refuses(reach.clone(), ReachOutcome::MacDesktopApp, app).await;
         let other_user = Reach {
             launchd_domain: Some("user/502".into()),
             ..reach.clone()
@@ -10560,7 +10579,8 @@ master.touch()
 
     /// A disconnected retry may already have removed the service. A failed
     /// probe or inspection must still explain the shell problem, even when
-    /// there is no text to quote. Neither failure can authorize removal.
+    /// there is no text to quote. Ordinary connection failures retain the
+    /// diagnostic and Remove advice. Neither failure can authorize removal.
     #[farhelm_testtrace::test]
     async fn offline_uninstall_keeps_startup_failures_at_probe_and_inspection() {
         let (builder, host) = FleetBuilder::new()
@@ -10580,6 +10600,24 @@ master.touch()
         let root = tempfile::tempdir().unwrap();
         let backend = FakeBackend::absent(root.path().to_path_buf());
         let service = service(&harness, backend.clone(), root.path());
+        for at_probe in [true, false] {
+            let failure = BackendFailure::new("SSH failed", "network unreachable");
+            if at_probe {
+                *backend.probe.lock().unwrap() = Some(Err(failure));
+            } else {
+                *backend.probe.lock().unwrap() = Some(Ok(ProbeObservation::Absent));
+                *backend.inspect_failure.lock().unwrap() = Some(failure);
+            }
+            let error = service.plan_uninstall(host).await.unwrap_err();
+            let Some(ProvisioningRequestError::Refused(message)) = error.downcast_ref() else {
+                panic!("expected plain refusal: {error}");
+            };
+            assert!(
+                message.contains("network unreachable")
+                    && message.ends_with(super::uninstall_refusal::REMOVE_INSTEAD),
+                "{message}"
+            );
+        }
         for at_probe in [true, false] {
             let failure = uninstall_startup_failure(root.path(), at_probe).await;
             if at_probe {
@@ -10648,6 +10686,48 @@ master.touch()
                 .unwrap()
                 .iter()
                 .any(|row| row.id == host)
+        );
+    }
+
+    /// A stopped service still needs a connection for Uninstall. When the
+    /// registered program is a bare name, Update can't start that service
+    /// (R-NH767). Point to starting it on the host and keep Remove available.
+    #[farhelm_testtrace::test]
+    async fn uninstall_does_not_suggest_update_for_a_bare_program_name() {
+        let (builder, host) = FleetBuilder::new()
+            .await
+            .ssh_at(
+                "down.example",
+                Some("fh"),
+                None,
+                HostScript {
+                    reachable: false,
+                    ..HostScript::default()
+                },
+            )
+            .await;
+        let harness = builder.start().await;
+        harness
+            .await_state(host, |state| !state.is_connected())
+            .await;
+        let row = stored_row(&harness.store, host).await;
+        assert_eq!(row.remote_farhelm.as_deref(), Some("fh"));
+        let root = tempfile::tempdir().unwrap();
+        let backend = FakeBackend::absent(root.path().to_path_buf());
+        *backend.unit_state.lock().unwrap() = "inactive".into();
+        let service = service(&harness, backend, root.path());
+        let stopped = refusal_text(service.plan_uninstall(host).await.unwrap_err());
+        for words in [
+            "service isn't running",
+            "Start the service on the host",
+            "Uninstall again",
+            super::uninstall_refusal::REMOVE_INSTEAD,
+        ] {
+            assert!(stopped.contains(words), "{stopped}");
+        }
+        assert!(
+            !stopped.contains("Update") && !stopped.contains("Re-run"),
+            "{stopped}"
         );
     }
 
@@ -11861,7 +11941,8 @@ if gate.exists():
     /// would strand a half-removed host.
     ///
     /// Spec: an unconnected host whose unit file is still there is refused
-    /// with a concrete instruction to reconnect it. With the unit file gone
+    /// with advice to reconnect if running, or start the stopped service
+    /// through Update or Re-run. With the unit file gone
     /// but systemd still running the unit, it is refused too, naming the
     /// unit: a failed run can leave the supervisor running past the file's
     /// removal, and a custom command name that no longer resolves makes the
@@ -11896,7 +11977,33 @@ if gate.exists():
         let service = service(&harness, backend.clone(), root.path());
 
         let refusal = refusal_text(service.plan_uninstall(host).await.unwrap_err());
-        assert!(refusal.contains("Once the host is connected"), "{refusal}");
+        use super::uninstall_refusal::REMOVE_INSTEAD;
+        let saved = backend.reach.lock().unwrap().clone();
+        *backend.reach.lock().unwrap() = ReachOutcome::MacDesktopApp;
+        let mac = refusal_text(service.plan_uninstall(host).await.unwrap_err());
+        assert!(
+            mac.contains("Uninstall Farhelm on that Mac") && mac.ends_with(REMOVE_INSTEAD),
+            "{mac}"
+        );
+        *backend.reach.lock().unwrap() = saved;
+        assert!(
+            refusal.contains("still running") && !refusal.contains("systemctl"),
+            "{refusal}"
+        );
+        assert!(refusal.ends_with(REMOVE_INSTEAD));
+
+        *backend.unit_state.lock().unwrap() = "inactive".into();
+        let stopped = refusal_text(service.plan_uninstall(host).await.unwrap_err());
+        for words in [
+            "service isn't running",
+            "Choose Update",
+            "Re-run",
+            "Uninstall again",
+            REMOVE_INSTEAD,
+        ] {
+            assert!(stopped.contains(words), "{stopped}");
+        }
+        *backend.unit_state.lock().unwrap() = "active".into();
 
         *backend.present.lock().unwrap() = Some(vec![root.path().join("lib")]);
         assert_eq!(
@@ -11905,6 +12012,10 @@ if gate.exists():
             "the fake's default unit is running, the premise of this refusal"
         );
         let running = refusal_text(service.plan_uninstall(host).await.unwrap_err());
+        assert!(
+            running.ends_with(REMOVE_INSTEAD) && running.contains("systemctl --user stop"),
+            "{running}"
+        );
         assert!(running.contains("is still running there"), "{running}");
         assert!(running.contains("farhelm-provisioning-test-"), "{running}");
         assert!(
@@ -12019,6 +12130,10 @@ if gate.exists():
 
         *backend.unit_state.lock().unwrap() = "inactive".to_string();
         let hand_started = refusal_text(service.plan_uninstall(host).await.unwrap_err());
+        assert!(
+            hand_started.contains("Stop and remove")
+                && hand_started.ends_with(super::uninstall_refusal::REMOVE_INSTEAD)
+        );
         assert!(hand_started.contains("not running under"), "{hand_started}");
         *backend.unit_state.lock().unwrap() = "active".to_string();
 
@@ -12358,7 +12473,7 @@ if gate.exists():
             assert!(!refusal.contains(&format!("{identity:?}")), "{refusal}");
         }
         assert!(refusal.contains("host list shows the recorded and reported identities"));
-        assert!(refusal.contains("remove it from the list instead"));
+        assert!(refusal.ends_with(super::uninstall_refusal::REMOVE_INSTEAD));
         assert!(!refusal.contains("identity-mismatch"), "{refusal}");
 
         register_container_on(&harness, host).await;
@@ -12544,6 +12659,10 @@ if gate.exists():
         *backend.unit_fragment.lock().unwrap() =
             Some(root.path().join("etc/farhelm-supervisor.service"));
         let foreign = refusal_text(service.plan_uninstall(host).await.unwrap_err());
+        assert!(
+            foreign.contains("Stop and remove")
+                && foreign.ends_with(super::uninstall_refusal::REMOVE_INSTEAD)
+        );
         assert!(foreign.contains("is loaded from"), "{foreign}");
 
         assert!(
@@ -14904,6 +15023,7 @@ if gate.exists():
         };
         assert_eq!(unknown.distro_id, "");
         let refusal = |record: String| match parse_reach_output(record.as_bytes()).unwrap() {
+            ReachOutcome::MacDesktopApp => panic!("Linux inspection returned desktop ownership"),
             ReachOutcome::Manual(reason) => reason,
             ReachOutcome::Supported(_) => panic!("a host this setup cannot serve was accepted"),
         };

@@ -4254,10 +4254,6 @@ consequences.
 - [`trailing-approval-line-position-ids.md`](trailing-approval-line-position-ids.md) — New screen-reader labels are
   identified by their positions. No current state mix-up demonstrated because a pending approval's text is fixed.
 
-- [`trailing-offline-uninstall-remove-advice.md`](trailing-offline-uninstall-remove-advice.md) — Users who cannot
-  reconnect are told how to stop the supervisor, but not that they can stop using the host without touching its
-  sessions.
-
 - [`trailing-stale-gpu-timestamps.md`](trailing-stale-gpu-timestamps.md) — A benchmark that continues after a GPU
   readback error can silently report counts from the wrong frames.
 

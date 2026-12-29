@@ -32,6 +32,7 @@ use super::plan::{
     ResolvedPath, UninstallFacts,
 };
 use super::setup_sign_in::SignInIntent;
+use super::uninstall_refusal::REMOVE_INSTEAD;
 use crate::manager::{ConnectionManager, HostState, PromptedSignIn, ProvisionLockGuard, peer_text};
 use crate::store::{
     DialedAs, FirstContactOutcome, HelmStore, HostId, HostKind, HostRow, HostStoreError,
@@ -1564,6 +1565,11 @@ impl ProvisioningService {
                     .map_err(anyhow::Error::new)?
                 {
                     ReachOutcome::Supported(reach) => reach,
+                    ReachOutcome::MacDesktopApp => {
+                        return Ok(ProbeResponse::Manual {
+                            reason: mac_app_refusal(ProvisioningOperation::Add),
+                        });
+                    }
                     ReachOutcome::Manual(reason) => return Ok(ProbeResponse::Manual { reason }),
                 };
                 let probe_id = uuid::Uuid::new_v4().to_string();
@@ -2321,6 +2327,12 @@ impl ProvisioningService {
             .map_err(anyhow::Error::new)?
         {
             ReachOutcome::Supported(reach) => reach,
+            ReachOutcome::MacDesktopApp => {
+                return Err(ProvisioningRequestError::Refused(mac_app_refusal(
+                    ProvisioningOperation::Update,
+                ))
+                .into());
+            }
             ReachOutcome::Manual(reason) => {
                 return Err(anyhow::Error::new(ProvisioningRequestError::Refused(
                     reason,
@@ -2734,6 +2746,19 @@ impl ProvisioningService {
             .filter(|status| status.state.is_connected())
             .and_then(|status| status.client.clone());
         let mut target = self.probe_target_for_row(row).await?;
+        // All three remote checks can lose the connection. Keep SSH
+        // startup errors typed so private output never enters the refusal.
+        let inspection_error = |failure: BackendFailure| {
+            if client.is_none() && !failure.is_startup_failure() {
+                refused(format!(
+                    "{}\n{}",
+                    failure.rendered(),
+                    super::uninstall_refusal::not_connected()
+                ))
+            } else {
+                anyhow::Error::new(failure)
+            }
+        };
         let (dialed, state_dir) = match &client {
             Some(client) => {
                 self.refuse_uninstall_of_referenced_place(host, true)
@@ -2802,11 +2827,9 @@ impl ProvisioningService {
                 if let Some(status) = &status
                     && matches!(status.state, HostState::Retired { .. })
                 {
-                    return Err(refused(
-                        "the helm's connection to this host has stopped, so uninstall cannot check \
-                         its sessions; restart the helm, then choose uninstall again"
-                            .to_string(),
-                    ));
+                    return Err(refused(format!(
+                        "Farhelm stopped trying to connect to this host, so it can't check its sessions. Choose Retry in this host's menu to reconnect, then choose Uninstall again. {REMOVE_INSTEAD}"
+                    )));
                 }
                 if let Some(status) = &status {
                     // The twin's kind says whether it has a panel uninstall
@@ -2836,9 +2859,11 @@ impl ProvisioningService {
                     expected,
                     ProvisioningOperation::Uninstall,
                 )
-                .await?;
+                .await
+                .map_err(disconnected_error)?;
                 self.sign_in_for_uninstall(&target.transport, row, expected.is_some())
-                    .await?;
+                    .await
+                    .map_err(disconnected_error)?;
                 if expected.is_some() && self.setup_sign_in.is_some() {
                     let current = self.manager.status(host);
                     // Connecting and unreachable can trade places while the setup master asks. What matters is
@@ -2861,11 +2886,8 @@ impl ProvisioningService {
                     Ok(ProbeObservation::OwnedSupervisor { owner, .. }) => {
                         return Err(refused(owner_refusal(&owner)));
                     }
-                    // A partial uninstall can already have stopped the
-                    // supervisor. Reconnecting won't fix a broken startup
-                    // file. Keep that diagnosis at both checks (R-7WGKD).
-                    Err(failure) if failure.is_startup_failure() => return Err(failure.into()),
-                    Ok(_) | Err(_) => return Err(not_connected()),
+                    Ok(_) => return Err(not_connected()),
+                    Err(failure) => return Err(inspection_error(failure)),
                 }
                 // No running supervisor to ask, so the row's registered
                 // paths stand in. Only an absolute binary path says where
@@ -2882,11 +2904,11 @@ impl ProvisioningService {
         };
         let reach = match self.backend.inspect(&target).await {
             Ok(ReachOutcome::Supported(reach)) => reach,
-            Ok(ReachOutcome::Manual(reason)) => return Err(refused(reason)),
-            Err(failure) if client.is_none() && !failure.is_startup_failure() => {
-                return Err(not_connected());
+            Ok(ReachOutcome::MacDesktopApp) => {
+                return Err(refused(mac_app_refusal(ProvisioningOperation::Uninstall)));
             }
-            Err(failure) => return Err(anyhow::Error::new(failure)),
+            Ok(ReachOutcome::Manual(reason)) => return Err(refused(reason)),
+            Err(failure) => return Err(inspection_error(failure)),
         };
         let paths = self.layout.uninstall_paths(&reach);
         let state_dir = state_dir.or_else(|| paths.state_dir_override.clone());
@@ -2918,7 +2940,7 @@ impl ProvisioningService {
                 &paths.lib_dir,
             )
             .await
-            .map_err(anyhow::Error::new)?;
+            .map_err(inspection_error)?;
         let answered = inspection
             .paths
             .len()
@@ -2971,9 +2993,6 @@ impl ProvisioningService {
         } else {
             &self.layout.unit_name
         };
-        if client.is_none() && unit_file.exists {
-            return Err(not_connected());
-        }
         // A gone unit file stops anything from starting the supervisor again,
         // but not one that is still running: a failed run can remove the file
         // and fail before stopping the supervisor, and sessions started after
@@ -2987,21 +3006,39 @@ impl ProvisioningService {
         if client.is_none() && inspection.unit_running() {
             if reach.arch.is_macos() {
                 return Err(refused(format!(
-                    "Farhelm can't uninstall while this host isn't connected: launchd job {unit} is still loaded and may have sessions Farhelm can't check. Reconnect the host, then choose uninstall again"
+                    "Farhelm can't uninstall while this host isn't connected. The launchd job {unit} is still loaded and may have sessions Farhelm can't check. Reconnect the host, then choose Uninstall again. {REMOVE_INSTEAD}"
                 )));
             }
+            // Stopping an installed service would lead straight to the
+            // stopped-service refusal below. Only a partial removal can
+            // finish without a live connection.
+            let stop = if unit_file.exists {
+                String::new()
+            } else {
+                format!(
+                    " If you can't, stop the supervisor there (systemctl --user stop {unit}) and choose Uninstall again. Stopping it may end its sessions, and the uninstall ends any that are still running."
+                )
+            };
             return Err(refused(format!(
-                "Farhelm can't uninstall from this host while it isn't connected: its supervisor \
-                 ({unit}) is still running there, so it may have sessions Farhelm can't check. \
-                 Reconnect the host, then choose uninstall again. If you can't, stop the supervisor there \
-                 (systemctl --user stop {unit}) and choose uninstall again. Stopping it may end its \
-                 sessions, and the uninstall ends any that are still running"
+                "Farhelm can't uninstall from this host while it isn't connected. Its supervisor ({unit}) is still running there, so it may have sessions Farhelm can't check. Reconnect the host, then choose Uninstall again.{stop} {REMOVE_INSTEAD}"
+            )));
+        }
+        if client.is_none() && unit_file.exists {
+            // When nothing answers, Update has only the registration to
+            // go on. A command found through PATH gives it no install path
+            // (R-NH767). The desktop-app refusal above takes precedence.
+            let remedy = if row.remote_farhelm.is_some() && dialed.is_none() {
+                "Start the service on the host and reconnect."
+            } else {
+                "Choose Update in this host's menu to start it, or Re-run if setup or Update failed."
+            };
+            return Err(refused(format!(
+                "Farhelm is installed on this host, but its service isn't running, so Farhelm can't check its sessions. {remedy} Then choose Uninstall again. {REMOVE_INSTEAD}"
             )));
         }
         if client.is_some() && !inspection.unit_running() {
             return Err(refused(format!(
-                "the supervisor this host answers with is not running under {unit}; uninstall \
-                 only removes a supervisor set up from the hosts panel"
+                "The supervisor on this host is not running under {unit}. Farhelm can only uninstall a supervisor set up from the Hosts panel. Stop and remove this supervisor directly on the host. {REMOVE_INSTEAD}"
             )));
         }
         // The "no unit file left" rule and the removal both look at the
@@ -3015,8 +3052,8 @@ impl ProvisioningService {
             && fragment.canonical != unit_file.canonical
         {
             return Err(refused(format!(
-                "{unit} on this host is loaded from {}, not from {}; uninstall only removes a unit \
-                 set up from the hosts panel",
+                "{unit} on this host is loaded from {}, not from {}. Farhelm can only uninstall a service \
+                 set up from the Hosts panel. Stop and remove the service directly on the host. {REMOVE_INSTEAD}",
                 fragment.path.display(),
                 unit_file.path.display()
             )));
@@ -3057,15 +3094,13 @@ impl ProvisioningService {
         // deleted files (R-Y1A56).
         if client.is_some() {
             let connected = state_dir.named.display();
-            let remove_instead = "To stop using this host without uninstalling, choose Remove \
-                                  in this host's menu instead.";
             match &inspection.running_state_dir {
                 Some(running) if running.canonical.as_ref() == Some(&state_dir.canonical) => {}
                 Some(running) if running.canonical.is_some() => {
                     return Err(refused(format!(
                         "The supervisor running under {unit} uses {}, but Farhelm is connected to \
                          the one using {connected}. Uninstalling would stop the wrong supervisor. \
-                         {remove_instead}",
+                         {REMOVE_INSTEAD}",
                         running.path.display()
                     )));
                 }
@@ -3074,7 +3109,7 @@ impl ProvisioningService {
                         "The supervisor running under {unit} uses {}, but Farhelm can't tell where \
                          that folder leads, so it can't confirm it is the connected supervisor \
                          (using {connected}). Fix that folder on the host, then choose Uninstall \
-                         again. {remove_instead}",
+                         again. {REMOVE_INSTEAD}",
                         running.path.display()
                     )));
                 }
@@ -3086,7 +3121,7 @@ impl ProvisioningService {
                     return Err(refused(format!(
                         "Farhelm can't tell which data folder {unit} is using, so it can't confirm \
                          it is the connected supervisor (using {connected}). Choose Uninstall again. \
-                         {remove_instead}"
+                         {REMOVE_INSTEAD}"
                     )));
                 }
             }
@@ -4116,6 +4151,9 @@ impl ProvisioningService {
         changed: &str,
     ) -> Result<(), BackendFailure> {
         match self.backend.inspect(target).await? {
+            ReachOutcome::MacDesktopApp => {
+                Err(BackendFailure::new(mac_app_refusal(plan.operation), ""))
+            }
             ReachOutcome::Manual(reason) => Err(BackendFailure::new(reason, "")),
             ReachOutcome::Supported(reach) => {
                 let service_file = self.layout.uninstall_paths(&reach).unit_path;
@@ -5230,6 +5268,32 @@ fn record_discovery(run: &mut ProvisioningView, message: String) {
             step.message = None;
         }
     }
+}
+
+/// The desktop app starts its own supervisor. Even when ownership
+/// changes during confirmation, point to the app for the requested action.
+pub(super) fn mac_app_refusal(operation: ProvisioningOperation) -> String {
+    match operation {
+        ProvisioningOperation::Add => "The Farhelm desktop app is installed on that Mac but isn't running. Open Farhelm on that Mac, then try again.".into(),
+        ProvisioningOperation::Update => "Farhelm can't update that Mac remotely because the Farhelm desktop app is installed. Open Farhelm on that Mac to start or update it.".into(),
+        ProvisioningOperation::Uninstall => format!("Farhelm can't uninstall from that Mac remotely because the Farhelm desktop app is installed. Uninstall Farhelm on that Mac. {REMOVE_INSTEAD}"),
+    }
+}
+
+/// A sign-in question must reach the client intact. Startup errors also
+/// travel separately because the app and the logs get different excerpts.
+fn disconnected_error(error: anyhow::Error) -> anyhow::Error {
+    if error.is::<super::setup_sign_in::Pending>()
+        || error
+            .downcast_ref::<BackendFailure>()
+            .is_some_and(BackendFailure::is_startup_failure)
+    {
+        return error;
+    }
+    let reason = error
+        .downcast_ref::<BackendFailure>()
+        .map_or_else(|| format!("{error:#}"), BackendFailure::rendered_for_app);
+    ProvisioningRequestError::Refused(format!("{reason}\n{REMOVE_INSTEAD}")).into()
 }
 
 const RERUN_ADVICE: &str = " Choose Re-run in this host's menu to try again.";

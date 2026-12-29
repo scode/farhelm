@@ -1303,7 +1303,10 @@ fn a_failed_or_missing_sign_in_result_still_reports_the_problem(cx: &mut TestApp
     );
     assert!(matches!(posted(cx).as_slice(), [Notice::HostCommand(_)]));
     click(cx, "hosts-panel-toggle");
-    assert_eq!(label(cx, "host-error-2").as_deref(), Some(reason));
+    assert_eq!(
+        label(cx, "host-error-2"),
+        Some(format!("{reason} {}", uninstall::REMOVE_INSTEAD))
+    );
     click(cx, "hosts-panel-toggle");
     let late = wait_for_sign_in(&mut helm, Update, cx);
     advance(cx, setup_sign_in::ABANDON_AFTER);

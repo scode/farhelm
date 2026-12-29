@@ -1052,7 +1052,8 @@ pub struct Failure {
     pub message: HostText,
     /// A grouped Stop can leave both a host-wide explanation and this session's own cleanup notice. Keep the
     /// notice (or provider error) separate so the view can isolate its text from the explanation. Restart with
-    /// uses the same isolation for the ID of a missing registration.
+    /// uses the same isolation for the ID of a missing registration. Uninstall keeps its Remove
+    /// advice here when SSH sign-in fails before the helm can supply a plan.
     pub(crate) detail: Option<HostText>,
     pub tone: Tone,
     /// A skip starts nothing. Keep its explanation beside a waiting line or host outcome
@@ -1574,6 +1575,25 @@ impl Operations {
         cx: &mut Context<Operations>,
     ) {
         self.record_line(key, work, message, None, Tone::Danger, cx);
+    }
+
+    /// Keep the host's sign-in diagnosis separate from the app's
+    /// alternative. The Hosts row isolates them when it draws the note.
+    pub(crate) fn note_uninstall_sign_in(
+        &mut self,
+        key: &OpKey,
+        reason: HostText,
+        advice: &'static str,
+        cx: &mut Context<Operations>,
+    ) {
+        self.record_line(
+            key,
+            Work::UninstallHost,
+            reason,
+            Some(HostText::from_host(advice)),
+            Tone::Danger,
+            cx,
+        );
     }
 
     /// Replace the helm's generic Restart refusal on the source session with the launcher's explanation.

@@ -350,8 +350,8 @@ linux/host-add-tensorlake-recipe-editor--dark.png c12400127bd655567ce5a2b505a47a
 linux/host-add-tensorlake-recipe-editor--light.png 41eba820a983718b501abb3e224cf0e12b97d5da
 linux/host-filter-empty--dark.png 8e10ac4c78c1be230f29f076ef516ad8044dc586
 linux/host-filter-empty--light.png d922587bdcfd480f0c26736e73533f8c830670f1
-linux/host-mac-update-app-refusal--dark.png 388b503f8bdf2dd42937acd73a77e9c95300e454
-linux/host-mac-update-app-refusal--light.png 22570389dae0b3edbe3ff29ee7e4e68134f69410
+linux/host-mac-update-app-refusal--dark.png 8a351f96e0f2232c588854eff59e22c89f253a9b
+linux/host-mac-update-app-refusal--light.png 67a4ba29f075967f8038e2c9ab9a0692bf7dfca7
 linux/host-menu--dark.png add11f7494d67abec934f0217aaec9e13e4e6d1c
 linux/host-menu--light.png fc4264e150edbdfb00a72e7bffdd00974686d804
 linux/host-progress-card--dark.png 9263ed4b44e1fcacf8a0c0365ac523519a3ac3fb

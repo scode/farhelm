@@ -83,6 +83,10 @@ impl EnvironmentPreparer for InstallerSnapshotPreparer {
             .await?
         {
             ReachOutcome::Supported(reach) => reach,
+            ReachOutcome::MacDesktopApp => anyhow::bail!(
+                "{}",
+                super::service::mac_app_refusal(ProvisioningOperation::Add)
+            ),
             ReachOutcome::Manual(reason) => anyhow::bail!("{reason}"),
         };
         let plan = self.layout.plan(

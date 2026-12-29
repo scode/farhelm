@@ -1205,16 +1205,26 @@ impl HostsPanel {
             } else {
                 palette.danger
             };
+            let mut line = diagnostic_lines(
+                HostSentence::new(SharedString::from(format!("{prefix}-{id}"))),
+                refusal.message.raw(),
+            );
+            // A failed SSH sign-in never reaches the helm's refusal dialog.
+            // Isolate its output from the app's alternative on the row.
+            if refusal.work == Work::UninstallHost
+                && let Some(advice) = &refusal.detail
+            {
+                line = line
+                    .text(crate::host_text::sentence_gap(&refusal.message))
+                    .host(advice);
+            }
             Some(
                 div()
                     .pt(px(ERROR_PAD_TOP))
                     .px(px(DETAIL_PAD_X))
                     .text_size(metrics::TEXT_SM)
                     .text_color(theme::color(ink))
-                    .child(diagnostic_lines(
-                        HostSentence::new(SharedString::from(format!("{prefix}-{id}"))),
-                        refusal.message.raw(),
-                    )),
+                    .child(line),
             )
         });
         // Keep the failure first. Even when Details is on, lengthy provisioning or tunnel reports shouldn't
