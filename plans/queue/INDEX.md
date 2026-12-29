@@ -6,7 +6,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [in-flight bcb333] `replace-readonly-prompt-box.md` — Keep a chat session's prompt box read-only while Replace is in flight, timed out, or waiting on its inline YOLO confirmation.
 - [in-flight 75d89e] `launcher-yolo-visible-before-enter.md` — Keep higher permission modes visible in the launcher's fixed footer and wait for presentation after any agent pick before Enter launches.
 - [in-flight 31080c] `stop-card-pinned-tab-summary.md` — Pin a compact live tab-closing summary directly above the answer bar on agent Stop approval cards.
-- [in-flight b1344a] `highest-triage-spec-clarifications.md` — Record ten accepted triage edge cases and rationales in the specification.
+- [complete] `highest-triage-spec-clarifications.md` — Record ten accepted triage edge cases and rationales in the specification.
 - [in-flight 7e5404] `uninstall-manual-advice.md` — Qualify Linux and Mac manual uninstall deletion advice and verify Antigravity's hook path is a real directory before naming it.
 - [in-flight 1b040b] `save-template-recreated-original.md` — Detach an open template draft as a new template once its original disappears from the catalog.
 - [in-flight c51c46] `held-click-consent-changes.md` — Ignore held mouse clicks across state changes on launcher Restart/Replace, session lifecycle controls, and Settings Custom agents Save again.
