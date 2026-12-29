@@ -14,8 +14,8 @@ use farhelm_proto::ui_channel::{Availability, KeyedEntry, Preferences};
 use gpui::{TestAppContext, VisualTestContext};
 
 use super::dispatch_tests::{
-    banner, creates, marked, note, push, templates, text, unreadable, unseen, window,
-    window_without_preferences,
+    banner, creates, marked, note, partial_applied, push, templates, text, unreadable, unseen,
+    window, window_without_preferences,
 };
 use super::rows::{self, template_query};
 use super::summary;
@@ -151,10 +151,7 @@ fn a_switcher_pick_opens_new_with_the_template_and_never_launches(cx: &mut TestA
         creates(&mut helm, cx).is_empty(),
         "partial: nothing launched"
     );
-    assert!(
-        text(cx).contains("/srv/partial"),
-        "partial: with its folder"
-    );
+    assert!(partial_applied(cx), "partial: with its folder");
     assert_eq!(
         banner(cx).as_deref(),
         Some("partial needs a few more settings before it can launch. Fill them in above.")
@@ -422,7 +419,7 @@ fn a_switcher_pick_brings_back_a_waiting_new_form(cx: &mut TestAppContext) {
         cx.update(pick);
         settle(cx);
         crate::launcher::entry_tests::assert_new_form_is_back(cx);
-        assert!(!text(cx).contains("/srv/partial"), "no template applied");
+        assert!(!partial_applied(cx), "no template applied");
         assert!(creates(&mut helm, cx).is_empty(), "nothing was launched");
         test_support::keys(cx, "escape");
     }
@@ -481,7 +478,7 @@ fn a_launch_right_after_a_pick_keeps_the_pick(cx: &mut TestAppContext) {
         Some("Not launched. Wait for the model list to load before launching")
     );
     assert!(creates(&mut helm, cx).is_empty(), "nothing was launched");
-    assert!(text(cx).contains("/srv/partial"), "the pick applied");
+    assert!(partial_applied(cx), "the pick applied");
     assert_eq!(
         banner(cx).as_deref(),
         Some("partial needs a few more settings before it can launch. Fill them in above.")

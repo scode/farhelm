@@ -1,29 +1,24 @@
 //! A template's one-line summary: what it sets, in a fixed order, as the Templates list shows it under each name.
 //!
-//! Based on the old app's `template_summary_parts` (`list/templates.rs` at reference commit `24bc0580`). The quick
-//! switcher's template section and Cmd+J list show the same summary. An unavailable permission leads the summary
-//! because the list can run out of space before it reaches the usual permissions field.
+//! The Templates dialog, quick switcher, Cmd+J and launcher search all use the same summary.
 //!
-//! The summary names the fields a template sets and says as little as it can about their values: a command or resume
-//! command is named, never shown, because it can be long; a model, a session name, custom permission words and a
-//! wrapper prefix are shown, since they are short and are what tells two templates apart. Those values are written by
-//! whoever saved the template, an agent included, so they are host-supplied text: the summary hands them back as
-//! [`Part::Host`] or [`Part::Mono`], so the line can escape them and isolate their direction from the app's words.
-//!
-//! R-FFS9P says the list summary "mentions" an initial prompt. The old app's word for it was "Initial prompt", which is
-//! what this keeps.
+//! Commands, resume commands and initial prompts (R-FFS9P) can be long, so the summary names those fields
+//! without showing their contents. Values we do show can come from an agent. Each gets its own [`Part::Host`]
+//! or [`Part::Mono`] so the line can escape it and isolate its direction from the app's words.
 //!
 //! The drawing is shared too ([`line`], and the ⚡ chord's text size, [`CHORD_TEXT`]), so that the lists show one
 //! summary the same way rather than each keeping a copy.
 
-use farhelm_proto::launcher::{LauncherKind, TemplateFields};
+use farhelm_proto::launcher::{LauncherKind, TemplateDestination, TemplateFields};
 use farhelm_proto::ui_channel::HostView;
 use farhelm_proto::{LaunchEffortValue, LaunchHarness, LaunchPermission};
 
 use gpui::{Div, ElementId, ParentElement as _, Styled as _, div};
 
+use super::apply::template_identity;
 use crate::environment_ui::{TargetRun, launch_target_runs};
 use crate::host_text::{HostSentence, HostText};
+use crate::hosts::identity::display_name;
 use crate::launcher::draft::harness_label;
 use crate::permission::words::{effort_label, guarded_mode_name, permission_display};
 
@@ -34,8 +29,7 @@ pub enum Part {
     Words(String),
     /// A value from the template or host registry, drawn as host text in the interface face.
     Host(String),
-    /// A value from the template that is shell words (custom permission flags, a wrapper prefix), drawn as host text
-    /// in the monospace face.
+    /// A folder path or shell words, drawn as host text in the monospace face.
     Mono(String),
 }
 
@@ -60,19 +54,14 @@ pub(crate) fn line(id: impl Into<ElementId>, parts: &[Part]) -> Div {
     div().min_w_0().truncate().child(sentence)
 }
 
-/// The summary of `fields`, in the old app's order: initial prompt, launch kind, agent type, model, effort,
-/// permissions, custom words, wrapper prefix, command, retired container, YOLO, resume command, placement, destination,
-/// session name. An unavailable permission comes first so the row can show it even when the rest is clipped. A
-/// template that sets nothing says "Sets nothing yet". Applying a template ignores retired workspace trust.
-/// Pass the current hosts so an alias edit changes the destination and a missing host reads as unavailable.
+/// Put an unavailable permission first, then what launches and where. In a narrow row even "Initial prompt"
+/// can push the host and folder past the ellipsis. Pass the current hosts so alias edits show up immediately.
+/// A template that sets nothing says "Sets nothing yet". Applying a template ignores retired workspace trust.
 pub fn parts(fields: &TemplateFields, hosts: &[&HostView]) -> Vec<Part> {
     let mut summary = Summary::default();
     let unavailable = unavailable_permission_label(fields.agent, fields.permissions.flatten());
     if let Some(label) = &unavailable {
         summary.words(label);
-    }
-    if fields.prompt.is_some() {
-        summary.words("Initial prompt");
     }
     if let Some(kind) = fields.kind {
         summary.words(match kind {
@@ -84,6 +73,39 @@ pub fn parts(fields: &TemplateFields, hosts: &[&HostView]) -> Vec<Part> {
         summary.field(vec![Part::Host(id.clone())]);
     } else if let Some(agent) = fields.agent {
         summary.words(harness_label(agent));
+    }
+    // launch_target also resolves old recipe-only templates, so both get the same provider wording.
+    if let Some(target) = fields.launch_target() {
+        let mut runs = vec![Part::Words("New ".to_owned())];
+        runs.extend(
+            launch_target_runs(&target, hosts)
+                .into_iter()
+                .map(|run| match run {
+                    TargetRun::Words(words) => Part::Words(words.to_owned()),
+                    TargetRun::Host(value) => Part::Host(value),
+                }),
+        );
+        summary.field(runs);
+    } else if let Some(identity) = fields.host.as_deref() {
+        // Use the same installation as template application. A retargeted row can still carry the old identity.
+        match hosts
+            .iter()
+            .find(|host| template_identity(host) == Some(identity))
+        {
+            Some(host) => summary.field(vec![Part::Host(display_name(host).raw().to_owned())]),
+            None => summary.words("Unavailable host"),
+        }
+    }
+    if let Some(destination) = &fields.destination {
+        match destination {
+            TemplateDestination::Folder(path) if path.is_empty() => summary.words("Folder"),
+            TemplateDestination::Folder(path) => summary.field(vec![Part::Mono(path.clone())]),
+            TemplateDestination::Github(repo) if repo.is_empty() => summary.words("Destination"),
+            TemplateDestination::Github(repo) => summary.field(vec![Part::Host(repo.clone())]),
+        }
+    }
+    if fields.prompt.is_some() {
+        summary.words("Initial prompt");
     }
     match &fields.model {
         Some(Some(model)) => summary.field(vec![Part::Host(model.clone())]),
@@ -137,30 +159,6 @@ pub fn parts(fields: &TemplateFields, hosts: &[&HostView]) -> Vec<Part> {
         Some(Some(_)) => summary.words("Resume command"),
         Some(None) => summary.words("Resume default"),
         None => {}
-    }
-    // Resolve names and provider wording together in environment_ui (R-48XTJ, R-C2J4H).
-    if let Some(target) = &fields.target {
-        let mut runs = vec![Part::Words("New ".to_owned())];
-        runs.extend(
-            launch_target_runs(target, hosts)
-                .into_iter()
-                .map(|run| match run {
-                    TargetRun::Words(words) => Part::Words(words.to_owned()),
-                    TargetRun::Host(value) => Part::Host(value),
-                }),
-        );
-        summary.field(runs);
-    }
-    if let Some(recipe) = &fields.recipe {
-        summary.field(vec![
-            Part::Words("New sandbox · ".to_owned()),
-            Part::Host(recipe.clone()),
-        ]);
-    } else if fields.host.is_some() {
-        summary.words("Host");
-    }
-    if fields.destination.is_some() {
-        summary.words("Destination");
     }
     if let Some(name) = &fields.name {
         summary.field(vec![

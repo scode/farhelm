@@ -1267,13 +1267,21 @@ fn the_escaped_line_follows_a_pushed_title(cx: &mut TestAppContext) {
 }
 
 /// R-HT9A2 and R-NNG26: the escaped line appears only when escaping changes the title, so an ordinary rename keeps
-/// the bare field and footer with no body (the layout the dialog had before). Specified: with a's title "old", the
-/// shortcut opens Rename with no current-title line and no body.
+/// the bare field and footer with no body. The shortcut can also rename an old session,
+/// so it must keep Rename's labels and never announce that a session just started.
 #[gpui::test]
 fn an_ordinary_title_gets_no_escaped_line_or_body(cx: &mut TestAppContext) {
     let (_helm, cx) = open_main(cx, fleet("old"));
     keys(cx, RENAME);
     assert_eq!(field(cx), "old", "the premise: Rename is open on a");
+    for (id, label) in [
+        ("rename", "Rename session"),
+        ("rename-footer-note", "Rename session"),
+        ("rename-close", "Close rename"),
+    ] {
+        assert_eq!(test_support::label(cx, id).as_deref(), Some(label), "{id}");
+    }
+    assert!(node(&frame(cx), "rename-naming-help").is_none());
     assert!(node(&frame(cx), "rename-current-title").is_none());
     assert!(cx.debug_bounds("rename-body").is_none(), "no body");
 }

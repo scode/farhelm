@@ -13,7 +13,7 @@
 - [Host setup and connections](#host-setup-and-connections) (28)
 - [Installation and updates](#installation-and-updates) (7)
 - [Keyboard and accessibility](#keyboard-and-accessibility) (6)
-- [Launch templates](#launch-templates) (11)
+- [Launch templates](#launch-templates) (9)
 - [Launcher](#launcher) (33)
 - [Notifications and feedback](#notifications-and-feedback) (2)
 - [Prompts and forms](#prompts-and-forms) (14)
@@ -478,14 +478,6 @@
 - [`unassigned-template-key-not-named.md`](unassigned-template-key-not-named.md) — Pressing a number key with no
   template opens Templates with a line that reads like a tip, and a sequence with an unassigned key is refused, neither
   saying which key had no template.
-
-- [`template-summary-hides-host-and-folder.md`](template-summary-hides-host-and-folder.md) — Template lists describe a
-  template's host, folder and command only as "Host", "Destination" and "Command", so per-project templates look alike
-  and the user cannot see where one will start.
-
-- [`quick-launch-naming-dialog-unexplained.md`](quick-launch-naming-dialog-unexplained.md) — After a quick launch a
-  dialog headed only "Rename session" takes the keyboard, so a user who starts typing the first message names the
-  session with it and the agent receives nothing.
 
 - [`template-refusals-garbled-and-unnamed.md`](template-refusals-garbled-and-unnamed.md) — When a template cannot be
   applied, the message is often broken English with internal words ("its YOLO answer custom agents always run in YOLO

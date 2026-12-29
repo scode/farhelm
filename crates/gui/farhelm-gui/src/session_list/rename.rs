@@ -60,7 +60,8 @@
 //!
 //! **Naming mode.** A quick launch whose success opened its new session, New never having been shown, opens this editor
 //! over it to name it ([`open_naming`]; R-29D8Z: the naming dialog is the rename editor in naming mode, "without
-//! holding up agent startup"). Only that mode starts with the whole name selected, so typing replaces it, and treats a
+//! holding up agent startup"). Its header explains that naming is optional and where to turn off the prompt,
+//! even before the row arrives. Only that mode starts with the whole name selected, so typing replaces it, and treats a
 //! save of the name the session has now as keeping it, closing with no request: the user who presses Enter on the
 //! created name accepted it, and ordinary Rename sends even an unchanged title so the supervisor judges it. The new
 //! session's agent may already be renaming it by then, so a title pushed while the whole name is selected is selected
@@ -80,8 +81,8 @@ use farhelm_proto::session_requests::UpdateSessionGroup;
 use farhelm_proto::ui_channel::{Availability, Collection, SessionRow};
 use gpui::{
     AnyElement, AnyWindowHandle, App, AppContext as _, ClickEvent, Context, Entity, FocusHandle,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render, Styled as _, Subscription,
-    WeakEntity, Window, div, px,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render,
+    StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window, div, px,
 };
 
 use crate::assets::{Icon, TERMINAL_FONT};
@@ -713,8 +714,12 @@ impl Render for RenameEditor {
         let discards = !busy && self.title.draft().is_touched();
         let weak = cx.weak_entity();
         let (heading, field, help, unavailable) = match self.subject {
-            Subject::Session { .. } => (
-                "Rename session",
+            Subject::Session { naming, .. } => (
+                if naming {
+                    "Name new session"
+                } else {
+                    "Rename session"
+                },
                 "New session title",
                 "New title for this session. Press Enter to save.",
                 "This session is no longer available. You can copy your text or cancel.",
@@ -736,11 +741,21 @@ impl Render for RenameEditor {
                 },
             ),
         };
-        // The buttons' words follow what is being named: a group has a name, not a title, and a new group is created,
-        // so Save says Create and Cancel says nothing is made.
+        // In naming mode the user never asked to rename anything. Either way
+        // out needs to make clear that Cancel applies only to the name.
+        // A new group, by contrast, exists only after Create, so Cancel says nothing is made.
+        let dismiss_naming = "Close without renaming or stopping the session";
         let (save_label, save_help, cancel_help, close_label, close_help, body_label) =
             match self.subject {
-                Subject::Session { .. } => (
+                Subject::Session { naming: true, .. } => (
+                    "Save",
+                    "Save the new title",
+                    dismiss_naming,
+                    "Close naming",
+                    dismiss_naming,
+                    "Rename details",
+                ),
+                Subject::Session { naming: false, .. } => (
                     "Save",
                     "Save the new title",
                     "Cancel: keep the current title",
@@ -808,8 +823,32 @@ impl Render for RenameEditor {
         } else {
             field
         };
-        // The notices remain in the frame's scrolling body, independently of the field at the top.
+        // A quick launch can beat its row into the store (R-4THBT). Only the context
+        // has to wait. Keep the explanation in the header so it adds no body stop.
         let context = session_context(&self.subject, palette, cx);
+        let detail = if self.subject.naming_session() {
+            let explanation = "Session started. Type a name or choose Cancel to keep the current one. \
+                To skip this prompt, turn off “Name sessions on quick launch” in Settings → Sessions.";
+            Some(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.))
+                    .child(
+                        div()
+                            .id("rename-naming-help")
+                            .role(Role::Label)
+                            .aria_label(explanation)
+                            .text_size(metrics::TEXT_SM)
+                            .text_color(theme::color(palette.fg_1))
+                            .child(explanation),
+                    )
+                    .children(context)
+                    .into_any_element(),
+            )
+        } else {
+            context
+        };
         // A save that never went out is news about the draft on screen, so it goes before the last one's refusal. It
         // says to try again, which it can't while Save is unavailable.
         let busy_line = (self.busy && !self.unavailable).then(|| {
@@ -911,7 +950,7 @@ impl Render for RenameEditor {
         .on_click(on_editor(weak.clone(), RenameEditor::save));
         let frame = DialogFrame::new("rename", heading, body, vec![cancel, save])
             .width(px(440.))
-            .heading_control(field, context, None)
+            .heading_control(field, detail, None)
             .close_first_in_control_header()
             .note(heading)
             .close(

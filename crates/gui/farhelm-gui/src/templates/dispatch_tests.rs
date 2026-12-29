@@ -332,6 +332,12 @@ pub(super) fn number_key(cx: &mut VisualTestContext, digit: u8) {
     keys(cx, &chord);
 }
 
+/// The list already shows the folder before the user picks the template. Only the open draft
+/// distinguishes a pending or refused pick from one that actually changed the launch.
+pub(super) fn partial_applied(cx: &mut VisualTestContext) -> bool {
+    launcher::view_tests::shown_draft(cx).folder.value() == "/srv/partial"
+}
+
 /// Every line of text the frame painted, joined with single spaces.
 pub(super) fn text(cx: &mut VisualTestContext) -> String {
     painted(&frame(cx)).join(" ")
@@ -491,10 +497,7 @@ fn an_incomplete_mark_opens_new_with_its_choices_and_banner(cx: &mut TestAppCont
     let (mut helm, cx) = window(cx, Some("partial"));
     chord(cx);
     assert!(creates(&mut helm, cx).is_empty(), "nothing was launched");
-    assert!(
-        text(cx).contains("/srv/partial"),
-        "New, with the template applied"
-    );
+    assert!(partial_applied(cx), "New, with the template applied");
     assert_eq!(
         banner(cx).as_deref(),
         Some("partial needs a few more settings before it can launch. Fill them in above.")
@@ -1240,7 +1243,7 @@ fn a_press_brings_back_a_waiting_new_form(cx: &mut TestAppContext) {
         chord(cx);
         assert!(creates(&mut helm, cx).is_empty(), "nothing was launched");
         launcher::entry_tests::assert_new_form_is_back(cx);
-        assert!(!text(cx).contains("/srv/partial"), "no template applied");
+        assert!(!partial_applied(cx), "no template applied");
         assert!(!hosts_panel(cx), "the panel went");
         keys(cx, "escape");
     }
@@ -1393,7 +1396,7 @@ fn a_sequence_that_cannot_launch_opens_new(cx: &mut TestAppContext) {
         "partial: nothing launched"
     );
     assert!(
-        text(cx).contains("/srv/partial"),
+        partial_applied(cx),
         "partial: New with the template applied"
     );
     assert_eq!(
@@ -1402,7 +1405,7 @@ fn a_sequence_that_cannot_launch_opens_new(cx: &mut TestAppContext) {
     );
     test_support::advance(cx, BANNER_SHOWS_FOR);
     assert_eq!(banner(cx), None, "the banner went on its own");
-    assert!(text(cx).contains("/srv/partial"), "and New stayed");
+    assert!(partial_applied(cx), "and New stayed");
     keys(cx, "escape");
     assert!(!any_open(cx), "the premise: New closed");
 
@@ -1767,10 +1770,7 @@ fn a_quick_launch_from_the_page_leaves_the_hosts_panel(cx: &mut TestAppContext) 
         creates(&mut helm, cx).is_empty(),
         "the premise: nothing launched"
     );
-    assert!(
-        text(cx).contains("/srv/partial"),
-        "the premise: New with partial"
-    );
+    assert!(partial_applied(cx), "the premise: New with partial");
     assert!(!hosts_panel(cx), "number key: the panel went");
     keys(cx, "escape");
 
@@ -1800,7 +1800,7 @@ fn presses_apply_to_the_open_launcher_in_order(cx: &mut TestAppContext) {
     let (mut helm, cx) = window(cx, Some("partial"));
     open_new(&mut helm, cx);
     chord(cx);
-    assert!(text(cx).contains("/srv/partial"), "partial applied");
+    assert!(partial_applied(cx), "partial applied");
     assert_eq!((banner(cx), note(cx)), (None, None), "and said nothing");
 
     push(&mut helm, cx, marked(Some("nowhere")));
@@ -1811,7 +1811,7 @@ fn presses_apply_to_the_open_launcher_in_order(cx: &mut TestAppContext) {
         "{shown:?}"
     );
     assert!(
-        text(cx).contains("/srv/partial"),
+        partial_applied(cx),
         "the refused press left partial's folder"
     );
     assert_nothing_of_nowhere_applied(cx);
@@ -1942,16 +1942,13 @@ fn a_press_waits_for_the_open_launchers_catalog(cx: &mut TestAppContext) {
     );
     settle(cx);
     chord(cx);
-    assert!(
-        !text(cx).contains("/srv/partial"),
-        "nothing applied before the catalog"
-    );
+    assert!(!partial_applied(cx), "nothing applied before the catalog");
     assert!(
         creates(&mut helm, cx).is_empty(),
         "answering the read sent no create"
     );
     assert!(
-        text(cx).contains("/srv/partial"),
+        partial_applied(cx),
         "the press applied once the catalog answered"
     );
 }
@@ -2042,7 +2039,7 @@ fn a_sequence_in_the_launcher_applies_or_refuses_there(cx: &mut TestAppContext) 
     keys(cx, SEQUENCE_PREFIX_CHORD);
     assert!(text(cx).contains("Apply sequence:"), "the launcher's pill");
     keys(cx, "p a r t i a l enter");
-    assert!(text(cx).contains("/srv/partial"), "partial applied");
+    assert!(partial_applied(cx), "partial applied");
     assert!(creates(&mut helm, cx).is_empty(), "nothing was launched");
 
     keys(cx, &format!("{SEQUENCE_PREFIX_CHORD} z z z enter"));
@@ -2055,10 +2052,7 @@ fn a_sequence_in_the_launcher_applies_or_refuses_there(cx: &mut TestAppContext) 
         !text(cx).contains("Assign a number shortcut"),
         "Templates did not open"
     );
-    assert!(
-        text(cx).contains("/srv/partial"),
-        "the refusals changed nothing"
-    );
+    assert!(partial_applied(cx), "the refusals changed nothing");
 }
 
 /// The mirror of the case above: a refusal is about the press it answered, and a later press of Launch must say its own
@@ -2150,7 +2144,7 @@ fn launch_waits_for_a_picked_template(cx: &mut TestAppContext) {
         open_complete_draft(cx);
         chord(cx);
         assert!(
-            !text(cx).contains("/srv/partial"),
+            !partial_applied(cx),
             "the premise: the press waits for the catalog"
         );
         test_support::click(cx, "launcher-launch");
@@ -2170,7 +2164,7 @@ fn launch_waits_for_a_picked_template(cx: &mut TestAppContext) {
             helm.reply(command.id, 200, None);
         }
         settle(cx);
-        assert!(text(cx).contains("/srv/partial"), "the template applied");
+        assert!(partial_applied(cx), "the template applied");
         assert_eq!(refusal(cx), None, "the reason went with its cause");
         test_support::click(cx, "launcher-launch");
         let sent = creates(&mut helm, cx);
@@ -2255,7 +2249,7 @@ fn a_model_typed_before_a_waiting_pick_keeps_the_template(cx: &mut TestAppContex
         launcher::view_tests::draft(cx).agent.model.as_deref(),
         Some("my-model")
     );
-    assert!(text(cx).contains("/srv/partial"), "the template applied");
+    assert!(partial_applied(cx), "the template applied");
 }
 
 /// Launch without, the one-off answer to the Restart setup question, is a press of Launch, so it must not swallow the
@@ -2293,7 +2287,7 @@ fn launch_without_says_that_a_template_still_waits(cx: &mut TestAppContext) {
     launcher::view_tests::click_in_body(cx, "launcher-catalog-retry");
     chord(cx);
     assert!(
-        !text(cx).contains("/srv/partial"),
+        !partial_applied(cx),
         "the premise: the press waits for the catalog"
     );
     test_support::click(cx, "prompt-alternative-1");
@@ -2368,10 +2362,10 @@ fn an_edit_drops_a_waiting_template_and_says_so(cx: &mut TestAppContext) {
 
     assert!(creates(&mut helm, cx).is_empty(), "nothing was launched");
     assert_eq!(launcher::view_tests::draft(cx).name.value(), "mine");
-    assert!(!text(cx).contains("/srv/partial"), "nothing was applied");
+    assert!(!partial_applied(cx), "nothing was applied");
     assert_eq!(note(cx).as_deref(), Some(DROPPED), "the line stays");
     chord(cx);
-    assert!(text(cx).contains("/srv/partial"), "a later pick applies");
+    assert!(partial_applied(cx), "a later pick applies");
     assert_eq!(note(cx), None);
 }
 
@@ -2387,7 +2381,7 @@ fn an_identical_paste_drops_a_waiting_template(cx: &mut TestAppContext) {
     assert_eq!(launcher::view_tests::draft(cx).name.value(), "\u{200b}");
     chord(cx);
     assert_eq!(note(cx), None);
-    assert!(!text(cx).contains("/srv/partial"));
+    assert!(!partial_applied(cx));
     cx.update(|window, cx| {
         window.dispatch_action(crate::components::EditCommand::SelectAll.action(), cx)
     });
@@ -2457,10 +2451,7 @@ fn a_second_pick_that_settles_the_model_keeps_the_first(cx: &mut TestAppContext)
         note(cx).is_some_and(|shown| shown.contains("nowhere")),
         "the premise: the second pick was refused by itself"
     );
-    assert!(
-        text(cx).contains("/srv/partial"),
-        "the first pick was applied"
-    );
+    assert!(partial_applied(cx), "the first pick was applied");
 }
 
 /// A choice button reports every press, one on the value already shown included. That changes nothing, so it must not
@@ -2484,7 +2475,7 @@ fn enter_on_the_choice_already_made_keeps_a_waiting_template(cx: &mut TestAppCon
     assert_eq!(note(cx), None, "nothing was dropped");
     assert_eq!(refusal(cx).as_deref(), Some(WAIT_TO_LAUNCH));
     assert!(creates(&mut helm, cx).is_empty(), "nothing was launched");
-    assert!(text(cx).contains("/srv/partial"), "the template applied");
+    assert!(partial_applied(cx), "the template applied");
 }
 
 /// Accepting a typed name again marks its text as loaded, so a literal code in it stays text until the next edit
@@ -2513,7 +2504,7 @@ fn taking_the_typed_name_again_keeps_a_waiting_template(cx: &mut TestAppContext)
     );
     assert_eq!(note(cx), None, "nothing was dropped");
     assert!(creates(&mut helm, cx).is_empty(), "nothing was launched");
-    assert!(text(cx).contains("/srv/partial"), "the template applied");
+    assert!(partial_applied(cx), "the template applied");
 }
 
 /// Farhelm changes the draft too while a template waits: New's folder is filled in when the host's launch history
@@ -2573,7 +2564,7 @@ fn a_folder_filled_in_during_the_wait_keeps_a_waiting_template(cx: &mut TestAppC
     assert_eq!(note(cx), None, "nothing was dropped");
     assert_eq!(refusal(cx).as_deref(), Some(WAIT_TO_LAUNCH));
     assert!(creates(&mut helm, cx).is_empty(), "nothing was launched");
-    assert!(text(cx).contains("/srv/partial"), "the template applied");
+    assert!(partial_applied(cx), "the template applied");
 }
 
 /// Text in the model field changes the draft only once it is applied, so a template applied first would replace the
@@ -3050,10 +3041,7 @@ fn launch_without_waits_until_a_dropped_template_was_shown(cx: &mut TestAppConte
     // Also brings the permission buttons into view, for the click below.
     launcher::view_tests::click_in_body(cx, "launcher-permissions-YOLO");
     chord(cx);
-    assert!(
-        !text(cx).contains("/srv/partial"),
-        "the premise: the template waits"
-    );
+    assert!(!partial_applied(cx), "the premise: the template waits");
     test_support::show_next_frame(cx);
     let guarded = test_support::center(cx, "launcher-permissions-Guarded");
     let answer = test_support::center(cx, ANSWER);
@@ -4381,10 +4369,7 @@ fn a_partial_number_key_opens_new_with_the_prefix_banner_for_six_seconds(cx: &mu
     assert!(!any_open(cx), "the premise: the catalog read is still out");
     // This answers the catalog read, the templates apply, and the banner's six seconds start now.
     assert!(creates(&mut helm, cx).is_empty(), "nothing was launched");
-    assert!(
-        text(cx).contains("/srv/partial"),
-        "New, with the template applied"
-    );
+    assert!(partial_applied(cx), "New, with the template applied");
     let expected = format!(
         "partial can't launch on its own. Fill in the remaining fields above, or press {SEQUENCE_PREFIX_NAME} to \
          combine it with other templates."
@@ -4397,10 +4382,7 @@ fn a_partial_number_key_opens_new_with_the_prefix_banner_for_six_seconds(cx: &mu
     );
     test_support::advance(cx, Duration::from_millis(100));
     assert_eq!(banner(cx), None, "and gone at six");
-    assert!(
-        text(cx).contains("/srv/partial"),
-        "New stayed, with its draft"
-    );
+    assert!(partial_applied(cx), "New stayed, with its draft");
 }
 
 /// The rest of the old "model-only number key opens New with a temporary composition explanation". R-S53ZM has the
@@ -4446,14 +4428,14 @@ fn number_keys_apply_to_the_open_launcher(cx: &mut TestAppContext) {
     );
     open_new(&mut helm, cx);
     number_key(cx, 1);
-    assert!(text(cx).contains("/srv/partial"), "partial applied");
+    assert!(partial_applied(cx), "partial applied");
     assert_eq!((banner(cx), note(cx)), (None, None), "and said nothing");
 
     number_key(cx, 2);
     let shown = note(cx).expect("nowhere refused");
     assert!(shown.contains("nowhere"), "{shown:?}");
     assert!(
-        text(cx).contains("/srv/partial"),
+        partial_applied(cx),
         "the refused press left partial's folder"
     );
     assert_nothing_of_nowhere_applied(cx);
@@ -4490,7 +4472,7 @@ fn template_shortcuts_change_nothing_while_save_as_template_is_open(cx: &mut Tes
     chord(cx);
     number_key(cx, 1);
     assert!(creates(&mut helm, cx).is_empty(), "nothing was sent");
-    assert!(!text(cx).contains("/srv/partial"), "the draft is unchanged");
+    assert!(!partial_applied(cx), "the draft is unchanged");
     push(
         &mut helm,
         cx,
@@ -4544,7 +4526,7 @@ fn save_as_template_waits_for_a_picked_template(cx: &mut TestAppContext) {
         assert!(!panel_open(cx), "{template}: no panel over a waiting press");
         assert!(text(cx).contains(WAIT_TO_SAVE), "{template}: it says why");
         assert!(creates(&mut helm, cx).is_empty(), "nothing was sent");
-        assert_eq!(text(cx).contains("/srv/partial"), applied, "{template}");
+        assert_eq!(partial_applied(cx), applied, "{template}");
         assert!(
             !text(cx).contains(WAIT_TO_SAVE),
             "{template}: the wait is over"
@@ -4668,10 +4650,7 @@ fn unreadable_bindings_refuse_a_press_in_the_launcher(cx: &mut TestAppContext) {
             Some("Couldn't load templates: database is locked"),
             "{what}"
         );
-        assert!(
-            !text(cx).contains("/srv/partial"),
-            "{what}: the draft is unchanged"
-        );
+        assert!(!partial_applied(cx), "{what}: the draft is unchanged");
         assert!(
             creates(&mut helm, cx).is_empty(),
             "{what}: nothing was launched"
