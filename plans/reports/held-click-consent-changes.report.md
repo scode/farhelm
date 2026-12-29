@@ -63,3 +63,74 @@ Independent Opus reviews covered each PR. Review caught the missed Delete click.
 question's own button fixed it without swallowing the click on Delete. The combined spec review found the restart after
 a refusal cleared. A fresh delta review verified the correction at 418875f57285. Skipped wording review because no
 in-app text changed.
+
+### Landing
+
+If what a button would do changes while you hold the mouse down on it, letting go now does nothing, and you have to
+click again. This covers the buttons and menus for a single session, Restart with…, Replace with… and the custom agent
+form in Settings.
+
+One case still goes through, as the report explains. If Replace with… already warned that open tabs will close, another
+tab opening while you hold the button doesn't stop the click, and that tab closes too.
+
+This landed in the same round as launcher-yolo-visible-before-enter, stop-card-pinned-tab-summary,
+resize-scrollback-surplus and ctrl-c-cancel-turn-commands. One of them, launcher-yolo-visible-before-enter, also makes
+Launch wait, until a newly selected tab or a higher permission mode has appeared on screen. A click now has to pass both
+checks, and neither weakens the other. Since the work began, main had gained clarified documentation, safer uninstall
+advice, and a fix to the template editor. None of that affects this plan.
+
+Two independent reviewers checked the whole change again because it is about confirming actions that stop or delete
+work. A third compared it with the other plans and everything main had gained. None of them found anything to fix, and
+the code landed as delivered.
+
+The reviewers noted two limits:
+
+- The session header and menus check everything about the session, not only the button you hold. If another launch
+  finishes while you hold Delete, Farhelm ignores that click although Delete itself didn't change. I left this alone
+  because it costs one extra click, and avoiding it would need a separate check for every button.
+- Buttons that act on several marked sessions at once, and some buttons on the Hosts, Trash and settings transfer pages,
+  still use the older check. If what they would do changes while you hold the mouse down, and the new state is on screen
+  before you let go, the click goes through with the new state. For example, holding Remove on an SSH host while a
+  "don't ask again" choice from an earlier removal is being saved can remove that host without asking. I left these
+  alone because the plan covered only the four reported cases and single sessions. The Hosts cases are already in the
+  review feedback queue. The marked-session buttons are not, so they would be a new follow-up if you want the same
+  protection there.
+
+**Run at landing.** I ran the tests and the lint on all five plans together, on Linux cloud machines because the test
+worker couldn't be reached. After that I only corrected two code comments and removed a fixed item from the review
+feedback queue, all in resize-scrollback-surplus, so the results still apply. The source checks ran on the final
+version.
+
+- All 7,734 unit tests of the desktop app passed (`24523221-254c-4429-92d2-688c354a6645`). Another 28 aren't part of a
+  normal run and were left out.
+- The full screenshot comparison matched (`09c7e56d-1618-4810-bea9-cf12e6e3e29f`).
+- All 3,093 supervisor unit tests passed, with 12 left out of a normal run (`fcb6f243-c7ab-40ec-b47f-3196eb5b8869`).
+- The terminal tests passed: 138 for Farhelm's terminal code, with 22 left out of a normal run
+  (`253ab7ee-0483-4188-9bf0-a84306c29d24`), 168 for the bundled terminal library
+  (`d4374c2a-3bc7-4681-ae84-00c193c7f88b`), and 3 that test that library together with its bundled parser
+  (`48f8c757-2e11-459f-a804-e20f993e6865`).
+- The 98 checks of the script that drives the app for testing passed (`0561e986-6c38-4017-a4ba-73dc3f7858b1`).
+- The lint passed for the desktop app and the terminal code, and I allowed three kinds of warning that main already had,
+  because fixing them means changing code these plans don't touch.
+- The specification, changelog, instruction, test delay, formatting and whitespace checks passed. The Markdown formatter
+  complains only about older entries in the archive of triage outcomes, which must stay as they are.
+
+```sh
+cargo nextest run --locked -p farhelm-gui --lib
+python3 scripts/check-gui-goldens.py
+cargo nextest run --locked -p farhelm-supervisor --lib
+<terminal emulator, bundled terminal library and paired terminal tests>
+python3 -B scripts/test-gui-agent.py
+cargo clippy --locked -p farhelm-gui -p farhelm-terminal-emulator --all-targets -- -D warnings <3 older lints off>
+python3 -B scripts/spec-for check
+python3 releasing/check-changelog.py format
+python3 scripts/check-agents-md.py
+python -B scripts/check-test-sleeps.py
+rustfmt --edition 2024 --check <changed Rust files>
+dprint check <changed Markdown files>
+git diff --check
+```
+
+**Reused.** Nothing. The executor's tests ran again as part of the desktop app's unit tests.
+
+**Skipped.** I ran nothing on a Mac. This change is in shared mouse handling and has no Mac-specific part.
