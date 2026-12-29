@@ -3,8 +3,9 @@
 
 use super::super::{acp::names_a_credential, json::Json};
 use farhelm_proto::direct_agent::{
-    DIRECT_AGENT_MAX_PENDING_QUESTION_BYTES, QuestionField, QuestionFieldKind, QuestionOption,
-    QuestionRequest, question_bytes,
+    AnsweredField, DIRECT_AGENT_MAX_PENDING_QUESTION_BYTES, QuestionAnswer, QuestionField,
+    QuestionFieldKind, QuestionOption, QuestionOutcome, QuestionRequest, QuestionValue,
+    question_bytes,
 };
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -80,6 +81,58 @@ pub(super) fn question(input: &BTreeMap<String, Json>, id: &str) -> Option<Quest
         requested_at_ms: None,
     };
     (question_bytes(&form) <= DIRECT_AGENT_MAX_PENDING_QUESTION_BYTES).then_some(form)
+}
+
+/// Translate answers to a form built by `question`. Claude needs exact
+/// strings. The transcript needs the same answers in display order,
+/// including whether the user chose a label or typed it themselves.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "pending Claude question tracking")
+)]
+pub(super) fn answer(
+    form: &QuestionRequest,
+    content: &[QuestionAnswer],
+) -> Result<(BTreeMap<String, String>, QuestionOutcome), String> {
+    const INVALID: &str = "This answer does not match the question.";
+    form.check_answers(content)
+        .map_err(|problem| problem.to_string())?;
+    let mut answers = BTreeMap::new();
+    let mut fields = Vec::new();
+    for field in &form.fields {
+        let key = field.description.as_ref().ok_or(INVALID)?;
+        let value = &content
+            .iter()
+            .find(|a| a.field == field.id)
+            .ok_or(INVALID)?
+            .value;
+        let text = match (&field.kind, value) {
+            (QuestionFieldKind::Choice { options, .. }, QuestionValue::Choice { option }) => {
+                &options
+                    .iter()
+                    .find(|o| o.id == *option)
+                    .ok_or(INVALID)?
+                    .label
+            }
+            (QuestionFieldKind::Choice { other: true, .. }, QuestionValue::Text { text }) => text,
+            _ => return Err(INVALID.into()),
+        };
+        if answers.insert(key.clone(), text.clone()).is_some() {
+            return Err(INVALID.into());
+        }
+        fields.push(AnsweredField {
+            field: field.clone(),
+            value: Some(value.clone()),
+        });
+    }
+    Ok((
+        answers,
+        QuestionOutcome::Answered {
+            title: form.title.clone(),
+            description: form.description.clone(),
+            fields,
+        },
+    ))
 }
 
 /// Catch bare labels like "Password?" and "API key?" without

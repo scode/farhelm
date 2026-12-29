@@ -1348,6 +1348,62 @@ Input: {"file_path":"日本語.txt"}"#
         assert!(super::refusal(Some(child), "handle", "/work").contains("subagent"));
     }
 
+    /// Viewers can send answers in any order. Claude gets exact text
+    /// keyed by question, while history keeps the original field order.
+    /// Missing, repeated and unknown handles must produce neither.
+    #[farhelm_testtrace::test]
+    fn claude_form_answers_follow_handles() {
+        use super::super::forms::{answer, question};
+        use farhelm_proto::direct_agent::{QuestionAnswer, QuestionOutcome, QuestionValue};
+        let mut second = form_question();
+        second["question"] = json!("Another?");
+        let request = parse(json!({"name":"AskUserQuestion",
+            "input":{"questions":[form_question(),second]}}))
+        .unwrap();
+        let form = question(&request.input, "handle").unwrap();
+        let mut content = [
+            QuestionAnswer {
+                field: "field-1".into(),
+                value: QuestionValue::Text {
+                    text: " custom ".into(),
+                },
+            },
+            QuestionAnswer {
+                field: "field-0".into(),
+                value: QuestionValue::Choice {
+                    option: "option-0".into(),
+                },
+            },
+        ];
+        let (answers, outcome) = answer(&form, &content).unwrap();
+        assert_eq!(
+            json!(answers),
+            json!({" Pick one? ":" A ", "Another?":" custom "})
+        );
+        let QuestionOutcome::Answered { fields, .. } = outcome else {
+            panic!("expected answers")
+        };
+        assert_eq!(fields.len(), 2);
+        for (i, field) in fields.iter().enumerate() {
+            assert_eq!(field.field, form.fields[i]);
+            assert_eq!(field.value.as_ref(), Some(&content[1 - i].value));
+        }
+        assert!(answer(&form, &content[..1]).is_err());
+        let mut repeated = content.to_vec();
+        repeated.push(content[0].clone());
+        assert!(answer(&form, &repeated).is_err());
+        // The transcript retains the handle even if the SDK map
+        // accidentally takes the first label for every selection.
+        content[1].value = QuestionValue::Choice {
+            option: "option-1".into(),
+        };
+        assert_eq!(answer(&form, &content).unwrap().0[" Pick one? "], "B");
+        content[1].value = QuestionValue::Choice {
+            option: " A ".into(),
+        };
+        assert!(answer(&form, &content).is_err());
+    }
+
     /// Ambiguous keys could send the answer to a different question.
     /// Refuse the entire request even when the first question fits.
     #[farhelm_testtrace::test]
