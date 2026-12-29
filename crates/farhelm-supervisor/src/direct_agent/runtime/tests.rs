@@ -13965,19 +13965,25 @@ while IFS= read -r line; do :; done"#,
 /// it. Record the actual input so a duplicate write after the last
 /// expected command can't hide behind a successful result.
 const CLAUDE_PEER: &str = r#"
+seq=0
 receive() {
     IFS= read -r line || exit 1
     printf '%s\n' "$line" >>commands
     case "$line" in *'"op":"'"$1"'"'*) ;; *) exit 1 ;; esac
 }
 event() {
-    printf '{"v":1,"type":"event","event":{"session_id":"%s","user_message_uuid":"%s",%s}}\n' "$session" "$id" "$1"
+    seq=$((seq+1))
+    printf '{"v":1,"type":"event","event":{"session_id":"%s","user_message_uuid":"%s","uuid":"event-%s",%s}}\n' "$session" "$id" "$seq" "$1"
 }
 prompt() {
     receive send
     id=$(printf '%s' "$line" | sed -n 's/.*"id":"\([^"]*\)".*/\1/p')
     event '"type":"stream_event","kind":"message_start","message_id":"'"$id"'"'
+    event '"type":"stream_event","kind":"content_block_start","index":0,"text":""'
     event '"type":"stream_event","kind":"content_block_delta","index":0,"text":"working"'
+}
+complete() {
+    event '"type":"assistant","message_id":"'"$id"'","blocks":[{"type":"text","text":"corrected"}]'
 }
 receive load
 echo '{"v":1,"type":"loaded","version":"0.3.354"}'
@@ -13989,9 +13995,11 @@ echo '{"v":1,"type":"mode","mode":"auto","refused":false}'
 prompt
 echo '{"v":1,"type":"request","id":"f511e128-2428-4b38-bb6e-e49c6807a856","name":"Write","toolUseID":"t"}'
 receive reply
+complete
 event '"type":"result","result_index":0,"queued_turn_count":0,"is_error":false,"subtype":"success"'
 prompt
 receive interrupt
+complete
 echo '{"v":1,"type":"interrupt","queued":[],"failed":false}'
 event '"type":"result","result_index":1,"queued_turn_count":0,"is_error":true,"subtype":"error_during_execution","terminal_reason":"aborted_streaming"'
 while IFS= read -r line; do :; done
@@ -14000,6 +14008,8 @@ while IFS= read -r line; do :; done
 /// A new runtime must recover the running turn from the checkpoint
 /// and journal. Starting over could run the launch prompt's tool twice
 /// and lose the viewer's ability to interrupt the second prompt.
+/// The peer withholds the correction until that interrupt so only
+/// the replacement runtime can update the partial reply.
 #[tokio::test(flavor = "multi_thread")]
 async fn claude_adopts_the_second_turn_without_repeating_input() {
     let mut host = host(CLAUDE_PEER, golden_blob(15, "claude-initial")).await;
@@ -14019,8 +14029,12 @@ async fn claude_adopts_the_second_turn_without_repeating_input() {
         }
     )));
     first.viewer_input(seen, identified("second")).unwrap();
-    until_core(&first, "Claude to read the second prompt", |core| {
+    until_core(&first, "Claude to stream the second reply", |core| {
         core.record.get("second").is_some_and(|p| p.read)
+            && core.transcript.events().any(|e| {
+                matches!(e,
+                DirectAgentOutput::AssistantTextDelta { text, .. } if text == "working")
+            })
     })
     .await;
     let before = close_runtime(&host, &first).await;
@@ -14035,7 +14049,25 @@ async fn claude_adopts_the_second_turn_without_repeating_input() {
                 .is_some_and(|t| t.turn == 2)
     })
     .await;
-    let (_, mut live, seen, _) = next.attach().unwrap();
+    let (adopted, mut live, seen, _) = next.attach().unwrap();
+    let replies: Vec<_> = transcript_of(&adopted)
+        .into_iter()
+        .filter_map(|e| match e {
+            DirectAgentOutput::AssistantTextDelta {
+                item_id,
+                text,
+                revision,
+                ..
+            } => Some((item_id, text, revision)),
+            _ => None,
+        })
+        .collect();
+    let [(one, finished, _), (two, partial, revision)] = replies.as_slice() else {
+        panic!("expected one complete and one partial Claude reply: {replies:?}");
+    };
+    assert_ne!(one, two);
+    assert_eq!(finished, "corrected");
+    assert_eq!(partial, "working");
     next.viewer_input(seen, stop(2)).unwrap();
     let events = events_until(&mut live, |e| {
         matches!(e, DirectAgentOutput::TurnFinished { .. })
@@ -14049,6 +14081,9 @@ async fn claude_adopts_the_second_turn_without_repeating_input() {
             ..
         }
     )));
+    assert!(events.iter().any(|e| matches!(e,
+        DirectAgentOutput::AssistantTextDelta { item_id, text, revision: new, replace: true, .. }
+        if item_id == two && text == "corrected" && new > revision)));
     let after = close_runtime(&host, &next).await;
     assert_eq!(before.child_pid, after.child_pid);
     assert_eq!(before.host_pid, after.host_pid);

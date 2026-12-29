@@ -126,6 +126,7 @@ impl DirectAgentDriver for Query {
         }
         self.initial_id = None;
         self.drop_waiting(out);
+        self.replies.finish(out);
         self.turns
             .end(farhelm_proto::direct_agent::StopReason::Cancelled, out);
     }
@@ -377,6 +378,7 @@ impl Query {
         self.queue
             .bind(waiting.map(|p| p.prompt_id.clone()), false)?;
         self.turns.validate(record)?;
+        self.replies.validate()?;
         Ok(())
     }
 }
