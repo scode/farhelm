@@ -75,7 +75,8 @@ credentials in the environments-credentials part.
 **Images**
 
 - R-6ECXQ: Container software and prepared images are kept per recipe and container host; the first launch builds what
-  is missing and ensures a fresh prepared image.
+  is missing and ensures a fresh prepared image. When a build or preparation step fails, the failure names the step
+  (exceptions in detail).
 - R-CNX5B: A prepared container image goes stale after 24 hours, a Farhelm version change, or a rebuilt source, as for
   Tensorlake.
 - R-Y88XN: Launches during a Rebuild at that host wait for its outcome (a failed Rebuild's error reaches them); later
@@ -456,9 +457,15 @@ test:crates/farhelm-helm/src/environment/podman/tests.rs::a_second_ssh_route_can
 ### R-6ECXQ: Images per recipe and host
 
 A Podman session launch builds a missing software image. A Tensorlake session launch, by contrast, never starts a
-missing build, because builds bill (R-8N38Y).
+missing build, because builds bill (R-8N38Y). The recorded failure names the step that failed (for example downloading
+the base image, checking its requirements, installing packages, Claude Code or Codex, saving the image, or preparing
+Farhelm's installation) beside the error detail. A missing login user is reported as in R-XSY62. Refusals before work
+starts and cancellation keep their own words without a step. An error about reaching or verifying the container host
+(including an SSH session limit or remote shell startup output) keeps its own explanation and may appear with or without
+a step.
 
 enforced_by:
+test:crates/farhelm-helm/src/environment/podman/failure_tests.rs::cold_provider_command_failures_cleanup_each_reachable_phase,
 test:crates/farhelm-helm/src/environment/podman/failure_tests.rs::cold_provider_success_establishes_build_install_and_reuse_premise
 
 ### R-CNX5B: When a prepared image goes stale

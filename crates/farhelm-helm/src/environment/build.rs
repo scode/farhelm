@@ -785,6 +785,7 @@ impl RecipeBuilds {
                         .and_then(|state| {
                             state.last_failure.as_ref().map(|reason| {
                                 if can_reuse && state.last_failure_from_rebuild {
+                                    let reason = reason.trim_end_matches('.');
                                     format!(
                                         "Rebuild failed: {reason}. New sessions use the previous image."
                                     )
