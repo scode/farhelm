@@ -157,6 +157,7 @@ test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restar
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_close_after_the_run_was_dropped_still_compares_the_run_it_showed,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_flooding_agent_is_read_again_once_it_reads_its_input,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_fresh_run_starts_its_protocol_and_serves_viewers,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::claude_adopts_the_second_turn_without_repeating_input,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_refused_reconnect_must_identify_the_same_run_as_the_retained_error,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::golden_checkpoints_are_adopted,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::reading_deferred_output_again_checks_the_socket_folder_first,

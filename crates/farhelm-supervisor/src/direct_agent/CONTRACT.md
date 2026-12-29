@@ -1532,6 +1532,7 @@ whether or not the lost message is still in its record.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::permission_receipt_waits_for_the_covering_checkpoint,
+test:runtime/tests.rs::claude_adopts_the_second_turn_without_repeating_input,
 test:runtime/tests/codex.rs::a_candidate_and_its_first_prompt_survive_both_commit_boundaries,
 test:codex/tests.rs::recovery_never_leaves_an_unsent_mutation_in_flight,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_restart_sees_each_handoff_atomically,
