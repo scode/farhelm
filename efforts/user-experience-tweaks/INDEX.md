@@ -11,7 +11,7 @@
 - [Dictation](#dictation) (1)
 - [Files and attachments](#files-and-attachments) (3)
 - [Host setup and connections](#host-setup-and-connections) (28)
-- [Installation and updates](#installation-and-updates) (4)
+- [Installation and updates](#installation-and-updates) (3)
 - [Keyboard and accessibility](#keyboard-and-accessibility) (5)
 - [Launch templates](#launch-templates) (8)
 - [Launcher](#launcher) (32)
@@ -391,10 +391,6 @@
 - [`slow-startup-shows-nothing.md`](slow-startup-shows-nothing.md) — Farhelm waits up to 30 seconds for the login shell,
   and longer for its background service, before any window opens. With slow shell startup files it looks at every launch
   as if it had not started.
-
-- [`failed-update-check-hides-cause.md`](failed-update-check-hides-cause.md) — Whether the user is offline, behind a
-  blocking proxy or on hotel Wi-Fi with a login page, a failed check says only that it couldn't check get.farhelm.io.
-  The real cause is known and written only to a log that the user can't open.
 
 ## Keyboard and accessibility
 

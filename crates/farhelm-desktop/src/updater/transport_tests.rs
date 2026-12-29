@@ -105,6 +105,11 @@ async fn statuses_caps_and_truncated_bodies_use_the_real_fetch_boundary() {
             4,
             "302",
         ),
+        (
+            "HTTP/1.1 407 Proxy Authentication Required\r\nContent-Length: 0\r\n\r\n",
+            4,
+            "407",
+        ),
         ("HTTP/1.1 500 Error\r\nContent-Length: 0\r\n\r\n", 4, "500"),
         (
             "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\ntests",
@@ -132,11 +137,43 @@ async fn statuses_caps_and_truncated_bodies_use_the_real_fetch_boundary() {
         server.finish().await;
         match expected {
             "body" => assert_eq!(result.unwrap(), Some(b"test".to_vec())),
-            "missing" => assert_eq!(result.unwrap(), None),
+            "missing" => {
+                let body = result.unwrap();
+                assert_eq!(body, None);
+                let error = required_body(&server.url, body).unwrap_err();
+                assert_eq!(
+                    error.to_string(),
+                    format!("fetching {}: HTTP 404", server.url)
+                );
+                assert!(probe_failure_message(&error).contains("HTTP 404"));
+            }
             "body error" => {
                 assert!(format!("{:#}", result.unwrap_err()).contains("body"));
             }
-            text => assert!(format!("{:#}", result.unwrap_err()).contains(text)),
+            text => {
+                let error = result.unwrap_err();
+                assert!(format!("{error:#}").contains(text));
+                // The log keeps the canonical reason even when the server
+                // supplies its own phrase and the hover shows only the code.
+                if text == "500" {
+                    assert_eq!(
+                        format!("{error:#}"),
+                        format!("fetching {}: HTTP 500 Internal Server Error", server.url)
+                    );
+                }
+                let message = probe_failure_message(&error);
+                assert!(!message.contains(&server.url));
+                match text {
+                    "403" => assert!(
+                        message.contains("HTTP 403") && message.contains("proxy or firewall")
+                    ),
+                    "407" => {
+                        assert!(message.contains("HTTP 407") && message.contains("proxy settings"))
+                    }
+                    "over" => assert!(message.contains("no usable answer")),
+                    _ => assert!(message.contains(&format!("HTTP {text}"))),
+                }
+            }
         }
     }
 }
@@ -156,6 +193,7 @@ async fn a_nonresponding_peer_hits_the_client_deadline() {
     let _ = release.send(());
     server.finish().await;
     let error = result.unwrap_err();
+    assert!(probe_failure_message(&error).contains("request timed out"));
     assert!(
         error.chain().any(|cause| cause
             .downcast_ref::<reqwest::Error>()
@@ -187,6 +225,11 @@ async fn a_refused_connection_is_not_missing_metadata() {
     let error = fetch_with_client(&client, "http://localhost/", 8)
         .await
         .unwrap_err();
+    let message = probe_failure_message(&error);
+    assert!(
+        message.contains("connection or proxy") && !message.contains("localhost"),
+        "{message}"
+    );
     assert!(
         error.chain().any(|cause| cause
             .downcast_ref::<reqwest::Error>()
@@ -197,12 +240,13 @@ async fn a_refused_connection_is_not_missing_metadata() {
 
 /// Make DNS fail inside the real HTTP client, without depending on external
 /// DNS configuration or converting that failure into a mere HTTP status.
+/// Even a long resolver diagnostic must leave room for the recovery advice.
 #[farhelm_testtrace::test]
 async fn failed_dns_is_not_missing_metadata() {
     struct FailedDns;
     impl reqwest::dns::Resolve for FailedDns {
         fn resolve(&self, _name: reqwest::dns::Name) -> reqwest::dns::Resolving {
-            Box::pin(async { Err(std::io::Error::other("fixture DNS failure").into()) })
+            Box::pin(async { Err(std::io::Error::other("fixture DNS failure ".repeat(40)).into()) })
         }
     }
     let client = reqwest::Client::builder()
@@ -214,6 +258,10 @@ async fn failed_dns_is_not_missing_metadata() {
     let error = fetch_with_client(&client, "http://fixture.invalid/", 8)
         .await
         .unwrap_err();
+    let message = probe_failure_message(&error);
+    assert!(message.contains("fixture DNS failure"));
+    assert_eq!(message.chars().count(), 512);
+    assert!(message.ends_with("…). Check your internet connection or proxy"));
     assert!(
         format!("{error:#}").contains("fixture DNS failure"),
         "{error:#}"
@@ -229,6 +277,11 @@ async fn the_production_client_refuses_non_https_urls() {
     let error = fetch_with_client(&client, "http://127.0.0.1:1/", 8)
         .await
         .unwrap_err();
+    let message = probe_failure_message(&error);
+    assert!(
+        message.contains("couldn't start the request") && !message.contains("127.0.0.1"),
+        "{message}"
+    );
     assert!(
         error.chain().any(|cause| cause
             .downcast_ref::<reqwest::Error>()
@@ -336,5 +389,70 @@ fn a_blocking_resolver_cannot_hold_the_worker_after_its_deadline() {
             .downcast_ref::<reqwest::Error>()
             .is_some_and(|e| e.is_timeout())),
         "{error:#}"
+    );
+}
+
+/// A redirect policy can reject a sign-in URL with private parameters.
+/// The whole source chain must stay out of the hover, even when the
+/// policy itself includes that target in its error.
+#[farhelm_testtrace::test]
+async fn redirect_details_stay_in_the_log() {
+    let mut server = Server::new(b"HTTP/1.1 302 Found\r\nLocation: http://example.invalid/private\r\nContent-Length: 0\r\n\r\n".to_vec(), None).await;
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(2))
+        .redirect(reqwest::redirect::Policy::custom(|attempt| {
+            let target = attempt.url().to_string();
+            attempt.error(std::io::Error::other(target))
+        }))
+        .build()
+        .unwrap();
+    let result = fetch_with_client(&client, &server.url, 8).await;
+    server.finish().await;
+    let error = result.unwrap_err();
+    assert!(
+        format!("{error:#}").contains("example.invalid/private"),
+        "{error:#}"
+    );
+    assert_eq!(
+        probe_failure_message(&error),
+        "couldn't check get.farhelm.io for the latest release (the request was redirected somewhere Farhelm can't use; a network sign-in page or proxy may be in the way, so check your internet connection or proxy)"
+    );
+}
+
+/// Removing the outer URL cannot sanitize an inner client error.
+/// Inject one through the resolver to exercise the real source walk.
+#[farhelm_testtrace::test]
+async fn a_nested_request_url_is_not_shown() {
+    struct Nested;
+    impl reqwest::dns::Resolve for Nested {
+        fn resolve(&self, _: reqwest::dns::Name) -> reqwest::dns::Resolving {
+            Box::pin(async {
+                let inner = client()
+                    .get("invalid")
+                    .build()
+                    .unwrap_err()
+                    .with_url("https://example.invalid/private".parse().unwrap());
+                Err(inner.into())
+            })
+        }
+    }
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .dns_resolver(Arc::new(Nested))
+        .timeout(Duration::from_secs(2))
+        .build()
+        .unwrap();
+    let error = fetch_with_client(&client, "http://outer.invalid/", 8)
+        .await
+        .unwrap_err();
+    assert!(
+        format!("{error:#}").contains("example.invalid/private"),
+        "{error:#}"
+    );
+    let message = probe_failure_message(&error);
+    assert!(
+        message.contains("connection or proxy") && !message.contains(".invalid"),
+        "{message}"
     );
 }

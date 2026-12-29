@@ -677,7 +677,7 @@ pub(crate) fn check_help(tooltip: &str) -> String {
 /// limit, rather than the short tooltip, which the old app used and which cuts at eight lines in 280 pixels. Several of
 /// the readout's notices (the reinstall, upgrade-floor and interrupted install or uninstall advice) end with the
 /// command the user is asked to run, and the cut could hide it; the maintainer chose the wider help on 2026-11-16 so it
-/// shows. The words are the updater's own, so they go in as one paragraph of the app's text.
+/// shows. The updater escapes external transport details before this hover receives them.
 fn readout_help(text: String) -> HoverHelp {
     HoverHelp::paragraphs([HostSentence::new("app-version-help").text(text)]).below()
 }
