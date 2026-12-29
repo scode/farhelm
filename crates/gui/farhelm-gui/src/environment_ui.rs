@@ -2482,6 +2482,52 @@ pub(crate) fn launch_target_runs(target: &LaunchTarget, hosts: &[&HostView]) -> 
     target_runs(target, name.as_ref().map(HostText::raw))
 }
 
+/// A failed catalog read tells us nothing about whether this recipe still exists (R-YAEY1).
+/// Keep both the name and the helm's own explanation separate from the app's words.
+pub(crate) fn unavailable_recipe(name: String, error: Option<&str>) -> Vec<TargetRun> {
+    use TargetRun::{Host, Words};
+    match error {
+        Some(error) => vec![
+            Words("Can't check recipe \""),
+            Host(name),
+            Words("\". "),
+            Host(error.to_owned()),
+        ],
+        None => vec![
+            Words("Recipe \""),
+            Host(name),
+            Words("\" is unavailable. Choose another recipe in Templates."),
+        ],
+    }
+}
+
+/// A place can stop accepting containers while its host is still listed. A parked
+/// template (host 0) has lost its binding altogether, so there's no name to show.
+pub(crate) fn unavailable_place(place: Place, hosts: &[HostView]) -> Vec<TargetRun> {
+    use TargetRun::{Host, Words};
+    match place {
+        Place::TensorlakeAccount => vec![Words("The Tensorlake account is unavailable.")],
+        Place::PodmanHost(id) => {
+            let mut runs = vec![Words("The container host")];
+            if id != 0
+                && let Some(host) = hosts
+                    .iter()
+                    .find(|host| host.id == id && !host.is_session_owned)
+            {
+                runs.extend([
+                    Words(" \""),
+                    Host(display_name(host).raw().to_owned()),
+                    Words("\""),
+                ]);
+            }
+            runs.push(Words(
+                " is unavailable. Choose a container host in Templates.",
+            ));
+            runs
+        }
+    }
+}
+
 /// The launcher's footer and progress pill use a single host-text label.
 /// A container host the registry no longer lists reads "an unavailable host".
 pub(crate) fn launch_target_label(target: &LaunchTarget, hosts: &[HostView]) -> HostText {

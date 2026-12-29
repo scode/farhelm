@@ -121,9 +121,8 @@ test:crates/farhelm-helm/src/agent_requests.rs::agent_intent_keys_are_scoped_to_
 ### R-WKNSN: One template application
 
 The helm uses `apply_templates` for the named templates and `apply_template` for the flags (R-RWJSJ). The former calls
-the latter for each template, as the GUI does. A flag refusal names the flag rather than an unnamed template. For wrong
-launch kind or an undeclarable command agent, the CLI uses the shared refusal constants and `command_agent_refusal` to
-phrase the refusal in command-line terms rather than GUI launcher or tab terms.
+the latter for each template, as the GUI does. A flag refusal names the flag rather than an unnamed template, in
+command-line terms rather than the app's launcher or tab terms (R-AZKKN).
 
 Why: so the CLI and `tl:` cannot disagree about what a template means.
 

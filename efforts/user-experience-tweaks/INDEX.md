@@ -13,7 +13,7 @@
 - [Host setup and connections](#host-setup-and-connections) (28)
 - [Installation and updates](#installation-and-updates) (7)
 - [Keyboard and accessibility](#keyboard-and-accessibility) (6)
-- [Launch templates](#launch-templates) (9)
+- [Launch templates](#launch-templates) (8)
 - [Launcher](#launcher) (33)
 - [Notifications and feedback](#notifications-and-feedback) (2)
 - [Prompts and forms](#prompts-and-forms) (14)
@@ -478,10 +478,6 @@
 - [`unassigned-template-key-not-named.md`](unassigned-template-key-not-named.md) — Pressing a number key with no
   template opens Templates with a line that reads like a tip, and a sequence with an unassigned key is refused, neither
   saying which key had no template.
-
-- [`template-refusals-garbled-and-unnamed.md`](template-refusals-garbled-and-unnamed.md) — When a template cannot be
-  applied, the message is often broken English with internal words ("its YOLO answer custom agents always run in YOLO
-  mode") and names no host, recipe or remedy.
 
 - [`sequence-mistakes-unmarked-and-uncorrectable.md`](sequence-mistakes-unmarked-and-uncorrectable.md) — In a template
   sequence a mistyped name looks like a valid template, Backspace never removes a queued entry, and Enter then throws

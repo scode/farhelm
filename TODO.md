@@ -202,11 +202,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   internal supervisor jargon. Effort: `efforts/user-experience-tweaks.md`. Plan:
   `plans/queue/launcher-validation-errors.md`.
 
-- **Templates dialog visibility, focus, and summaries.** Keep Save as template and Templates dialog refusals visible in
-  default-sized windows, focus newly added fields in the template editor, show host names and folders or repositories in
-  template list summaries, explain the quick-launch naming dialog, and fix garbled or unnamed template refusal messages.
-  Effort: `efforts/user-experience-tweaks.md`. Plan: `plans/queue/template-dialog-polish.md`.
-
 - **Sandbox and container build errors.** Show multi-line recipe build and Podman errors as separate lines instead of
   `<U+000A>` codes, display plain step labels and counts for snapshot builds and failures, name the container host
   machine when a container status check times out, and include the last connection error when a new sandbox or container

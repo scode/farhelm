@@ -2102,9 +2102,9 @@ fn enter_on_a_held_template_keeps_its_query_and_never_queues_the_edit(cx: &mut T
     let before = draft(cx);
     keys(cx, "enter");
     assert_eq!(search_text(cx), "tl:nowhere");
-    assert!(
-        name_of(cx, "launcher-search-refusal")
-            .is_some_and(|words| words.contains("keeps its current host"))
+    assert_eq!(
+        name_of(cx, "launcher-search-refusal").as_deref(),
+        Some("Template \"nowhere\" was not applied. Host: This session's host cannot change.")
     );
     let replacement = LaunchTemplate {
         name: "nowhere".into(),

@@ -2748,7 +2748,12 @@ mod tests {
             let refusal = apply_template(&empty, &template, &context)
                 .expect_err("the retired model no longer supplies the agent");
             assert_eq!(refusal.field, "model");
-            assert_eq!(refusal.reason, "needs an agent type, and none is chosen");
+            assert_eq!(
+                refusal.reason,
+                farhelm_proto::launcher::TemplateRefusalReason::Text(
+                    "This setting requires an agent type.".into()
+                )
+            );
 
             template.fields.agent = Some(harness);
             let draft = apply_template(&empty, &template, &context)

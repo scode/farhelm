@@ -22,10 +22,9 @@
 
 use farhelm_proto::custom_agents::CustomAgent;
 use farhelm_proto::launcher::{
-    AGENT_FIELD_ON_COMMAND_REASON, COMMAND_FIELD_ON_AGENT_REASON, LaunchTemplate, LauncherKind,
-    LauncherState, TemplateContext, TemplateDestination, TemplateFields, TemplateNameKind,
-    TemplateRefusal, apply_template, apply_templates, command_agent_refusal,
-    effective_command_yolo,
+    LaunchTemplate, LauncherKind, LauncherState, TemplateContext, TemplateDestination,
+    TemplateFields, TemplateNameKind, TemplateRefusal, TemplateRefusalReason as Reason,
+    apply_template, apply_templates, command_agent_refusal, effective_command_yolo,
 };
 use farhelm_proto::{
     CommandLaunch, ErrorKind, LaunchHarness, LaunchPermission, LaunchRequest, LaunchSelection,
@@ -118,12 +117,18 @@ fn flag_for(field: &str) -> &'static str {
 /// writes explain the same limitation, but have different options for fixing it.
 pub(crate) fn command_agent_problem(agent: LaunchHarness) -> Option<String> {
     command_agent_refusal(agent)?;
+    Some(undeclarable_agent(agent))
+}
+
+/// The caller has already established that this declaration is invalid.
+/// Only it knows which command options the user can change to fix it.
+fn undeclarable_agent(agent: LaunchHarness) -> String {
     let name = agent.display_name();
-    Some(if agent.is_shell() {
+    if agent.is_shell() {
         format!("{name} is a shell")
     } else {
         format!("{name} runs only as an agent launch")
-    })
+    }
 }
 
 /// A command template and --command can both select the command launch.
@@ -168,16 +173,13 @@ fn flag_refusal(
     // permission mode only when that choice supports it.
     let agent = edits.agent.or(state.harness);
     let command_template = state.kind == Some(LauncherKind::Command);
-    if refusal.field == "agent type"
-        && let Some(problem) = edits.agent.and_then(command_agent_problem)
-    {
-        return invalid(format!(
-            "{problem}. A command launch cannot declare it with --agent. To start it directly, leave out {}",
+    let message = match refusal.reason {
+        reason @ Reason::CommandAgent(agent) => format!(
+            "{}. {reason} To start it directly with --agent, leave out {}",
+            undeclarable_agent(agent),
             command_options(command_template, edits)
-        ));
-    }
-    let message = match refusal.reason.as_str() {
-        COMMAND_FIELD_ON_AGENT_REASON => match refusal.field {
+        ),
+        Reason::CommandFieldOnAgent => match refusal.field {
             "YOLO answer" if edits.yolo == Some(true) => {
                 if agent.is_some_and(|a| a.offers_permission(LaunchPermission::Yolo)) {
                     "--yolo is for --command launches. For agent launches (--agent), use --permissions yolo"
@@ -198,45 +200,56 @@ fn flag_refusal(
                 "--resume-command is for --command launches only. Omit it for agent launches (--agent)",
             _ => return invalid(format!("{flag} is for --command launches only")),
         }.to_string(),
-        AGENT_FIELD_ON_COMMAND_REASON if command_template => format!(
+        Reason::AgentFieldOnCommand if command_template => format!(
             "{flag} is for --agent launches. A template selected a command launch. To use {flag}, leave out {}",
             command_options(true, edits)
         ),
-        AGENT_FIELD_ON_COMMAND_REASON =>
+        Reason::AgentFieldOnCommand =>
             format!("{flag} is for --agent launches, not --command launches"),
-        _ => format!("{flag} {}", refusal.reason),
+        // A retired agent's shared remedy does not name a flag (R-BA5NJ).
+        Reason::Text(sentence) if refusal.field == "agent type" => {
+            match edits.agent.and_then(LaunchHarness::replacement_flag_value) {
+                Some(word) => format!("{flag}: {sentence} The option for it is --agent {word}."),
+                None => format!("{flag}: {sentence}"),
+            }
+        }
+        reason => format!("{flag}: {reason}"),
     };
     invalid(message)
 }
 
 /// Keep the name and field of the first template that failed. Flags apply
 /// later, so changing them cannot repair a mismatch in the stack.
-fn template_refusal(mut refusal: TemplateRefusal, named: &[&LaunchTemplate]) -> anyhow::Error {
-    match refusal.reason.as_str() {
-        AGENT_FIELD_ON_COMMAND_REASON => {
-            refusal.reason =
-                "requires an agent launch. Omit this --template flag or the earlier command template"
-                    .into()
+fn template_refusal(refusal: TemplateRefusal, named: &[&LaunchTemplate]) -> anyhow::Error {
+    // Even without an explicit kind, a template that needs both launch
+    // kinds will fail in either order.
+    let conflicts_with_itself = || {
+        named.iter().any(|t| {
+            t.name == refusal.template
+                && (t.fields.kind.is_some()
+                    || (t.fields.sets_command_fields() && t.fields.sets_agent_only_fields()))
+        })
+    };
+    let remedy = match refusal.reason {
+        Reason::AgentFieldOnCommand | Reason::CommandFieldOnAgent if conflicts_with_itself() => {
+            "Omit this --template flag or edit the template's launch settings."
         }
-        COMMAND_FIELD_ON_AGENT_REASON => refusal.reason =
-            "requires a command launch. Omit this --template flag or put a command template before it. \
-                 Farhelm applies --command after all templates"
-                .into(),
-        _ if refusal.field == "agent type" => {
-            if let Some(problem) = named
-                .iter()
-                .find(|t| t.name == refusal.template)
-                .and_then(|t| t.fields.agent)
-                .and_then(command_agent_problem)
-            {
-                refusal.reason = format!(
-                    "cannot be declared on a command launch. {problem}. Omit this --template flag"
-                );
-            }
+        Reason::AgentFieldOnCommand => "Omit this --template flag or the earlier command template.",
+        Reason::CommandFieldOnAgent => {
+            "Omit this --template flag or put a command template before it. Farhelm applies --command after all templates."
         }
-        _ => {}
-    }
-    invalid(refusal.to_string())
+        Reason::CommandAgent(agent) => {
+            return invalid(format!(
+                "{refusal} {}. Omit this --template flag.",
+                undeclarable_agent(agent)
+            ));
+        }
+        Reason::MissingRecipe(_) | Reason::MissingPlace(_) | Reason::UnknownHost => {
+            "Omit this --template flag or choose another template."
+        }
+        _ => return invalid(refusal.to_string()),
+    };
+    invalid(format!("{refusal} {remedy}"))
 }
 
 /// Resolve `templates` (by exact name, in order) and then `edits` into a
@@ -376,24 +389,17 @@ fn resolve_with(
                     "Use farhelm agent create --host to create elsewhere."
                 };
                 invalid(format!(
-                    "Template {:?} sets where the session starts. farhelm spawn always creates on its own host. {remedy}",
+                    "Template {:?} was not applied. Host: farhelm spawn always creates on its own host. {remedy}",
                     refusal.template
                 ))
-            } else if refusal.field == "host"
+            } else if refusal.reason == Reason::UnknownHost
                 && last.is_some_and(|t| t.fields.host.is_some())
-                && named.iter().any(|t| {
-                    t.name == refusal.template
-                        && t.fields.host.is_some()
-                        && t.fields.launch_target().is_none()
-                })
             {
                 // Missing recipes and places also fail on "host". Only an
                 // installed host can be replaced on the command line.
                 invalid(format!(
-                    "Template {:?} points to a host that is unavailable here. \
-                     It may have been removed or reinstalled. Use farhelm agent create --host NAME \
-                     to choose a host, even if its name hasn't changed.",
-                    refusal.template
+                    "{refusal} Use farhelm agent create --host NAME \
+                     to choose a host, even if its name hasn't changed."
                 ))
             } else {
                 template_refusal(refusal, &named)
@@ -443,16 +449,8 @@ fn resolve_with(
     if flags.fields.name.is_some() {
         flags.fields.name_kind = Some(TemplateNameKind::Fixed);
     }
-    let mut state = apply_template(&state, &flags, &context).map_err(|mut refusal| {
-        // The shared refusal of a retired agent type names no flag, because the app shows it too. This caller passed
-        // one, so say what to pass instead (R-BA5NJ).
-        if refusal.field == "agent type"
-            && let Some(word) = edits.agent.and_then(LaunchHarness::replacement_flag_value)
-        {
-            refusal.reason = format!("{} The option for it is --agent {word}.", refusal.reason);
-        }
-        flag_refusal(refusal, &state, edits)
-    })?;
+    let mut state = apply_template(&state, &flags, &context)
+        .map_err(|refusal| flag_refusal(refusal, &state, edits))?;
     // An explicit flag answers for both command lines, including one
     // supplied by a template (R-RWJSJ, R-4WMR6). Apply it only after
     // the fold has had a chance to refuse --no-yolo for a custom agent.
@@ -768,7 +766,7 @@ mod tests {
             .unwrap_err(),
         );
         assert!(
-            refusal.contains("--no-yolo") && refusal.contains("custom agents"),
+            refusal.contains("--no-yolo") && refusal.contains("Custom agents"),
             "{refusal}"
         );
         assert_eq!(
@@ -879,21 +877,21 @@ mod tests {
         ] {
             assert_eq!(
                 refusal,
-                "--agent Grok (old) is no longer offered. Change or remove the agent type. Choose Grok Build 2.x \
+                "--agent: Grok (old) is no longer offered. Change or remove the agent type. Choose Grok Build 2.x \
                  instead. The option for it is --agent grok-build."
             );
         }
 
         let cursor = placed(&[], &flags(LaunchHarness::Cursor, None));
         assert!(
-            cursor.starts_with("--agent Cursor is no longer offered")
+            cursor.starts_with("--agent: Cursor is no longer offered")
                 && !cursor.contains("The option for it"),
             "{cursor}"
         );
         let old = placed(&["old".into()], &TemplateFields::default());
         assert!(
             old.contains("\"old\"")
-                && old.contains("its agent type Grok (old)")
+                && old.contains("Agent type: Grok (old)")
                 && old.contains("Choose Grok Build 2.x instead.")
                 && !old.contains("--agent"),
             "{old}"
@@ -1496,11 +1494,12 @@ mod tests {
         let refusal = |names: &[String], edits: TemplateFields| {
             message(resolve(&stored, names, &edits, &[], &[], false, false).unwrap_err())
         };
-        for (agent, problem) in [
-            (LaunchHarness::Bash, "Bash is a shell"),
+        for (agent, problem, value) in [
+            (LaunchHarness::Bash, "Bash is a shell", "bash"),
             (
                 LaunchHarness::AntigravityAcp,
                 "Antigravity (Farhelm) runs only as an agent launch",
+                "antigravity-acp",
             ),
         ] {
             let text = refusal(
@@ -1514,8 +1513,8 @@ mod tests {
             assert_eq!(
                 text,
                 format!(
-                    "{problem}. A command launch cannot declare it with --agent. \
-                     To start it directly, leave out --command and --yolo"
+                    "{problem}. A command launch cannot declare {value}. \
+                     To start it directly with --agent, leave out --command and --yolo"
                 )
             );
         }
@@ -1555,8 +1554,8 @@ mod tests {
             assert_eq!(
                 text,
                 format!(
-                    "Bash is a shell. A command launch cannot declare it with --agent. \
-                     To start it directly, leave out {omissions}"
+                    "Bash is a shell. A command launch cannot declare bash. \
+                     To start it directly with --agent, leave out {omissions}"
                 )
             );
         }
@@ -1631,17 +1630,17 @@ mod tests {
             (
                 "command",
                 "model",
-                "model requires an agent launch. Omit this --template flag or the earlier command template",
+                "Model: This field requires an agent launch. Omit this --template flag or the earlier command template.",
             ),
             (
                 "agent",
                 "answer",
-                "YOLO answer requires a command launch. Omit this --template flag or put a command template before it. Farhelm applies --command after all templates",
+                "YOLO answer: This field requires a command launch. Omit this --template flag or put a command template before it. Farhelm applies --command after all templates.",
             ),
             (
                 "command",
                 "shell",
-                "agent type cannot be declared on a command launch. Bash is a shell. Omit this --template flag",
+                "Agent type: A command launch cannot declare bash. Bash is a shell. Omit this --template flag.",
             ),
         ] {
             let text = message(
@@ -1663,16 +1662,96 @@ mod tests {
             );
             assert_eq!(
                 text,
-                format!("Template {next:?} was not applied: its {expected}")
+                format!("Template {next:?} was not applied. {expected}")
             );
         }
     }
 
-    /// Spec: an unknown template name is refused naming it; a template that
-    /// does not apply is refused naming the template and the field; a flag
-    /// that does not apply is refused naming the flag, in a sentence that
-    /// reads on from it, a recipe's folder and an unknown recipe included; a
-    /// spawn whose destination is a fresh GitHub checkout is refused, as is a
+    /// An explicit kind or two incompatible fields can make a template
+    /// impossible to apply. Neither case can be fixed by reordering.
+    #[farhelm_testtrace::test]
+    fn a_template_that_conflicts_with_itself_does_not_suggest_reordering() {
+        for (kind, model) in [
+            (Some(LauncherKind::Agent), None),
+            (None, Some(Some("gpt-6-luna".into()))),
+        ] {
+            let stored = [template(
+                "mixed",
+                TemplateFields {
+                    kind,
+                    model,
+                    command: Some("tool".into()),
+                    ..Default::default()
+                },
+            )];
+            let refusal = resolve(
+                &stored,
+                &["mixed".into()],
+                &TemplateFields::default(),
+                &[],
+                &[],
+                false,
+                false,
+            );
+            assert_eq!(
+                message(refusal.unwrap_err()),
+                "Template \"mixed\" was not applied. Command: This field requires a command launch. \
+             Omit this --template flag or edit the template's launch settings."
+            );
+        }
+    }
+
+    /// A flag and a saved field can fail the same check. Both need a
+    /// complete sentence and the spellings the CLI accepts, even when the
+    /// app has different names for the agent and permission.
+    #[farhelm_testtrace::test]
+    fn flag_and_template_refusals_use_cli_values_and_complete_sentences() {
+        for (fields, flag, field, sentence) in [
+            (
+                TemplateFields {
+                    agent: Some(LaunchHarness::GrokBuild),
+                    model: Some(Some("x".into())),
+                    ..Default::default()
+                },
+                "--model",
+                "Model",
+                "The grok-build session type does not take a model.",
+            ),
+            (
+                TemplateFields {
+                    agent: Some(LaunchHarness::Bash),
+                    permissions: Some(Some(LaunchPermission::SmartApprove)),
+                    ..Default::default()
+                },
+                "--permissions",
+                "Permissions",
+                "The bash session type does not offer the smart_approve permission mode.",
+            ),
+            (
+                TemplateFields {
+                    prompt: Some("bad\0prompt".into()),
+                    ..Default::default()
+                },
+                "--prompt/--prompt-file",
+                "Initial prompt",
+                "An initial prompt cannot contain control characters other than newline and tab.",
+            ),
+        ] {
+            let stored = [template("work", fields.clone())];
+            let refusal = |names: &[String], edits: &TemplateFields| {
+                message(resolve(&stored, names, edits, &[], &[], false, false).unwrap_err())
+            };
+            assert_eq!(refusal(&[], &fields), format!("{flag}: {sentence}"));
+            assert_eq!(
+                refusal(&["work".into()], &TemplateFields::default()),
+                format!("Template \"work\" was not applied. {field}: {sentence}")
+            );
+        }
+    }
+
+    /// Spec: name an unknown template, a refused template and its field,
+    /// or the flag at fault, including a recipe's folder and an unknown recipe.
+    /// A spawn whose destination is a fresh GitHub checkout is refused, as is a
     /// template that sets a host on a spawn.
     ///
     /// Why: these are `CONTRACT/agent-cli-launch.md`'s CLI refusals. Each names what to change,
@@ -1760,14 +1839,11 @@ mod tests {
         };
         let away_from_home = in_recipe("dev", folder("/w"));
         assert!(
-            away_from_home.starts_with("--cwd must be the literal '~'"),
+            away_from_home.starts_with("--cwd: Use the literal '~'"),
             "{away_from_home}"
         );
         let unknown_recipe = in_recipe("nope", None);
-        assert!(
-            unknown_recipe.starts_with("--recipe names a recipe"),
-            "{unknown_recipe}"
-        );
+        assert_eq!(unknown_recipe, "--recipe: Recipe \"nope\" is unavailable.");
 
         let checkout = resolve(
             &stored,

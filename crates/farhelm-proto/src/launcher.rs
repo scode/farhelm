@@ -1014,28 +1014,21 @@ pub fn effective_command_yolo(agent: Option<LaunchHarness>, answer: Option<bool>
     }
 }
 
-/// The save and apply refusals for an explicit No on a custom command.
+/// Shared clause for refusing an explicit No on a custom command. The
+/// template fold capitalizes it when presenting it as a sentence.
 pub const CUSTOM_COMMAND_YOLO_REQUIRED: &str = "custom agents always run in YOLO mode";
-
-/// The CLI recognizes these two application failures by their shared reasons
-/// so it can name the conflicting options instead of the desktop tabs (R-WKNSN).
-pub const AGENT_FIELD_ON_COMMAND_REASON: &str =
-    "applies to an agent launch, and the launcher is on the command launch kind";
-
-/// The reverse mismatch, including a YOLO answer without a command launch.
-pub const COMMAND_FIELD_ON_AGENT_REASON: &str =
-    "applies to a command launch, and the launcher is on the agent launch kind";
 
 /// Why `agent` cannot be the agent type a command launch declares, or `None`
 /// when it can. Shells are session types of their own (R-8TXJ4), and a directly
 /// integrated agent such as Antigravity (Farhelm) runs only as an agent launch
-/// (R-YHNGN). The desktop remedy points to the Agent tab in both cases.
+/// (R-YHNGN). The returned words point to the Agent tab in both cases.
 ///
 /// One check for every place that judges a command template's agent: the
 /// store's shape check ([`check_template_shape`]), application
 /// ([`apply_template`]) and the desktop template editor's field refusal. They
 /// used to disagree, which let a template that application always refuses be
-/// saved. The CLI supplies its own remedy for the same refusal. The caller
+/// saved. Application keeps just the agent so each caller can give a
+/// remedy that works where the template was applied. The caller
 /// decides whether the template is a command template in the first place.
 pub fn command_agent_refusal(agent: LaunchHarness) -> Option<String> {
     if agent.is_shell() {
@@ -1075,23 +1068,141 @@ pub struct TemplateContext<'a> {
     pub host_fixed: bool,
 }
 
-/// Why a template was not applied, naming the field (R-94924: "refused
-/// naming the field and applies nothing").
-/// Display owns the sentence's opening; field and reason complete that sentence
-/// and retain their own spelling, as does the user-supplied template name.
+/// The first field that prevented the whole template from applying (R-94924).
+/// Keep the field key stable. The helm uses it to identify the flag or
+/// placement at fault. Display is for the command line. The app supplies its
+/// own labels and keeps user text separate from its explanations (R-AZKKN).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TemplateRefusal {
     pub template: String,
     pub field: &'static str,
-    pub reason: String,
+    pub reason: TemplateRefusalReason,
+}
+
+impl TemplateRefusal {
+    /// A caller checking held fields ahead of the fold can report the
+    /// same refusal as the fold would for a fixed host.
+    pub fn held_host(template: &LaunchTemplate) -> Self {
+        Self {
+            template: template.name.clone(),
+            field: "host",
+            reason: TemplateRefusalReason::Text("This session's host cannot change.".into()),
+        }
+    }
+}
+
+/// Keep the inputs to the explanation wherever the app and CLI need
+/// different labels or remedies. Neither should have to parse the other's
+/// wording or repeat a catalog lookup to find out why the fold stopped.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TemplateRefusalReason {
+    /// A complete, shared sentence containing no user-supplied text.
+    Text(String),
+    AgentFieldOnCommand,
+    CommandFieldOnAgent,
+    CommandAgent(LaunchHarness),
+    Model {
+        harness: LaunchHarness,
+        /// None when the agent takes no model at all.
+        value: Option<String>,
+    },
+    Effort {
+        harness: LaunchHarness,
+        value: String,
+        /// None when the agent takes no effort. An empty list can mean the
+        /// catalog couldn't be read or that the model offers no choices.
+        choices: Option<Vec<LaunchEffort>>,
+    },
+    Permission {
+        harness: LaunchHarness,
+        permission: LaunchPermission,
+    },
+    UnknownHost,
+    MissingRecipe(String),
+    MissingPlace(crate::Place),
+}
+
+impl std::fmt::Display for TemplateRefusalReason {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Text(sentence) => f.write_str(sentence),
+            Self::AgentFieldOnCommand => f.write_str("This field requires an agent launch."),
+            Self::CommandFieldOnAgent => f.write_str("This field requires a command launch."),
+            Self::CommandAgent(agent) => {
+                write!(
+                    f,
+                    "A command launch cannot declare {}.",
+                    harness_word(*agent)
+                )
+            }
+            Self::Model { harness, value } => {
+                let agent = harness_word(*harness);
+                match value {
+                    Some(model) => write!(f, "The {agent} session type does not offer {model:?}."),
+                    None => write!(f, "The {agent} session type does not take a model."),
+                }
+            }
+            Self::Effort {
+                harness,
+                value,
+                choices,
+            } => {
+                let agent = harness_word(*harness);
+                match choices.as_deref() {
+                    None => write!(
+                        f,
+                        "The {agent} session type does not take an effort setting."
+                    ),
+                    Some([]) => {
+                        write!(
+                            f,
+                            "The {agent} session type does not accept {value:?} here."
+                        )
+                    }
+                    Some(choices) => write!(
+                        f,
+                        "The {agent} session type does not offer {value:?} for this model. The choices are {}.",
+                        effort_words(choices)
+                    ),
+                }
+            }
+            Self::Permission {
+                harness,
+                permission,
+            } => write!(
+                f,
+                "The {} session type does not offer the {} permission mode.",
+                harness_word(*harness),
+                permission.wire_word()
+            ),
+            Self::UnknownHost => f.write_str(
+                "This template points to a host that is unavailable here. \
+                 It may have been removed or reinstalled.",
+            ),
+            Self::MissingRecipe(name) => write!(f, "Recipe {name:?} is unavailable."),
+            Self::MissingPlace(_) => {
+                f.write_str("The selected Tensorlake account or container host is unavailable.")
+            }
+        }
+    }
+}
+
+/// Both the field label and its explanation start with a capital here.
+/// Keep the stable field keys and shared checks' lowercase clauses intact.
+fn capitalize(mut text: String) -> String {
+    if let Some(first) = text.get_mut(..1) {
+        first.make_ascii_uppercase();
+    }
+    text
 }
 
 impl std::fmt::Display for TemplateRefusal {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let field = capitalize(self.field.to_owned());
         write!(
             f,
-            "Template {:?} was not applied: its {} {}",
-            self.template, self.field, self.reason
+            "Template {:?} was not applied. {field}: {}",
+            self.template, self.reason
         )
     }
 }
@@ -1126,30 +1237,39 @@ pub fn apply_template(
     template: &LaunchTemplate,
     context: &TemplateContext<'_>,
 ) -> Result<LauncherState, TemplateRefusal> {
+    use TemplateRefusalReason as Reason;
     let fields = &template.fields;
-    let refuse = |field: &'static str, reason: String| TemplateRefusal {
+    let refuse = |field: &'static str, reason| TemplateRefusal {
         template: template.name.clone(),
         field,
         reason,
     };
+    // The lower-level checks used here return unpunctuated clauses.
+    let clause = |field, reason| refuse(field, Reason::Text(format!("{}.", capitalize(reason))));
     if fields.container.as_ref().is_some_and(Option::is_some) {
-        return Err(refuse("container", crate::RETIRED_CONTAINER_REASON.into()));
+        return Err(refuse(
+            "container",
+            Reason::Text(crate::RETIRED_CONTAINER_REASON.into()),
+        ));
     }
     let mut next = state.clone();
     if fields.name_kind.is_some() && fields.name.is_none() {
-        return Err(refuse("session name kind", "needs a session name".into()));
+        return Err(refuse(
+            "session name kind",
+            Reason::Text("Set a session name first.".into()),
+        ));
     }
     crate::check_permission_flags(
         fields.permissions.flatten(),
         fields.permission_flags.as_deref(),
     )
-    .map_err(|reason| refuse("permission flags", reason))?;
+    .map_err(|reason| clause("permission flags", reason))?;
     if let Some(Some(prefix)) = &fields.wrapper_prefix {
         // The check's refusals name the field themselves, and so does the
         // template's; say it once.
         crate::check_wrapper_prefix(Some(prefix)).map_err(|reason| {
             let reason = reason.strip_prefix("wrapper prefix ").unwrap_or(&reason);
-            refuse("wrapper prefix", reason.to_owned())
+            clause("wrapper prefix", format!("It {reason}"))
         })?;
     }
 
@@ -1163,7 +1283,7 @@ pub fn apply_template(
     if let Some(agent) = fields.agent {
         agent
             .require_offered()
-            .map_err(|reason| refuse("agent type", reason))?;
+            .map_err(|reason| refuse("agent type", Reason::Text(reason)))?;
         match kind {
             LauncherKind::Agent => {
                 let selection = LaunchSelection {
@@ -1202,8 +1322,8 @@ pub fn apply_template(
             // switch and no command field, or one saved before that check,
             // still reaches here when the launcher is on the Command tab.
             LauncherKind::Command => {
-                if let Some(reason) = command_agent_refusal(agent) {
-                    return Err(refuse("agent type", reason));
+                if command_agent_refusal(agent).is_some() {
+                    return Err(refuse("agent type", Reason::CommandAgent(agent)));
                 }
                 next.command_agent = Some(agent);
                 if !agent.uses_custom_catalog() {
@@ -1221,12 +1341,12 @@ pub fn apply_template(
             if !harness.is_some_and(LaunchHarness::uses_custom_catalog) {
                 return Err(refuse(
                     "custom agent",
-                    "select the custom agent type first".into(),
+                    Reason::Text("Select the custom agent type first.".into()),
                 ));
             }
             // Shape only, as in `check_template_shape`: the harness is already the custom type.
             crate::custom_agents::validate_id_shape(id)
-                .map_err(|reason| refuse("custom agent", reason.into()))?;
+                .map_err(|reason| clause("custom agent", reason.into()))?;
         }
         // Each registration defines its own model and effort strings, even though they share one harness.
         if kind == LauncherKind::Agent && *selected_id != *id {
@@ -1240,12 +1360,9 @@ pub fn apply_template(
     // A prompt-only template needs no selected harness yet. The final create
     // still validates the chosen harness, while command tabs refuse the field.
     if let Some(prompt) = &fields.prompt {
-        check_initial_prompt(prompt).map_err(|reason| refuse("initial prompt", reason))?;
+        check_initial_prompt(prompt).map_err(|reason| clause("initial prompt", reason))?;
         if kind == LauncherKind::Command {
-            return Err(refuse(
-                "initial prompt",
-                "applies only to an agent launch".into(),
-            ));
+            return Err(refuse("initial prompt", Reason::AgentFieldOnCommand));
         }
         // A retired agent still "supports" a prompt as a harness, but the
         // launcher shows a retired selection as a read-only summary (R-P2C21)
@@ -1258,7 +1375,7 @@ pub fn apply_template(
         if let Some(reason) = next.harness.and_then(LaunchHarness::unoffered_reason) {
             return Err(refuse(
                 "initial prompt",
-                format!("cannot be applied because {reason}. Choose another agent type first."),
+                Reason::Text(format!("{reason}. Choose another agent type first.")),
             ));
         }
         if next
@@ -1267,7 +1384,7 @@ pub fn apply_template(
         {
             return Err(refuse(
                 "initial prompt",
-                "is not offered by this agent".into(),
+                Reason::Text("This session type does not accept an initial prompt.".into()),
             ));
         }
         next.prompt = Some(prompt.clone());
@@ -1284,7 +1401,7 @@ pub fn apply_template(
     ];
     if let Some((field, _)) = agent_fields.iter().find(|(_, set)| *set) {
         if kind == LauncherKind::Command {
-            return Err(refuse(field, AGENT_FIELD_ON_COMMAND_REASON.to_string()));
+            return Err(refuse(field, Reason::AgentFieldOnCommand));
         }
         // With no agent type chosen, match the catalog spelling exactly, as
         // typing the model by hand does (R-98DHP: "a bare `gpt-6-luna` picks
@@ -1307,23 +1424,31 @@ pub fn apply_template(
         let Some(harness) = next.harness else {
             return Err(refuse(
                 field,
-                "needs an agent type, and none is chosen".to_string(),
+                Reason::Text("This setting requires an agent type.".into()),
             ));
         };
-        let label = harness_word(harness);
         if let Some(model) = &fields.model {
             match model {
                 Some(model) => {
                     if !harness.offers_model() {
-                        return Err(refuse("model", format!("is not offered by {label}")));
+                        return Err(refuse(
+                            "model",
+                            Reason::Model {
+                                harness,
+                                value: None,
+                            },
+                        ));
                     }
                     if harness.uses_custom_catalog() {
                         crate::custom_agents::validate_model_or_effort(model)
-                            .map_err(|reason| refuse("model", reason.into()))?;
+                            .map_err(|reason| clause("model", reason.into()))?;
                     } else if other_agents_model(harness, model, context.catalog).is_some() {
                         return Err(refuse(
                             "model",
-                            format!("{model:?} is not offered by {label}"),
+                            Reason::Model {
+                                harness,
+                                value: Some(model.clone()),
+                            },
                         ));
                     }
                     // The same reconciliation choosing the model by hand
@@ -1361,10 +1486,20 @@ pub fn apply_template(
             if let Some(effort) = effort {
                 if harness.uses_custom_catalog() {
                     crate::custom_agents::validate_model_or_effort(effort.as_cli_arg())
-                        .map_err(|reason| refuse("effort", reason.into()))?;
+                        .map_err(|reason| clause("effort", reason.into()))?;
                 } else {
+                    let unsupported = |choices| {
+                        refuse(
+                            "effort",
+                            Reason::Effort {
+                                harness,
+                                value: effort.as_cli_arg().to_owned(),
+                                choices,
+                            },
+                        )
+                    };
                     if !harness.offers_effort() {
-                        return Err(refuse("effort", format!("is not accepted by {label}")));
+                        return Err(unsupported(None));
                     }
                     let choices =
                         compatible_efforts(harness, next.model.as_deref(), context.catalog);
@@ -1373,16 +1508,7 @@ pub fn apply_template(
                     if effort.known().is_none_or(|known| {
                         !context.catalog.is_empty() && !choices.contains(&known)
                     }) {
-                        let reason = if choices.is_empty() {
-                            format!("is not accepted by {label} for this model")
-                        } else {
-                            format!(
-                                "value {:?} is not offered by {label} for this model. The choices are {}",
-                                effort.as_cli_arg(),
-                                effort_words(&choices)
-                            )
-                        };
-                        return Err(refuse("effort", reason));
+                        return Err(unsupported(Some(choices)));
                     }
                 }
             }
@@ -1394,7 +1520,10 @@ pub fn apply_template(
             {
                 return Err(refuse(
                     "permissions",
-                    format!("{} is not offered by {label}", permission.wire_word()),
+                    Reason::Permission {
+                        harness,
+                        permission,
+                    },
                 ));
             }
             next.permissions = permissions;
@@ -1416,7 +1545,7 @@ pub fn apply_template(
     ];
     if let Some((field, _)) = command_fields.iter().find(|(_, set)| *set) {
         if kind == LauncherKind::Agent {
-            return Err(refuse(field, COMMAND_FIELD_ON_AGENT_REASON.to_string()));
+            return Err(refuse(field, Reason::CommandFieldOnAgent));
         }
         if let Some(command) = &fields.command {
             next.command = command.clone();
@@ -1451,7 +1580,7 @@ pub fn apply_template(
             .is_some_and(LaunchHarness::uses_custom_catalog)
         && fields.yolo == Some(false)
     {
-        return Err(refuse("YOLO answer", CUSTOM_COMMAND_YOLO_REQUIRED.into()));
+        return Err(clause("YOLO answer", CUSTOM_COMMAND_YOLO_REQUIRED.into()));
     }
 
     // 5. The destination and the session's name.
@@ -1460,22 +1589,15 @@ pub fn apply_template(
     {
         return Err(refuse(
             "host",
-            "cannot name both an installed host and a recipe".into(),
+            Reason::Text("Choose only one host, sandbox, or container.".into()),
         ));
     }
     if let Some(host) = &fields.host {
         if context.host_fixed {
-            return Err(refuse(
-                "host",
-                "cannot change here: this dialog keeps the session's host".to_string(),
-            ));
+            return Err(TemplateRefusal::held_host(template));
         }
         if !context.known_hosts.contains(host) {
-            return Err(refuse(
-                "host",
-                "names an install no host here has (it may have been replaced or removed)"
-                    .to_string(),
-            ));
+            return Err(refuse("host", Reason::UnknownHost));
         }
         next.host = Some(host.clone());
         next.recipe = None;
@@ -1493,22 +1615,13 @@ pub fn apply_template(
     if let Some(target) = target {
         let recipe = target.recipe();
         if context.host_fixed {
-            return Err(refuse(
-                "host",
-                "cannot change here: this dialog keeps the session's host".into(),
-            ));
+            return Err(TemplateRefusal::held_host(template));
         }
         if !context.known_recipes.iter().any(|name| name == recipe) {
-            return Err(refuse(
-                "host",
-                "names a recipe that is unavailable here".into(),
-            ));
+            return Err(refuse("host", Reason::MissingRecipe(recipe.to_owned())));
         }
         if !context.known_places.contains(&target.place()) {
-            return Err(refuse(
-                "host",
-                "names a place that is unavailable here".into(),
-            ));
+            return Err(refuse("host", Reason::MissingPlace(target.place())));
         }
         next.recipe = Some(recipe.to_string());
         next.target = Some(target);
@@ -1528,8 +1641,9 @@ pub fn apply_template(
         return Err(refuse(
             "folder",
             // "Literal" because a shell turns an unquoted `~` into a full path, which would be refused again.
-            "must be the literal '~', since a new sandbox or container starts in its home folder"
-                .into(),
+            Reason::Text(
+                "Use the literal '~' for the home folder in a new sandbox or container.".into(),
+            ),
         ));
     }
     if let Some(name) = &fields.name {
@@ -2447,7 +2561,10 @@ mod tests {
                     .unwrap_err();
             assert_eq!(refusal.template, "saved");
             assert_eq!(refusal.field, "agent type");
-            assert!(refusal.reason.contains("Change or remove"), "{refusal}");
+            assert!(
+                refusal.to_string().contains("Change or remove"),
+                "{refusal}"
+            );
 
             saved.fields.agent = replacement.fields.agent;
             check_template_shape(&saved).unwrap();
@@ -2491,9 +2608,9 @@ mod tests {
             let refusal = apply_template(&clone, &prompt_only, &context).unwrap_err();
             assert_eq!(refusal.template, "prompt");
             assert_eq!(refusal.field, "initial prompt");
+            let text = refusal.to_string();
             assert!(
-                refusal.reason.contains(retired.display_name())
-                    && refusal.reason.contains("Choose another agent type"),
+                text.contains(retired.display_name()) && text.contains("Choose another agent type"),
                 "{refusal}"
             );
 
@@ -2611,7 +2728,7 @@ mod tests {
             apply_template(&LauncherState::default(), &old, &context(&[], &[], false)).unwrap_err();
         assert_eq!(
             refusal.to_string(),
-            "Template \"old\" was not applied: its wrapper prefix has more than 256 words"
+            "Template \"old\" was not applied. Wrapper prefix: It has more than 256 words."
         );
     }
 
@@ -2737,17 +2854,17 @@ mod tests {
             (
                 LaunchHarness::Codex,
                 Some("gpt-6-luna"),
-                "value \"hgh\" is not offered by codex for this model. The choices are low, high",
+                "The codex session type does not offer \"hgh\" for this model. The choices are low, high.",
             ),
             (
                 LaunchHarness::Codex,
                 Some("gpt-6-fixed"),
-                "is not accepted by codex for this model",
+                "The codex session type does not accept \"hgh\" here.",
             ),
             (
                 LaunchHarness::GrokBuild,
                 None,
-                "is not accepted by grok-build",
+                "The grok-build session type does not take an effort setting.",
             ),
         ] {
             let edit = template(
@@ -2766,10 +2883,13 @@ mod tests {
             )
             .unwrap_err();
             assert_eq!(refusal.field, "effort");
-            assert_eq!(refusal.reason, reason);
+            assert!(matches!(&refusal.reason,
+                TemplateRefusalReason::Effort { harness: selected, value, .. }
+                    if *selected == harness && value == "hgh"
+            ));
             assert_eq!(
                 refusal.to_string(),
-                format!("Template \"typo\" was not applied: its effort {reason}")
+                format!("Template \"typo\" was not applied. Effort: {reason}")
             );
         }
     }
@@ -3869,7 +3989,7 @@ mod tests {
     /// Why: a command launch cannot declare a directly integrated agent (Farhelm would have to speak the agent's
     /// protocol to whatever the user's command starts), and a template must not leave the Command tab in a state the
     /// create would then refuse (R-Q9RWS). Specified: a Command-kind template declaring Antigravity (Farhelm) is
-    /// refused on the agent type field, naming the Agent tab.
+    /// refused on the agent type field. The CLI gets the value it accepts, with no desktop navigation advice.
     #[test]
     fn a_command_template_cannot_declare_a_direct_agent() {
         let catalog = catalog();
@@ -3884,14 +4004,17 @@ mod tests {
         );
         let refusal = apply_template(&LauncherState::default(), &declared, &ctx).unwrap_err();
         assert_eq!(refusal.field, "agent type");
-        assert!(refusal.reason.contains("Agent tab"), "{}", refusal.reason);
+        assert_eq!(
+            refusal.to_string(),
+            "Template \"acp-command\" was not applied. Agent type: A command launch cannot declare antigravity-acp."
+        );
     }
 
     /// Why: the save check used to accept a command template declaring a shell or a directly integrated agent, so the
     /// GUI, `PUT /api/templates` and `farhelm agent template` all stored templates that application refuses on every
     /// use (R-MDN9D). Specified: with an explicit Command switch, or with no switch but a command field set, declaring
-    /// Bash, Zsh or Antigravity (Farhelm) fails the save check on the agent type, with the reason application gives;
-    /// the same agent on the Agent switch, or with no switch and no command field, still saves, and so does a command
+    /// Bash, Zsh or Antigravity (Farhelm) fails the save and application checks on the agent type.
+    /// The same agent on the Agent switch, or with no switch and no command field, still saves, and so does a command
     /// template declaring an agent a command may declare.
     #[test]
     fn the_save_check_refuses_what_a_command_template_cannot_declare() {
@@ -3932,13 +4055,16 @@ mod tests {
                     Err(format!("agent type: {reason}")),
                     "{fields:?}"
                 );
-                // Application on the Command tab refuses the same shape in the same words.
+                // Application leaves the wording to the caller.
                 let command_tab = LauncherState {
                     kind: Some(LauncherKind::Command),
                     ..LauncherState::default()
                 };
                 let refusal = apply_template(&command_tab, &saved, &ctx).unwrap_err();
-                assert_eq!((refusal.field, refusal.reason), ("agent type", reason));
+                assert_eq!(
+                    (refusal.field, refusal.reason),
+                    ("agent type", TemplateRefusalReason::CommandAgent(agent))
+                );
             }
             for kind in [Some(LauncherKind::Agent), None] {
                 let fields = TemplateFields {
@@ -3985,6 +4111,40 @@ impl TemplateFields {
 mod environment_target_tests {
     use super::*;
     use crate::{LaunchTarget, Place};
+
+    /// An unavailable recipe and a removed host both fail on the host
+    /// field. Report the recipe first and keep its name separate so the
+    /// app can explain an unreadable catalog at this same point.
+    #[test]
+    fn missing_recipe_precedes_missing_place_and_keeps_its_name() {
+        let template = LaunchTemplate {
+            name: "work".into(),
+            fields: TemplateFields {
+                target: Some(LaunchTarget::Environment {
+                    recipe: "dev".into(),
+                    place: Place::PodmanHost(7),
+                }),
+                ..Default::default()
+            },
+        };
+        let context = TemplateContext {
+            catalog: &[],
+            known_hosts: &[],
+            known_recipes: &[],
+            known_places: &[],
+            host_fixed: false,
+        };
+        let refusal = apply_template(&LauncherState::default(), &template, &context).unwrap_err();
+        assert_eq!(refusal.field, "host");
+        assert_eq!(
+            refusal.reason,
+            TemplateRefusalReason::MissingRecipe("dev".into())
+        );
+        assert_eq!(
+            refusal.to_string(),
+            "Template \"work\" was not applied. Host: Recipe \"dev\" is unavailable."
+        );
+    }
 
     /// Templates must retain the full place and refuse removed places atomically;
     /// otherwise quick launch could create a machine on an unintended host.
@@ -4073,8 +4233,11 @@ mod environment_target_tests {
             };
             let refusal = apply(&[Place::PodmanHost(7)]).unwrap_err();
             assert_eq!(
-                (refusal.field, refusal.reason.as_str()),
-                ("host", "names a place that is unavailable here")
+                (refusal.field, refusal.reason),
+                (
+                    "host",
+                    TemplateRefusalReason::MissingPlace(Place::TensorlakeAccount)
+                )
             );
             assert_eq!(
                 apply(&Place::all(&[7])).unwrap().target,

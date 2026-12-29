@@ -34,6 +34,7 @@ use farhelm_proto::launcher::{
 use farhelm_proto::{LaunchEffort, LaunchHarness, LaunchPermission};
 
 use super::apply::template_repository;
+use super::dispatch::sentence;
 use super::save::without_recipe;
 use super::summary::permission_label;
 use crate::components::{capitalize_validation, needs_escaping};
@@ -263,7 +264,7 @@ impl Field {
             return Some(reason);
         }
         // The Command switch's agent menu leaves out shells and directly integrated agents, but switching an Agent
-        // template to Command keeps its agent, so the row says why it no longer fits, in application's words. A
+        // template to Command keeps its agent, so the row says why it no longer fits. A
         // template with no switch never offers the agent row, so the "does not fit" refusal below covers it.
         if self == Field::Agent
             && fields.kind == Some(LauncherKind::Command)
@@ -302,7 +303,7 @@ impl Field {
                  checkout."
             ));
         }
-        // Rows and Save as template show plain text. Never echo a model ID or folder here (R-07RYQ).
+        // These explanations go straight into the row as app text. Never echo a model ID or folder here (R-07RYQ).
         issues.iter().find_map(|issue| {
             use TemplateSaveIssue::*;
             let (field, reason) = match *issue {
@@ -520,16 +521,30 @@ impl Draft {
         }
     }
 
+    /// Save as template and the editor share the whole check. The last check
+    /// quotes the rejected repository, so both need its own host-text part.
+    pub fn refusal(&self, catalog: Option<&[LaunchCatalogModel]>) -> Option<HostSentence> {
+        let id = "template-field-refusal";
+        if let Some(reason) = self.field_refusal(catalog) {
+            return Some(HostSentence::new(id).text(reason));
+        }
+        let Some(TemplateDestination::Github(text)) = &self.fields.destination else {
+            return None;
+        };
+        let reason = template_repository(text).err()?;
+        Some(sentence(id, &reason).prepend_text(format!("{}: ", Field::Destination.label())))
+    }
+
     /// A retired agent takes precedence even over fields that don't fit the current switch (R-V8RAK).
     /// Otherwise give the first reason in the old editor's order, with the recipe added. Check for a wrapper
     /// prefix that does not parse, custom words that do not fit their choice, a field that does not fit, a new
-    /// environment with no recipe, a present text left empty, then a GitHub destination that is not `owner/repo`, in
-    /// application's words (R-6BFEX). The repository is judged only here and not on its row, because half-typed text
+    /// environment with no recipe and a present text left empty. The repository is judged only on Save
+    /// ([`Self::refusal`], R-6BFEX) and not on its row, because half-typed text
     /// never parses and the row would show an error during every normal entry. Fields need not form a complete launch,
     /// but another template cannot supply the recipe alone, since a recipe and its place travel together. Whether a
     /// chosen recipe is ready is not checked (R-JWW47). The helm's shape check and the name rules come after this, at
     /// the save.
-    pub fn refusal(&self, catalog: Option<&[LaunchCatalogModel]>) -> Option<String> {
+    fn field_refusal(&self, catalog: Option<&[LaunchCatalogModel]>) -> Option<String> {
         if let Some(agent) = self.fields.agent
             && let Err(reason) = agent.require_offered()
         {
@@ -589,11 +604,6 @@ impl Draft {
                 let verb = if label == "host" { "Choose" } else { "Enter" };
                 return Some(format!("{verb} a {label}, or remove this field"));
             }
-        }
-        if let Some(TemplateDestination::Github(text)) = &fields.destination
-            && let Err(reason) = template_repository(text)
-        {
-            return Some(format!("{}: {reason}", Field::Destination.label()));
         }
         None
     }

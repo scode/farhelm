@@ -8,8 +8,8 @@
 use std::collections::BTreeMap;
 
 use farhelm_proto::launcher::{
-    LaunchCatalogModel, LaunchTemplate, LauncherKind, TemplateDestination, TemplateFields,
-    TemplateNameKind,
+    LaunchCatalogModel, LaunchTemplate, LauncherKind, TemplateContext, TemplateDestination,
+    TemplateFields, TemplateNameKind, apply_template,
 };
 use farhelm_proto::session_requests::RestartSessionBody;
 use farhelm_proto::ui_channel::{HostStateView, HostView, Preferences, SessionRow};
@@ -19,6 +19,8 @@ use farhelm_proto::{
 };
 
 use super::apply::{Applied, Context, Defaults, apply, apply_sequence, install_identity, snapshot};
+use super::dispatch::sentence;
+use super::summary::Part;
 use crate::hosts::offers::HostKind;
 use crate::launcher::draft::{EscalationReason, LaunchDraft, Tab};
 use crate::launcher::request::{Account, Preview, Recipes, Target};
@@ -107,16 +109,19 @@ impl Fixture {
                 remembered: &self.preferences,
                 default_folder: &default_folder,
             },
-            known_recipes: &self.recipes,
+            recipes: Ok(&self.recipes),
         }
     }
 
+    /// Most tests care about the resulting words. Use the dispatcher's own
+    /// sentence so a hidden character reaches assertions as it would the user.
     fn apply(
         &self,
         draft: &mut LaunchDraft,
         templates: &[LaunchTemplate],
     ) -> Result<Applied, String> {
         apply(draft, templates, &self.context())
+            .map_err(|parts| sentence("refusal", &parts).accessible_name().to_string())
     }
 
     /// Start with the same empty Agent choices as a sequence on the page. The fixture's
@@ -142,6 +147,249 @@ fn template(name: &str, fields: TemplateFields) -> LaunchTemplate {
 
 fn new_draft() -> LaunchDraft {
     LaunchDraft::new(Some(1), "~".into(), None)
+}
+
+/// Without a catalog we can still reject a custom effort on a built-in agent.
+/// Explain which value failed without claiming the model has no effort settings.
+#[test]
+fn an_unread_catalog_does_not_rule_out_all_efforts() {
+    let fixture = Fixture::new();
+    let mut context = fixture.context();
+    context.catalog = None;
+    let mut draft = new_draft();
+    draft.choose_harness(LaunchHarness::Codex, None, None);
+    let item = template(
+        "work",
+        TemplateFields {
+            effort: Some(Some("long_run".to_owned().into())),
+            ..TemplateFields::default()
+        },
+    );
+    let parts = apply(&mut draft, &[item], &context).unwrap_err();
+    check_isolates(&parts, &["work", "long_run"]);
+    assert!(sentence("refusal", &parts).accessible_name().ends_with(
+        "Effort: Codex doesn't offer \"long_run\" here. Change or remove Effort in Templates."
+    ));
+}
+
+/// The same fold supplies both messages. The form can suggest a tab when the
+/// user chose it, but switching tabs can't override a template's own choice.
+/// The CLI has no tabs and needs the spellings it accepts (R-AZKKN).
+#[test]
+fn template_refusals_use_the_forms_labels_and_the_command_lines_words_respectively() {
+    let fixture = Fixture::new();
+    let context = TemplateContext {
+        catalog: &fixture.catalog,
+        known_hosts: &[],
+        known_recipes: &fixture.recipes,
+        known_places: &Place::all(&[1, 2]),
+        host_fixed: false,
+    };
+    let model = TemplateFields {
+        model: Some(Some("gpt-6-luna".into())),
+        ..TemplateFields::default()
+    };
+    let command = TemplateFields {
+        kind: Some(LauncherKind::Command),
+        ..TemplateFields::default()
+    };
+    let claude = TemplateFields {
+        agent: Some(LaunchHarness::Claude),
+        ..TemplateFields::default()
+    };
+    for (tab, fields, form, terminal) in [
+        (
+            Tab::Agent,
+            TemplateFields {
+                agent: Some(LaunchHarness::GrokBuild),
+                ..model.clone()
+            },
+            "Model: Grok Build 2.x has no model choice. Remove Model in Templates.",
+            "Model: The grok-build session type does not take a model.",
+        ),
+        (
+            Tab::Agent,
+            TemplateFields {
+                permissions: Some(Some(LaunchPermission::SmartApprove)),
+                ..claude.clone()
+            },
+            "Approvals: Claude doesn't support Smart approve. Change or remove Approvals in Templates.",
+            "Permissions: The claude session type does not offer the smart_approve permission mode.",
+        ),
+        (
+            Tab::Agent,
+            TemplateFields {
+                effort: Some(Some(LaunchEffort::Low.into())),
+                ..claude
+            },
+            "Effort: Claude doesn't offer \"Low\" for this model. Available choices: High.",
+            "Effort: The claude session type does not offer \"low\" for this model. The choices are high.",
+        ),
+        (
+            Tab::Command,
+            model.clone(),
+            "Model: This field requires an agent launch. Switch to the Agent tab.",
+            "Model: This field requires an agent launch.",
+        ),
+        (
+            Tab::Agent,
+            TemplateFields {
+                kind: command.kind,
+                ..model.clone()
+            },
+            "Model: This field requires an agent launch. Edit the conflicting launch settings in Templates.",
+            "Model: This field requires an agent launch.",
+        ),
+        (
+            Tab::Command,
+            TemplateFields {
+                agent: Some(LaunchHarness::Bash),
+                ..TemplateFields::default()
+            },
+            "Agent type: You can't use Bash with a command launch. Switch to the Agent tab.",
+            "Agent type: A command launch cannot declare bash.",
+        ),
+        (
+            Tab::Agent,
+            TemplateFields {
+                command: Some("pwd".into()),
+                ..TemplateFields::default()
+            },
+            "Command: This field requires a command launch. Switch to the Command tab.",
+            "Command: This field requires a command launch.",
+        ),
+    ] {
+        let mut draft = new_draft();
+        draft.choose_tab(tab);
+        let item = template("work", fields);
+        let before = snapshot(&draft, &fixture.hosts);
+        let cli = apply_template(&before, &item, &context)
+            .unwrap_err()
+            .to_string();
+        let gui = fixture.apply(&mut draft, &[item]).unwrap_err();
+        let prefix = "Template \"work\" was not applied. ";
+        assert_eq!(gui, format!("{prefix}{form}"));
+        assert_eq!(cli, format!("{prefix}{terminal}"));
+        assert_eq!(snapshot(&draft, &fixture.hosts), before);
+    }
+
+    let batch = [template("shell", command), template("choose", model)];
+    let refusal = fixture.apply(&mut new_draft(), &batch).unwrap_err();
+    assert!(
+        refusal.contains("\"choose\" was not applied. Model:")
+            && refusal.contains("in Templates.")
+            && !refusal.contains("Agent tab"),
+        "{refusal}"
+    );
+}
+
+/// A whole sentence escaped as one string still lets right-to-left text
+/// change the order of the surrounding words. Check each value before
+/// layout and again in the text the dispatcher hands to the renderer.
+fn check_isolates(parts: &[Part], values: &[&str]) {
+    let drawn = sentence("refusal", parts).drawn_text();
+    for &value in values {
+        assert!(parts.contains(&Part::Host(value.to_owned())), "{parts:?}");
+        assert!(
+            !parts
+                .iter()
+                .any(|part| matches!(part, Part::Words(text) if text.contains(value))),
+            "{parts:?}"
+        );
+        let escaped = value.replace('\u{202e}', "<U+202E>");
+        assert!(
+            crate::host_text::tests::paints_isolated(&drawn, &escaped),
+            "{drawn:?}"
+        );
+    }
+}
+
+/// Right-to-left text in a template, catalog or host list must stay inside
+/// its own part of a refusal. A listed host can still have a display name
+/// after it stops accepting containers. Save and Apply quote a bad repository alike.
+#[test]
+fn refused_template_values_are_isolated_from_the_explanation() {
+    let mut fixture = Fixture::new();
+    let name = "תבנית";
+    let host = "שרת\u{202e}x";
+    let model = "מודל";
+    let effort = "מאמץ";
+    let repo = "ארגון/ספר";
+    fixture.hosts[1].kind = "podman".into();
+    fixture.hosts[1].name = host.into();
+    assert!(!crate::launcher::request::is_container_host(
+        &fixture.hosts[1]
+    ));
+    // Make the model unambiguously Codex's. Unknown IDs are allowed.
+    fixture.catalog[0].id = model.into();
+    let claude = TemplateFields {
+        agent: Some(LaunchHarness::Claude),
+        ..TemplateFields::default()
+    };
+    let repository = template(
+        name,
+        TemplateFields {
+            destination: Some(TemplateDestination::Github(repo.into())),
+            ..TemplateFields::default()
+        },
+    );
+    let saved = super::fields::Draft::from_template(&repository)
+        .refusal(None)
+        .unwrap();
+    assert!(crate::host_text::tests::paints_isolated(
+        &saved.drawn_text(),
+        repo
+    ));
+    for (item, raw) in [
+        (placed(name, container("web", 2)), host),
+        (
+            template(
+                name,
+                TemplateFields {
+                    model: Some(Some(model.into())),
+                    ..claude.clone()
+                },
+            ),
+            model,
+        ),
+        (
+            template(
+                name,
+                TemplateFields {
+                    effort: Some(Some(farhelm_proto::LaunchEffortValue::Custom(
+                        effort.into(),
+                    ))),
+                    ..claude
+                },
+            ),
+            effort,
+        ),
+        (repository, repo),
+    ] {
+        let parts = apply(&mut new_draft(), &[item], &fixture.context()).unwrap_err();
+        check_isolates(&parts, &[name, raw]);
+        if raw == repo {
+            assert!(
+                sentence("refusal", &parts)
+                    .accessible_name()
+                    .ends_with(saved.accessible_name().as_ref())
+            );
+        }
+    }
+
+    let recipe = "מתכון";
+    let error = "תקלה";
+    let context = Context {
+        recipes: Err(error),
+        ..fixture.context()
+    };
+    let parts = apply(
+        &mut new_draft(),
+        &[placed(name, container(recipe, 1))],
+        &context,
+    )
+    .unwrap_err();
+    check_isolates(&parts, &[name, recipe, error]);
 }
 
 /// Saving from the launcher and replaying the template must preserve both the registered ID and an effort
@@ -1119,7 +1367,7 @@ fn check_retired_batch(retired: LaunchHarness, replacement: LaunchHarness) {
         assert!(
             refusal.contains("obsolete")
                 && refusal.contains(retired.display_name())
-                && refusal.contains("agent type")
+                && refusal.contains("Agent type:")
                 && !refusal.contains("--agent"),
             "{refusal}"
         );
@@ -1174,7 +1422,7 @@ fn a_template_prompt_is_refused_on_a_retired_agent_clone() {
         let refusal = fixture.apply(&mut draft, &[prompt_only]).unwrap_err();
         assert!(
             refusal.contains("message")
-                && refusal.contains("initial prompt")
+                && refusal.contains("Initial prompt:")
                 && refusal.contains("Choose another agent type"),
             "{retired:?}: {refusal}"
         );
@@ -1219,8 +1467,7 @@ fn a_refusal_anywhere_in_the_batch_leaves_the_draft_unchanged() {
         .unwrap_err();
     assert_eq!(
         refusal,
-        "Template \"model-on-command\" was not applied: its model applies to an agent launch, and the launcher is \
-         on the command launch kind"
+        "Template \"model-on-command\" was not applied. Model: This field requires an agent launch. Switch to the Agent tab."
     );
     assert_eq!(draft, before);
 
@@ -1266,7 +1513,7 @@ fn a_host_is_matched_only_by_a_usable_install_identity() {
         .apply(&mut draft, std::slice::from_ref(&two))
         .unwrap_err();
     assert!(
-        refusal.contains("its host names an install no host here has"),
+        refusal.contains("Host: This host is unavailable. Choose a host in Templates."),
         "{refusal}"
     );
     assert_eq!(draft, before);
@@ -1275,7 +1522,7 @@ fn a_host_is_matched_only_by_a_usable_install_identity() {
     owned.hosts[1].is_session_owned = true;
     let refusal = owned.apply(&mut draft, &[two]).unwrap_err();
     assert!(
-        refusal.contains("its host names an install no host here has"),
+        refusal.contains("Host: This host is unavailable. Choose a host in Templates."),
         "{refusal}"
     );
 }
@@ -1421,7 +1668,7 @@ fn a_repository_destination_chooses_that_repository() {
 /// A repository the shared fold takes as text must still be one the launcher can choose, or applying it would leave the
 /// destination half-set. The old app refused it in its own two sentences: one for text that is no `owner/repo` pair at
 /// all, one for a pair the rules refuse (a URL, a branch suffix, a bad name). Specified: `not a repo` and `a/b/c` are
-/// each refused with the whole old sentence, and the draft is unchanged.
+/// each refused with the same reason as in the editor, and the draft is unchanged.
 #[test]
 fn a_destination_that_is_not_a_repository_is_refused() {
     let fixture = Fixture::new();
@@ -1441,7 +1688,7 @@ fn a_destination_that_is_not_a_repository_is_refused() {
         assert_eq!(
             fixture.apply(&mut draft, &[bad]).unwrap_err(),
             format!(
-                "Template \"bad\" was not applied: its destination {text:?} is not a GitHub repository ({reason})"
+                "Template \"bad\" was not applied. Destination: {text:?} is not a GitHub repository ({reason})."
             )
         );
         assert_eq!(draft, before);
@@ -1530,7 +1777,10 @@ fn replace_with_drops_an_equal_host_and_refuses_another() {
         },
     );
     let refusal = fixture.apply(&mut draft, &[other_host]).unwrap_err();
-    assert!(refusal.contains("its host cannot change here"), "{refusal}");
+    assert!(
+        refusal.contains("Host: This session's host cannot change."),
+        "{refusal}"
+    );
     assert_eq!(draft, before);
 }
 
@@ -1588,9 +1838,7 @@ fn replace_with_drops_an_equal_folder_and_refuses_another_destination() {
         );
         let refusal = fixture.apply(&mut draft, &[moving]).unwrap_err();
         assert!(
-            refusal.contains(
-                "its destination can't be changed because this session keeps its current folder"
-            ),
+            refusal.contains("Destination: This session's folder cannot change."),
             "{name}: {refusal}"
         );
         assert_eq!(draft, before, "{name}: nothing from it is applied");
@@ -1632,7 +1880,7 @@ fn restart_with_applies_equal_held_values_as_nothing() {
 /// batch would restart with edits the user never saw as one unit (the old `restart-with.spec.ts` case "restart with
 /// refuses a template's held ${field} atomically", over the same six fields). Specified: beside a Low effort, which
 /// alone applies, a template changing the launch kind, the agent type, the host (another install, not a placement), the
-/// folder, the session name or the initial prompt is refused in the old words naming that field, and the draft is
+/// folder, the session name or the initial prompt is refused naming that field, and the draft is
 /// unchanged, the effort included.
 #[test]
 fn restart_with_refuses_a_change_to_a_held_field() {
@@ -1647,14 +1895,14 @@ fn restart_with_refuses_a_change_to_a_held_field() {
         .apply(&mut restart_draft(), &[template("low", low.clone())])
         .expect("the premise: the effort alone applies");
     let changes: [(&str, Change); 6] = [
-        ("launch kind", |f| f.kind = Some(LauncherKind::Command)),
-        ("agent type", |f| f.agent = Some(LaunchHarness::Claude)),
-        ("host", |f| f.host = Some("install-two".into())),
-        ("destination", |f| {
+        ("Launch kind", |f| f.kind = Some(LauncherKind::Command)),
+        ("Agent type", |f| f.agent = Some(LaunchHarness::Claude)),
+        ("Host", |f| f.host = Some("install-two".into())),
+        ("Destination", |f| {
             f.destination = Some(TemplateDestination::Folder("/other-folder".into()))
         }),
-        ("session name", |f| f.name = Some("source-other".into())),
-        ("initial prompt", |f| f.prompt = Some("hello".into())),
+        ("Session name", |f| f.name = Some("source-other".into())),
+        ("Initial prompt", |f| f.prompt = Some("hello".into())),
     ];
     for (field, change) in changes {
         let mut fields = low.clone();
@@ -1666,7 +1914,7 @@ fn restart_with_refuses_a_change_to_a_held_field() {
                 .apply(&mut draft, &[template("held", fields)])
                 .unwrap_err(),
             format!(
-                "Template \"held\" was not applied: its {field} can't be changed when restarting a session"
+                "Template \"held\" was not applied. {field}: You can't change this field when restarting a session."
             )
         );
         assert_eq!(draft, before, "{field}: nothing applied");
@@ -2102,7 +2350,7 @@ fn restart_with_refuses_clearing_a_commands_resume() {
     );
     let refusal = fixture.apply(&mut draft, &[reset]).unwrap_err();
     assert!(
-        refusal.contains("its resume choice can't be changed when restarting a session"),
+        refusal.contains("Resume command: You can't change this field when restarting a session."),
         "{refusal}"
     );
     assert_eq!(draft, before);
@@ -2604,7 +2852,11 @@ fn direct_sequence_refuses_ownerless_permissions_atomically() {
         &context,
     )
     .unwrap_err();
-    assert!(error.contains("needs an agent type"), "{error}");
+    let error = sentence("error", &error).accessible_name();
+    assert!(
+        error.contains("Approvals: This setting requires an agent type."),
+        "{error}"
+    );
     assert_eq!(draft, new_draft());
 }
 
@@ -3434,18 +3686,9 @@ fn a_missing_recipe_or_removed_place_host_is_refused_with_nothing_applied() {
     let mut draft = new_draft();
     let before = draft.clone();
     for (target, words) in [
-        (
-            container("gone", 1),
-            "names a recipe that is unavailable here",
-        ),
-        (
-            container("web", 7),
-            "names a place that is unavailable here",
-        ),
-        (
-            container("web", 2),
-            "names a place that is unavailable here",
-        ),
+        (container("gone", 1), "Recipe \"gone\" is unavailable."),
+        (container("web", 7), "The container host is unavailable."),
+        (container("web", 2), "Choose a container host in Templates."),
     ] {
         let refusal = fixture
             .apply(&mut draft, &[placed("box", target)])
@@ -3492,15 +3735,18 @@ fn restart_with_refuses_a_placement() {
     let refusal = fixture
         .apply(&mut draft, &[placed("web-box", container("web", 1))])
         .unwrap_err();
-    assert!(refusal.contains("its host cannot change here"), "{refusal}");
+    assert!(
+        refusal.contains("Host: This session's host cannot change."),
+        "{refusal}"
+    );
     assert_eq!(draft, before, "nothing applied");
 }
 
 /// R-43XN2: missing recipes are "inapplicable, and so is a recipe with a non-home Folder", and a new environment's
 /// folder is fixed to its home, so a template's other folder cannot apply there; applied in part (the replay's folder
 /// edit is ignored under a target), the template would break the all-or-nothing rule. Specified: a draft already in a
-/// container of `web`, given a template with folder `/x`, and a fresh draft given the batch of that container template
-/// and then the folder template, are each refused naming the folder, with the draft as before.
+/// container of `web` can switch to an existing host before applying folder `/x`. When one or two templates
+/// supply both choices, the remedy has to point to Templates. Each refusal leaves the draft as before.
 #[test]
 fn a_template_folder_is_refused_in_a_new_environment() {
     let fixture = Fixture::new();
@@ -3524,19 +3770,29 @@ fn a_template_folder_is_refused_in_a_new_environment() {
     let refusal = fixture
         .apply(&mut draft, std::slice::from_ref(&folder))
         .unwrap_err();
-    assert!(refusal.contains("its folder"), "{refusal}");
+    assert!(
+        refusal.contains("Folder:") && refusal.contains("choose an existing host"),
+        "{refusal}"
+    );
     assert_eq!(draft, before, "nothing applied");
 
     let mut draft = new_draft();
     let before = draft.clone();
-    let refusal = fixture
-        .apply(
-            &mut draft,
-            &[placed("web-box", container("web", 1)), folder],
-        )
-        .unwrap_err();
-    assert!(refusal.contains("its folder"), "{refusal}");
-    assert_eq!(draft, before, "nothing applied");
+    let mut combined = folder.clone();
+    combined.fields.recipe = Some("web".into());
+    for batch in [
+        vec![combined],
+        vec![placed("web-box", container("web", 1)), folder],
+    ] {
+        let refusal = fixture.apply(&mut draft, &batch).unwrap_err();
+        assert!(
+            refusal.contains("Folder:")
+                && refusal.contains("in Templates.")
+                && !refusal.contains("existing host"),
+            "{refusal}"
+        );
+        assert_eq!(draft, before, "nothing applied");
+    }
 }
 
 /// A template of a new container of `web` that also starts in its home folder.

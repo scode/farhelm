@@ -168,10 +168,8 @@ fn a_switcher_pick_opens_new_with_the_template_and_never_launches(cx: &mut TestA
 
 /// A pick never meant to launch, so its refusals must not say "Not launched.": they are the old switcher pick's words.
 /// Telling the user a launch failed when they only asked to see a template would send them looking for a session that
-/// was never going to exist. Specified, each opening New and sending no create: a pick of `gone`, a name no template
-/// has, says "No template is named \"gone\"; it may have been deleted"; a pick of `nowhere`, whose host no install
-/// has, gives the application's own reason, naming `nowhere`, with no "Not launched."; with the templates unavailable
-/// ("busy"), a pick says "Couldn't load templates: busy; search tl: and retry".
+/// was never going to exist. New distinguishes a deleted template from one whose host is gone and from a failed
+/// read. Only the missing host sends the user to Templates to choose another one.
 #[gpui::test]
 fn a_switcher_picks_refusals_are_the_old_switchers_words(cx: &mut TestAppContext) {
     let (mut helm, cx) = window(cx, None);
@@ -188,10 +186,11 @@ fn a_switcher_picks_refusals_are_the_old_switchers_words(cx: &mut TestAppContext
         creates(&mut helm, cx).is_empty(),
         "nowhere: nothing launched"
     );
-    let shown = note(cx).expect("nowhere: New said why");
-    assert!(
-        shown.contains("nowhere") && !shown.starts_with("Not launched."),
-        "{shown:?}"
+    assert_eq!(
+        note(cx).as_deref(),
+        Some(
+            "Template \"nowhere\" was not applied. Host: This host is unavailable. Choose a host in Templates."
+        )
     );
     crate::test_support::keys(cx, "escape");
     assert!(!any_open(cx), "the premise: Escape closed it");

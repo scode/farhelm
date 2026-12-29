@@ -64,7 +64,7 @@ use super::{SEQUENCE_PREFIX_NAME, apply};
 use crate::focus::Mark;
 use crate::host_text::{HostSentence, HostText};
 use crate::launcher::draft::{Catalog, LaunchDraft};
-use crate::launcher::request::Recipes;
+use crate::launcher::request::{LOADING_RECIPES, Recipes};
 use crate::launcher::view::{BatchApplied, Launcher, Note, Prepared};
 use crate::launcher::{self, entry};
 use crate::{layers, session, session_list};
@@ -240,10 +240,8 @@ fn template_by_name(
 /// The edit a taken `tl:` row makes in the open launcher (`launcher::view::search`): the template the store holds under
 /// `name` when the batch applies, through [`apply::apply`] against the launcher's catalog, as a press of a template
 /// shortcut there is (R-5D77E: "`tl:name` in launcher search offers templates by name; accepting one applies it"). It
-/// keeps the launch kind unless the template sets one, as applying a template always does. Its refusals are the old
-/// launcher's words for a `tl:` acceptance, changing nothing: a failed template read is "Couldn't load templates: <the
-/// helm's words>; search tl: and retry", a name the store no longer has is "No template is named \"<name>\"; it may
-/// have been deleted", and a template that does not apply says why in [`apply::apply`]'s words alone.
+/// keeps the launch kind unless the template sets one. As in [`pick_from_switcher`], a refusal says why the template
+/// couldn't be read or applied. The user didn't ask to launch, so it omits "Not launched.".
 pub(crate) fn search_row_batch(
     name: String,
 ) -> impl FnOnce(&mut LaunchDraft, Catalog<'_>, &App) -> Result<BatchApplied, HostSentence> + 'static
@@ -264,8 +262,7 @@ pub(crate) fn held_row_refusal(
     let store = session::current_store(cx)?;
     let template = store.read(cx).collections().get::<LaunchTemplate>(name)?;
     let held = apply::snapshot(draft, hosts);
-    apply::held_refusal(draft, template, &held)
-        .map(|error| sentence(LAUNCHER_REFUSAL, &[Part::Host(error.to_string())]))
+    apply::held_refusal(draft, template, &held).map(|parts| sentence(LAUNCHER_REFUSAL, &parts))
 }
 
 /// Apply `templates` to the open launcher's draft as one batch ([`apply_from_store`]), saying the refusal, if any, in
@@ -286,7 +283,7 @@ fn apply_in_launcher(
             folder_set: applied.folder_set,
             model_set: applied.model_set,
         })
-        .map_err(|refusal| sentence(LAUNCHER_REFUSAL, &[Part::Host(refusal)]))
+        .map_err(|parts| sentence(LAUNCHER_REFUSAL, &parts))
 }
 
 /// A pick of the template named `name` in the quick switcher's templates section: open New on its prefill at once and
@@ -297,10 +294,7 @@ fn apply_in_launcher(
 /// then New shows its prefill. A template that cannot launch on its own is followed by the needs-more-choices banner
 /// once it applies. The template is the one the store holds under `name` at the pick.
 ///
-/// Its refusals are the old switcher pick's, shown in the open New with no "Not launched.", since nothing was
-/// launching: a failed template read is "Couldn't load templates: <the helm's words>; search tl: and retry", a name
-/// the store no longer has is "No template is named \"<name>\"; it may have been deleted", and a template that does
-/// not apply says why in [`apply::apply`]'s words alone, changing nothing.
+/// Keep the prefill on refusal. The pick didn't try to launch anything, so show the reason alone (R-XEKMZ).
 ///
 /// Like [`dispatch`] it does nothing while a dialog or menu holds the keyboard or the launcher is busy (a launch
 /// pending, a quick launch being prepared, a host change in flight), so the switcher closes itself first and calls this
@@ -351,7 +345,7 @@ pub fn pick_from_switcher(name: &str, window: &mut Window, cx: &mut App) {
                         folder_set: applied.folder_set,
                         model_set: applied.model_set,
                     })
-                    .map_err(|refusal| sentence(PAGE_REFUSAL, &[Part::Host(refusal)]))
+                    .map_err(|parts| sentence(PAGE_REFUSAL, &parts))
             },
             window,
             cx,
@@ -428,7 +422,7 @@ fn on_the_page(
         match apply_from_store(draft, &templates, catalog, Base::Direct(origin), cx) {
             // The draft is untouched, so New shows the same intrinsic defaults.
             Err(refusal) => Prepared::Show {
-                note: Note::Refusal(not_launched(&[Part::Host(refusal)])),
+                note: Note::Refusal(not_launched(&refusal)),
                 notice: None,
             },
             Ok(applied) if origin == Origin::Sequence => Prepared::Sequence {
@@ -572,10 +566,12 @@ fn apply_from_store(
     catalog: Catalog<'_>,
     base: Base,
     cx: &App,
-) -> Result<apply::Applied, String> {
+) -> Result<apply::Applied, Vec<Part>> {
     let Some(store) = session::current_store(cx) else {
         // A reset retired the UI session, and the launcher this batch was for goes with it.
-        return Err("The window lost its connection to the helm".to_owned());
+        return Err(vec![Part::Words(
+            "The window lost its connection to the helm.".into(),
+        )]);
     };
     let collections = store.read(cx).collections();
     let hosts: Vec<HostView> = collections
@@ -599,17 +595,18 @@ fn apply_from_store(
             }
         }
     };
-    // Every snapshot carries the recipe catalog, and a press needs a snapshot, so it is never still loading here; an
-    // unreadable one names no recipe.
-    let known_recipes: Vec<String> = match Recipes::of(collections) {
-        Recipes::Listed(recipes) => recipes.into_iter().map(|recipe| recipe.name).collect(),
-        Recipes::Loading | Recipes::Unreadable(_) => Vec::new(),
+    // Let the fold decide whether the batch even reaches a recipe. A held host can refuse it first.
+    let recipes: Result<Vec<String>, String> = match Recipes::of(collections) {
+        Recipes::Listed(recipes) => Ok(recipes.into_iter().map(|recipe| recipe.name).collect()),
+        Recipes::Unreadable(error) => Err(error),
+        // A press needs a snapshot, which already carries the catalog.
+        Recipes::Loading => Err(LOADING_RECIPES.into()),
     };
     let context = apply::Context {
         hosts: &hosts,
         catalog,
         defaults,
-        known_recipes: &known_recipes,
+        recipes: recipes.as_deref().map_err(String::as_str),
     };
     if matches!(base, Base::Direct(Origin::Sequence)) {
         apply::apply_sequence(draft, templates, &context)
@@ -618,9 +615,8 @@ fn apply_from_store(
     }
 }
 
-/// `parts` as a host sentence under `id`: the app's words as words, template names, values and the helm's words as host
-/// text, so they are drawn escaped (an [`apply::apply`] refusal names its template, so it goes in as host text whole).
-fn sentence(id: &'static str, parts: &[Part]) -> HostSentence {
+/// Keep each template name, value and helm error separate so its text direction can't affect the surrounding words.
+pub(super) fn sentence(id: &'static str, parts: &[Part]) -> HostSentence {
     extended(HostSentence::new(id), parts)
 }
 

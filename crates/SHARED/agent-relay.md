@@ -109,7 +109,7 @@ agent-cli parts, and in open-url-and-tunnels for links.
 - R-9XYYK: The agent doorway accepts the asking session's own bare ID and points other bare or malformed targets to
   `farhelm agent sessions`; REST requires full IDs.
 - R-6DFVM: The agent CLI escapes and caps a refusal before printing it: a shared operation's wording is the UI's except
-  where R-1QASV says otherwise, but bytes may be escaped and the tail cut.
+  where R-1QASV or R-64YSH says otherwise, but bytes may be escaped and the tail cut.
 - R-716X2: The relay's bounds may refuse before the shared operation but never relax that operation's own checks.
 
 **Creating sessions through the relay**
@@ -589,7 +589,7 @@ review
 
 The agent CLI escapes and caps a refusal before printing it, because the destination is a terminal rather than the
 desktop app. So a shared operation's wording is the UI's (exception: R-1QASV), while the bytes may be escaped and the
-tail cut.
+tail cut. Template and launch-flag refusals use the command line's own words (R-64YSH).
 
 enforced_by: test:crates/farhelm/tests/agent_cli.rs::a_refused_lifecycle_verb_is_escaped_and_bounded_on_stderr,
 test:crates/farhelm/tests/spawn_cli.rs::a_refusal_is_printed_escaped

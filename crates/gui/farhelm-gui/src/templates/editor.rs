@@ -198,8 +198,8 @@ pub(super) fn said(words: impl Into<SharedString>) -> HostSentence {
     HostSentence::new(STATUS).text(words)
 }
 
-/// A refusal that may quote stored or pasted text, for the status line: the helm's, in its own words, or the draft's
-/// ([`Draft::refusal`]). Drawn as host text, so hidden characters in it are never shown raw (R-07RYQ).
+/// The helm's own words may quote stored or pasted text. The draft's local
+/// checks already separate quoted text from app words in [`Draft::refusal`].
 pub(super) fn helm_said(message: &HostText) -> HostSentence {
     HostSentence::new(STATUS).host(message)
 }
@@ -1030,7 +1030,7 @@ impl Editor {
         }
         // Give the field's remedy before the more general custom-agent grammar error.
         if let Some(reason) = self.draft.refusal(catalog) {
-            return Some(helm_said(&HostText::from_host(reason)));
+            return Some(reason.with_id(STATUS));
         }
         if let Err(reason) = check_template_shape(&self.draft.template()) {
             return Some(said(capitalize_validation(reason)));
