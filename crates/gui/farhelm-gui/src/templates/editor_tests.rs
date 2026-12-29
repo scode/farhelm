@@ -2983,8 +2983,8 @@ fn a_stored_name_with_a_slash_is_renamed_away(cx: &mut TestAppContext) {
     assert_eq!(pressed(cx, "template-open-web-api"), Some(true));
 }
 
-/// A name taken after the local check and a source removed in flight both leave the draft against the
-/// original name (R-Y3VFW). Only the user's next Save can try again. The editor's refusal must not replace
+/// A name taken after the local check keeps the original association. A source removed in flight leaves
+/// a new draft (R-Y3VFW). Only the user's next Save can try again. The editor's refusal must not replace
 /// the list's separate message about an earlier shortcut edit.
 #[gpui::test]
 fn a_refused_rename_keeps_the_draft_and_the_list_refusal(cx: &mut TestAppContext) {
@@ -3000,16 +3000,18 @@ fn a_refused_rename_keeps_the_draft_and_the_list_refusal(cx: &mut TestAppContext
     assert!(refusal.contains("key save failed"), "{refusal}");
 
     click(cx, "templates-suggestion-gpt-6-luna");
-    for (name, status, message) in [
+    for (name, status, message, previous) in [
         (
             "codex-deeper",
             409,
             "Another template already uses that name.",
+            Some("codex-deep"),
         ),
         (
             "codex-other",
             404,
             "The original template no longer exists.",
+            None,
         ),
     ] {
         click(cx, "templates-name");
@@ -3047,7 +3049,7 @@ fn a_refused_rename_keeps_the_draft_and_the_list_refusal(cx: &mut TestAppContext
             let dialog = layers::last_opened::<super::dialog::TemplatesDialog>(cx).unwrap();
             assert_eq!(
                 dialog.read(cx).editor.as_ref().unwrap().previous(),
-                Some("codex-deep")
+                previous
             );
         });
         assert!(helm.commands().is_empty(), "no automatic retry");
@@ -3107,6 +3109,9 @@ fn a_missing_source_before_save_creates_the_new_template(cx: &mut TestAppContext
     retype(cx, "codex-deeper");
     push_replacement(&mut helm, "codex-deep", &templates()[1..], cx);
     assert!(!drawn(cx, "template-open-codex-deep"));
+    assert!(painted(cx).contains("New template"));
+    assert!(!drawn(cx, "templates-duplicate"));
+    assert!(!drawn(cx, "templates-delete"));
     click(cx, "templates-save");
     let (id, body) = one(&mut helm, Method::Put, "/api/templates/codex-deeper");
     assert_eq!(body, json!(templates()[0].fields));
@@ -3116,6 +3121,116 @@ fn a_missing_source_before_save_creates_the_new_template(cx: &mut TestAppContext
     assert!(helm.commands().is_empty());
     assert!(!painted(cx).contains("Unsaved changes"));
     assert_eq!(pressed(cx, "template-open-codex-deeper"), Some(true));
+}
+
+/// Check the warning state used by the name input before pressing Save, independently of the refusal line.
+fn name_invalid(cx: &mut VisualTestContext) -> bool {
+    cx.update(|_, cx| {
+        let dialog = layers::last_opened::<super::dialog::TemplatesDialog>(cx).unwrap();
+        dialog.read(cx).editor.as_ref().unwrap().name_invalid(cx)
+    })
+}
+
+/// A historical slash is legal only on the stored template. Detaching while typing must warn without
+/// stealing focus or replacing the user's text, and correcting the name clears the warning (R-WNTDZ).
+#[gpui::test]
+fn losing_a_historical_name_marks_the_focused_input(cx: &mut TestAppContext) {
+    let stored = template("web/api", templates()[0].fields.clone());
+    let (mut helm, cx) = open_header(cx, &[stored], None);
+    open_editor(&mut helm, "template-open-web/api", cx);
+    assert!(!name_invalid(cx));
+    assert!(name_focused(cx));
+    push_replacement(&mut helm, "web/api", &[], cx);
+    assert!(name_invalid(cx));
+    assert!(name_focused(cx));
+    assert_eq!(draft(cx).name, "web/api");
+    retype(cx, "web-api");
+    assert!(!name_invalid(cx));
+    assert!(helm.commands().is_empty());
+}
+
+/// A replacement can have exactly the same fields. Even then a rename would steal its shortcuts (R-Y3VFW).
+#[gpui::test]
+fn footer_save_leaves_a_recreated_template_alone(cx: &mut TestAppContext) {
+    let (mut helm, cx) = open_header(cx, &templates(), Some("codex-deep"));
+    open_editor(&mut helm, "template-open-codex-deep", cx);
+    retype(cx, "codex-deeper");
+    push_replacement(&mut helm, "codex-deep", &templates()[1..], cx);
+    push(&mut helm, &templates(), Availability::Available, cx);
+    assert_ne!(pressed(cx, "template-open-codex-deep"), Some(true));
+    click(cx, "templates-save");
+    one(&mut helm, Method::Put, "/api/templates/codex-deeper");
+}
+
+/// Losing the source makes even an untouched draft savable. Its old name now has to pass the same
+/// collision check as a new template, but losing the source alone is no reason to ask before leaving.
+#[gpui::test]
+fn detached_clean_draft_cannot_overwrite_its_replacement(cx: &mut TestAppContext) {
+    let (mut helm, cx) = open_header(cx, &templates(), None);
+    open_editor(&mut helm, "template-open-codex-deep", cx);
+    push_replacement(&mut helm, "codex-deep", &templates()[1..], cx);
+    assert!(painted(cx).contains("Unsaved changes"));
+    assert_eq!(
+        label(cx, "templates-editor-title").as_deref(),
+        Some("New template")
+    );
+    assert_eq!(
+        label(cx, "templates-unsaved").as_deref(),
+        Some("Unsaved changes")
+    );
+    assert!(!name_invalid(cx));
+    push(&mut helm, &templates(), Availability::Available, cx);
+    assert!(name_invalid(cx));
+    assert!(name_focused(cx));
+    click(cx, "templates-save");
+    assert!(painted(cx).contains("already exists"));
+    assert!(helm.commands().is_empty());
+    click(cx, "template-open-webbuilder");
+    assert_eq!(draft(cx).name, "webbuilder");
+}
+
+/// An unreadable collection with an empty order is no evidence of deletion. A later rename must
+/// still move the original template and its shortcuts.
+#[gpui::test]
+fn failed_read_keeps_the_rename_source(cx: &mut TestAppContext) {
+    let (mut helm, cx) = open_header(cx, &templates(), None);
+    open_editor(&mut helm, "template-open-codex-deep", cx);
+    retype(cx, "codex-deeper");
+    let state = super::dialog_tests::templates_state(
+        &[],
+        Availability::Unavailable {
+            error: "locked".into(),
+        },
+    );
+    helm.push(CollectionChanges {
+        collection: state.collection,
+        meta: state.meta,
+        upsert: vec![],
+        remove: vec!["codex-deep".into()],
+    });
+    settle(cx);
+    assert!(drawn(cx, "templates-duplicate"));
+    push(&mut helm, &templates(), Availability::Available, cx);
+    click(cx, "templates-save");
+    one(&mut helm, Method::Post, "/api/template-rename");
+}
+
+/// A refusal proves the missing source was not removed by our rename. Remember that absence through
+/// recreation, even though the catalog looks unchanged when the reply arrives.
+#[gpui::test]
+fn refused_rename_remembers_an_intervening_deletion(cx: &mut TestAppContext) {
+    let (mut helm, cx) = open_header(cx, &templates(), None);
+    open_editor(&mut helm, "template-open-codex-deep", cx);
+    retype(cx, "codex-deeper");
+    click(cx, "templates-save");
+    let (id, _) = one(&mut helm, Method::Post, "/api/template-rename");
+    push_replacement(&mut helm, "codex-deep", &templates()[1..], cx);
+    push(&mut helm, &templates(), Availability::Available, cx);
+    helm.reply(id, 409, Some(json!("Rename refused")));
+    settle(cx);
+    assert!(!drawn(cx, "templates-delete"));
+    click(cx, "templates-save");
+    one(&mut helm, Method::Put, "/api/templates/codex-deeper");
 }
 
 /// R-F39RC: "Duplicate opens an unsaved copy named `<name>-copy`, then `<name>-copy-2` and so on", counting up "until a

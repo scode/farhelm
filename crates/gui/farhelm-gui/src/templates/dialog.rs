@@ -172,6 +172,8 @@ fn help_text() -> String {
 
 /// The Templates dialog. See the module docs.
 pub struct TemplatesDialog {
+    /// Two catalog changes can arrive between draws. Rendering alone cannot establish continuity of a name.
+    _store: session::ObservingCurrent,
     /// The dialog's layer, once opened, for its Close.
     layer: Option<LayerId>,
     /// The line saying why a shortcut opened the dialog, if one did.
@@ -311,7 +313,10 @@ fn open_dialog(
         return None;
     }
     let new_focus = cx.focus_handle().tab_stop(true);
-    let dialog = cx.new(|_| TemplatesDialog {
+    let dialog = cx.new(|cx| TemplatesDialog {
+        _store: session::observe_current(cx, |dialog: &mut TemplatesDialog, cx| {
+            dialog.observe_store(cx)
+        }),
         layer: None,
         hint,
         key_anchors: HashMap::new(),
@@ -467,8 +472,62 @@ impl TemplatesDialog {
         self.leave(Departure::Open(name.to_owned()), window, cx);
     }
 
+    /// Watch through questions too. Discarding edits to duplicate a replacement would lose the user's draft.
+    fn observe_store(&mut self, cx: &mut Context<Self>) {
+        self.sync_editor_source(cx);
+    }
+
+    /// Only a readable absence breaks the association with a stored template (R-Y3VFW). Action handlers
+    /// also check synchronously in case the store has changed but its observer has yet to run.
+    fn sync_editor_source(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(editor) = self.editor.as_mut() else {
+            return false;
+        };
+        let Some(old) = editor.previous() else {
+            return false;
+        };
+        let Some(store) = session::current_store(cx) else {
+            return false;
+        };
+        let collections = store.read(cx).collections();
+        if !matches!(
+            collections
+                .meta(Collection::Templates)
+                .map(|meta| &meta.availability),
+            Some(Availability::Available)
+        ) || collections.get::<LaunchTemplate>(old).is_some()
+        {
+            return false;
+        }
+        if editor.is_writing() {
+            editor.mark_missing_while_writing();
+            return false;
+        }
+        editor.detach_deleted_original();
+        cx.notify();
+        true
+    }
+
+    /// Both the old footer and a pending Discard can outlive the saved copy they offered to duplicate.
+    fn refuse_detached_duplicate(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(editor) = self.editor.as_mut() else {
+            return true;
+        };
+        if editor.previous().is_some() {
+            return false;
+        }
+        editor.set_status("Can’t duplicate this template because it was deleted.");
+        self.status = None;
+        cx.notify();
+        true
+    }
+
     /// The open editor's Duplicate, once any unsaved edits are answered for ([`TemplatesDialog::leave`]).
     pub(super) fn duplicate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.sync_editor_source(cx);
+        if self.writing(cx) || self.refuse_detached_duplicate(cx) {
+            return;
+        }
         self.leave(Departure::Duplicate, window, cx);
     }
 
@@ -476,6 +535,7 @@ impl TemplatesDialog {
     /// sent. Nothing while any write of the dialog's is in flight (a ⚡ or number-key write included): the dialog's
     /// writes go one at a time, and Save's busy look only reaches the screen with the next frame.
     pub(super) fn save_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.sync_editor_source(cx);
         if self.writing(cx) {
             return false;
         }
@@ -495,16 +555,22 @@ impl TemplatesDialog {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.sync_editor_source(cx);
         if self.question_open(window, cx) || self.writing(cx) {
             return;
         }
-        let Some(editor) = self
-            .editor
-            .as_mut()
-            .filter(|editor| editor.previous() == Some(name))
-        else {
+        let Some(editor) = self.editor.as_mut() else {
             return;
         };
+        if editor.previous().is_none() {
+            editor.set_status("This template has already been deleted.");
+            self.status = None;
+            cx.notify();
+            return;
+        }
+        if editor.previous() != Some(name) {
+            return;
+        }
         if kind == DeleteKind::Restorable {
             self.status = None;
             editor.delete(kind, window, cx);
@@ -541,6 +607,7 @@ impl TemplatesDialog {
             &Mark::take(cx),
             move |(name, field), attempt, window, cx| {
                 let _ = weak.update(cx, |dialog, cx| {
+                    dialog.sync_editor_source(cx);
                     if dialog.writing(cx) {
                         attempt
                             .failed("Wait for the current change to finish, then try again.", cx);
@@ -548,6 +615,10 @@ impl TemplatesDialog {
                     }
                     if !dialog.is_open_editor(&field, cx) {
                         attempt.failed("Choose Cancel and select the template again.", cx);
+                        return;
+                    }
+                    if dialog.editor.as_ref().is_some_and(|editor| editor.previous().is_none()) {
+                        attempt.failed("This template has already been deleted. Choose Cancel.", cx);
                         return;
                     }
                     let Some(editor) = dialog
@@ -615,11 +686,21 @@ impl TemplatesDialog {
         }
         match editor.settled(outcome, window, cx) {
             Ended::Saved => {
+                // The save push can itself be followed by deletion of the target before the reply.
+                self.sync_editor_source(cx);
                 if let Some((departure, mark)) = self.leaving.take() {
                     self.depart(departure, &mark, window, cx);
                 }
             }
-            Ended::Stopped => self.leaving = None,
+            Ended::Stopped => {
+                self.leaving = None;
+                if editor.take_missing_while_writing() {
+                    editor.detach_deleted_original();
+                    cx.notify();
+                } else {
+                    self.sync_editor_source(cx);
+                }
+            }
             Ended::Deleted { undo, mark } => {
                 self.editor = None;
                 self.leaving = None;
@@ -795,6 +876,10 @@ impl TemplatesDialog {
             // The copy is named over the stored names, or over none while the helm cannot read them (the save checks
             // the name again).
             Departure::Duplicate => {
+                self.sync_editor_source(cx);
+                if self.refuse_detached_duplicate(cx) {
+                    return;
+                }
                 let names = available_names(cx).unwrap_or_default();
                 let names: Vec<&str> = names.iter().map(String::as_str).collect();
                 self.editor

@@ -75,6 +75,8 @@ const MAX_SEGMENTS: usize = 5;
 /// Everything a row needs to draw: the editor, the dialog its handlers reach it through, and what the store holds.
 pub(super) struct Rows<'a> {
     pub(super) editor: &'a Editor,
+    /// The catalog can invalidate the name while the user is still typing in that same input.
+    pub(super) name_invalid: bool,
     /// Changing modes or picking a suggestion can erase the same text as removing a row.
     pub(super) edited_flags: bool,
     pub(super) edited_model: bool,
@@ -128,7 +130,8 @@ impl Rows<'_> {
             &input.state,
             spec.label,
             HoverHelp::tooltip(spec.help),
-        );
+        )
+        .invalid(which == Text::TemplateName && self.name_invalid);
         let field = if spec.monospace {
             field.monospace()
         } else {

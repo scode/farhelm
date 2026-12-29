@@ -28,6 +28,10 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## Decisions
 
+- 2026-12-28 (R-Y3VFW): the maintainer chose to keep a deleted template's draft as a new template. Checking only at Save
+  let a rename remove a replacement created under the same name and move its shortcuts. Source:
+  `trailing-save-remove-newly-recreated-template.md`.
+
 - 2026-12-27 (R-4XYRN, R-AFV1Z, R-N3XR3) Comparing only the two ends of a direct sequence missed choices made by earlier
   templates because the starting draft has no agent. In plan `surface-sequence-choice-loss` the maintainer confirmed
   comparing the final automatic mode with every earlier effective agent permission (R-5RZZ4) and opening New before
