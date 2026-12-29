@@ -1491,13 +1491,9 @@ impl HostSettingsDialog {
     /// field's Save, a switch or an icon choice, and any change on Checkouts, Credentials or Tunnels, which covers their
     /// Save and Use default. Deferred, because the observers run inside updates the layer manager must not re-enter.
     ///
-    /// Where focus lands is the layer manager's. The question goes before it was ever drawn, so the manager cannot tell
-    /// that focus was inside it: focus stays on a Save the click focused, or, where a click focuses nothing (macOS),
-    /// falls to the dialog itself rather than back to the control it came from. Closing it only after the next frame
-    /// was tried; the test harness settles without drawing, so that close never ran there. A press before the question
-    /// is drawn that starts no save (one refused before sending) leaves the question open with focus under it; such a
-    /// press acts as delivered (R-5NHH8), and a question that was never shown gets no focus return of its own (R-DK175
-    /// covers what the user was shown; R-RW94D's exception for a layer closed before its first frame).
+    /// A press on Save before the question draws starts the save but can't take focus from the question (R-XBPQ5).
+    /// Focus stays on the question's starting control, so closing it returns focus to its opener. If the press is
+    /// refused before a save starts, the question stays open (R-5NHH8).
     fn retire_question_under_a_save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(question) = self.discard_question else {
             return;

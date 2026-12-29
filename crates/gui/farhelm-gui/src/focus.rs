@@ -66,8 +66,7 @@
 //!   Nothing polls, and area code never schedules a focus move on a frame itself. Any later focus move but the
 //!   coordinator's own recovery drops it (another move the app makes, Tab, a click that focuses a control, a layer
 //!   opening), and so do a layer that took focus closing with focus returned, and the user moving on since its mark.
-//!   A dialog closed before its first frame (a reset before the next draw) returns no focus and keeps the move,
-//!   harmlessly: its target belonged to that dialog and is never drawn elsewhere, so the later judgement refuses it.
+//!   Even before the first draw, closing a dialog with focus on its starting control returns focus and drops the move.
 //! - **Where recovery goes for one frame.** An action that may remove the control holding focus, in a dialog whose rule
 //!   sends focus somewhere other than the closest remaining control, states that from the action with
 //!   [`recover_in_layer_to`]: the launcher's template shortcuts send it to the search box (R-RW94D). So does code
@@ -723,9 +722,7 @@ pub struct WindowFocus {
     pointer_landing: Option<PointerLanding>,
     /// The move [`focus_in_layer`] is waiting to make once a frame draws its target ([`Pending`]). One per window: a
     /// newer move replaces it, [`apply`] drops it with every focus move but recovery, and [`return_to`] when a layer
-    /// that took focus closes and focus is returned. A dialog closed before its first frame (a reset before the next
-    /// draw) returns no focus and keeps it, harmlessly: its target belonged to that dialog and is never drawn
-    /// elsewhere, so a later judgement refuses it or it never fires.
+    /// that took focus closes and focus is returned, even from its undrawn starting control.
     pending: Option<Pending>,
     /// Where recovery goes in the next frame instead of the closest remaining control, as [`recover_in_layer_to`] asked
     /// ([`Preferred`]). One per window, as [`Self::pending`] is: a newer call replaces it, [`apply`] drops it with
@@ -1203,9 +1200,7 @@ enum InLayer {
 /// Judge a move to `target` for `chosen` inside the topmost layer that holds focus. The same checks decide the move
 /// when it is asked for and, for a pending one, once a frame has drawn its target. The layer is the topmost one at each
 /// judgement, not the one the move was asked in: every way into another layer is a focus move that drops a pending
-/// move, and a layer that took focus closing with focus returned drops it too. The one way the two can differ is a
-/// dialog closed before its first frame, which returns no focus: its pending move is then judged against the layer
-/// below, harmlessly, since its target belonged to the closed dialog and is never drawn there.
+/// move. Returning focus on close also drops it, even before the first frame draws the starting control.
 fn in_layer(target: &FocusHandle, chosen: &Mark, window: &Window, cx: &App) -> InLayer {
     if has_moved_on(chosen, cx) {
         return InLayer::Refuse;

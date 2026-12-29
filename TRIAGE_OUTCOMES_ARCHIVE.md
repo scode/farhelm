@@ -85917,3 +85917,29 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: change `kxzonulytnumkkqnoltuuwxwsmmnkpvp`, bookmark
   `plan/quit-tunnel-warning-timer/01-quit-outlives-tunnel-warning`,
   [#7265](https://github.com/scode/farhelm/pull/7265/changes).
+
+## trailing-early-tunnel-expiry-leave-enter.md
+
+- Outcome: `fix code`
+- Assessment: Confirmed on main (`2f226eacb`) by reading
+  `crates/gui/farhelm-gui/src/layers.rs:600-611, 1572-1574, 1901-1914, 3063-3073`,
+  `focus.rs:1895-1903, 2820-2845, 3043-3055`, and `vendor/gpui/src/window.rs:4366-4371`, not reproduced. If a tunnel
+  warning opened from an approval card over a confirmation expires before its first paint, `close_taking` sees
+  `layer.container.contains_focused` as false (undrawn) and `window.focused` as `Some(start)` (not `None`), skipping
+  `focus::return_to`; when `start` drops, lost-focus recovery lands on the confirmation dialog's container where a fresh
+  Enter runs its main confirming action (e.g. **Discard and quit**). Contradicts `CONTRACT/keyboard-focus.md` R-DK175
+  ("When a dialog or warning opened from an approval card closes over a confirmation or menu, follow R-EN4P4 whether it
+  opened by mouse or keyboard and whether it closed by dismissal, expiry or completion of a background save... Never
+  return to a destructive control.") and `layers/CONTRACT.md` R-EN4P4 ("Try the last control that had focus there (never
+  the container itself)... however opened or closed (R-DK175)."). Bucket: `highest`.
+- Decision: Recorded on 2026-12-28 without asking, under `review_feedback_queue/.agents/triage.md`, "Preparing each
+  item": R-DK175 and R-EN4P4 state the required behavior directly with no `open-question:`, HEAD contradicts them, and
+  the fix follows directly.
+- Completion criteria: Treat focus still on a closed layer's opening `start` handle as focus inside that layer in
+  `close_taking` even before its first frame draws, so safe return runs on pre-paint expiry (while still respecting a
+  user focus move away from `start`), and add a regression test expiring a card warning before its first frame over a
+  Quit/Delete confirmation. If this takes more than about 100 lines of diff (code, tests, and docs, not counting
+  `TRIAGE_OUTCOMES.md`, the queue removal, or the changelog fragment), block and bring the item back to the user.
+- Execution: change `mvnyykyuwmtlzwlwomltnzovozytvvyx`, bookmark
+  `plan/quit-tunnel-warning-timer/02-pre-paint-tunnel-expiry`,
+  [#7266](https://github.com/scode/farhelm/pull/7266/changes).

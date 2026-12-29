@@ -4204,8 +4204,7 @@ fn a_timed_out_save_applied_under_the_question_still_discards(cx: &mut TestAppCo
 /// Why this matters: the window can deliver a press on the frame it presented after a close opened the question and
 /// before the question is drawn, so a press on the footer's Save there starts a save under the question. The
 /// question's Discard was consent to drop drafts with nothing sent; left open, a Discard pressed once that save settled
-/// would close the dialog over its outcome, a refusal included, and focus would stay on the Save under the question
-/// (R-CYFE7, R-DBKX9). Specified: with a folder typed on Checkouts and its footer presented, the footer's Close and
+/// would close the dialog over its outcome, a refusal included (R-CYFE7, R-DBKX9). Specified: with a folder typed on Checkouts and its footer presented, the footer's Close and
 /// then a real click on the spot of the footer's Save land before the next frame; the close opened the question first,
 /// the save goes out with the typed folder, and the question is gone with the dialog still on Checkouts (the harness's
 /// check that focus is in the topmost layer passing throughout); the helm refuses the folder and its words stay drawn;

@@ -3012,9 +3012,9 @@ fn tunnel_link() -> PendingApproval {
     link
 }
 
-/// Open the card's warning over a real Delete question (R-EN4P4). Only the keyboard path visits the card
+/// Prepare a real Delete question under the card (R-EN4P4). Only the keyboard path visits the card
 /// before opening the warning. A click leaves focus on the question's control until the warning takes it.
-fn tunnel_over_delete<'a>(
+fn ready_for_tunnel<'a>(
     app: &'a mut TestAppContext,
     requests: &[PendingApproval],
     prior: &str,
@@ -3059,14 +3059,64 @@ fn tunnel_over_delete<'a>(
     if let Some(opener) = opener {
         test_support::request_focus(cx, &opener);
         assert!(focused(cx, &opener));
+    }
+    (helm, cx, delete)
+}
+
+/// Present the warning before the request changes, unlike the early expiry case.
+fn tunnel_over_delete<'a>(
+    app: &'a mut TestAppContext,
+    requests: &[PendingApproval],
+    prior: &str,
+    keyboard: bool,
+) -> (FakeHelm, &'a mut VisualTestContext, layers::LayerId) {
+    let (helm, cx, delete) = ready_for_tunnel(app, requests, prior, keyboard);
+    if keyboard {
         keys(cx, "enter");
     } else {
-        click(cx, TUNNEL);
+        click(cx, "approval-a-answer-tunnel-and-open");
     }
     assert!(cx.update(|window, cx| layers::top_is_above_approval_region(window, cx)));
     assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
     assert!(test_support::is_open(cx, delete));
     (helm, cx, delete)
+}
+
+/// Expire the request before GPUI can draw the warning's focus tree. Its start must return to
+/// Cancel, but a deliberate move away from that start must survive the close.
+#[gpui::test]
+fn tunnel_expiry_before_paint_respects_new_focus(cx: &mut TestAppContext) {
+    use farhelm_helm_client::collections::decode_changes;
+    for (moved, expected) in [(false, "prompt-cancel"), (true, "prompt-link")] {
+        let mut app = cx.new_app();
+        let (mut helm, cx, delete) =
+            ready_for_tunnel(&mut app, &[tunnel_link()], "prompt-link", false);
+        let link = test_support::focused_handle(cx);
+        keys(cx, "tab tab");
+        assert_eq!(focused_id(cx).as_deref(), Some("prompt-confirm"));
+        let at = center(cx, "approval-a-answer-tunnel-and-open");
+        let gone = decode_changes(CollectionChanges {
+            collection: Collection::Approvals,
+            meta: meta(&[]),
+            upsert: vec![],
+            remove: vec!["a".into()],
+        })
+        .unwrap();
+        cx.update(|window, cx| {
+            test_support::click_before_redraw(at, window, cx);
+            assert!(layers::top_is_above_approval_region(window, cx));
+            let container = layers::top_container(window, cx).unwrap();
+            assert!(!container.contains_focused(window, cx));
+            if moved {
+                focus::force_focus(&link, window, cx);
+            }
+            let store = crate::session::current_store(cx).unwrap();
+            store.update(cx, |store, cx| store.apply(&gone, cx));
+        });
+        settle(cx);
+        check_delete_return(cx, delete, expected);
+        assert!(helm.commands().is_empty());
+    }
 }
 
 /// The warning and the underlying question both have a Cancel button. Check which question is left
