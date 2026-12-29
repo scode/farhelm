@@ -1474,7 +1474,20 @@ fn format_fourteen_blobs_match_the_golden_fixtures() {
     let goldens = check_adopted(FORMAT_V14, &names);
     for ((name, blob), (_, golden)) in written.into_iter().zip(goldens) {
         let (written_header, written_body) = frozen_part(&blob);
-        let (_, golden_body) = frozen_part(&golden);
+        let (_, mut golden_body) = frozen_part(&golden);
+        // The frozen host still carries the startup line and the old
+        // counter. Check both old values before comparing the new writer's
+        // ready-only tail and reserved zero in those same slots (R-8SQ2T).
+        if matches!(name, "mid-turn" | "permission-history") {
+            let runtime = &mut golden_body["runtime"];
+            assert_eq!(runtime["stderr_notices"], json!(1));
+            assert_eq!(
+                runtime["stderr_tail"],
+                json!(["Preparing checkout", "agent log line"])
+            );
+            runtime["stderr_notices"] = json!(0);
+            runtime["stderr_tail"] = json!(["agent log line"]);
+        }
         assert_eq!(
             written_header,
             header(FORMAT_V14),
@@ -1536,7 +1549,7 @@ fn a_checkpoint_restores_to_the_same_checkpoint() {
         b"{\"jsonrpc\":\"2.0\",\"method\":\"session/upd".to_vec(),
         "the half-read line"
     );
-    assert_eq!(restored.stderr_tail.len(), 2);
+    assert_eq!(restored.stderr_tail, ["agent log line"]);
     let (driver, protocol) = restore_driver(
         AgentKind::AntigravityAcp,
         &restored.protocol,
@@ -1935,7 +1948,7 @@ fn an_idless_echo_survives_the_write_of_a_migrated_prompt() {
     assert!(core.delivered());
     let mut core = adopted(&encode(core.checkpoint_body()));
     assert_eq!(core.checkpoint_body().runtime.record.unread(), 1);
-    core.on_exited(agent_host::protocol::ChildExit::Code(1), 9);
+    core.on_exited(agent_host::protocol::ChildExit::Code(1), 9, false);
     let list = core.checkpoint_body().runtime.undelivered;
     assert_eq!(list.0.len(), 1);
     assert_eq!(list.0[0].text.as_deref(), Some("go"));

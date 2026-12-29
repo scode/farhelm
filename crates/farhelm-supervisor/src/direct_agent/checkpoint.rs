@@ -280,9 +280,7 @@ pub(crate) struct RuntimeV1Out {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub(crate) stderr_skipping: bool,
     pub(crate) stderr_tail: Vec<String>,
-    /// The nonblank stderr lines seen while the protocol started, past the
-    /// notice cap too; an earlier build counted only the notices shown, so
-    /// its checkpoints hold at most the cap.
+    /// Reserved for older readers that counted startup notices.
     pub(crate) stderr_notices: u32,
     pub(crate) intents: Vec<IntentV1>,
     pub(crate) record: PromptRecord,
@@ -310,6 +308,9 @@ struct RuntimeV1In {
     #[serde(default)]
     stderr_skipping: bool,
     stderr_tail: Vec<String>,
+    // This reader rejects unknown fields. Keep accepting the counter
+    // from existing checkpoints even though the transcript now bounds output.
+    #[allow(dead_code)]
     stderr_notices: u32,
     intents: Vec<IntentV1>,
     #[serde(default, deserialize_with = "present")]
@@ -397,10 +398,6 @@ pub(crate) struct Restored {
     pub(crate) stdout_skipping: bool,
     pub(crate) stderr_skipping: bool,
     pub(crate) stderr_tail: Vec<String>,
-    /// The nonblank stderr lines seen while the protocol started, past the
-    /// notice cap too; an earlier build counted only the notices shown, so
-    /// its checkpoints hold at most the cap.
-    pub(crate) stderr_notices: u32,
     pub(crate) intents: Vec<RestoredIntent>,
     pub(crate) record: PromptRecord,
     pub(crate) undelivered: UndeliveredList,
@@ -802,7 +799,6 @@ fn decode_body(format: u16, body: &[u8]) -> Result<Restored, Unreadable> {
         stdout_skipping: runtime.stdout_skipping,
         stderr_skipping: runtime.stderr_skipping,
         stderr_tail,
-        stderr_notices: runtime.stderr_notices,
         intents,
         exit: runtime.exit,
         stdout_closed: runtime.stdout_closed,

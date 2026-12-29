@@ -18,7 +18,8 @@ text at `crates/gui/farhelm-gui/src/direct_agent/view.rs:539-542`, with no time 
 
 Passing `--progress` alone is not enough. The reader splits output on newlines only
 (`crates/farhelm-supervisor/src/direct_agent/runtime.rs:440-492`), while Git redraws its progress with carriage returns,
-and only the first 40 lines are shown (`:204`).
+and only the text after the last carriage return of a line is shown (R-8SQ2T). The fetch into the repository cache also
+passes `--quiet` for this kind of agent (R-20EX4).
 
 A fix names the step ("Downloading the repository"), shows the elapsed time, and passes on Git's progress at a limited
 rate.
@@ -35,7 +36,5 @@ fixes the word "Starting".
 This came from the whole-product user-experience review, by reading source. Nothing was run. The defect is still there
 on main at f3cacd97a.
 
-Nothing limits how long this may take. Git's progress phases, if passed on as they are, would arrive as one long line at
-the end, so they need to be split at carriage returns. The elapsed time belongs to
-`hung-agent-start-shows-only-starting.md`, and the limit on the number of lines shown to
-`startup-output-stops-at-forty-lines.md`.
+Nothing limits how long this may take. Git's progress phases, if passed on as they are, would each show only their last
+update once the phase ends, so they need to be split at carriage returns.

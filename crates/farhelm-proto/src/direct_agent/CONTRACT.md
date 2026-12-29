@@ -57,15 +57,16 @@ than a grid is R-HJEGZ.
   `ReplayComplete`, then live events. The snapshot names the run (input reaches only it, `unknown` matches none),
   conversation number, phase, state, active turn's fixed start and uncertainty, held prompts with their prompt IDs, the
   pending change (including whether a clear named its conversation), pending requests with exact actions (times as space
-  permits, older checkpoints in detail), waiting questions whole and bounded transcript (a bounded prefix of this run's
-  checkout notices pinned before the newest suffix while starting or failed). No nested snapshot, replayed phase, queue,
-  pending or uncertainty change, live question, refusal, prompt record or save notice. Replay and adoption never date
-  history (ordering in detail). Snapshot metadata supplies the current run's context reading (R-MG4R6) when available
-  and space permits without displacing other data. Absence clears any prior reading, regardless of transcript history. A
-  steer joins an open turn without another start. An agent can start a turn without a prompt. Codex echoes starts and
-  steers only on acceptance, inside the turn. The record identifies prompts in the open turn and distinguishes a refusal
-  from uncertain delivery. The snapshot carries current child activity. Its updates never enter the transcript. Include
-  current permission evidence, eligibility and pending request state.
+  permits, older checkpoints in detail), waiting questions whole and bounded transcript (while starting or failed, a
+  bounded prefix of this run's checkout notices still in the supervisor's transcript is pinned before the newest
+  suffix). No nested snapshot, replayed phase, queue, pending or uncertainty change, live question, refusal, prompt
+  record or save notice. Replay and adoption never date history (ordering in detail). Snapshot metadata supplies the
+  current run's context reading (R-MG4R6) when available and space permits without displacing other data. Absence clears
+  any prior reading, regardless of transcript history. A steer joins an open turn without another start. An agent can
+  start a turn without a prompt. Codex echoes starts and steers only on acceptance, inside the turn. The record
+  identifies prompts in the open turn and distinguishes a refusal from uncertain delivery. The snapshot carries current
+  child activity. Its updates never enter the transcript. Include current permission evidence, eligibility and pending
+  request state.
 - R-BGGMT: A viewer shows a supplied patch with its file operation and proposed, applied or failed status. For a pair of
   file versions it draws changed lines only. The supervisor drops only byte-identical surrounding lines so both draw
   identically (R-2G0T3), and shortens a tool call's diff, never a permission request's, only within its changed lines,
@@ -335,16 +336,17 @@ establish it (title alone, answered only as a refusal: R-2G0T3) and leaving out 
 unusable until it is cancelled (R-2G0T3), every question still waiting, whole and independent of the retained transcript
 (`pending_questions`, including nonblocking forms and each form's actions and consent requirements), the prompts the
 supervisor still holds, the change it waits for between turns (`pending`), and the most recent transcript that fits —
-pinning a bounded prefix of the current run's checkout-preparation notices ahead of the newest suffix while the phase is
-starting or failed — with `earlier_omitted` set whenever events were dropped before or between. The pinned notices come
-after the last Restart separator, so none the snapshot keeps follows them. It holds these within the output bound
-(R-7KWMV); what gives way first is the supervisor's (R-ZE9PQ). The phase is required: a viewer has no safe default for
-it. Refuse a transcript containing a snapshot, `PhaseChanged`, `QueueUpdated`, `PendingChanged`, `TurnUncertain`,
-`QuestionRequested`, `SubagentsUpdated`, `PromptRefused`, `QuestionResponseRefused`, `ClearRefused`, `Prompts`,
-`PromptsSaved` or a notice of the kind `InputRefused`. The first six live messages change state the snapshot already
-supplies, a refusal answers one viewer's input, and prompt settlement belongs to the current attachment. The snapshot's
-metadata supplies the current run's context reading (R-MG4R6) when available and space permits without displacing other
-data. Absence clears any prior reading, regardless of transcript history.
+pinning a bounded prefix of the current run's checkout-preparation notices still in the supervisor's transcript (its
+trim can drop them, R-PS4ZX) ahead of the newest suffix while the phase is starting or failed — with `earlier_omitted`
+set whenever events were dropped before or between. The pinned notices come after the last Restart separator, so none
+the snapshot keeps follows them. It holds these within the output bound (R-7KWMV); what gives way first is the
+supervisor's (R-ZE9PQ). The phase is required: a viewer has no safe default for it. Refuse a transcript containing a
+snapshot, `PhaseChanged`, `QueueUpdated`, `PendingChanged`, `TurnUncertain`, `QuestionRequested`, `SubagentsUpdated`,
+`PromptRefused`, `QuestionResponseRefused`, `ClearRefused`, `Prompts`, `PromptsSaved` or a notice of the kind
+`InputRefused`. The first six live messages change state the snapshot already supplies, a refusal answers one viewer's
+input, and prompt settlement belongs to the current attachment. The snapshot's metadata supplies the current run's
+context reading (R-MG4R6) when available and space permits without displacing other data. Absence clears any prior
+reading, regardless of transcript history.
 
 The snapshot's `subagents` gives the roster as of attach (R-MG4R6), subject to the snapshot budget (R-ZE9PQ). Absence
 clears the roster. Each live `SubagentsUpdated` replaces it whole, counts included.
@@ -414,7 +416,8 @@ started), and the move to ready is told after that step's own events (R-ZE9PQ). 
 ready. A viewer recognizes a live prompt sent during startup by its ID (R-QEZRK), so a stop need not wait for
 `TurnStarted`. A load's replay has no prompt ID.
 
-enforced_by: test:crates/farhelm-proto/src/direct_agent/tests.rs::snapshot_transcript_refuses_a_clear_refusal,
+enforced_by: test:crates/farhelm-supervisor/src/direct_agent/transcript.rs::startup_notices_trim_oldest_first,
+test:crates/farhelm-proto/src/direct_agent/tests.rs::snapshot_transcript_refuses_a_clear_refusal,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::subagents_are_bounded_live_state,
 test:crates/farhelm-supervisor/src/direct_agent/codex/tests.rs::rejected_queued_start_keeps_its_files_until_refusal,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::the_record_names_an_accepted_steers_turn_and_keeps_refusals,

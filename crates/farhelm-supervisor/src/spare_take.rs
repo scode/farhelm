@@ -144,7 +144,11 @@ pub(super) fn take_with_rename(
         // This step completes a clone, and an ordinary clone doesn't apply the
         // user's `merge.verifySignatures`. Applying it here would fail the
         // launch on an unsigned commit after the content has moved (R-N5ZT0).
-        .args(["merge", "--ff-only", "--no-verify-signatures", &tracking]);
+        .args(["merge", "--ff-only", "--no-verify-signatures"]);
+    if spec.protocol_stdio {
+        merge.arg("--quiet");
+    }
+    merge.arg(&tracking);
     run_preparation_child_process(&mut merge, "spare fast-forward")?;
     Ok(true)
 }
@@ -171,15 +175,21 @@ fn prepare_move(
             "-c",
             &format!("remote.{remote}.followRemoteHEAD=always"),
             "fetch",
-            // An ordinary clone gets a tag where upstream has it now. Without
-            // this, Git fails the fetch when upstream moved a tag since the
-            // spare was built (R-E3XBD), and a failed fetch ends the launch
-            // (R-9ZF76).
-            "--force",
-            "--prune",
-            "--prune-tags",
-            &remote,
         ]);
+    // Keep the progress line and any failure, without a list of every ref.
+    if query.spec.protocol_stdio {
+        fetch.arg("--quiet");
+    }
+    fetch.args([
+        // An ordinary clone gets a tag where upstream has it now. Without
+        // this, Git fails the fetch when upstream moved a tag since the
+        // spare was built (R-E3XBD), and a failed fetch ends the launch
+        // (R-9ZF76).
+        "--force",
+        "--prune",
+        "--prune-tags",
+        &remote,
+    ]);
     run_preparation_child_process(&mut fetch, "spare fetch")?;
 
     // A pruned source branch is caught even when old Git leaves HEAD dangling.

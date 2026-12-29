@@ -1223,6 +1223,10 @@ async fn a_recorded_direct_launch_error_remains_deletable_after_its_host_is_gone
     let reopened = sup.sessions.lock().await["s1"].clone();
     let fresh = reopened.direct.as_ref().unwrap();
     assert_ne!(fresh, handle);
+    assert!(
+        fresh.known_run().user_ended,
+        "failed Delete reopened the swept host"
+    );
     until(fresh, "the missing socket after teardown", |s| {
         s.host_missing()
     })
@@ -2592,6 +2596,7 @@ pub(super) async fn stored_direct_session_shaped(
 ) -> StoredDirect {
     let mut row = direct_row(&uuid::Uuid::new_v4().to_string(), 1);
     row.captured_conversation = captured.map(str::to_string);
+    row.outcome = LastOutcome::Running;
     stored_direct_session_from_row(
         state,
         script,
@@ -2608,7 +2613,7 @@ pub(super) async fn stored_direct_session_shaped(
 /// Like [`stored_direct_session_shaped`], with a row supplied by the test.
 /// Restart checks the working directory that reload copied into the live entry,
 /// so the test must set it before reload. The fixture fills in the address,
-/// running outcome and scope flag from this launch.
+/// scope flag from this launch. The caller supplies the outcome seen on reload.
 #[cfg(target_os = "linux")]
 #[allow(clippy::too_many_arguments)]
 async fn stored_direct_session_from_row(
@@ -2634,7 +2639,6 @@ async fn stored_direct_session_from_row(
             .await
             .expect("supervisor");
         row.terminal_address = name;
-        row.outcome = LastOutcome::Running;
         row.launch_scoped = scoped;
         sup.store
             .insert_session(row, None)
@@ -4747,6 +4751,10 @@ async fn check_definitive_abort(replace_launch: bool, clearing: bool) {
     assert_eq!(entry.generation, 2);
     let reopened = entry.direct.clone().expect("a runtime is published again");
     assert_eq!(reopened.socket(), stored.socket, "on the previous host");
+    assert!(
+        reopened.known_run().user_ended,
+        "the previous run was swept"
+    );
     until(&reopened, "the previous host to be adopted", |status| {
         status.link == Link::Connected
     })
@@ -5509,6 +5517,7 @@ async fn check_chat_after_folder_refusal(repoint: bool) {
     row.cwd = alias.to_str().unwrap().to_owned();
     row.canonical_cwd = Some(alias.canonicalize().unwrap().to_str().unwrap().to_owned());
     row.captured_conversation = Some("s1".into());
+    row.outcome = LastOutcome::Running;
     let stored = stored_direct_session_from_row(
         &state,
         SH_AGENT,
@@ -8590,7 +8599,7 @@ async fn a_reload_adopts_an_unconfirmed_launch_without_repeating_its_prompt() {
     let socket = agent_host_in(state.path(), &id, 0, SH_AGENT, launch(Some("hello"))).await;
     // The crashed supervisor's runtime: it sends the first prompt and sees
     // it answered, then goes away without the row ever being confirmed.
-    let first = start_reloaded_runtime(&id, 0, AgentKind::AntigravityAcp, &socket, None);
+    let first = start_reloaded_runtime(&id, 0, AgentKind::AntigravityAcp, &socket, None, false);
     until_caught_up(&first, "the first prompt's answer").await;
     let answered = first.carried_run().transcript;
     assert_eq!(prompts_in(&answered), 1, "premise: {answered:?}");
@@ -9494,7 +9503,7 @@ async fn latched_unconfirmed_host(state: &StateDir, id: &str, working: bool) -> 
         FLIP_AGENT.to_string()
     };
     let socket = agent_host_in(state.path(), id, 0, &script, launch(Some("flip"))).await;
-    let first = start_reloaded_runtime(id, 0, AgentKind::AntigravityAcp, &socket, None);
+    let first = start_reloaded_runtime(id, 0, AgentKind::AntigravityAcp, &socket, None, false);
     until(&first, "the flip's turn to end, latched", |status| {
         status.session_status() == SessionStatus::Idle
             && status.core.as_ref().is_some_and(|core| core.yolo_latched)
@@ -12048,6 +12057,57 @@ async fn until_exit_processed_unrecorded(stored: &StoredDirect) {
         ),
         "premise: no outcome recorded before the Stop: {recorded:?}"
     );
+}
+
+/// Stop can reach disk before the supervisor reads the host's final
+/// bytes. An adopted exit still belongs to that Stop, while an ordinary
+/// recorded exit with the same code can explain a real crash.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn adopted_stops_do_not_look_like_crashes() {
+    use crate::direct_agent::runtime::tests::opened_checkpoint;
+    for (outcome, stopped) in [
+        (LastOutcome::StopRequested, true),
+        (
+            LastOutcome::Exited {
+                exit_code: Some(3),
+                annotation: Some("stopped".into()),
+            },
+            true,
+        ),
+        (
+            LastOutcome::Exited {
+                exit_code: Some(3),
+                annotation: None,
+            },
+            false,
+        ),
+    ] {
+        let state = StateDir::new();
+        let mut row = direct_row(&uuid::Uuid::new_v4().to_string(), 1);
+        row.outcome = outcome;
+        let stored = stored_direct_session_from_row(
+            &state,
+            "echo final-diagnostic >&2; exit 3",
+            opened_checkpoint("s1"),
+            row,
+            FaultHooks::default(),
+            false,
+            None,
+            || {},
+        )
+        .await;
+        let handle = published_runtime(&stored.sup, &stored.id).await;
+        until(&handle, "replayed exit", |s| {
+            s.core.as_ref().is_some_and(|c| c.exit.is_some())
+        })
+        .await;
+        assert_eq!(handle.known_run().user_ended, stopped);
+        let shown = handle.carried_run().transcript;
+        assert_eq!(shown.iter().any(|event| matches!(event,
+            farhelm_proto::direct_agent::DirectAgentOutput::Notice {kind: farhelm_proto::direct_agent::NoticeKind::Error, text}
+            if text.contains("final-diagnostic"))), !stopped, "{shown:?}");
+    }
 }
 
 /// Why: Stop on a session whose agent had already ended records the exit it
@@ -14796,6 +14856,10 @@ async fn check_restart_after_unsaved_undo(after: AfterUnsavedUndo) {
     let reopened = entry.direct.clone().expect("a runtime is published");
     drop(entry);
     assert_eq!(reopened.socket(), stored.socket, "on the old host");
+    assert!(
+        reopened.known_run().user_ended,
+        "undo failed after the sweep"
+    );
     until(&reopened, "the old host to be read", |status| {
         status.link == Link::Connected
             && status.core.as_ref().is_some_and(|core| core.exit.is_some())
@@ -15443,7 +15507,7 @@ async fn a_reload_finds_a_direct_agent_restarted_after_the_backup() {
         let state = StateDir::new();
         row.captured_conversation = Some("s1".into());
         let socket = agent_host_in(state.path(), &id, 1, SH_AGENT, launch(Some("hello"))).await;
-        let first = start_reloaded_runtime(&id, 1, AgentKind::AntigravityAcp, &socket, None);
+        let first = start_reloaded_runtime(&id, 1, AgentKind::AntigravityAcp, &socket, None, false);
         until_caught_up(&first, "the first prompt's answer").await;
         let answered = first.carried_run().transcript;
         assert_eq!(prompts_in(&answered), 1, "premise: {answered:?}");

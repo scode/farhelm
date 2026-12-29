@@ -2,6 +2,11 @@
 
 Read before changing or removing a cited rule; nothing here is a current rule.
 
+## Chat diagnostics
+
+- 2026-12-29 (R-9AFFA) The viewer can keep startup notices that a fresh snapshot loses after a long replay. The
+  maintainer chose oldest-first trimming at the supervisor, leaving the attached viewer's limits unchanged.
+
 ## Decisions
 
 - 2026-12-28 (R-04EA0, R-1S9PD) The maintainer chose to keep recordings whose drafts moved to history. Viewing the entry

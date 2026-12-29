@@ -91,11 +91,8 @@
 //! out is a change no event appended, so the rows a phase change hides or shows count with the fold changes
 //! ([`Transcript::fold_rows`]), which keeps the view's new-lines count honest.
 //!
-//! Both bounds (a snapshot's cut and the model's own trim) drop the oldest items first, so a separator never goes while
-//! an earlier run's notice above it stays. The one exception keeps that true: while startup output shows, both keep a
-//! bounded set of the current run's notices ahead of a longer transcript, so a `session/load` replay cannot push out
-//! what says how the start is going or why it failed (R-20EX4, R-ZE9PQ), and those notices are all after the last
-//! separator ([`KEPT_STARTUP_ITEMS`]).
+//! An attached viewer keeps some startup notices seen after the last separator ([`KEPT_STARTUP_ITEMS`], R-20EX4).
+//! After a long replay it can show notices missing on reattachment (R-6A50T).
 //!
 //! ## Bounds and the view's cache
 //!
@@ -184,9 +181,9 @@ pub(crate) const TRIM_ITEMS: usize = MAX_ITEMS / 4 * 3;
 /// [`TRIM_ITEMS`]. What [`MAX_ITEM_BYTES`] always keeps stays even past it.
 pub(crate) const TRIM_BYTES: usize = MAX_ITEM_BYTES / 4 * 3;
 
-/// The most current-run checkout-preparation notices a trim keeps while startup output shows: the supervisor's own
-/// bound on the notices it keeps ahead of a longer transcript (`PINNED_NOTICE_EVENTS`), so a viewer attached through a
-/// long `session/load` replay keeps what a fresh snapshot of the failed start would show (R-20EX4, R-PS4ZX).
+/// While startup output shows, keep up to this many current-run notices across a trim.
+/// Match `PINNED_NOTICE_EVENTS` (R-ZE9PQ). A viewer attached through a long
+/// `session/load` replay can keep notices missing after reattachment (R-PS4ZX).
 pub(crate) const KEPT_STARTUP_ITEMS: usize = 64;
 
 /// The most text of the notices [`KEPT_STARTUP_ITEMS`] counts, in bytes: the supervisor's `PINNED_NOTICE_BYTES`.

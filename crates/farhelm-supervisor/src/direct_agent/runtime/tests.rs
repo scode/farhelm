@@ -647,7 +647,7 @@ fn stderr_is_shown_while_starting_and_excerpted_on_failure() {
     )));
     let at = core.offset();
     core.on_output(at, Stream::Stderr, b"error: not signed in\n", 3);
-    core.on_exited(ChildExit::Code(1), 4);
+    core.on_exited(ChildExit::Code(1), 4, false);
     let status = DirectStatus {
         link: Link::Connected,
         core: Some(core.status()),
@@ -744,7 +744,7 @@ pub(crate) fn recovery_with_prompt(id: &str, text: &str) -> Recovery {
 /// warning lives in the transcript when Restart chooses what to carry.
 pub(crate) fn closed_after_exit(id: &str, text: &str) -> CarriedRun {
     let mut core = waiting_for_start(id, text);
-    core.on_exited(ChildExit::Code(1), 2);
+    core.on_exited(ChildExit::Code(1), 2, false);
     assert_eq!(core.undelivered.0[0].prompt_id, id);
     assert!(
         warnings(&core.transcript_events())
@@ -1124,7 +1124,7 @@ fn an_exit_keeps_the_unwritten_prompt_and_the_whole_waiting_queue() {
     assert_eq!(core.intents.len(), 1);
     core.recorded_through(core.input_mark());
     core.take_fresh();
-    core.on_exited(ChildExit::Code(1), 10);
+    core.on_exited(ChildExit::Code(1), 10, false);
     let entries = &core.undelivered.0;
     assert_eq!(
         entries
@@ -1263,7 +1263,7 @@ fn every_loss_in_a_full_run_gets_its_own_saved_id() {
     let mut core = from_checkpoint(body, core.offset());
     assert_eq!(core.record.unread(), 64);
     assert_eq!(snapshot_queue(&core).len(), 16);
-    core.on_exited(ChildExit::Code(1), 6);
+    core.on_exited(ChildExit::Code(1), 6, false);
     assert_eq!(core.record.entries.len(), 64);
     assert_eq!(core.undelivered.0.len(), 80);
     assert!(core.undelivered.0[..64].iter().all(|p| p.uncertain));
@@ -1336,7 +1336,7 @@ fn a_live_discard_lists_a_prompt_once_and_saves_it_again() {
             if prompt_ids.as_slice() == ["discard"])
     );
     core.checkpoint_accepted(core.input_mark(), saved);
-    core.on_exited(ChildExit::Code(1), 5);
+    core.on_exited(ChildExit::Code(1), 5, false);
     assert_eq!(core.undelivered.0.len(), 1);
     assert!(core.prompt_acknowledgement().is_none());
 }
@@ -1400,7 +1400,7 @@ fn an_unanswered_prompt_stays_open_across_turn_splits() {
         }
         assert_eq!(core.record.unread(), count);
         let mut silent = from_checkpoint(core.checkpoint_body(), core.offset());
-        silent.on_exited(ChildExit::Code(1), 5);
+        silent.on_exited(ChildExit::Code(1), 5, false);
         assert_eq!(silent.record.entries.len(), count);
         assert!(
             silent
@@ -1476,7 +1476,7 @@ fn a_late_tool_update_does_not_prove_a_new_prompt_read() {
         all_written(&mut core);
         assert_eq!(core.record.get("second").unwrap().state, PromptState::Sent);
         stdout(&mut core, &agent_line(late), 9);
-        core.on_exited(ChildExit::Code(1), 10);
+        core.on_exited(ChildExit::Code(1), 10, false);
         assert_eq!(
             core.record.get("second").unwrap().state,
             PromptState::Uncertain
@@ -1613,7 +1613,7 @@ fn later_replies_cover_an_answer_lost_in_a_gap() {
             10,
         );
         assert_eq!(core.conversation, 1);
-        core.on_exited(ChildExit::Code(0), 11);
+        core.on_exited(ChildExit::Code(0), 11, false);
         assert!(core.record.entries.iter().all(|p| p.read));
     }
 }
@@ -1683,7 +1683,7 @@ fn exit_and_session_loss_settle_prompts_by_handoff() {
             assert_eq!(core.record.unread(), 3);
 
             match end {
-                End::Exit => core.on_exited(ChildExit::Code(1), 5),
+                End::Exit => core.on_exited(ChildExit::Code(1), 5, false),
                 End::BrokenProtocol => core.break_protocol("duplicate request".into(), 5),
                 End::ClosedOutput => {
                     core.on_stream_closed(Stream::Stdout, 5);
@@ -1796,7 +1796,7 @@ fn a_refused_handoff_never_becomes_an_uncertain_delivery() {
             core.record.get("refused").unwrap().state,
             PromptState::Undelivered
         );
-        core.on_exited(ChildExit::Code(1), 6);
+        core.on_exited(ChildExit::Code(1), 6, false);
         assert_eq!(
             core.record.get("next").unwrap().state,
             PromptState::Undelivered
@@ -2010,7 +2010,7 @@ fn agent_output_waits_at_the_first_line_without_room_under_either_bound() {
 
         let end = base + frame.len() as u64;
         core.on_output(end, Stream::Stdout, &unserved_request("late"), 5);
-        core.on_exited(ChildExit::Code(0), 5);
+        core.on_exited(ChildExit::Code(0), 5, false);
         assert_eq!(core.offset(), base + at as u64, "{what}");
         assert!(core.exit.is_none(), "{what}: the exit waits too");
         let prompt = DirectAgentInput::SendPrompt {
@@ -2219,14 +2219,14 @@ fn a_last_line_without_room_waits_with_the_closing_and_the_exit_behind_it() {
     core.take_fresh();
     core.on_stream_closed(Stream::Stdout, 5);
     assert!(core.deferred() && !core.stdout_closed);
-    core.on_exited(ChildExit::Code(0), 5);
+    core.on_exited(ChildExit::Code(0), 5, false);
     assert!(core.exit.is_none());
     assert_eq!(said(&core.take_fresh()), "");
 
     all_written(&mut core);
     core.resume_output();
     core.on_stream_closed(Stream::Stdout, 6);
-    core.on_exited(ChildExit::Code(0), 6);
+    core.on_exited(ChildExit::Code(0), 6, false);
     assert_eq!(said(&core.take_fresh()), "bye");
     assert!(core.stdout_closed && core.exit.is_some());
 }
@@ -2351,7 +2351,7 @@ fn an_overlong_last_stderr_line_is_cut_into_the_excerpt() {
         core.begin(1);
         let at = core.offset();
         core.on_output(at, Stream::Stderr, &[line, b"\n"].concat(), 2);
-        core.on_exited(ChildExit::Code(1), 3);
+        core.on_exited(ChildExit::Code(1), 3, false);
         let status = DirectStatus {
             link: Link::Connected,
             core: Some(core.status()),
@@ -2418,8 +2418,7 @@ fn a_stderr_line_past_the_line_bound_is_kept_as_its_marked_beginning() {
                 _ => None,
             })
             .collect();
-        assert_eq!(core.stderr_notices as usize, notices.len());
-        core.on_exited(ChildExit::Code(1), 3);
+        core.on_exited(ChildExit::Code(1), 3, false);
         let status = DirectStatus {
             link: Link::Connected,
             core: Some(core.status()),
@@ -2463,21 +2462,130 @@ fn a_stderr_line_past_the_line_bound_is_kept_as_its_marked_beginning() {
     assert!(detail.ends_with(": the reason"), "{detail}");
 }
 
-/// Why: R-8SQ2T, R-20EX4. Startup output shows as at most 40 notices, but a
-/// managed checkout's post-clone command can print far more before it
-/// fails, and its last lines are what say why. Without them the surface
-/// showed the first 40 progress lines and not the failure (triage
-/// `trailing-checkout-hook-output.md`).
-///
-/// Specified: a start that prints 47 stderr lines and then ends before
-/// opening shows the first 40 as notices while starting; once it reads
-/// failed, a notice says 2 more lines were not shown and the last 5 follow
-/// as checkout notices, after the move to failed. With 42 lines, the last
-/// 2 follow with no omission notice; with 40, nothing is added. A run
-/// re-adopted from a checkpoint while it starts adds the same, and one
-/// re-adopted after its start failed adds them no second time.
+/// A failed Stop leaves the agent running. Only a committed Stop can
+/// account for a signal delivered after the request finishes.
 #[test]
-fn a_failed_start_past_the_notice_cap_shows_its_last_lines() {
+fn only_a_committed_stop_suppresses_the_crash_notice() {
+    for committed in [true, false] {
+        let mut run = idle_with_history();
+        run.on_output(run.offset(), Stream::Stderr, b"interrupted\n", 4);
+        let offset = run.offset();
+        let handle = serving(run);
+        let guard = handle.begin_stop(|_| true).1.expect("running");
+        if committed {
+            guard.commit();
+        } else {
+            drop(guard);
+        }
+        assert!(
+            on_event(
+                &handle.shared,
+                AgentEvent::Exited {
+                    offset,
+                    exit: ChildExit::Signal(15)
+                },
+                0
+            )
+            .is_none()
+        );
+        with_core(&handle, |core| {
+            assert_eq!(core.transcript_events().iter().any(|event| matches!(event,
+                DirectAgentOutput::Notice {kind: NoticeKind::Error, text} if text.contains("interrupted"))), !committed);
+        });
+    }
+}
+
+/// A closed protocol has its own explanation. It quotes only the ready
+/// run's output and a later signal must not repeat the failure.
+#[test]
+fn a_closed_ready_stream_reports_its_tail_only_once() {
+    let mut run = core();
+    run.begin(1);
+    run.on_output(
+        run.offset(),
+        Stream::Stderr,
+        b"startup banner\nstartup banner",
+        1,
+    );
+    stdout(&mut run, OPENED, 2);
+    run.on_output(run.offset(), Stream::Stderr, b"connection gone\n", 3);
+    run.on_stream_closed(Stream::Stdout, 4);
+    run.settle_closed_output(4 + CLOSED_OUTPUT_GRACE_MS);
+    let detail = run.status().error.expect("closed stdout");
+    assert!(
+        detail.contains("connection gone") && !detail.contains("startup banner"),
+        "{detail}"
+    );
+    run.take_fresh();
+    run.on_exited(ChildExit::Code(2), 5 + CLOSED_OUTPUT_GRACE_MS, false);
+    assert!(!run.take_fresh().iter().any(|event| matches!(
+        event,
+        DirectAgentOutput::Notice {
+            kind: NoticeKind::Error,
+            ..
+        }
+    )));
+}
+
+/// Once a session opens, only its own error output explains a crash.
+/// The exit stays last even when the supervisor had to replay the run.
+#[test]
+fn a_ready_crash_quotes_only_post_handshake_output() {
+    for (exit, stopped, existing, stderr, expected) in [
+        (ChildExit::Code(2), false, false, true, true),
+        (ChildExit::Signal(9), false, false, true, true),
+        (ChildExit::Signal(15), true, false, true, false),
+        (ChildExit::Code(0), false, false, true, false),
+        (ChildExit::Code(1), false, true, true, false),
+        (ChildExit::Code(1), false, false, false, false),
+    ] {
+        let mut core = core();
+        core.begin(1);
+        core.on_output(core.offset(), Stream::Stderr, b"checkout banner\n", 2);
+        // Fill the assembly buffer without a newline. If startup
+        // leaks across Ready, the next line loses the actual error.
+        core.on_output(core.offset(), Stream::Stderr, &[b'x'; MAX_STDERR_LINE], 2);
+        stdout(&mut core, OPENED, 3);
+        assert_eq!(core.status().phase, DriverPhase::Ready);
+        assert!(core.stderr_tail.is_empty());
+        assert!(core.stderr.partial.is_empty());
+        if stderr {
+            core.on_output(core.offset(), Stream::Stderr, b"lost connection\n", 4);
+        }
+        let mut core = from_checkpoint(core.checkpoint_body(), core.offset());
+        if existing {
+            core.error = Some("already explained".into());
+        }
+        core.take_fresh();
+        core.on_exited(exit, 5, stopped);
+        let events = core.take_fresh();
+        assert!(matches!(
+            events.last(),
+            Some(DirectAgentOutput::Exited { .. })
+        ));
+        let notes: Vec<_> = events
+            .iter()
+            .enumerate()
+            .filter_map(|(i, event)| match event {
+                DirectAgentOutput::Notice {
+                    kind: NoticeKind::Error,
+                    text,
+                } if text.contains("lost connection") => Some((i, text)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(notes.len(), usize::from(expected), "{events:?}");
+        if expected {
+            assert_eq!(notes[0].0 + 2, events.len());
+            assert!(!notes[0].1.contains("checkout banner"));
+        }
+    }
+}
+
+/// A noisy checkout can fail after forty lines. Show every line as it
+/// arrives and never repeat them on failure or adoption.
+#[test]
+fn startup_output_continues_past_forty_lines() {
     let checkout_notices = |events: &[DirectAgentOutput]| -> Vec<String> {
         events
             .iter()
@@ -2508,12 +2616,10 @@ fn a_failed_start_past_the_notice_cap_shows_its_last_lines() {
         }
         assert_eq!(
             before,
-            (1..=lines.min(40))
-                .map(|n| format!("line {n}"))
-                .collect::<Vec<_>>(),
-            "the premise: only the first 40 show while starting"
+            (1..=lines).map(|n| format!("line {n}")).collect::<Vec<_>>(),
+            "all lines show while starting"
         );
-        core.on_exited(ChildExit::Code(1), 3);
+        core.on_exited(ChildExit::Code(1), 3, false);
         assert!(
             matches!(core.status().phase, DriverPhase::Failed(_)),
             "the premise: the start failed: {:?}",
@@ -2551,19 +2657,7 @@ fn a_failed_start_past_the_notice_cap_shows_its_last_lines() {
     };
 
     for readopt in [false, true] {
-        assert_eq!(
-            failed_after(47, readopt),
-            [
-                "… 2 more lines of startup output not shown",
-                "line 43",
-                "line 44",
-                "line 45",
-                "line 46",
-                "line 47",
-            ],
-            "re-adopted: {readopt}"
-        );
-        assert_eq!(failed_after(42, readopt), ["line 41", "line 42"]);
+        assert!(failed_after(47, readopt).is_empty());
         assert!(failed_after(40, readopt).is_empty());
     }
 }
@@ -2604,6 +2698,7 @@ fn a_transcript_replay_ends_the_viewers_attached_before_it() {
         install: CoreInstall::default(),
         closed: false,
         stopping: false,
+        user_ended: false,
         checkpoint_stored: false,
         host: None,
         child: None,
@@ -2814,7 +2909,7 @@ fn a_failed_restarts_error_outlives_its_agents_exit() {
             "the premise: the listing does not yet say the agent ended"
         );
 
-        core.on_exited(exit, 3);
+        core.on_exited(exit, 3, false);
         assert_eq!(
             listed(&core),
             SessionStatus::Error {
@@ -2890,7 +2985,7 @@ fn failed_continuations_keep_warnings_until_ready() {
         core.notice(NoticeKind::Warning, "during reload".into());
         let interrupt = |core: &mut Core| {
             if exit {
-                core.on_exited(ChildExit::Code(1), 4);
+                core.on_exited(ChildExit::Code(1), 4, false);
             } else {
                 stdout(core, OPEN_FAILED, 4);
                 assert!(matches!(core.driver.phase(), DriverPhase::Failed(_)));
@@ -3020,7 +3115,7 @@ fn a_load_cut_short_keeps_the_carried_transcript() {
     let at = gapped.offset();
     gapped.on_gap(at, at + 10, 3);
     let mut exited = loading_core(&carried);
-    exited.on_exited(ChildExit::Code(1), 3);
+    exited.on_exited(ChildExit::Code(1), 3, false);
     let mut unreadable = loading_core(&carried);
     stdout(
         &mut unreadable,
@@ -3066,7 +3161,7 @@ fn a_failed_load_keeps_warnings_from_the_replay() {
     let warned = warnings(&restored.transcript_events());
     assert_eq!(warned.len(), 1);
     assert!(warned[0].contains("go"));
-    restored.on_exited(ChildExit::Code(1), 5);
+    restored.on_exited(ChildExit::Code(1), 5, false);
     let events = restored.transcript_events();
     assert!(events.starts_with(&history));
     assert_eq!(warnings(&events[history.len()..]), warned);
@@ -3391,23 +3486,9 @@ fn a_load_issues_the_restarts_warnings_again_after_its_replay() {
     assert!(!events.contains(&earlier), "{events:?}");
 }
 
-/// Why: R-20EX4, R-PS4ZX, R-ZE9PQ. A `session/load` replay can be far
-/// longer than the transcript's 2 MiB bound and a snapshot's 1 MiB, and the
-/// run's startup notices sit ahead of it, at the oldest end that both drop
-/// first. A start that fails after a long replay (Guarded refused, say) is
-/// exactly when those notices say what went wrong, so neither the trim nor
-/// the snapshot may lose them (triage `trailing-replay-startup-notices.md`).
-///
-/// Specified: a Restart's Guarded core with its own checkout notice, whose
-/// load replays about 2.4 MiB of reply and then fails Guarded setup, keeps
-/// that notice as its transcript's first event although the transcript
-/// dropped earlier replay; its snapshot says failed, opens with the notice,
-/// follows it with the newest replay (not the oldest), flags the omission,
-/// and fits the stream's output bound, with the failure's own notice last.
-/// The same holds when the supervisor re-adopts the run halfway through the
-/// replay, since the pin is not checkpointed and must be taken again. The
-/// same run loaded without Guarded reaches ready, and its snapshot then
-/// puts no notice ahead.
+/// A replay can exceed the snapshot budget while still fitting in the
+/// transcript. In that case keep the startup notice on failure. A longer
+/// replay can evict it even during startup, including across adoption.
 #[test]
 fn a_long_replay_keeps_the_runs_startup_notices_in_a_failed_snapshot() {
     use crate::direct_agent::transcript::encoded_len;
@@ -3419,9 +3500,9 @@ fn a_long_replay_keeps_the_runs_startup_notices_in_a_failed_snapshot() {
     };
     // Each chunk is too long to merge with the next (MAX_EVENT_BYTES), so
     // the replay is that many events, numbered to tell oldest from newest.
-    let chunks = 24;
+    let chunks = 14;
     let chunk = |n: usize| format!("{n:04}{}", "x".repeat(100_000));
-    let replaying = |guarded: bool, readopt: bool| {
+    let replaying = |guarded: bool, readopt: bool, chunks: usize| {
         let (driver, protocol) =
             new_driver(AgentKind::AntigravityAcp, crate::direct_agent::TEST_RUN_TAG)
                 .expect("direct");
@@ -3482,7 +3563,17 @@ fn a_long_replay_keeps_the_runs_startup_notices_in_a_failed_snapshot() {
     };
 
     for readopt in [false, true] {
-        let mut failed = replaying(true, readopt);
+        let mut overflow = replaying(true, readopt, 24);
+        assert!(overflow.transcript.omitted);
+        assert!(!overflow.transcript_events().contains(&notice));
+        stdout(&mut overflow, &unguardable_load(), 100);
+        let DirectAgentOutput::Snapshot(trimmed) = overflow.snapshot() else {
+            panic!("snapshot")
+        };
+        assert_eq!(trimmed.phase, DirectAgentPhase::Failed);
+        assert!(trimmed.earlier_omitted);
+        assert!(!trimmed.transcript.contains(&notice));
+        let mut failed = replaying(true, readopt, chunks);
         stdout(&mut failed, &unguardable_load(), 100);
         assert!(
             matches!(failed.status().phase, DriverPhase::Failed(_)),
@@ -3492,8 +3583,8 @@ fn a_long_replay_keeps_the_runs_startup_notices_in_a_failed_snapshot() {
         let kept = failed.transcript_events();
         assert_eq!(kept.first(), Some(&notice), "the trim kept the notice");
         assert!(
-            kept.get(1).and_then(replayed).is_some_and(|n| n > 0),
-            "the premise: the replay outgrew the transcript and lost its oldest chunk: {:?}",
+            kept.get(1).and_then(replayed) == Some(0),
+            "the premise: the whole replay fits the transcript: {:?}",
             kept.get(1)
         );
         let snapshot = failed.snapshot();
@@ -3530,7 +3621,7 @@ fn a_long_replay_keeps_the_runs_startup_notices_in_a_failed_snapshot() {
         );
     }
 
-    let mut loaded = replaying(false, false);
+    let mut loaded = replaying(false, false, chunks);
     stdout(
         &mut loaded,
         b"{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}\n",
@@ -4105,7 +4196,7 @@ fn status_follows_the_session_state() {
         2,
     );
     ending.on_stream_closed(Stream::Stdout, 3);
-    ending.on_exited(ChildExit::Signal(15), 4);
+    ending.on_exited(ChildExit::Signal(15), 4, false);
     ending.settle_closed_output(4 + CLOSED_OUTPUT_GRACE_MS);
     assert_eq!(
         status(Link::Connected, Some(ending.status())),
@@ -4126,8 +4217,8 @@ fn status_follows_the_session_state() {
         SessionStatus::Idle,
         "stderr alone"
     );
-    exited.on_exited(ChildExit::Code(0), 4);
-    exited.on_exited(ChildExit::Code(0), 5);
+    exited.on_exited(ChildExit::Code(0), 4, false);
+    exited.on_exited(ChildExit::Code(0), 5, false);
     assert_eq!(
         status(Link::Connected, Some(exited.status())),
         SessionStatus::Exited { exit_code: Some(0) }
@@ -4276,7 +4367,7 @@ fn a_start_whose_input_breaks_fails_unless_the_agent_ends() {
 
     let mut stopped = discarded();
     stopped.settle_lost_input(10);
-    stopped.on_exited(ChildExit::Signal(15), 11);
+    stopped.on_exited(ChildExit::Signal(15), 11, false);
     stopped.settle_lost_input(10 + CLOSED_OUTPUT_GRACE_MS);
     let ended = stopped.status();
     assert!(
@@ -4341,7 +4432,7 @@ fn a_core_reads_unknown_unless_its_host_is_connected() {
     }
 
     let mut exited = idle_with_history();
-    exited.on_exited(ChildExit::Code(0), 10);
+    exited.on_exited(ChildExit::Code(0), 10, false);
     for link in [Link::Connected].iter().chain(&retrying) {
         assert_eq!(
             status(link.clone(), &exited),
@@ -5123,7 +5214,9 @@ fn a_committed_stop_keeps_input_blocked_until_exit() {
         Err("The session is stopping, so nothing was sent.".into())
     );
     handle.attach().expect("a reader before Exit");
-    with_core(&handle, |core| core.on_exited(ChildExit::Signal(15), 6));
+    with_core(&handle, |core| {
+        core.on_exited(ChildExit::Signal(15), 6, false)
+    });
     publish(&handle);
     let exited = |event: &DirectAgentOutput| matches!(event, DirectAgentOutput::Exited { .. });
     assert!(viewer.try_recv().expect("live exit").iter().any(exited));
@@ -5868,7 +5961,7 @@ fn replay_can_withdraw_an_unusable_request_before_settlement() {
         core.reconcile(&info);
         assert!(!core.caught_up_with(&info));
         if exited {
-            core.on_exited(ChildExit::Code(0), 7);
+            core.on_exited(ChildExit::Code(0), 7, false);
         } else {
             stdout(&mut core, answer, 7);
         }
@@ -6393,7 +6486,7 @@ fn an_exit_reported_at_adoption_has_no_observation_time() {
         core.reconcile(&adoption_info(core.offset(), replay.then_some(exit)));
         let saved = core.last_activity_ms;
         assert!(saved < 40, "the premise");
-        core.on_exited(exit, 40);
+        core.on_exited(exit, 40, false);
         assert!(core.take_fresh().iter().any(|event| matches!(event,
             DirectAgentOutput::TurnFinished { finished_at_ms, .. }
                 if *finished_at_ms == (!replay).then_some(40))));
@@ -6632,6 +6725,7 @@ fn shared_with_history() -> SharedState {
         install: CoreInstall::default(),
         closed: false,
         stopping: false,
+        user_ended: false,
         checkpoint_stored: false,
         host: None,
         child: None,
@@ -6917,7 +7011,7 @@ fn a_waiting_form_reads_as_waiting_until_it_is_settled() {
         refused_before: false,
     };
     assert_eq!(lost.session_status(), SessionStatus::Unknown);
-    exited.on_exited(ChildExit::Code(0), 6);
+    exited.on_exited(ChildExit::Code(0), 6, false);
     assert_eq!(
         listed(&exited),
         SessionStatus::Exited { exit_code: Some(0) }
@@ -7033,7 +7127,7 @@ fn closing_a_runtime_that_refused_its_host_never_reports_its_agent_ended() {
         assert!(status.refused_for_good(), "{:?}", status.link);
     };
     let mut core = idle_with_history();
-    core.on_exited(ChildExit::Code(1), 10);
+    core.on_exited(ChildExit::Code(1), 10, false);
     let handle = serving(core);
     retire(&handle.shared, refused_for_good());
     cannot_tell(&handle.status());
@@ -7371,7 +7465,7 @@ fn a_retraction_is_taken_while_the_agent_closes_its_output() {
     assert!(core.take_urgent());
     assert!(core.queue_change_unsaved());
 
-    core.on_exited(ChildExit::Signal(15), 12);
+    core.on_exited(ChildExit::Signal(15), 12, false);
     core.settle_closed_output(12 + CLOSED_OUTPUT_GRACE_MS);
     assert!(
         snapshot_queue(&core).is_empty(),
@@ -9127,7 +9221,7 @@ fn an_agent_ending_while_clearing_is_an_ordinary_exit() {
     let mut core = idle_with_history();
     core.on_input(DirectAgentInput::NewConversation, 5)
         .expect("an idle session clears");
-    core.on_exited(ChildExit::Code(0), 6);
+    core.on_exited(ChildExit::Code(0), 6, false);
     assert!(!core.status().ended_before_opening);
     assert_eq!(listed(&core), SessionStatus::Exited { exit_code: Some(0) });
     assert!(core.take_fresh().iter().any(|event| matches!(
@@ -9918,7 +10012,7 @@ fn an_unfinished_last_line_is_no_damaged_message() {
         }
         core.on_stream_closed(Stream::Stdout, 1_022);
         assert!(!failed_for_lost_clear_setup(&core));
-        core.on_exited(ChildExit::Code(0), 1_023);
+        core.on_exited(ChildExit::Code(0), 1_023, false);
         assert_eq!(
             DirectStatus {
                 link: Link::Connected,
@@ -10374,7 +10468,7 @@ fn a_restored_core_catches_up_through_the_tail_and_any_reported_exit() {
         !adopted.caught_up_with(&info),
         "the offset alone does not catch up with a reported exit"
     );
-    adopted.on_exited(ChildExit::Code(0), 9);
+    adopted.on_exited(ChildExit::Code(0), 9, false);
     assert!(adopted.caught_up_with(&info));
 }
 
@@ -10956,7 +11050,7 @@ fn an_agent_that_reuses_a_waiting_request_id_loses_its_session() {
         assert_eq!(core.take_fresh(), [], "{case}");
         assert_eq!(core.intents.len(), 0, "{case}");
 
-        core.on_exited(ChildExit::Code(0), 9);
+        core.on_exited(ChildExit::Code(0), 9, false);
         assert!(
             matches!(core.take_fresh()[..], [DirectAgentOutput::Exited { .. }]),
             "{case}"
@@ -11133,7 +11227,7 @@ fn a_failed_start_reads_failed() {
     let mut died = core();
     died.begin(1);
     died.take_fresh();
-    died.on_exited(ChildExit::Code(1), 2);
+    died.on_exited(ChildExit::Code(1), 2, false);
     assert_eq!(
         phase_changes(&died.take_fresh()),
         [DirectAgentPhase::Failed]
@@ -11273,7 +11367,7 @@ fn output_after_the_exit_is_passed_over() {
             // only after it, as when a descendant holds the pipe.
             stdout(&mut core, &agent_says("unfinished"), 4);
         }
-        core.on_exited(ChildExit::Code(0), 5);
+        core.on_exited(ChildExit::Code(0), 5, false);
         core.take_fresh();
         assert_eq!(
             core.stdout.has_last_line(),
@@ -14540,6 +14634,7 @@ async fn a_carried_pin_roots_a_runtime_whose_host_is_gone_until_the_identity_cha
         let handle = DirectAgentHandle::start(config_at(
             socket.clone(),
             KnownRun {
+                user_ended: false,
                 pinned_child: Some(carried),
                 adopted_host: Some(host),
                 config_overrides: Some(choice.clone()),
@@ -14938,7 +15033,7 @@ async fn a_message_settled_during_the_child_pin_is_settled_by_the_adoption() {
         let handle = DirectAgentHandle::start(config);
         until(&handle, "the adoption", |s| s.link == Link::Connected).await;
         let warned = with_core(&handle, |core| {
-            core.on_exited(ChildExit::Code(0), 9);
+            core.on_exited(ChildExit::Code(0), 9, false);
             warnings(&core.transcript_events())
         });
         assert_eq!(warned, expected, "stdin {stdin:?}");
@@ -15077,6 +15172,30 @@ async fn until_agent_host_has_bytes(socket: &std::path::Path, bytes: u64) {
 /// would stop accepting input even though the child is still reading.
 const READ_WITH_STDOUT_OPEN: &str = "while IFS= read -r _; do :; done";
 
+/// Restart can recover an older host without ever publishing a runtime
+/// for it. Replaying the same journal should explain a real crash but
+/// stay quiet about an exit caused by a previous Restart sweep.
+#[tokio::test(flavor = "multi_thread")]
+async fn settled_host_replay_honors_a_previous_sweep() {
+    for swept in [true, false] {
+        let host = host("echo prior-run >&2; exit 3", opened_checkpoint("s1")).await;
+        until_host_info(&host.config.socket, "the earlier exit", |info| {
+            info.child_exit.is_some()
+        })
+        .await;
+        let (connection, info) =
+            AgentConnection::connect_with(&host.config.socket, ClientDeadlines::default())
+                .await
+                .unwrap();
+        assert!(matches!(info.child_exit, Some(ChildExit::Code(3))));
+        let (run, _) = read_host_run(connection, &info, AgentKind::AntigravityAcp, WAIT, swept)
+            .await
+            .expect("read prior host");
+        assert_eq!(run.transcript.iter().any(|event| matches!(event,
+            DirectAgentOutput::Notice {kind: NoticeKind::Error, text} if text.contains("prior-run"))), !swept);
+    }
+}
+
 /// Restart inspection leaves the request to the runtime. Ordinary
 /// adoption settles it before the first viewer sees the conversation,
 /// naming the action and the problem with its choices even for older
@@ -15103,7 +15222,7 @@ async fn an_unusable_saved_request_is_cancelled_before_the_first_snapshot() {
                 AgentConnection::connect_with(&host.config.socket, ClientDeadlines::default())
                     .await
                     .expect("the host answers");
-            let (run, _) = read_host_run(connection, &info, AgentKind::AntigravityAcp, WAIT)
+            let (run, _) = read_host_run(connection, &info, AgentKind::AntigravityAcp, WAIT, false)
                 .await
                 .expect("readable conversation");
             assert_eq!(run.conversation.as_deref(), Some("s1"));
@@ -15238,7 +15357,7 @@ async fn a_host_whose_output_waits_for_room_is_read_up_to_there() {
         info.end > info.checkpoint_offset,
         "premise: output is left after the checkpoint"
     );
-    let (run, _) = read_host_run(connection, &info, AgentKind::AntigravityAcp, WAIT)
+    let (run, _) = read_host_run(connection, &info, AgentKind::AntigravityAcp, WAIT, false)
         .await
         .expect("a deferred run is read, not waited for");
     assert_eq!(run.conversation.as_deref(), Some("s1"));
@@ -15332,7 +15451,7 @@ async fn check_exit_before_or_during_load(during: bool) {
             .await
             .unwrap();
     assert!(info.child_exit.is_some());
-    let (run, reading) = read_host_run(connection, &info, AgentKind::AntigravityAcp, WAIT)
+    let (run, reading) = read_host_run(connection, &info, AgentKind::AntigravityAcp, WAIT, false)
         .await
         .unwrap();
     assert_eq!(reading.status.agent_running(), Some(false));
@@ -15437,7 +15556,7 @@ fn a_second_restart_keeps_the_prompt_record_after_transcript_trim() {
             .iter()
             .any(|i| i.prompt_id.as_deref() == Some("working") && i.delivery.waits_to_send())
     );
-    core.on_exited(ChildExit::Code(1), 10);
+    core.on_exited(ChildExit::Code(1), 10, false);
     let entries = core.undelivered.clone();
     assert_eq!(entries.0.len(), 4);
     let notes = warnings(&core.transcript_events());
@@ -15519,7 +15638,7 @@ async fn a_host_read_during_a_load_gives_the_history_set_aside() {
                 .await
                 .expect("the host answers");
         assert_eq!(info.child_exit.is_some(), ended, "premise for {agent}");
-        let (run, _) = read_host_run(connection, &info, AgentKind::AntigravityAcp, WAIT)
+        let (run, _) = read_host_run(connection, &info, AgentKind::AntigravityAcp, WAIT, false)
             .await
             .expect("the host is read");
         assert_eq!(
@@ -15548,7 +15667,7 @@ async fn a_host_that_hangs_or_hangs_up_is_not_read_now() {
     let kind = AgentKind::AntigravityAcp;
 
     let (connection, info) = connect().await.expect("the stand-in answers");
-    let hung_up = read_host_run(connection, &info, kind, WAIT).await;
+    let hung_up = read_host_run(connection, &info, kind, WAIT, false).await;
     assert_eq!(
         hung_up,
         Err(HostRunUnread::NotNow(
@@ -15560,7 +15679,7 @@ async fn a_host_that_hangs_or_hangs_up_is_not_read_now() {
     stand_in
         .mute
         .store(true, std::sync::atomic::Ordering::SeqCst);
-    let hung = read_host_run(connection, &info, kind, Duration::from_millis(200)).await;
+    let hung = read_host_run(connection, &info, kind, Duration::from_millis(200), false).await;
     assert_eq!(
         hung,
         Err(HostRunUnread::NotNow(
@@ -15574,7 +15693,7 @@ async fn a_host_that_hangs_or_hangs_up_is_not_read_now() {
     let (connection, mut info) = connect().await.expect("the stand-in answers");
     info.checkpoint_seq = 0;
     assert_eq!(
-        read_host_run(connection, &info, kind, WAIT).await,
+        read_host_run(connection, &info, kind, WAIT, false).await,
         Err(HostRunUnread::Unusable {
             reason: NO_CHECKPOINT.to_string(),
             stopped: Stopped::MissingCheckpoint,
@@ -15617,7 +15736,7 @@ async fn a_broken_replay_does_not_quote_the_conversation_in_the_refusal() {
             "the reader must ask for the tail"
         );
         assert_eq!(
-            read_host_run(connection, &info, AgentKind::AntigravityAcp, WAIT).await,
+            read_host_run(connection, &info, AgentKind::AntigravityAcp, WAIT, false).await,
             Err(HostRunUnread::NotNow(
                 "Farhelm couldn't read the conversation history from the process holding it".into()
             ))
@@ -15698,7 +15817,7 @@ pub(crate) async fn nameless_run_lost_during_pin(
     let config = config_at(socket.clone(), KnownRun::default());
     let mut run = core();
     if let Some(exit) = exit {
-        run.on_exited(exit, 1);
+        run.on_exited(exit, 1, false);
     }
     let stand_in = StandInAgentHost::answering(
         &socket,
@@ -16623,7 +16742,7 @@ impl ScriptedAgent {
                     .map(|p| p.id.clone())
                     .collect();
                 self.retired.extend(self.sent.iter().cloned());
-                core.on_exited(ChildExit::Code(0), 10);
+                core.on_exited(ChildExit::Code(0), 10, false);
                 assert!(core.ended());
                 assert_eq!(core.record.entries.len(), self.sent.len().min(64));
                 // A final viewer send crosses the exit on the wire.

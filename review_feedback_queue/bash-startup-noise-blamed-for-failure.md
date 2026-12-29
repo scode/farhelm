@@ -19,8 +19,8 @@ noise on a healthy start, and misleading only when a start fails silently.
 These agents are started through the same interactive login shell command as terminal agents
 (`crates/farhelm-supervisor/src/launch.rs:1010-1017`), but their host gives them a session without a terminal
 (`crates/agent-host/src/spawn.rs:455`). `on_stderr_line`
-(`crates/farhelm-supervisor/src/direct_agent/runtime.rs:1121-1147`) turns the first 40 error output lines of a start
-into visible notices and keeps every line for the error excerpt. The excerpt is added by `append_launch_excerpt`
+(`crates/farhelm-supervisor/src/direct_agent/runtime.rs:1121-1147`) turns the error output lines of a start into visible
+notices and keeps every line for the error excerpt. The excerpt is added by `append_launch_excerpt`
 (`crates/farhelm-supervisor/src/service/launch_artifacts.rs:77-90`), as "last agent error output", and by
 `Core::excerpt` (`runtime.rs:1483-1500`), for example after "the agent ended before its session opened". A search of the
 crates for either message finds no filter. The notices disappear once the agent is ready. A missing program is not

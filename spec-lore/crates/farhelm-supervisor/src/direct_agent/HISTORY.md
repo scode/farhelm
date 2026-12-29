@@ -3,6 +3,14 @@
 Format changes and reconciliations behind the rules of the direct-agent runtime. Read before changing or removing a
 cited rule; nothing here is a current rule.
 
+## Chat diagnostics
+
+- 2026-12-29 (R-8SQ2T, R-PS4ZX, R-A6JEC, R-ZE9PQ) The maintainer chose oldest-first trimming for startup and replay in
+  the same transcript. This narrows the 2026-12-12 decision in `trailing-replay-startup-notices.md`. A snapshot can
+  reserve space only for notices the transcript still holds. New checkpoints write zero in the old counter field for
+  compatibility. Clearing the excerpt at Ready prevents a crash from quoting startup output. A Stop, Restart or Delete
+  does not count as a crash, even on reopening the original host.
+
 ## Stopping an idle chat
 
 - 2026-12-28 (R-BYFGV) The maintainer chose to refuse incoming messages at the same time Stop checks for work, so the

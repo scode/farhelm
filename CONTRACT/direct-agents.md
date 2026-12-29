@@ -225,11 +225,13 @@ session-creation and agent-cli-launch parts cover launching them. Their alerts a
   restarts and while the desktop app is closed or disconnected.
 - R-VVYHG: The host keeps a bounded transcript in memory only; output lost past its bound shows as an output-gap notice.
 - R-0HQSX: After the agent exits, is stopped, or fails to open or keep its protocol session, its transcript stays
-  viewable in the session and a calm status line replaces the prompt editor. Keep unsent draft text copyable in memory
-  on that session, retain the draft on Restart and warn before Replace strands text covered by R-WP6AH. While Replace
-  runs, has timed out waiting for the host or waits for inline YOLO confirmation, keep the live editor mounted and
-  read-only with the draft copyable and a short note explaining why. While YOLO confirmation waits, offer Cancel beside
-  the box (busy while an answer is in flight, R-GYPW2).
+  viewable in the session and a calm status line replaces the prompt editor. When a ready agent that has no Error yet
+  ends with a nonzero exit code or a signal, and no Stop, Restart or Delete caused it, the transcript shows the last
+  error output it wrote since becoming ready, if any, just before the exit. Keep unsent draft text copyable in memory on
+  that session, retain the draft on Restart and warn before Replace strands text covered by R-WP6AH. While Replace runs,
+  has timed out waiting for the host or waits for inline YOLO confirmation, keep the live editor mounted and read-only
+  with the draft copyable and a short note explaining why. While YOLO confirmation waits, offer Cancel beside the box
+  (busy while an answer is in flight, R-GYPW2).
 
 ## Rules
 
@@ -1462,7 +1464,9 @@ test:crates/farhelm/tests/e2e/direct_agents.rs::an_output_gap_while_no_superviso
 How the status line words each of the three cases is the desktop app's (R-F20D9), what happens to prompts still waiting
 is the supervisor's (`crates/farhelm-supervisor/src/direct_agent/CONTRACT.md`, R-ACCKR), and what happens to one still
 on its way from the app is R-A70GF's. Copying the unsent draft needs neither a running agent nor an available Restart.
-Restart restores it to the editor without sending it.
+Restart restores it to the editor without sending it. How much error output is kept, which exits count as asked for, and
+what a run that already has an Error shows are the supervisor's
+(`crates/farhelm-supervisor/src/direct_agent/CONTRACT.md`, R-8SQ2T).
 
 Replace locks the source chat's live editor as soon as the user confirms it, including Replace with and bulk Replace
 (R-DEXZZ). Leave the draft selectable and copyable in the dimmed editor with a muted caret. Show a calm status note
@@ -1472,7 +1476,15 @@ the same line to cancel the question and unlock editing. Keep it busy while the 
 Switching sessions and coming back preserves the lock and note. If Replace fails, is cancelled or otherwise settles
 without removing the source, restore editing at once with the draft intact.
 
-enforced_by: test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::replace_yolo_cancel_from_chat,
+enforced_by:
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_ready_crash_quotes_only_post_handshake_output,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_closed_ready_stream_reports_its_tail_only_once,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::only_a_committed_stop_suppresses_the_crash_notice,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_recorded_direct_launch_error_remains_deletable_after_its_host_is_gone,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_definitive_failed_restart_removes_its_spec_and_records_the_previous_exit,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restart_whose_undo_cannot_be_saved_leaves_the_session_usable,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::adopted_stops_do_not_look_like_crashes,
+test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::replace_yolo_cancel_from_chat,
 test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::replace_yolo_busy_cancel,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::replace_keeps_the_draft_copyable_without_sending_or_stopping,
 test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::replace_locks_only_its_chat_across_switches_until_a_late_failure,
