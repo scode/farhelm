@@ -1604,11 +1604,9 @@ fn a_first_launch_over_an_empty_fleet_ends_on_the_new_sessions_terminal(cx: &mut
     );
 }
 
-/// R-PZA4M: when a launch does not open its session because the user moved on, "the selected session and
-/// its remembered selection stay as they were, and focus, panels, menus and dialogs stay as the user left them", and
-/// the Started report shows "including when a filter or Hosts hides the new row". Over an empty fleet "as they were"
-/// is nothing selected, which the list's own rule (pick a session whenever rows exist and nothing is open) would break
-/// as soon as the helm pushes the new row, before the launch's reply can check whether the user moved on. The old app
+/// Over an empty fleet, moving on to Hosts must leave nothing selected and the Started report must not blame
+/// a filter (R-PZA4M, R-KYPFG). The list would ordinarily select a session as soon as the helm pushes the
+/// first row, before the launch's reply can check whether the user moved on. The old app
 /// guarded exactly this race (its `nonblocking-launch.spec.ts` "New from an empty visible fleet preserves no selection
 /// after opening Hosts"). Specified: over an empty fleet, Launch sends one create and Hosts is pressed; the listing
 /// holding b selects nothing; the create's reply naming b still selects nothing, Hosts still shows and the "Started"

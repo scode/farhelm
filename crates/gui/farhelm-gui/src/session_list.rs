@@ -44,8 +44,8 @@
 //! into view or uses a fleet that fits.
 //!
 //! The list state is kept in step with the store at the top of every frame ([`SessionList::sync_rows`]): rebuilt
-//! whenever the listed sessions or their order change, keeping the scroll position where it was (as the old page kept
-//! its scroll offset), with every row not yet drawn counted at an estimated height so the list knows how far it can
+//! whenever the listed sessions or their order change. A push keeps the scroll position, but a new filter or order
+//! starts at the top. Every row not yet drawn counts at an estimated height so the list knows how far it can
 //! scroll. Rows in view are laid out afresh on every frame, so a pushed change that changes a row's height shows at
 //! once.
 //!
@@ -189,6 +189,8 @@ pub(crate) mod selection;
 pub(crate) mod status;
 pub(crate) mod stop;
 pub(crate) mod summary;
+
+pub(crate) use filters::{launched_hidden, reveal_launched};
 
 /// The home-folding rule the rows' last line uses, shared with the details bar's directory field so the two fold a path
 /// alike.
@@ -446,6 +448,8 @@ pub struct SessionList {
 /// What the list keeps for one UI session.
 #[derive(Default)]
 struct Current {
+    /// Two distinct queries can return the same keys. Remember which list owns the scroll position until UI reset.
+    last_list: Option<hold::ListId>,
     /// What the open session's automatic seen mark last acted on. It starts over with the UI session, so after a reset
     /// the open session is marked again if output arrived since its last mark. `brought_back` holds that back for a
     /// session with no seen record, which the user may have marked unread (R-91S3P).
@@ -735,9 +739,8 @@ impl SessionList {
 
     /// Bring the list state into step with `keys`, the listed sessions in order, at the top of a frame.
     ///
-    /// When the sessions or their order changed, the state is rebuilt with every row's focus handle registered and the
-    /// scroll position kept (the same row index and offset, as the old page kept its scroll offset; the order hold is
-    /// what keeps rows still under the pointer). Rows not yet drawn are then given an estimated height,
+    /// A push keeps the row index and offset through a rebuild. A different answered query or stored order resets
+    /// both before focus can reveal a row, even if the keys need no rebuild. Unmeasured rows get an estimated height,
     /// [`ROW_HEIGHT_HINT`]; a row's real height replaces its estimate once it is drawn. On a frame that did not give
     /// estimates, focus moving into a row then scrolls its neighbors into view ([`Self::reveal_focused`]).
     ///
@@ -750,7 +753,13 @@ impl SessionList {
     /// an unchanged frame allocates nothing). Returns whether the caller has to ask for one more frame, since nothing
     /// else may draw again soon. That is so when it gave the estimates (the first layout drops them right after this
     /// frame's sync) and while [`Self::reveal_focused`] waits for a row's first frame.
-    fn sync_rows(&mut self, keys: Option<Vec<String>>, window: &Window, cx: &App) -> bool {
+    fn sync_rows(
+        &mut self,
+        keys: Option<Vec<String>>,
+        reset_scroll: bool,
+        window: &Window,
+        cx: &mut App,
+    ) -> bool {
         if let Some(keys) = keys {
             let listed: HashSet<&str> = keys.iter().map(String::as_str).collect();
             self.row_focus
@@ -778,6 +787,17 @@ impl SessionList {
             );
             self.rows.scroll_to(top);
             self.hinted_width = None;
+        }
+        if reset_scroll {
+            self.rows.scroll_to(ListOffset::default());
+            // The query reply can come a frame after the push. By then the answer already holds focus in its
+            // row, so neither a focus move nor a move from the pane will reveal it again (R-1QBY8).
+            if let Some((key, _)) = self.entries.iter().find(|(key, _)| {
+                replace_yolo::question_holds_focus(key, window, cx)
+                    && replace_yolo::shown(key, replace_yolo::Surface::Row, true, cx).is_some()
+            }) {
+                replace_yolo::reveal_again(key, cx);
+            }
         }
         let width = self.rows.viewport_bounds().size.width;
         if self.hinted_width != Some(width) {
@@ -1107,7 +1127,7 @@ impl Render for SessionList {
             self.spinner = None;
             self.clock = None;
             if !self.entries.is_empty() {
-                self.sync_rows(Some(Vec::new()), window, cx);
+                self.sync_rows(Some(Vec::new()), false, window, cx);
             }
             return body_row.child(list);
         };
@@ -1127,6 +1147,7 @@ impl Render for SessionList {
         // `outcome::spins` counts), and whether any has an activity stamp to show an age for. Everything else is read
         // row by row, for the rows drawn.
         let (
+            reset_scroll,
             keys,
             headers,
             member_groups,
@@ -1141,6 +1162,10 @@ impl Render for SessionList {
             let collections = store.read(cx).collections();
             let list_id = self.list_id(collections, cx);
             let current = self.current.current(cx);
+            let reset_scroll = current
+                .last_list
+                .replace(list_id)
+                .is_some_and(|last| last != list_id);
             current
                 .hold
                 .release_if_due(menu_open || current.pin_drag.borrow().sweeping());
@@ -1245,6 +1270,7 @@ impl Render for SessionList {
                 .iter()
                 .any(|session| session.row.info.effective_activity() > 0);
             (
+                reset_scroll,
                 keys,
                 headers,
                 member_groups,
@@ -1285,7 +1311,7 @@ impl Render for SessionList {
                 let _ = list.update(cx, Self::resample_sweep_after_layout);
             });
         }
-        if self.sync_rows(keys, window, cx) {
+        if self.sync_rows(keys, reset_scroll, window, cx) {
             // A notify made while drawing is dropped, and an idle window may not draw again by itself (R-6A4K7).
             window.defer(cx, |window, _| window.refresh());
         }

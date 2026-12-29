@@ -61,7 +61,11 @@ fn menu_open(main: &gpui::Entity<MainView>, cx: &mut VisualTestContext) -> bool 
 }
 
 /// A push of the preference row holding `list_sort`, as the helm sends it when the stored order changes.
-fn stored_order(fake: &mut FakeHelm, list_sort: Option<&str>, cx: &mut VisualTestContext) {
+pub(in crate::session_list) fn stored_order(
+    fake: &mut FakeHelm,
+    list_sort: Option<&str>,
+    cx: &mut VisualTestContext,
+) {
     let preferences = Preferences {
         visit_history: vec!["a".into()],
         list_sort: list_sort.map(str::to_owned),

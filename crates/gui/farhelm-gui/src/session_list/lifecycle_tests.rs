@@ -3874,6 +3874,45 @@ fn return_to_a_far_row(cx: &mut TestAppContext, focused: bool, short: bool) {
     }
 }
 
+/// A query can settle after the list has already revealed a focused answer in the pushed rows (R-6XCCZ).
+/// The scroll reset on that later frame must leave Cancel visible even without another focus move (R-1QBY8).
+#[gpui::test]
+fn a_late_filter_reply_keeps_the_focused_answer_in_view(cx: &mut TestAppContext) {
+    let (mut fake, cx, mut order) = sixty_idle_sessions(cx);
+    choose(cx, "session-menu-s001", "session-menu-replace");
+    test_support::click(cx, "prompt-confirm");
+    let [(id, _, _)] = pending(&mut fake)[..] else {
+        panic!("one Replace was sent");
+    };
+    refuse_for_yolo(&mut fake, cx, id);
+    // Let the question move to the pane. Bringing its row back at the end of the list will reveal it once
+    // before the reply, so the second reveal cannot rely on a transition from the pane.
+    let others: Vec<_> = order.iter().copied().filter(|key| *key != "s001").collect();
+    fake.push(change(
+        carrying(filtered(&others, 60, 59), "s001"),
+        &[],
+        &[],
+    ));
+    test_support::settle(cx);
+    assert!(!drawn(cx, "session-row-s001"));
+    // Send the filter without clicking away from the answer.
+    cx.update(|window, cx| {
+        let list = super::window_list(window, cx).unwrap();
+        list.update(cx, |list, cx| {
+            list.choose_status(super::filters::Status::Idle, cx)
+        });
+    });
+    test_support::settle(cx);
+    let (query, _) = super::host_rail::tests::one_query(&mut fake);
+    order.rotate_left(2);
+    fake.push(change(listing_meta(&order, 60, false), &[], &[]));
+    test_support::settle(cx);
+    focused_inside(cx, "prompt-cancel", "session-rows");
+    fake.reply(query.id, 204, None);
+    test_support::settle(cx);
+    focused_inside(cx, "prompt-cancel", "session-rows");
+}
+
 /// [`return_to_a_far_row`] with Cancel focused.
 #[gpui::test]
 fn a_focused_yolo_question_returning_to_a_far_row_is_scrolled_into_view(cx: &mut TestAppContext) {
@@ -3942,6 +3981,12 @@ fn tab_through_a_row_too_tall_for_the_list(cx: &mut TestAppContext, asked_at_top
     for control in &order[1..] {
         test_support::keys(cx, "tab");
         focused_inside(cx, control, "session-rows");
+        if *control == "prompt-cancel" {
+            // An order push resets the scroll while focus stays put. Even a question originally asked at
+            // the top now belongs to this row, and its answers would be below the fold without a reveal.
+            super::order::tests::stored_order(&mut fake, Some("title"), cx);
+            focused_inside(cx, control, "session-rows");
+        }
     }
     for control in order.iter().rev().skip(1) {
         test_support::keys(cx, "shift-tab");

@@ -21,9 +21,9 @@
 //! - **Initial prompt.** An accepted session's recovery copy lives with the desktop drafts, keyed by
 //!   session ID. If we can't identify the session, the launch slot keeps the copy for New instead.
 //!   [`exit_loss`] counts those copies and the edited first messages still in launcher forms.
-//! - **Success** opens the new session the way the quick switcher opens one, if the user has not moved on since
-//!   pressing Launch; otherwise the row appears, nothing else moves, and the "Started" report says so. A Replace with's
-//!   success is plain Replace's: its replacement opens only while its source is still the open session.
+//! - **Success** opens the new session and clears any filters that hide it. If the user moved on, the "Started"
+//!   report explains when a filter hides the row instead ([`opened`]). A Replace with's success is plain Replace's.
+//!   Its replacement opens only while its source is still the open session.
 //! - **A refusal** brings the same launcher back with its draft and the reason beside the action if the user has
 //!   not moved on. Otherwise a notice offers it ([`LaunchNotice::NotStarted`]) and the launcher
 //!   joins the slot's waiting forms ([`Returned`]) until the user opens that notice or asks for the same action on the
@@ -91,7 +91,7 @@ use crate::layers::{self, PillId};
 use crate::notices::{self, LaunchAction, LaunchNotice, Notice, WaitingLaunch, WaitingReason};
 use crate::operations::{self, Command, HelmMarker, OpKey, Outcome, Settled, Work};
 use crate::session::{self, ObservingCurrent, PerSession};
-use crate::session_list::{outcome, replace, selection};
+use crate::session_list::{self, outcome, replace, selection};
 use crate::ticker;
 
 pub(super) mod wake;
@@ -880,6 +880,7 @@ pub(super) fn start(
         let has_message = initial.as_ref().is_some_and(|text| !text.is_empty());
         let sent = Sent {
             initial,
+            lookup_blocked: false,
             exit_host: submission
                 .target
                 .as_ref()
@@ -1118,8 +1119,10 @@ struct Sent {
     /// Only this submission can supply the recovery copy, even if the user opens another form meanwhile.
     initial: Option<String>,
     /// A filter may hide the new session from its first listing onward. Keep the name
-    /// shown at dispatch for Quit. A new environment gets its own name only at lookup.
+    /// shown at dispatch for Quit and the id for the sidebar. A new environment gets both at lookup.
     exit_host: Option<(i64, HostText)>,
+    /// Only the environment lookup includes the blocked mark. Keep it when the sidebar query excludes that row.
+    lookup_blocked: bool,
     key: OpKey,
     source: Option<String>,
     work: Work,
@@ -1192,6 +1195,7 @@ fn settle(
     let Sent {
         initial,
         exit_host,
+        lookup_blocked,
         key,
         source,
         work,
@@ -1205,6 +1209,7 @@ fn settle(
     let user_moved_on = settled.user_moved_on || focus::has_moved_on(&mark, cx);
     match &settled.outcome {
         Outcome::Done(body) => {
+            let host = exit_host.as_ref().map(|(id, _)| *id);
             // A Replace reply flattens the new session into the same shape. Its id, like a create's, is
             // the helm's qualified key. Neither selecting the session nor getting this reply proves delivery.
             if let Some(text) = initial.filter(|text| !text.is_empty()) {
@@ -1248,7 +1253,15 @@ fn settle(
                 Some(source) => {
                     crate::session_pane::card::restart_finished(&source, body.as_ref(), cx)
                 }
-                None => opened(body.clone(), unseen, user_moved_on, window, cx),
+                None => opened(
+                    body.clone(),
+                    host,
+                    lookup_blocked,
+                    unseen,
+                    user_moved_on,
+                    window,
+                    cx,
+                ),
             }
         }
         // Followed above, on its run.
@@ -1587,6 +1600,7 @@ fn completed(
     };
     let body = session.and_then(|row| {
         sent.exit_host = Some((host, HostText::from_host(row.host_name)));
+        sent.lookup_blocked = row.blocked;
         serde_json::to_value(row.info).ok()
     });
     let settled = Settled {
@@ -1644,17 +1658,17 @@ fn run_failed(
     );
 }
 
-/// A create succeeded with the reply `body`, the new session as the helm lists it. Open it, as the quick switcher opens
-/// a session, unless the user moved on since pressing Launch (R-C6E1B: "A successful New or Clone opens its session
-/// only while the submitted launcher opening is still current and the user has not moved on (R-8E0C9) since their last
-/// answer to it"). The opening is current by construction: nothing replaces a launcher while its create is out.
-/// Otherwise the row appears, nothing else moves, and the "Started" report says so in `window` for four seconds.
+/// A successful create either opens the session and widens the sidebar query as needed (R-C6E1B, R-9DXX9), or
+/// leaves the user where they moved to and reports the launch there (R-PZA4M, R-KYPFG). Nothing replaces a
+/// launcher while its create is out, so the opening is still current.
 ///
 /// A quick launch whose launcher was never shown (`unseen`) and whose session this opened goes on to naming
 /// (`crate::templates::name_quick_launched`), the one hand-off to it: R-PRE6K, "When New was never shown and success
 /// selects the session, the naming dialog opens". One the user moved on from keeps its generated name.
 fn opened(
     body: Option<serde_json::Value>,
+    host: Option<i64>,
+    lookup_blocked: bool,
     unseen: bool,
     user_moved_on: bool,
     window: AnyWindowHandle,
@@ -1664,8 +1678,22 @@ fn opened(
         tracing::warn!("a launch succeeded with a reply that does not read as its session");
         return;
     };
+    // The pushed row may already have changed status or acquired a blocked mark. A filter can keep it out of
+    // the store altogether. Fall back to the create reply or the environment lookup in that case.
+    let (host, status, blocked) = session::current_store(cx)
+        .and_then(|store| {
+            store
+                .read(cx)
+                .collections()
+                .get::<SessionRow>(&session.id)
+                .map(|row| (Some(row.host), row.info.status.clone(), row.blocked))
+        })
+        .unwrap_or((host, session.status, lookup_blocked));
     if !user_moved_on {
         selection::choose(&session.id, cx);
+        let _ = cx.update_window(window, |_, window, cx| {
+            session_list::reveal_launched(host, &status, blocked, window, cx);
+        });
         if unseen {
             crate::templates::name_quick_launched(&session.id, &session.title, window, cx);
         }
@@ -1673,7 +1701,8 @@ fn opened(
     }
     let shown = cx
         .update_window(window, |_, window, cx| {
-            let view = cx.new(|_| StartedReport::new(&session.title));
+            let hidden = session_list::launched_hidden(host, &status, blocked, window, cx);
+            let view = cx.new(|_| StartedReport::new(&session.title, hidden));
             layers::show_launch_pill(view.into(), window, cx)
         })
         .ok()

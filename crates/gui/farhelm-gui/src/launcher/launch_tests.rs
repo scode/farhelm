@@ -664,10 +664,99 @@ fn a_launch_the_user_waited_for_opens_its_session(cx: &mut gpui::TestAppContext)
     assert!(!any_open(cx), "nothing reopened over it");
 }
 
-/// R-PZA4M: "The session appears in the sidebar; the selected session and its remembered
-/// selection stay as they were, and focus, panels, menus and dialogs stay as the user left them." This is what lets a
-/// user keep working while a launch is out. Specified: a key press after Launch, then the reply naming b: the selection
-/// stays where it was and nothing opens.
+/// The first listing need never contain the new row. A launch on host 1 under host 2 and Running must name
+/// the session and keep Running in one query, then show its row selected when the helm serves it (R-9DXX9).
+#[gpui::test]
+fn a_launch_on_another_host_keeps_the_status_filter(cx: &mut gpui::TestAppContext) {
+    use crate::session_list::host_rail::tests::{
+        answer_everything, filtered, node, pressed, sent_queries, snapshot,
+    };
+    use crate::session_list::tests::{change, open_main};
+    use crate::test_support::{click, frame};
+
+    let (mut helm, cx) = open_main(cx, snapshot());
+    answer_everything(&mut helm);
+    click(cx, "host-rail-host-2");
+    click(cx, "session-status-Running");
+    helm.push(change(filtered(&["a", "b"], 2, 2), &[], &[]));
+    assert_eq!(
+        sent_queries(&mut helm),
+        [
+            json!({"host": 2, "selected": "a"}),
+            json!({"host": 2, "status": "running", "selected": "a"}),
+        ]
+    );
+    settle(cx);
+    let create = launch_to(&mut helm, cx, 1);
+    assert_eq!(create.body.unwrap()["host"], 1);
+    let made = session("made").host(1);
+    helm.push(change(filtered(&["a", "b"], 3, 2), &[], &[]));
+    settle(cx);
+    let nodes = frame(cx);
+    assert!(pressed(&nodes, "host-rail-host-2"));
+    assert!(pressed(&nodes, "session-status-Running"));
+    assert!(node(&nodes, "session-row-made").is_none());
+
+    helm.reply(create.id, 200, Some(made.entry().value));
+    settle(cx);
+    assert_eq!(selected(cx).as_deref(), Some("made"));
+    helm.push(change(filtered(&["made", "a", "b"], 3, 3), &[made], &[]));
+    assert_eq!(
+        sent_queries(&mut helm),
+        [json!({"status": "running", "selected": "made"})]
+    );
+    settle(cx);
+    let nodes = frame(cx);
+    assert!(pressed(&nodes, "host-rail-all"));
+    assert!(pressed(&nodes, "session-status-Running"));
+    assert_eq!(
+        node(&nodes, "session-item-made").unwrap().selected,
+        Some(true)
+    );
+}
+
+/// A blocked mark can arrive before the create reply. The pushed row already matches Waiting, even when
+/// the reply still has the create-time unknown status. Dropping Waiting would widen the list unnecessarily.
+#[gpui::test]
+fn a_launch_keeps_waiting_when_the_pushed_row_is_blocked(cx: &mut gpui::TestAppContext) {
+    use crate::session_list::host_rail::tests::{
+        answer_everything, filtered, node, pressed, sent_queries, snapshot,
+    };
+    use crate::session_list::tests::{carrying, change, open_main};
+    use crate::test_support::{click, frame};
+
+    let (mut helm, cx) = open_main(cx, snapshot());
+    answer_everything(&mut helm);
+    click(cx, "session-status-Waiting");
+    helm.push(change(carrying(filtered(&[], 2, 0), "a"), &[], &["b"]));
+    assert_eq!(
+        sent_queries(&mut helm),
+        [json!({"status": "waiting", "selected": "a"})]
+    );
+    settle(cx);
+    let create = launch_to(&mut helm, cx, 1);
+    assert_eq!(create.body.unwrap()["host"], 1);
+    helm.push(change(
+        carrying(filtered(&["made"], 3, 1), "a"),
+        &[session("made").host(1).blocked()],
+        &[],
+    ));
+    settle(cx);
+    assert!(pressed(&frame(cx), "session-status-Waiting"));
+    assert!(node(&frame(cx), "session-row-made").is_some());
+    assert_eq!(selected(cx).as_deref(), Some("a"));
+    let reply = session("made").host(1).status(json!({"state": "unknown"}));
+    helm.reply(create.id, 200, Some(reply.entry().value));
+    settle(cx);
+    assert_eq!(selected(cx).as_deref(), Some("made"));
+    assert_eq!(
+        sent_queries(&mut helm),
+        [json!({"status": "waiting", "selected": "made"})]
+    );
+}
+
+/// A key press while a launch is out lets the user keep working. Its reply must leave selection alone
+/// and open nothing (R-PZA4M).
 #[gpui::test]
 fn a_launch_the_user_moved_on_from_moves_nothing(cx: &mut gpui::TestAppContext) {
     let (mut helm, cx, create) = launched(cx);
@@ -1337,11 +1426,8 @@ fn a_quick_reply_shows_no_progress_pill(cx: &mut gpui::TestAppContext) {
     assert_eq!(name_of(cx, "launch-progress"), None);
 }
 
-/// R-PZA4M and R-KYPFG: when a successful New does not open its session because the user moved on, the row appears,
-/// nothing else moves, and a display-only pill says Started “name” for about four seconds; a launch that opens its
-/// session needs no report. Specified: after a key press while the create is out, its success leaves the selection
-/// alone and shows a status named "Started “made”", gone four seconds later; a success the user waited for opens the
-/// session and shows no report.
+/// After the user types elsewhere, an unfiltered launch still needs a brief confirmation. It names the session
+/// without a filter warning and disappears after four seconds (R-PZA4M, R-KYPFG).
 #[gpui::test]
 fn a_launch_that_does_not_open_reports_started(cx: &mut gpui::TestAppContext) {
     let (mut helm, cx, create) = launched(cx);

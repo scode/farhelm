@@ -216,7 +216,9 @@ pub(super) fn take_reveal(cx: &mut App) -> Option<String> {
             .asked
             .current(cx)
             .iter_mut()
-            .find(|(_, asked)| asked.surface == Surface::Row && asked.reveal > 0)?;
+            // A question from the pane can now be on a row. The caller requesting the reveal knows where it
+            // is drawn, whereas the original surface stays fixed for the lifetime of the question.
+            .find(|(_, asked)| asked.reveal > 0)?;
         asked.reveal -= 1;
         Some(key.clone())
     })
@@ -240,7 +242,7 @@ pub(super) fn question_holds_focus(key: &str, window: &Window, cx: &App) -> bool
 }
 
 /// Have [`take_reveal`] name `key`'s row again, as when its question first took focus. The list calls it while it
-/// draws, for a question that comes back to its row from the open session's pane, so nothing is notified here.
+/// draws, when a question comes back from the pane or the list resets its scroll, so nothing is notified here.
 pub(super) fn reveal_again(key: &str, cx: &mut App) {
     let Some(questions) = cx.try_global::<Kept>().and_then(|kept| kept.0.clone()) else {
         return;

@@ -482,7 +482,7 @@ mod tests {
         );
     }
 
-    /// R-3E27M: changing the list's host, filter or order "is asking for a different list", so the hold does not apply
+    /// R-3E27M: changing the list's host, filter or order asks for a different list, so the hold does not apply
     /// to it, and the old app ended a hold taken while a changed query's reply was on its way once that reply landed.
     /// No window test reaches this, since the window's filters change through the helm's replies. Specified: a hold for
     /// one list keeps its slots when the helm serves the rows the other way round; the same rows answering another
