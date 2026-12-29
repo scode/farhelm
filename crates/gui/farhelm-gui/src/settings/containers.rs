@@ -39,8 +39,10 @@
 //!   every container host. It names the hosts it did not ask, and they show as "Not checked", as does a host added or
 //!   given a new address since that listing (`Containers::listed_hosts`). A check that finishes later does not reread
 //!   the list; Refresh does.
-//! - **Delete always asks.** Delete asks inline, under the lists, naming the container, with focus on Cancel since the
-//!   removal cannot be undone; its answer acts on the row as it was asked about. A leftover with a host row goes through
+//! - **Delete always asks.** The inline question repeats the container name, host, purpose, recipe, creation time
+//!   and last known state where known. Only a temporary image helper identified by both name and role and without
+//!   a host row can omit the warning about unpushed work. Focus starts on Cancel since removal cannot be undone.
+//!   The answer acts on the row as it was asked about. A leftover with a host row goes through
 //!   ordinary host removal (`DELETE /api/hosts/{id}`), whose connection hold and provisioning lock it needs; one without
 //!   goes to `DELETE /api/container-orphans` with its place and canonical id, which the helm checks for ownership again
 //!   before removing anything. While a Delete is out, Refresh and every Delete are busy: they take no press, and the
@@ -83,6 +85,7 @@ use crate::focus::Mark;
 use crate::host_text::{self, HostSentence, HostText};
 use crate::hosts::offers::HostKind;
 use crate::layers::LayerId;
+use crate::local_time::{self, Zone};
 use crate::prompt::{self, Answer, Inline, Question};
 use crate::session::{self, ObservingCurrent};
 use crate::theme::{self, metrics};
@@ -109,6 +112,74 @@ const NEEDS_CHECK: &str = "Needs a Podman check";
 /// A host at an address, as a round remembers the checks it asked for: a retarget is a different address, which the
 /// helm checks afresh, so it is asked about again.
 type Address = (i64, Option<String>);
+
+/// The row and its Delete question share one account of what was found.
+/// Keep the rendered facts with the button so a later host rename, refresh
+/// or time zone change can't rewrite the question (R-CYFE7).
+#[derive(Clone)]
+struct Description {
+    details: HostSentence,
+    warning: &'static str,
+    delete_help: &'static str,
+}
+
+/// A container started by hand can inherit a build or preparation label
+/// from its image. Keep the full warning unless the reserved helper name
+/// agrees too, and never drop it for a host deletion (R-6CG5G, R-MSEN9).
+fn describe(row: &ContainerLeftoverView, zone: Zone, cx: &App) -> Description {
+    let (purpose, helper) = match (row.host, row.role.as_str()) {
+        (None, "build") if row.name.starts_with("farhelm-build-") => ("Image build helper", true),
+        (None, "prepare") if row.name.starts_with("farhelm-prepare-") => {
+            ("Image preparation helper", true)
+        }
+        (_, "session") => ("Session container", false),
+        _ => ("Container", false),
+    };
+    let mut details = HostSentence::new("containers-delete-details").text(purpose);
+    if let Some(recipe) = &row.recipe {
+        details = details
+            .text(" for ")
+            .host(&HostText::from_host(recipe.clone()));
+    }
+    if let Some(host) = row.place.container_host() {
+        details = details
+            .text(" on ")
+            .host(&crate::hosts::identity::place_name(
+                host,
+                "a removed host",
+                cx,
+            ));
+    }
+    if let Some(created) = row.created_at {
+        details = details.text(format!(" · Created {}", local_time::stamp(created, zone)));
+    }
+    if let Some(state) = row.status.as_deref() {
+        details = details.text(" · Last known state: ");
+        details = match state {
+            "running" => details.text("Running"),
+            "paused" => details.text("Paused"),
+            "exited" | "stopped" => details.text("Stopped"),
+            "created" => details.text("Created"),
+            other => details.host(&HostText::from_host(other)),
+        };
+    }
+    let (warning, delete_help) = if helper {
+        (
+            "Farhelm used this temporary container to build or prepare a recipe image. It holds none of your sessions or checkouts. Deleting it stops its processes and removes its files permanently.",
+            "Delete this temporary image helper and its files",
+        )
+    } else {
+        (
+            "Every session, process, file and unpushed change in it will be permanently removed.",
+            "Delete this container and all its processes and files",
+        )
+    };
+    Description {
+        details,
+        warning,
+        delete_help,
+    }
+}
 
 /// A check the helm refused, shown in place of the hosts until a newer result for its host is pushed or the host
 /// leaves the pushed list ([`superseded`]).
@@ -207,7 +278,8 @@ impl Containers {
         self.leftover_error = Some(HostText::from_host(
             "The container host could not be reached.",
         ));
-        self.ask(row, &Mark::take(cx), window, cx);
+        let description = describe(&row, local_time::zone(cx), cx);
+        self.ask(row, description, &Mark::take(cx), window, cx);
     }
     /// The section in the dialog `surface`, reading the leftovers and checking every container host now.
     pub(super) fn new(surface: Option<(AnyWindowHandle, LayerId)>, cx: &mut Context<Self>) -> Self {
@@ -417,10 +489,12 @@ impl Containers {
         names
     }
 
-    /// The user pressed Delete on `row` at `mark`: ask, inline, whether to delete it (the module docs).
+    /// Ask about the row the user saw when pressing Delete. Refresh stays
+    /// usable while the question is open, so the answer carries its own target.
     fn ask(
         &mut self,
         row: ContainerLeftoverView,
+        description: Description,
         mark: &Mark,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -432,7 +506,10 @@ impl Containers {
         let section = cx.weak_entity();
         let name = HostText::from_host(row.name.clone());
         let question = Question::new(
-            "Delete container?",
+            HostSentence::new("containers-delete-name")
+                .text("Delete container ")
+                .host(&name)
+                .text("?"),
             Answer::new(
                 "Delete container",
                 HoverHelp::tooltip("Delete the whole container and its files"),
@@ -440,20 +517,15 @@ impl Containers {
             ),
             row,
         )
-        .line(
-            HostSentence::new("containers-delete-consequence")
-                .text("Delete ")
-                .host(&name)
-                .text("? Every session, process, file and unpushed change in it will be permanently removed."),
-        )
+        .line(description.details)
+        .line(HostSentence::new("containers-delete-consequence").text(description.warning))
         .cancel_answer(Answer::new(
             "Cancel",
             HoverHelp::tooltip("Keep this container"),
             Tier::Neutral,
         ))
         .loud()
-        // Deleting a container cannot be undone, so focus starts on Cancel. No rule names this question's start; it
-        // follows R-4PAGG's start for deleting a container host.
+        // Deleting a container cannot be undone, so focus starts on Cancel (R-DNXMR, R-4PAGG).
         .starts_on_cancel();
         let question = prompt::ask_inline(
             question,
@@ -587,29 +659,53 @@ impl Containers {
             .children(lingering::warning(host, lingering::Surface::Settings, cx))
     }
 
-    /// One leftover's row: its name and its Delete.
-    fn leftover_row(&self, row: &ContainerLeftoverView, cx: &Context<Self>) -> Div {
+    /// Put the facts that distinguish similar generated names next to Delete.
+    fn leftover_row(&self, row: &ContainerLeftoverView, zone: Zone, cx: &Context<Self>) -> Div {
         let weak = cx.weak_entity();
         let asked = row.clone();
         let id = format!("containers-leftover-{}-{}", row.place.key(), row.id);
         let delete = format!("{id}-delete");
+        let description = describe(row, zone, cx);
+        let details = description.details.clone().with_id(format!("{id}-details"));
+        let palette = theme::palette(cx);
+        // Reserve the 60 px neutral Delete button and gap, then return that space
+        // to the row as margin. Both lines wrap at a known width without repeated
+        // sizing probes across the whole list (R-44AXK).
+        let reserved = px(60. + ROW_GAP);
         div()
             .flex()
             .items_center()
+            .justify_between()
             .gap(px(ROW_GAP))
             .text_size(metrics::TEXT_MD)
             .debug_selector(move || id)
             .child(
                 div()
-                    .flex_1()
+                    .flex()
+                    .flex_col()
+                    .w_full()
+                    .flex_none()
+                    .pr(reserved)
+                    .mr(-reserved)
                     .min_w_0()
-                    .child(host_text::element(&HostText::from_host(row.name.clone()))),
+                    .gap(px(WARNING_GAP))
+                    .child(
+                        div()
+                            .text_color(theme::color(palette.fg_0))
+                            .child(host_text::element(&HostText::from_host(row.name.clone()))),
+                    )
+                    .child(
+                        div()
+                            .text_size(metrics::TEXT_SM)
+                            .text_color(theme::color(palette.fg_1))
+                            .child(details),
+                    ),
             )
             .child(
                 Button::new(
                     delete,
                     "Delete",
-                    HoverHelp::tooltip("Delete this container and all its processes and files"),
+                    HoverHelp::tooltip(description.delete_help),
                     Role::Button,
                 )
                 .tier(Tier::Neutral)
@@ -619,7 +715,9 @@ impl Containers {
                 .on_click(move |_, window, cx| {
                     let mark = Mark::take(cx);
                     let asked = asked.clone();
-                    let _ = weak.update(cx, |section, cx| section.ask(asked, &mark, window, cx));
+                    let _ = weak.update(cx, |section, cx| {
+                        section.ask(asked, description.clone(), &mark, window, cx)
+                    });
                 }),
             )
     }
@@ -691,6 +789,7 @@ impl Render for Containers {
             .role(Role::Heading)
             .aria_label(LEFTOVERS_LABEL);
         let not_asked = self.not_checked(cx);
+        let zone = local_time::zone(cx);
         let rows = match (&self.leftovers, &self.leftover_error) {
             (None, None) => vec![
                 Self::status(
@@ -706,7 +805,7 @@ impl Render for Containers {
             (Some(listed), _) => listed
                 .containers
                 .iter()
-                .map(|row| self.leftover_row(row, cx).into_any_element())
+                .map(|row| self.leftover_row(row, zone, cx).into_any_element())
                 .chain(not_checked_line(&not_asked, cx).map(IntoElement::into_any_element))
                 .collect(),
             (None, Some(_)) => Vec::new(),

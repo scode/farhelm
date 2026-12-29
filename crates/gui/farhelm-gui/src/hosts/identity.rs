@@ -20,7 +20,7 @@ pub(crate) mod tests;
 use farhelm_helm_client::Collections;
 use farhelm_proto::host_appearance::{HostColor, HostIcon};
 use farhelm_proto::ui_channel::{HostView, SessionRow};
-use gpui::{Pixels, Styled, Svg, svg};
+use gpui::{App, Pixels, Styled, Svg, svg};
 
 use crate::assets::Icon;
 use crate::host_text::{HostSentence, HostText};
@@ -36,6 +36,21 @@ pub(crate) const LOCAL_NAME: &str = "this machine";
 /// resource name ([`row_name`]).
 pub(crate) fn display_name(host: &HostView) -> HostText {
     named(&host.name, host.is_local())
+}
+
+/// A recipe's recorded place or a previous container listing can outlive
+/// the host. Use the current registry name for as long as it exists.
+/// The fallback can start a row or follow a preposition in a sentence.
+pub(crate) fn place_name(host: i64, removed: &'static str, cx: &App) -> HostText {
+    crate::session::current_store(cx)
+        .and_then(|store| {
+            store
+                .read(cx)
+                .collections()
+                .get::<HostView>(&HostView::key(host))
+                .map(display_name)
+        })
+        .unwrap_or_else(|| HostText::from_host(removed))
 }
 
 /// Hosts and its actions menu share a label so a user following an attention

@@ -564,6 +564,15 @@ pub struct ContainerLeftoverView {
     pub place: Place,
     pub role: String,
     pub host: Option<i64>,
+    /// The recipe label at creation, even if that recipe no longer exists.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recipe: Option<String>,
+    /// Podman's state at inspection. It can change while Delete waits for an answer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
+    /// Unix seconds, omitted when Podman gave no usable creation time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created_at: Option<i64>,
 }
 
 /// The reply of `POST /api/hosts/{id}/forget-check`: whether a container host

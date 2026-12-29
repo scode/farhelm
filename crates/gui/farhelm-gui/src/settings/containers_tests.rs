@@ -698,11 +698,154 @@ fn a_failed_refresh_keeps_the_previous_leftovers_until_a_read_succeeds(cx: &mut 
 
 // ---- Delete --------------------------------------------------------------------------------------------------------
 
+/// Generated names alone don't tell two hosts' leftovers apart. Delete
+/// must repeat the row's escaped facts and local time for screen readers
+/// too, even if the registry renames the host while the question is open.
+#[gpui::test]
+fn a_leftover_delete_repeats_the_rows_escaped_details_and_keeps_them(cx: &mut TestAppContext) {
+    let mut host = container_host(7, "gpu\u{202e}1", false, Some((100, None)));
+    let (mut helm, cx, _gear) = open_rail_with_hosts(cx, std::slice::from_ref(&host));
+    cx.update(|_, cx| crate::local_time::pin(2 * 3_600, cx));
+    let mut row = leftover("run\u{202e}1", None);
+    row["recipe"] = json!("dev\u{202e}2");
+    row["status"] = json!("exited");
+    row["created_at"] = json!(1_793_714_525);
+    show_containers_with(&mut helm, cx, &[7], listed(json!([row]), &[]));
+    let details = LEFTOVER_DELETE.replace("-delete", "-details");
+    let expected = "Session container for dev<U+202E>2 on gpu<U+202E>1 · Created 2026-11-03 16:02:05 · Last known state: Stopped";
+    assert_eq!(label_of(cx, &details).as_deref(), Some(expected));
+    click(cx, LEFTOVER_DELETE);
+    assert_eq!(
+        label_of(cx, "containers-delete-name").as_deref(),
+        Some("Delete container run<U+202E>1?")
+    );
+    assert_eq!(
+        label_of(cx, "containers-delete-details").as_deref(),
+        Some(expected)
+    );
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+    host.name = "new name".into();
+    host.alias = Some(host.name.clone());
+    push_hosts(&mut helm, &[host], cx);
+    assert!(label_of(cx, &details).unwrap().contains("on new name"));
+    assert_eq!(
+        label_of(cx, "containers-delete-details").as_deref(),
+        Some(expected)
+    );
+}
+
+/// A hand-started container can inherit the helper's labels. Only
+/// matching reserved names without a host row get the helper tooltip and warning.
+/// With the host gone, both the list and the question say so.
+#[gpui::test]
+fn only_rowless_helpers_with_matching_names_omit_the_unpushed_work_warning(
+    cx: &mut TestAppContext,
+) {
+    let (mut helm, cx, _gear) = open_rail(cx, &Preferences::default());
+    show_containers_with(&mut helm, cx, &[], listed(json!([]), &[]));
+    let details = LEFTOVER_DELETE.replace("-delete", "-details");
+    for (role, name, host, state, purpose, shown_state, helper) in [
+        (
+            "build",
+            "farhelm-build-x",
+            None,
+            "running",
+            "Image build helper",
+            "Running",
+            true,
+        ),
+        (
+            "prepare",
+            "farhelm-prepare-x",
+            None,
+            "paused",
+            "Image preparation helper",
+            "Paused",
+            true,
+        ),
+        (
+            "build",
+            "farhelm-build-x",
+            Some(8),
+            "created",
+            "Container",
+            "Created",
+            false,
+        ),
+        (
+            "build",
+            "manual",
+            None,
+            "stopped",
+            "Container",
+            "Stopped",
+            false,
+        ),
+        (
+            "prepare",
+            "farhelm-build-x",
+            None,
+            "exited",
+            "Container",
+            "Stopped",
+            false,
+        ),
+        (
+            "unknown",
+            "farhelm-build-x",
+            None,
+            "new\u{202e}state",
+            "Container",
+            "new<U+202E>state",
+            false,
+        ),
+    ] {
+        click(cx, "containers-refresh");
+        let next = round(&mut helm, &[]);
+        let mut row = leftover(name, host);
+        row["role"] = json!(role);
+        row["status"] = json!(state);
+        helm.reply(next.leftovers, 200, Some(listed(json!([row]), &[])));
+        settle(cx);
+        let expected = format!("{purpose} on a removed host · Last known state: {shown_state}");
+        assert_eq!(label_of(cx, &details), Some(expected.clone()));
+        let at = center(cx, LEFTOVER_DELETE);
+        cx.simulate_mouse_move(at, None, gpui::Modifiers::none());
+        crate::test_support::advance(cx, crate::layers::HOVER_DELAY);
+        let help = if helper {
+            "Delete this temporary image helper and its files"
+        } else {
+            "Delete this container and all its processes and files"
+        };
+        assert_eq!(
+            cx.update(|window, cx| crate::layers::shown_tooltip(window, cx))
+                .map(|tooltip| tooltip.text)
+                .as_deref(),
+            Some(help)
+        );
+        click(cx, LEFTOVER_DELETE);
+        assert_eq!(label_of(cx, "containers-delete-details"), Some(expected));
+        assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+        let warning = label_of(cx, "containers-delete-consequence").unwrap();
+        assert_eq!(
+            warning.contains("none of your sessions or checkouts"),
+            helper,
+            "{warning}"
+        );
+        assert_eq!(
+            warning.contains("Every session, process, file and unpushed change"),
+            !helper,
+            "{warning}"
+        );
+        click(cx, "prompt-cancel");
+    }
+}
+
 /// R-DNXMR: a container's removal destroys every session, process, file and unpushed change in it, so Delete must
 /// always ask, Cancel must send nothing, and the confirmed request must name only the row that was asked about (its
 /// place and canonical id; the helm rechecks ownership). A refusal must stay visible with the helm's words and leave
 /// the row, so the user can retry ("retryable failure"). Specified: Delete on a leftover without a host row asks
-/// "Delete container?" naming it, with focus on Cancel and nothing sent; Cancel closes it with nothing sent; Delete
+/// a question naming it, with focus on Cancel and nothing sent; Cancel closes it with nothing sent; Delete
 /// container sends `DELETE /api/container-orphans` with that place and id, while Refresh takes no press; the helm's
 /// refusal shows under the section and the row stays; a second confirmed Delete that succeeds reads the leftovers
 /// again.
@@ -717,9 +860,11 @@ fn a_leftover_delete_asks_sends_its_place_and_id_and_shows_a_refusal(cx: &mut Te
     );
     click(cx, LEFTOVER_DELETE);
     let shown = painted_words(cx);
-    assert!(shown.contains("Delete container?"), "{shown}");
     // The name is a host part of its own, so the painted text has a break around it.
-    assert!(shown.contains("Delete Interrupted launch"), "{shown}");
+    assert!(
+        shown.contains("Delete container Interrupted launch"),
+        "{shown}"
+    );
     assert!(
         shown.contains(
             "Every session, process, file and unpushed change in it will be permanently removed."

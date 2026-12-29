@@ -22,7 +22,7 @@
 
 use farhelm_helm_client::{ApiPath, Method, PathError};
 use farhelm_proto::recipes::{BuildView, PrepareView, RecipeBase, RecipeView};
-use farhelm_proto::ui_channel::{Availability, Collection, HostView};
+use farhelm_proto::ui_channel::{Availability, Collection};
 use farhelm_proto::{RecipePlaceView, TensorlakeRecipeDetails};
 use gpui::{
     AnyElement, App, Context, Div, ElementId, InteractiveElement as _, IntoElement,
@@ -399,7 +399,7 @@ impl Recipes {
         let can_rebuild = !place.building && place.unavailable_reason.is_none() && base_supported;
         let at = place.place.host()?;
         let id = format!("recipe-{}-place-{at}", place.recipe);
-        let name = place_name(at, cx);
+        let name = crate::hosts::identity::place_name(at, "Removed host", cx);
         let mut sentence = HostSentence::new(ElementId::Name(id.clone().into()))
             .host(&name)
             .text(" · ");
@@ -526,18 +526,4 @@ impl Recipes {
             .child(div().flex_none().child(rebuild));
         Some(line)
     }
-}
-
-/// The name of the place's host `host` as the pushed hosts collection has it, or "Removed host" for a host that
-/// is not registered any more. Host text, as every host name is.
-fn place_name(host: i64, cx: &Context<Recipes>) -> HostText {
-    session::current_store(cx)
-        .and_then(|store| {
-            store
-                .read(cx)
-                .collections()
-                .get::<HostView>(&HostView::key(host))
-                .map(crate::hosts::identity::display_name)
-        })
-        .unwrap_or_else(|| HostText::from_host("Removed host"))
 }

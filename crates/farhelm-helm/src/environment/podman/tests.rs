@@ -32,6 +32,10 @@ struct Model {
     move_after_identity_read: bool,
     exists: bool,
     status: String,
+    /// Inspection can omit the timestamp entirely. Podman returns an
+    /// empty string when the selected recipe label is absent.
+    created: Option<&'static str>,
+    recipe: &'static str,
     helm: String,
     role: String,
     name: String,
@@ -249,35 +253,76 @@ impl Commands {
             .get(2..4)
             .is_some_and(|flags| flags == ["--format", CONTAINER_INSPECTION]);
         Ok(match (args[0].as_str(), args.get(1).map(String::as_str)) {
-            ("container", Some("exists")) =>
-                output(if model.place_identity.is_none() && model.exists { 0 } else { 1 }, ""),
-            ("container", Some("inspect")) if projected => output(0, &serde_json::json!({
-                "Id": ID, "Name": model.name, "Status": model.status,
-                "Labels":{"farhelm.helm":model.helm,"farhelm.role":model.role,"farhelm.recipe":"dev"}
-            }).to_string()),
-            ("rm", _) => { model.exists = false; output(0, ID) },
+            ("container", Some("exists")) => output(
+                if model.place_identity.is_none() && model.exists {
+                    0
+                } else {
+                    1
+                },
+                "",
+            ),
+            ("container", Some("inspect")) if projected => {
+                let mut item = serde_json::json!({
+                    "Id": ID, "Name": model.name, "Status": model.status,
+                    "Labels":{"farhelm.helm":model.helm,"farhelm.role":model.role,"farhelm.recipe":model.recipe}
+                });
+                if let Some(created) = model.created {
+                    assert!(CONTAINER_INSPECTION.contains("{{json .Created}}"));
+                    item["Created"] = created.into();
+                }
+                output(0, &item.to_string())
+            }
+            ("rm", _) => {
+                model.exists = false;
+                output(0, ID)
+            }
             ("pause" | "unpause", Some("--")) => {
                 assert_eq!(args[2], ID);
                 let pause = args[0] == "pause";
                 assert_eq!(model.status, if pause { "running" } else { "paused" });
                 model.status = if pause { "paused" } else { "running" }.into();
                 output(0, ID)
-            },
-            ("image", Some("exists")) =>
-                output(if model.place_identity.is_none() && model.image_exists
-                    && model.absent_image != args.last().map(String::as_str) { 0 } else { 1 }, ""),
+            }
+            ("image", Some("exists")) => output(
+                if model.place_identity.is_none()
+                    && model.image_exists
+                    && model.absent_image != args.last().map(String::as_str)
+                {
+                    0
+                } else {
+                    1
+                },
+                "",
+            ),
             ("image", Some("inspect")) => {
                 assert_eq!(&args[2..5], ["--format", IMAGE_INSPECTION, "--"]);
-                output(0, &serde_json::json!({"Id": ID, "Labels":{
-                    "farhelm.helm":model.helm, "farhelm.recipe":"dev",
-                    "farhelm.artifact": model.image_artifact.unwrap_or("software")
-                }}).to_string())
-            },
-            ("image", Some("rm")) => { model.image_exists = false; output(0, ID) },
-            ("ps", _) if args.iter().any(|arg| arg.starts_with("label=farhelm.helm=")) => {
+                output(
+                    0,
+                    &serde_json::json!({"Id": ID, "Labels":{
+                        "farhelm.helm":model.helm, "farhelm.recipe":"dev",
+                        "farhelm.artifact": model.image_artifact.unwrap_or("software")
+                    }})
+                    .to_string(),
+                )
+            }
+            ("image", Some("rm")) => {
+                model.image_exists = false;
+                output(0, ID)
+            }
+            ("ps", _)
+                if args
+                    .iter()
+                    .any(|arg| arg.starts_with("label=farhelm.helm=")) =>
+            {
                 assert!(args.iter().any(|arg| arg == "--no-trunc"));
                 assert!(args.ends_with(&["--format".into(), "{{.ID}}".into()]));
-                let listed = if faulty && model.invalid_listing { "unexpected header" } else if model.exists { ID } else { "" };
+                let listed = if faulty && model.invalid_listing {
+                    "unexpected header"
+                } else if model.exists {
+                    ID
+                } else {
+                    ""
+                };
                 output(0, listed)
             }
             ("ps", _) => output(0, if model.using_image { ID } else { "" }),
@@ -370,6 +415,7 @@ async fn fixture_on(store: HelmStore, place: HostId) -> (Podman, Arc<Commands>) 
         model: Mutex::new(Model {
             helm: tag,
             role: "session".into(),
+            recipe: "dev",
             status: "running".into(),
             name: "farhelm-sess-test".into(),
             ..Default::default()
@@ -1704,6 +1750,46 @@ fn lifecycle_commands_distinguish_frozen_processes_from_stopped_filesystems() {
         assert!(lifecycle_verb(status, false).is_err());
     }
     assert!(lifecycle_verb("removing", true).is_err());
+}
+
+/// A leftover can outlive its recipe. Show the label and last observed
+/// state even when the creation time is missing or unreadable. A usable
+/// timestamp carries its own offset and reaches the app in Unix seconds.
+#[farhelm_testtrace::test]
+async fn a_leftover_keeps_its_inspected_recipe_state_and_creation_time() {
+    let (_directory, provider, commands, place) = fixture().await;
+    for (recipe, created, expected) in [
+        (
+            "old",
+            Some("2026-11-03T16:02:05.123456789+02:00"),
+            Some(1_793_714_525),
+        ),
+        ("old", Some("unknown"), None),
+        ("", None, None),
+    ] {
+        {
+            let mut model = commands.model.lock().unwrap();
+            model.exists = true;
+            model.status = "exited".into();
+            model.recipe = recipe;
+            model.created = created;
+        }
+        let listed = provider
+            .leftovers(std::future::ready(HashSet::new()), &Unanswered::default())
+            .await
+            .unwrap();
+        assert_eq!(listed.containers.len(), 1);
+        let row = &listed.containers[0];
+        assert_eq!(row.id, ID);
+        assert_eq!(row.place, Place::PodmanHost(place));
+        assert_eq!(row.host, None);
+        assert_eq!(
+            row.recipe.as_deref(),
+            (!recipe.is_empty()).then_some(recipe)
+        );
+        assert_eq!(row.status.as_deref(), Some("exited"));
+        assert_eq!(row.created_at, expected);
+    }
 }
 
 /// A helm interrupted before first session creation still has a real cleanup

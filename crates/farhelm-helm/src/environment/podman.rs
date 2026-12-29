@@ -39,6 +39,7 @@ const CONTAINER_INSPECTION: &str = r#"{
     "Id":{{json .ID}},
     "Name":{{json .Name}},
     "Status":{{json .State.Status}},
+    "Created":{{json .Created}},
     "Labels":{
         "farhelm.helm":{{json (index .Config.Labels "farhelm.helm")}},
         "farhelm.role":{{json (index .Config.Labels "farhelm.role")}},
@@ -135,6 +136,7 @@ struct ContainerInfo {
     id: String,
     name: String,
     status: String,
+    created_at: Option<i64>,
     labels: BTreeMap<String, String>,
 }
 
@@ -440,6 +442,12 @@ impl Podman {
                     .as_str()
                     .context("Podman returned no container state")?
                     .into(),
+                // This time is for display only. An unfamiliar timestamp
+                // must not prevent discovery or cleanup.
+                created_at: item["Created"]
+                    .as_str()
+                    .and_then(|raw| chrono::DateTime::parse_from_rfc3339(raw).ok())
+                    .map(|time| time.timestamp()),
                 labels: serde_json::from_value(item["Labels"].clone()).unwrap_or_default(),
             }))
         })
@@ -1180,6 +1188,9 @@ impl Podman {
                     place: item.place,
                     role: item.role,
                     host,
+                    recipe: item.recipe,
+                    status: item.status,
+                    created_at: item.created_at,
                 });
             }
         }
@@ -1943,6 +1954,13 @@ impl EnvironmentProvider for Podman {
                         name: info.name,
                         place,
                         role: role.into(),
+                        recipe: info
+                            .labels
+                            .get("farhelm.recipe")
+                            .filter(|name| !name.is_empty())
+                            .cloned(),
+                        status: Some(info.status),
+                        created_at: info.created_at,
                     });
                 }
             }
