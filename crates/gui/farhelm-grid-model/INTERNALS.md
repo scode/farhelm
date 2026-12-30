@@ -44,10 +44,11 @@ must hold:
   row that exists, and the head is not the last row above an alternate screen;
 - the head's last token has no whitespace, quote, bracket or mark R-N67K8 lists after it apart from space padding, and
   the existing tokenizer recognizes it as a path (a plain word before an absolute path is not a cut) that ends exactly
-  there, with nothing stripped from its end (sentence punctuation, a `:line:column` suffix) and no trailing colon;
+  there, with nothing stripped from its end (sentence punctuation, a diagnostic location suffix per R-N67K8) and no
+  trailing colon;
 - the tail's first token has only space indentation before it and does not begin with `,`, `;`, `!`, `?` or `:`, with
-  `~/`, or with a divider: three or more glyphs in a row, in any mix, from Unicode's Box Drawing and Block Elements
-  blocks and the ASCII `-`, `=`, `_`, `*` and `~`;
+  `~/`, a box-drawing or block glyph, or a divider of three or more consecutive glyphs in any mix of box drawing, block
+  elements and ASCII `-`, `=`, `_`, `*` and `~`;
 - that token is longer in terminal columns than the head's unused columns minus a four-column right-margin allowance;
 - the existing tokenizer recognizes the joined token.
 
@@ -62,9 +63,11 @@ The head and tail exclusions exist because the fit rule cannot tell a cut from a
 full-width rows end in a sentence or label and whose next row can be another path or a drawn rule. A tail may still
 start with `/` or `.`, since a program may break a path before a slash or a hidden name's dot; a path broken right after
 a `.`, another sentence mark or a colon (a `:line` location included) is not joined, because its head reads as finished
-there. Fewer than three divider glyphs never count, since a file name may start with one or two dashes or underscores.
+there. One or two leading ASCII marks can belong to a file name. Check the raw row for a divider before splitting at a
+table border so `--│` still counts as three glyphs.
 
-enforced_by: test:tests/paths.rs::a_path_cut_near_the_right_edge_joins_through_a_soft_wrap_and_a_program_break,
+enforced_by: test:tests/paths.rs::a_cut_counts_internal_brackets_in_the_tail,
+test:tests/paths.rs::a_path_cut_near_the_right_edge_joins_through_a_soft_wrap_and_a_program_break,
 test:tests/paths.rs::cut_paths_keep_delimiters_column_limits_and_the_two_row_boundary,
 test:tests/paths.rs::a_cut_paths_continuation_ends_at_a_cjk_mark,
 test:tests/paths.rs::a_plain_word_cannot_donate_a_head_to_a_cut_path,
