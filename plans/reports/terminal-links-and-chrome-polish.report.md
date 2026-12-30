@@ -97,3 +97,44 @@ The wording review led to eight changes, including distinguishing agent and proc
 exits, and fixing punctuation when a local save and cleanup both fail. A second independent review of the changes
 covered the final wording, the new test coverage and all newly implicated rules. All three reviewers cleared the final
 revision.
+
+### Landing
+
+I found a way to send Enter to the terminal by mistake. If you used the keyboard to change text size, reaching the limit
+dropped focus from the button. Pressing Enter again could run a pending command. The button now stays focused at the
+limit and does nothing until you can use it again.
+
+In a narrow pane you can hover over a clipped exit message to read the rest. A signal tells you what the process
+received, but doesn't establish what caused it. The message now gives the number and explains the signal without
+guessing. A shell tab that exits stays quiet even if Farhelm hears about the exit before the tab disappears. If Farhelm
+can't confirm a new terminal started, it now tells you where to look for the supervisor log.
+
+This was the only plan in the round. The Hosts panel and test changes that landed in the meantime didn't change how
+terminals get focus or how Farhelm identifies a tunnel destination. I kept both sets of removals from the task lists and
+joined wrapped lines in the release notes.
+
+An independent review checked the stack against those changes. Four reviewers checked the rebased stack against the
+specifications. Two reviewers checked the fixes, including a correction to which grid rules apply to tab startup. That
+review caught the shell tab timing issue. A wording review clarified the signal descriptions. A fresh reviewer checked
+both final changes.
+
+I ran `git diff --check`, `cargo fmt --all -- --check`, `dprint check` on changed Markdown,
+`python3 -B scripts/spec-for check`, `python -B scripts/check-test-sleeps.py`, `python3 scripts/check-agents-md.py`,
+`python3 -B scripts/todo-picker.py check` and `python3 releasing/check-changelog.py format` on `4ad0b8d5`. All passed.
+The instruction checker still warns about two unrelated plan references.
+
+I reused the executor's grid tests on `5487cd2d` (`73aad108-9e01-4e06-b35e-c61a0cabdb94`) and download, tunnel and tab
+end-to-end coverage on `b5e55a0b` (`9011dbc7-59b2-40b8-9476-78fe21507bbd`) from the `cargo nextest run --locked`
+selections above. The path parser, file operations and tab operations those cases exercise didn't change during landing.
+I also reused the terminal scenes from `python3 scripts/check-gui-goldens.py --jobs 16` on `b5e55a0b`
+(`968d6ebe-c06a-41b5-bc2b-5af754ff7b54`). The changed host screenshots don't affect those scenes, which don't show the
+size limits, clipped signal explanation or a closing shell tab.
+
+I skipped another strict workspace Clippy run because the unrelated protocol warning still prevents it from passing. The
+Linux checks don't cover the Mac permission hint.
+
+The recorder rejected my first invocation with `-j` before starting a run. With two Cargo build jobs,
+`cargo nextest run --locked -p farhelm-gui -p farhelm-supervisor --lib -E 'test(/^session_pane::header_tests::/) | test(/^terminal::/) | test(/^direct_agent::/) | test(/host_tabs::/) | test(opening_a_tab_) | test(/host_terminals::/) | test(/hosts::spawn::/)'`
+passed all 3,379 selected tests on Linux (`4a910a05`, the tree of `4ad0b8d5`, run
+`8464a49a-afcf-4ada-a901-67407fd8ccd8`). I repeated the specification check after rebasing over queue and report
+updates. No code changed in that rebase.
