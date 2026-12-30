@@ -2532,9 +2532,6 @@ fn failure_line(id: SharedString, refusal: &HostText, palette: &Palette) -> Div 
             div()
                 .id(gpui::ElementId::Name(format!("{id}-alert").into()))
                 .role(Role::Alert)
-                .child(super::diagnostic_lines(
-                    HostSentence::new(gpui::ElementId::Name(id)),
-                    refusal.raw(),
-                )),
+                .child(HostSentence::new(gpui::ElementId::Name(id)).host_lines(refusal)),
         )
 }

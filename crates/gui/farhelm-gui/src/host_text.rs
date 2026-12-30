@@ -51,10 +51,11 @@
 //! characters marked) or a [`HostSentence`]; a component that takes host text takes `&HostText` and draws it the same
 //! way, or, for wording that is usually the app's own but may name a host value (a dialog's title and summary, a
 //! prompt's lines), takes a [`Line`]. A sentence's technical host values go in with [`HostSentence::mono`] rather than
-//! by restyling a part from outside, so the escaping and isolation stay this module's. A control's hover help that
-//! names a host value is a [`HostSentence`] handed to `HoverHelp::sentence` (or several, one per paragraph, handed to
-//! `HoverHelp::paragraphs`): the tooltip draws each through this module's element, and the control's accessible
-//! description is the sentence's [`HostSentence::accessible_name`] (for paragraphs, each one's, a blank line apart).
+//! by restyling a part from outside, so the escaping and isolation stay this module's.
+//! Use [`HostSentence::host_lines`] for multiline failure output. Names and paths stay on one line (R-BHA03).
+//! A control's hover help that names a host value takes a [`HostSentence`] through `HoverHelp::sentence`, or one
+//! per paragraph through `HoverHelp::paragraphs`. The tooltip draws each through this module's element. The control's
+//! accessible description uses each sentence's [`HostSentence::accessible_name`], with a blank line between paragraphs.
 //! An identity the user compares (an installation id, a session id: R-9KBGZ wants their spaces visible too) is made
 //! with [`HostText::identity`] instead of [`HostText::from_host`], or with [`HostText::identity_abbreviated`] where a
 //! compact line shows only its ends. An abbreviated identity is drawn short and named in full, since R-3PVQA's From
@@ -631,6 +632,24 @@ impl HostSentence {
     /// Append a host's value, drawn in the sentence's own face. For names and host-written prose.
     pub fn host(mut self, text: &HostText) -> Self {
         self.parts.push(Part::Host(text.clone()));
+        self
+    }
+
+    /// Keep the lines of diagnostic output in one label. Use [Self::host] for a name or path (R-BHA03, R-07RYQ).
+    ///
+    /// Split the raw output because the escaped spelling has already turned line feeds into visible text.
+    /// Each line gets its own isolate. Only the app's separators cross paragraph boundaries. Using
+    /// `split` instead of `lines` keeps trailing empty lines and leaves carriage returns visible.
+    pub(crate) fn host_lines(mut self, text: &HostText) -> Self {
+        if !text.raw().contains('\n') {
+            return self.host(text);
+        }
+        for (index, line) in text.raw().split('\n').enumerate() {
+            if index > 0 {
+                self = self.text("\n");
+            }
+            self = self.host(&HostText::from_host(line));
+        }
         self
     }
 
@@ -2066,6 +2085,61 @@ pub(crate) mod tests {
                 "raw value of {shown:?} must keep the host's bytes"
             );
             assert_eq!(format!("{text:?}"), format!("HostText({shown:?})"));
+        }
+    }
+
+    /// A diagnostic may include blank lines and even text trying to end its isolate. Only LF
+    /// separates lines, and the label must describe exactly what the user can read.
+    #[test]
+    fn host_lines_escape_and_isolate_each_line_of_output() {
+        let mut raw = vec!["", "a\rb\tc\r", ""];
+        let mut shown = vec!["", "a<U+000D>b<U+0009>c<U+000D>", ""];
+        for &(input, escaped) in SPOOFING_CORPUS.iter().chain(HIDDEN_CORPUS) {
+            raw.push(input);
+            if input == "one\ntwo" {
+                shown.extend(["one", "two"]);
+            } else {
+                shown.push(escaped);
+            }
+        }
+        raw.push("");
+        shown.push("");
+        let sentence =
+            HostSentence::new("diagnostic").host_lines(&HostText::from_host(raw.join("\n")));
+        assert_eq!(sentence.accessible_name().as_ref(), shown.join("\n"));
+        let drawn = shown
+            .iter()
+            .map(|line| format!("{LRI}{line}{PDI}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert_eq!(sentence.drawn_text().as_ref(), drawn);
+    }
+
+    /// A standalone RTL reason gets its paragraph direction from the first letter. Even an
+    /// empty app part would make label_element draw it as a sentence with a left-to-right isolate.
+    #[test]
+    fn a_single_host_line_keeps_the_standalone_labels_direction() {
+        struct Labels;
+        impl gpui::Render for Labels {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                let value = HostText::from_host("שלום test");
+                let single = HostSentence::new("reason").host(&value);
+                let lines = HostSentence::new("reason").host_lines(&value);
+                assert_eq!(single.parts, lines.parts);
+                assert_eq!(single.accessible_name(), lines.accessible_name());
+                assert_eq!(single.drawn(), lines.drawn());
+                div()
+                    .child(div().id("single").child(single.label_element()))
+                    .child(div().id("lines").child(lines.label_element()))
+            }
+        }
+        let (_, _, nodes) = draw_real(linux_text_system(), || Labels);
+        for id in ["single", "lines"] {
+            let (_, text) = painted(&nodes, id);
+            assert_eq!(
+                text.iter().map(|t| t.text.as_ref()).collect::<String>(),
+                "שלום test"
+            );
         }
     }
 

@@ -304,7 +304,7 @@ pub(crate) fn notice<'a>(
                 Some(words) => evidence_line().text(words).text(" "),
                 None => evidence_line(),
             };
-            return crate::hosts::diagnostic_lines(line, message);
+            return line.host_lines(&HostText::from_host(message));
         }
         phase::evidence(evidence_line(), &host.state, &twin, zone)
     };

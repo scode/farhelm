@@ -704,26 +704,22 @@ fn an_unseen_quick_launch_into_a_container_is_handed_to_naming(cx: &mut TestAppC
 
 /// A definite failure already starts with "Not launched." (R-0NTQR). The launcher must not say it twice,
 /// and the recipe and place must survive, or a retry means choosing them again (R-1ZYR9).
-/// Specified: the run fails with "Not launched. the image did not build"; the launcher comes back saying exactly that,
-/// still in a container of `web` on host1.
+/// The launcher comes back with both lines in one announcement and on screen, still set to
+/// launch a container of `web` on host1.
 #[gpui::test]
 fn a_failed_run_brings_the_launcher_back_with_its_recipe_and_place(cx: &mut TestAppContext) {
     let (mut helm, cx) = window(cx);
     let create = launch_container(&mut helm, cx);
     accept(&mut helm, cx, &create);
-    push_run(
-        &mut helm,
-        cx,
-        run(
-            "failed",
-            Some("Not launched. the image did not build"),
-            false,
-        ),
-    );
+    const ERROR: &str = "Not launched. the image did not build\nno space left";
+    push_run(&mut helm, cx, run("failed", Some(ERROR), false));
     assert!(any_open(cx), "the launcher came back");
+    assert_eq!(shown_refusal(cx).as_deref(), Some(ERROR));
+    let painted = crate::session_list::tests::painted(&test_support::frame(cx)).join("\n");
+    assert!(painted.contains(ERROR), "{painted}");
     assert_eq!(
-        shown_refusal(cx).as_deref(),
-        Some("Not launched. the image did not build")
+        test_support::announced(cx, "launcher-refusal-words"),
+        Some((ERROR.into(), gpui::accesskit::Live::Polite))
     );
     assert_eq!(
         read(cx, |launcher, _, _| launcher.draft.target.clone()),
@@ -834,6 +830,7 @@ fn an_unknown_outcome_the_user_moved_on_from_has_its_own_notice(cx: &mut TestApp
 /// A Clone and a New launch can both need inspection in Hosts. The shared notice must follow the
 /// newest draft, then expose the older one's own warning even though that draft has no name. Mixing
 /// up the two cleanup failures might send the user to delete the wrong container (R-0NTQR, R-G2CDR).
+/// Keep the cleanup and launch diagnoses on separate lines in the banner and its announcement.
 #[gpui::test]
 fn waiting_container_launches_keep_their_own_cleanup_warnings(cx: &mut TestAppContext) {
     use super::draft::Mode;
@@ -841,7 +838,7 @@ fn waiting_container_launches_keep_their_own_cleanup_warnings(cx: &mut TestAppCo
     let warning = |name: &str| {
         format!(
             "The session may have started. Check Hosts before deleting anything or launching again. \
-             Cleaning up container {name} failed: host1 is offline. The host didn't confirm the launch: connection closed"
+             Cleaning up container {name} failed: host1 is offline.\nThe host didn't confirm the launch: connection closed"
         )
     };
     let first = warning("older");
@@ -889,6 +886,8 @@ fn waiting_container_launches_keep_their_own_cleanup_warnings(cx: &mut TestAppCo
     let id = format!("notice-words-{sequence}");
     const COUNT: &str = "notice-more-EnvironmentLaunchUnknown";
     const OPEN: &str = "notice-open-launcher-EnvironmentLaunchUnknown";
+    let painted = crate::session_list::tests::painted(&test_support::frame(cx)).join("\n");
+    assert!(painted.contains(&escaped), "{painted}");
     assert_eq!(
         test_support::announced(cx, &id),
         Some((

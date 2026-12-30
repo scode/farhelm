@@ -591,6 +591,8 @@ fn a_host_line_keeps_the_build_time_and_agent_versions_beside_preparation(cx: &m
 /// decides which action to offer and availability decides whether it can
 /// run. A base change must still explain why no action remains, even
 /// after the helm stops listing the account.
+/// Both the command output and the reason a retry is unavailable can have
+/// several lines. Keep them readable in the row and in its spoken status.
 #[gpui::test]
 fn account_actions_follow_the_pushed_place(cx: &mut TestAppContext) {
     const BUILD: &str = "recipe-build-rust-dev";
@@ -598,20 +600,22 @@ fn account_actions_follow_the_pushed_place(cx: &mut TestAppContext) {
     let mut failed = account_place(&entry(
         "rust-dev",
         json!({
-            "state": "failed", "step": "connecting", "at": 1, "message": "connection failed"
+            "state": "failed", "step": "connecting", "at": 1, "message": "connection failed\nno route"
         }),
         Value::Null,
     ));
-    failed["unavailable_reason"] = json!("Account unavailable");
+    failed["unavailable_reason"] = json!("Account unavailable\ncheck key");
     failed["cleanup_pending"] = json!(true);
     let (mut helm, cx) = show_recipes_with_places(cx, vec![recipe.clone()], vec![failed.clone()]);
     let status = label_of(cx, "recipe-rust-dev-snapshot").expect("account status");
+    let painted = crate::session_list::tests::painted(&crate::test_support::frame(cx)).join("\n");
     for expected in [
-        "connection failed",
-        "Account unavailable",
+        "connection failed\nno route",
+        "Account unavailable\ncheck key",
         "Couldn't delete",
     ] {
         assert!(status.contains(expected), "{status}");
+        assert!(painted.contains(expected), "{painted}");
     }
     assert_eq!(label_of(cx, BUILD).as_deref(), Some("Retry for rust-dev"));
     assert_eq!(available(cx, BUILD), Some(false));
@@ -807,7 +811,7 @@ fn a_running_preparation_comes_before_the_places_reasons(cx: &mut TestAppContext
     }
 }
 
-/// A previous build failure stays on the line, and the place's current
+/// A previous build failure keeps its output lines, and the place's current
 /// refusal stands beside it: a user who reads only the failure would try to
 /// fix the build, although nothing can run on that host. The refusal also
 /// explains the disabled Rebuild on hover. When the refusal is the failure's
@@ -823,14 +827,19 @@ fn an_unavailable_place_explains_its_disabled_rebuild(cx: &mut TestAppContext) {
             "rust-dev",
             Some(7),
             json!({
-                "reason": "package installation failed",
+                "reason": "package installation failed\nno such package",
                 "unavailable_reason": "Podman is not installed"
             }),
         )],
     );
     assert_eq!(
         label_of(cx, "recipe-rust-dev-place-7").as_deref(),
-        Some("build-box · package installation failed · Podman is not installed")
+        Some("build-box · package installation failed\nno such package · Podman is not installed")
+    );
+    let painted = crate::session_list::tests::painted(&crate::test_support::frame(cx)).join("\n");
+    assert!(
+        painted.contains("package installation failed\nno such package"),
+        "{painted}"
     );
     assert_eq!(available(cx, REBUILD), Some(false));
     let at = center(cx, REBUILD);

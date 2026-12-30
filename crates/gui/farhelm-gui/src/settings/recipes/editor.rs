@@ -70,7 +70,7 @@ use crate::components::{
 };
 use crate::environment_ui::{self, ProviderUi, RecipePlaceUi};
 use crate::focus::Mark;
-use crate::host_text::HostText;
+use crate::host_text::{HostSentence, HostText};
 use crate::operations::{Command, NotStarted, OpKey, Outcome, Refusal, Work};
 use crate::prompt::Inline;
 use crate::session;
@@ -893,7 +893,14 @@ impl Editor {
                 .gap(px(8.))
                 .children(error.map(|problem| {
                     match problem {
-                        Problem::Words(reason) | Problem::Tunnel { reason, .. } => {
+                        // A refused Delete can include output from removing an image.
+                        Problem::Words(reason) => choices::failure_sentence(
+                            "recipe-editor-error",
+                            HostSentence::new("recipe-editor-error").host_lines(reason),
+                            cx,
+                        )
+                        .into_any_element(),
+                        Problem::Tunnel { reason, .. } => {
                             choices::failure_outcome("recipe-editor-error", reason, cx)
                                 .into_any_element()
                         }

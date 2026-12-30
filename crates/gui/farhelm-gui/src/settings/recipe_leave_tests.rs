@@ -898,6 +898,49 @@ fn a_refused_delete_stays_in_the_editor(cx: &mut TestAppContext) {
     assert_eq!(draft(cx).disk_gb, "30", "editable again");
 }
 
+/// Podman can explain an image removal failure over several lines. Whether the editor
+/// or the row receives the refusal, the alert must keep the output readable.
+fn check_delete_output(cx: &mut TestAppContext, close_editor: bool) {
+    let (mut helm, cx) = edit_rust_dev(cx);
+    click(cx, "recipe-delete");
+    click(cx, "prompt-confirm");
+    let delete = one_command(&mut helm);
+    if close_editor {
+        click(cx, "settings-close");
+        assert!(!any_open(cx));
+    }
+    let reason = "Image removal failed\nImage in use";
+    helm.reply(delete.id, 409, Some(json!(reason)));
+    settle(cx);
+    let id = if close_editor {
+        open_settings(cx);
+        click(cx, section_button(Section::Recipes));
+        answer_account(&mut helm, cx, true);
+        "recipe-rust-dev-build-error"
+    } else {
+        "recipe-editor-error"
+    };
+    let label = label_of(cx, id).expect("the refusal reaches the remaining surface");
+    assert!(label.contains(reason), "{label}");
+    let words = painted(cx);
+    assert!(
+        words.contains("Image in use") && !words.contains("<U+000A>"),
+        "{words}"
+    );
+}
+
+/// A user who stays in the editor must see both lines before retrying Delete there.
+#[gpui::test]
+fn a_delete_failure_keeps_output_lines_in_the_editor(cx: &mut TestAppContext) {
+    check_delete_output(cx, false);
+}
+
+/// Closing Settings leaves the recipe row responsible for showing the same output.
+#[gpui::test]
+fn a_delete_failure_keeps_output_lines_on_the_recipe_row(cx: &mut TestAppContext) {
+    check_delete_output(cx, true);
+}
+
 /// The hosts a list draws, as assistive technology hears them, in order. `id` is the element id of the box around the
 /// list (`recipe-users` before Delete, `recipe-in-use` after a refusal). Hosts must be announced as a list, or a screen
 /// reader cannot say how many there are, so this also checks that one with the list role is drawn exactly when hosts

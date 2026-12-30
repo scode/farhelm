@@ -955,7 +955,7 @@ fn row_element(
     let (state, warnings) = state_and_warnings(row);
     sentence = sentence.text(format!(": {state}"));
     if let Some(reason) = &row.delete_failure {
-        sentence = sentence.text(" — ").host(reason);
+        sentence = sentence.text(" — ").host_lines(reason);
     }
     if let Some(warnings) = warnings {
         sentence = sentence.text(format!("; {warnings}"));
@@ -1148,9 +1148,14 @@ fn identity_line(row: &Row, current: Option<&HostText>, palette: &Palette) -> An
         None => state.child(div().min_w_0().truncate().child(words.to_owned())),
     };
     let delete_failure = row.delete_failure.as_ref().map(|reason| {
-        host_text::element(reason)
-            .min_w_0()
-            .text_color(theme::color(palette.fg_1))
+        HostSentence::new(SharedString::from(format!(
+            "host-attention-failure-{}",
+            row.host.id
+        )))
+        .host_lines(reason)
+        .label_element()
+        .min_w_0()
+        .text_color(theme::color(palette.fg_1))
     });
     let required = (row.kind == Kind::Update { required: true }).then(|| {
         div()

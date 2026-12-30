@@ -1957,7 +1957,7 @@ fn the_launchers_resume_carries_one_tag_per_wake(cx: &mut TestAppContext) {
 fn a_late_container_failure_before_starting_returns_the_draft_with_its_reason(
     cx: &mut TestAppContext,
 ) {
-    const WHY: &str = "Podman could not inspect the container: ssh timed out";
+    const WHY: &str = "Podman could not inspect the container:\nssh timed out";
     let (mut helm, cx, mut host) = open_on(cx, stopped_container(None));
     let resume = press(&mut helm, cx);
     let tag = tag_of(&resume);
@@ -2087,21 +2087,21 @@ fn a_repeated_container_start_failure_returns_the_draft_at_once(cx: &mut TestApp
 }
 
 /// A stopped container's start refused in the reply itself names the start, not a resume: the reply's lead is the
-/// provider's, like the rest of the container's wake (R-ESEV3).
+/// provider's, like the rest of the container's wake (R-ESEV3). Keep the second line of the
+/// diagnosis separate so it reads the same way as a late failure.
 #[gpui::test]
 fn a_refused_container_start_says_start(cx: &mut TestAppContext) {
     let (mut helm, cx, _) = open_on(cx, stopped_container(None));
     let resume = press(&mut helm, cx);
-    helm.reply(
-        resume.id,
-        409,
-        Some(json!("the container is changing state; try again")),
-    );
+    const WHY: &str = "the container is changing state\ntry again";
+    helm.reply(resume.id, 409, Some(json!(WHY)));
     settle(cx);
     assert_eq!(
-        shown_refusal(cx).as_deref(),
-        Some("Not launched. Starting the host failed: the container is changing state; try again"),
+        shown_refusal(cx),
+        Some(format!("Not launched. Starting the host failed: {WHY}")),
     );
+    let painted = crate::session_list::tests::painted(&crate::test_support::frame(cx)).join("\n");
+    assert!(painted.contains(WHY), "{painted}");
     assert!(label(cx, "launch-wake").is_none());
 }
 

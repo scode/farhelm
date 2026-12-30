@@ -247,7 +247,7 @@ fn reply(key: &OpKey, settled: &Settled, cx: &mut App) {
 fn refusal(words: &WakeWords, reason: &HostText) -> HostSentence {
     HostSentence::new("launcher-wake-refusal")
         .text(words.failed_lead)
-        .host(reason)
+        .host_lines(reason)
 }
 
 /// The helm's reason when `host` lists a failed outcome of the Resume tagged `request`, else `None`.

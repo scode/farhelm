@@ -749,7 +749,7 @@ impl Containers {
     /// A failure in the helm's words under `id`, drawn as Settings draws the helm's refusals
     /// ([`choices::host_failure_line`]): the old `.checkout-root-error` line's danger ink at the help's size.
     fn failure_line(id: &'static str, reason: &HostText, cx: &App) -> gpui::Stateful<Div> {
-        choices::host_failure_line(id, HostSentence::new(id).host(reason), cx)
+        choices::host_failure_line(id, HostSentence::new(id).host_lines(reason), cx)
     }
 }
 

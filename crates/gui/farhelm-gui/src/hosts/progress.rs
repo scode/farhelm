@@ -595,7 +595,8 @@ pub(crate) fn run_section(
                 .find(|step| step.status == StepStatus::Failed)
                 .and_then(|step| step.message.as_deref())
                 .or(run.message.as_deref())?;
-            let words = super::diagnostic_lines(HostSentence::new("host-run-diagnostic"), reason);
+            let words =
+                HostSentence::new("host-run-diagnostic").host_lines(&HostText::from_host(reason));
             Some(
                 crate::components::copy_button(
                     format!("host-copy-run-{id}"),
@@ -673,10 +674,10 @@ pub(crate) fn run_section(
             div()
                 .pt(px(2.))
                 .text_color(theme::color(palette.fg_dim))
-                .child(super::diagnostic_lines(
-                    HostSentence::new(SharedString::from(format!("host-run-message-{id}"))),
-                    message,
-                ))
+                .child(
+                    HostSentence::new(SharedString::from(format!("host-run-message-{id}")))
+                        .host_lines(&HostText::from_host(message)),
+                )
         });
     div()
         .id(SharedString::from(format!("host-run-{id}")))
@@ -856,10 +857,9 @@ fn step_row(
             .pt(px(2.))
             .pl(px(MARKER_COLUMN + STEP_GAP))
             .text_color(theme::color(ink))
-            .child(super::diagnostic_lines(
-                HostSentence::new(SharedString::from(id)),
-                line,
-            ))
+            .child(
+                HostSentence::new(SharedString::from(id)).host_lines(&HostText::from_host(*line)),
+            )
     });
     let label = HostSentence::new("host-step-label")
         .host(&name)

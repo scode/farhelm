@@ -209,6 +209,9 @@ impl Tone {
 pub(super) enum Words {
     App(String),
     Host(HostText),
+    /// A failure can include command output. Keep its lines without allowing a recipe value
+    /// or agent version to start a line of its own (R-BHA03).
+    Failure(HostText),
 }
 
 /// One line of a row's snapshot status, or its [`summary_line`]: its tone and its words, in order, and whether it is a
@@ -241,7 +244,7 @@ impl Line {
             .iter()
             .map(|words| match words {
                 Words::App(text) => text.as_str(),
-                Words::Host(text) => text.raw(),
+                Words::Host(text) | Words::Failure(text) => text.raw(),
             })
             .collect()
     }
@@ -253,6 +256,7 @@ impl Line {
             |sentence, words| match words {
                 Words::App(text) => sentence.text(text.clone()),
                 Words::Host(text) => sentence.host(text),
+                Words::Failure(text) => sentence.host_lines(text),
             },
         )
     }
@@ -401,7 +405,7 @@ pub(super) fn snapshot_status(
                         step.label(),
                         step_of(*step)
                     )),
-                    Words::Host(HostText::from_host(message.clone())),
+                    Words::Failure(HostText::from_host(message.clone())),
                 ],
                 running: false,
             });

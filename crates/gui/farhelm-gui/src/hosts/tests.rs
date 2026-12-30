@@ -849,7 +849,7 @@ fn a_failed_run_opens_only_its_own_row(cx: &mut TestAppContext) {
 /// Why this matters: when the helm refuses work on a host (a save of its settings, an Update's plan), the refusal is
 /// shown where the host is, with the row open so its remedies are beside it, and it stays until the next work on the
 /// host replaces it. Specified: before the refusal the row is closed; after the helm refuses work under the host's key,
-/// the row shows the helm's words (escaped) and opens its details; the other rows stay closed.
+/// the row shows both lines of the helm's refusal escaped and opens its details. The other rows stay closed.
 #[gpui::test]
 fn a_refusal_shows_under_its_row_and_opens_it(cx: &mut TestAppContext) {
     let (mut fake, _, cx) = open_panel(cx, vec![hosts(&reference_hosts())]);
@@ -879,14 +879,33 @@ fn a_refusal_shows_under_its_row_and_opens_it(cx: &mut TestAppContext) {
     fake.reply(
         sent[0].id,
         409,
-        Some(serde_json::json!("alias\u{202E} taken")),
+        Some(serde_json::json!("alias\u{202E} taken\nchoose another")),
     );
     test_support::settle(cx);
     let nodes = frame(cx);
-    assert_eq!(label(&nodes, "host-error-2"), "alias<U+202E> taken");
+    assert_diagnostic(
+        &nodes,
+        "host-error-2",
+        "alias<U+202E> taken\nchoose another",
+    );
     assert_eq!(details(&nodes, 2).len(), 2, "the refused host's row opened");
     assert_eq!(details(&nodes, 1), Vec::<String>::new());
     assert!(node(&nodes, "host-error-1").is_none());
+}
+
+/// The name and the painted output must agree even when the message contains line feeds.
+/// Check the isolated parts in the driver record too, since the name itself omits those delimiters.
+pub(super) fn assert_diagnostic(nodes: &[DriverNode], id: &str, expected: &str) {
+    assert_eq!(label(nodes, id), expected);
+    let painted = crate::session_list::tests::texts_within(nodes, id);
+    for part in expected.split('\n') {
+        assert!(
+            painted
+                .iter()
+                .any(|text| crate::host_text::tests::paints_isolated(&text.text, part)),
+            "{id}: {painted:?}"
+        );
+    }
 }
 
 // ---- Setup progress ------------------------------------------------------------------------------------------------
@@ -1042,10 +1061,7 @@ fn a_preflight_failure_copies_the_run_error(cx: &mut TestAppContext) {
     let (_fake, _, cx) = open_panel(cx, vec![hosts(&reference_hosts()), progress(&[run])]);
     let nodes = frame(cx);
     assert!(node(&nodes, "host-step-3-0-message").is_none());
-    assert_eq!(
-        label(&nodes, "host-run-message-3"),
-        "Check failed\ntry again"
-    );
+    assert_diagnostic(&nodes, "host-run-message-3", "Check failed\ntry again");
     test_support::click(cx, "host-copy-run-3");
     assert_eq!(
         cx.read_from_clipboard()
@@ -1178,9 +1194,10 @@ fn a_failed_setup_opens_its_row_with_the_step_and_the_reason(cx: &mut TestAppCon
         label(&nodes, "host-step-3-1"),
         "Install the farhelm binary: Failed"
     );
-    assert_eq!(
-        label(&nodes, "host-step-3-1-message"),
-        "disk full\n\nremove \"old\"<U+202E>"
+    assert_diagnostic(
+        &nodes,
+        "host-step-3-1-message",
+        "disk full\n\nremove \"old\"<U+202E>",
     );
     assert_eq!(
         label(&nodes, "host-run-message-3"),
@@ -1647,8 +1664,8 @@ fn the_local_host_without_a_supervisor_opens_its_row_to_say_what_to_do(cx: &mut 
 /// Why this matters: a host's name, its builds and its errors come from the host or the helm, and a hidden or
 /// direction-changing character in one must show as itself everywhere it is drawn and named (R-07RYQ), or
 /// a name could pose as another host and an error could reorder the words around it. Specified: for every string of
-/// the spoofing corpus as a host's alias and as its connection error, the row's name and the detail line show the
-/// escaped spelling, never the raw one.
+/// the spoofing corpus as a host's alias and as its connection error, only the error keeps line feeds.
+/// Both spell out all other controls.
 #[gpui::test]
 fn host_text_is_drawn_escaped(cx: &mut TestAppContext) {
     let listed: Vec<HostView> = SPOOFING_CORPUS
@@ -1673,11 +1690,12 @@ fn host_text_is_drawn_escaped(cx: &mut TestAppContext) {
             .iter()
             .find(|line| line.starts_with("Attempt 1"))
             .unwrap_or_else(|| panic!("{raw:?}: no evidence line in {lines:?}"));
+        let shown = shown.replace("<U+000A>", "\n");
         assert!(
             evidence.ends_with(&format!("(last error: {shown})")),
             "{raw:?}: {evidence:?}"
         );
-        if raw != shown {
+        if *raw != shown {
             assert!(!evidence.contains(raw), "{raw:?} drawn raw");
         }
     }

@@ -69,7 +69,7 @@ use gpui::{
 use super::{Run, Status, Surface, clock, seen_now, shown, status, step_row};
 use crate::assets;
 use crate::components::pulse_opacity;
-use crate::host_text::HostSentence;
+use crate::host_text::{HostSentence, HostText};
 use crate::hosts::identity::{self, host_mark, phase};
 use crate::local_time;
 use crate::render_count;
@@ -291,10 +291,8 @@ impl Card {
             local_time::zone(cx),
         );
         let message = run.message.as_deref().map(|message| {
-            crate::hosts::diagnostic_lines(
-                HostSentence::new(SharedString::from(format!("host-card-run-message-{host}"))),
-                message,
-            )
+            HostSentence::new(SharedString::from(format!("host-card-run-message-{host}")))
+                .host_lines(&HostText::from_host(message))
         });
         Some(Card {
             host: entry,

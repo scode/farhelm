@@ -691,19 +691,31 @@ impl Actions {
     }
 }
 
+/// Only a cleanup notice quotes a path in a single sentence (R-BHA03).
+/// The absence of a session title doesn't tell us this. Failures concerning
+/// a whole environment also have no session to name.
+enum LateDetail<'a> {
+    Cleanup(&'a str),
+    Failure(&'a str),
+}
+
 /// A finished operation gets a bold title and detail, greyed once resolved.
 /// Only a session problem adds the session's title between them.
 fn late_entry(
     notice: &Notice,
     title: HostSentence,
     problem: Option<&LateProblem>,
-    detail: &str,
+    detail: LateDetail<'_>,
     palette: &Palette,
 ) -> gpui::Stateful<gpui::Div> {
-    // The reason stands alone, so keep its own paragraph direction. Name that same element
-    // with the escaped words so a screen reader gets the recovery instructions too.
+    // label_element keeps a single line's own paragraph direction. Longer output
+    // isolates each line and still has one name for a screen reader.
     let detail_id = SharedString::from(format!("{ENTRY_ID_PREFIX}{}-detail", notice.id));
-    let reason = HostSentence::new(detail_id.clone()).host(&HostText::from_host(detail));
+    let reason = HostSentence::new(detail_id.clone());
+    let reason = match detail {
+        LateDetail::Cleanup(text) => reason.host(&HostText::from_host(text)),
+        LateDetail::Failure(text) => reason.host_lines(&HostText::from_host(text)),
+    };
     let name = reason.accessible_name();
     entry_frame(
         PANEL_WIDTH,
@@ -858,7 +870,7 @@ fn entry(
                 &HostText::from_host(recipe.as_str()),
                 place_name.as_deref().map(HostText::from_host).as_ref(),
             );
-            return late_entry(notice, title, None, reason, palette);
+            return late_entry(notice, title, None, LateDetail::Failure(reason), palette);
         }
         NoticeContent::LateEnvironmentDeleteFailed { provider, detail } => {
             let title = HostSentence::new(format!("{ENTRY_ID_PREFIX}{}-title", notice.id))
@@ -867,7 +879,7 @@ fn entry(
                 Some(host) => title.host(host),
                 None => title.text("Unknown host"),
             };
-            return late_entry(notice, title, None, detail, palette);
+            return late_entry(notice, title, None, LateDetail::Failure(detail), palette);
         }
         NoticeContent::LateDelete { detail, problem } => {
             let problem = problem.as_ref();
@@ -876,6 +888,10 @@ fn entry(
             let title = match &host {
                 Some(host) => title.host(host),
                 None => title.text("Unknown host"),
+            };
+            let detail = match problem {
+                Some(_) => LateDetail::Failure(detail),
+                None => LateDetail::Cleanup(detail),
             };
             return late_entry(notice, title, problem, detail, palette);
         }

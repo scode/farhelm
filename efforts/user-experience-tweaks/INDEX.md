@@ -10,7 +10,7 @@
 - [Credentials and sign-in](#credentials-and-sign-in) (2)
 - [Dictation](#dictation) (1)
 - [Files and attachments](#files-and-attachments) (3)
-- [Host setup and connections](#host-setup-and-connections) (27)
+- [Host setup and connections](#host-setup-and-connections) (26)
 - [Installation and updates](#installation-and-updates) (3)
 - [Keyboard and accessibility](#keyboard-and-accessibility) (5)
 - [Launch templates](#launch-templates) (8)
@@ -261,10 +261,6 @@
 
 - [`version-mismatch-advice-in-hosts.md`](version-mismatch-advice-in-hosts.md) — Version mismatch advice sends users
   away from Update in Hosts.
-
-- [`host-errors-show-line-break-codes.md`](host-errors-show-line-break-codes.md) — When a recipe build or a
-  leftover-container request fails with several lines of output, Settings joins them into one block with the literal
-  text '<U+000A>' between the lines.
 
 - [`unreachable-host-reads-connecting-for-minutes.md`](unreachable-host-reads-connecting-for-minutes.md) — After Farhelm
   starts or a host drops, a machine that does not answer keeps the neutral "Connecting" for about three minutes and 20

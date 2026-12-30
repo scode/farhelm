@@ -596,7 +596,7 @@ pub(super) fn submit_plan(
             if let Outcome::Refused(refusal) = &settled.outcome
                 && !reopen_new(
                     &offer,
-                    super::diagnostic_lines(add::error_line(), refusal.words.raw()),
+                    add::error_line().host_lines(&refusal.words),
                     window,
                     cx,
                 )
@@ -1085,10 +1085,9 @@ pub(crate) fn panel_lines(cx: &App) -> Vec<HostSentence> {
         return Vec::new();
     };
     let setup = setup_refusal(lines, cx).map(|words| {
-        super::diagnostic_lines(
-            HostSentence::new("hosts-add-error").text("Add host: "),
-            words.raw(),
-        )
+        HostSentence::new("hosts-add-error")
+            .text("Add host: ")
+            .host_lines(&words)
     });
     let current = super::current_operations_id(cx);
     let stop_asking = lines
