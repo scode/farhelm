@@ -78,7 +78,7 @@
 //! Right after Rename, in the same group with no separator between them, a live row offers Mark read or Mark unread,
 //! whichever its seen state calls for ([`super::seen`]); a row that offers neither omits the item, so the commands
 //! after it move up. Choosing it closes the menu, which leaves focus on the menu's button, and then sends the request.
-//! In the same group come Pin to top or Unpin, then Move up and Move down where the row has a displayed pin that way
+//! In the same group come Pin to top (Pin in group for a member) or Unpin, then Move up and Move down where the row has a displayed pin that way
 //! ([`super::pins`]), each closing the menu the same way before its request goes out, so focus stays on the moved row's
 //! button. Mute follows the pin actions and opens its own duration menu. A muted row offers Unmute there and omits
 //! the seen toggle, since the helm marks its current activity seen when the mute ends.
@@ -133,8 +133,8 @@
 //! environment offers Resume, because the launcher resumes the host before it sends the request. Clone's description is the old
 //! item's "New session in a new environment, keep this one", for a sandbox and a container alike, since the launcher
 //! opens a Clone of an environment session on a fresh environment. While it is being deleted, every command is
-//! unavailable ([`refused`]), and Clone's and Delete's description and help say why
-//! ([`Environment::deleting`]), as the old menu's descriptions did. Otherwise Delete's description and help name the
+//! unavailable. The metadata items use [`hold_blocker`] to explain why, as do the status dot and mute bell.
+//! Otherwise Delete's description and help name the
 //! environment Delete a click asks for, the session's alone or the whole environment's
 //! ([`super::environment_delete::help`]). The header's summary ends with " · " and the environment's name ("dev
 //! sandbox").
@@ -161,7 +161,7 @@ use gpui::{
     px,
 };
 
-use super::availability::{SessionAction, SessionAvailability};
+use super::availability::{Blocker, SessionAction, SessionAvailability};
 use super::environment::{self, Environment, StopDisposition};
 use super::row_marks::HelpPlace;
 use super::{SessionList, delete, outcome, replace, seen, selection, status, stop};
@@ -998,6 +998,34 @@ pub(crate) fn refused(key: &str, cx: &App) -> bool {
         || environment::held(key, cx)
 }
 
+/// The metadata items, status dot and mute bell need only the session hold, even on rows whose menu is closed.
+/// Keep deletion ahead of the ordinary wait as in [`SessionAvailability`]. After a failed deletion the user
+/// needs to go to Hosts, and waiting won't help (R-4S0RT).
+pub(super) fn hold_blocker(key: &str, cx: &App) -> Option<Blocker> {
+    if !refused(key, cx) {
+        return None;
+    }
+    Some(
+        environment::of_key(key, cx)
+            .and_then(Environment::deleting)
+            .map_or(Blocker::Busy, Blocker::Deleting),
+    )
+}
+
+/// Replace the command's instructions before taking its menu face. The short deletion label can move the
+/// items below it (R-2805S), and the full help already covers it for a screen reader (R-95RYK).
+pub(super) fn explain_hold(item: MenuItem, blocker: Blocker) -> MenuItem {
+    let line = if let Blocker::Deleting(deleting) = blocker {
+        deleting.label
+    } else {
+        blocker.reason()
+    };
+    item.disabled(true)
+        .description(line)
+        .help(HoverHelp::tooltip(blocker.reason()))
+        .help_covers_line()
+}
+
 /// Send `command`, a row's metadata request, through the operation store under
 /// `key`'s session key, so it is that session's one request in flight and its other actions wait for it. Nothing waits
 /// for the reply: a refusal is the store's to keep and the row's to show ([`outcome`]), and a success needs nothing,
@@ -1284,7 +1312,7 @@ impl RowMenu {
         };
         let title = HostText::from_host(row.info.title.as_str());
         let availability = SessionAvailability::of(&self.key, row, collections, launcher_wait, cx);
-        let busy = availability.busy;
+        let hold = hold_blocker(&self.key, cx);
         let retired = super::retired::is(row);
         let open = local_state::selected(cx).as_deref() == Some(self.key.as_str());
         // The menu also needs the provider's wording for commands that are available.
@@ -1320,10 +1348,10 @@ impl RowMenu {
             Role::MenuItem,
         )
         .description("Give this session a new title")
-        .when(open && !busy, |item| {
+        .when(open && hold.is_none(), |item| {
             item.shortcut(RENAME_SESSION_SHORTCUT_NAME)
         })
-        .disabled(busy)
+        .when_some(hold, explain_hold)
         .focus(&self.rename_focus)
         .on_click(move |_, window, cx| {
             let mark = Mark::take(cx);
@@ -1343,7 +1371,7 @@ impl RowMenu {
                 Role::MenuItem,
             )
             .description(toggle.description())
-            .disabled(busy)
+            .when_some(hold, explain_hold)
             .on_click(move |_, window, cx| {
                 let _ = list.update(cx, |list, cx| list.seen_from_menu(&key, toggle, window, cx));
             })
@@ -1490,7 +1518,7 @@ impl RowMenu {
         })
         .focus(&self.delete_focus);
         // A retired session's menu holds Delete alone (the module docs), the same item every row's menu ends with.
-        let pinned = super::pins::menu_items(&self.list, &self.key, row, busy, cx);
+        let pinned = super::pins::menu_items(&self.list, &self.key, row, hold, cx);
         let muted = (!retired).then_some(status::muted(row));
         let agent = agent_name(row, Some(collections));
         let header = MenuHeader::new(
@@ -1504,14 +1532,14 @@ impl RowMenu {
             ),
         );
         let actions = actions_label(&row.info.title);
-        let mute = muted.map(|muted| self.mute_item(muted, busy, window, cx));
+        let mute = muted.map(|muted| self.mute_item(muted, hold, window, cx));
         let group = (!retired).then(|| {
             let (list, key) = (self.list.clone(), self.key.clone());
             groups::move_menu(
                 "session-menu-group",
                 &self.group_focus,
                 MoveTargets::Row(key.clone()),
-                busy,
+                hold,
                 move |destination, window, cx| {
                     let _ = list.update(cx, |list, cx| {
                         if refused(&key, cx) {
@@ -1669,7 +1697,13 @@ impl RowMenu {
     /// unmuted row opens the shared durations menu without closing this one.
     /// Muting and unmuting swap the item's name, so either one happening
     /// under an open menu closes it ([`RowMenu::unchanged`]).
-    fn mute_item(&self, muted: bool, busy: bool, window: &mut Window, cx: &mut App) -> MenuEntry {
+    fn mute_item(
+        &self,
+        muted: bool,
+        hold: Option<Blocker>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> MenuEntry {
         let (list, key) = (self.list.clone(), self.key.clone());
         let apply = move |request, window: &mut Window, cx: &mut App| {
             let _ = list.update(cx, |list, cx| list.close_menu(&key, window, cx));
@@ -1699,7 +1733,7 @@ impl RowMenu {
             Role::MenuItem,
         )
         .description(description)
-        .disabled(busy)
+        .when_some(hold, explain_hold)
         .help_covers_line()
         .focus(&self.mute_focus);
         if muted {

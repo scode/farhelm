@@ -138,8 +138,8 @@ pub(super) fn label(row: &SessionRow, now: Option<i64>, zone: Zone) -> Option<St
         .map(|mute| local_time::mute_label(mute.until, now, zone))
 }
 
-/// One Unmute control in either of its placements. Preserve the real status
-/// in help because the bell itself cannot distinguish Running from Idle.
+/// A bell can replace the only visible status dot. Keep the status in its help even when the bell
+/// can't unmute, and advertise a button only when it takes a click.
 pub(super) fn bell(session: Listed, selected: bool, steps: Steps, cx: &App) -> AnyElement {
     let row = session.row;
     let palette = theme::palette(cx);
@@ -152,17 +152,32 @@ pub(super) fn bell(session: Listed, selected: bool, steps: Steps, cx: &App) -> A
     };
     let status = status::live(row).map_or("Unclassified", Live::word);
     let muted = label(row, steps.now, steps.zone).unwrap_or_else(|| "Muted".to_string());
-    let help = format!("{status} — {muted} — Unmute");
+    let (role, prefix, reason) = if super::retired::is(row) {
+        (Role::Status, format!("{status} — {muted}"), None)
+    } else if let Some(blocker) = super::menu::hold_blocker(session.key, cx) {
+        (
+            Role::Status,
+            format!("{status} — {muted}"),
+            Some(blocker.reason()),
+        )
+    } else {
+        (Role::Button, format!("{status} — {muted} — Unmute"), None)
+    };
     let id = SharedString::from(format!("session-mute-bell-{}", session.key));
+    // A refusal can end with a complete instruction. Name the session before it so the title
+    // doesn't sound like part of the instruction to retry a deletion in Hosts.
     let name = HostSentence::new(id.clone())
-        .text(format!("{help}: "))
-        .host(&HostText::from_host(row.info.title.as_str()))
-        .accessible_name();
+        .text(format!("{prefix}: "))
+        .host(&HostText::from_host(row.info.title.as_str()));
+    let (help, name) = match reason {
+        Some(why) => (format!("{prefix} — {why}"), name.text(format!(" — {why}"))),
+        None => (prefix, name),
+    };
     let mark = MarkToggle::new(
         id,
-        name,
+        name.accessible_name(),
         HelpPlace::Row { selected }.place(HoverHelp::tooltip(help)),
-        Role::Button,
+        role,
     )
     .mark(
         svg()
@@ -171,7 +186,7 @@ pub(super) fn bell(session: Listed, selected: bool, steps: Steps, cx: &App) -> A
             .flex_none()
             .text_color(theme::color(ink)),
     );
-    if super::retired::is(row) || super::menu::refused(session.key, cx) {
+    if role == Role::Status {
         return mark.into_any_element();
     }
     let key = session.key.to_owned();

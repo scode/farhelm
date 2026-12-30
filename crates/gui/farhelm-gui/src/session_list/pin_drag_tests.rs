@@ -140,14 +140,20 @@ fn three_pins() -> Vec<farhelm_proto::ui_channel::CollectionState> {
 
 // ---- The grip ------------------------------------------------------------------------------------------------------
 
-/// R-1VJTC: "Hovering or focusing an eligible row reveals a grip on its left edge", and R-GDDGH: "A newly pinned row
-/// waiting for the order hold to end has no grip or Move actions"; the old grip was a button named "Drag pinned
-/// session" over the row's leading gutter, on movable pins only, shown on hover. Its help is checked beside the sidebar
-/// with the other row controls' (`summary_tests.rs`, `row_controls_show_help_beside_the_sidebar_with_a_ring`).
-/// Specified: with a and b pinned and u unpinned, a's and b's grips are drawn, named "Drag pinned session", at the top
-/// left of their rows, 12 by 28 pixels, hidden until the pointer is over the row. The unpinned grip offers a group
-/// move. A pin made by the helm while the pointer is over the rows (held third) has no grip until the pointer leaves,
-/// when it leads and has one.
+/// A hidden grip still takes presses. Check the control itself so a dead grip with zero opacity fails too.
+fn assert_no_grip(cx: &mut VisualTestContext, key: &str) {
+    let id = format!("session-pin-grip-{key}");
+    assert!(
+        !frame(cx)
+            .iter()
+            .any(|node| node.element_id.as_deref() == Some(id.as_str())),
+        "{key} has a grip"
+    );
+}
+
+/// Each pin can move beside the other, so each gets a named grip in its gutter, revealed on hover.
+/// Neither loose row has a group to join. Pinning one during the hold can't give it a grip either until
+/// it joins the other pins (R-1VJTC, R-GDDGH).
 #[gpui::test]
 fn movable_pins_have_a_named_grip_revealed_by_the_pointer(cx: &mut TestAppContext) {
     let rows = [
@@ -177,11 +183,8 @@ fn movable_pins_have_a_named_grip_revealed_by_the_pointer(cx: &mut TestAppContex
         assert_eq!(grip.size, gpui::size(px(12.), px(28.)));
     }
     assert!(drawn(cx, "session-pin-grip-a:hidden") && drawn(cx, "session-pin-grip-b:hidden"));
-    assert_eq!(
-        label_of(cx, "session-pin-grip-u").as_deref(),
-        Some("Drag session")
-    );
-    assert!(drawn(cx, "session-pin-grip-u:hidden"));
+    assert_no_grip(cx, "u");
+    assert_no_grip(cx, "c");
 
     let over_b = item(cx, "b").center();
     cx.simulate_mouse_move(over_b, None, Modifiers::none());
@@ -204,6 +207,110 @@ fn movable_pins_have_a_named_grip_revealed_by_the_pointer(cx: &mut TestAppContex
     away(cx);
     assert_eq!(row_order(&frame(cx)), ["c", "a", "b", "u"]);
     assert!(drawn(cx, "session-pin-grip-c:hidden"));
+}
+
+/// A lone header can't reorder, and a collapsed group has no insertion line for the lone pin.
+/// Its header still takes membership drops from a loose row or a marked set (R-1VJTC).
+#[gpui::test]
+fn a_collapsed_group_accepts_members_but_has_no_slot_for_a_single_pin(cx: &mut TestAppContext) {
+    use super::groups_tests::{group, grouped_snapshot};
+    use super::marking_tests::{click_with, ctrl, markers};
+    let rows = [
+        session("a").pinned(1),
+        session("b").grouped(10),
+        session("u"),
+    ];
+    let (_fake, cx) = open_main(
+        cx,
+        grouped_snapshot(&rows, vec![group(10, "Work", 1, true)]),
+    );
+    away(cx);
+    assert_eq!(row_order(&frame(cx)), ["a", "u"]);
+    assert!(visible_bounds(cx, "session-group-10").is_some());
+    assert_no_grip(cx, "group/10");
+    assert_no_grip(cx, "a");
+    assert_eq!(
+        label_of(cx, "session-pin-grip-u").as_deref(),
+        Some("Drag session")
+    );
+    click_with(cx, "session-row-a", ctrl());
+    click_with(cx, "session-row-u", ctrl());
+    assert_eq!(markers(cx), ["a", "u"]);
+    assert_eq!(
+        label_of(cx, "session-pin-grip-a").as_deref(),
+        Some(GRIP_LABEL)
+    );
+    assert_no_grip(cx, "group/10");
+}
+
+/// With no groups, marking a second pin takes away both pins' only move. Even a press from
+/// a previously drawn grip must fail admission. The unmarked pin can still reorder (R-1VJTC).
+#[gpui::test]
+fn marked_pins_need_a_group_to_drag_together(cx: &mut TestAppContext) {
+    use super::marking_tests::{click_with, ctrl, markers, open_list};
+    let (_fake, list, cx) = open_list(cx, three_pins());
+    click_with(cx, "session-row-a", ctrl());
+    assert_eq!(markers(cx), ["a"]);
+    let at = bounds_of(cx, "session-pin-grip-a").center();
+    click_with(cx, "session-row-b", ctrl());
+    assert_eq!(markers(cx), ["a", "b"]);
+    assert_no_grip(cx, "a");
+    assert_no_grip(cx, "b");
+    assert_eq!(
+        label_of(cx, "session-pin-grip-c").as_deref(),
+        Some(GRIP_LABEL)
+    );
+    assert!(!cx.update(|_, cx| list.update(cx, |list, cx| list.begin_pin_drag("a", at, true, cx))));
+}
+
+/// A Shift sweep uses the same drag owner as a grip move. Its anchor must never gain a
+/// grip merely because the sweep is active (R-1VJTC, R-1NXGE).
+#[gpui::test]
+fn a_shift_sweep_without_groups_keeps_the_anchor_gripless(cx: &mut TestAppContext) {
+    use super::marking_tests::{fleet, markers};
+    let (_fake, cx) = open_main(cx, fleet(&["a", "b"]));
+    assert_eq!(row_order(&frame(cx)), ["a", "b"]);
+    let at = test_support::center(cx, "session-row-a");
+    let shift = Modifiers {
+        shift: true,
+        ..Modifiers::default()
+    };
+    cx.simulate_mouse_move(at, None, shift);
+    test_support::settle(cx);
+    assert_no_grip(cx, "a");
+    cx.simulate_mouse_down(at, MouseButton::Left, shift);
+    test_support::settle(cx);
+    let end = test_support::center(cx, "session-row-b");
+    drag_to(cx, end);
+    assert_eq!(markers(cx), ["a", "b"]);
+    assert_no_grip(cx, "a");
+    release(cx, end);
+}
+
+/// Removing the only other pin leaves the source movable but with nowhere to land. Keep its grip
+/// focused so Escape reaches the drag owner, then remove it before any new press (R-1VJTC, R-7PYY6).
+#[gpui::test]
+fn escape_cancels_a_grip_drag_after_its_last_destination_disappears(cx: &mut TestAppContext) {
+    let rows = [(session("a").pinned(1), 0), (session("b").pinned(2), 0)];
+    let (mut fake, cx) = open_main(cx, snapshot(&rows, false));
+    away(cx);
+    sent(&mut fake);
+    press_grip(cx, "a");
+    let target = item(cx, "b");
+    let at = point(target.center().x, target.bottom() - px(3.));
+    drag_to(cx, at);
+    assert!(drawn(cx, "session-pin-drop-b:after"));
+    fake.push(change(listing_meta(&["a"], 1, false), &[], &["b"]));
+    test_support::settle(cx);
+    assert_eq!(row_order(&frame(cx)), ["a"]);
+    assert!(drawn(cx, "session-pin-lifted-a"));
+    assert_eq!(focused_id(cx), grip_focus("a"));
+    test_support::keys(cx, "escape");
+    test_support::settle(cx);
+    assert!(!drag_painted(cx, &["a"]));
+    assert_no_grip(cx, "a");
+    release(cx, at);
+    assert!(sent(&mut fake).is_empty());
 }
 
 // ---- A drop --------------------------------------------------------------------------------------------------------

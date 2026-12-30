@@ -24,7 +24,7 @@ use gpui::{
 };
 use serde_json::{Value, json};
 
-use super::host_rail::tests::{node, texts_within};
+use super::host_rail::tests::{hover_help, node, texts_within};
 use super::lifecycle_tests::node_bounds;
 use super::pins_tests::away;
 use super::tests::{
@@ -866,6 +866,139 @@ fn losing_the_only_other_pin_closes_a_pinned_sessions_menu(cx: &mut TestAppConte
     push(&mut fake, &["a", "b"], &[(session("b"), 0)], cx);
     assert!(!any_layer(cx));
     assert_eq!(focused_id(cx).as_deref(), Some("session-menu-a"));
+}
+
+/// Exercise both sides of the metadata toggles. A middle pin has both moves, while a muted wait
+/// keeps a dot beside its separate bell. Keep a first in the listing so its card can ask a question.
+pub(super) fn hold_rows(muted: bool) -> [(Fixture, usize); 3] {
+    let a = if muted {
+        session("a").status(json!({"state": "waiting"})).muted(None)
+    } else {
+        session("a").pinned(2)
+    };
+    [
+        (a, 0),
+        (session("b").pinned(1), 0),
+        (session("c").pinned(3), 0),
+    ]
+}
+
+/// Check each item in place. A reason somewhere in the menu could be Clone's or Delete's, and
+/// checking only the line would miss a disabled item still advertising the action on hover.
+pub(super) fn assert_metadata_hold(
+    cx: &mut VisualTestContext,
+    muted: bool,
+    line: &str,
+    help: &str,
+) {
+    let dot = "session-seen-a";
+    if muted {
+        // The bell owns Unmute. There's no Mark read to explain on this dot.
+        assert_eq!(hover_help(cx, dot).as_deref(), Some("Waiting — Muted"));
+        assert_eq!(label_of(cx, dot).as_deref(), Some("Waiting — Muted"));
+        assert_status_bell(
+            cx,
+            &format!("Waiting — Muted — {help}"),
+            &format!("Waiting — Muted: a — {help}"),
+        );
+    } else {
+        let words = format!("Running — {help}");
+        assert_eq!(hover_help(cx, dot), Some(words.clone()));
+        assert_eq!(label_of(cx, dot), Some(words));
+    }
+    test_support::click(cx, "session-menu-a");
+    let nodes = frame(cx);
+    let mut items = vec![
+        "session-menu-rename",
+        "session-menu-pin",
+        "session-menu-group",
+    ];
+    if muted {
+        assert!(node(&nodes, "session-menu-seen").is_none());
+        items.push("session-menu-unmute");
+    } else {
+        items.extend([
+            "session-menu-seen",
+            "session-menu-move-up",
+            "session-menu-move-down",
+            "session-menu-mute",
+        ]);
+    }
+    for id in items {
+        assert!(node(&nodes, id).expect(id).disabled, "{id}");
+        assert!(
+            texts_within(&nodes, id)
+                .iter()
+                .any(|text| text.text.as_ref() == line),
+            "{id} should show {line}"
+        );
+        assert_eq!(hover_help(cx, id).as_deref(), Some(help), "{id}");
+    }
+    test_support::keys(cx, "escape");
+    assert!(!drawn(cx, "session-menu"));
+}
+
+/// A bell without an action keeps its status, mute and session name for a screen reader.
+fn assert_status_bell(cx: &mut VisualTestContext, help: &str, name: &str) {
+    let id = "session-mute-bell-a";
+    let nodes = frame(cx);
+    let bell = node(&nodes, id).expect("muted a has a bell");
+    assert_eq!(bell.role, Some(Role::Status));
+    assert!(!bell.flags.click);
+    assert_eq!(label_of(cx, id).as_deref(), Some(name));
+    assert_eq!(hover_help(cx, id).as_deref(), Some(help));
+}
+
+/// The inline YOLO question outlives the original request. The same wait must explain the disabled
+/// actions on either side of that handoff, even when a muted row has no read toggle.
+#[gpui::test]
+fn metadata_explains_a_pending_replace_and_its_yolo_question(
+    ordinary: &mut TestAppContext,
+    quiet: &mut TestAppContext,
+) {
+    use super::environment_tests::{one, pending};
+    let wait = super::availability::Blocker::Busy.reason();
+    for (cx, muted) in [(ordinary, false), (quiet, true)] {
+        let (mut fake, cx) = open_main(cx, plain_snapshot(&hold_rows(muted), false));
+        pending(&mut fake);
+        super::tests::choose_menu_item(cx, "session-menu-a", "session-menu-replace");
+        test_support::click(cx, "prompt-confirm");
+        let (id, _) = one(&mut fake, Method::Post, "/api/sessions/a/replace");
+        assert!(cx.update(|_, cx| super::delete::busy("a", cx)));
+        assert_metadata_hold(cx, muted, wait, wait);
+        super::lifecycle_tests::refuse_for_yolo(&mut fake, cx, id);
+        assert!(
+            cx.update(|_, cx| super::replace_yolo::open("a", cx) && !super::delete::busy("a", cx))
+        );
+        assert_metadata_hold(cx, muted, wait, wait);
+    }
+}
+
+/// A missing terminal can leave the last live status on the row. The recovery card's question
+/// holds the row even though there is no pending Replace request yet.
+#[gpui::test]
+fn metadata_explains_an_open_card_question(
+    ordinary: &mut TestAppContext,
+    quiet: &mut TestAppContext,
+) {
+    let wait = super::availability::Blocker::Busy.reason();
+    for (cx, muted) in [(ordinary, false), (quiet, true)] {
+        let mut rows = hold_rows(muted);
+        rows[0].0 = rows[0].0.clone().terminal_missing();
+        let (_fake, cx) = open_main(cx, plain_snapshot(&rows, false));
+        assert_eq!(selected(cx).as_deref(), Some("a"));
+        test_support::click(cx, "session-card-replace");
+        assert!(cx.update(|_, cx| crate::session_pane::card::asks("a", cx)));
+        assert_metadata_hold(cx, muted, wait, wait);
+    }
+}
+
+/// A stored mute can outlive the ability to change it. A retired session must never advertise Unmute.
+#[gpui::test]
+fn a_retired_bell_only_names_the_status_and_mute(cx: &mut TestAppContext) {
+    let a = super::retired_tests::retired("a").muted(None);
+    let (_fake, cx) = open_main(cx, snapshot(&[(a, 0)], false));
+    assert_status_bell(cx, "Running — Muted", "Running — Muted: a");
 }
 
 /// While a request runs on a session its commands say so in place of their descriptions, and that sentence takes two

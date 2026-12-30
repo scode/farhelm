@@ -29,9 +29,9 @@ part; each harness's own status reading is in its harness part.
   at launch).
 - R-AVK7G: On a solid selected row, host, agent and permission marks use the inverse foreground but keep their shapes,
   hovers and accessible meanings.
-- R-HHT6W: The row menu puts Pin to top or Unpin right after the read toggle, then Move up and Move down for eligible
-  pins (unavailable direction hidden); an accepted move closes the menu and returns focus as R-DK175 says (the moved
-  row's menu button if it held focus).
+- R-HHT6W: The row menu puts **Pin to top** (worded **Pin in group** for a grouped session) or **Unpin** right after the
+  read toggle, then **Move up** and **Move down** for eligible pins (unavailable direction hidden); an accepted move
+  closes the menu and returns focus as R-DK175 says (the moved row's menu button if it held focus).
 
 **The summary card and row hovers**
 
@@ -175,7 +175,7 @@ part; each harness's own status reading is in its harness part.
 - R-C6WDY: A muted mark's tooltip and accessible text give the real status and say Muted, Muted until HH:MM, or Muted
   until tomorrow 06:00 (viewer-local).
 - R-7CB8V: A muted row's menu offers Unmute instead of Mute and hides Mark read and Mark unread; clicking the bell also
-  unmutes, as its tooltip says.
+  unmutes, as its tooltip says, except on a retired session or while the session's actions are held (detail).
 - R-QCJP5: When a mute ends, including by expiry, the helm marks the session seen through its current activity; only
   later activity makes it unseen (clock-skew and unreachable-host gaps: R-ZYMSN).
 - R-A6A1B: Mute suppresses the turn-finished sound only; waiting and approval sounds and the waiting ntfy alert follow
@@ -264,13 +264,14 @@ test:crates/gui/farhelm-gui/src/session_list/row_tests.rs::the_selected_and_stal
 
 ### R-HHT6W: Pin and move in the row menu
 
-Directly after the Mark read toggle, in the menu's first metadata group, **Pin to top** / **Unpin** toggles the shared
-pin. Directly after Unpin, **Move up** and **Move down** rearrange eligible pins relative to the displayed neighbor; an
-unavailable direction is hidden, and unpinned rows offer neither action. Accepting a move closes the menu and returns
-focus as R-DK175 says (keeping keyboard focus on the moved row's menu button if it held focus before the menu opened).
-Pins themselves are in the session-list part.
+Directly after the Mark read toggle, in the menu's first metadata group, **Pin to top** (**Pin in group** for a grouped
+session) / **Unpin** toggles the shared pin. Directly after Unpin, **Move up** and **Move down** rearrange eligible pins
+relative to the displayed neighbor; an unavailable direction is hidden, and unpinned rows offer neither action.
+Accepting a move closes the menu and returns focus as R-DK175 says (keeping keyboard focus on the moved row's menu
+button if it held focus before the menu opened). Pins themselves are in the session-list part.
 
-enforced_by:
+enforced_by: test:crates/gui/farhelm-gui/src/session_list/pins_tests.rs::pin_and_unpin_name_the_group_in_the_row_menu,
+test:crates/gui/farhelm-gui/src/session_list/pins.rs::pin_items_name_their_area_and_send_their_own_requests,
 test:crates/gui/farhelm-gui/src/session_list/pins_tests.rs::pin_and_unpin_regroup_the_list_with_the_glyph_and_the_separator,
 test:crates/gui/farhelm-gui/src/session_list/pins_tests.rs::moves_name_the_displayed_neighbor_take_effect_under_the_hold_and_keep_focus
 
@@ -885,7 +886,11 @@ enforced_by: review
 
 ### R-7CB8V: Unmuting
 
-enforced_by:
+While another action, an open question or a change to its environment holds the session, the bell keeps the status and
+the mute's words (R-C6WDY) and says why it can't unmute. On a retired session it gives only the status and the mute.
+
+enforced_by: test:crates/gui/farhelm-gui/src/session_list/menu_tests.rs::a_retired_bell_only_names_the_status_and_mute,
+test:crates/gui/farhelm-gui/src/session_list/menu_tests.rs::metadata_explains_a_pending_replace_and_its_yolo_question,
 test:crates/gui/farhelm-gui/src/session_list/menu_tests.rs::the_row_menu_mutes_and_the_bell_unmutes_its_session
 
 ### R-QCJP5: The end of a mute marks the session seen

@@ -1,4 +1,4 @@
-//! Pins: Pin to top, Unpin, Move up and Move down in a row's menu, the order pinned rows are drawn in, the muted pin
+//! Pins: Pin to top, Pin in group, Unpin, Move up and Move down in a row's menu, the order pinned rows are drawn in, the muted pin
 //! glyph before a pinned row's title, and the heavier separator under the leading pinned run.
 //!
 //! CONTRACT/session-list.md ("Groups and pins") and R-HHT6W. Ported from the old app's `rows.rs` (`pinned_first`,
@@ -50,9 +50,10 @@ use gpui::{
 };
 use serde_json::json;
 
+use super::availability::Blocker;
 use super::row_marks::HelpPlace;
 use super::selection::Listed;
-use super::{SessionList, groups};
+use super::{SessionList, groups, menu};
 use crate::assets::Icon;
 use crate::components::{HoverHelp, MenuItem, StatusMark};
 use crate::operations::{Command, OpKey, Work};
@@ -136,8 +137,9 @@ pub(super) fn neighbors(
     ordered_neighbors(&movable)
 }
 
-/// Neighbors of every item in one displayed manual order. The edges have
-/// only one direction, and a lone item still has an entry for its grip.
+/// Neighbors of every item in one displayed manual order. Keep even a lone
+/// item in the map. A pin with no neighbors can still move between areas,
+/// and another area's pin can land beside it (R-1VJTC).
 pub(super) fn ordered_neighbors(movable: &[&str]) -> HashMap<String, Neighbors> {
     movable
         .iter()
@@ -186,27 +188,32 @@ impl Placement {
 /// The pin item's element id in a row's menu.
 const PIN_ITEM_ID: &str = "session-menu-pin";
 
-/// The pin item's label and accessible name for a row that is `pinned` or not: the helm's current membership, never a
-/// pin made earlier in this window.
-fn pin_label(pinned: bool) -> &'static str {
-    if pinned { "Unpin" } else { "Pin to top" }
+/// Name the area the pin will move in. A grouped pin stays inside its group even when pinned again.
+fn pin_label(pinned: bool, grouped: bool) -> &'static str {
+    match (pinned, grouped) {
+        (true, _) => "Unpin",
+        (false, true) => "Pin in group",
+        (false, false) => "Pin to top",
+    }
 }
 
-/// The line the pin item shows under its label (the old item's description).
-fn pin_description(pinned: bool) -> &'static str {
-    if pinned {
-        "Sort this session with the others again"
-    } else {
-        "Keep this session above unpinned ones"
+/// Unpin has the same name in either area, so the line below it says which sessions it will sort with.
+fn pin_description(pinned: bool, grouped: bool) -> &'static str {
+    match (pinned, grouped) {
+        (true, true) => "Sort this session with the rest of its group",
+        (true, false) => "Sort this session with the others again",
+        (false, true) => "Keep this session at the top of its group",
+        (false, false) => "Keep this session above unpinned ones",
     }
 }
 
 /// The pin item's hover help, worded like its neighbors' ("Mark read: treat the latest output as seen").
-fn pin_help(pinned: bool) -> &'static str {
-    if pinned {
-        "Unpin: sort this session with the others again"
-    } else {
-        "Pin to top: keep this session above unpinned ones"
+fn pin_help(pinned: bool, grouped: bool) -> &'static str {
+    match (pinned, grouped) {
+        (true, true) => "Unpin: sort this session with the rest of its group",
+        (true, false) => "Unpin: sort this session with the others again",
+        (false, true) => "Pin in group: keep this session at the top of its group",
+        (false, false) => "Pin to top: keep this session above unpinned ones",
     }
 }
 
@@ -281,18 +288,17 @@ impl Direction {
     }
 }
 
-/// The pin items of the menu of `key`'s row, a session whose row is `row`, for the menu to draw right after Mark read:
-/// Pin to top or Unpin, then Move up and Move down where the row has a displayed neighbor that way (`list`'s Move
-/// neighbors, as the list last drew them). Every item is unavailable while `busy` ([`super::menu::refused`]), as the
-/// menu's others are. Each closes the menu before its request goes out.
+/// Take pin and group membership from the current row. Only the Move neighbors come from the layout the list
+/// last drew, since a hold on display order can keep the row in its old slot.
 pub(super) fn menu_items(
     list: &WeakEntity<SessionList>,
     key: &str,
     row: &SessionRow,
-    busy: bool,
+    hold: Option<Blocker>,
     cx: &App,
 ) -> Vec<MenuItem> {
     let pinned = row.pinned;
+    let grouped = row.group.is_some();
     let neighbors = list
         .upgrade()
         .and_then(|list| list.read(cx).moves.get(key).cloned())
@@ -302,12 +308,12 @@ pub(super) fn menu_items(
         MenuItem::new(
             PIN_ITEM_ID,
             Icon::Pin,
-            pin_label(pinned),
-            HoverHelp::tooltip(pin_help(pinned)),
+            pin_label(pinned, grouped),
+            HoverHelp::tooltip(pin_help(pinned, grouped)),
             Role::MenuItem,
         )
-        .description(pin_description(pinned))
-        .disabled(busy)
+        .description(pin_description(pinned, grouped))
+        .when_some(hold, menu::explain_hold)
         .on_click(move |_, window, cx| {
             let _ = list.update(cx, |list, cx| {
                 list.close_menu(&key, window, cx);
@@ -319,7 +325,7 @@ pub(super) fn menu_items(
         .group
         .map_or(SessionGroupTarget::Ungrouped, SessionGroupTarget::Group);
     std::iter::once(pin)
-        .chain(move_items(list, key, &neighbors, busy, Some(area)))
+        .chain(move_items(list, key, &neighbors, false, hold, Some(area)))
         .collect()
 }
 
@@ -335,16 +341,18 @@ pub(super) fn group_move_items(
         .upgrade()
         .and_then(|list| list.read(cx).moves.get(key).cloned())
         .unwrap_or_default();
-    move_items(list, key, &neighbors, busy, None).collect()
+    move_items(list, key, &neighbors, busy, None, None).collect()
 }
 
 /// Build the Move actions from the neighbors drawn on screen. Both
-/// directions use the same focus return and relative placement.
+/// directions use the same focus return and relative placement. A group has its own operation key,
+/// so only moves of a session get the row's hold explanation.
 fn move_items<'a>(
     list: &'a WeakEntity<SessionList>,
     key: &'a str,
     neighbors: &'a Neighbors,
-    busy: bool,
+    group_busy: bool,
+    hold: Option<Blocker>,
     area: Option<SessionGroupTarget>,
 ) -> impl Iterator<Item = MenuItem> + 'a {
     [Direction::Up, Direction::Down]
@@ -362,7 +370,8 @@ fn move_items<'a>(
                 )
                 .description(direction.description(area.is_none()))
                 .help_covers_line()
-                .disabled(busy)
+                .disabled(group_busy)
+                .when_some(hold, menu::explain_hold)
                 .on_click(move |_, window, cx| {
                     let _ = list.update(cx, |list, cx| {
                         // Closing returns focus where it was before the menu opened (R-HHT6W, R-DK175), this row's
@@ -652,14 +661,35 @@ mod tests {
         assert!(neighbors(&shown, None, groups::Band::GlobalPins).is_empty());
     }
 
-    /// The items' words are the old menu's, and each request is its own kind of work on its own route, so a refusal
-    /// carries the right name. Specified: each label, description and help; a pin is [`Work::Pin`] on the session's pin
-    /// route and a move [`Work::MovePin`] on its pin-order route. The bodies are pinned where the window sends them
-    /// (`pins_tests.rs`).
+    /// The pin's name, description and help must agree about which area it affects. Each request also has
+    /// its own kind of work on its own route so a refusal carries the right name.
     #[test]
-    fn the_items_are_worded_as_the_old_menu_and_send_the_routes_bodies() {
+    fn pin_items_name_their_area_and_send_their_own_requests() {
+        let words = |pinned, grouped| {
+            (
+                pin_label(pinned, grouped),
+                pin_description(pinned, grouped),
+                pin_help(pinned, grouped),
+            )
+        };
         assert_eq!(
-            (pin_label(false), pin_description(false), pin_help(false)),
+            words(false, true),
+            (
+                "Pin in group",
+                "Keep this session at the top of its group",
+                "Pin in group: keep this session at the top of its group"
+            )
+        );
+        assert_eq!(
+            words(true, true),
+            (
+                "Unpin",
+                "Sort this session with the rest of its group",
+                "Unpin: sort this session with the rest of its group"
+            )
+        );
+        assert_eq!(
+            words(false, false),
             (
                 "Pin to top",
                 "Keep this session above unpinned ones",
@@ -667,7 +697,7 @@ mod tests {
             )
         );
         assert_eq!(
-            (pin_label(true), pin_description(true), pin_help(true)),
+            words(true, false),
             (
                 "Unpin",
                 "Sort this session with the others again",

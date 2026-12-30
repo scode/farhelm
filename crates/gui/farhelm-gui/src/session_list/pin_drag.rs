@@ -5,10 +5,11 @@
 //! stylesheet's `.session-pin-grip`, `[data-pin-dragging]` and `[data-pin-drop]` rules at the reference commit. Here's
 //! the TLDR:
 //!
-//! - **The grip.** Every movable pin has one: a row with Move neighbors ([`pins::neighbors`]), which is the leading run
-//!   of pins, and while the order hold is on only the pins it began with, so a pin made during the hold has neither a
-//!   grip nor Move items. It sits at the top of the row's 12-pixel leading gutter, over the open control, and shows
-//!   while the pointer is over the row, focus is inside the row, or the row is lifted, as the old opacity rules had it.
+//! - **The grip.** Every movable pin that has somewhere to be dropped has one (R-1VJTC). [`pins::neighbors`] gives
+//!   the leading run of movable pins, excluding pins made during the order hold. [`PinDrag::has_destination`] checks
+//!   for a place to land, including in another area for a lone pin. The grip sits at the top of the row's 12-pixel
+//!   leading gutter, over the open control, and shows while the pointer is over the row, focus is inside the row,
+//!   or the row is lifted.
 //!   It is one control, a button named "Drag pinned session" and helped "Drag to reorder pinned sessions" beside the
 //!   sidebar, and is no Tab stop and takes no keys of its own: the row's menu is the keyboard way to rearrange pins
 //!   (the old grip was `tabindex="-1"` and had no key handler). While the row cannot move just now (a request of its
@@ -24,7 +25,7 @@
 //!   shortcuts still act (Rename, Delete, the template keys), Tab moves focus on, and anything else reaches nothing.
 //!   The press cannot always focus the grip: with a layer that holds focus open as it lands (a row's menu, whose own
 //!   outside-press rule runs after the grip's), the coordinator refuses the move, and focus goes back to what the
-//!   closing layer names (the menu's button). After a cancel focus stays on the grip, as it did on the old one. After a
+//!   closing layer names (the menu's button). After a cancel focus stays on the grip if it still exists. After a
 //!   drop the move is in flight, the grip is not drawn meanwhile, and the coordinator sends the lost focus home, where
 //!   the old disabled grip lost it to the page; that holds while the move is still in flight when the next frame is
 //!   drawn, and should the helm's reply come first, focus stays on the grip as after a cancel. A drag whose row goes
@@ -359,8 +360,8 @@ impl PinDrag {
         None
     }
 
-    /// Only a movable item can start a drag. An empty edge has bounds but
-    /// does not grant a grip to its anchor.
+    /// A move keeps its source area even if the last destination disappears. Only a new press needs
+    /// [`Self::has_destination`] as well. An empty edge has bounds but grants no grip to its anchor.
     fn area_of(&self, key: &str) -> Option<Area> {
         self.targets
             .bands
@@ -370,7 +371,43 @@ impl PinDrag {
             .or_else(|| self.targets.unpinned.get(key).copied().map(Area::Unpinned))
     }
 
-    /// Record the bounds of each movable item and each empty-area edge.
+    /// Whether a new grip drag could land anywhere in the displayed list (R-1VJTC). Mirror [`Self::target`]
+    /// and [`Self::positional_target`] before clipping to the viewport. Edge scrolling can reach the rest.
+    fn has_destination(&self, area: Area, marked_multi: bool) -> bool {
+        let has_group = || {
+            self.targets
+                .membership
+                .iter()
+                .any(|band| matches!(band.target, SessionGroupTarget::Group(_)))
+        };
+        if marked_multi {
+            // A marked set can change membership only. Even a collapsed header accepts it.
+            return has_group();
+        }
+        match area {
+            Area::Groups => self
+                .targets
+                .bands
+                .iter()
+                .any(|band| band.area == Area::Groups && band.items.len() >= 2),
+            Area::Pins(source) => {
+                self.targets.bands.iter().any(|band| match band.area {
+                    Area::Pins(other) if other == source => band.items.len() >= 2,
+                    Area::Pins(_) => !band.items.is_empty() || band.empty.is_some(),
+                    Area::Groups | Area::Unpinned(_) => false,
+                }) || self
+                    .targets
+                    .membership
+                    .iter()
+                    .any(|band| band.target != source && !band.append_pin.is_empty())
+            }
+            Area::Unpinned(SessionGroupTarget::Ungrouped) => has_group(),
+            // A grouped member can always leave. The strip fills in for missing ungrouped rows.
+            Area::Unpinned(SessionGroupTarget::Group(_)) => true,
+        }
+    }
+
+    /// A row without a grip can still be another row's destination, including a retired pin or a lone header.
     fn records(&self, key: &str) -> bool {
         self.targets.bands.iter().any(|band| {
             band.items.iter().any(|item| item == key)
@@ -656,8 +693,8 @@ pub(super) fn lifted_shadow(palette: &Palette) -> Vec<gpui::BoxShadow> {
 
 /// What `key`'s row draws for the pin drag this frame, from `shared`, the list's drag state, and `rows`, its row menus'
 /// state (for whether a question of the row is open). `row_active` says whether the pointer is over the row or focus is
-/// inside it, two of the grip's reveal reasons. Called from the virtualized list's item callback while the row's
-/// elements are made.
+/// inside it, two of the grip's reveal reasons. `marked_multi` means this row would carry other displayed marks.
+/// Called from the virtualized list's item callback while the row's elements are made.
 #[allow(
     clippy::too_many_arguments,
     reason = "one row's part of the drag: its identity, its state and the window it is drawn in"
@@ -669,6 +706,7 @@ pub(super) fn paint(
     key: &str,
     selected: bool,
     row_active: bool,
+    marked_multi: bool,
     window: &mut Window,
     cx: &mut App,
 ) -> RowPaint {
@@ -687,7 +725,15 @@ pub(super) fn paint(
     let lifted = state.lifted(key);
     let accompanying = state.accompanying(key);
     let drop_on = state.drop_on(key);
-    let area = state.area_of(key);
+    // Keep the focused grip until release or cancellation even if the last destination just went away.
+    // Escape reaches the sidebar through it. A Shift sweep shares the drag owner but never took a grip.
+    let area = state.area_of(key).filter(|&area| {
+        state
+            .drag
+            .as_ref()
+            .is_some_and(|drag| drag.source == key && drag.movement().is_some())
+            || state.has_destination(area, marked_multi)
+    });
     let outline = state.highlighted(key);
     drop(state);
     let can_drag = area.is_some()
@@ -1120,19 +1166,19 @@ impl SessionList {
         cx: &mut Context<Self>,
     ) -> bool {
         let shared = self.pin_drag(cx);
-        let area = {
-            let state = shared.borrow();
-            if state.drag.is_some() || refused(key, cx) || retired_row(key, cx) {
-                return false;
-            }
-            let Some(area) = state.area_of(key) else {
-                return false;
-            };
-            area
+        let mut state = shared.borrow_mut();
+        if state.drag.is_some() || refused(key, cx) || retired_row(key, cx) {
+            return false;
+        }
+        let Some(area) = state.area_of(key) else {
+            return false;
         };
         let shown = self.marking.shown();
         let marked = (area != Area::Groups && shown.iter().any(|row| row == key)).then_some(shown);
-        shared.borrow_mut().drag = Some(Drag {
+        if !state.has_destination(area, marked.as_ref().is_some_and(|keys| keys.len() > 1)) {
+            return false;
+        }
+        state.drag = Some(Drag {
             source: key.to_owned(),
             origin: at,
             at,

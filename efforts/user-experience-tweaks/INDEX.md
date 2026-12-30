@@ -18,7 +18,7 @@
 - [Notifications and feedback](#notifications-and-feedback) (1)
 - [Prompts and forms](#prompts-and-forms) (11)
 - [Requests and approvals](#requests-and-approvals) (4)
-- [Sessions and window controls](#sessions-and-window-controls) (34)
+- [Sessions and window controls](#sessions-and-window-controls) (31)
 - [Settings and configuration transfer](#settings-and-configuration-transfer) (1)
 - [Terminal and shell tabs](#terminal-and-shell-tabs) (16)
 - [Tunnels](#tunnels) (3)
@@ -536,14 +536,6 @@
   session among the marked ones makes Restart/Replace disappear from the marked bar and menu, and nothing says why or
   which session is the cause.
 
-- [`pin-to-top-stays-inside-group.md`](pin-to-top-stays-inside-group.md) — Pin to top says it keeps the session above
-  unpinned ones, but a session in a group moves only to the top of that group, below other groups' unpinned sessions and
-  out of sight when the group is collapsed.
-
-- [`drag-handle-without-any-destination.md`](drag-handle-without-any-destination.md) — With no groups, every session
-  still has a handle that says it moves the session into or out of a group. The row lifts, no destination appears and
-  the drop does nothing, with no word on how to make a group.
-
 - [`status-filter-drops-row-under-pointer.md`](status-filter-drops-row-under-pointer.md) — Under a status filter, a
   session whose status changes vanishes at once, so rows jump under the pointer, a clicked Waiting session loses its own
   row, and an open menu or Delete question closes unanswered with no word why.
@@ -583,10 +575,6 @@
 - [`session-card-names-absent-controls.md`](session-card-names-absent-controls.md) — For a duplicate, changed,
   disconnected or otherwise-managed host, the session's card tells the user to choose a control that is not on the card
   and gives no way to reach it.
-
-- [`menu-items-greyed-without-reason.md`](menu-items-greyed-without-reason.md) — While a session is held (a request in
-  flight, an unanswered question, a sandbox changing state or one that failed to delete), Rename, Mark read, Pin, Mute
-  and Move to group are greyed with their ordinary help. A muted session's bell still says Unmute and ignores the click.
 
 - [`rename-paste-hides-line-break.md`](rename-paste-hides-line-break.md) — Pasting a title copied with its line ending
   leaves the Rename field looking empty, and saving is refused with "title must not contain control characters", which
