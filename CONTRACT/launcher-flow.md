@@ -31,10 +31,10 @@ launcher-composer part, launch templates and quick launch in the templates-quick
   when the loaded catalog has no compatible base (R-2D97P).
 - R-RHA5A: Templates, Clone, quick launch and recent setups carry the recipe and place together; a missing recipe or
   removed place host makes that placement inapplicable.
-- R-JWW47: The template editor offers placement through Runs on without checking readiness; only a recipe whose base the
-  provider cannot run is disabled, and a new environment cannot be saved without a recipe. In the launcher and template
-  editor, an empty Recipe menu opens on one unavailable row giving the loading state, escaped read error or where to
-  create the first recipe in Settings.
+- R-JWW47: The template editor offers placement through Runs on without checking readiness. It disables only recipes
+  whose base the provider cannot run and existing hosts without a usable install identity (R-THHNS). A new environment
+  cannot be saved without a recipe. In the launcher and template editor, an empty Recipe menu opens on one unavailable
+  row giving the loading state, escaped read error or where to create the first recipe in Settings.
 
 **The working directory**
 
@@ -267,15 +267,19 @@ Explain that recipes are loading, show a read failure with its escaped error, or
 to create one in Settings.
 
 The template editor offers the placement choices through **Runs on**. It does not check readiness: a host with unusable
-Podman stays choosable with its reason, New sandbox always shows, a recipe without a built snapshot is offered, and only
-a recipe whose base the provider cannot run is disabled. Saving New container or New sandbox with no recipe chosen is
-refused with the reason; whether the recipe is ready is still not checked. In a template, New container starts on the
-first container host, not the last one used.
+Podman stays choosable with its reason, New sandbox always shows, and a recipe without a built snapshot is offered. Only
+a recipe whose base the provider cannot run and a host under Existing host without a usable install identity (R-THHNS)
+are disabled. Saving New container or New sandbox with no recipe chosen is refused with the reason; whether the recipe
+is ready is still not checked. In a template, New container starts on the first container host, not the last one used.
 
 Why: a template only names a recipe and place for later launches, which check readiness themselves.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/launcher/environment_view_tests.rs::recipe_popup_distinguishes_pending_and_failed_reads,
+test:crates/gui/farhelm-gui/src/templates/editor_tests.rs::hosts_without_a_usable_identity_explain_why_and_ignore_clicks,
+test:crates/gui/farhelm-gui/src/templates/editor_tests.rs::an_unidentified_host_cannot_claim_a_recorded_identity,
+test:crates/gui/farhelm-gui/src/templates/editor_tests.rs::a_saved_mismatch_shows_the_isolated_host_name_and_reason,
+test:crates/gui/farhelm-gui/src/templates/editor_tests.rs::an_unknown_host_identity_is_kept_as_retained,
 test:crates/gui/farhelm-gui/src/templates/editor_tests.rs::empty_recipe_menu_explains_where_to_create_one,
 test:crates/gui/farhelm-gui/src/templates/editor_tests.rs::recipe_menu_preserves_catalog_read_state,
 test:crates/gui/farhelm-gui/src/templates/editor_tests.rs::entering_an_environment_chooses_its_first_recipe_and_place,

@@ -722,6 +722,66 @@ fn add_field_offers_unset_fields_and_escape_closes_only_its_menu(cx: &mut TestAp
     );
 }
 
+/// Don't switch can run out of rows before the user even sees the agent fields. The menu explains
+/// the switch both alongside remaining choices and after the last one has been added.
+#[gpui::test]
+fn add_field_explains_the_switch_even_with_choices_left(cx: &mut TestAppContext) {
+    let fields = TemplateFields {
+        host: Some("identity1".into()),
+        destination: Some(TemplateDestination::Folder("~".into())),
+        ..TemplateFields::default()
+    };
+    let (mut helm, cx) = open_header(cx, &[template("location", fields)], None);
+    open_editor(&mut helm, "template-open-location", cx);
+    assert_eq!(draft(cx).fields.kind, None);
+    for name_left in [true, false] {
+        click(cx, "templates-add");
+        assert!(drawn(cx, "templates-add-menu"));
+        assert_eq!(drawn(cx, "templates-add-name"), name_left);
+        assert!(!drawn(cx, "templates-add-agent"));
+        assert_eq!(
+            label(cx, "templates-add-switch-hint").as_deref(),
+            Some("To add agent or command fields, choose Agent or Command above.")
+        );
+        assert!(!drawn(cx, "templates-add-empty"));
+        if name_left {
+            click(cx, "templates-add-name");
+            assert!(draft(cx).fields.name.is_some());
+        }
+    }
+}
+
+/// An Agent template can exhaust all its fields too. A shell has a short enough list to show
+/// everything at once, and the empty menu mustn't suggest switching to Agent again.
+#[gpui::test]
+fn add_field_explains_when_every_offered_field_is_set(cx: &mut TestAppContext) {
+    let fields = TemplateFields {
+        kind: Some(LauncherKind::Agent),
+        agent: Some(LaunchHarness::Bash),
+        wrapper_prefix: Some(None),
+        host: Some("identity1".into()),
+        destination: Some(TemplateDestination::Folder("~".into())),
+        name: Some("work".into()),
+        ..TemplateFields::default()
+    };
+    let (mut helm, cx) = open_header(cx, &[template("shell", fields)], None);
+    open_editor(&mut helm, "template-open-shell", cx);
+    let fields = draft(cx).fields;
+    assert!(
+        super::fields::Field::ALL
+            .into_iter()
+            .all(|field| !field.offered(&fields) || field.is_set(&fields))
+    );
+    crate::launcher::replace_with_tests::tab_to_chip(cx, "templates-add");
+    keys(cx, "enter");
+    assert!(drawn(cx, "templates-add-menu"));
+    assert!(!drawn(cx, "templates-add-switch-hint"));
+    assert_eq!(
+        label(cx, "templates-add-empty").as_deref(),
+        Some("All available fields are already added.")
+    );
+}
+
 /// Choose a field without a pointer. Leave focus wherever the editor put it so the test can send the next key.
 fn add_by_keyboard(cx: &mut VisualTestContext, field: &str) {
     use crate::launcher::replace_with_tests::tab_to_chip;
@@ -893,6 +953,120 @@ fn a_field_that_no_longer_fits_stays_and_refuses_saving(cx: &mut TestAppContext)
             .contains("Model: doesn't apply to this launch mode or agent. Remove it to save.")
     );
     assert!(saves(&mut helm).is_empty());
+}
+
+/// A partial template can set the model without picking an agent. Explain why there are no
+/// suggestions even with a good catalog.
+#[gpui::test]
+fn model_suggestions_explain_the_missing_agent(cx: &mut TestAppContext) {
+    let (mut helm, cx) = open_header(cx, &templates(), None);
+    open_editor(&mut helm, "template-open-codex-deep", cx);
+    assert!(drawn(cx, "templates-suggestion-gpt-6-luna"));
+    click(cx, "templates-remove-agent");
+    assert_eq!(draft(cx).fields.agent, None);
+    assert!(!drawn(cx, "templates-suggestion-gpt-6-luna"));
+    assert_eq!(
+        label(cx, "templates-model-no-agent").as_deref(),
+        Some("Choose an agent type to see model suggestions.")
+    );
+}
+
+/// A custom agent reference alone already puts Agent type in the editor. Asking the user to
+/// add it again would send them looking for an entry that Add field doesn't offer.
+#[gpui::test]
+fn model_guidance_also_fits_an_existing_agent_field(cx: &mut TestAppContext) {
+    let fields = TemplateFields {
+        kind: Some(LauncherKind::Agent),
+        custom_agent: Some(Some("acme".into())),
+        model: Some(None),
+        ..TemplateFields::default()
+    };
+    let (mut helm, cx) = open_header(cx, &[template("partial", fields)], None);
+    open_editor(&mut helm, "template-open-partial", cx);
+    assert!(drawn(cx, "templates-agent"));
+    assert_eq!(draft(cx).fields.agent, None);
+    assert_eq!(
+        label(cx, "templates-model-no-agent").as_deref(),
+        Some("Choose an agent type to see model suggestions.")
+    );
+}
+
+/// The catalog is shared. Model gets the only Retry when both fields need it, and removing Model
+/// must leave the same actionable error under Effort. A second failure replaces the reason.
+/// Keep focus on Retry while waiting for the successful reply.
+#[gpui::test]
+fn model_and_effort_share_one_catalog_error_and_retry(cx: &mut TestAppContext) {
+    const ERROR: &str = "templates-model-catalog-error";
+    const RETRY: &str = "templates-model-catalog-retry";
+    let (mut helm, cx) = open_header(cx, &templates(), None);
+    click(cx, "templates-button");
+    click(cx, "template-open-codex-deep");
+    let (read, _) = one(&mut helm, Method::Get, "/api/launch-catalog");
+    helm.reply(read, 500, Some(json!("read \u{202e}failed")));
+    settle(cx);
+    for (owner, message) in [
+        (
+            "templates-field-model",
+            "Couldn't load model suggestions: read <U+202E>failed",
+        ),
+        (
+            "templates-field-effort",
+            "Couldn't load effort options: read <U+202E>failed",
+        ),
+    ] {
+        if owner == "templates-field-effort" {
+            click(cx, "templates-remove-model");
+            assert!(draft(cx).fields.model.is_none());
+        }
+        assert_eq!(label(cx, ERROR).as_deref(), Some(message));
+        assert!(
+            frame(cx)
+                .iter()
+                .any(|node| node.element_id.as_deref() == Some(ERROR)
+                    && node.role == Some(gpui::Role::Status))
+        );
+        assert!(painted(cx).contains(message));
+        let nodes = frame(cx);
+        for id in [ERROR, RETRY] {
+            let mut matches = nodes
+                .iter()
+                .filter(|node| node.element_id.as_deref() == Some(id));
+            let mut node = matches.next().unwrap();
+            assert!(matches.next().is_none(), "duplicate {id}");
+            while node.element_id.as_deref() != Some(owner) {
+                node = &nodes[node
+                    .parent
+                    .unwrap_or_else(|| panic!("{id} outside {owner}"))];
+            }
+        }
+    }
+    click(cx, RETRY);
+    let (retry, _) = one(&mut helm, Method::Get, "/api/launch-catalog");
+    helm.reply(retry, 500, Some(json!("second failure")));
+    settle(cx);
+    assert_eq!(
+        label(cx, ERROR).as_deref(),
+        Some("Couldn't load effort options: second failure")
+    );
+    add_by_keyboard(cx, "model");
+    crate::launcher::replace_with_tests::tab_to_chip(cx, RETRY);
+    click(cx, RETRY);
+    let (retry, _) = one(&mut helm, Method::Get, "/api/launch-catalog");
+    assert!(drawn(cx, ERROR));
+    assert!(
+        frame(cx)
+            .iter()
+            .any(|node| node.element_id.as_deref() == Some(RETRY)
+                && node.disabled
+                && node.flags.focused)
+    );
+    keys(cx, "enter");
+    assert!(helm.commands().is_empty());
+    helm.reply(retry, 200, Some(catalog()));
+    settle(cx);
+    assert!(!drawn(cx, ERROR));
+    assert!(!drawn(cx, RETRY));
+    assert!(drawn(cx, "templates-suggestion-gpt-6-luna"));
 }
 
 /// An unread catalog can't rule out a model. The same template that saves after a failed read must
@@ -1694,26 +1868,218 @@ fn the_name_kind_and_destination_kind_are_saved(cx: &mut TestAppContext) {
     );
 }
 
-/// A host is named by its recorded install identity, and one no listed host has must not vanish from the template
-/// (the old "Unavailable host (retained)"). Specified: such a template shows that label for its host.
+/// A missing identity and an identity mismatch need different remedies. Neither can supply a new
+/// template target, even though the Host menu needs to explain both. A recorded identity still
+/// works while the host is connecting and a session's private host stays out altogether.
+#[gpui::test]
+fn hosts_without_a_usable_identity_explain_why_and_ignore_clicks(cx: &mut TestAppContext) {
+    let mut hosts = crate::launcher::view_tests::fixture_hosts(&[1, 2, 4, 6, 8, 10]);
+    // Strip the recorded identity from the unreachable, duplicate and legacy connected entries.
+    // Keep the duplicate's report of its twin, which isn't an identity this template can use.
+    for index in [1, 3, 4] {
+        hosts.entries[index].value["identity"] = Value::Null;
+    }
+    let fields = TemplateFields {
+        host: Some("old-install".into()),
+        ..TemplateFields::default()
+    };
+    let (mut helm, cx) = open_header_with(cx, &[template("location", fields)], None, vec![hosts]);
+    open_editor(&mut helm, "template-open-location", cx);
+    cx.simulate_accessibility_activation();
+    click(cx, "templates-host");
+    assert!(drawn(cx, "templates-host-list"));
+    assert!(!drawn(cx, "templates-host-option-install-identity11"));
+    let tree = test_support::accessibility_tree(cx);
+    for (id, host, reason) in [
+        (
+            "templates-host-option-unavailable-host-3",
+            "host3",
+            "Unreachable, retrying — see Hosts",
+        ),
+        (
+            "templates-host-option-install-identity5",
+            "host5",
+            "Identity mismatch — see Hosts",
+        ),
+        (
+            "templates-host-option-unavailable-host-7",
+            "host7",
+            "Duplicate — see Hosts",
+        ),
+        (
+            "templates-host-option-unavailable-host-9",
+            "host9",
+            "Doesn't report a host ID, so it can't be saved in a template",
+        ),
+    ] {
+        let row = frame(cx)
+            .into_iter()
+            .find(|node| node.element_id.as_deref() == Some(id))
+            .unwrap();
+        assert_eq!(row.label.as_deref(), Some(host));
+        assert!(row.disabled);
+        let entry = tree.iter().find(|node| node["element_id"] == id).unwrap();
+        let description = entry["aria"]["description"].as_str().unwrap();
+        assert!(description.contains(reason), "{description}");
+        click(cx, id);
+        assert!(drawn(cx, "templates-host-list"));
+        assert_eq!(draft(cx).fields.host.as_deref(), Some("old-install"));
+    }
+    click(cx, "templates-host-option-install-identity2");
+    assert_eq!(draft(cx).fields.host.as_deref(), Some("identity2"));
+}
+
+/// Arrows skip hosts without usable identities. Page keys must still expose the last reason,
+/// even when no host is available. Paging away from the opening highlight must not let Enter
+/// replace the saved host with one the user can't see.
+#[test]
+fn page_keys_reveal_unavailable_hosts_without_choosing_one() {
+    use crate::test_support::{bounds, focused_id};
+    use gpui::{px, size};
+
+    for available in [true, false] {
+        crate::launcher::view_tests::with_real_text_system(|cx| {
+            let mut hosts = crate::launcher::view_tests::fixture_hosts(if available {
+                &[1, 4, 2]
+            } else {
+                &[4, 2]
+            });
+            // Keep the saved mismatch in the list. A missing identity would add a selectable
+            // retained row, defeating the case with no available hosts.
+            let unreachable = hosts.entries.last_mut().unwrap();
+            unreachable.value["identity"] = Value::Null;
+            let source = unreachable.clone();
+            for id in 10..=39 {
+                let mut entry = source.clone();
+                entry.key = id.to_string();
+                entry.value["id"] = json!(id);
+                entry.value["name"] = json!(format!("host{id}"));
+                entry.value["alias"] = Value::Null;
+                entry.value["destination"] = json!(format!("host{id}"));
+                hosts.meta.order.push(entry.key.clone());
+                hosts.entries.push(entry);
+            }
+            let fields = TemplateFields {
+                host: Some("identity5".into()),
+                ..TemplateFields::default()
+            };
+            let (mut helm, cx) =
+                open_header_with(cx, &[template("location", fields)], None, vec![hosts]);
+            open_editor(&mut helm, "template-open-location", cx);
+            cx.simulate_resize(size(px(720.), px(560.)));
+            settle(cx);
+            crate::launcher::replace_with_tests::tab_to_chip(cx, "templates-host");
+            keys(cx, "space");
+            let first = if available {
+                "templates-host-option-install-identity2"
+            } else {
+                "templates-host-option-install-identity5"
+            };
+            let last = "templates-host-option-unavailable-host-39";
+            assert_eq!(focused_id(cx).as_deref(), Some(first));
+            assert_eq!(
+                frame(cx)
+                    .iter()
+                    .filter(|node| node.role == Some(gpui::Role::MenuListOption) && !node.disabled)
+                    .count(),
+                usize::from(available)
+            );
+            let panel = bounds(cx, "templates-host-list");
+            assert!(bounds(cx, last).top() >= panel.bottom());
+            for _ in 0..8 {
+                keys(cx, "pagedown");
+                if bounds(cx, last).bottom() <= panel.bottom() {
+                    break;
+                }
+            }
+            let row = bounds(cx, last);
+            assert!(
+                row.top() >= panel.top() && row.bottom() <= panel.bottom(),
+                "{row:?} in {panel:?}"
+            );
+            assert!(bounds(cx, first).bottom() <= panel.top());
+            assert_eq!(focused_id(cx).as_deref(), Some(first));
+            keys(cx, "enter");
+            assert!(drawn(cx, "templates-host-list"));
+            keys(cx, "pageup");
+            assert!(bounds(cx, last).top() > row.top());
+            if available {
+                keys(cx, "down");
+                assert_eq!(focused_id(cx).as_deref(), Some(first));
+                assert!(bounds(cx, first).top() >= panel.top());
+            }
+            keys(cx, "escape");
+            assert_eq!(focused_id(cx).as_deref(), Some("templates-host"));
+            assert_eq!(draft(cx).fields.host.as_deref(), Some("identity5"));
+        });
+    }
+}
+
+/// A saved mismatch belongs to a known host. Show its name beside the phase, keeping the
+/// right-to-left text isolated so it can't reorder the explanation.
+#[gpui::test]
+fn a_saved_mismatch_shows_the_isolated_host_name_and_reason(cx: &mut TestAppContext) {
+    use crate::host_text::tests::paints_isolated;
+
+    let mut hosts = crate::launcher::view_tests::fixture_hosts(&[4]);
+    hosts.entries[0].value["name"] = json!("אב\u{202e}");
+    let fields = TemplateFields {
+        host: Some("identity5".into()),
+        ..TemplateFields::default()
+    };
+    let (mut helm, cx) = open_header_with(cx, &[template("location", fields)], None, vec![hosts]);
+    open_editor(&mut helm, "template-open-location", cx);
+    assert_eq!(
+        value_of(cx, "templates-host"),
+        "אב<U+202E> · Identity mismatch — see Hosts"
+    );
+    assert!(frame(cx).iter().flat_map(|node| &node.texts).any(|line| {
+        line.text.contains("Identity mismatch") && paints_isolated(&line.text, "אב<U+202E>")
+    }));
+    assert_eq!(draft(cx).fields.host.as_deref(), Some("identity5"));
+}
+
+/// A host we haven't reached must not shadow an installation whose opaque identity happens
+/// to spell the menu's placeholder, even if that installation is no longer listed.
+#[gpui::test]
+fn an_unidentified_host_cannot_claim_a_recorded_identity(cx: &mut TestAppContext) {
+    let mut hosts = crate::launcher::view_tests::fixture_hosts(&[2, 3]);
+    hosts.entries[0].value["identity"] = Value::Null;
+    hosts.entries[1].value["identity"] = json!("unavailable-host-3");
+    let fields = TemplateFields {
+        host: Some("old-install".into()),
+        ..TemplateFields::default()
+    };
+    let (mut helm, cx) = open_header_with(cx, &[template("location", fields)], None, vec![hosts]);
+    open_editor(&mut helm, "template-open-location", cx);
+    click(cx, "templates-host");
+    click(cx, "templates-host-option-install-unavailable-host-3");
+    assert_eq!(draft(cx).fields.host.as_deref(), Some("unavailable-host-3"));
+    assert_eq!(value_of(cx, "templates-host"), "host4");
+}
+
+/// A deleted host has no entry to explain its absence. Preserve its saved identity under the
+/// generic label until the user chooses a replacement.
 #[gpui::test]
 fn an_unknown_host_identity_is_kept_as_retained(cx: &mut TestAppContext) {
     let gone = vec![template(
         "elsewhere",
         TemplateFields {
             kind: Some(LauncherKind::Agent),
-            host: Some("install-gone".into()),
+            host: Some("unavailable-host-3".into()),
             ..TemplateFields::default()
         },
     )];
-    let (mut helm, cx) = open_header(cx, &gone, None);
+    let mut hosts = crate::launcher::view_tests::fixture_hosts(&[2]);
+    hosts.entries[0].value["identity"] = Value::Null;
+    let (mut helm, cx) = open_header_with(cx, &gone, None, vec![hosts]);
     open_editor(&mut helm, "template-open-elsewhere", cx);
     assert!(
         painted(cx).contains("Previously saved host (unavailable)"),
         "{}",
         painted(cx)
     );
-    assert_eq!(draft(cx).fields.host.as_deref(), Some("install-gone"));
+    assert_eq!(draft(cx).fields.host.as_deref(), Some("unavailable-host-3"));
 }
 
 // ---- Where its sessions run ------------------------------------------------------------------------------------------
@@ -1808,7 +2174,7 @@ fn leaving_an_environment_keeps_the_host_editable(cx: &mut TestAppContext) {
     click(cx, "templates-runs-on-Existing host");
     assert_eq!(value_of(cx, "templates-host"), "Choose a host");
     click(cx, "templates-host");
-    click(cx, "templates-host-option-identity2");
+    click(cx, "templates-host-option-install-identity2");
     let host = |cx: &mut VisualTestContext| draft(cx).fields.host;
     assert_eq!(
         host(cx).as_deref(),

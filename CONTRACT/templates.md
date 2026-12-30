@@ -49,6 +49,9 @@ template commands are in the agent CLI parts.
   a press that makes such an edit launches nothing.
 - R-N5PTQ: A template names an ordinary host by recorded install identity; a retargeted registry row makes the host
   field inapplicable, and a folder the same template sets in the launcher stays bound to that installation (R-EJQPF).
+- R-THHNS: The template editor lists every ordinary host. It explains why a host without a usable install identity
+  cannot be chosen. A saved host with an identity mismatch keeps its name and reason. If its identity is absent from the
+  list, the editor identifies it as a saved host that is unavailable.
 - R-82KPV: An environment target in a template uses a separate immutable recipe name and place and never reinterprets a
   host identity string.
 - R-SAH4H: A launch after applying templates equals the same hand-edited launch for remembered defaults and recent
@@ -294,6 +297,18 @@ machine's own host to this machine's (R-YQD2C); templates naming an imported SSH
 enforced_by:
 test:crates/gui/farhelm-gui/src/templates/apply_tests.rs::a_host_is_matched_only_by_a_usable_install_identity,
 test:crates/gui/farhelm-gui/src/templates/apply_tests.rs::a_templates_folder_is_bound_to_the_host_it_names
+
+### R-THHNS: Unavailable hosts in the template editor
+
+The Host list excludes session-owned hosts (R-WZERZ). If a saved host is in the identity-mismatch state, the editor
+shows its name and the reason it cannot be chosen again. A template still matches only a usable install identity
+(R-N5PTQ). If no listed host has the saved identity, the editor identifies it as a saved host that is unavailable.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/templates/editor_tests.rs::hosts_without_a_usable_identity_explain_why_and_ignore_clicks,
+test:crates/gui/farhelm-gui/src/templates/editor_tests.rs::an_unidentified_host_cannot_claim_a_recorded_identity,
+test:crates/gui/farhelm-gui/src/templates/editor_tests.rs::a_saved_mismatch_shows_the_isolated_host_name_and_reason,
+test:crates/gui/farhelm-gui/src/templates/editor_tests.rs::an_unknown_host_identity_is_kept_as_retained
 
 ### R-82KPV: Environment targets in templates
 

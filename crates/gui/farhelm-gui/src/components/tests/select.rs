@@ -488,6 +488,45 @@ fn opening_by_typeahead_reveals_the_match_and_escape_cancels(cx: &mut TestAppCon
     assert_eq!(focused_id(cx).as_deref(), Some("hours-option-0"));
 }
 
+/// GPUI's test app draws after each update. Group the keys so the page key itself drives
+/// the opening layout, as it can between frames in a real window. Both ends must land
+/// exactly where slower typing does, without confirming a choice left out of view.
+#[gpui::test]
+fn a_page_key_during_opening_scrolls_from_the_starting_hour(cx: &mut TestAppContext) {
+    for (chosen, page, first) in [
+        ("0", "pagedown", "hours-option-0"),
+        ("23", "pageup", "hours-option-23"),
+    ] {
+        let mut app = cx.new_app();
+        let (cx, picker) = typeahead_hours(&mut app, chosen);
+        keys(cx, "space");
+        assert_eq!(focused_id(cx).as_deref(), Some(first));
+        let list = bounds(cx, "hours-list");
+        let start = bounds(cx, first);
+        assert!(start.top() >= list.top() && start.bottom() <= list.bottom());
+        keys(cx, page);
+        let expected = bounds(cx, first);
+        assert!(expected.bottom() <= list.top() || expected.top() >= list.bottom());
+        keys(cx, "escape");
+        for confirm in [false, true] {
+            assert_eq!(focused_id(cx).as_deref(), Some("hours"));
+            cx.update(|window, cx| {
+                for key in ["space", page]
+                    .into_iter()
+                    .chain(confirm.then_some("enter"))
+                {
+                    assert!(window.dispatch_keystroke(gpui::Keystroke::parse(key).unwrap(), cx));
+                }
+            });
+            crate::test_support::settle(cx);
+            assert_eq!(focused_id(cx).as_deref(), Some(first));
+            assert_eq!(bounds(cx, first), expected);
+            assert!(picker.heard.borrow().is_empty());
+            keys(cx, "escape");
+        }
+    }
+}
+
 /// A late match needs a draw to scroll into view. Space can arrive before that draw and must
 /// still choose the match, even though its first recorded position is below the list.
 #[gpui::test]

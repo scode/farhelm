@@ -11,24 +11,18 @@
 //!   a stored value no option offers is added as "<value> (not supported)", so such a value is shown rather than lost.
 //!   A stored built-in agent is marked "<agent> · not supported" instead, since its name can end in a parenthesis.
 //! - **The host** uses the shared [`build_placement_controls`] in authoring mode. Existing host shows the editor's Host
-//!   select, whose choices are recorded install identities. New sandbox shows Recipe. New container shows Recipe and
-//!   Container host. The editor keeps a stored install identity visible as "Unavailable host (retained)" if no listed
-//!   host has it, just as the shared controls retain a missing recipe or container host. The authoring rules (only an
-//!   incompatible recipe base disables a recipe; an unusable container host stays choosable, its reason after its
-//!   name) are [`PlacementMode::Authoring`]'s. The launcher's note on the recipe's build at the chosen place is not
-//!   drawn here (recorded in the parity file).
+//!   select. It lists ordinary hosts, explains which ones the template can't name and keeps a missing installation
+//!   visible as "Previously saved host (unavailable)". New sandbox shows Recipe. New container shows Recipe and
+//!   Container host. [`PlacementMode::Authoring`] decides which recipes and container hosts the user can choose.
+//!   The launcher's note on the recipe's build at the chosen place is not drawn here (recorded in the parity file).
 //!
 //! Every edit goes through the editor ([`super::Editor`]), which refuses it while a write is in flight; these rows
 //! only draw and hand the user's input on.
-//!
-//! NOTE: A host's name in the Host select is drawn as its escaped presentation in the select's own words: the select
-//! has no host-text labels yet, so a right-to-left name is not isolated from the words around it (recorded in the
-//! parity file).
 
 use farhelm_proto::launcher::{
     LaunchCatalogModel, LauncherKind, TemplateDestination, TemplateNameKind, TemplateSaveIssue,
 };
-use farhelm_proto::ui_channel::HostView;
+use farhelm_proto::ui_channel::{HostStateView, HostView};
 use farhelm_proto::{
     LaunchEffort, LaunchEffortValue, LaunchHarness, LaunchPermission, LaunchTarget,
 };
@@ -45,7 +39,7 @@ use crate::components::{
     capitalize_validation, option_heading,
 };
 use crate::host_text::{self, HostSentence, HostText};
-use crate::hosts::identity::display_name;
+use crate::hosts::identity::{display_name, phase};
 use crate::launcher::destination_rows::{
     PlacementEdit, PlacementMode, build_placement_controls, destination_choice,
 };
@@ -92,6 +86,8 @@ pub(super) struct Rows<'a> {
     pub(super) flags: &'a str,
     /// Without a catalog the editor has no model suggestions and offers every known effort level.
     pub(super) catalog: Option<&'a [LaunchCatalogModel]>,
+    pub(super) catalog_error: Option<&'a HostText>,
+    pub(super) catalog_loading: bool,
     /// Check the draft against the catalog once per draw, since all rows show the same draft.
     pub(super) issues: Vec<TemplateSaveIssue>,
 }
@@ -375,6 +371,10 @@ impl Rows<'_> {
                         .children(fields.agent.is_some().then(|| div().flex_none().child("(not supported)")))
                         .into_any_element());
                 }
+                // Model owns the shared error whenever both fields are present.
+                if !Field::Model.is_set(fields) && field.offered(fields) {
+                    controls.extend(self.catalog_error_line());
+                }
                 controls
             }
             Field::Permissions => self.permissions(),
@@ -640,6 +640,19 @@ impl Rows<'_> {
         }
         // Not under a model that does not fit: Save refuses both things the hint offers there (R-72V1B).
         if Field::Model.offered(fields) {
+            // A custom agent reference can put Agent type on screen without setting fields.agent.
+            if fields.agent.is_none() {
+                controls.push(
+                    hint(
+                        "templates-model-no-agent",
+                        "Choose an agent type to see model suggestions.",
+                        self.palette,
+                    )
+                    .into_any_element(),
+                );
+            } else {
+                controls.extend(self.catalog_error_line());
+            }
             controls.push(
                 hint(
                     "templates-model-hint",
@@ -650,6 +663,61 @@ impl Rows<'_> {
             );
         }
         controls
+    }
+
+    /// Only a built-in agent's choices depend on this read. Retrying it leaves typed model text alone,
+    /// including IDs the release catalog has never listed.
+    fn catalog_error_line(&self) -> Option<AnyElement> {
+        let error = self.catalog_error?;
+        if self.editor.draft.fields.agent?.uses_custom_catalog() {
+            return None;
+        }
+        let (prefix, retry) = if Field::Model.is_set(&self.editor.draft.fields) {
+            (
+                "Couldn't load model suggestions: ",
+                "Try loading model suggestions again",
+            )
+        } else {
+            (
+                "Couldn't load effort options: ",
+                "Try loading effort options again",
+            )
+        };
+        let message = HostSentence::new("templates-model-catalog-message")
+            .text(prefix)
+            .host(error);
+        let drawn = self.drawn.clone();
+        Some(
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(px(ROW_GAP))
+                .text_size(metrics::TEXT_SM)
+                .text_color(theme::color(self.palette.warn))
+                .child(
+                    div()
+                        .id("templates-model-catalog-error")
+                        .role(Role::Status)
+                        .aria_label(message.accessible_name())
+                        .min_w_0()
+                        .child(message.named_by_parent()),
+                )
+                .child(
+                    Button::new(
+                        "templates-model-catalog-retry",
+                        "Retry",
+                        HoverHelp::tooltip(retry),
+                        Role::Button,
+                    )
+                    .tier(Tier::Neutral)
+                    .busy(self.catalog_loading)
+                    .on_click(move |_, _, cx| {
+                        drawn.with_dialog(cx, TemplatesDialog::retry_catalog);
+                    }),
+                )
+                .into_any_element(),
+        )
     }
 
     /// Approvals: the reset and the permissions the agent type offers, and under Custom the words passed in
@@ -768,40 +836,62 @@ impl Rows<'_> {
         rows
     }
 
-    /// The Existing host select: the hosts with a recorded install identity, by that identity (R-N5PTQ: "A template
-    /// names an ordinary host by its recorded install identity"), a stored identity no host has kept as retained, and
-    /// "Choose a host" while none is chosen, as a newly added field or one that just left an environment starts.
+    /// A mismatch can still explain a saved choice. Keep the recorded identity as its key so the
+    /// closed select shows that host and the reason, but only offer usable identities for new picks
+    /// (R-N5PTQ). Only a host missing from the list needs the generic retained label.
     fn host_select(&self) -> AnyElement {
         let fields = &self.editor.draft.fields;
         let help = HoverHelp::tooltip("Host where sessions from this template will run");
+        let mut chosen_help = help.clone();
+        // Install identities are opaque (R-GC02T). Even a generated placeholder for a host we
+        // haven't reached yet can be another host's real identity, or a deleted host's saved one.
+        let recorded = |identity: &str| format!("install-{identity}");
         let options: Vec<SelectOption> = self
             .hosts
             .iter()
             .filter(|host| !host.is_session_owned)
-            .filter_map(|host| {
-                let identity = install_identity(host)?;
-                let name = HostSentence::new("templates-host-option")
-                    .host(&display_name(host))
-                    .accessible_name();
-                Some(SelectOption::new(identity.to_owned(), name, help.clone()))
+            .map(|host| {
+                let name = HostSentence::new("templates-host-option").host(&display_name(host));
+                if let Some(identity) = install_identity(host) {
+                    return SelectOption::sentence(recorded(identity), name, help.clone());
+                }
+                let reason = match host.state {
+                    HostStateView::Connected { .. } => {
+                        "Doesn't report a host ID, so it can't be saved in a template".to_owned()
+                    }
+                    _ => format!("{} — see Hosts", phase::host_words(host)),
+                };
+                let key = host
+                    .identity
+                    .as_deref()
+                    .map(recorded)
+                    .unwrap_or_else(|| format!("unavailable-host-{}", host.id));
+                let explanation =
+                    HoverHelp::paragraphs([name.clone().text(" · ").text(reason.clone())]);
+                if fields.host.is_some() && fields.host == host.identity {
+                    chosen_help = explanation.clone();
+                }
+                SelectOption::sentence(key, name, explanation).unavailable(reason)
             })
             .collect();
         let drawn = self.drawn.clone();
-        let mut select = Select::new("templates-host", "Host", help.clone(), Role::ComboBox)
+        let mut select = Select::new("templates-host", "Host", chosen_help, Role::ComboBox)
             .options(options)
             .placeholder("Choose a host")
             .retained("Previously saved host (unavailable)", help)
             .on_choose(move |identity, window, cx| {
-                let identity = identity.to_string();
+                let Some(identity) = identity.strip_prefix("install-") else {
+                    return;
+                };
                 with_editor(&drawn, window, cx, |editor, window, cx| {
                     // Drawn only on Existing host, where the template names no environment to clear.
                     editor.edit(window, cx, |editor| {
-                        editor.draft.fields.host = Some(identity)
+                        editor.draft.fields.host = Some(identity.to_owned())
                     })
                 });
             });
         if let Some(host) = fields.host.as_deref().filter(|host| !host.is_empty()) {
-            select = select.chosen(host.to_owned());
+            select = select.chosen(recorded(host));
         }
         self.labelled("Host", select).into_any_element()
     }

@@ -2336,7 +2336,12 @@ fn step(forward: bool, every: bool, window: &mut Window, cx: &mut App) {
     step_from(None, forward, every, window, cx);
     if menu {
         let arrow = installed::<MovedOn>(cx).is_some_and(|input| input.menu_arrow);
-        record_menu_choice(arrow, window, cx);
+        let origin = if arrow {
+            MenuMove::Arrow
+        } else {
+            MenuMove::Jump
+        };
+        record_menu_choice(origin, window, cx);
     }
 }
 
@@ -2348,7 +2353,7 @@ pub(crate) fn step_edge(first: bool, window: &mut Window, cx: &mut App) {
     };
     if trap.contains_focused(window, cx) {
         step_from(Some(&trap), first, true, window, cx);
-        record_menu_choice(false, window, cx);
+        record_menu_choice(MenuMove::Jump, window, cx);
     }
 }
 
@@ -2361,7 +2366,7 @@ pub(crate) fn jump_to_menu_item(target: &FocusHandle, window: &mut Window, cx: &
         focus_in_layer(target, &Mark::take(cx), window, cx);
     }
     if target.is_focused(window) {
-        record_menu_choice(false, window, cx);
+        record_menu_choice(MenuMove::Jump, window, cx);
     }
 }
 
@@ -2374,40 +2379,71 @@ pub(crate) fn reveal_menu_start(
     window: &mut Window,
     cx: &mut App,
 ) {
-    if start.is_focused(window) && generation == window.focus_generation() {
-        record_menu_choice(false, window, cx);
+    if !start.is_focused(window) || generation != window.focus_generation() {
+        return;
     }
+    record_menu_choice(MenuMove::Opening, window, cx);
     window.defer(cx, move |window, cx| {
-        if start.is_focused(window) {
-            reveal_control(&start, window, cx);
+        if generation == window.focus_generation() {
+            finish_menu_open(false, window, cx);
         }
     });
 }
 
-/// An arrow selection lets Enter confirm the row after scrolling (R-P2EH0). Until the
-/// reveal reaches the screen, even Space can arrive before the bounds reflect the move.
+/// GPUI can lay out a menu for a page key before running the opening callback. Page from
+/// the revealed position in that case, leaving the callback nothing to do. After paging,
+/// clipping is deliberate and only an explicit arrow choice keeps its Enter exception.
+pub(crate) fn finish_menu_open(paging: bool, window: &mut Window, cx: &mut App) {
+    let Some(state) = state(window, cx) else {
+        return;
+    };
+    let Some(choice) = &state.read(cx).menu_choice else {
+        return;
+    };
+    if choice.generation != window.focus_generation() {
+        return;
+    }
+    if paging {
+        choice.allow_early.set(false);
+    }
+    if choice.opening.take() {
+        reveal_focused(window, cx);
+    }
+}
+
+/// Only the opening move still needs layout. Only arrows let Enter confirm a clipped choice (R-P2EH0).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MenuMove {
+    Opening,
+    Arrow,
+    Jump,
+}
+
+/// Until the reveal reaches the screen, even Space can arrive before the bounds reflect the move.
 struct MenuChoice {
     generation: u64,
     arrow: bool,
-    shown: Rc<Cell<bool>>,
+    opening: Cell<bool>,
+    allow_early: Rc<Cell<bool>>,
 }
 
 /// Keep the origin of a selection with the focus it produced. The next key can arrive before presentation.
-fn record_menu_choice(arrow: bool, window: &Window, cx: &mut App) {
+fn record_menu_choice(origin: MenuMove, window: &Window, cx: &mut App) {
     let Some(state) = state(window, cx) else {
         return;
     };
     // A repeated jump to the same row can need a new reveal without changing focus generation.
     // Each presentation callback owns only its own flag.
-    let shown = Rc::new(Cell::new(false));
+    let allow_early = Rc::new(Cell::new(true));
     state.update(cx, |state, _| {
         state.menu_choice = Some(MenuChoice {
             generation: window.focus_generation(),
-            arrow,
-            shown: shown.clone(),
+            arrow: origin == MenuMove::Arrow,
+            opening: Cell::new(origin == MenuMove::Opening),
+            allow_early: allow_early.clone(),
         });
     });
-    crate::prompt::when_shown(window, move |_, _| shown.set(true));
+    crate::prompt::when_shown(window, move |_, _| allow_early.set(false));
 }
 
 /// Refuse a clipped row by default (R-G9KB0). Accessibility and focus recovery can land on
@@ -2416,7 +2452,7 @@ pub(crate) fn menu_choice_clipped(enter: bool, window: &Window, cx: &App) -> boo
     let allowed = state(window, cx).is_some_and(|state| {
         state.read(cx).menu_choice.as_ref().is_some_and(|choice| {
             choice.generation == window.focus_generation()
-                && (!choice.shown.get() || (enter && choice.arrow))
+                && (choice.allow_early.get() || (enter && choice.arrow))
         })
     });
     !allowed
