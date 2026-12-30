@@ -214,8 +214,8 @@ changelog PR. Stable re-cuts carry over the settled list without asking again.
      `--only`), look at every image it prints and fix placement, then run `scripts/publish-docs-shots.sh` and confirm
      the website builds. After the approved changelog section lands, verify that the generated release page includes
      every new shot under its intended entry; a build can omit a listing whose release section has not landed yet.
-   - Open the result as a draft PR per the `jjstack` skill, with its commit message cold-read per the
-     `scode-commit-msg-reviewer` skill, and do not merge it. It starts no preview server, being unattended.
+   - Open the result as a draft PR per the `jjstack` skill, and do not merge it. It starts no preview server, being
+     unattended.
 
    The prompt also names the files the subagent reads in full first, from `releasing/AGENTS.md`, "Release screenshot
    subagent (fixed prompt)".
