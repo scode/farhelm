@@ -87,3 +87,57 @@ code that keeps raw IDs out of refusals.
 Gemini 4 Neon reviewed the combined wording at high effort. I applied all nine suggestions, including removing advice to
 retry a stale adoption confirmation and naming the Update menu on the affected host. I verified those corrections
 locally.
+
+### Landing
+
+When you open Details after a connection drops, the reason and Copy now stay available even if the host reconnects and
+you press Retry before it can list sessions. The desktop can miss the intermediate connection entirely. Comparing error
+messages also confused two separate drops with identical wording. The helm now identifies the lost connection in the
+failure it sends the desktop. That's an optional field for the desktop, with no change to the supervisor protocol or
+stored data.
+
+Main had also changed connection deadlines, launch errors and how Hosts displays long errors. I kept the launch error
+separate from the dropped connection and preserved multiline evidence alongside the new local advice. The Tailscale hint
+applies to interactive SSH sign-in. It doesn't apply to a background command that happens to exit with the same code.
+The template and environment changes leave these checks alone. I left the retry timing discrepancy described above alone
+for the same reason as the executor.
+
+Before the first reconnect, a failed retry replaces the old message in place and Copy follows it. I corrected tests that
+still expected internal values in adoption refusals and the raw local connection error on the summary line. The latter
+now checks the expanding error under Last connection error.
+
+I ran independent reviews against the full specs for each plan and checked how the three plans fit together and interact
+with changes on main. Fresh reviewers checked the corrections in smaller passes. I also joined the lines in six release
+notes to match the new formatting rule.
+
+I used x86_64 Linux boats because the SSH worker was unavailable. An unsupported build flag stopped one attempt before
+recording. The first recorded build stopped before tests (7bed3cfe-26f8-44db-8990-47719cdfcba7, exit 143, cause
+unknown). With one build job, `cargo nextest run --locked -p farhelm-gui -p farhelm-helm -p farhelm-proto --lib`
+filtered to the affected areas ran 5,751 tests at c25fc7a1 (46d7c94d-94ac-4f80-bba2-89ca98eb3d77). Four failed, the host
+menu, two adoption refusals and the sandbox timeout. The menu test still expected the local error on the summary line
+after it moved into Details. Two tests still expected internal values in adoption refusals. The timeout test ran out of
+simulated failures when a poll fell exactly on the deadline. I corrected those expectations and the fixture.
+
+The host menu test passed alone (08707756-758d-4970-8e0a-4e5885f59a6a). At acf92db3, 1,521 selected GUI tests passed,
+including fast paging and reconnects (14eda399-677c-4337-b076-3b7c8c149862). I reused those results because the later
+changes only affect sandbox startup in the helm. All 892 pictures matched with `python3 scripts/check-gui-goldens.py` at
+fe10959b (c616a711-ca87-4110-987b-68fa3cb0d2e6). The later changes affect live retries, provider status and tests,
+leaving those scenes unchanged.
+
+The two adoption tests and the timeout test passed together at acf92db3
+(`cargo nextest run --locked -p farhelm-helm -p farhelm-proto --lib` filtered to those tests,
+ef3801f6-4586-418b-9d16-fc0e85cea88f).
+
+I ran `git diff --check`, `cargo fmt --all -- --check`, `dprint check` on changed Markdown,
+`python3 -B scripts/spec-for check`, `python -B scripts/check-test-sleeps.py`, `python3 scripts/check-agents-md.py`,
+`python3 -B scripts/todo-picker.py check` and `python3 releasing/check-changelog.py format`. All passed. Two unrelated
+plans still cite an old heading. I skipped manual CI and the full workspace and installer runs because the risks here
+were in menu behavior, error display and provider state transitions.
+
+An unrelated planning note on transcript selection landed while the template changes were merging. It affects future
+work only.
+
+I reran `cargo nextest run --locked -p farhelm-helm -p farhelm-proto --lib` filtered to diagnostics and recovery. One
+run captured the template stack alone (1dda801d-518a-491f-b561-f6756bc69339), so I excluded it. At the combined
+b40683da, 2,013 tests passed with no runtime skips (83510b9b-2c71-4e8f-b95a-c2aaf96ec0b1), including setup reruns,
+suspension and confirmation timeouts.
