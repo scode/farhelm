@@ -4,7 +4,7 @@
 
 - [Agent commands](#agent-commands) (1)
 - [Agent setup and restart](#agent-setup-and-restart) (2)
-- [Checkouts and trash](#checkouts-and-trash) (6)
+- [Checkouts and trash](#checkouts-and-trash) (5)
 - [Containers and sandboxes](#containers-and-sandboxes) (6)
 - [Conversations and agent activity](#conversations-and-agent-activity) (11)
 - [Credentials and sign-in](#credentials-and-sign-in) (2)
@@ -18,7 +18,7 @@
 - [Notifications and feedback](#notifications-and-feedback) (1)
 - [Prompts and forms](#prompts-and-forms) (5)
 - [Requests and approvals](#requests-and-approvals) (2)
-- [Sessions and window controls](#sessions-and-window-controls) (16)
+- [Sessions and window controls](#sessions-and-window-controls) (15)
 - [Settings and configuration transfer](#settings-and-configuration-transfer) (1)
 - [Terminal and shell tabs](#terminal-and-shell-tabs) (8)
 - [Tunnels](#tunnels) (1)
@@ -40,10 +40,6 @@
   reply.
 
 ## Checkouts and trash
-
-- [`trash-retry-now-shows-no-progress.md`](trash-retry-now-shows-no-progress.md) — After Retry now in the notifications
-  panel the button only greys, its help says it 'can't retry right now' (`rail_notices.rs:963`), and the old failure
-  stays, so the user cannot tell that a retry is running.
 
 - [`left-behind-folder-path-not-copyable.md`](left-behind-folder-path-not-copyable.md) — After a Delete that could not
   archive its checkout, the bell names the folder left on the host, but the path cannot be selected or copied
@@ -409,10 +405,6 @@
 - [`finished-long-task-sorts-below-older.md`](finished-long-task-sorts-below-older.md) — The default order sorts
   finished sessions by when their work began, so the longer a task ran, the further down its fresh result lands. With
   many sessions it is out of view, below ages like 2h and 5h.
-
-- [`session-limit-notice-omits-remedy.md`](session-limit-notice-omits-remedy.md) — When a host has more than 500
-  sessions, the notice says older ones aren't accessible in Farhelm and offers only Send feedback. It never says that
-  deleting listed sessions brings the older ones back.
 
 - [`switcher-does-not-mark-open-session.md`](switcher-does-not-mark-open-session.md) — The quick switcher lists the open
   session like any other and often has it selected first, so opening the switcher and pressing Enter returns the user to

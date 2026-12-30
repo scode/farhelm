@@ -325,7 +325,8 @@ fn an_empty_panel_says_there_are_no_notifications(cx: &mut TestAppContext) {
     assert_eq!(focused_id(cx).as_deref(), Some(CLOSE_ID));
 }
 
-/// The same panel distinguishes one host's cut from the merged cut. Its
+/// Filters can recover sessions only from the merged cut, so only that
+/// notice should suggest them. Both explain how to make room. The panel's
 /// feedback action hands focus to the regular dialog and marks the shown
 /// notices read through the same close path as the bell.
 #[gpui::test]
@@ -353,9 +354,32 @@ fn session_limit_notices_explain_the_two_lists_and_open_feedback(cx: &mut TestAp
         node(&nodes, "rail-notice-2-title").and_then(|node| node.label.as_deref()),
         Some("Farhelm session limit reached")
     );
+    let host = test_support::label(cx, "rail-notice-1-detail").unwrap();
+    assert!(host.contains("more than 500 sessions"), "{host}");
+    assert!(host.contains("newest 500 by creation time"), "{host}");
+    assert!(host.contains("still running"), "{host}");
+    assert!(
+        host.contains("Delete sessions you no longer need on this host to see older ones again"),
+        "{host}"
+    );
+    assert!(!host.contains("Running, Waiting, or Idle"), "{host}");
+    let fleet = test_support::label(cx, "rail-notice-2-detail").unwrap();
+    assert!(
+        fleet.contains("only 500 sessions across all hosts"),
+        "{fleet}"
+    );
+    assert!(fleet.contains("Choose one host"), "{fleet}");
+    assert!(
+        fleet.contains(
+            "For sessions that haven’t ended, you can also choose Running, Waiting, or Idle"
+        ),
+        "{fleet}"
+    );
+    assert!(
+        fleet.contains("Delete sessions you no longer need"),
+        "{fleet}"
+    );
     let texts = painted(&nodes).join(" ");
-    assert!(texts.contains("only 500 sessions"), "{texts}");
-    assert!(texts.contains("newest 500"), "{texts}");
     assert!(
         texts.contains("need this many or think a bug caused it"),
         "{texts}"
@@ -1273,13 +1297,46 @@ fn only_an_unresolved_notice_for_the_listed_checkout_shows_a_path(cx: &mut TestA
     }
 }
 
+/// A disabled retry can mean the attempt is already running, another operation
+/// has to finish, or the host couldn't be checked. Its help must tell these
+/// apart so a user doesn't try to fix a connection that's working.
+#[test]
+fn retry_help_explains_each_trash_guard() {
+    use crate::trash::listing::{RetryState, Target};
+
+    let target = Target {
+        host: 2,
+        incarnation: 1,
+        ids: vec!["c1".into()],
+    };
+    for (state, reason) in [
+        (RetryState::Ready(target), "asks to confirm"),
+        (RetryState::Retrying, "Retrying cleanup for this checkout"),
+        (RetryState::Checking, "checking Trash"),
+        (RetryState::Disconnected, "isn’t connected"),
+        (RetryState::ReadFailed, "couldn’t check Trash. Open Trash"),
+        (
+            RetryState::HostNeedsUpdate,
+            "Update Farhelm on this host to retry from here. Open Trash",
+        ),
+        (RetryState::TooManyCheckouts, "too many entries in Trash"),
+        (RetryState::Unavailable, "no longer lists this checkout"),
+        (RetryState::BusyOtherCleanup, "Another Trash cleanup"),
+        (RetryState::HostBusy, "Another operation on this host"),
+    ] {
+        let help = super::retry_help(&state);
+        assert!(help.contains(reason), "expected {reason:?} in {help:?}");
+    }
+}
+
 /// R-8P5AM: Retry now asks the Trash row's question, then makes one attempt through the existing checks. It is
 /// unavailable without a current connected listing showing that checkout stuck, or while a guarded operation blocks it. A Retry
 /// that went out past those guards could act on a checkout the host no longer has. It also permanently deletes what is
 /// left of the checkout, so it asks what a Trash row's Retry asks (R-KJ5VF). Specified: with `build-box`'s listing
 /// showing `c1` stuck, Retry now closes the panel, opens the question on Cancel and sends nothing; Cancel sends nothing
 /// and returns focus where it was. Confirming a second one sends one trash delete of `["c1"]` on host 2's connection.
-/// Retry now is unavailable while that delete is in flight, and stays so once the host lists `c1` without a failure.
+/// While the delete is in flight, keep the failure visible beside progress so it can't be mistaken for a
+/// fresh refusal. Acceptance alone keeps progress up until the host lists `c1` without a failure or removal.
 #[gpui::test]
 fn retry_now_follows_the_trashs_guards(cx: &mut TestAppContext) {
     let (mut fake, cx) = open(cx, &[notice(1, 2, "c1", 10, false, false)]);
@@ -1326,14 +1383,40 @@ fn retry_now_follows_the_trashs_guards(cx: &mut TestAppContext) {
         disabled(cx, retry),
         "unavailable while the delete is in flight"
     );
+    assert!(!disabled(cx, "rail-notice-open-trash-1"));
+    assert_eq!(
+        test_support::label(cx, "rail-notice-1-progress").as_deref(),
+        Some("Retrying…")
+    );
+    assert_eq!(
+        test_support::label(cx, retry).as_deref(),
+        Some("Retrying cleanup of c1-20261113T174055Z")
+    );
+    let text = painted(&frame(cx)).join(" ");
+    assert!(text.contains("Permission denied"), "{text}");
+    assert_eq!(text.matches("Retrying…").count(), 2, "{text}");
+    assert!(!text.contains("You can also retry now"), "{text}");
+    let center = test_support::center(cx, retry);
+    cx.simulate_mouse_move(center, None, Modifiers::none());
+    test_support::advance(cx, crate::layers::HOVER_DELAY);
+    let help = cx
+        .update(|window, cx| crate::layers::shown_tooltip(window, cx))
+        .unwrap();
+    assert_eq!(help.text.as_ref(), "Retrying cleanup for this checkout.");
     fake.reply(
         deletes[0].id,
         200,
         Some(json!({ "removed": ["c1"], "issues": [] })),
     );
     test_support::settle(cx);
+    assert_eq!(
+        test_support::label(cx, "rail-notice-1-progress").as_deref(),
+        Some("Retrying…")
+    );
     answer_trash(&mut fake, cx, false);
     assert!(disabled(cx, retry), "the listing no longer shows c1 stuck");
+    assert_eq!(test_support::label(cx, "rail-notice-1-progress"), None);
+    assert_eq!(test_support::label(cx, retry).as_deref(), Some("Retry now"));
 }
 
 /// R-2805S: the question Retry now asks goes with the checkout it names, as the Trash dialog's does. Left up, it could

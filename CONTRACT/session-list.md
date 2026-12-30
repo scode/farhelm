@@ -304,8 +304,8 @@ sessions-lifecycle, and the main pane in session-view.
   truncated", which means only that the cap was hit.
 - R-BC26T: No pagination, cursors, streaming, incremental listing or per-order server-side indexing at any layer;
   holding the whole fleet in memory is fine.
-- R-EQ5F2: A fleet that outgrows the cap is out of scope; the count's warning and a bell notice asking for feedback are
-  the whole answer (accepted).
+- R-EQ5F2: A fleet that outgrows the cap is out of scope; the count's warning and a bell notice that says how to see
+  hidden sessions and asks for feedback are the whole answer (accepted).
 
 ## Rules
 
@@ -1448,7 +1448,8 @@ enforced_by: review
 ### R-EQ5F2: Beyond the cap
 
 A fleet that outgrows the cap is outside what this product is built for and sees a truncated list; no further handling
-is planned. The notice in the navigation rail's bell explains which list was cut and asks for feedback.
+is planned. The notice in the navigation rail's bell explains which list was cut and how to see hidden sessions again,
+and asks for feedback (R-B3WX3).
 
 Accepted: the fleet this product is for is tens of sessions across a few hosts, not thousands, and the design assumes
 that scale outright.

@@ -56,7 +56,7 @@ pub(crate) mod listing;
 #[cfg(test)]
 pub(crate) mod tests;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::f32::consts::PI;
 use std::rc::Rc;
 use std::time::Duration;
@@ -215,6 +215,10 @@ struct Before {
 struct Kept {
     /// Each connected host's trash, by registry id.
     hosts: HashMap<i64, HostTrash>,
+    /// The trash key tells us which host is busy, but only these checkouts should say
+    /// “Retrying…”. Keep them across listing refreshes until that host's reply arrives.
+    /// A session reset drops both the operation's callback and this map.
+    in_flight_ids: HashMap<i64, HashSet<String>>,
     /// Each host's cleanup outcomes the dialog keeps showing, by registry id. Kept across disconnection and a failed
     /// registry read; dropped once a successful registry read no longer lists the host, and otherwise as later reports
     /// and listings settle them (R-4D4AN, [`listing::record_outcome`], [`listing::settle_unconfirmed`]).
@@ -485,6 +489,10 @@ impl TrashButton {
                     pending: state.is_none_or(|state| state.loading || state.listing.is_none()),
                     removing: state.is_some_and(|state| state.removing),
                     deleting: in_flight(&OpKey::trash(&key)).is_some(),
+                    in_flight_ids: kept
+                        .and_then(|kept| kept.in_flight_ids.get(&view.id))
+                        .cloned()
+                        .unwrap_or_default(),
                     notice_error: state.and_then(|state| state.notice_error.clone()),
                     notices: kept
                         .and_then(|kept| kept.notices.get(&view.id))
@@ -742,16 +750,20 @@ impl TrashButton {
                 .and_then(|entry| entry.listing.as_ref()?.as_ref().ok())
                 .cloned(),
         };
+        let sent = target.clone();
         let started = operations.update(cx, |operations, cx| {
             operations.start(&key, command, cx, move |settled, cx| {
-                let _ = button.update(cx, |button, cx| {
-                    button.deleted(&target, &before, settled, cx)
-                });
+                let _ = button.update(cx, |button, cx| button.deleted(&sent, &before, settled, cx));
             })
         });
         if let Err(not_started) = started {
             tracing::debug!(?not_started, "trash delete not sent");
+            return;
         }
+        self.current
+            .current(cx)
+            .in_flight_ids
+            .insert(target.host, target.ids.into_iter().collect());
     }
 
     /// A delete reply can mark the listing being shown while a refresh is pending. A successful refresh issued after
@@ -792,6 +804,7 @@ impl TrashButton {
                 .is_some()
         });
         let kept = self.current.current(cx);
+        kept.in_flight_ids.remove(&target.host);
         let read_since = kept
             .hosts
             .get(&target.host)
