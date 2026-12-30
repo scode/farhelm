@@ -5,7 +5,7 @@
 - [Agent commands](#agent-commands) (1)
 - [Agent setup and restart](#agent-setup-and-restart) (5)
 - [Checkouts and trash](#checkouts-and-trash) (6)
-- [Containers and sandboxes](#containers-and-sandboxes) (16)
+- [Containers and sandboxes](#containers-and-sandboxes) (14)
 - [Conversations and agent activity](#conversations-and-agent-activity) (11)
 - [Credentials and sign-in](#credentials-and-sign-in) (2)
 - [Dictation](#dictation) (1)
@@ -82,14 +82,6 @@
 - [`recipe-delete-names-host-by-number.md`](recipe-delete-names-host-by-number.md) — When a recipe cannot be deleted,
   the error names a container host by an internal number and says to delete 'their containers' without saying which
   ones.
-
-- [`unsuitable-base-image-fails-unclearly.md`](unsuitable-base-image-fails-unclearly.md) — A recipe on an ordinary
-  container image, which usually has no systemd, fails with a raw Podman start error, and other missing requirements are
-  described as 'the sandbox's'.
-
-- [`container-host-check-omits-fix.md`](container-host-check-omits-fix.md) — Reasons such as 'Podman is not rootless'
-  and 'Podman requires cgroup v2' state a fact and give no next step, and 'could not find Podman' appears even when
-  Podman works in the user's own shell.
 
 - [`container-host-sign-in-not-mentioned.md`](container-host-sign-in-not-mentioned.md) — When a container host is
   waiting for the user to sign in, Settings, Containers and the launcher show a connection error from the Podman check

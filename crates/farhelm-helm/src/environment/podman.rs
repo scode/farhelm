@@ -707,7 +707,23 @@ impl Podman {
         }
         let output = self.scoped_output(place, name, args, None).await?.value;
         if output.code != Some(0) {
-            let reason = command_failure("the container could not start", &output);
+            // VERIFY_PLACE_AND_EXEC refuses with 125 (R-R73TB) and
+            // accept_verified rejects a missing proof before we get here.
+            // SSH loss gives 255. A missing systemd-run would name itself
+            // (and it already passed PodmanPlaces::fresh). podman-run(1)
+            // uses 125 for its own errors, 126 for an entrypoint it cannot
+            // invoke and 127 for one it cannot find. Require stderr to name
+            // our entrypoint too. Bootstrap starts /bin/sh instead.
+            let diagnosis = if !bootstrap
+                && output.code == Some(127)
+                && output.signal.is_none()
+                && output.stderr.contains("/sbin/init")
+            {
+                "This image does not contain systemd (/sbin/init was not found). Choose an image that boots systemd. Podman could not start the container"
+            } else {
+                "the container could not start"
+            };
+            let reason = command_failure(diagnosis, &output);
             return Err(if definite_refusal(&output) {
                 anyhow::anyhow!(CreateRefused { reason })
             } else {

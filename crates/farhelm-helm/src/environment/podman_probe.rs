@@ -2453,7 +2453,20 @@ async fn run_within(
     reason: &'static str,
     timeout: Duration,
 ) -> anyhow::Result<Observation<String>> {
-    let observation = prerequisite(commands, route, argv, reason, timeout).await?;
+    run_with_remedy(commands, route, argv, reason, timeout, None).await
+}
+
+/// A check can suggest a fix when a failed exit identifies the missing
+/// prerequisite. A failed login or an unreadable answer tells us less.
+async fn run_with_remedy(
+    commands: &dyn PlaceCommands,
+    route: &BaseRoute,
+    argv: &[impl AsRef<str>],
+    reason: &'static str,
+    timeout: Duration,
+    remedy: Option<&'static str>,
+) -> anyhow::Result<Observation<String>> {
+    let observation = prerequisite(commands, route, argv, reason, timeout, remedy).await?;
     let evidence = observation.evidence.clone();
     let value = observation.validate_answer(true, |output| {
         String::from_utf8(output.stdout).map_err(|_| anyhow::anyhow!(reason))
@@ -2469,6 +2482,7 @@ async fn prerequisite(
     argv: &[impl AsRef<str>],
     reason: &'static str,
     timeout: Duration,
+    remedy: Option<&str>,
 ) -> anyhow::Result<Observation<CommandResult>> {
     let argv = argv
         .iter()
@@ -2503,10 +2517,15 @@ async fn prerequisite(
         let command = observation.evidence.unwrap_or_else(|| {
             CommandFailure::reason("Checking the container host", false, &inline)
         });
-        return Err(command
-            .with_inline(inline)
-            .with_message(reason.to_owned())
-            .into());
+        // SSH can exit 255 without running the command. A signal or a
+        // missing exit status likewise says nothing about the prerequisite.
+        let (public, inline) = match (observation.value.code, observation.value.signal, remedy) {
+            (Some(code), None, Some(fix)) if code != 255 => {
+                (format!("{reason}. {fix}"), format!("{inline} — {fix}"))
+            }
+            _ => (reason.to_owned(), inline),
+        };
+        return Err(command.with_inline(inline).with_message(public).into());
     }
     Ok(observation)
 }
@@ -2582,6 +2601,7 @@ async fn probe_inner(
         &["uname", "-s"],
         "could not identify the container host's operating system",
         Duration::from_secs(20),
+        None,
     )
     .await?;
     match classify_uname_os(&os.value.stdout) {
@@ -2637,6 +2657,7 @@ async fn probe_inner(
         &["uname", "-m"],
         architecture_error,
         Duration::from_secs(20),
+        None,
     )
     .await?;
     let architecture = architecture.validate(|output| {
@@ -2662,11 +2683,13 @@ async fn probe_inner(
         }
         anyhow::bail!("the container host's architecture is unsupported")
     })?;
-    let path = run(
+    let path = run_with_remedy(
         commands,
         route,
         &["sh", "-c", "command -v podman"],
         "could not find Podman on this host",
+        Duration::from_secs(20),
+        Some("Install Podman 4.9.3 or later and make sure podman is on PATH for non-interactive commands (for example in /usr/bin)."),
     )
     .await?;
     let podman = path.validate(|path| {
@@ -2690,10 +2713,10 @@ async fn probe_inner(
         "Podman could not report its rootless configuration",
     )
     .await?;
-    let version = info.validate(|text| validate_info(&text))?;
+    let version = info.validate(|text| validate_info(&text, route))?;
     let proxy = read_proxy(commands, route, None).await?;
     let unit = format!("farhelm-env-probe-{}.scope", uuid::Uuid::new_v4().simple());
-    let scope = run(
+    let scope = run_with_remedy(
         commands,
         route,
         &[
@@ -2708,6 +2731,8 @@ async fn probe_inner(
             "true",
         ],
         "the container host cannot run a systemd user scope",
+        Duration::from_secs(20),
+        Some("Make sure this account has a running systemd user session."),
     )
     .await;
     // This nonce belongs only to this attempt. Stop is safe after a normal
@@ -2892,21 +2917,28 @@ async fn read_proxy(
 /// Reject unknown configuration instead of inferring rootless/systemd from a
 /// successful Podman invocation. The existing semantic-version parser also
 /// handles build metadata without letting a 4.9.3 prerelease pass the floor.
-fn validate_info(text: &str) -> anyhow::Result<String> {
+fn validate_info(text: &str, route: &BaseRoute) -> anyhow::Result<String> {
     let info: serde_json::Value = serde_json::from_str(text)
         .map_err(|_| anyhow::anyhow!("Podman returned unreadable configuration"))?;
     let host = &info["host"];
     anyhow::ensure!(
         host["security"]["rootless"].as_bool() == Some(true),
-        "Podman is not rootless"
+        "Podman is not rootless. {}",
+        match route {
+            BaseRoute::Ssh { .. } => "Add this host with a non-root account instead.",
+            BaseRoute::Local => "Run Farhelm under a non-root account instead.",
+        }
     );
     anyhow::ensure!(
         host["cgroupVersion"].as_str() == Some("v2"),
-        "Podman requires cgroup v2"
+        "Podman requires cgroup v2. Enable unified cgroup v2 on this Linux host and reboot."
     );
+    // Podman can fall back to cgroupfs when the user manager isn't
+    // running. This check precedes the scope probe, so the user may
+    // never see systemd-run's own diagnosis.
     anyhow::ensure!(
         host["cgroupManager"].as_str() == Some("systemd"),
-        "Podman requires the systemd cgroup manager"
+        "Podman requires the systemd cgroup manager. Make sure this account has a running systemd user session and that containers.conf does not set cgroup_manager to another value."
     );
     let version = info["version"]["Version"]
         .as_str()
@@ -2915,7 +2947,7 @@ fn validate_info(text: &str) -> anyhow::Result<String> {
         .map_err(|_| anyhow::anyhow!("Podman reported an unreadable version"))?;
     anyhow::ensure!(
         parsed >= semver::Version::new(4, 9, 3),
-        "Podman {version} is too old; version 4.9.3 or later is required"
+        "Podman {version} is too old. Upgrade to version 4.9.3 or later on this host."
     );
     Ok(version.to_string())
 }
@@ -4053,7 +4085,7 @@ pub(super) mod tests {
             value: String::from_utf8(output.stdout).unwrap(),
         };
         let error = observation
-            .validate(|text| validate_info(&text))
+            .validate(|text| validate_info(&text, &BaseRoute::Local))
             .unwrap_err();
         let detail = error.downcast_ref::<CommandFailure>().unwrap().detail();
         assert!(detail.contains("podman info --format=json"));
@@ -4076,7 +4108,9 @@ pub(super) mod tests {
         )
         .await
         .unwrap();
-        let error = result.validate(|text| validate_info(&text)).unwrap_err();
+        let error = result
+            .validate(|text| validate_info(&text, &BaseRoute::Local))
+            .unwrap_err();
         assert_eq!(
             error.to_string(),
             "Podman returned unreadable configuration"
@@ -4772,36 +4806,166 @@ pub(super) mod tests {
         }
     }
 
-    /// The oldest supported Podman must pass, and each missing prerequisite
-    /// must identify the actual refused feature without needing a real host.
+    /// Fail one prerequisite in an otherwise successful probe. Returning
+    /// a plain error models the timeout path, where there is no exit to
+    /// interpret. The text-only fake can't supply a nonzero exit or signal.
+    struct FailedPrerequisite {
+        script: Arc<FakeCommands>,
+        program: &'static str,
+        /// A timeout gives no reply. A stopped command does reply, but
+        /// its exit code and signal can both be absent.
+        exit: Option<(Option<i32>, Option<i32>)>,
+    }
+
+    #[async_trait::async_trait]
+    impl PlaceCommands for FailedPrerequisite {
+        async fn run(&self, route: &BaseRoute, argv: &[String]) -> anyhow::Result<String> {
+            self.script.run(route, argv).await
+        }
+
+        async fn observe(
+            &self,
+            route: &BaseRoute,
+            argv: &[String],
+            timeout: Duration,
+            check: Check,
+            proof: Option<&str>,
+        ) -> anyhow::Result<Observation<CommandResult>> {
+            let mut answer = self
+                .script
+                .observe(route, argv, timeout, check, proof)
+                .await?;
+            if argv[0] == self.program {
+                if self.program == "sh" {
+                    assert_eq!(argv[2], "command -v podman");
+                } else {
+                    assert_eq!(argv[1], "--user");
+                }
+                let Some((code, signal)) = self.exit else {
+                    anyhow::bail!("command timed out");
+                };
+                answer.value = CommandResult {
+                    code,
+                    signal,
+                    stdout: b"private".to_vec(),
+                    stderr: "access\ndenied".into(),
+                };
+            }
+            Ok(answer)
+        }
+    }
+
+    /// A transport failure at the Podman lookup or scope check doesn't
+    /// tell us to install anything. When the command does fail, both
+    /// audiences get the remedy but only the local one gets stderr.
+    #[farhelm_testtrace::test]
+    async fn only_a_failed_prerequisite_exit_gets_setup_advice() {
+        for (program, reason, remedy) in [
+            (
+                "sh",
+                "could not find Podman on this host",
+                "Install Podman 4.9.3 or later and make sure podman is on PATH for non-interactive commands (for example in /usr/bin).",
+            ),
+            (
+                "systemd-run",
+                "the container host cannot run a systemd user scope",
+                "Make sure this account has a running systemd user session.",
+            ),
+        ] {
+            for (exit, detail, advise) in [
+                (
+                    Some((Some(1), None)),
+                    "(exit status 1): access denied",
+                    true,
+                ),
+                (
+                    Some((Some(255), None)),
+                    "(exit status 255): access denied",
+                    false,
+                ),
+                (
+                    Some((None, Some(9))),
+                    "(terminated by signal 9): access denied",
+                    false,
+                ),
+                (
+                    Some((None, None)),
+                    "(Farhelm stopped the command): access denied",
+                    false,
+                ),
+                (None, "— command timed out", false),
+            ] {
+                let commands = FailedPrerequisite {
+                    script: scripted_places(&[TEST_PLACE_IDENTITY]),
+                    program,
+                    exit,
+                };
+                let error = probe_inner(&commands, &ssh_place()).await.err().unwrap();
+                let command = error.downcast_ref::<CommandFailure>().unwrap();
+                let inline = format!("{reason} {detail}");
+                if advise {
+                    assert_eq!(error.to_string(), format!("{reason}. {remedy}"));
+                    assert_eq!(command.inline().unwrap(), format!("{inline} — {remedy}"));
+                } else {
+                    assert_eq!(error.to_string(), reason);
+                    assert_eq!(command.inline().unwrap(), inline);
+                }
+            }
+        }
+    }
+
+    /// Check the minimum supported version as well as each correction.
+    /// A rootful SSH host needs a different login. Changing the user
+    /// running Farhelm locally would leave that login untouched.
     #[farhelm_testtrace::test]
     fn podman_info_requires_version_rootless_and_systemd_cgroup_v2() {
         let info = serde_json::json!({
             "version": {"Version": "4.9.3"},
             "host": {"security": {"rootless": true}, "cgroupVersion": "v2", "cgroupManager": "systemd"}
         });
-        assert_eq!(validate_info(&info.to_string()).unwrap(), "4.9.3");
-        for (pointer, value, reason) in [
+        assert_eq!(
+            validate_info(&info.to_string(), &BaseRoute::Local).unwrap(),
+            "4.9.3"
+        );
+        for (pointer, value, route, reason) in [
             (
                 "/host/security/rootless",
                 serde_json::json!(false),
-                "not rootless",
+                BaseRoute::Local,
+                "Podman is not rootless. Run Farhelm under a non-root account instead.",
             ),
-            ("/host/cgroupVersion", serde_json::json!("v1"), "cgroup v2"),
+            (
+                "/host/security/rootless",
+                serde_json::json!(false),
+                ssh_place(),
+                "Podman is not rootless. Add this host with a non-root account instead.",
+            ),
+            (
+                "/host/cgroupVersion",
+                serde_json::json!("v1"),
+                BaseRoute::Local,
+                "Podman requires cgroup v2. Enable unified cgroup v2 on this Linux host and reboot.",
+            ),
             (
                 "/host/cgroupManager",
                 serde_json::json!("cgroupfs"),
-                "systemd",
+                BaseRoute::Local,
+                "Podman requires the systemd cgroup manager. Make sure this account has a running systemd user session and that containers.conf does not set cgroup_manager to another value.",
             ),
-            ("/version/Version", serde_json::json!("4.9.2"), "too old"),
+            (
+                "/version/Version",
+                serde_json::json!("4.9.2"),
+                BaseRoute::Local,
+                "Podman 4.9.2 is too old. Upgrade to version 4.9.3 or later on this host.",
+            ),
         ] {
             let mut invalid = info.clone();
             *invalid.pointer_mut(pointer).unwrap() = value;
-            assert!(
-                validate_info(&invalid.to_string())
+            assert_eq!(
+                validate_info(&invalid.to_string(), &route)
                     .unwrap_err()
-                    .to_string()
-                    .contains(reason)
+                    .to_string(),
+                reason
             );
         }
     }

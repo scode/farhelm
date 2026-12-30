@@ -52,6 +52,24 @@ fn prelude(step: &str) -> String {
     )
 }
 
+/// The same checks run in both kinds of builder. Only the name in
+/// their error messages depends on where the script runs.
+#[derive(Clone, Copy)]
+pub(crate) enum ReadinessSubject {
+    Sandbox,
+    Container,
+}
+
+impl ReadinessSubject {
+    /// Only these fixed words are inserted directly into shell source.
+    fn noun(self) -> &'static str {
+        match self {
+            Self::Sandbox => "sandbox",
+            Self::Container => "container",
+        }
+    }
+}
+
 /// Refuse the first missing base requirement before any installation runs.
 ///
 /// Every base needs systemd as PID 1, passwordless sudo, Ubuntu or Debian with
@@ -70,8 +88,8 @@ fn prelude(step: &str) -> String {
 /// `--wait`: right after boot `systemctl` cannot reach the manager yet and
 /// answers nothing at once, `--wait` included (seen on a fresh
 /// `tensorlake/ubuntu-systemd` builder, 2026-11-03).
-pub(crate) fn ready() -> String {
-    readiness_script("/proc/1/comm", "/etc/os-release")
+pub(crate) fn ready(subject: ReadinessSubject) -> String {
+    readiness_script("/proc/1/comm", "/etc/os-release", subject)
 }
 
 /// Wait for the login user's boot-started manager without repairing the image.
@@ -99,9 +117,9 @@ exit 5
 /// os-release is data: read only exact ID assignments, never source commands or
 /// let its other fields change PATH. Standard quoted and unquoted IDs work;
 /// derivatives and malformed IDs fail the same declared OS requirement.
-fn readiness_script(pid1: &str, os_release: &str) -> String {
+fn readiness_script(pid1: &str, os_release: &str, subject: ReadinessSubject) -> String {
     let script = "pid1=$(cat __PID1__ 2>/dev/null)\n\
-     [ \"$pid1\" = systemd ] || { echo \"the sandbox's init process is ${pid1:-unknown}, not systemd\" >&2; exit 1; }\n\
+     [ \"$pid1\" = systemd ] || { echo \"the __SUBJECT__'s init process is ${pid1:-unknown}, not systemd\" >&2; exit 1; }\n\
      tries=0\n\
      while :; do\n\
      state=$(systemctl is-system-running 2>/dev/null)\n\
@@ -110,7 +128,7 @@ fn readiness_script(pid1: &str, os_release: &str) -> String {
      [ \"$tries\" -lt 90 ] || { echo \"systemd did not finish starting (${state:-no answer})\" >&2; exit 1; }\n\
      sleep 2\n\
      done\n\
-     sudo -n true 2>/dev/null || { echo \"the sandbox user cannot use sudo without a password\" >&2; exit 1; }\n\
+     sudo -n true 2>/dev/null || { echo \"the __SUBJECT__ user cannot use sudo without a password\" >&2; exit 1; }\n\
      ID=\n\
      if [ -r __OS_RELEASE__ ]; then\n\
      while IFS= read -r line || [ -n \"$line\" ]; do\n\
@@ -121,9 +139,9 @@ fn readiness_script(pid1: &str, os_release: &str) -> String {
      command -v apt-get >/dev/null 2>&1 || { echo \"the base is missing apt (apt-get)\" >&2; exit 1; }\n\
      for tool in bash curl git; do\n\
      command -v \"$tool\" >/dev/null 2>&1 || { echo \"the base is missing $tool\" >&2; exit 1; }\n\
-     done\n"
-        .to_string();
+     done\n";
     script
+        .replace("__SUBJECT__", subject.noun())
         .replace("__PID1__", &shell_quote(pid1))
         .replace("__OS_RELEASE__", &shell_quote(os_release))
 }
@@ -238,7 +256,11 @@ mod tests {
     /// its PATH separate avoids changing the test process environment; a missing
     /// tool also hides later tools to expose incorrect refusal ordering.
     #[cfg(unix)]
-    fn run_readiness(missing: usize, os_release_text: Option<&str>) -> std::process::Output {
+    fn run_readiness(
+        missing: usize,
+        os_release_text: Option<&str>,
+        subject: ReadinessSubject,
+    ) -> std::process::Output {
         use std::os::unix::fs::PermissionsExt as _;
         let dir = tempfile::tempdir().unwrap();
         let pid1 = dir.path().join("pid1");
@@ -272,13 +294,43 @@ mod tests {
             std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
             std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
         }
-        let script = readiness_script(pid1.to_str().unwrap(), os_release.to_str().unwrap());
+        let script = readiness_script(
+            pid1.to_str().unwrap(),
+            os_release.to_str().unwrap(),
+            subject,
+        );
         std::process::Command::new("/bin/sh")
             .args(["-c", &script])
             .env_clear()
             .env("PATH", &bin)
             .output()
             .unwrap()
+    }
+
+    /// A container build has no sandbox. Check the actual shell output
+    /// for both early refusals so each names the right kind of builder.
+    #[cfg(unix)]
+    #[farhelm_testtrace::test]
+    fn readiness_names_the_container_or_sandbox_that_failed() {
+        for (subject, noun) in [
+            (ReadinessSubject::Container, "container"),
+            (ReadinessSubject::Sandbox, "sandbox"),
+        ] {
+            for (missing, reason) in [
+                (
+                    0,
+                    format!("the {noun}'s init process is other-init, not systemd"),
+                ),
+                (
+                    1,
+                    format!("the {noun} user cannot use sudo without a password"),
+                ),
+            ] {
+                let output = run_readiness(missing, Some("ID=debian"), subject);
+                assert_eq!(output.status.code(), Some(1));
+                assert_eq!(String::from_utf8(output.stderr).unwrap().trim(), reason);
+            }
+        }
     }
 
     /// Execute the production requirement checks with an isolated child PATH.
@@ -295,7 +347,7 @@ mod tests {
             } else {
                 "ID=debian"
             };
-            let output = run_readiness(missing, Some(os));
+            let output = run_readiness(missing, Some(os), ReadinessSubject::Sandbox);
             let message = String::from_utf8(output.stderr).unwrap();
             if missing >= 7 {
                 assert!(output.status.success(), "{message}");
@@ -333,7 +385,7 @@ mod tests {
             (Some("not valid shell syntax (\n"), false),
             (None, false),
         ] {
-            let output = run_readiness(9, text);
+            let output = run_readiness(9, text, ReadinessSubject::Sandbox);
             let message = String::from_utf8(output.stderr).unwrap();
             assert_eq!(output.status.success(), accepted, "{text:?}: {message}");
             assert!(
@@ -378,7 +430,8 @@ mod tests {
             (&claude_code(), Some("claude")),
             (&codex(), Some("codex")),
             (&prepare(), Some("prepare")),
-            (&ready(), None),
+            (&ready(ReadinessSubject::Sandbox), None),
+            (&ready(ReadinessSubject::Container), None),
         ] {
             parses(script);
             if let Some(step) = log {
@@ -677,7 +730,7 @@ if program == 'dpkg':
     /// and to anything keyed on it.
     #[farhelm_testtrace::test]
     fn readiness_requires_systemd_and_preparation_empties_the_machine_id() {
-        let ready = ready();
+        let ready = ready(ReadinessSubject::Sandbox);
         assert!(ready.contains("[ \"$pid1\" = systemd ] ||"));
         assert!(ready.contains("state=$(systemctl is-system-running 2>/dev/null)"));
         assert!(ready.contains("case \"$state\" in running|degraded) break;; esac"));

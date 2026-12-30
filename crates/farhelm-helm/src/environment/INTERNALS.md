@@ -193,7 +193,8 @@ apply to that provider. Holding a host's actor during removal and the in-memory 
   quote a control-escaped excerpt of that stdout, stopping at the first NUL and applying the same masking and challenge
   scrubbing before the 128-byte cut. See detail for short passwords, transformed credentials and an `@` in a proxy URL's
   path. The proxy-directory read during image capture omits status and both streams. A missing login user is reported by
-  name instead of status.
+  name instead of status. When a run with `--entrypoint /sbin/init` exits 127 and stderr names `/sbin/init`, name
+  missing systemd before the status and stderr.
 - R-QXJ36: Image helpers never write the boot `environment.d` file, and every capture removes it first, refusing the
   capture if removal fails.
 - R-G3FTE: A prepared image built on an older release's software image still carries that image's proxy file,
@@ -755,6 +756,7 @@ enforced_by: review
 ### R-N5E9X: Readiness checks
 
 enforced_by:
+test:crates/farhelm-helm/src/tensorlake/build_script.rs::readiness_names_the_container_or_sandbox_that_failed,
 test:crates/farhelm-helm/src/tensorlake/build_script.rs::readiness_requires_systemd_and_preparation_empties_the_machine_id
 
 ### R-X7F83: `--systemd=always` on every run
@@ -773,7 +775,9 @@ test:crates/farhelm-helm/src/provisioning/tensorlake_backend.rs::snapshot_cleanu
 
 ### R-QZZZ4: Custom container images
 
-enforced_by: review
+enforced_by:
+test:crates/farhelm-helm/src/environment/podman/tests.rs::missing_init_reports_systemd_and_settles_only_an_absent_helper,
+review
 
 ### R-T55K8: Unpinned choices
 
@@ -802,9 +806,12 @@ the status and stderr, with the exceptions in R-6ECXQ. Failures to verify the pl
 output and manager-environment reads keep their own fixed explanation, with or without the step's name before it. The
 proxy-directory read during image capture shows neither its status nor either stream. When the login lookup finds no
 such account (`getent` exits 2 without a signal and both streams are empty), the message names the missing account
-instead of the status.
+instead of the status. When starting a container with `--entrypoint /sbin/init` fails with exit status 127 and stderr
+naming `/sbin/init`, the message names missing systemd before the status and stderr.
 
-enforced_by: test:podman_probe.rs::failed_probe_and_place_command_quote_only_status_and_stderr,
+enforced_by:
+test:crates/farhelm-helm/src/environment/podman/tests.rs::missing_init_reports_systemd_and_settles_only_an_absent_helper,
+test:podman_probe.rs::failed_probe_and_place_command_quote_only_status_and_stderr,
 test:podman_probe.rs::even_a_noisy_manager_read_keeps_both_streams_private,
 test:podman/tests.rs::a_noisy_proxy_directory_read_keeps_only_the_startup_advice,
 test:podman_probe.rs::a_greeting_is_scrubbed_before_it_is_cut,

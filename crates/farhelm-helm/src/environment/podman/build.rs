@@ -13,6 +13,7 @@
 use super::*;
 use crate::environment::podman_probe::failure_part;
 use crate::environment::recipes::{PodmanRecipeState, UnconfirmedImageCapture};
+use crate::tensorlake::build_script::ReadinessSubject;
 
 #[cfg(test)]
 #[path = "tests.rs"]
@@ -298,7 +299,7 @@ impl Podman {
             target,
             &id,
             user.clone(),
-            &crate::tensorlake::build_script::ready(),
+            &crate::tensorlake::build_script::ready(ReadinessSubject::Container),
             Duration::from_secs(240),
         )
         .await?;
