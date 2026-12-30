@@ -81,7 +81,8 @@ the mac-bundle-layout shared contract; the user-visible install is the install-l
 **The locked install**
 
 - R-C9Q55: An install's locked work is done by the release's own `farhelm internal install`; `install.sh` stages files,
-  writes nothing inside the app, and reads a result file.
+  writes nothing inside the app, and reads result files that keep working when the script and `farhelm` come from
+  different releases (format in detail).
 - R-B7QRR: The installation lock is an exclusive `flock` on `~/Applications`, held exactly while working and released by
   the kernel on exit; a never-deleted lock file stands in where needed.
 - R-5GHFY: A busy installation lock refuses after a five-second wait; nothing ever tells the user to delete it.
@@ -248,9 +249,15 @@ test:crates/farhelm-supervisor/src/service/core.rs::a_tab_starts_its_helper_thro
 An install's locked work is done by the release's own `farhelm`, which `install.sh` runs as `farhelm internal install`
 once it has downloaded, checked and staged the release (its two programs, the icon, and the forwarder and Info.plist
 texts the script writes). The script writes nothing inside the app and reads the outcome from an `install-result` or
-`install-failure` file the command leaves in its staging folder.
+`install-failure` file the command leaves in its staging folder. Either side can be the older one, since a published
+script can install a newer prerelease. The first line of `install-result` therefore stays exactly `installed` or
+`updated`, with notes after it. Finer detail goes in the separate optional `install-previous` file (holding the
+previously installed version when the existing installation was complete and, for a same-version run, its `farhelm` was
+intact), which older scripts ignore, and a script that finds no recognized value there uses `install-result` alone.
 
-enforced_by: review
+enforced_by: test:scripts/test-install-sh.sh::same-release preserves updated marker,
+test:scripts/test-install-sh.sh::new-release preserves updated marker, test:scripts/test-install-sh.sh::unknown previous
+version reports plain update, review
 
 ### R-B7QRR: The installation lock
 

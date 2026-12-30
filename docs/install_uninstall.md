@@ -48,7 +48,8 @@ older than 0.39.0 from it, then update normally. Otherwise stop local sessions a
 Update's refusal explains. Uninstall keeps your data on disk, but reinstalling does not promise that the new release can
 use every feature's older data. If your release has no uninstall command, follow the manual fallback under
 [Uninstalling](#uninstalling). Development builds and versions Farhelm cannot parse are not treated as below the floor.
-Updates from supported versions preserve user data.
+Updates from supported versions preserve user data. Running the installer again for the same version refreshes the
+installed files.
 
 Farhelm also keeps itself up to date. Shortly after it starts, and about once a day after that, the app checks
 get.farhelm.io for the latest stable release (never a prerelease). When that release is newer than the installed

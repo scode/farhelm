@@ -1229,7 +1229,8 @@ EOF
     # stopped, prunes old versions nothing still runs from, and places the
     # Terminal link (farhelm_supervisor::installation::install). This script
     # writes nothing inside the app; it stages what that program installs,
-    # hands over, and reads the outcome from two files it leaves behind.
+    # hands over, and reads the result or failure file. Newer binaries
+    # may also leave the previous version in a separate file.
     (umask 022; mkdir -p "$app_parent") || { error 'creating %s failed\n' "$app_parent"; exit 1; }
 
     # The record names the Terminal link this installation owns, by the
@@ -1309,6 +1310,15 @@ EOF
     if [ "$(sed -n 1p "$STAGING_DIR/install-result")" = updated ]; then
       updated_installation=1
     fi
+    # Old binaries provide only install-result. Count lines before shell
+    # substitution strips trailing newlines, including extra blank lines.
+    previous=
+    if [ "$updated_installation" -eq 1 ] && [ -f "$STAGING_DIR/install-previous" ]; then
+      candidate=$(awk 'NR == 1 { value = $0 } END { if (NR == 1) print value }' "$STAGING_DIR/install-previous" 2>/dev/null) || candidate=
+      if [ "$candidate" = 0.0.0-unreleased ] || normalize_version "$candidate" >/dev/null; then
+        previous=${candidate#v}
+      fi
+    fi
     KEPT_NOTES=$(sed '1d' "$STAGING_DIR/install-result")
 
     # Spotlight and Launch Services keep showing the old version until the
@@ -1328,8 +1338,17 @@ EOF
     # the location advice with those instructions so it reaches returning
     # users too, even though only new users get the feedback invitation.
     if [ "$updated_installation" -eq 1 ]; then
-      printf '✅ %sFarhelm %s is ready.%s\n' "$OUT_GREEN" "$VERSION_NUM" "$OUT_RESET"
-      printf '\n   Quit and reopen Farhelm to finish updating. Your sessions keep running.\n'
+      if [ "$previous" = "$VERSION_NUM" ]; then
+        printf '✅ %sFarhelm %s was already installed. The installer refreshed its files.%s\n' "$OUT_GREEN" "$VERSION_NUM" "$OUT_RESET"
+        printf '\n   If Farhelm is open and still shows an older version, quit and reopen it. Your sessions keep running.\n'
+      else
+        if [ -n "$previous" ]; then
+          printf '✅ %sFarhelm %s is ready (was %s).%s\n' "$OUT_GREEN" "$VERSION_NUM" "$previous" "$OUT_RESET"
+        else
+          printf '✅ %sFarhelm %s is ready.%s\n' "$OUT_GREEN" "$VERSION_NUM" "$OUT_RESET"
+        fi
+        printf '\n   If Farhelm is open, quit and reopen it to finish updating. Your sessions keep running.\n'
+      fi
     else
       printf '✅ %sFarhelm %s is installed.%s\n' "$OUT_GREEN" "$VERSION_NUM" "$OUT_RESET"
       printf '\n   Open Farhelm from Spotlight or ~/Applications.\n'

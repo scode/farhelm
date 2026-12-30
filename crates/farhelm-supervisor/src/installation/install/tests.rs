@@ -152,6 +152,7 @@ fn a_fresh_install_builds_the_app_with_a_new_installation_id() {
         done,
         Installed {
             updated: false,
+            previous: None,
             notes: vec![]
         }
     );
@@ -288,8 +289,15 @@ fn fresh_and_supported_or_unknown_sources_can_install() {
             source,
             "premise: {source}"
         );
-        install_with_floor(&home.request("1.3.0"), "1.2.0", &mut |_| Ok(()))
+        let done = install_with_floor(&home.request("1.3.0"), "1.2.0", &mut |_| Ok(()))
             .unwrap_or_else(|error| panic!("{source:?} should update: {error:?}"));
+        // A source may pass the upgrade floor without being a release
+        // folder name that the installer can quote in its report.
+        let expected = match source {
+            "unknown" | "" | "1.2.0+build" => None,
+            _ => Some(source),
+        };
+        assert_eq!(done.previous.as_deref(), expected, "{source:?}");
         assert_eq!(home.read("Contents/Versions/installed"), "1.3.0\n");
         assert!(home.launchable());
     }
@@ -449,8 +457,21 @@ fn a_migration_refusal_reports_the_foreign_command_already_kept() {
         .expect_err("the changed desktop name refuses migration");
         assert_eq!(inspected, 2);
         assert!(home.launchable());
-        assert!(refusal.message.contains(&desktop.display().to_string()));
-        assert_eq!(refusal.advice.len(), 1);
+        if directory {
+            assert!(refusal.message.contains(&desktop.display().to_string()));
+            assert_eq!(refusal.advice.len(), 1);
+        } else {
+            assert!(refusal.message.contains("Farhelm is installed"));
+            assert!(
+                refusal
+                    .message
+                    .contains("Setting up the farhelm command failed")
+            );
+            let details = refusal.advice.join(" ");
+            assert!(details.contains(&desktop.display().to_string()));
+            assert!(details.contains(&io::Error::from(rustix::io::Errno::NOENT).to_string()));
+            assert!(details.contains("Re-run the installer"));
+        }
         let kept = std::fs::read_dir(&request.bin_dir)
             .unwrap()
             .map(|entry| entry.unwrap().path())
@@ -463,7 +484,11 @@ fn a_migration_refusal_reports_the_foreign_command_already_kept() {
             .expect("the earlier command remains visibly preserved");
         assert_eq!(std::fs::read_to_string(&kept).unwrap(), "foreign command");
         assert!(
-            refusal.advice[0].contains(&kept.file_name().unwrap().to_string_lossy().to_string())
+            refusal
+                .advice
+                .last()
+                .unwrap()
+                .contains(&kept.file_name().unwrap().to_string_lossy().to_string())
         );
         if directory {
             assert_eq!(
@@ -633,10 +658,7 @@ fn an_update_stopped_after_each_step_starts_and_a_rerun_finishes_it() {
                 Ok(())
             }
         };
-        assert!(
-            install(&home.request("1.2.4"), &mut hook).is_err(),
-            "{stop:?}: stopped"
-        );
+        let refusal = install(&home.request("1.2.4"), &mut hook).unwrap_err();
         assert!(
             reached,
             "{stop:?}: the run reached the step it was stopped at"
@@ -653,6 +675,18 @@ fn an_update_stopped_after_each_step_starts_and_a_rerun_finishes_it() {
         let finished = matches!(
             stop,
             Step::RecordComplete | Step::Pruned | Step::LinkChecked | Step::Link
+        );
+        // Only after the version comparison can a failed update promise
+        // that a previously working app still opens.
+        assert_eq!(
+            refusal.message.contains("Farhelm is installed"),
+            finished,
+            "{stop:?}"
+        );
+        assert_eq!(
+            refusal.message.contains("If Farhelm opened before"),
+            !finished && !matches!(stop, Step::RecordInstalling | Step::Repaired),
+            "{stop:?}"
         );
         assert_eq!(
             state == InstallState::Complete,
@@ -680,33 +714,53 @@ fn an_update_stopped_after_each_step_starts_and_a_rerun_finishes_it() {
 
 /// The work follows the app it checked: if the app is moved away mid-run
 /// and something else appears at its place, the update lands in the moved
-/// app and the newcomer is untouched (design, section 3).
+/// app and the newcomer is untouched (design, section 3). Even a late
+/// failure must not direct the user to the newcomer as the installed app.
 #[farhelm_testtrace::test]
 fn the_update_follows_the_app_it_checked_when_finder_moves_it() {
-    let home = Home::new();
-    home.install("1.2.3").unwrap();
-    let moved = home.path().join("Applications/Moved.app");
-    let app = home.app();
-    let mut hook = |at: Step| {
-        if at == Step::RecordInstalling {
-            std::fs::rename(&app, &moved)?;
-            std::fs::create_dir(&app)?;
-            std::fs::write(app.join("newcomer"), b"not Farhelm")?;
+    for stop_after_commit in [false, true] {
+        let home = Home::new();
+        home.install("1.2.3").unwrap();
+        let moved = home.path().join("Applications/Moved.app");
+        let app = home.app();
+        let mut hook = |at: Step| {
+            if at == Step::RecordInstalling {
+                std::fs::rename(&app, &moved)?;
+                std::fs::create_dir(&app)?;
+                std::fs::write(app.join("newcomer"), b"not Farhelm")?;
+            }
+            if stop_after_commit && at == Step::RecordComplete {
+                return Err(io::Error::other("stopped after commit"));
+            }
+            Ok(())
+        };
+        let result = install(&home.request("1.2.4"), &mut hook);
+        if stop_after_commit {
+            // Finder has already given the old path to another app. A failure
+            // can name the requested destination but cannot locate Farhelm there.
+            let refusal = result.unwrap_err();
+            assert!(refusal.message.contains("Farhelm is installed."));
+            assert!(
+                refusal
+                    .message
+                    .contains(&format!("The original destination was {}", app.display()))
+            );
+            assert!(!refusal.message.contains("installed at"));
+        } else {
+            result.expect("the update completes");
         }
-        Ok(())
-    };
-    install(&home.request("1.2.4"), &mut hook).expect("the update completes");
-    assert_eq!(
-        std::fs::read_to_string(moved.join("Contents/Versions/installed")).unwrap(),
-        "1.2.4\n"
-    );
-    assert!(moved.join("Contents/Versions/1.2.4/farhelm").is_file());
-    let newcomer: Vec<_> = std::fs::read_dir(&app).unwrap().collect();
-    assert_eq!(
-        newcomer.len(),
-        1,
-        "the app now at the old place is untouched"
-    );
+        assert_eq!(
+            std::fs::read_to_string(moved.join("Contents/Versions/installed")).unwrap(),
+            "1.2.4\n"
+        );
+        assert!(moved.join("Contents/Versions/1.2.4/farhelm").is_file());
+        let newcomer: Vec<_> = std::fs::read_dir(&app).unwrap().collect();
+        assert_eq!(
+            newcomer.len(),
+            1,
+            "the app now at the old place is untouched"
+        );
+    }
 }
 
 /// A rebuild moves the app it inspected aside, not whatever is at the
@@ -740,6 +794,7 @@ fn a_rebuild_never_moves_or_replaces_an_app_swapped_in_meanwhile() {
         request: &request,
         applications: lock.applications(),
         app_path: &app,
+        phase: std::cell::Cell::new(Phase::BeforeCommit),
     };
     let refusal = ctx
         .rebuild(None, identity, &mut hook)
@@ -1090,10 +1145,16 @@ fn an_older_installers_leftovers_are_repaired() {
 fn reinstalling_the_same_version_reuses_its_folder() {
     let home = Home::new();
     home.install("1.2.3").unwrap();
-    home.install("1.2.4").unwrap();
+    assert_eq!(
+        home.install("1.2.4").unwrap().previous.as_deref(),
+        Some("1.2.3")
+    );
     let program = home.app().join("Contents/Versions/1.2.4/farhelm");
     let before = std::fs::metadata(&program).unwrap();
-    home.install("1.2.4").unwrap();
+    assert_eq!(
+        home.install("1.2.4").unwrap().previous.as_deref(),
+        Some("1.2.4")
+    );
     use std::os::unix::fs::MetadataExt;
     assert_eq!(
         std::fs::metadata(&program).unwrap().ino(),
@@ -1121,7 +1182,12 @@ fn a_damaged_copy_of_the_version_is_replaced_unless_it_is_in_use() {
     let folder = home.app().join("Contents/Versions/1.2.3");
     std::fs::write(folder.join("farhelm"), b"").unwrap();
     let before = std::fs::metadata(&folder).unwrap().ino();
-    home.install("1.2.3").expect("the rerun repairs it");
+    assert_eq!(
+        home.install("1.2.3")
+            .expect("the rerun repairs it")
+            .previous,
+        None
+    );
     assert_ne!(
         std::fs::metadata(&folder).unwrap().ino(),
         before,
@@ -1250,4 +1316,152 @@ fn version_names_and_precedence() {
     assert!(newer_than("0.29.0-rc.1", "0.29.0-dev.3"));
     assert!(!newer_than("0.28.2", "0.29.0-dev.0"));
     assert!(!newer_than("not-a-version", "1.0.0"));
+}
+
+/// When the installer cannot even open Applications, it has no evidence
+/// about an existing app. Use a file so this also fails as root.
+#[farhelm_testtrace::test]
+fn inspection_cannot_promise_an_app_before_the_lock() {
+    let home = Home::new();
+    let request = home.request("1.2.3");
+    std::fs::write(&request.applications, "occupied").unwrap();
+    assert!(request.applications.is_file());
+    let refusal =
+        install(&request, &mut |_| panic!("no installation step should run")).unwrap_err();
+    let detail = refusal.advice.join(" ");
+    assert!(detail.contains("taking the installation lock"));
+    assert!(detail.contains(&request.applications.display().to_string()));
+    assert!(!refusal.message.contains("still does"));
+    assert!(!refusal.message.contains("Farhelm is installed"));
+}
+
+/// A foreign command may already have moved when final cleanup fails.
+/// The refusal must still locate it for the user.
+#[farhelm_testtrace::test]
+fn lock_cleanup_keeps_the_renamed_command_in_the_report() {
+    let home = Home::new();
+    let request = home.request("1.2.3");
+    std::fs::write(&request.link, "foreign").unwrap();
+    let refusal = install(&request, &mut |at| {
+        if at == Step::Link {
+            // A nonempty directory cannot be unlinked, even as root.
+            std::fs::write(
+                request.applications.join(COMPAT_LOCK_FOLDER).join("extra"),
+                "keep",
+            )?;
+        }
+        Ok(())
+    })
+    .unwrap_err();
+    assert!(home.launchable());
+    assert!(refusal.message.contains("Farhelm is installed"));
+    assert!(
+        refusal
+            .advice
+            .iter()
+            .any(|line| line.contains("removing the lock folder")
+                && line.contains(COMPAT_LOCK_FOLDER))
+    );
+    assert!(refusal.advice.last().unwrap().contains("farhelm.replaced-"));
+}
+
+/// A matching version number alone cannot distinguish a reinstall from
+/// finishing an interrupted operation or replacing a damaged binary.
+#[farhelm_testtrace::test]
+fn repairs_never_promise_a_working_previous_version() {
+    for state in [
+        InstallState::Installing,
+        InstallState::Removing,
+        InstallState::Complete,
+    ] {
+        for stop in [true, false] {
+            let home = Home::new();
+            home.install("1.2.3").unwrap();
+            if state == InstallState::Complete {
+                std::fs::write(home.app().join("Contents/Versions/1.2.3/farhelm"), b"").unwrap();
+            } else {
+                std::fs::write(
+                    home.app().join("Contents").join(RECORD_FILE),
+                    home.record().advanced(state).render(),
+                )
+                .unwrap();
+            }
+            assert_eq!(home.record().state, state);
+            if state == InstallState::Complete {
+                assert!(home.read("Contents/Versions/1.2.3/farhelm").is_empty());
+            }
+            let result = install(&home.request("1.2.3"), &mut |at| {
+                if stop && at == Step::VersionPlaced {
+                    return Err(io::Error::other("stop here"));
+                }
+                Ok(())
+            });
+            if stop {
+                let refusal = result.unwrap_err();
+                assert!(
+                    refusal.advice.join(" ").contains("stop here"),
+                    "{refusal:?}"
+                );
+                assert!(!refusal.message.contains("still does"));
+                assert!(!refusal.message.contains("Farhelm is installed"));
+            } else {
+                assert_eq!(result.unwrap().previous, None);
+            }
+        }
+    }
+}
+
+/// The bundle rename commits a fresh install. Advice after a later
+/// failure must acknowledge the installed application.
+#[farhelm_testtrace::test]
+fn fresh_install_advice_changes_at_bundle_placement() {
+    for stop in [Step::BundleBuilt, Step::BundlePlaced, Step::Link] {
+        let home = Home::new();
+        let refusal = install(&home.request("1.2.3"), &mut |at| {
+            if at == stop {
+                return Err(io::ErrorKind::StorageFull.into());
+            }
+            Ok(())
+        })
+        .unwrap_err();
+        assert_eq!(home.app().exists(), stop != Step::BundleBuilt);
+        assert_eq!(
+            refusal.message.contains("Farhelm is installed"),
+            home.app().exists()
+        );
+        assert!(!refusal.message.contains("still does"));
+        assert!(refusal.advice[0].contains("disk space"));
+        assert!(refusal.advice[1].contains("Re-run"));
+    }
+}
+
+/// App Management only helps with EPERM in Applications. A terminal
+/// link failure has a different destination even for the same errno.
+#[test]
+fn failure_advice_uses_the_cause_and_destination() {
+    let app = Path::new("/Applications/Farhelm.app");
+    let bin = Path::new("/example/bin");
+    for (folder, errno, management) in [
+        (None, rustix::io::Errno::PERM, true),
+        (None, rustix::io::Errno::ACCESS, false),
+        (Some(bin), rustix::io::Errno::PERM, false),
+    ] {
+        let phase = if folder.is_some() {
+            Phase::AfterCommit
+        } else {
+            Phase::BeforeCommit
+        };
+        let refusal = phase.failure(app, folder, "write", errno.into());
+        let advice = refusal.advice.join(" ");
+        assert_eq!(advice.contains("App Management"), management);
+        assert!(advice.contains(&format!(
+            "permission to write to {}",
+            folder.unwrap_or(app.parent().unwrap()).display()
+        )));
+        assert!(advice.contains("Re-run the installer"));
+        assert!(!refusal.message.contains("still does"));
+    }
+    let quota = Phase::BeforeCommit.failure(app, None, "lock", io::ErrorKind::QuotaExceeded.into());
+    assert!(quota.advice[0].contains("disk space"));
+    assert!(!quota.message.contains("still does"));
 }

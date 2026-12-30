@@ -11,7 +11,7 @@
 - [Dictation](#dictation) (1)
 - [Files and attachments](#files-and-attachments) (3)
 - [Host setup and connections](#host-setup-and-connections) (28)
-- [Installation and updates](#installation-and-updates) (6)
+- [Installation and updates](#installation-and-updates) (4)
 - [Keyboard and accessibility](#keyboard-and-accessibility) (5)
 - [Launch templates](#launch-templates) (8)
 - [Launcher](#launcher) (32)
@@ -387,14 +387,6 @@
 - [`update-reminder-cannot-be-snoozed.md`](update-reminder-cannot-be-snoozed.md) — Once an update waits, the version
   pill flashes and an arrow bounces every 15 minutes of active use until the user restarts. Opening the menu doesn't
   count as having seen it, and there is no Later or setting.
-
-- [`same-version-reinstall-called-update.md`](same-version-reinstall-called-update.md) — A user who runs the installer
-  to make sure they have the latest version is told that Farhelm is ready and to quit and reopen it to finish updating,
-  even when that version was already installed and running.
-
-- [`failed-install-leaves-user-guessing.md`](failed-install-leaves-user-guessing.md) — When an update fails partway, for
-  example on a full disk, the installer names an internal step such as 'flushing MacOS' and says only to run it again.
-  It doesn't say that Farhelm still opens or what to fix first.
 
 - [`slow-startup-shows-nothing.md`](slow-startup-shows-nothing.md) — Farhelm waits up to 30 seconds for the login shell,
   and longer for its background service, before any window opens. With slow shell startup files it looks at every launch
