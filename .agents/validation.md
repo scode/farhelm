@@ -961,7 +961,7 @@ systemd or SSH substrate ran.
   megabyte that the receiving program put on the clipboard (an OSC 52 write) reaches it whole between one pair of
   bracketed-paste markers, with an end marker embedded in it removed rather than ending the paste early (on a Mac only:
   the step is skipped on Linux, where headless Mutter never lets the app own the clipboard, so a Linux run is no
-  evidence for paste); on another session of its own, text the bridge commits the way an input method does (non-ASCII)
+  evidence for paste); in a fresh session, non-ASCII text committed to the focused terminal without another click
   reaches the program and comes back echoed; on two sessions of its own, the quick switcher's chord from one's focused
   terminal opens the switcher, and part of the other's title and Enter make the helm record the other as last selected
   and focus its terminal; and on another session of its own, the wheel scrolls a terminal back to lines that scrolled
