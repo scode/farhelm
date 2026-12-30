@@ -71,7 +71,9 @@ Tensorlake hosts added by hand in the tensorlake-hosts part, and container sessi
   connected.
 - R-XVXMX: Sandbox launch progress names Preparing, Creating a sandbox, Starting Farhelm in the sandbox, then session
   launch, each with elapsed time; no placeholder session is shown. The active preparation step shows its message and
-  reason accessibly even without a place host.
+  reason accessibly even without a place host. Until Tensorlake has started the sandbox, the creating step's message
+  says what Farhelm is waiting for: while the create request is out, that it can take several minutes when Tensorlake is
+  busy, and after that Tensorlake's reason for the wait, or that the sandbox has yet to start if it gives none.
 - R-EDWSR: The sandbox launch task belongs to the helm; closing a client cancels neither it nor its cleanup.
 - R-5J4XP: If SSH later refuses the key, launch fails with the registration remedy and tries to delete the new sandbox
   and snapshots (accepted gap in detail).
@@ -450,11 +452,15 @@ Launch progress and errors reuse the existing operation surfaces. The progress n
 
 1. **Preparing <recipe> for sessions…**, when needed, with the escaped step message and the first-use, rebuild, age over
    24 hours or version-change explanation;
-2. **Creating a <recipe> sandbox…**;
+2. **Creating a <recipe> sandbox…**, with an escaped message until Tensorlake has started the sandbox: while the create
+   request is out, that it can take several minutes when Tensorlake is busy; after that, any reason Tensorlake gives
+   (known capacity codes in plain words), or else that Farhelm is waiting for the sandbox to start;
 3. **Starting Farhelm in the sandbox…**;
 4. ordinary session launch.
 
-enforced_by:
+enforced_by: test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::creation_progress_follows_the_wait_through_ssh,
+test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::a_lost_create_reply_replaces_the_busy_note_before_recovery,
+test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::a_start_timeout_uses_the_last_answer_even_if_later_checks_fail,
 test:crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::recipe_session_progress_names_its_steps_in_sandbox_words,
 test:crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::recipe_session_progress_leaves_selection_when_preparation_begins,
 test:crates/gui/farhelm-gui/src/launcher/sandbox_view_tests.rs::the_pill_explains_a_sandboxs_preparation,

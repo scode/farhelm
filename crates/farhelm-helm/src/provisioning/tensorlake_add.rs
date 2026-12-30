@@ -23,7 +23,7 @@ use crate::tensorlake::{
     api::SandboxSource,
     build::SnapshotTooLarge,
     config::helm_tag,
-    hosts::{FailedWithNextStep, SandboxSuspended, unsettled_setup},
+    hosts::{FailedWithNextStep, SandboxInput, SandboxSuspended, unsettled_setup},
     prepared::PreparedInstallFacts,
     reach::{find_recorded, may_still_appear},
 };
@@ -796,7 +796,15 @@ impl ProvisioningService {
             host,
             step_index: *index,
         };
-        let created = provider.create(&binding, Some(selected), &progress).await?;
+        let created = match provider.create(&binding, Some(selected), &progress).await {
+            Ok(created) => created,
+            Err(error) => {
+                // Cleanup keeps a copy of this running step until it knows
+                // the outcome. The provider's wait ended with the error.
+                self.set_step(host, *index, StepStatus::Running, None).await;
+                return Err(error);
+            }
+        };
         self.set_step(
             host,
             *index,
@@ -1567,14 +1575,17 @@ impl ProvisioningService {
             .tensorlake
             .as_ref()
             .ok_or_else(|| refused("the host is no longer a Tensorlake sandbox"))?;
-        let sandbox_exists = find_recorded(plan.tensorlake.api(), &key, binding)
+        // This may be the only lookup that returns the ID and the reason
+        // Tensorlake terminated the sandbox. Both setup paths pass it on
+        // under the same host lock, including for the collision check.
+        let found = find_recorded(plan.tensorlake.api(), &key, binding)
             .await
             .map_err(|unsettled| unsettled_setup(&plan.sandbox, unsettled))?
-            .is_some();
+            .map(|info| SandboxInput::Found(key, Box::new(info)));
         // A pending create's 404 does not yet prove absence. Keep the same
         // settle window as creation/deletion, before starting any billed build.
         let pending_create = binding.pending_create_at.is_some_and(may_still_appear);
-        let needs_snapshot = !sandbox_exists && binding.sandbox_id.is_none() && !pending_create;
+        let needs_snapshot = found.is_none() && binding.sandbox_id.is_none() && !pending_create;
         if needs_snapshot && !plan.scope.allow_build {
             return Err(FailedWithNextStep {
                 what: "Setup now needs a snapshot that the setup plan didn't cover".into(),
@@ -1587,7 +1598,7 @@ impl ProvisioningService {
             || (!needs_snapshot && saved_facts.is_some())
         {
             return self
-                .prepared_tensorlake_steps(host, plan, index, needs_snapshot, host_write)
+                .prepared_tensorlake_steps(host, plan, index, needs_snapshot, found, host_write)
                 .await;
         }
         // The free probe cannot know whether a pending create has appeared.
@@ -1646,7 +1657,7 @@ impl ProvisioningService {
                 *index,
                 StepStatus::Skipped,
                 Some(
-                    if sandbox_exists {
+                    if found.is_some() {
                         "the host's sandbox already exists; no snapshot build is needed"
                     } else if binding.sandbox_id.is_some() {
                         "the host's sandbox was already created; no snapshot build is needed"
@@ -1662,7 +1673,14 @@ impl ProvisioningService {
         };
         self.set_step(host, *index, StepStatus::Running, None).await;
         let created = self
-            .create_host_sandbox(host, plan, source, None, None, *index)
+            .create_host_sandbox(
+                host,
+                plan,
+                found.unwrap_or(SandboxInput::Lookup(source)),
+                None,
+                None,
+                *index,
+            )
             .await?;
         self.set_step(
             host,
@@ -1719,6 +1737,7 @@ impl ProvisioningService {
         plan: &TensorlakeAddPlan,
         index: &mut usize,
         needs_snapshot: bool,
+        found: Option<SandboxInput>,
         host_write: &mut Option<crate::manager::ProvisionLockGuard>,
     ) -> anyhow::Result<()> {
         let builds = plan.tensorlake.builds();
@@ -1860,7 +1879,7 @@ impl ProvisioningService {
             .create_host_sandbox(
                 host,
                 plan,
-                source,
+                found.unwrap_or(SandboxInput::Lookup(source)),
                 selected_facts.as_ref(),
                 source_guard,
                 *index,
@@ -2083,16 +2102,15 @@ impl ProvisioningService {
     /// Recover by the pre-chosen name only while this row records an
     /// outstanding create. A name collision alone grants no authority to
     /// configure the sandbox or to remember its ID as this host's own.
-    /// `source` is absent only when setup already observed the sandbox and
-    /// skipped its build; if that sandbox disappears before this second lookup,
-    /// refuse rather than create a replacement from an unbuilt base.
+    /// A skipped build leaves no source for a replacement create, even if
+    /// a pending create's settle window closes between lookups.
     /// The optional source guard follows the create to its first Running
     /// observation. The shared create releases it before waiting for SSH.
     async fn create_host_sandbox(
         &self,
         host: HostId,
         plan: &TensorlakeAddPlan,
-        source: Option<SandboxSource>,
+        input: SandboxInput,
         prepared: Option<&PreparedInstallFacts>,
         source_guard: Option<tokio::sync::OwnedMutexGuard<()>>,
         step_index: usize,
@@ -2104,7 +2122,7 @@ impl ProvisioningService {
         plan.tensorlake
             .create_recorded(
                 &binding,
-                source,
+                input,
                 prepared,
                 source_guard,
                 &CreationProgress {

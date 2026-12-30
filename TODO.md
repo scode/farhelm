@@ -259,12 +259,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
     launcher and template editor without misreporting loading or unreadable catalogs. Effort:
     `efforts/user-experience-tweaks.md`. Plan: `plans/queue/container-and-sandbox-settings-ux.md`.
 
-- **Container host and base checks, preparation name clashes, and Tensorlake capacity waits.** Report container images
-  that lack systemd clearly and use "container" in container readiness checks, add actionable next steps to container
-  host check failures, name the blocking sandbox when a Tensorlake snapshot preparation hits a name clash, and explain
-  Tensorlake busy waits, capacity codes, and termination reasons across host creation, snapshot builds, and snapshot
-  preparations. Effort: `efforts/user-experience-tweaks.md`. Plan: `plans/queue/environment-provider-diagnostics.md`.
-
 - - **Direct-agent prompt refusals, permission waits, slash command help, and question forms.** Name the refused
     prompt's approximate size, limit, and platform paste-as-file shortcut when a prompt is too long; say nothing was
     attached and why when dropping files onto a closed session; explain below queued prompts when they wait on a

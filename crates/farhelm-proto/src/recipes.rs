@@ -457,6 +457,10 @@ pub struct SnapshotView {
     pub codex_version: Option<String>,
 }
 
+/// Both snapshot jobs wait for Tensorlake to supply a sandbox. The step
+/// alone tells us only that a delay is possible.
+const SANDBOX_WAIT_NOTE: &str = "This can take several minutes when Tensorlake is busy.";
+
 /// The steps of a snapshot build, in order. The UI shows the running one as
 /// "step n of [`BuildStep::COUNT`]".
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -511,6 +515,21 @@ impl BuildStep {
             BuildStep::Codex => "installing Codex",
             BuildStep::Snapshotting => "taking the snapshot",
             BuildStep::Finishing => "finishing up",
+        }
+    }
+
+    /// Show this only during a running build. The label also completes
+    /// failure messages, where asking the user to wait would be misleading.
+    pub fn wait_note(self) -> Option<&'static str> {
+        match self {
+            Self::Creating | Self::Starting => Some(SANDBOX_WAIT_NOTE),
+            Self::Cleaning
+            | Self::Connecting
+            | Self::Packages
+            | Self::ClaudeCode
+            | Self::Codex
+            | Self::Snapshotting
+            | Self::Finishing => None,
         }
     }
 }
@@ -590,6 +609,15 @@ impl PrepareStep {
             Self::Installing => "installing Farhelm",
             Self::Snapshotting => "taking the prepared snapshot",
             Self::Finishing => "finishing up",
+        }
+    }
+
+    /// The same delay as [`BuildStep::wait_note`] applies until the
+    /// preparer sandbox starts. Leave it out once preparation fails.
+    pub fn wait_note(self) -> Option<&'static str> {
+        match self {
+            Self::Creating | Self::Starting => Some(SANDBOX_WAIT_NOTE),
+            Self::Installing | Self::Snapshotting | Self::Finishing => None,
         }
     }
 }

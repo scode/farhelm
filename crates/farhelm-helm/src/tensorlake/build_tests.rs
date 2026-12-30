@@ -44,8 +44,9 @@ struct MemoryApi {
     /// Failures for the next status reads of one operation, by resource ID
     /// ([`MemoryApi::fail_polls`]).
     poll_failures: StdMutex<HashMap<&'static str, VecDeque<TensorlakeError>>>,
-    /// While set, a sandbox read by its ID is still pending, for this reason.
-    pending: StdMutex<Option<String>>,
+    /// Override an immediate start even on the lookup by name after a
+    /// lost reply. The model still decides absence and termination.
+    start_reply: StdMutex<Option<StartReply>>,
     /// How many reads by ID a terminated sandbox still answers as suspending.
     /// When they are used up, it is terminated and a snapshot of it appears,
     /// as when a suspend was under way. Unset, a termination is immediate.
@@ -65,6 +66,13 @@ struct MemoryApi {
     /// Inspect durable replacement at the actual deletion boundary, not just
     /// after both publication and retirement have already completed.
     verify_retirement: StdMutex<Option<Retirement>>,
+}
+
+/// Tensorlake can accept a create and only later report why the sandbox
+/// hasn't started or why it never will.
+enum StartReply {
+    Pending(Option<String>),
+    Terminated { reason: String, details: String },
 }
 
 /// The next snapshot DELETE loses its reply. The caller sees the same error
@@ -92,7 +100,7 @@ impl Default for MemoryApi {
             fail: StdMutex::default(),
             fail_once: StdMutex::default(),
             poll_failures: StdMutex::default(),
-            pending: StdMutex::default(),
+            start_reply: StdMutex::default(),
             slow_termination: StdMutex::default(),
             stuck_termination: StdMutex::default(),
             create_reply: StdMutex::default(),
@@ -248,11 +256,19 @@ impl TensorlakeApi for MemoryApi {
         self.hang().await;
         self.finish_slow_termination(sandbox);
         let mut info = self.model().get(sandbox)?;
-        if info.id == sandbox
-            && let Some(reason) = self.pending.lock().unwrap().clone()
-        {
-            info.status = SandboxStatus::Pending;
-            info.pending_reason = Some(reason);
+        if info.status == SandboxStatus::Running {
+            match self.start_reply.lock().unwrap().as_ref() {
+                Some(StartReply::Pending(reason)) => {
+                    info.status = SandboxStatus::Pending;
+                    info.pending_reason.clone_from(reason);
+                }
+                Some(StartReply::Terminated { reason, details }) => {
+                    info.status = SandboxStatus::Terminated;
+                    info.termination_reason = Some(reason.clone());
+                    info.error_details = Some(details.clone());
+                }
+                None => {}
+            }
         }
         Ok(info)
     }
@@ -2040,7 +2056,7 @@ async fn status_reads_that_keep_failing_end_a_build_at_its_deadline() {
         (
             "get_sandbox",
             BuildStep::Starting,
-            "the build sandbox did not start within 15 minutes; the last status check failed: \
+            "Tensorlake did not start the build sandbox within 15 minutes; the last status check failed: \
              Tensorlake answered HTTP 503: busy",
         ),
         (
@@ -2066,7 +2082,8 @@ async fn status_reads_that_keep_failing_end_a_build_at_its_deadline() {
 #[farhelm_testtrace::test(start_paused = true)]
 async fn a_failed_last_read_keeps_the_reason_the_builder_is_pending() {
     let f = fixture().await;
-    *f.api.pending.lock().unwrap() = Some("no_resources_available".into());
+    *f.api.start_reply.lock().unwrap() =
+        Some(StartReply::Pending(Some("no_resources_available".into())));
     f.start().await;
     f.api.called("get_sandbox", 3).await;
     let busy = TensorlakeError::from_status(503, "busy".into());
@@ -2075,8 +2092,129 @@ async fn a_failed_last_read_keeps_the_reason_the_builder_is_pending() {
     let failure = f.state().await.last_failure.expect("the build failed");
     assert_eq!(
         failure.message,
-        "the build sandbox did not start within 15 minutes (no_resources_available); the last \
+        "Tensorlake did not start the build sandbox within 15 minutes (waiting for Tensorlake capacity); the last \
          status check failed: Tensorlake answered HTTP 503: busy"
+    );
+}
+
+/// A lost create reply makes the name lookup the builder's first status
+/// read. If every poll by ID fails, the timeout still explains the wait.
+#[farhelm_testtrace::test(start_paused = true)]
+async fn a_builder_timeout_keeps_the_reason_from_recovery() {
+    let f = fixture().await;
+    *f.api.create_reply.lock().unwrap() = Some(TensorlakeError::Decode);
+    *f.api.start_reply.lock().unwrap() = Some(StartReply::Pending(Some("no_capacity".into())));
+    let busy = TensorlakeError::from_status(503, "busy".into());
+    f.api.fail_polls("get_sandbox", &busy, MORE_THAN_ANY_WAIT);
+    f.build().await;
+    let failure = f.state().await.last_failure.unwrap();
+    assert_eq!(failure.step, BuildStep::Starting);
+    assert_eq!(
+        failure.message,
+        "Tensorlake did not start the build sandbox within 15 minutes (waiting for Tensorlake capacity); the last \
+         status check failed: Tensorlake answered HTTP 503: busy"
+    );
+}
+
+/// If recovery found a running builder, an outage can prevent the
+/// required check by ID without proving the builder never started.
+#[farhelm_testtrace::test(start_paused = true)]
+async fn a_running_builder_times_out_on_confirmation() {
+    let f = fixture().await;
+    *f.api.create_reply.lock().unwrap() = Some(TensorlakeError::Decode);
+    let busy = TensorlakeError::from_status(503, "busy".into());
+    f.api.fail_polls("get_sandbox", &busy, MORE_THAN_ANY_WAIT);
+    f.build().await;
+    let failure = f.state().await.last_failure.unwrap();
+    assert_eq!(failure.step, BuildStep::Starting);
+    assert_eq!(
+        failure.message,
+        "Farhelm could not confirm within 15 minutes that the build sandbox was running; \
+         the last status check failed: Tensorlake answered HTTP 503: busy"
+    );
+}
+
+/// After a lost create reply the name lookup can already report failure.
+/// An outage on reads by ID must not turn it into a startup timeout or
+/// cost cleanup the ID it needs.
+#[farhelm_testtrace::test(start_paused = true)]
+async fn a_terminated_builder_at_recovery_keeps_its_diagnosis_and_owner() {
+    let f = fixture().await;
+    *f.api.create_reply.lock().unwrap() = Some(TensorlakeError::Decode);
+    *f.api.start_reply.lock().unwrap() = Some(StartReply::Terminated {
+        reason: "no_capacity".into(),
+        details: "No free CPUs".into(),
+    });
+    let busy = TensorlakeError::from_status(503, "busy".into());
+    f.api.fail_polls("get_sandbox", &busy, MORE_THAN_ANY_WAIT);
+    f.build().await;
+    let state = f.state().await;
+    let failure = state.last_failure.unwrap();
+    assert_eq!(failure.step, BuildStep::Starting);
+    assert_eq!(
+        failure.message,
+        "Tensorlake ended the build sandbox (no capacity available — No free CPUs)"
+    );
+    let id = state
+        .builder_sandbox_id
+        .expect("cleanup could not confirm termination");
+    assert_eq!(state.pending_create_at, None);
+    assert!(f.api.ops().contains(&format!("terminate_sandbox {id}")));
+}
+
+/// A host joining a pending build gets the busy note while it waits.
+/// A later reply without a reason withdraws the capacity diagnosis, so
+/// the timeout must claim neither a cause nor an ongoing wait.
+#[farhelm_testtrace::test(start_paused = true)]
+async fn a_build_waiter_sees_the_busy_note_but_no_superseded_reason() {
+    let f = fixture().await;
+    let frozen = f
+        .store
+        .tensorlake_recipe_row(RECIPE)
+        .await
+        .unwrap()
+        .unwrap()
+        .0;
+    *f.api.start_reply.lock().unwrap() = Some(StartReply::Pending(Some("no_capacity".into())));
+    f.start().await;
+    f.api.called("get_sandbox", 3).await;
+    *f.api.start_reply.lock().unwrap() = Some(StartReply::Pending(None));
+    let mut progress = String::new();
+    let error = f
+        .builds
+        .ensure_snapshot(RECIPE, &frozen, Arc::clone(&f.events), |line| {
+            progress = line;
+            std::future::ready(())
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(
+        progress,
+        "Building snapshot: waiting for the build sandbox to start (step 3 of 9) — \
+         This can take several minutes when Tensorlake is busy."
+    );
+    assert_eq!(
+        error.to_string(),
+        "Snapshot build failed while waiting for the build sandbox to start (step 3 of 9): \
+         Tensorlake did not start the build sandbox within 15 minutes"
+    );
+}
+
+/// The capacity code explains why the builder ended. Tensorlake's
+/// separate detail can narrow that down to the requested machine size.
+#[farhelm_testtrace::test(start_paused = true)]
+async fn a_terminated_builder_keeps_the_reason_and_details() {
+    let f = fixture().await;
+    *f.api.start_reply.lock().unwrap() = Some(StartReply::Terminated {
+        reason: "no_capacity".into(),
+        details: "no machines of this size".into(),
+    });
+    f.build().await;
+    let failure = f.state().await.last_failure.unwrap();
+    assert_eq!(failure.step, BuildStep::Starting);
+    assert_eq!(
+        failure.message,
+        "Tensorlake ended the build sandbox (no capacity available — no machines of this size)"
     );
 }
 

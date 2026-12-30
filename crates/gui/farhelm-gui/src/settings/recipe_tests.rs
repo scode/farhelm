@@ -403,34 +403,46 @@ fn base_changes_keep_the_snapshot_and_build_actions() {
 
 /// The pulsing dot says which line is the running build; on any other line it would claim that a pending cleanup is
 /// what runs. The old row drew it before the last line, which a pending cleanup or a base warning can follow, so this
-/// port marks the build's own line instead. Specified: a build at its third step with cleanup pending has exactly one
-/// running line, "Building snapshot: waiting for the build sandbox to start (step 3 of 9)", and the muted cleanup line
-/// after it does not run.
+/// port marks the build's own line instead. The wait note belongs on that same line until the sandbox starts.
+/// A cleanup following it must never pulse.
 #[test]
 fn only_the_running_builds_line_carries_the_pulse() {
-    let mut recipe = managed(
-        None,
-        BuildView::Building {
-            step: BuildStep::Starting,
-            started_at: 1,
-        },
-    );
-    recipe.cleanup_pending = true;
-    let status = snapshot_status(&recipe);
-    let running: Vec<String> = status
-        .lines
-        .iter()
-        .filter(|line| line.running)
-        .map(|line| line.text())
-        .collect();
-    assert_eq!(
-        running,
-        ["Building snapshot: waiting for the build sandbox to start (step 3 of 9)"]
-    );
-    assert_eq!(
-        status.lines.last().map(|line| (line.tone, line.running)),
-        Some((Tone::Muted, false))
-    );
+    for (step, progress) in [
+        (
+            BuildStep::Creating,
+            "creating the build sandbox (step 2 of 9)",
+        ),
+        (
+            BuildStep::Starting,
+            "waiting for the build sandbox to start (step 3 of 9)",
+        ),
+    ] {
+        let mut recipe = managed(
+            None,
+            BuildView::Building {
+                step,
+                started_at: 1,
+            },
+        );
+        recipe.cleanup_pending = true;
+        let status = snapshot_status(&recipe);
+        let running: Vec<String> = status
+            .lines
+            .iter()
+            .filter(|line| line.running)
+            .map(|line| line.text())
+            .collect();
+        assert_eq!(
+            running,
+            [format!(
+                "Building snapshot: {progress} · This can take several minutes when Tensorlake is busy."
+            )]
+        );
+        assert_eq!(
+            status.lines.last().map(|line| (line.tone, line.running)),
+            Some((Tone::Muted, false))
+        );
+    }
 }
 
 // ---- The section, over the fake helm -------------------------------------------------------------------------------

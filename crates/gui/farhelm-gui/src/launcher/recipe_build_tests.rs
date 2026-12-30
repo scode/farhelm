@@ -345,6 +345,47 @@ fn opening_the_launcher_keeps_a_refusal_from_before(cx: &mut TestAppContext) {
     assert!(!refused(cx));
 }
 
+/// The launcher's accessible snapshot status should explain a slow start
+/// just as Settings does. Once the sandbox is running the same row must
+/// drop the note, even if the next step itself takes a while.
+#[gpui::test]
+fn the_build_wait_note_lasts_until_the_sandbox_starts(cx: &mut TestAppContext) {
+    let (mut helm, cx) = in_new_sandbox(cx, &usable(), BuildView::Idle);
+    const NOTE: &str = " · This can take several minutes when Tensorlake is busy.";
+    for (step, progress, note) in [
+        (
+            BuildStep::Creating,
+            "creating the build sandbox (step 2 of 9)",
+            NOTE,
+        ),
+        (
+            BuildStep::Starting,
+            "waiting for the build sandbox to start (step 3 of 9)",
+            NOTE,
+        ),
+        (
+            BuildStep::Connecting,
+            "connecting and checking the base (step 4 of 9)",
+            "",
+        ),
+    ] {
+        push_build(
+            &mut helm,
+            cx,
+            BuildView::Building {
+                step,
+                started_at: 1,
+            },
+        );
+        assert_eq!(
+            name_of(cx, "launcher-recipe-plain-snapshot"),
+            Some(format!(
+                "Snapshot of plain: Tensorlake · Building snapshot: {progress}{note}"
+            ))
+        );
+    }
+}
+
 /// A failed build must offer its own recovery where the user is, in the words Settings uses, and a refusal must not
 /// look like a lost press. Specified: a pushed failure shows its step and reason with Retry, which sends the build
 /// again; the helm's refusal of that shows under the recipe until a build starts.

@@ -110,6 +110,177 @@ pub(crate) struct SandboxInfo {
     pub(crate) auto_resume: Option<bool>,
 }
 
+/// A recovery lookup can already settle startup. Keep its answer until
+/// the caller has recorded the sandbox ID, even for a terminated sandbox
+/// whose snapshots still need cleanup. A create receipt alone leaves the
+/// ordinary status poll to establish the outcome.
+#[derive(Default)]
+pub(super) struct StartObservation {
+    pending: Option<String>,
+    confirming_running: bool,
+    settled: Option<SandboxInfo>,
+}
+
+impl StartObservation {
+    /// Recheck by ID unless the recovery answer already ends this wait.
+    /// A later lookup could lose the diagnosis or the suspension that
+    /// tells setup to release the host's connection hold.
+    pub(super) async fn read(
+        &mut self,
+        api: &dyn TensorlakeApi,
+        key: &ApiKey,
+        id: &str,
+    ) -> Result<SandboxInfo, TensorlakeError> {
+        match self.settled.take() {
+            Some(answer) => Ok(answer),
+            None => api.get_sandbox(key, id).await,
+        }
+    }
+
+    /// Don't publish a start wait when recovery already settled it.
+    pub(super) fn waiting(&self) -> bool {
+        self.settled.is_none()
+    }
+
+    /// What replaces the generic start wait when a lookup tells us more.
+    /// Running still needs confirmation by ID before setup can proceed.
+    pub(super) fn explanation(&self) -> Option<&str> {
+        if self.confirming_running {
+            Some("Checking that the sandbox is running.")
+        } else {
+            self.pending.as_deref()
+        }
+    }
+
+    /// A successful poll that leaves us waiting supersedes even a Running
+    /// answer from recovery. Return whether to publish a new explanation.
+    pub(super) fn update_wait(&mut self, info: &SandboxInfo) -> bool {
+        let reason = info
+            .pending_reason
+            .as_deref()
+            .and_then(format_pending_reason);
+        let changed = self.confirming_running || reason != self.pending;
+        self.confirming_running = false;
+        self.pending = reason;
+        changed
+    }
+}
+
+impl SandboxInfo {
+    /// Suspension ends host setup (R-W601X). Builders and preparers
+    /// have no host to resume and keep their ordinary polling behavior.
+    pub(super) fn into_recovered_host_start(self) -> (String, StartObservation) {
+        match self.status {
+            SandboxStatus::Suspended | SandboxStatus::Suspending | SandboxStatus::ResumeFailed => {
+                self.settled_start()
+            }
+            _ => self.into_recovered_start(),
+        }
+    }
+
+    /// Give the caller the ID to record before the start handler sees
+    /// the answer, even when a later lookup would return only a 404.
+    fn settled_start(self) -> (String, StartObservation) {
+        (
+            self.id.clone(),
+            StartObservation {
+                settled: Some(self),
+                ..Default::default()
+            },
+        )
+    }
+
+    /// The caller has already checked that it can adopt this sandbox.
+    /// Ignore a leftover pending reason on any other status.
+    pub(super) fn into_recovered_start(self) -> (String, StartObservation) {
+        let mut start = StartObservation::default();
+        match self.status {
+            SandboxStatus::Running => start.confirming_running = true,
+            SandboxStatus::Terminated => return self.settled_start(),
+            SandboxStatus::Pending => {
+                start.pending = self
+                    .pending_reason
+                    .as_deref()
+                    .and_then(format_pending_reason);
+            }
+            _ => {}
+        }
+        (self.id, start)
+    }
+}
+
+/// Only while the create request is outstanding. Once it returns, the
+/// sandbox's own status can explain the wait.
+pub(super) const CREATE_BUSY_WAIT_NOTE: &str =
+    "Asking Tensorlake for a sandbox. This can take several minutes when Tensorlake is busy.";
+
+/// Only these two sandbox status codes identify a capacity shortage.
+fn capacity_shortage(code: &str) -> bool {
+    // R-R73TB: A host or session boots a prepared snapshot, a builder
+    // boots Ubuntu, an image or a snapshot, and a preparer boots a built
+    // snapshot. In all three waits these codes come from the same sandbox
+    // status fields and describe Tensorlake's ability to allocate resources
+    // regardless of boot source. Leave other codes as Tensorlake sent them.
+    code.eq_ignore_ascii_case("no_resources_available") || code.eq_ignore_ascii_case("no_capacity")
+}
+
+/// A blank reason clears the previous explanation on a successful poll.
+/// The HTTP client has already redacted and bounded the status fields.
+pub(super) fn format_pending_reason(reason: &str) -> Option<String> {
+    let reason = reason.trim();
+    if reason.is_empty() {
+        None
+    } else if capacity_shortage(reason) {
+        Some("waiting for Tensorlake capacity".into())
+    } else {
+        Some(reason.into())
+    }
+}
+
+/// A termination code can be much less specific than the accompanying
+/// details. Keep both unless Tensorlake repeated itself.
+pub(super) fn format_termination_reason(code: Option<&str>, details: Option<&str>) -> String {
+    let code = code.map(str::trim).filter(|s| !s.is_empty());
+    let details = details.map(str::trim).filter(|s| !s.is_empty());
+    let Some(code) = code else {
+        return details.unwrap_or("no reason given").into();
+    };
+    let reason = if capacity_shortage(code) {
+        "no capacity available"
+    } else {
+        code
+    };
+    // Compare against the original code too. Translating it can make a
+    // duplicate look like additional evidence.
+    match details {
+        Some(detail) if detail != code && detail != reason => format!("{reason} — {detail}"),
+        _ => reason.into(),
+    }
+}
+
+/// A failed poll says nothing about why the sandbox was waiting at the
+/// last successful poll. Show both when the start deadline expires.
+pub(super) fn format_start_timeout(
+    subject: &str,
+    timeout: std::time::Duration,
+    start: &StartObservation,
+    poll_failure_note: &str,
+) -> String {
+    let minutes = timeout.as_secs() / 60;
+    let mut message = if start.confirming_running {
+        format!("Farhelm could not confirm within {minutes} minutes that {subject} was running")
+    } else {
+        format!("Tensorlake did not start {subject} within {minutes} minutes")
+    };
+    if let Some(reason) = &start.pending {
+        message.push_str(" (");
+        message.push_str(reason);
+        message.push(')');
+    }
+    message.push_str(poll_failure_note);
+    message
+}
+
 /// One page of `GET /sandboxes`. A `next_cursor` means there is more.
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 pub(crate) struct SandboxPage {
@@ -576,5 +747,91 @@ impl TensorlakeApi for Offline {
     }
     async fn delete_snapshot(&self, _: &ApiKey, _: &str) -> Result<(), TensorlakeError> {
         self.fail()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    /// The same capacity code describes a temporary wait or a final
+    /// failure depending on the sandbox status.
+    #[test]
+    fn capacity_wording_depends_on_whether_the_sandbox_can_still_start() {
+        for code in [" No_Resources_Available ", " No_Capacity "] {
+            assert_eq!(
+                format_pending_reason(code).as_deref(),
+                Some("waiting for Tensorlake capacity")
+            );
+            assert_eq!(
+                format_termination_reason(Some(code), Some(" no GPUs ")),
+                "no capacity available — no GPUs"
+            );
+            assert_eq!(
+                format_termination_reason(Some(code), Some(code.trim())),
+                "no capacity available"
+            );
+        }
+    }
+
+    /// New provider codes must stay recognizable. The detail can be the
+    /// only clue to which image or other resource failed.
+    #[test]
+    fn other_codes_keep_their_spelling_and_distinct_details() {
+        for code in ["ImageNotFound", "NewProviderCode"] {
+            assert_eq!(format_pending_reason(code).as_deref(), Some(code));
+            assert_eq!(
+                format_termination_reason(Some(code), Some(" image-42 ")),
+                format!("{code} — image-42")
+            );
+            assert_eq!(format_termination_reason(Some(code), Some(code)), code);
+        }
+    }
+
+    /// An empty field must neither hide the other field nor leave an
+    /// empty explanation in the progress line.
+    #[test]
+    fn blank_reasons_count_as_missing() {
+        assert_eq!(format_pending_reason("   "), None);
+        for missing in [None, Some("   ")] {
+            assert_eq!(
+                format_termination_reason(missing, missing),
+                "no reason given"
+            );
+            assert_eq!(
+                format_termination_reason(missing, Some(" detail ")),
+                "detail"
+            );
+            assert_eq!(format_termination_reason(Some(" code "), missing), "code");
+        }
+    }
+
+    /// The caller supplies the deadline and subject. A poll failure must
+    /// leave the earlier diagnosis visible alongside the failed check.
+    #[test]
+    fn start_timeout_keeps_the_last_reason_and_the_poll_error() {
+        assert_eq!(
+            format_start_timeout(
+                "the build sandbox",
+                Duration::from_secs(120),
+                &StartObservation {
+                    pending: Some("waiting for Tensorlake capacity".into()),
+                    ..Default::default()
+                },
+                "; the last status check failed: offline"
+            ),
+            "Tensorlake did not start the build sandbox within 2 minutes \
+             (waiting for Tensorlake capacity); the last status check failed: offline"
+        );
+        assert_eq!(
+            format_start_timeout(
+                "the sandbox",
+                Duration::from_secs(900),
+                &StartObservation::default(),
+                ""
+            ),
+            "Tensorlake did not start the sandbox within 15 minutes"
+        );
     }
 }

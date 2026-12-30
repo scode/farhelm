@@ -265,8 +265,8 @@ fn prepared_status_explains_each_helm_stale_reason() {
 /// A retained snapshot must not hide replacement work that runs or failed. Specified (the old
 /// `prepared_status_reports_all_phases_and_lazy_recovery`): each of the five phases shows as "Preparing for new hosts
 /// and sessions: <phase> (step n of 5)" with its elapsed time (never negative, left out without a clock), and is the
-/// running line; each failed phase is an error naming it with the reason and the retry explanation; an interrupted
-/// preparation warns with the same explanation.
+/// running line. Only a live wait for a sandbox gets a busy note. Each failed phase is an error naming it with
+/// the reason and the retry explanation. An interrupted preparation warns with the same explanation.
 #[test]
 fn prepared_status_reports_all_phases_and_lazy_recovery() {
     for (index, (step, label)) in [
@@ -284,6 +284,12 @@ fn prepared_status_reports_all_phases_and_lazy_recovery() {
             step,
             started_at: 100,
         };
+        let note = match step {
+            PrepareStep::Creating | PrepareStep::Starting => {
+                " · This can take several minutes when Tensorlake is busy."
+            }
+            PrepareStep::Installing | PrepareStep::Snapshotting | PrepareStep::Finishing => "",
+        };
         for (now, elapsed) in [
             (Some(99), " · 0 s"),
             (Some(141), " · 41 s"),
@@ -296,7 +302,7 @@ fn prepared_status_reports_all_phases_and_lazy_recovery() {
                 (
                     Tone::Plain,
                     format!(
-                        "Preparing for new hosts and sessions: {label} (step {} of 5){elapsed}",
+                        "Preparing for new hosts and sessions: {label} (step {} of 5){elapsed}{note}",
                         index + 1
                     ),
                     true

@@ -79,18 +79,15 @@ pub(in crate::settings) fn prepared_status(
             let elapsed = now
                 .map(|now| format!(" · {}", age(now, *started_at)))
                 .unwrap_or_default();
-            Line {
-                running: true,
-                ..Line::app(
-                    "prepared",
-                    Tone::Plain,
-                    format!(
-                        "Preparing for new hosts and sessions: {} ({}){elapsed}",
-                        step.label(),
-                        step_of(*step)
-                    ),
-                )
-            }
+            Line::progress(
+                "prepared",
+                format!(
+                    "Preparing for new hosts and sessions: {} ({}){elapsed}",
+                    step.label(),
+                    step_of(*step)
+                ),
+                step.wait_note(),
+            )
         }
         PrepareView::Failed { step, message, .. } => Line {
             key: "prepared",
