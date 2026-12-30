@@ -24,7 +24,7 @@ fn lines_of(state: HostStateView) -> Vec<(Kind, String)> {
 
 /// [`lines_of`] with times in `zone`.
 fn lines_in(state: HostStateView, zone: Zone) -> Vec<(Kind, String)> {
-    detail_lines(&host(2, "ssh", state), |_| None, zone)
+    detail_lines(&host(2, "ssh", state), |_| None, zone, false)
         .into_iter()
         .map(|(kind, line)| (kind, line.accessible_name().to_string()))
         .collect()
@@ -44,7 +44,7 @@ fn lines_on<'a>(
     state: HostStateView,
     twin: impl Fn(i64) -> Option<&'a HostView>,
 ) -> Vec<(Kind, String)> {
-    detail_lines(&host(2, kind, state), twin, Zone::UTC)
+    detail_lines(&host(2, kind, state), twin, Zone::UTC, false)
         .into_iter()
         .map(|(kind, line)| (kind, line.accessible_name().to_string()))
         .collect()
@@ -200,11 +200,9 @@ fn every_phase_has_its_words_and_tone() {
     }
 }
 
-/// Why this matters: a host running a newer Farhelm used to read "Needs update" or plain "Connected", inviting an
-/// Update that would install the helm's older build over it, and nothing said the helm was the side behind. R-15A3P:
-/// its hover names both versions, and both protocols when they differ. Specified: a connected newer host's hover names
-/// its build and this build but no protocol, and says to update the helm; a skewed newer host's names both builds and
-/// both protocols; a host's build is escaped; an older skewed host's hover is its words.
+/// Keyboard users need to know which side to update without hovering (R-15A3P). For a connected newer host,
+/// Details and the hover give the same comparison and advice. Escape the host's build and name the protocols
+/// only on a mismatch. An older skewed host still reads "Needs update".
 #[test]
 fn a_newer_host_reads_too_new_with_both_versions_on_hover() {
     let hover =
@@ -228,6 +226,10 @@ fn a_newer_host_reads_too_new_with_both_versions_on_hover() {
         );
     }
     assert!(!text.contains('\u{202E}'));
+    assert_eq!(
+        lines_of(connected_newer).last(),
+        Some(&(Kind::Remedy, text.to_string()))
+    );
     assert!(
         !text.contains("protocol"),
         "the same on both sides: {text:?}"
@@ -240,7 +242,7 @@ fn a_newer_host_reads_too_new_with_both_versions_on_hover() {
     assert_eq!(hover(&connected()).as_ref(), "Connected");
 }
 
-/// Why this matters: for a connected host the one detail line is the version, identity and session count R-NBDPZ has
+/// Why this matters: for an ordinary connected host the one detail line is the version, identity and session count R-NBDPZ has
 /// the details reveal, and a failed refresh must read as last-known sessions on a host that is still connected, not as
 /// a disconnection. Specified: the build and identity (or "no identity reported") and each refresh state's words.
 #[test]
@@ -470,7 +472,7 @@ fn the_destination_shows_only_behind_an_alias() {
     let mut aliased = host(2, "ssh", connected());
     aliased.alias = Some("build-box".into());
     aliased.name = "build-box".into();
-    let first = detail_lines(&aliased, |_| None, Zone::UTC)
+    let first = detail_lines(&aliased, |_| None, Zone::UTC, false)
         .first()
         .map(|(_, line)| line.accessible_name().to_string());
     assert_eq!(first.as_deref(), Some("Destination: dev@build-box.invalid"));
@@ -764,7 +766,7 @@ fn identity_advice_names_only_what_the_kind_of_host_has() {
 
 /// `host`'s detail lines, each as (its kind, its accessible name), times in UTC.
 fn lines_for(host: &farhelm_proto::ui_channel::HostView) -> Vec<(Kind, String)> {
-    detail_lines(host, |_| None, Zone::UTC)
+    detail_lines(host, |_| None, Zone::UTC, false)
         .into_iter()
         .map(|(kind, line)| (kind, line.accessible_name().to_string()))
         .collect()
@@ -882,7 +884,7 @@ fn ssh_host_details_follow_live_tunnels_only() {
 ///
 /// Specified: a sandbox's details start "Sandbox: farhelm-host-k7q2 · Recipe: rust-dev · 2 CPUs · 4 GB memory", then
 /// its forwards' health and one line per forward ("127.0.0.1:8080 → 127.0.0.1:9090"), in each health: up, failed with
-/// the reason, retrying after a failure ("retrying in 4s") and connecting; a container placed on a container host
+/// the reason, retrying without a frozen countdown and connecting; a container placed on a container host
 /// starts "Container: crate-1 · Recipe: dev · Container host: build-box". A sandbox with one CPU reads "1 CPU".
 #[test]
 fn a_machines_details_name_it_and_its_forwards() {
@@ -921,7 +923,7 @@ fn a_machines_details_name_it_and_its_forwards() {
                 reason: Some("remote port forwarding failed".into()),
                 delay_secs: 4,
             },
-            "Tunnels failed (retrying in 4s): remote port forwarding failed",
+            "Tunnels failed (retrying): remote port forwarding failed",
         ),
         (
             TunnelState::Retrying {
@@ -956,9 +958,8 @@ fn a_machines_details_name_it_and_its_forwards() {
 /// Why this matters: a failed deletion may leave a sandbox and its snapshots billing, which the old row said in the
 /// provider's words, and those words come from the one per-provider module.
 ///
-/// Specified: a sandbox being deleted says "Farhelm is deleting this sandbox, its files and its snapshots"; failed, it
-/// says Farhelm could not finish, that some may remain and bill, and that Retry finishes it, then the reason; a
-/// container's say "this container"; the remedy stays "Retry to delete it again".
+/// For both providers the reason follows the failure summary directly. Retry lives in the host menu,
+/// so point there on a separate line.
 #[test]
 fn a_deletion_is_worded_for_the_hosts_provider() {
     let mut deleting = sandbox(None);
@@ -973,13 +974,12 @@ fn a_deletion_is_worded_for_the_hosts_provider() {
     };
     let failed = lines_for(&deleting);
     assert!(failed.iter().any(|(_, line)| line
-        == "Couldn't finish deleting this sandbox and its snapshots — some may still exist and keep billing. \
-            Click Retry to try again: Tensorlake refused"));
+        == "Couldn't finish deleting this sandbox and its snapshots — some may still exist and keep billing: Tensorlake refused"));
     assert_eq!(
         failed.last(),
         Some(&(
             Kind::Remedy,
-            "Choose Retry to try deleting it again.".to_owned()
+            "Choose Retry from this host's menu to try deleting it again.".to_owned()
         ))
     );
     let mut container = host(5, "podman", HostStateView::Deleting { failure: None });
@@ -989,6 +989,15 @@ fn a_deletion_is_worded_for_the_hosts_provider() {
             .iter()
             .any(|(_, line)| line == "Farhelm is deleting this container and its files")
     );
+    container.state = HostStateView::Deleting {
+        failure: Some("Podman refused".into()),
+    };
+    let lines = lines_for(&container);
+    assert_eq!(
+        lines[0].1,
+        "Couldn't finish deleting this container — it may still exist: Podman refused"
+    );
+    assert_eq!(lines.last(), failed.last());
 }
 
 /// Why this matters: agents may work while their inference endpoint is unreachable, so a connected host whose forwards

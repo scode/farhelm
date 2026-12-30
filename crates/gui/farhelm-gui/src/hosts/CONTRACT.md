@@ -3,7 +3,7 @@ summary = "Host management in the GUI: the Hosts panel, Add host (SSH and Tensor
 depends = ["crates/farhelm-helm-client","crates/farhelm-proto","crates/farhelm-proto/src/gui_api","crates/gui/farhelm-gui/src/approvals","crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/desktop","crates/gui/farhelm-gui/src/focus","crates/gui/farhelm-gui/src/harness","crates/gui/farhelm-gui/src/launcher","crates/gui/farhelm-gui/src/launcher/launch","crates/gui/farhelm-gui/src/layers","crates/gui/farhelm-gui/src/prompt","crates/gui/farhelm-gui/src/session_list","crates/gui/farhelm-gui/src/settings","crates/gui/farhelm-gui/src/settings/credentials","crates/gui/farhelm-gui/src/settings/recipes","crates/gui/farhelm-gui/src/store","crates/gui/farhelm-input-mapping"]
 wire_depends = ["crates/farhelm-helm/src/client","crates/farhelm-helm/src/credentials","crates/farhelm-helm/src/environment","crates/farhelm-helm/src/manager","crates/farhelm-helm/src/provisioning","crates/farhelm-helm/src/tensorlake","crates/farhelm-helm/src/ui_channel"]
 implements = ["hosts-ui","hosts-connection","hosts-provisioning","tensorlake-hosts","keyboard-focus","desktop-chrome-and-ui","environments-recipes","environments-credentials","agent-cli-launch","security","helm-connection","settings-and-preferences","agent-cli-approvals","environments-containers","environments-sandbox-sessions","app-updates","checkouts","host-operation-waits","durability-and-upgrades","launcher-flow","launch-agent-options","open-url-and-tunnels","destructive-consent"]
-implements_rules = ["R-08DR0","R-1JGRX","R-3FK26","R-SPM3V","R-4YZ96","R-PQK43","R-Y12FT"]
+implements_rules = ["R-08DR0","R-1JGRX","R-3FK26","R-SPM3V","R-4YZ96","R-PQK43","R-Y12FT","R-57D90","R-S7722"]
 
 [[owns]]
 path = "crates/gui/farhelm-gui/src/hosts.rs"
@@ -126,9 +126,9 @@ test:settings/tests.rs::saving_tunnels_holds_close_and_waits_for_a_launch, revie
 
 Beyond R-8E43S (the local row says to quit Farhelm and open it again, and any detail the helm gives is evidence, never
 the instruction), both surfaces take the remedy from the app's own sentence alone and show it before the evidence, "No
-supervisor is running on this machine." Hosts keeps the helm's raw dial failure under **Last connection error**, below
-the remedy, when **Details** is on or the row was opened from the attention list. **Copy** there copies it. The helm's
-side, a dial failure that names no remedy, is R-QG53M.
+supervisor is running on this machine." Hosts shows the helm's raw dial failure only once, under **Last connection
+error**, below the remedy, when **Details** is on or the row was opened from the attention list. **Copy** there copies
+it. The helm's side, a dial failure that names no remedy, is R-QG53M.
 
 enforced_by: test:identity/phase/tests.rs::the_local_remedy_stays_out_of_the_plain_evidence_line,
 test:tests.rs::the_local_reopen_instruction_precedes_the_copyable_connection_failure,

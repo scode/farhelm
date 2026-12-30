@@ -145,12 +145,12 @@ sessions-lifecycle, and the main pane in session-view.
   shows it, Running and Idle do not.
 - R-MQ0PF: A narrowed list keeps its visible "N of M" count, even when every session matches; hiding the selected
   session changes neither selection nor its terminal.
-- R-57D90: A chosen host shows beside the status segments as a removable chip with its mark and short name, matching the
-  rail; its tooltip gives name and destination only.
+- R-57D90: A chosen host shows beside the status segments as a removable chip with its mark and short name (full display
+  name when another listed host shares that short name). Its tooltip gives name and destination only.
 - R-19DWA: Removing the host chip chooses All exactly as the rail does, without changing status, sort or the open
   session.
-- R-S7722: An empty filtered list names its filters (e.g. "No waiting sessions on [host mark] devbox.") using the rail's
-  host identity.
+- R-S7722: An empty filtered list names its filters (e.g. "No waiting sessions on [host mark] devbox.") using the host's
+  mark and short name (full display name when another listed host shares that short name).
 - R-P9JZX: Link-style **Show all hosts** and **Show all statuses** clear each applicable filter; when that removes the
   focused control, focus goes to the rail's All.
 - R-5XCGX: While a new filter loads, the empty message describes the result still on screen while the chip and segments
@@ -842,11 +842,13 @@ test:crates/gui/farhelm-gui/src/session_list/tests.rs::the_count_line_says_n_or_
 
 ### R-57D90: The host chip
 
-The tooltip carries no state or attention details. A removed host keeps the rail's unregistered placeholder, with
-removal still available. The chip truncates long names and wraps below the status segments when needed.
+When two or more listed hosts share a short name, the chip shows the host's full display name so filtered hosts can be
+told apart. The tooltip carries no state or attention details. A removed host keeps the rail's unregistered placeholder,
+with removal still available. The chip truncates long names and wraps below the status segments when needed.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/row_tests.rs::a_chosen_hosts_long_alias_is_cut_inside_its_chip_at_the_narrowest_sidebar,
+test:crates/gui/farhelm-gui/src/session_list/filters/tests.rs::a_colliding_host_expands_the_chip_and_empty_sentence,
 review
 
 ### R-19DWA: Removing the host chip
@@ -856,10 +858,12 @@ enforced_by: review
 ### R-S7722: An empty filtered list names its filters
 
 Examples: "No sessions on [host mark] devbox.", "No waiting sessions on [host mark] devbox." or "No waiting sessions."
-The host identity is the rail's, including aliases, Local and removed hosts.
+Use the same mark and name as the host's chip (R-57D90), including for aliases, Local and removed hosts. This means the
+full display name when another listed host shares the short name.
 
 enforced_by:
-test:crates/gui/farhelm-gui/src/session_list/filters/tests.rs::every_empty_answer_names_its_filters_with_a_link_per_filter
+test:crates/gui/farhelm-gui/src/session_list/filters/tests.rs::every_empty_answer_names_its_filters_with_a_link_per_filter,
+test:crates/gui/farhelm-gui/src/session_list/filters/tests.rs::a_colliding_host_expands_the_chip_and_empty_sentence
 
 ### R-P9JZX: Clearing a filter from the empty list
 

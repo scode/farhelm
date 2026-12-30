@@ -65,7 +65,7 @@ mod tests;
 use farhelm_helm_client::{ApiPath, Collections, Method};
 use farhelm_proto::SessionStatus;
 use farhelm_proto::ui_channel::{
-    Availability, Collection, CollectionMeta, SessionQuery, SessionRow,
+    Availability, Collection, CollectionMeta, HostView, SessionQuery, SessionRow,
 };
 use gpui::{
     AnyElement, App, Context, InteractiveElement, IntoElement, ParentElement, SharedString,
@@ -74,12 +74,11 @@ use gpui::{
 
 use super::SessionList;
 use super::host_rail::{CHIP_MARK, identity, registered, unregistered};
-use super::row::short_name;
 use super::selection;
 use crate::components::{Button, HoverHelp, RadioGroup, RadioOption, Role, Tier};
 use crate::focus::{self, Mark};
 use crate::host_text::{self, HostSentence, HostText};
-use crate::hosts::identity::host_mark;
+use crate::hosts::identity::{distinct_name_among, host_mark};
 use crate::theme::{self, Palette, metrics};
 use crate::{local_state, operations, session};
 
@@ -661,10 +660,8 @@ pub(crate) fn row(
         )
 }
 
-/// The chip that removes the host choice `chosen`: the host's mark, its short name (cut short when the row is narrow)
-/// and a ✕, named "Filtered to host <name>; remove filter" with the host's identity as its help; for a host the
-/// registry no longer lists, "?" and "Host <id> (no longer registered)". Pressing it chooses All for the host, keeping
-/// the status.
+/// The chip names the chosen host, expanding its name on a short-name collision. If the host has since
+/// disappeared, keep its id so the user can still identify the filter. Removing the chip keeps the status.
 fn chip(
     collections: &Collections,
     chosen: i64,
@@ -674,7 +671,7 @@ fn chip(
     let (label, help, mark, name): (SharedString, HoverHelp, AnyElement, HostText) =
         match registered(collections, chosen) {
             Some(host) => {
-                let name = HostText::from_host(short_name(host));
+                let name = distinct_name_among(host, collections.ordered::<HostView>());
                 let label = HostSentence::new("host-filter-chip-label")
                     .text("Filtered to host ")
                     .host(&name)
@@ -740,11 +737,9 @@ pub(crate) fn empty(meta: &CollectionMeta, shown: usize, answered: Query) -> Opt
     })
 }
 
-/// The empty answer `empty` in the old `.status.filter-empty` line's size and quiet ink, as one labelled node for
-/// assistive technology. A complete answer's sentence is its status's lead, " on " and the answered host's mark and
-/// short name when a host was asked for, and a period; under it, a link for each filter it names, Show all hosts first
-/// and Show all statuses second. A cut answer's sentence has no links, since it does not claim what the filters left
-/// out.
+/// Give assistive technology a single label for the empty answer. Name the answered host as its chip would
+/// and offer one link per filter, Show all hosts first. A cut answer has no links since the helm hasn't said
+/// what the filters left out.
 ///
 /// The host's name is its own text element, kept together with the period that ends the sentence. A long name wraps
 /// within its own element: the words before it and its mark stay on its first line, and the period sits on its last,
@@ -782,7 +777,7 @@ pub(crate) fn empty_state(
             let (mark, name) = match registered(collections, host) {
                 Some(view) => (
                     host_mark(view.icon, view.color, px(CHIP_MARK), palette).into_any_element(),
-                    HostText::from_host(short_name(view)),
+                    distinct_name_among(view, collections.ordered::<HostView>()),
                 ),
                 None => (
                     div().flex_none().child("?").into_any_element(),

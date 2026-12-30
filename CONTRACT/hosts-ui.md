@@ -107,7 +107,8 @@ itself in the session-list part.
 - R-A3JGM: A compatible supervisor on an older build stays connected and usable, labelled `Old version`; an incompatible
   protocol remains `Needs update`.
 - R-15A3P: A supervisor newer than the helm (a newer build on the same protocol, or a higher protocol) reads `Too new`,
-  gets no Update, and its hover names both versions, and both protocols when they differ.
+  gets no Update, and its hover and Hosts details name both versions (and both protocols when they differ) and advise
+  updating Farhelm on this machine.
 - R-W45YC: If either build string is not a semantic version, or the helm is an unreleased dev build, build age is
   unknown and an otherwise connected row stays `Connected`; protocol skew still reads as R-A3JGM and R-15A3P say.
 - R-B6TC1: Remote hosts with Update available get an outlined ↑ Update button (amber optional, red required) that
@@ -140,8 +141,9 @@ itself in the session-list part.
   filter, and stays visible while sessions scroll.
 - R-6SPBZ: The compact attention list is absent when nothing needs attention and while Hosts is open.
 - R-236HN: With no undismissed host needing attention, the attention list disappears.
-- R-6KH77: The attention list above sessions has one row per host with its rail mark, short name (or, for an unaliased
-  session-owned environment, its Hosts label, R-3YMM2), state and the action that state offers.
+- R-6KH77: The attention list above sessions has one row per host with its rail mark, name, state and the action that
+  state offers. The row and progress card use the short name, or the full display name if another listed host shares
+  that short name. Unaliased session-owned environments keep their Hosts label (R-3YMM2).
 - R-9ZQ3Y: SSH sign-in rows (Waiting for sign-in / Answer; Sign-in needed / Sign in) count as problems and take
   precedence over the host's other status. **Sign-in needed** also states whether the last sign-in was refused,
   cancelled or expired when the running helm knows which (R-K0SBY). With no question open, Sign in is unavailable and
@@ -611,7 +613,8 @@ enforced_by: test:crates/gui/farhelm-gui/src/hosts/identity/phase/tests.rs::ever
 
 A host whose supervisor is newer than the helm, by a newer build on the same protocol or a higher protocol version, says
 `Too new` instead, is not offered Update, and its hover names the host's version and the helm's. It adds their protocol
-versions only when they differ.
+versions only when they differ. Hosts details give the same comparison and advice to update Farhelm on this machine so
+keyboard users can read both without hovering, even when the host is connected.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/hosts/identity/phase/tests.rs::a_newer_host_reads_too_new_with_both_versions_on_hover,
@@ -760,10 +763,14 @@ test:crates/gui/farhelm-gui/src/session_list/attention/tests.rs::dismissal_hides
 
 ### R-6KH77: One row per host
 
-A session-owned environment uses the same label as its row in Hosts (R-3YMM2).
+A session-owned environment uses the same label as its row in Hosts (R-3YMM2). For other hosts, compare short names
+across the whole host list, including hosts that need no attention. When two hosts share a short name, the attention row
+and its progress card use the host's full display name.
 
 enforced_by:
-test:crates/gui/farhelm-gui/src/session_list/attention/tests.rs::the_list_draws_one_row_per_host_with_its_words_and_action
+test:crates/gui/farhelm-gui/src/session_list/attention/tests.rs::the_list_draws_one_row_per_host_with_its_words_and_action,
+test:crates/gui/farhelm-gui/src/session_list/attention/tests.rs::a_colliding_host_changes_the_attention_name_and_layout_key,
+test:crates/gui/farhelm-gui/src/hosts/progress/card/tests.rs::the_card_expands_a_colliding_host_name
 
 ### R-9ZQ3Y: SSH sign-in rows
 

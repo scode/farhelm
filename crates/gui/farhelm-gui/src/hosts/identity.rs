@@ -6,6 +6,7 @@
 //! area reaches into another's private module. Hosts and attention share a recipe label for session-owned
 //! environments ([`row_name`]). Where the user needs to identify a particular environment, [`full_name`] keeps
 //! the registry name alongside the recipe.
+//! For ordinary hosts, filters and attention expand a short name when it would be ambiguous ([`distinct_name_among`]).
 //!
 //! [`phase`] holds a phase's words, its tone (the color group of its dot and words), its hover, and the detail lines
 //! under a host's row. It is `pub(crate)` so that the launcher's host picker can show the phase words; the detail
@@ -60,15 +61,37 @@ pub(crate) fn row_name(host: &HostView) -> HostSentence {
     label(host, display_name)
 }
 
-/// Attention and its progress card share the short form of ordinary host names.
-pub(crate) fn attention_name(host: &HostView) -> HostSentence {
-    label(host, short_name)
+/// Use the full display name when another listed host has the same short name.
+/// Include hosts without attention rows so a filter and an Update button agree.
+/// The rail and session rows still use the host's own short name.
+pub(crate) fn distinct_name_among<'a>(
+    host: &HostView,
+    listed: impl IntoIterator<Item = &'a HostView>,
+) -> HostText {
+    let short = short_name(host);
+    if listed
+        .into_iter()
+        .any(|other| other.id != host.id && short_name(other) == short)
+    {
+        display_name(host)
+    } else {
+        short
+    }
+}
+
+/// Attention and its progress card keep the Hosts label for a session-owned
+/// environment even when a short name would need expanding.
+pub(crate) fn attention_name_among<'a>(
+    host: &HostView,
+    listed: impl IntoIterator<Item = &'a HostView>,
+) -> HostSentence {
+    label(host, |host| distinct_name_among(host, listed))
 }
 
 /// A session-owned environment without an alias is the one case where
 /// both lists use a compound label. Keep it a sentence all the way to
 /// the screen, including when a control adds its own words (R-N9C6S).
-fn label(host: &HostView, ordinary: fn(&HostView) -> HostText) -> HostSentence {
+fn label(host: &HostView, ordinary: impl FnOnce(&HostView) -> HostText) -> HostSentence {
     let line = HostSentence::new(gpui::SharedString::from(format!("host-label-{}", host.id)));
     let Some(environment) = host
         .environment

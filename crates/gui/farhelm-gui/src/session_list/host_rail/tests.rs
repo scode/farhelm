@@ -637,11 +637,9 @@ fn a_refused_query_keeps_the_previous_choice_and_shows_the_helms_words(cx: &mut 
 
 // ---- The chip ------------------------------------------------------------------------------------------------------
 
-/// R-57D90: "A chosen host shows beside the status segments as a removable chip with its mark and short name, matching
-/// the rail", with the name and destination as its tooltip, and (R-19DWA) removing it chooses All "exactly as the rail
-/// does". Specified: with no host chosen there is no chip; once host 3 is chosen, the chip is named "Filtered to host
-/// <alias>; remove filter", its hover help is the host's identity, and it paints the short name and ✕; a click on it
-/// sends `{"selected": "a"}`, presses All and takes the chip away.
+/// A unique short name lets the user recognize the rail choice in the chip (R-57D90). Check that choosing
+/// host 3 shows the alias, that hovering gives its identity and that removing the chip has the same effect
+/// as choosing All on the rail (R-19DWA).
 #[gpui::test]
 fn the_chip_names_the_chosen_host_and_removes_the_choice(cx: &mut TestAppContext) {
     let (mut fake, cx) = open_main(cx, snapshot());

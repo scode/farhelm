@@ -7,8 +7,8 @@ use farhelm_proto::host_appearance::{HostColor, HostIcon};
 use farhelm_proto::ui_channel::HostView;
 
 use super::{
-    attention_name, display_name, environment_with_exact, full_name, named, row_name, short_name,
-    tint,
+    attention_name_among, display_name, distinct_name_among, environment_with_exact, full_name,
+    named, row_name, short_name, tint,
 };
 use crate::host_text::HostText;
 use crate::hosts::tests::{connected, host};
@@ -81,6 +81,24 @@ pub(crate) fn listed_environment(provider: Provider) -> HostView {
     host
 }
 
+/// A second address with the same first label expands both names only on surfaces
+/// that have room for them. Removing it restores the short form without editing either host.
+#[test]
+fn collisions_expand_both_addresses_without_changing_short_names() {
+    let first = host(2, "ssh", connected());
+    let mut second = host(3, "ssh", connected());
+    second.name = "ops@build-box.example.invalid".into();
+    second.destination = Some(second.name.clone());
+    for entry in [&first, &second] {
+        assert_eq!(short_name(entry).raw(), "build-box");
+        assert_eq!(
+            distinct_name_among(entry, [&first, &second]),
+            display_name(entry)
+        );
+        assert_eq!(distinct_name_among(entry, [entry]).raw(), "build-box");
+    }
+}
+
 /// Repeated launches share a recipe. The suffix distinguishes them in
 /// both lists, while the full name stays available to diagnostics.
 #[test]
@@ -91,7 +109,12 @@ fn environment_row_labels_preserve_aliases_and_exact_registry_names() {
     ] {
         let mut host = listed_environment(provider);
         assert_eq!(row_name(&host).accessible_name().as_ref(), label);
-        assert_eq!(attention_name(&host).accessible_name().as_ref(), label);
+        assert_eq!(
+            attention_name_among(&host, [&host])
+                .accessible_name()
+                .as_ref(),
+            label
+        );
         assert_eq!(display_name(&host).raw(), "farhelm-sess-dev-a12f");
         host.is_session_owned = false;
         assert_eq!(
@@ -102,7 +125,12 @@ fn environment_row_labels_preserve_aliases_and_exact_registry_names() {
         host.alias = Some("Builder".into());
         host.name = "Builder".into();
         assert_eq!(row_name(&host).accessible_name().as_ref(), "Builder");
-        assert_eq!(attention_name(&host).accessible_name().as_ref(), "Builder");
+        assert_eq!(
+            attention_name_among(&host, [&host])
+                .accessible_name()
+                .as_ref(),
+            "Builder"
+        );
     }
 }
 
@@ -191,7 +219,7 @@ fn environment_row_isolates_place_and_suffix() {
     *recipe = "שלום\u{202e}".into();
     env.place_name = Some("אבג\u{2069}".into());
     let expected = "שלום<U+202E> container on אבג<U+2069> · 1234";
-    for line in [row_name(&host), attention_name(&host)] {
+    for line in [row_name(&host), attention_name_among(&host, [&host])] {
         assert_eq!(line.accessible_name().as_ref(), expected);
         let drawn = line.drawn_text();
         assert_eq!(painted_words(&drawn), expected);

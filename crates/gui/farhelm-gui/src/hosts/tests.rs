@@ -1615,6 +1615,40 @@ fn a_stopped_remote_host_points_to_update_only_while_offered(cx: &mut TestAppCon
     assert_eq!(details(&nodes, 3), [evidence]);
 }
 
+/// The copyable error has more than the one-line diagnosis. Keep the remedy beside it, then show the current
+/// attempt without repeating the old diagnosis as part of the progress.
+#[gpui::test]
+fn details_show_the_last_failure_once_through_retries(cx: &mut TestAppContext) {
+    let mut down = host(3, "ssh", remote_down());
+    let error = "Farhelm is not running on the remote host";
+    let detail = format!("{error}\nConnecting to the host · SSH started: yes");
+    down.connection_failure = Some(farhelm_proto::ui_channel::ConnectionFailure {
+        detail: detail.clone(),
+        sign_in: None,
+        sign_in_outcome: None,
+        loss_incarnation: None,
+    });
+    let (mut fake, _, cx) = open_panel(cx, vec![hosts(std::slice::from_ref(&down)), progress(&[])]);
+    test_support::click(cx, "host-details-toggle");
+    test_support::settle(cx);
+    let nodes = frame(cx);
+    assert!(details_switch(&nodes));
+    assert_eq!(label(&nodes, "host-failure-3"), detail);
+    assert_eq!(
+        details(&nodes, 3),
+        ["Choose Update from this host's menu to start it."]
+    );
+
+    down.state = connecting(2, Some(error));
+    push(&mut fake, hosts(std::slice::from_ref(&down)), cx);
+    let nodes = frame(cx);
+    assert_eq!(label(&nodes, "host-failure-3"), detail);
+    assert_eq!(
+        details(&nodes, 3),
+        ["Attempt 2: waiting for the next connection attempt…"]
+    );
+}
+
 // ---- The local host ------------------------------------------------------------------------------------------------
 
 /// The local row opens itself because waiting won't start the supervisor (R-8E43S). Even with Details off,
@@ -2390,6 +2424,7 @@ fn attention_reveals_and_copies_only_the_chosen_hosts_connection_failure() {
             assert!(!details_switch(&nodes));
             assert!(node(&nodes, "host-failure-41").is_none());
             let shown = label(&nodes, "host-failure-40");
+            assert!(details(&nodes, 40).is_empty());
             assert_eq!(shown, failure.detail);
             assert!(painted(&nodes).contains("Tailscale GUI"));
             for part in [

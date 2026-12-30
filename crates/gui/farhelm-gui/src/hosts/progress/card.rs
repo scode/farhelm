@@ -254,6 +254,9 @@ impl Render for ProgressCard {
 /// Everything one frame of the card is drawn from, read from the store and what the UI keeps about the run.
 struct Card {
     host: HostView,
+    /// Resolve against the same host listing as the connection detail, including
+    /// hosts that don't currently need attention.
+    name: HostSentence,
     run: ProvisioningView,
     kind: Run,
     done: usize,
@@ -295,6 +298,7 @@ impl Card {
                 .host_lines(&HostText::from_host(message))
         });
         Some(Card {
+            name: identity::attention_name_among(&entry, collections.ordered::<HostView>()),
             host: entry,
             run,
             kind,
@@ -434,7 +438,8 @@ impl Card {
                         palette,
                     ))
                     .child(
-                        identity::attention_name(&self.host)
+                        self.name
+                            .clone()
                             .with_id(SharedString::from(format!("host-card-title-{id}"))),
                     ),
             )

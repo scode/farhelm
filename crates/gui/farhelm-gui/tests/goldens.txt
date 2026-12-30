@@ -402,8 +402,8 @@ linux/hosts-panel-credentials-not-delivered--dark.png 509505e242081cc3c759df040b
 linux/hosts-panel-credentials-not-delivered--light.png 6b72d6a9716dd600724f120b7e2eeae7edae708a
 linux/hosts-panel-details--dark.png e0450f8c58a841e7dbc6696b1743b1ababc2c413
 linux/hosts-panel-details--light.png e5bc050fd0de2b4456647cd2e1f376a0f5b66eef
-linux/hosts-panel-host-unreachable--dark.png fe21a0b515adc14d2b18d1d527ff314e1f4c23a3
-linux/hosts-panel-host-unreachable--light.png 1bf96fee9dcbe46397c98a51de03b8bfb18e15fe
+linux/hosts-panel-host-unreachable--dark.png 638af3449a788435864fe4faa56352a906cf319b
+linux/hosts-panel-host-unreachable--light.png 13de9e4ced3421d31272299568da83fce0315dd0
 linux/hosts-panel-owned-elsewhere--dark.png 049f70dcccb4d761c733ceac8b6d0a46a3d28515
 linux/hosts-panel-owned-elsewhere--light.png b9a2a0f16e4b95f66890c8d40a39e3cc7831462e
 linux/hosts-panel-ssh-tunnels--dark.png c215a57ea2180b891ef25d3282f90168a4c377ab

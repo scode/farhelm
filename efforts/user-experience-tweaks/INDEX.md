@@ -10,9 +10,9 @@
 - [Credentials and sign-in](#credentials-and-sign-in) (2)
 - [Dictation](#dictation) (1)
 - [Files and attachments](#files-and-attachments) (3)
-- [Host setup and connections](#host-setup-and-connections) (15)
+- [Host setup and connections](#host-setup-and-connections) (12)
 - [Installation and updates](#installation-and-updates) (3)
-- [Keyboard and accessibility](#keyboard-and-accessibility) (3)
+- [Keyboard and accessibility](#keyboard-and-accessibility) (2)
 - [Launch templates](#launch-templates) (1)
 - [Launcher](#launcher) (31)
 - [Notifications and feedback](#notifications-and-feedback) (1)
@@ -21,7 +21,7 @@
 - [Sessions and window controls](#sessions-and-window-controls) (23)
 - [Settings and configuration transfer](#settings-and-configuration-transfer) (1)
 - [Terminal and shell tabs](#terminal-and-shell-tabs) (16)
-- [Tunnels](#tunnels) (3)
+- [Tunnels](#tunnels) (2)
 
 ## Agent commands
 
@@ -174,10 +174,6 @@
   command, any failure on the way reads only as a closed connection to "UNKNOWN port 65535"; the real reason, such as an
   expired cloud login, is discarded, though ssh in a terminal can show it.
 
-- [`hosts-details-repeat-the-same-error.md`](hosts-details-repeat-the-same-error.md) — With Details on, an unreachable
-  SSH host shows its long connection error under "Last connection error" and then the same text again a few lines below,
-  which fills the narrow sidebar.
-
 - [`owner-shown-as-unknown-code.md`](owner-shown-as-unknown-code.md) — Before Take over, the user sees only that a host
   is managed by "helm ab12"; no window shows any Farhelm its own code, so the user cannot tell which of their computers
   has the host.
@@ -214,17 +210,9 @@
   containers goes offline, the sidebar lists it and every container on it, suspended ones too, as separate hosts that
   are "Unreachable, retrying".
 
-- [`same-short-name-hosts-indistinguishable.md`](same-short-name-hosts-indistinguishable.md) — Hosts such as
-  devbox.east.example and devbox.west.example both appear as "devbox" in the attention list, the filter chip and the
-  empty message, beside buttons that act at once.
-
 - [`busy-host-menu-greys-without-reason.md`](busy-host-menu-greys-without-reason.md) — While a host is being set up or
   updated, its menu greys Retry, Settings, Uninstall, Remove and Delete, but each still describes what it does and none
   says why or for how long.
-
-- [`failed-deletion-line-garbles-its-reason.md`](failed-deletion-line-garbles-its-reason.md) — When deleting a sandbox
-  or container fails, Hosts says "Click Retry to try again: <reason>", as if the retry had failed, and the row has no
-  Retry button.
 
 ## Installation and updates
 
@@ -249,10 +237,6 @@
 - [`settings-section-leaves-focus-far-away.md`](settings-section-leaves-focus-far-away.md) — A keyboard user who picks a
   section in Settings stays on its button and has to tab past every section below it, 22 presses from Appearance, to
   reach the page's first control. No key leads into the page.
-
-- [`too-new-host-help-hover-only.md`](too-new-host-help-hover-only.md) — A connected host marked "Too new" explains the
-  word and the remedy, updating Farhelm on this machine, only when the mouse rests on it. A keyboard user can reach
-  neither, and the host's details do not say it.
 
 ## Launch templates
 
@@ -593,7 +577,3 @@
 - [`failed-tunnel-open-names-no-link.md`](failed-tunnel-open-names-no-link.md) — When a remote localhost link cannot be
   opened through a tunnel, the red message gives only a reason such as 'the helm is shutting down' and names neither the
   link nor what failed.
-
-- [`tunnel-retry-seconds-never-count-down.md`](tunnel-retry-seconds-never-count-down.md) — Hosts says 'Tunnels failed
-  (retrying in 30s)' and the number stays the same until the next failure, so a user who fixed the cause cannot tell
-  when Farhelm tries again.

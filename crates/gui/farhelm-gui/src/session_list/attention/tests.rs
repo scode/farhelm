@@ -1021,6 +1021,32 @@ fn dismissal_hides_only_optional_updates_until_a_new_host_has_one() {
     assert!(dismissal.ended_by(&HashSet::from([3, 4])));
 }
 
+/// Even a healthy host can make a problem row ambiguous. Expanding the name can move the menus below it,
+/// so that change must reach the layout key even though the same single row still needs attention.
+#[test]
+fn a_colliding_host_changes_the_attention_name_and_layout_key() {
+    let down = host(2, "ssh", unreachable());
+    let quiet = remote(3, "build-box", connected());
+    let status = idle();
+    let alone = Shown {
+        rows: classify([(&down, &status)], false),
+        auto_updates_on: false,
+        failed: false,
+        launch_pending: false,
+    };
+    assert_eq!(alone.rows[0].name.accessible_name().as_ref(), "build-box");
+    let both = Shown {
+        rows: classify([(&down, &status), (&quiet, &status)], false),
+        ..alone.clone()
+    };
+    assert_eq!(both.rows.len(), 1);
+    assert_eq!(
+        both.rows[0].name.accessible_name().as_ref(),
+        "dev@build-box.invalid"
+    );
+    assert_ne!(alone.layout_key(), both.layout_key());
+}
+
 /// Why this matters: the menus below the list close when the list moves them (R-M37S7: a change in what the list draws
 /// closes the session menus below it; a step or step-count progress tick does not), so what counts as a change decides
 /// whether a progress tick closes a menu the user is in. Specified: a working row's steps, step count and current step

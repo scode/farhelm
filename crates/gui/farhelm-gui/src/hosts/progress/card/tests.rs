@@ -182,6 +182,26 @@ fn only_a_running_run_has_a_card(cx: &mut TestAppContext) {
 
 // ---- What it shows ---------------------------------------------------------------------------------------------------
 
+/// A second build-box makes the short title ambiguous even when only one setup is running. The card
+/// should identify the same destination as the attention row it opens from.
+#[gpui::test]
+fn the_card_expands_a_colliding_host_name(cx: &mut TestAppContext) {
+    let listed = [
+        host(2, "ssh", connected()),
+        aliased(
+            host(3, "ssh", connected()),
+            "build-box",
+            "ops@elsewhere.invalid",
+        ),
+    ];
+    let (_fake, harness, cx) = open(cx, &listed, &[setup(RunStatus::Running)]);
+    assert!(show(&harness, 2, cx));
+    assert_eq!(
+        label(&frame(cx), "host-card-title-2").as_deref(),
+        Some("dev@build-box.invalid")
+    );
+}
+
 /// Why this matters: R-CM77P: the card shows "the host's mark and name, operation and completed-step count
 /// with elapsed time, every step with its status and explanation, the current step highlighted, and any degraded or
 /// failed step's reason"; the sidebar is too narrow for any of it, so the card is the one place it shows on hover.

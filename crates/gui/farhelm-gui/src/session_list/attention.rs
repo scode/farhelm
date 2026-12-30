@@ -101,7 +101,7 @@ use crate::assets::Icon;
 use crate::components::{Button, HoverHelp, IconButton, ListRow, Tier};
 use crate::focus::{self, Mark};
 use crate::host_text::{self, HostSentence, HostText};
-use crate::hosts::identity::{attention_name, host_mark, phase, row_name};
+use crate::hosts::identity::{attention_name_among, host_mark, phase, row_name};
 use crate::hosts::offers::runs_newer_version;
 use crate::hosts::status::{self, HostStatus, Steps, Urgency, Warnings, host_status};
 use crate::hosts::{progress_card, update};
@@ -202,6 +202,9 @@ fn warning_reasons(warnings: Warnings) -> impl Iterator<Item = CueReason> {
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Row {
     pub(super) host: HostView,
+    /// Even a host without a row can change this name. Draw and compare
+    /// the same label from this frame's complete registry (R-M37S7).
+    name: HostSentence,
     pub(super) kind: Kind,
     /// The state, as the row's second line says it before any step: a working row's verb, a problem's words, or
     /// "Update available" / "Update required".
@@ -228,10 +231,11 @@ pub(super) struct Row {
 /// and above a problem, as the old `classify` ranked it, and its row is drawn in the working group. Pure, so the rules
 /// are tested without a window.
 pub(super) fn classify<'a>(
-    hosts: impl IntoIterator<Item = (&'a HostView, &'a HostStatus)>,
+    hosts: impl IntoIterator<Item = (&'a HostView, &'a HostStatus)> + Clone,
     dismissed: bool,
 ) -> Vec<Row> {
     let mut rows: Vec<Row> = hosts
+        .clone()
         .into_iter()
         .filter_map(|(host, status)| {
             let mut delete_failure = None;
@@ -295,6 +299,7 @@ pub(super) fn classify<'a>(
             };
             Some(Row {
                 host: host.clone(),
+                name: attention_name_among(host, hosts.clone().into_iter().map(|(entry, _)| entry)),
                 kind,
                 words,
                 delete_failure,
@@ -571,7 +576,7 @@ impl Shown {
                 .map(|row| RowLayoutKey {
                     host: row.host.id,
                     kind: row.kind,
-                    name: attention_name(&row.host),
+                    name: row.name.clone(),
                     words: row.words.clone(),
                     delete_failure: row.delete_failure.clone(),
                 })
@@ -1116,7 +1121,7 @@ fn row_element(
         .into_any_element()
 }
 
-/// The host's mark, short name and state. A working row's current step gives way first.
+/// The host's mark, disambiguated name and state. A working row's current step gives way first.
 /// Sign-in outcomes, recovery advice and deletion failures wrap to stay readable beside the action.
 fn identity_line(row: &Row, current: Option<&HostText>, palette: &Palette) -> AnyElement {
     let (words, warnings) = state_and_warnings(row);
@@ -1186,7 +1191,8 @@ fn identity_line(row: &Row, current: Option<&HostText>, palette: &Palette) -> An
                 .flex()
                 .flex_col()
                 .child(
-                    attention_name(&row.host)
+                    row.name
+                        .clone()
                         .label_element()
                         .font_weight(FontWeight::SEMIBOLD)
                         .truncate(),
