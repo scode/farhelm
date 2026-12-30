@@ -3,7 +3,7 @@
 [Effort brief](../user-experience-tweaks.md)
 
 - [Agent commands](#agent-commands) (1)
-- [Agent setup and restart](#agent-setup-and-restart) (6)
+- [Agent setup and restart](#agent-setup-and-restart) (5)
 - [Checkouts and trash](#checkouts-and-trash) (6)
 - [Containers and sandboxes](#containers-and-sandboxes) (18)
 - [Conversations and agent activity](#conversations-and-agent-activity) (22)
@@ -50,10 +50,6 @@
 - [`grok-launch-refusal-hides-missing-program.md`](grok-launch-refusal-hides-missing-program.md) — Launching Grok where
   it is not installed, or where its first start takes over 5 seconds, says to check `grok --version` and upgrade from
   1.x (`supervisor/src/launch.rs:2222`), never that it was not found or ran out of time.
-
-- [`shell-aliases-ignored-without-saying.md`](shell-aliases-ignored-without-saying.md) — An agent started through a
-  shell alias, or a post-clone command using a function such as `nvm` (`supervisor/src/launch.rs:3138`), works in the
-  user's terminal but is not found by Farhelm, and no message, setting or docs page mentions aliases or functions.
 
 ## Checkouts and trash
 

@@ -56,10 +56,14 @@ const FIELD_GAP: f32 = 8.;
 /// The post-clone box's starting rows, the old `<textarea rows="4">`.
 const COMMAND_ROWS: usize = 4;
 
-/// The old post-clone field's note.
-pub(super) const COMMAND_NOTE: &str = "Runs in each new managed checkout after cloning and before the agent starts. \
-                            Changes only apply to future checkouts. Hosts with a per-host command set via the CLI \
-                            keep their own. Clear the field and save to remove this command.";
+/// Settings Search indexes this note so someone looking for why an alias
+/// fails can find the command without knowing the name of the field.
+pub(super) const COMMAND_NOTE: &str = "Runs in each new managed checkout on its host, \
+    after cloning and before the program starts. \
+    The shell is non-interactive, so login-shell aliases and unexported shell functions aren't available — \
+    put tools on PATH or load functions in the command (for example, by sourcing nvm.sh). \
+    Changes only apply to future checkouts. Hosts with a per-host command set via the CLI keep their own. \
+    Clear the field and save to remove this command.";
 
 /// Whose checkout folder a folder field edits: the route it reads and saves, and what its empty field means.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -121,7 +125,7 @@ const HOST_FOLDER: Words = Words {
 pub(super) const POST_CLONE: Words = Words {
     id: "checkout-post-clone",
     label: "Post-clone command",
-    help: "A command run in each new managed checkout after cloning and before the agent starts",
+    help: "A command run in each new managed checkout after cloning and before the program starts",
     save_help: "Save the post-clone command for future managed checkouts",
     retry_help: "Retry loading the all-hosts post-clone command",
     saved: "Post-clone command saved",

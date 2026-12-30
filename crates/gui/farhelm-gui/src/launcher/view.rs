@@ -3293,7 +3293,15 @@ impl Launcher {
                     "launcher-command",
                     &self.command,
                     "Agent command",
-                    HoverHelp::tooltip("The command line Farhelm runs in Bash, exactly as written"),
+                    HoverHelp::paragraphs([
+                        HostSentence::new("launcher-command-help-run").text(
+                            "The command line Farhelm runs in non-interactive Bash after filling in placeholders.",
+                        ),
+                        HostSentence::new("launcher-command-help-aliases").text(
+                            "Login-shell aliases and unexported shell functions aren't available — \
+                             put programs on PATH or load functions in the command.",
+                        ),
+                    ]),
                 )
                 .monospace(),
                 palette,
