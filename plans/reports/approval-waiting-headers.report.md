@@ -87,3 +87,37 @@ answer buttons from moving. I corrected the tooltip test locally after review an
 
 The final wording review found one ambiguity. When a container is suspending, its message now says the session will
 continue when it resumes, so it no longer suggests the machine running the container has to resume.
+
+### Landing
+
+This was the only plan in the round. Since work started, the session list gained more status details on hover, new
+sorting and clearer reasons for skipping marked sessions. I kept the new details and tests alongside the environment
+label. A filtered or reordered list still uses the original targets for a bulk action. The new connection and
+environment diagnostics retain their recovery advice. The template, chat, transcript and records changes did not affect
+approvals.
+
+The independent comparison with main and the full three-part review covered the rebase and approval safeguards. The
+review caught a display problem. “Always allow” help names the requesting host twice. A long container name could push
+the exact name and the limits of the permission past the eighth line. The card itself still explained the limits. I
+removed that line cutoff and added a test that measures the visible text with real fonts. The wording and what the
+permission allows are unchanged. The tooltip still has to fit inside the window, so exceptionally long escaped names can
+exceed the available height. That limit applies to all help and changing it would be a separate layout decision.
+
+Two fresh reviewers checked the correction and its regression test. Both passed it. I also corrected line wrapping in
+the release drafts, a test import and a test reference.
+
+The SSH worker was unavailable. I used Ubuntu 24.04 x86-64 Boat workers with four nextest slots and zero retries.
+
+- `python3 scripts/record-test-run.py --kind development --runner nextest …` with
+  `cargo nextest run --locked -p farhelm-gui --lib -E '<filter>'` and
+  `test(/^(session_list|session_pane|approvals|hosts|rail_notices|operations_tests|launcher|layers)::/)` passed 3,640
+  tests at c7c2b8fd (3ddc39c8-6714-4f2f-ae94-bb649631b766). I reused the non-approval results because only approval help
+  changed at runtime. The same command with `test(/^approvals::/)` passed 195 tests at 58aaf94a
+  (ab29dbc1-75b8-4e2b-a198-14411cd0e91b).
+- `python3 scripts/record-test-run.py … -- python3 scripts/check-gui-goldens.py --jobs 16` matched all 892 pictures on
+  both trees (913201d1-9c65-4e77-87e3-de8b10c9b2c7 and 99d6304f-814d-4f1a-b039-4b42f02e115b). The pictures don't show
+  the long grant tooltip, so the layout test checks it directly.
+- After correcting the wraps flagged by rustfmt and dprint, both passed. Diff, sleep, instruction, TODO, changelog and
+  spec checks passed. The spec checker reported 367 warnings. Two older plans cite a missing instruction heading. I
+  skipped workspace tests and a repeat of the workspace lint because the rebase changed only GUI integration and the
+  protocol lint issue described above is unrelated. CI runs on demand.
