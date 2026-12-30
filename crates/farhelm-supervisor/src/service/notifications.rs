@@ -379,17 +379,36 @@ impl HookSkip {
     }
 }
 
-/// The text of a [`NotificationKind::ResumeWithdrawn`] notification.
-/// `agent` is the agent's name as the user knows it ("Codex", "Grok Build 2.x"),
-/// supplied by the vendor module that withdrew the offer.
-///
-/// Past tense on purpose: a later check can find the record again and bring
-/// the resume offer back, and a notification is a record of what happened,
-/// retained after resolution, so its wording must stay true afterwards.
-pub(crate) fn resume_withdrawn_text(agent: &str) -> String {
+/// The refusal and the notification reach different readers. Give both
+/// the same way back. A command can declare the very same agent without
+/// getting the agent launcher's conversation field.
+pub(crate) fn resume_recovery_advice(launch: &SessionLaunch) -> String {
+    let replace = farhelm_proto::restart_replacement_advice(launch.launch_kind());
+    if let Some(selection) = launch.agent_selection()
+        && selection.harness.offers_named_conversation()
+    {
+        let field = selection.harness.conversation_field_name();
+        let path = if selection.harness.named_conversation_is_file() {
+            " path"
+        } else {
+            ""
+        };
+        return format!(
+            "If you have the saved conversation, use Restart with… in the app to enter its \
+             {field}{path}. {replace}."
+        );
+    }
+    format!("{replace}.")
+}
+
+/// A later report can restore Resume. Describe the missing record at
+/// the time of the check, since the bell keeps resolved warnings too.
+pub(crate) fn resume_withdrawn_text(launch: &SessionLaunch) -> String {
+    let agent = launch.integration_display_name().unwrap_or("the agent");
     format!(
-        "When Farhelm checked, {agent}'s own record of this conversation was missing or no longer \
-         matched, so Restart stopped offering to resume it."
+        "When Farhelm checked, {agent}'s record of this conversation was missing, so Farhelm \
+         stopped offering Restart for it. {}",
+        resume_recovery_advice(launch)
     )
 }
 
@@ -774,6 +793,47 @@ fn newer_or_equal(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// All three sessions run Codex. Only an agent launch can name a
+    /// conversation, and an older session needs the launcher to start over.
+    #[farhelm_testtrace::test]
+    fn resume_withdrawal_advice_depends_on_the_launch() {
+        use crate::service::core::tests::{declared_command, named_test_launch};
+        let mut agent = named_test_launch();
+        let SessionLaunch::Agent { selection, .. } = &mut agent else {
+            unreachable!()
+        };
+        selection.harness = farhelm_proto::LaunchHarness::Codex;
+        let command = declared_command(
+            "codex {farhelm_args}",
+            farhelm_proto::LaunchHarness::Codex,
+            Some("codex resume {conversation} {farhelm_args}"),
+        );
+        let legacy = SessionLaunch::Legacy {
+            invocation: "codex".into(),
+            agent_kind: AgentKind::Codex,
+            resume_template: Some(vec![
+                "codex".into(),
+                "resume".into(),
+                "{conversation}".into(),
+            ]),
+        };
+        for (launch, named, replace) in [
+            (agent, true, "Replace in the app"),
+            (command, false, "Replace in the app"),
+            (legacy, false, "Replace with… in the app"),
+        ] {
+            let text = resume_withdrawn_text(&launch);
+            assert!(
+                text.contains("Codex's record of this conversation was missing"),
+                "{text}"
+            );
+            assert!(!text.contains("no longer matched"), "{text}");
+            assert_eq!(text.contains("Restart with…"), named, "{text}");
+            assert_eq!(text.contains("conversation ID"), named, "{text}");
+            assert!(text.ends_with(&format!("use {replace}.")), "{text}");
+        }
+    }
 
     /// Losing the launch record tells us nothing about the reporter's age.
     /// Only a saved conversation gives Restart something to resume.

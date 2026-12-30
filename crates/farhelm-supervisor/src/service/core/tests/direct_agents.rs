@@ -1848,8 +1848,8 @@ async fn opening_a_tab_waits_for_a_connecting_runtime_and_takes_its_answer() {
 /// Specified: a direct session whose snapshot still offers Resume (a stale
 /// offer), whose stored capture is a malformed locator and whose runtime
 /// reports a malformed locator too, is refused by the direct Restart as a
-/// conflict saying the agent has not reported its conversation, before
-/// anything is stopped.
+/// conflict before anything is stopped. The bad IDs say nothing about
+/// whether a usable report will ever arrive.
 #[farhelm_testtrace::test]
 async fn a_direct_restart_resumes_no_conversation_its_kind_refuses() {
     use crate::direct_agent::DirectStatus;
@@ -1907,7 +1907,10 @@ async fn a_direct_restart_resumes_no_conversation_its_kind_refuses() {
         .expect("a request error");
     assert_eq!(error.kind, ErrorKind::Conflict);
     assert!(
-        error.message.contains("has not reported its conversation"),
+        error.message.contains("no conversation it can resume")
+            && error.message.contains("In the app, use Restart with…")
+            && error.message.contains("Replace in the app")
+            && !error.message.contains("yet"),
         "{}",
         error.message
     );
@@ -6271,7 +6274,9 @@ async fn a_restart_refuses_a_prompt_sent_while_it_settles_and_keeps_the_viewer()
         .unwrap_or_else(|| panic!("a request error: {error:#}"));
     assert_eq!(refused.kind, ErrorKind::RestartNeedsStopConsent);
     assert!(
-        refused.message.contains("confirm stopping it"),
+        refused
+            .message
+            .contains("choose Restart again in the app to confirm"),
         "the refusal asks for consent: {}",
         refused.message
     );
@@ -6441,7 +6446,9 @@ async fn a_restart_refuses_when_a_clear_finishing_while_it_settles_sets_the_agen
         .unwrap_or_else(|| panic!("a request error: {error:#}"));
     assert_eq!(refused.kind, ErrorKind::RestartNeedsStopConsent);
     assert!(
-        refused.message.contains("confirm stopping it"),
+        refused
+            .message
+            .contains("choose Restart again in the app to confirm"),
         "the refusal asks for consent: {}",
         refused.message
     );
@@ -8395,14 +8402,15 @@ fn the_continues_none_refusal_names_the_kept_conversation() {
     use crate::service::core::direct_agents::continues_none_refusal;
     let kept = continues_none_refusal(Some("c-1"));
     assert!(
-        kept.starts_with("this session cannot be restarted with its current launch")
-            && kept.contains("naming conversation c-1, continues it")
-            && kept.ends_with("Replace starts the session over"),
+        kept.starts_with("This session cannot be restarted with its current launch")
+            && kept.contains("In the app, use Restart with… to enter conversation ID c-1")
+            && kept.contains("choose a launch that can continue it")
+            && kept.ends_with("use Replace in the app."),
         "{kept}"
     );
     let none = continues_none_refusal(None);
     assert!(
-        !none.contains("Restart with") && none.ends_with("Replace starts the session over"),
+        !none.contains("Restart with") && none.ends_with("use Replace in the app."),
         "{none}"
     );
 }
@@ -15298,7 +15306,7 @@ async fn a_working_chat_reconnected_on_refusal_keeps_a_local_yolo_latch() {
             .await
             .unwrap_err();
         assert!(
-            format!("{error:#}").contains("confirm stopping it"),
+            format!("{error:#}").contains("choose Restart again in the app to confirm"),
             "{error:#}"
         );
         let runtime = published_runtime(&sup, &id).await;
@@ -15469,7 +15477,7 @@ async fn a_recovered_working_chat_requires_consent_before_restart() {
                     .unwrap_err();
                 assert_eq!(error_kind(&refusal), ErrorKind::RestartNeedsStopConsent);
                 assert!(
-                    format!("{refusal:#}").contains("confirm stopping it"),
+                    format!("{refusal:#}").contains("choose Restart again in the app to confirm"),
                     "{refusal:#}"
                 );
                 assert!(sup.sessions.lock().await[&id].direct.is_none());
@@ -15482,7 +15490,7 @@ async fn a_recovered_working_chat_requires_consent_before_restart() {
                 .expect_err("consent required");
             assert_eq!(error_kind(&error), ErrorKind::RestartNeedsStopConsent);
             assert!(
-                format!("{error:#}").contains("confirm stopping it"),
+                format!("{error:#}").contains("choose Restart again in the app to confirm"),
                 "{error:#}"
             );
             assert!(sup.attachments.lock().await.remove(&viewer).is_some());
@@ -15800,7 +15808,13 @@ async fn a_later_direct_launch_that_cannot_be_recorded_is_found_at_the_next_star
     let sup = restarted_supervisor(&state).await;
     let served = serve_until_answering(&sup).await;
     assert!(sup.sessions.lock().await[&id].direct.is_none());
-    assert_shows_unread_launch(&sup, &stored, "a refused write", "confirm stopping it").await;
+    assert_shows_unread_launch(
+        &sup,
+        &stored,
+        "a refused write",
+        "choose Restart again in the app to confirm",
+    )
+    .await;
     served.abort();
 
     db().execute_batch("DROP TRIGGER refuse_generation")

@@ -494,12 +494,15 @@ async fn a_read_retry_does_not_hide_a_permanent_restart_refusal() {
     let waiting = waiting_command(CLAUDE, None).await;
     waiting.unreadable.store(true, Ordering::SeqCst);
     let message = waiting.refusal(None).await;
-    assert!(message.contains("did not opt into Resume"), "{message}");
+    assert!(message.contains("isn't configured for Resume"), "{message}");
 
     let waiting = waiting_report(GROK).await;
     block(&waiting.record);
     let message = waiting.refusal(Some(named_test_launch())).await;
-    assert!(message.contains("keeps the launch kind"), "{message}");
+    assert!(
+        message.contains("can't switch between Agent and Command"),
+        "{message}"
+    );
 }
 
 /// Naming a target removes the ambiguity. The app can offer this way

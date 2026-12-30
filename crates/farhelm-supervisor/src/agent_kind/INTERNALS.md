@@ -153,10 +153,15 @@ until the harness crate exists.
   of the session file only after Pi has persisted that file.
 - R-SY25Z: The database keeps a bounded, versioned Pi locator (ID plus optional file); listing and status inspect only
   that token.
-- R-EXQ3H: Only Resume opens the Pi file and checks its first `type=session` record; a failed check compare-and-replaces
-  the exact locator and generation with a same-ID fileless one.
-- R-GFACF: Each capture pass reconciles the report-only kinds with their durable row before serving an offer, without
-  opening vendor files, and updates the mirror only if unchanged.
+- R-EXQ3H: Only Resume opens the Pi file and checks its first `type=session` record. A failed check, but not a read
+  error (R-ATR1C), compare-and-replaces the exact locator and generation with a same-ID fileless one. A missing file
+  notifies only if the replacement won.
+
+**Refreshing hook reports**
+
+- R-GFACF: Before serving an offer, capture passes reconcile each integration's hook-reported conversation with its
+  durable row without opening vendor files. Update the mirror only if its identity is unchanged. The ticker skips busy
+  claims and Restart waits.
 - R-80J9M: Accepted gap: an identity that changes away and back during a capture pass's read can leave a stale offer
   until the next pass; Restart always checks the durable identity.
 
@@ -761,21 +766,23 @@ enforced_by: review
 ### R-EXQ3H: Pi's resume check
 
 Beyond R-ATR1C: Resume opens the exact file the locator names through the bounded no-follow regular-file reader and
-compares the ID in its first `type=session` record with the locator's ID. On failure the supervisor compare-and-replaces
-that exact locator and generation with a same-ID locator that names no file. Because the replacement is conditional, a
-concurrent newer report wins, and the stale resume request gets the ordinary offer-changed conflict, never a silent
-fresh launch.
+compares the ID in its first `type=session` record with the locator's ID. When the check fails, the supervisor
+compare-and-replaces that exact locator and generation with a same-ID locator that names no file. Because the
+replacement is conditional, a concurrent newer report wins. A missing file notifies only if the replacement won. The
+stale resume request is refused with a `Conflict`, never a silent fresh launch.
 
-enforced_by: test:crates/farhelm-supervisor/src/store.rs::stale_report_replacement_preserves_a_newer_locator, review
+enforced_by: test:crates/farhelm-supervisor/src/store.rs::stale_report_replacement_preserves_a_newer_locator,
+test:crates/farhelm-supervisor/src/service/core/tests/file_resume.rs::pi_and_omp_notify_only_when_withdrawing_a_missing_file,
+test:crates/farhelm-supervisor/src/service/core/tests/file_resume.rs::pi_and_omp_keep_resume_on_read_errors, review
 
-### R-GFACF: Capture passes reconcile report-only kinds
+### R-GFACF: Capture passes reconcile hook reports
 
-The report-only kinds here are Goose and Pi. Reconciling covers reports accepted before the session entry was published
-and withdrawals made at restart time. The in-memory mirror is updated only if it still holds the identity observed
-before the row read, so a different, newer mirrored identity is not overwritten.
+Leave conversations from other sources, such as a direct agent's protocol, alone. Reconciliation covers reports accepted
+before the session entry was published and withdrawals made at restart time. The in-memory mirror is updated only if it
+still holds the identity observed before the row read, so a different, newer mirrored identity is not overwritten.
 
 enforced_by:
-test:crates/farhelm-supervisor/src/service/core.rs::pi_report_before_publication_and_missing_file_refresh_the_offer,
+test:crates/farhelm-supervisor/src/service/core/tests/file_resume.rs::pi_report_before_publication_and_missing_file_refresh_the_offer,
 review
 
 ### R-80J9M: A briefly stale offer

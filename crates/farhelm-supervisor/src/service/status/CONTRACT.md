@@ -2,7 +2,7 @@
 summary = "What a session reads as: the ticker's sampled screens (sample-counted, provisional unknown after reload), a directly integrated agent's runtime status in their place, screen_yolo latch, last_activity_at and last_work_started_at dating, the never-started excerpt, session notifications."
 depends = ["crates/farhelm-proto","crates/farhelm-proto/src/launch","crates/farhelm-supervisor/src/agent_kind","crates/farhelm-supervisor/src/direct_agent","crates/farhelm-supervisor/src/hosts","crates/farhelm-supervisor/src/hosts/terminal","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/service/capture","crates/farhelm-supervisor/src/service/core","crates/farhelm-supervisor/src/service/sweep","crates/farhelm-supervisor/src/store","crates/terminal-host"]
 implements = ["session-status-row","session-creation","notifications-notices","host-operation-waits","sessions-restart","agent-integration","session-list","durability-and-upgrades","launch-agent-options","harness-claude","harness-omp","harness-grok","terminal-tabs","destructive-consent","harness-shells","hosts-provisioning","direct-agents"]
-implements_rules = ["R-K3WPG","R-WJ1HG","R-AM9XZ","R-5SAXR","R-5TEBF","R-1DHJ0","R-C34JG"]
+implements_rules = ["R-K3WPG","R-WJ1HG","R-AM9XZ","R-5SAXR","R-5TEBF","R-1DHJ0","R-C34JG","R-ATR1C"]
 
 [[owns]]
 path = "crates/farhelm-supervisor/src/service/notifications.rs"
@@ -143,9 +143,9 @@ maps them onto replies.
   and additive optional IDs to copy (a dropped Claude conversation's, unconfirmed Podman containers'). Kind and launch
   generation never go on the wire.
 - R-XWYAY: A Podman cleanup failure that reports different containers updates its launch's warning with a new sequence.
-- R-8CRM9: Terminal Codex and Grok warn only on withdrawal for missing evidence. Codex (Farhelm) warns when Codex
-  refuses to read the session's own saved thread on Restart, even when the user enters that ID in **Restart with**. The
-  capture stays and the warning remains in the session's history.
+- R-8CRM9: Terminal Codex, Grok, Pi and OMP warn only on withdrawal for missing evidence. Codex (Farhelm) warns when
+  Codex refuses to read the session's own saved thread on Restart, even when the user enters that ID in **Restart
+  with**. The capture stays and the warning remains in the session's history.
 - R-CSH0B: Each agent's pin-corrected kind records a process pin corrected by a recorded ancestor's report; each
   correction records the consequence for Restart before adoption and stays unresolved.
 - R-QCJ51: The statement that inserts or reopens a silent-hook or hook-not-added warning suppresses it if the launch
@@ -722,9 +722,9 @@ test:crates/farhelm-supervisor/src/store.rs::notification_ids_follow_the_warning
 
 ### R-8CRM9: The resume-withdrawn kind
 
-For terminal Codex and Grok, R-4D6R9 rules out background verification of admitted files. Under R-816JY and R-GPBTV,
-only the Restart that commits withdrawal for missing evidence may notify. Mismatched evidence withdraws silently. A read
-error leaves the offer intact.
+For terminal Codex, Grok, Pi and OMP, Farhelm checks the saved record for changes only at Restart (R-4D6R9, R-EXQ3H).
+Only the Restart that commits withdrawal for missing evidence may notify (R-816JY, R-GPBTV, R-ATR1C, R-A4311).
+Mismatched evidence withdraws silently. A read error leaves the offer intact.
 
 For Codex (Farhelm), an explicit error reply to `thread/read` during inspection or recheck of a Restart (R-KA324) can
 mean the saved conversation is missing. Recheck that the session still captures the target and warn on that launch
@@ -737,7 +737,9 @@ enforced_by:
 test:crates/farhelm-supervisor/src/service/core.rs::codex_record_restoration_resolves_and_reopens_its_notification,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_refused_thread_read_stays_visible_while_restart_is_offered,
 test:crates/farhelm-supervisor/src/service/core.rs::grok_prepublication_binding_reconciles_and_file_loss_withdraws_resume,
-review
+test:crates/farhelm-supervisor/src/service/core/tests/file_resume.rs::pi_and_omp_notify_only_when_withdrawing_a_missing_file,
+test:crates/farhelm-supervisor/src/service/core/tests/file_resume.rs::pi_and_omp_withdraw_invalid_targets_silently,
+test:crates/farhelm-supervisor/src/service/core/tests/file_resume.rs::pi_and_omp_keep_resume_on_read_errors, review
 
 ### R-CSH0B: The pin-corrected kinds
 

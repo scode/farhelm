@@ -3381,7 +3381,10 @@ async fn a_restart_whose_agent_cannot_continue_fails_and_withdraws_restart() {
         let refused = format!("{refused:#}");
         assert!(
             refused.contains("cannot be restarted with its current launch")
-                && refused.contains(&format!("naming conversation {}", fake.marker)),
+                && refused.contains(&format!(
+                    "Restart with… to enter conversation ID {}",
+                    fake.marker
+                )),
             "{refused}"
         );
     }

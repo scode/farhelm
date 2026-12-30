@@ -1765,20 +1765,17 @@ pub(crate) mod tests {
         }
     }
 
-    /// A supervisor's message can be of any length, but a failed Replace tells the user which two sessions it left at
-    /// the start of its text and what to do about them at the end, with that message between (R-WBB7X). Cutting the text
-    /// at either end would lose what the user needs. A Stop's text is a list of tabs instead, and a cut in its middle
-    /// would hide the names of tabs whose programs still run (R-PHXYW).
-    ///
-    /// Specified: a Replace problem with a 100,000-character supervisor message is saved in a small fraction of that,
-    /// still beginning with both session IDs and ending with the closing instruction. An ordinary one is saved whole,
-    /// and so is a long list of the tabs that a Stop left open.
+    /// A supervisor's reason can be arbitrarily long. On an unconfirmed Replace
+    /// it sits between the outcome and the instruction about the original.
+    /// The bell must keep both ends while bounding that reason (R-WBB7X).
+    /// An ordinary reason stays whole, as does a long list of tabs left by
+    /// Stop, where a cut in the middle could hide a running program (R-PHXYW).
     #[farhelm_testtrace::test]
     async fn a_long_late_failure_keeps_both_ends_of_its_text() {
         let harness = FleetBuilder::new().await.start().await;
         let host = rest_harness::local_id(&harness.store).await;
-        let head = "created replacement session 019a-new but whether the original 019a-old was removed is unknown after ";
-        let tail = "; the replacement exists — check 019a-old before deleting it or retrying";
+        let head = "The new session started, but Farhelm couldn't confirm that the original (older) session was removed (";
+        let tail = "). If the original is still listed once the host is connected, delete it.";
         for (middle, whole) in [("é".repeat(100_000), false), ("a lost answer".into(), true)] {
             let detail = format!("{head}{middle}{tail}");
             let problem = (LateAction::Replace, LateOutcome::Unconfirmed);

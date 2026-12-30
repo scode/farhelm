@@ -1530,7 +1530,10 @@ async fn nested_native_codex_reports_cannot_replace_the_foreground_conversation(
     // rules out, Restart would refuse with the same kind and the checks below
     // could not tell.
     assert!(
-        refusal.to_string().contains("missing or inconsistent"),
+        refusal
+            .to_string()
+            .contains("couldn't verify the Codex conversation in")
+            && !refusal.to_string().contains("was missing"),
         "{refusal:#}"
     );
     assert_eq!(
@@ -1680,7 +1683,10 @@ async fn nested_native_codex_reports_cannot_replace_the_foreground_conversation(
         .await
         .expect_err("missing transcript refuses Restart");
     assert!(
-        failure.to_string().contains("missing or inconsistent"),
+        failure.to_string().contains(&format!(
+            "Codex transcript at {} was missing",
+            path.display()
+        )) && failure.to_string().contains("Replace in the app"),
         "{failure:#}"
     );
     // Restart withdraws the durable offer at decision time. The timer mirrors

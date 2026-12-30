@@ -4226,6 +4226,8 @@ exit 1
     /// A stored offer survives silent changes to the vendor files. Only
     /// Restart rechecks them. Both mismatched and missing evidence must
     /// stop Restart before teardown. Only missing evidence should notify.
+    /// The missing file here is the metadata. The refusal identifies the
+    /// associated transcript without claiming that it disappeared.
     #[farhelm_testtrace::test]
     async fn grok_build_rechecks_the_saved_records_before_stopping() {
         let (h, _fixtures) = fixture_harness_with_seams(|_| {}).await;
@@ -4260,12 +4262,11 @@ exit 1
             h.sup.reconcile_for_test().await;
             assert_eq!(listed(&h.client, &id).await.restart_offer, Resume);
             let error = h.client.restart_session(&id, true).await.unwrap_err();
-            assert!(
-                error
-                    .to_string()
-                    .contains("exact Grok Build 2.x records could not be verified"),
-                "{error:#}"
-            );
+            let message = error.to_string();
+            assert!(message.contains("Grok Build 2.x conversation"), "{message}");
+            assert!(message.contains(transcript.to_str().unwrap()), "{message}");
+            assert_eq!(message.contains("was missing"), missing, "{message}");
+            assert!(message.contains("Replace in the app"), "{message}");
             let after = snapshot_of(&h, &id).await;
             assert_eq!(after.restart_offer, NotCaptured);
             assert_eq!(after.generation, ready.generation);

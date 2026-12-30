@@ -15,6 +15,7 @@ impl Supervisor {
         &self,
         session_id: &str,
         snapshot: &SessionSnapshot,
+        launch: &SessionLaunch,
     ) -> anyhow::Result<()> {
         let stored = snapshot
             .captured_conversation
@@ -27,13 +28,17 @@ impl Supervisor {
         {
             return Err(RequestError::new(
                 ErrorKind::Conflict,
-                "the Codex transcript could not be read; try Restart again",
+                format!("Farhelm couldn't read the Codex transcript ({error:#}). Please try Restart again."),
             )
             .into());
         }
         if locator.resumable {
             return Ok(());
         }
+        let path = locator
+            .session_file
+            .as_deref()
+            .context("a Codex resume offer has no transcript path")?;
         let replacement = locator.encode()?;
         let withdrawn = self
             .store
@@ -44,17 +49,22 @@ impl Supervisor {
                 &replacement,
             )
             .await?;
-        if withdrawn && verdict.is_ok() {
-            self.notify_session(
-                session_id,
-                snapshot.generation,
-                crate::service::notifications::NotificationKind::ResumeWithdrawn,
-                &crate::service::notifications::resume_withdrawn_text("Codex"),
-            )
-            .await;
-        }
-        Err(RequestError::new(ErrorKind::Conflict,
-            "the exact Codex transcript is missing or inconsistent; nothing was relaunched — refresh the session").into())
+        // The existing check also counts a transcript missing its first
+        // complete record as absent. Don't imply that the path must be gone.
+        let problem = if verdict.is_ok() {
+            format!("The Codex transcript at {path} was missing or incomplete.")
+        } else {
+            format!("Farhelm couldn't verify the Codex conversation in {path}.")
+        };
+        self.refuse_invalid_resume(
+            session_id,
+            snapshot.generation,
+            launch,
+            withdrawn,
+            verdict.is_ok(),
+            problem,
+        )
+        .await
     }
 
     /// Admit a verified record from the process that ran the Codex hook.

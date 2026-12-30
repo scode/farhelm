@@ -282,7 +282,7 @@ test:crates/gui/farhelm-gui/src/session_list/menu_tests.rs::a_refused_row_delete
 test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::the_header_and_shortcut_never_skip_a_delete_warning,
 test:crates/farhelm/tests/e2e/restart_with_resume.rs::restarting_a_working_session_without_consent_is_refused_and_kills_nothing,
 test:crates/farhelm-helm/src/sessions_tests.rs::replace_refuses_a_changed_failed_run_before_creating,
-test:crates/farhelm-helm/src/sessions_tests.rs::a_delete_failure_after_a_successful_create_reports_both_ids_and_leaves_both_rows,
+test:crates/farhelm-helm/src/sessions_tests.rs::a_delete_failure_after_a_successful_create_explains_cleanup_and_leaves_both_rows,
 review
 
 ### R-7KJS4: Tabs opened too late to be counted

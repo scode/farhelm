@@ -204,7 +204,7 @@ async fn restart_explains_the_launch_policy_after_the_host_policy_changes() {
                 "{message}"
             );
             assert_eq!(
-                message.contains("did not opt into Resume"),
+                message.contains("isn't configured for Resume"),
                 resume.is_none(),
                 "{message}"
             );
@@ -772,7 +772,8 @@ async fn a_finished_turn_resumes_a_conversation_whose_file_is_missing() {
 /// conversation would refuse with the agent already stopped. Specified, for both launch kinds and with no file: when the
 /// first finished turn is reported once the old agent is gone, the Restart resumes the conversation, keeps it, and posts
 /// nothing; when the report names another conversation instead, the Restart still refuses, because the user was not
-/// offered that one.
+/// offered that one. The refusal must make clear that the stop already
+/// happened and no new agent started.
 #[farhelm_testtrace::test(flavor = "multi_thread")]
 async fn a_turn_finished_while_the_old_agent_stops_is_resumed() {
     for launch in [Launch::Command, Launch::Agent] {
@@ -823,10 +824,15 @@ async fn a_turn_finished_while_the_old_agent_stops_is_resumed() {
                 assert!(!ran_start(&spec), "{launch:?}: {:?}", spec.argv);
             } else {
                 let error = outcome.expect_err("the user was not offered this conversation");
-                assert!(
-                    format!("{error:#}").contains("restart offer changed"),
-                    "{launch:?}: {error:#}"
-                );
+                let message = format!("{error:#}");
+                for expected in [
+                    "conversation changed",
+                    "Any running agent was stopped",
+                    "no new one started",
+                    "Try Restart again",
+                ] {
+                    assert!(message.contains(expected), "{launch:?}: {error:#}");
+                }
             }
         }
     }

@@ -18,7 +18,7 @@
 - [Notifications and feedback](#notifications-and-feedback) (1)
 - [Prompts and forms](#prompts-and-forms) (14)
 - [Requests and approvals](#requests-and-approvals) (4)
-- [Sessions and window controls](#sessions-and-window-controls) (39)
+- [Sessions and window controls](#sessions-and-window-controls) (37)
 - [Settings and configuration transfer](#settings-and-configuration-transfer) (1)
 - [Terminal and shell tabs](#terminal-and-shell-tabs) (16)
 - [Tunnels](#tunnels) (3)
@@ -690,10 +690,6 @@
   notifications show no date, and a Delete's cleanup notice names only the host, so after some time away the user cannot
   tell which deleted session it is about.
 
-- [`half-finished-replace-names-raw-ids.md`](half-finished-replace-names-raw-ids.md) — When Replace starts the new
-  session but cannot remove the old one, its message names both only by long internal ids that the app shows nowhere,
-  while the two rows have the same title.
-
 - [`row-menu-lacks-restart.md`](row-menu-lacks-restart.md) — The row menu of an ended or interrupted session offers
   Clone, Replace with, Replace, Stop and Delete but no Restart, so a user who wants the conversation back is led to
   Replace, which discards it.
@@ -701,10 +697,6 @@
 - [`command-sessions-called-agents.md`](command-sessions-called-agents.md) — For a session that runs a plain command
   such as a dev server, Stop, Replace and Restart speak of "the agent" and of discarding a conversation, neither of
   which exists.
-
-- [`restart-refusals-address-programs.md`](restart-refusals-address-programs.md) — Refused Restarts tell the user to
-  "refresh the session", "re-present the offer" or "send the restart again with that consent", none of which the app can
-  do, and several leave out what would work.
 
 - [`missing-checkout-restart-error-unnamed.md`](missing-checkout-restart-error-unnamed.md) — When a checkout's folder
   was renamed, deleted or is on an unplugged disk, Restart says only "No such file or directory (os error 2)" or

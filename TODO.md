@@ -188,13 +188,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
     Farhelm under `R-0E2HJ`). Separately decide whether plain printed (non-OSC 8) URLs wrapped across box-drawn table
     cells also warrant multi-row reconstruction. Printed URLs already stop at box-drawing and block characters.
 
-- **Dismissible session errors, unreachable-host Try now, and clearer Restart/Replace refusals.** Let users dismiss
-  session error and notice lines from rows and open sessions, stop cancelled renames from leaving unlabelled errors
-  behind, show full launch errors in compact and details-bar tooltips, replace "Waiting for supervisor" with
-  host-centered wording, add a Try now button sharing live probe feedback and availability with Hosts' Retry on the
-  unavailable-session card, and rewrite program-oriented Restart and half-finished Replace refusals into plain next
-  steps. Effort: `efforts/user-experience-tweaks.md`. Plan: `plans/queue/session-errors-and-retry.md`.
-
 - **Actionable launcher model, command, and folder validation.** Trim spaces around pasted model IDs (including hand-off
   to a custom agent) and catch invalid model syntax or unsupported OpenCode provider prefixes under Model (explaining to
   leave Model blank via Agent default to use the user's OpenCode setup), show the exact command or resume-command

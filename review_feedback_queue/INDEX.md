@@ -888,10 +888,6 @@ consequences.
   (`launcher/search.rs:970`) answers a model search with "No model matches" also when the model list could not be loaded
   (R-PZ31S).
 
-- [`capture-refresh-rule-names-two-agents.md`](capture-refresh-rule-names-two-agents.md) — Spec text: R-GFACF says that
-  capture passes reconcile Goose and Pi only, but `refresh_report_only_captures` (`service/capture.rs:298`) covers every
-  kind whose conversation came from a hook.
-
 - [`spec-for-hides-dropped-dependency-warning.md`](spec-for-hides-dropped-dependency-warning.md) — Maintainer tooling:
   `scripts/spec-for check --warnings --diff` hides check 17's warnings when a change only removes a manifest's `depends`
   entry, since their text (`:4856`) doesn't name the manifest.
@@ -3267,9 +3263,6 @@ consequences.
 
 - [`trailing-tab-open-drops-child.md`](trailing-tab-open-drops-child.md) — On a Mac a failed tab open can leave the
   shell’s foreground program running with no tab to stop it, even though Farhelm identified it.
-
-- [`trailing-late-replace-test-missing-id.md`](trailing-late-replace-test-missing-id.md) — The test cannot detect losing
-  the identity of the session the user must find after a partial Replace.
 
 - [`trailing-reordered-late-failures.md`](trailing-reordered-late-failures.md) — Unverified after investigation. If two
   attempts finish late, the bell may keep the earlier reason and lose the later one.

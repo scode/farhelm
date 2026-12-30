@@ -1493,7 +1493,8 @@ fn replaced_but_kept(
     cx: &mut VisualTestContext,
     moved_on: bool,
 ) -> &'static str {
-    const KEPT: &str = "created a2 but could not remove a; both sessions still exist";
+    const KEPT: &str = "The new session started, but the original (older) session couldn't be removed: \
+                        the session is alive. Delete the original when you're ready.";
     assert!(replace_with(cx, "a"));
     let replace = pressed(helm, cx);
     if moved_on {
@@ -1533,6 +1534,35 @@ fn a_partial_replacement_keeps_the_submitted_first_message(cx: &mut TestAppConte
         Some("new work")
     );
     assert!(replaces(&mut helm, cx).is_empty());
+}
+
+/// A marked conflict can be read away from the original's row. The launcher's
+/// alert must announce which session to delete, without a false failure prefix
+/// or an invitation to start another replacement (R-Q8HQG).
+#[gpui::test]
+fn partial_replace_alert_identifies_the_original(cx: &mut TestAppContext) {
+    let (mut helm, cx) = window_with(cx, Some("a"));
+    assert!(replace_with(cx, "a"));
+    let replace = pressed(&mut helm, cx);
+    let words = "The new session started. Delete the original (older) session when you're ready. \
+                 Farhelm couldn't remove it: confirmation required";
+    helm.reply_marked(
+        replace.id,
+        409,
+        vec![crate::operations::HelmMarker::ReplacementExists],
+        Some(json!(words)),
+    );
+    settle(cx);
+    let alert = test_support::frame(cx)
+        .into_iter()
+        .find(|node| node.element_id.as_deref() == Some("launcher-refusal"))
+        .expect("the launcher shows the partial result");
+    assert_eq!(alert.role, Some(crate::components::Role::Alert));
+    assert_eq!(alert.label.as_deref(), Some(words));
+    assert_eq!(
+        test_support::announced(cx, "launcher-refusal-words"),
+        Some((words.into(), gpui::accesskit::Live::Polite))
+    );
 }
 
 /// A Replace with whose new session started must not say "Not launched.", which invites a second agent on the same

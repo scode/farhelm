@@ -6061,24 +6061,14 @@ pub(crate) struct ReplaceWith {
 ///
 /// ## Why create comes before delete, and the two failures are asymmetric
 ///
-/// If the create fails, the source is untouched — nothing was lost, and the
-/// error is the create's own (a vanished directory, an unreachable host, a
-/// launch selection the catalog refuses).
+/// A failed create leaves the source untouched. A lost answer does too,
+/// but the replacement may have started, so retrying risks a duplicate.
 ///
-/// If the create SUCCEEDS and the delete then fails, the reply names both
-/// ids either way, but what it CLAIMS about the source depends on whether
-/// the delete's own failure is a definite answer or not. An explicit
-/// supervisor refusal other than not-found, or a delete that never left this
-/// process at all (`SupervisorTransportError::NotSent`), is definite: the source
-/// was not removed, and the reply says both sessions still exist. A delete that
-/// reached the wire and then lost its answer (`SentUnanswered`, or any
-/// other post-send ending this client cannot interpret) is NOT definite —
-/// the supervisor may have completed it — so the reply says only that the
-/// replacement exists and that the source's fate is unknown and must be
-/// checked before anyone deletes it again or retries. Neither shape ever
-/// rolls the create back (that would kill an agent the user just asked
-/// for) or claims success (that would hide a session, or an uncertainty,
-/// the user needs to see).
+/// Once the new session exists, rolling back would kill an agent the user
+/// just asked for. Report the partial result and say whether the user needs
+/// to check for the original before deleting it. The same words can appear
+/// away from the original's row, in the launcher or the bell (R-WBB7X).
+/// Keep the full references in the log for troubleshooting.
 ///
 /// The supervisor's own not-found answer to the delete is no failure. The
 /// source went by another route while the replacement started, so nothing is
@@ -6165,13 +6155,19 @@ pub(crate) async fn do_replace_session(
 /// its own that say that the environment is still there. They must not say that
 /// Replace did not finish when that is unknown, since they can stand in a
 /// notice that says so (R-WBB7X).
-fn environment_retained(name: &str, error: anyhow::Error) -> anyhow::Error {
+fn environment_retained(name: &str, mut error: anyhow::Error) -> anyhow::Error {
     let ended = if outcome_is_unconfirmed(&error) {
         "Farhelm could not confirm that Replace finished"
     } else {
         "Replace did not finish"
     };
     let advice = format!("{ended}. Environment {name} and its files were kept");
+    // Like CreateUnanswered, a partial Replace starts a sentence of its own.
+    // Keep any typed refusal behind it intact for the HTTP response.
+    if let Some(partial) = error.downcast_mut::<ReplacementExists>() {
+        partial.message.insert_str(0, &format!("{advice}. "));
+        return error;
+    }
     advise_unanswered(error, advice)
 }
 
@@ -6454,21 +6450,17 @@ async fn replace_session_inner(
         },
     )
     .await
-    // The transport error alone names neither session, and the user may read
-    // it in the bell, long after sending Replace. The removal is sent only
-    // after an accepted create, so the original's fate is known.
+    // Until the host confirms creation we have no replacement ID to log,
+    // but we do know we haven't asked it to remove the original.
     .map_err(|error| {
         if !outcome_is_unconfirmed(&error) {
             return error;
         }
-        advise_unanswered(
-            error,
-            format!(
-                "The original session {}:{id} was not removed, but its replacement may have started. \
-                 Check the session list before replacing it again",
-                claim.entry_uuid
-            ),
-        )
+        warn!(
+            original = %manager::peer_text(&format!("{}:{id}", claim.entry_uuid)),
+            "could not confirm replacement creation"
+        );
+        advise_unanswered(error, REPLACE_CREATE_UNCONFIRMED.into())
     })?;
     let original = Original {
         id,
@@ -6478,6 +6470,10 @@ async fn replace_session_inner(
     };
     finish_replacement(state, &claim, &client, original, created).await
 }
+
+/// CreateUnanswered supplies the next sentence and the transport reason.
+const REPLACE_CREATE_UNCONFIRMED: &str = "The original (older) session wasn't removed, but its replacement may have started. \
+     Check the session list before replacing it again";
 
 /// A replacement must leave a different session alive. Run this check through
 /// shared create acceptance, before cache/history/default writes as well as
@@ -6508,12 +6504,69 @@ fn replacement_result_check(id: &str) -> CreatedSessionCheck {
 #[derive(Debug, thiserror::Error)]
 #[error("{message}")]
 pub(crate) struct ReplacementExists {
-    /// Names both sessions and says what is known of the original.
+    /// Identifies the original even off its row. When used as context, the
+    /// cause follows after a colon, so the instructions have to come first.
     message: String,
     /// The original's removal was sent and got no usable answer, so whether it
     /// still exists is unknown. A notice about it then says that the outcome is
     /// unconfirmed rather than failed ([`outcome_is_unconfirmed`]).
     original_unknown: bool,
+}
+
+impl ReplacementExists {
+    /// A failed copy leaves the original untouched. Keep the store's reason
+    /// as the cause so it follows the recovery instructions.
+    fn copy_failed() -> Self {
+        Self {
+            message:
+                "The new session started. Delete the original (older) session when you're ready. \
+                 Farhelm couldn't copy its group, pin or mute settings"
+                    .into(),
+            original_unknown: false,
+        }
+    }
+
+    /// Only a refusal or a request that never left proves the original wasn't
+    /// removed. A reply of the wrong kind leaves the outcome just as uncertain
+    /// as a dropped connection, even though the connection can still be up.
+    fn removal_error(error: anyhow::Error) -> anyhow::Error {
+        // Keep the typed conflict for the 409. Only ordinary Delete can
+        // offer another confirmation (R-SBZ3E).
+        if matches!(
+            crate::error_kind(&error),
+            ErrorKind::DeleteNeedsForce | ErrorKind::DeleteNeedsUnconditional
+        ) {
+            return error.context(Self {
+                message: "The new session started. Delete the original (older) session when you're ready. \
+                          Farhelm couldn't remove it".into(),
+                original_unknown: false,
+            });
+        }
+        let definite = crate::find_cause::<SupervisorError>(&error).is_some()
+            || matches!(
+                crate::find_cause::<crate::SupervisorTransportError>(&error),
+                Some(crate::SupervisorTransportError::NotSent)
+            );
+        let message = if definite {
+            let reason = format!("{error:#}");
+            let gap = farhelm_proto::text::sentence_gap(&reason);
+            format!(
+                "The new session started, but the original (older) session couldn't be removed: \
+                 {reason}{gap}Delete the original when you're ready."
+            )
+        } else {
+            format!(
+                "The new session started, but Farhelm couldn't confirm that the original (older) \
+                 session was removed ({error:#}). If the original is still listed once the host \
+                 is connected, delete it."
+            )
+        };
+        Self {
+            message,
+            original_unknown: !definite,
+        }
+        .into()
+    }
 }
 
 /// The session that Replace removes once its replacement runs.
@@ -6530,8 +6583,7 @@ struct Original<'a> {
 
 /// Replace's delete half: remove the source only after its replacement has
 /// passed acceptance, carrying the source's viewer state over first, and
-/// report a failed removal as definite or ambiguous (see
-/// [`do_replace_session`]'s doc for the two shapes). A source that the
+/// leave the user a recovery instruction on either failure. A source the
 /// supervisor no longer has counts as removed.
 async fn finish_replacement(
     state: &AppState,
@@ -6545,9 +6597,16 @@ async fn finish_replacement(
     }: Original<'_>,
     created: farhelm_proto::SessionInfo,
 ) -> anyhow::Result<Replaced> {
-    // Both sessions belong to the captured entry. Recovery messages need
-    // the full references even if that entry has since disconnected.
-    let entry = &claim.entry_uuid;
+    // Both references belong to the captured entry even after a disconnect.
+    let log_partial = |step: &'static str| {
+        let entry = &claim.entry_uuid;
+        warn!(
+            original = %manager::peer_text(&format!("{entry}:{id}")),
+            replacement = %manager::peer_text(&format!("{entry}:{}", created.id)),
+            step,
+            "replacement created but Replace did not finish cleanly"
+        );
+    };
     // As for the user's ordinary delete: requests the source has waiting for
     // the user, on their way to a card, or waiting for an environment launch,
     // would otherwise hold the delete behind their request fence. Held until
@@ -6570,14 +6629,19 @@ async fn finish_replacement(
         } else {
             viewer_state
         };
-        if state.store.inherit_viewer_state(
-            &source,
-            &store::SessionKey::new(claim.host, &created.id),
-            before,
-        ).await.with_context(|| ReplacementExists {
-            message: format!("Created replacement session {entry}:{}. The original {entry}:{id} wasn't removed because Farhelm couldn't copy its group, pin or mute settings", created.id),
-            original_unknown: false,
-        })? {
+        if state
+            .store
+            .inherit_viewer_state(
+                &source,
+                &store::SessionKey::new(claim.host, &created.id),
+                before,
+            )
+            .await
+            .with_context(|| {
+                log_partial("copy viewer state");
+                ReplacementExists::copy_failed()
+            })?
+        {
             state.manager.events().bump();
         }
         deleting
@@ -6617,61 +6681,8 @@ async fn finish_replacement(
             None
         }
         Err(delete_error) => {
-            // Preserve the typed conflict for the 409. Only the ordinary
-            // Delete handler can offer another confirmation. Replace must
-            // say that the new session exists even for these two refusals.
-            if matches!(
-                crate::error_kind(&delete_error),
-                ErrorKind::DeleteNeedsForce | ErrorKind::DeleteNeedsUnconditional
-            ) {
-                return Err(delete_error.context(ReplacementExists {
-                    message: format!(
-                        "Created replacement session {entry}:{}. Both sessions still exist because Farhelm could not remove the original {entry}:{id}",
-                        created.id
-                    ),
-                    original_unknown: false,
-                }));
-            }
-            // Two shapes of failure here, and they earn different words because
-            // they answer a different question: did the delete happen?
-            //
-            // An EXPLICIT refusal other than the not-found above — the
-            // supervisor received `DeleteSession` and answered with its own
-            // `ControlMsg::Error` (`SupervisorError`), or
-            // the request never reached the wire at all
-            // (`SupervisorTransportError::NotSent`) — is a DEFINITE answer: the
-            // original was not removed, full stop, and "both sessions still
-            // exist" is simply true.
-            //
-            // Anything else this client can produce from a delete — the
-            // connection dying after the frame was enqueued
-            // (`SentUnanswered`), or an unexpected reply this client's own
-            // wrapper does not recognize — is NOT a definite answer: the
-            // supervisor may have completed the deletion and only the
-            // confirmation was lost. Reporting "both sessions still exist" in
-            // that case would be inventing a fact this side cannot have; the
-            // honest reply says the replacement is real and that the source's
-            // fate must be CHECKED rather than assumed either way.
-            let refusal_is_definite = crate::find_cause::<SupervisorError>(&delete_error).is_some()
-                || matches!(
-                    crate::find_cause::<crate::SupervisorTransportError>(&delete_error),
-                    Some(crate::SupervisorTransportError::NotSent)
-                );
-            let message = if refusal_is_definite {
-                format!(
-                    "Created replacement session {entry}:{}. Both sessions still exist because Farhelm couldn't remove the original {entry}:{id}: {delete_error:#}",
-                    created.id
-                )
-            } else {
-                format!(
-                    "Created replacement session {entry}:{}. Farhelm can't tell whether the original {entry}:{id} was removed ({delete_error:#}). Check it before deleting or retrying.",
-                    created.id
-                )
-            };
-            return Err(anyhow::Error::new(ReplacementExists {
-                message,
-                original_unknown: !refusal_is_definite,
-            }));
+            log_partial("remove original");
+            return Err(ReplacementExists::removal_error(delete_error));
         }
     };
     forget_deleted_session(state, claim, id).await;
