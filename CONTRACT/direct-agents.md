@@ -32,12 +32,13 @@ session-creation and agent-cli-launch parts cover launching them. Their alerts a
   with the open turn's elapsed time beside it (labeled `turn` while waiting), the current operation, the selected
   unfinished tool call's elapsed time beside its title after five seconds, and plan progress (`plan n/m`), and gone
   while a ready agent is idle (R-0STE1). Once the conversation overflows, offer a scrollbar and a button to the newest
-  rows, and hold the reader's place during selection (detail). Pin live subagents above the activity line, with an
-  overflow count. Between turns show work continuing in the background without a turn clock. A rounded elbow, green once
-  the agent is ready, joins the draft to the settings on the editor's top edge (R-QHC43), and the caret is a steady
-  green block (detail). The activity line's spinner moves while the agent works or is stopping, or a prompt is on its
-  way to an idle agent, and a steady mark stands in while the line says that a request or a form waits, once a turn runs
-  on after a stop, and while a setting change or `/clear` goes unanswered (when nothing moves is in detail). Each
+  rows, and hold the reader's place during selection (detail). Show reasoning from Codex and Claude only as summaries
+  they supply. Pin live subagents above the activity line, with an overflow count. Claude's rows can include reported
+  progress. Between turns show work continuing in the background without a turn clock. A rounded elbow, green once the
+  agent is ready, joins the draft to the settings on the editor's top edge (R-QHC43), and the caret is a steady green
+  block (detail). The activity line's spinner moves while the agent works or is stopping, or a prompt is on its way to
+  an idle agent, and a steady mark stands in while the line says that a request or a form waits, once a turn runs on
+  after a stop, and while a setting change or `/clear` goes unanswered (when nothing moves is in detail). Each
   uninterrupted stretch of thoughts and tool calls in a turn folds into one initially closed work-group row; inside an
   open work group, consecutive successful reads and searches fold together. Manual folds stay put for retained thoughts,
   calls, outer and inner groups, and recordings, even after a group loses its first members on reattach. Replies and
@@ -312,10 +313,10 @@ transcript, locally or on reattach (R-W4Y0S). Identify replies and thoughts by t
 start of a turn is missing. A newer revision can add text, replace the item in place or withdraw it. Recompute the work
 groups and their counts from what remains. Keep the reader's place on surviving content.
 
-A message steering Codex (Farhelm) ends the stretch of work above it without ending the turn. Show only the summaries
-Codex supplies for reasoning. Show a command's exit code when reported. A proposed file change can be revised before it
-succeeds or fails. Show the paths and patch with its current status, without counting the turn's cumulative diff as
-another change.
+A message steering Codex (Farhelm) ends the stretch of work above it without ending the turn. For Codex (Farhelm) and
+Claude (Farhelm), show reasoning only when the agent supplies an identifiable summary (R-ZE9PQ). Show a command's exit
+code when reported. A proposed file change can be revised before it succeeds or fails. Show the paths and patch with its
+current status, without counting the turn's cumulative diff as another change.
 
 A folded thought, tool, group or recording takes one line at every pane width. A line too long for the pane is cut at
 its edge and wraps in full once the row is open. A work group's row stays one line even then, shortened so that a
@@ -366,8 +367,10 @@ setting change or `/clear` unanswered for a second. Next comes `Working` with th
 permission request waits.
 
 Pin up to three linked subagents above the activity line, outside the scrolling transcript. Show each one's state, name,
-assignment when known and elapsed time when available. Count additional rows and say when the list may be incomplete.
-Hide the rows on disconnect. On reattachment use the host's current list, never the delegation calls in the transcript.
+assignment when known and elapsed time when available. A running Claude subagent's row can include its latest progress
+after any known assignment. The last tool it reported may already have finished. Count additional rows and say when the
+list may be incomplete. Hide the rows on disconnect. On reattachment use the host's current list, never the delegation
+calls in the transcript.
 
 The turn's elapsed time comes right after the status, where the user already looks for the spinner: `Working (1m 5s)`,
 then `Working (1m 5s) · run cargo test` or `Working (1m 5s) · Thinking`. When it is unknown the action follows `Working`
@@ -440,6 +443,10 @@ test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::a_withdrawal_rejoins
 test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::a_command_exposes_its_observed_exit_code,
 test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::a_patch_retains_its_paths_hunks_and_status,
 test:crates/farhelm-supervisor/src/direct_agent/codex/projection/tests.rs::only_summary_parts_become_thoughts,
+test:crates/farhelm-supervisor/src/direct_agent/claude-v1.test.mjs::only reply text crosses the partial message stream,
+test:crates/farhelm-supervisor/src/direct_agent/claude-v1.test.mjs::completed replies omit thinking, signatures and
+redacted data, test:crates/farhelm-supervisor/src/direct_agent/claude/tasks.rs::progress_belongs_to_one_run,
+test:crates/farhelm-supervisor/src/direct_agent/claude/tasks.rs::progress_without_an_assignment,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_activity_line_names_the_latest_action_across_prompts,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_request_waiting_between_turns_shows_on_the_activity_line,
 test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::the_latest_unfinished_call_needs_evidence_after_a_gap,
