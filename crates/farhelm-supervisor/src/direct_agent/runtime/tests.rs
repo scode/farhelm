@@ -9071,7 +9071,6 @@ pub(crate) async fn host_with_uncheckpointed_clear(
 
 /// Only an initial opening can leave this run in an unrecordable
 /// conversation. A clear to the same ID would keep the old one.
-#[cfg(target_os = "linux")]
 pub(crate) fn opened_checkpoint(id: &str) -> Vec<u8> {
     let mut core = opened_in(id);
     all_written(&mut core);
