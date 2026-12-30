@@ -2430,7 +2430,7 @@ fn a_reset_leaves_a_cleared_download_and_its_replacing_copy_failure_alone(cx: &m
     assert!(waiting_saves(&mut window).is_empty());
     assert_eq!(
         test_support::label(window.cx, "terminal-file-message-line").as_deref(),
-        Some("Copy failed: permission denied")
+        Some("Copy failed: permission denied, File: notes.txt")
     );
     window.helm.break_channel();
     settle(window.cx);

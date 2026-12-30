@@ -685,6 +685,12 @@ impl InterruptedCopy {
         self.occurrence
     }
 
+    /// A long failure can fill the first line. Keep the name captured at the click on its own line,
+    /// even when this copy resurfaces after a later save has left the pane.
+    pub(crate) fn file_line(&self, id: impl Into<ElementId>) -> HostSentence {
+        HostSentence::new(id).text("File: ").host(&self.file)
+    }
+
     /// A parked surface can show this failure again after a newer save moves to Downloads.
     /// Cancellation on losing the surface has no line to restore.
     pub(crate) fn failure_line(&self, id: impl Into<ElementId>) -> Option<HostSentence> {

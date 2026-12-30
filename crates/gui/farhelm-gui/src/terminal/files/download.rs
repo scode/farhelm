@@ -80,14 +80,16 @@ pub(super) struct Status {
 }
 
 impl Status {
-    /// The last failure is the one on screen. Only a failed save needs a separate file line.
+    /// The last failure is the one on screen. A failed save or copy names its file on a second line.
     /// Keep both sentences in the status's accessible name even when either is cut short.
     pub(super) fn words(&self) -> (SharedString, Option<HostSentence>) {
+        const FILE_ID: &str = "terminal-file-message-name";
         let name = self.line.accessible_name();
-        let Some(Notice::DownloadEnded(ended)) = self.failures.last() else {
-            return (name, None);
+        let file = match self.failures.last() {
+            Some(Notice::DownloadEnded(ended)) => ended.file_line(FILE_ID),
+            Some(Notice::CopyInterrupted(copy)) => copy.file_line(FILE_ID),
+            _ => return (name, None),
         };
-        let file = ended.file_line("terminal-file-message-name");
         (
             HostSentence::name_for_all("", &[name, file.accessible_name()]),
             Some(file),

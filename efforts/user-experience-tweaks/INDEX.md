@@ -9,19 +9,19 @@
 - [Conversations and agent activity](#conversations-and-agent-activity) (11)
 - [Credentials and sign-in](#credentials-and-sign-in) (2)
 - [Dictation](#dictation) (1)
-- [Files and attachments](#files-and-attachments) (3)
+- [Files and attachments](#files-and-attachments) (1)
 - [Host setup and connections](#host-setup-and-connections) (8)
 - [Installation and updates](#installation-and-updates) (3)
 - [Keyboard and accessibility](#keyboard-and-accessibility) (2)
 - [Launch templates](#launch-templates) (1)
 - [Launcher](#launcher) (31)
 - [Notifications and feedback](#notifications-and-feedback) (1)
-- [Prompts and forms](#prompts-and-forms) (6)
+- [Prompts and forms](#prompts-and-forms) (5)
 - [Requests and approvals](#requests-and-approvals) (2)
 - [Sessions and window controls](#sessions-and-window-controls) (22)
 - [Settings and configuration transfer](#settings-and-configuration-transfer) (1)
 - [Terminal and shell tabs](#terminal-and-shell-tabs) (8)
-- [Tunnels](#tunnels) (2)
+- [Tunnels](#tunnels) (1)
 
 ## Agent commands
 
@@ -154,15 +154,8 @@
 
 ## Files and attachments
 
-- [`download-failure-names-no-file.md`](download-failure-names-no-file.md) — "Copy failed: …" gives the reason but
-  doesn't say which file's contents the user tried to copy.
-
 - [`dragged-file-shows-no-target.md`](dragged-file-shows-no-target.md) — Nothing marks the terminal while a file is
   dragged over it, and a file dropped elsewhere in the window, such as on a session's row, is ignored without a word.
-
-- [`local-save-error-omits-computer.md`](local-save-error-omits-computer.md) — When a download fails because the user's
-  own disk is full or Downloads is not writable, the message is a bare system error that reads as a problem on the
-  remote host.
 
 ## Host setup and connections
 
@@ -361,10 +354,6 @@
   button, menu or hint for removing it; Escape does so, but only for the newest and only into an empty editor, and
   nothing on screen says it.
 
-- [`failed-attachment-talks-of-paths.md`](failed-attachment-talks-of-paths.md) — In an Antigravity (Farhelm) prompt, a
-  failed upload ends with "not uploaded, and no path was inserted", though files there are attached and never inserted
-  as paths.
-
 - [`permission-mode-shown-not-changeable.md`](permission-mode-shown-not-changeable.md) — An Antigravity (Farhelm)
   session shows Permissions beside Model and Effort, but unlike those it has no command to change it, and nothing says
   that Restart with is the way.
@@ -524,7 +513,3 @@
 
 - [`tunnel-list-cannot-open-or-copy.md`](tunnel-list-cannot-open-or-copy.md) — The list of a session's open tunnels
   offers only Close, so a user who closed the browser tab must find the printed link again or type the address by hand.
-
-- [`failed-tunnel-open-names-no-link.md`](failed-tunnel-open-names-no-link.md) — When a remote localhost link cannot be
-  opened through a tunnel, the red message gives only a reason such as 'the helm is shutting down' and names neither the
-  link nor what failed.

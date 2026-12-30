@@ -91,12 +91,12 @@ ideographic and full-width marks that end a printed path or web address.
   saving and opening nothing.
 - R-S05N7: A contents copy reads at most 10 MB and accepts only UTF-8 text without NUL or, on macOS, signature-checked
   images of a fixed built-in set of raster formats, independent of the user's list of types to open (AVIF refused).
-- R-NY7J3: Copy status reads "Copying…", then "Copied to clipboard" (fades) or "Copy failed:" with a reason (stays until
-  next click). A copy refused because its disclosure wasn't shown in full (clipped, covered, closed or held back,
-  R-FAJVX) says it cannot copy. One cancelled by a newer write or copy says it was skipped without falsely claiming a
-  newer copy succeeded (R-1JGRX). A copy cut off because its terminal or chat went away, or failing where its status
-  isn't in view, reports in a notice (detail). If the file stops arriving partway, say it could not be read to the end
-  and the host may have disconnected, without blaming the helm.
+- R-NY7J3: Copy status reads "Copying…", then "Copied to clipboard" (fades) or "Copy failed:" with the reason and file
+  name (stays until next click). A copy refused because its disclosure wasn't shown in full (clipped, covered, closed or
+  held back, R-FAJVX) says it cannot copy. One cancelled by a newer write or copy says it was skipped without falsely
+  claiming a newer copy succeeded (R-1JGRX). A copy cut off because its terminal or chat went away, or failing where its
+  status isn't in view, reports in a notice (detail). If the file stops arriving partway, say it could not be read to
+  the end and the host may have disconnected, without blaming the helm.
 - R-1JGRX: Any later clipboard write inside Farhelm (a selection, a copy shortcut or button, a program's clipboard
   write) or starting another file-contents copy that begins reading cancels a pending contents copy at the click, even
   if that newer copy later fails; copies in other apps are not seen.
@@ -521,12 +521,12 @@ test:crates/farhelm-helm-client/src/transfers/tests.rs::download_bytes_reads_exa
 ### R-NY7J3: Copy status
 
 A copy's status says "Copying…", then "Copied to clipboard", which fades like a save's success, or "Copy failed:" with
-the reason, which stays until the next click. "Copied" means Farhelm handed the contents to the system clipboard, which
-stays best-effort. A copy refused because its disclosure wasn't shown in full (clipped, covered, closed or held back,
-R-FAJVX) says it cannot copy. A copy cancelled by a newer clipboard write or by starting another file-contents copy says
-it was skipped and fades like a success, using wording that stays truthful even if a newer file-contents copy later
-fails (R-1JGRX). The copy shares the terminal's one status line with its saves (R-GJ3JZ), so a copy's success or skipped
-notice that finishes while a failure shows is not shown.
+the reason and the file name on a separate line. Both stay until the next click. "Copied" means Farhelm handed the
+contents to the system clipboard, which stays best-effort. A copy refused because its disclosure wasn't shown in full
+(clipped, covered, closed or held back, R-FAJVX) says it cannot copy. A copy cancelled by a newer clipboard write or by
+starting another file-contents copy says it was skipped and fades like a success, using wording that stays truthful even
+if a newer file-contents copy later fails (R-1JGRX). The copy shares the terminal's one status line with its saves
+(R-GJ3JZ), so a copy's success or skipped notice that finishes while a failure shows is not shown.
 
 A copy whose file stops arriving partway says that the file could not be read to the end and that the host may have
 disconnected, never that the connection to the helm was lost.
@@ -541,7 +541,9 @@ in such a notice, and a copy's failure that is on the line when that card goes u
 (R-9XT34). No notice follows a copy that succeeds out of view, one that a newer clipboard write or copy had already
 cancelled (R-1JGRX), or one that a window reset or Quit ends.
 
-enforced_by: test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::switching_sessions_cancels_the_terminals_copy,
+enforced_by: test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::departure_restores_a_replaced_copy_failure,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::leaving_chat_restores_the_file_name_of_a_displaced_copy_failure,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::switching_sessions_cancels_the_terminals_copy,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::deleting_a_session_cancels_its_copy,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::closing_a_tab_cancels_its_copy,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_parked_chat_cancels_its_copy_when_the_prompt_settles,

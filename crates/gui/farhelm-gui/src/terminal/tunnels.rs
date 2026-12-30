@@ -207,7 +207,10 @@ struct Kept {
 /// One line of the last tunnel action's failures ([`Kept::failures`]), as [`Tunnels::notice`] draws it.
 #[derive(Clone)]
 enum Failure {
-    /// Words shown as they are: the helm's refusal of an open, or the busy refusal.
+    /// Keep only the port from the clicked URL. Its path, query and credentials don't belong in a
+    /// failure that can outlive the view. Like a close, an open uses the current host name at draw time.
+    Open { port: u16, reason: HostText },
+    /// A busy refusal has no answer from the host.
     Said(HostText),
     /// A tunnel that did not close, and why. Kept as the tunnel rather than as a written line, so the line names the
     /// host by its name when the notice is drawn ([`Tunnels::host`]): a host renamed while the notice shows is renamed
@@ -499,20 +502,37 @@ impl Tunnels {
         }
     }
 
-    /// What the notice says, a line per failure: the last read's failure first, then the last action's; empty when
-    /// there is nothing to say.
-    pub(crate) fn notice(&self, cx: &App) -> Vec<HostText> {
-        let actions = self.failures(cx).iter().map(|failure| match failure {
-            Failure::Said(words) => words.clone(),
-            // The whole line is host text, escaped as one: the host's name and the helm's reason both come from the
-            // helm.
-            Failure::Close { listener, reason } => HostText::from_host(format!(
-                "{}: {}",
-                self.mapping_raw(listener, cx),
-                reason.raw()
-            )),
-        });
-        self.read_error.iter().cloned().chain(actions).collect()
+    /// Put the read failure first. Keep each host name and reason in its own host part so that
+    /// right-to-left text in either one can't rearrange the ports or the words around it (R-N9C6S).
+    pub(crate) fn notice(&self, cx: &App) -> Vec<HostSentence> {
+        let mut lines = Vec::new();
+        // A read failure can appear above an existing action failure. Keep each
+        // line's identity stable when that happens, including for batched closes.
+        if let Some(error) = &self.read_error {
+            lines.push(HostSentence::new("terminal-tunnel-read").host(error));
+        }
+        for failure in self.failures(cx) {
+            lines.push(match failure {
+                Failure::Said(words) => HostSentence::new("terminal-tunnel-busy").host(words),
+                Failure::Open { port, reason } => {
+                    // A kept failure can return before either the registry or a listing names the host.
+                    let host = self.host(cx);
+                    HostSentence::new("terminal-tunnel-open")
+                        .text(format!("Couldn't open port {port}"))
+                        .when(!host.raw().is_empty(), |line| line.text(" on ").host(&host))
+                        .text(": ")
+                        .host(reason)
+                }
+                Failure::Close { listener, reason } => {
+                    HostSentence::new(format!("terminal-tunnel-close-error-{}", listener.id))
+                        .text(format!(":{} → ", listener.local_port))
+                        .host(&self.host(cx))
+                        .text(format!(":{}: ", listener.remote_port))
+                        .host(reason)
+                }
+            });
+        }
+        lines
     }
 
     /// Put the notice away, both kinds.
@@ -654,6 +674,9 @@ impl Tunnels {
     /// Send the open command for `url` on the session's tunnel key; a refusal goes to the notice, a success re-reads.
     /// This is where an open starts, so this is where the last action's failures go (R-G4KWT).
     fn send_open(&mut self, url: String, cx: &mut Context<Self>) {
+        let Some(port) = tunnel_port(&url) else {
+            return self.say(HostText::from_host(NO_TUNNEL), cx);
+        };
         self.set_failures(Vec::new(), cx);
         let Ok(path) = ApiPath::api(&["sessions", &self.session, "tunnels", "open"]) else {
             return;
@@ -666,12 +689,12 @@ impl Tunnels {
             "POST /api/sessions/[session]/tunnels/open",
         );
         let key = OpKey::tunnels(&self.session);
-        self.start(&key, command, cx);
+        self.start(&key, command, port, cx);
     }
 
-    /// Start `command` on `key` and settle it into this state: a refusal into the notice, a success into a fresh read.
+    /// Carry the port with this open so that a refusal arriving after a session switch still identifies it.
     /// A command that cannot start because another tunnel action is in flight says so.
-    fn start(&mut self, key: &OpKey, command: Command, cx: &mut Context<Self>) {
+    fn start(&mut self, key: &OpKey, command: Command, port: u16, cx: &mut Context<Self>) {
         let Some(operations) = session::current_operations(cx) else {
             return;
         };
@@ -684,7 +707,7 @@ impl Tunnels {
         let started = operations.update(cx, |operations, cx| {
             operations.start(key, command, cx, move |settled, cx| {
                 let outcome = settled.outcome.clone();
-                tunnels.update(cx, |tunnels, cx| tunnels.settled(outcome, cx));
+                tunnels.update(cx, |tunnels, cx| tunnels.settled(port, outcome, cx));
             })
         });
         match started {
@@ -694,10 +717,16 @@ impl Tunnels {
         }
     }
 
-    /// A tunnel command answered.
-    fn settled(&mut self, outcome: Outcome, cx: &mut Context<Self>) {
+    /// Reread the listing after an open, even on refusal. That read leaves the failure up.
+    fn settled(&mut self, port: u16, outcome: Outcome, cx: &mut Context<Self>) {
         if let Outcome::Refused(refusal) = outcome {
-            self.set_failures(vec![Failure::Said(refusal.words)], cx);
+            self.set_failures(
+                vec![Failure::Open {
+                    port,
+                    reason: refusal.words,
+                }],
+                cx,
+            );
         }
         self.revision += 1;
         self.read(cx);
@@ -805,17 +834,6 @@ impl Tunnels {
             snapshot.tunnels.retain(|listener| listener.id != id);
         }
         cx.notify();
-    }
-
-    /// `listener`'s mapping as plain text, `:local → host:remote`, with the host's raw name ([`Tunnels::host`]): for a
-    /// notice line, which escapes it as a whole.
-    fn mapping_raw(&self, listener: &Listener, cx: &App) -> String {
-        format!(
-            ":{} → {}:{}",
-            listener.local_port,
-            self.host(cx).raw(),
-            listener.remote_port
-        )
     }
 
     /// The open listeners, when the listing has been read; empty otherwise.
@@ -1202,17 +1220,10 @@ fn notice_element(
     place_help: fn(HoverHelp) -> HoverHelp,
     cx: &App,
 ) -> Option<AnyElement> {
-    let lines = tunnels.read(cx).notice(cx);
-    if lines.is_empty() {
+    let sentences = tunnels.read(cx).notice(cx);
+    if sentences.is_empty() {
         return None;
     }
-    let sentences: Vec<HostSentence> = lines
-        .iter()
-        .enumerate()
-        .map(|(index, line)| {
-            HostSentence::new(format!("terminal-tunnel-notice-text-{index}")).host(line)
-        })
-        .collect();
     let name: Vec<String> = sentences
         .iter()
         .map(|sentence| sentence.accessible_name().to_string())

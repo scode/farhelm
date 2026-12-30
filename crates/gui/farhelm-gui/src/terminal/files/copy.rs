@@ -13,8 +13,8 @@
 //! The bytes come through the helm's download route asked to relay rather than save
 //! ([`farhelm_helm_client::Transfers::download_bytes`]), so nothing lands in Downloads, capped at [`COPY_MAX_BYTES`].
 //! The status line follows the download's: "Copying…" while the read runs, "Copied to clipboard" (fading as a save's
-//! success does), or "Copy failed: …" until the next press. "Copied" means Farhelm handed the contents to the system
-//! clipboard; whether the system kept them is outside Farhelm's control (R-3FK26's best-effort clipboard rule, which
+//! success does), or "Copy failed: …" with the file name below it until the next press. "Copied" means Farhelm handed
+//! the contents to the system clipboard. Whether the system kept them is outside Farhelm's control (R-3FK26, which
 //! includes Wayland dropping a write from an unfocused window, and an empty text being no write at all there).
 //!
 //! ## The newer copy wins

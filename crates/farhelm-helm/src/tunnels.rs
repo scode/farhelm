@@ -526,7 +526,7 @@ async fn open_from(
                 .lock()
                 .expect("tunnel listeners poisoned");
             if listeners.stopped {
-                return Err(refusal(ErrorKind::Conflict, "the helm is shutting down"));
+                return Err(refusal(ErrorKind::Conflict, "Farhelm is shutting down"));
             }
             if let Some(entry) = listeners
                 .entries
