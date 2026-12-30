@@ -74,7 +74,7 @@ use super::{HEADING_ICON_SIDE, SessionList, bulk, menu, mute, pins, retired, sta
 use crate::assets::Icon;
 use crate::components::{
     Button, HoverHelp, IconButton, MenuHeader, MenuItem, MenuStart, TOOLBAR_ACTION_GAP, Tier,
-    home_end_keys, menu_separator, submenu, toggle_arrow_keys,
+    menu_separator, submenu, toggle_arrow_keys,
 };
 use crate::environment_ui::{
     BULK_RESUME_HELP, BULK_STOP_AND_SUSPEND_HELP, BULK_SUSPEND_HELP, CHECKING,
@@ -1592,13 +1592,9 @@ pub(super) const MENU_STOP_ID: &str = "session-marked-menu-stop";
 pub(super) const MENU_DELETE_ID: &str = "session-marked-menu-delete";
 
 impl MarkedMenu {
-    /// The lifecycle items as this frame offers them, in the menu's order, each with its focus handle (for Home and
-    /// End); empty for the bar's ⋯ menu, or when the list or its store is gone.
-    fn lifecycle_items(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Vec<(FocusHandle, AnyElement)> {
+    /// The lifecycle items this frame offers, in menu order. The bar's ⋯ menu omits them
+    /// because the bar already has its own lifecycle buttons.
+    fn lifecycle_items(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let (Some(items), Some(list)) = (self.lifecycle.as_mut(), self.list.upgrade()) else {
             return Vec::new();
         };
@@ -1641,7 +1637,7 @@ impl MarkedMenu {
                     });
                 }
             });
-            drawn.push((items.start.clone(), item.into_any_element()));
+            drawn.push(item.into_any_element());
         }
         let actions = [
             (
@@ -1702,7 +1698,7 @@ impl MarkedMenu {
                     });
                 }
             });
-            drawn.push((focus.clone(), item.into_any_element()));
+            drawn.push(item.into_any_element());
         }
         // As on the bar, Delete is always present and follows the host actions.
         let delete = drawn.pop();
@@ -1711,7 +1707,7 @@ impl MarkedMenu {
                 if let Some(item) =
                     control.draw(projection, Surface::Menu, self.list.clone(), window, cx)
                 {
-                    drawn.push((control.focus.clone(), item));
+                    drawn.push(item);
                 }
             }
         }
@@ -1722,7 +1718,7 @@ impl MarkedMenu {
 
 impl Render for MarkedMenu {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut panel = layers::panel(cx)
+        let panel = layers::panel(cx)
             .id(MENU_ID)
             .debug_selector(|| MENU_ID.into())
             .w(px(PANEL_WIDTH))
@@ -1739,14 +1735,10 @@ impl Render for MarkedMenu {
             (kept.shown().len(), kept.offers().to_vec())
         };
         let lifecycle = self.lifecycle_items(window, cx);
-        // The drawn items' focus handles, in order, for Home and End.
-        let mut drawn: Vec<FocusHandle> =
-            lifecycle.iter().map(|(focus, _)| focus.clone()).collect();
         let items: Vec<_> = offers
             .into_iter()
             .filter_map(|Offer { action, targets }| {
                 let (_, focus) = self.items.iter().find(|(item, _)| *item == action)?;
-                drawn.push(focus.clone());
                 let list = self.list.clone();
                 let id = action.item_id();
                 if action == MetadataAction::MoveGroup {
@@ -1808,10 +1800,6 @@ impl Render for MarkedMenu {
                 })
             })
             .collect();
-        // Home and End, as the row menu's: the layer manager's menu context binds only Up and Down.
-        if let (Some(first), Some(last)) = (drawn.first(), drawn.last()) {
-            panel = panel.on_key_down(home_end_keys(first.clone(), last.clone()));
-        }
         let separator = (!lifecycle.is_empty() && !items.is_empty()).then(|| menu_separator(cx));
         let panel = panel
             .child(MenuHeader::app(
@@ -1825,7 +1813,7 @@ impl Render for MarkedMenu {
                     .aria_label(MENU_NAME)
                     .flex()
                     .flex_col()
-                    .children(lifecycle.into_iter().map(|(_, item)| item))
+                    .children(lifecycle)
                     .children(separator)
                     .children(items),
             );

@@ -1,22 +1,12 @@
-//! The keys of a menu a toggle opens, beyond the layer manager's: Down and Up on the closed toggle open the menu on its
-//! first or last item, and Home and End inside the open menu move to its first or last item.
+//! Keys that open a menu. Once it opens, [`crate::layers::panel`] handles navigation (R-D7J94).
 //!
-//! R-TB8SP has the session view's split menus follow "the app's shared keyboard rules: ...
-//! arrows and Home/End move between choices", and the old app's menus opened from a closed toggle with Down or Up
-//! (`closed_toggle_key_intent` in `menu_panel.rs` at reference commit `24bc0580`). The layer manager's menu context
-//! binds only Up and Down inside an open menu, so these two handlers are what the owner of a menu opened from a toggle
-//! adds, rather than each such menu keeping its own copy.
-//!
-//! Neither draws anything or takes focus itself: [`toggle_arrow_keys`] goes on the toggle (through its button's
-//! `on_key_down`), and [`home_end_keys`] on the open menu's panel. Each key is taken only without modifiers, and a held
-//! Down or Up opens nothing, so a key still held from closing the menu does not open it again.
+//! [`toggle_arrow_keys`] goes on the closed toggle's `on_key_down`. It ignores repeats so a key still held
+//! when the menu closes doesn't open it again.
 //!
 //! [`is_context_menu_key`] is the keyboard's way to a context menu, Shift+F10, for the controls that open one without
 //! being its toggle: a host rail avatar, and a session row or group header.
 
-use gpui::{App, FocusHandle, KeyDownEvent, Window};
-
-use crate::focus::{self, Mark};
+use gpui::{App, KeyDownEvent, Window};
 
 /// Which item a menu opened from its toggle starts on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -47,27 +37,6 @@ pub fn toggle_arrow_keys(
             return;
         }
         open(start, window, cx);
-    }
-}
-
-/// A key handler for an open menu's panel: Home moves focus to `first` and End to `last`, through the focus
-/// coordinator's move inside a layer; any other key, or one with a modifier, goes on.
-pub fn home_end_keys(
-    first: FocusHandle,
-    last: FocusHandle,
-) -> impl Fn(&KeyDownEvent, &mut Window, &mut App) + 'static {
-    move |event, window, cx| {
-        let target = match event.keystroke.key.as_str() {
-            "home" => &first,
-            "end" => &last,
-            _ => return,
-        };
-        if event.keystroke.modifiers.modified() {
-            return;
-        }
-        cx.stop_propagation();
-        let mark = Mark::take(cx);
-        focus::focus_in_layer(target, &mark, window, cx);
     }
 }
 

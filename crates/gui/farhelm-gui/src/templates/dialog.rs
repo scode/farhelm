@@ -1446,17 +1446,29 @@ impl TemplatesDialog {
             name: name.to_owned(),
             dialog,
             focus: focus.clone(),
+            scroll: gpui::ScrollHandle::new(),
+            reveal_target: None,
         });
         let opened = layers::open_popover(
-            Popover::menu(view, cx.focus_handle(), anchor, focus[start].clone())
-                // Named as the menu's opening button: closing returns focus to it only if it held focus as the menu
-                // opened (R-DK175), and otherwise to what did, as after a macOS click.
-                .returns_to(ReturnTo::Control(button)),
+            Popover::menu(
+                view.clone(),
+                cx.focus_handle(),
+                anchor,
+                focus[start].clone(),
+            )
+            // Named as the menu's opening button: closing returns focus to it only if it held focus as the menu
+            // opened (R-DK175), and otherwise to what did, as after a macOS click.
+            .returns_to(ReturnTo::Control(button)),
             &mark,
             window,
             cx,
         );
-        self.key_menu = opened.map(|layer| (name.to_owned(), layer));
+        self.key_menu = opened.map(|layer| {
+            view.update(cx, |menu, _| {
+                menu.reveal_target = Some((focus[start].clone(), window.focus_generation()));
+            });
+            (name.to_owned(), layer)
+        });
         cx.notify();
     }
 }
@@ -1469,6 +1481,10 @@ struct KeyMenu {
     dialog: WeakEntity<TemplatesDialog>,
     /// The items' focus handles, No shortcut first, so the menu can start on the key the template holds.
     focus: Vec<FocusHandle>,
+    /// Occupied keys show their template names, which can wrap over several lines.
+    scroll: gpui::ScrollHandle,
+    /// The assigned key can start below the fold. Reveal it once after layout so later wheel scrolling sticks.
+    reveal_target: Option<(FocusHandle, u64)>,
 }
 
 impl KeyMenu {
@@ -1490,7 +1506,10 @@ impl KeyMenu {
 }
 
 impl Render for KeyMenu {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some((start, generation)) = self.reveal_target.take() {
+            focus::reveal_menu_start(start, generation, window, cx);
+        }
         let bindings = Bindings::current(cx);
         let name = HostText::from_host(self.name.clone());
         // The template's name over "Number shortcut", as the old flyout's header named its subject.
@@ -1537,10 +1556,12 @@ impl Render for KeyMenu {
             .accessible_name();
         // The header comes before the element with the menu role, so it is read as the menu's subject, not as one of
         // its commands (the shared header's rule).
-        layers::panel(cx)
+        let panel = layers::panel(cx)
             .id("templates-key-menu")
             .debug_selector(|| "templates-key-menu".into())
             .w(px(KEY_MENU_WIDTH))
+            .max_h(crate::notices_bell::window_cap(window))
+            .overflow_y_scroll()
             .child(header)
             .child(
                 div()
@@ -1549,9 +1570,11 @@ impl Render for KeyMenu {
                     .aria_label(label)
                     .flex()
                     .flex_col()
+                    .flex_none()
                     .child(none)
                     .children(keys),
-            )
+            );
+        focus::scroll_region(panel, &self.scroll)
     }
 }
 

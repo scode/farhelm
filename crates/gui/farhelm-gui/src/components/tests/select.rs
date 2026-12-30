@@ -363,6 +363,24 @@ fn a_click_chooses_an_option_and_an_unavailable_one_cannot_be_chosen(cx: &mut Te
     assert!(!list_open(cx), "a click on the control closed its list");
 }
 
+/// The first and last options can both have a reason they can't be chosen. End and Home must pass over
+/// those rows in both directions without sending the owner a change for either jump.
+#[gpui::test]
+fn home_and_end_skip_unavailable_options(cx: &mut TestAppContext) {
+    let (cx, picker, _) = open_picker(cx, Some("medium"), plain);
+    picker.low_gone.set(true);
+    redraw(cx);
+    click(cx, "effort");
+    assert_eq!(focused_id(cx).as_deref(), Some("effort-option-medium"));
+    assert!(reports_unavailable(cx, "effort-option-low"));
+    assert!(reports_unavailable(cx, "effort-option-max"));
+    keys(cx, "end");
+    assert_eq!(focused_id(cx).as_deref(), Some("effort-option-high"));
+    keys(cx, "home");
+    assert_eq!(focused_id(cx).as_deref(), Some("effort-option-medium"));
+    assert!(picker.heard.borrow().is_empty());
+}
+
 /// Why this matters: on macOS with Keyboard navigation off (the system default) Tab reaches text fields and pop-ups
 /// only, and a select is a pop-up: WebKit kept it in Tab's order there while skipping buttons (R-HHRNV). A select given
 /// the button rule would be unreachable from the keyboard for most Mac users.
@@ -815,7 +833,8 @@ fn enter_on_a_closed_select_with_a_main_action_runs_it_with_the_value_shown(
 /// Specified: in a 720 by 400 window, a select of the 24 hours with 23:00 chosen opens a list no taller than the
 /// content area allows (`notices_bell::window_cap`) and wholly inside the content area; its options are taller than
 /// the list, so it scrolls; 23:00, focused, shows whole inside the list's border while 00:00 is scrolled out above it;
-/// Up, pressed until 00:00 holds focus, scrolls 00:00 whole into the list's border too.
+/// Up, pressed until 00:00 holds focus, scrolls 00:00 whole into the list's border too. End and Home must
+/// reveal the same rows in one jump or the keyboard highlight would disappear off screen.
 #[gpui::test]
 fn a_long_select_list_is_capped_at_the_window_and_keeps_its_focus_in_view(cx: &mut TestAppContext) {
     let cx = open(cx, |_, _| {
@@ -882,6 +901,12 @@ fn a_long_select_list_is_capped_at_the_window_and_keeps_its_focus_in_view(cx: &m
     assert_eq!(focused_id(cx).as_deref(), Some("hours-option-0"));
     let first = bounds(cx, "hours-option-0");
     assert!(inside(first), "00:00 {first:?} shows whole in {list:?}");
+    keys(cx, "end");
+    assert_eq!(focused_id(cx).as_deref(), Some("hours-option-23"));
+    assert!(inside(bounds(cx, "hours-option-23")));
+    keys(cx, "home");
+    assert_eq!(focused_id(cx).as_deref(), Some("hours-option-0"));
+    assert!(inside(bounds(cx, "hours-option-0")));
 }
 
 /// Why this matters: the launcher's reasons can quote a host (a failed Podman check's output, the account read's

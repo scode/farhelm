@@ -182,6 +182,19 @@ fn a_remote_hosts_toggle_opens_a_menu_starting_on_retry(cx: &mut TestAppContext)
     assert_eq!(focused_id(cx).as_deref(), Some("host-menu-toggle-2"));
 }
 
+/// The host menu used to ignore both keys. On a remote host, End should reach Remove in one press
+/// without activating it, and Home should take the highlight back to Retry (R-D7J94).
+#[gpui::test]
+fn home_and_end_jump_between_retry_and_remove(cx: &mut TestAppContext) {
+    let (_helm, cx) = open_hosts(cx);
+    click(cx, "host-menu-toggle-2");
+    assert_eq!(focused_id(cx).as_deref(), Some("host-menu-retry"));
+    keys(cx, "end");
+    assert_eq!(focused_id(cx).as_deref(), Some("host-menu-remove"));
+    keys(cx, "home");
+    assert_eq!(focused_id(cx).as_deref(), Some("host-menu-retry"));
+}
+
 /// Why this matters: the toggle is a disclosure control, so a second press on it while its menu is open must close the
 /// menu, as the old toggle's did, rather than leave it open or close and reopen it in one click. The panel sits in a
 /// sidebar-wide column, as in the app: filling a wide window, it would put the toggle at the window's edge, where the

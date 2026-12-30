@@ -5,8 +5,8 @@
 //! Each test opens its window through the shared harness ([`crate::test_support::open`]: GPUI Kit's `Root` around a
 //! root view wired as the app's), drives it through simulated keys and clicks, so key bindings resolve as they do in
 //! the app, and runs the harness's invariant checks after every step. The dialogs, menus and questions these tests trap
-//! focus in are the harness's shared fixtures, apart from the placed dialog below, whose controls sit at fixed
-//! positions; the layer manager's and the prompt's own rules are tested in `layers_tests.rs` and `prompt_tests.rs`.
+//! focus in use the harness's shared fixtures where possible. The placed dialog and scrolling menu below need their
+//! own layout. The layer manager's and the prompt's own rules are tested in `layers_tests.rs` and `prompt_tests.rs`.
 //! The rules come from `CONTRACT/keyboard-focus.md` and `crates/gui/farhelm-gui/src/focus/CONTRACT.md`.
 
 use std::cell::{Cell, RefCell};
@@ -2731,6 +2731,127 @@ fn held_tab_and_arrows_walk_on_through_controls(cx: &mut TestAppContext) {
     keys(cx, "up");
     held(cx, "up");
     assert!(focused(cx, &items[1]), "held Up walked back");
+}
+
+// ---- Home and End in menus -----------------------------------------------------------------------------------------
+
+/// A menu with a submenu trigger between its first and last stops. The first and last rows carry focus handles
+/// but don't participate in keyboard navigation, as with unavailable dropdown options.
+struct ScrollingMenu {
+    trigger: FocusHandle,
+    scroll: ScrollHandle,
+}
+
+impl Render for ScrollingMenu {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        use crate::assets::Icon;
+        use crate::components::{MenuItem, submenu};
+
+        let item = |id: &'static str| {
+            MenuItem::new(
+                id,
+                Icon::Pin,
+                id,
+                HoverHelp::tooltip(id),
+                gpui::Role::MenuItem,
+            )
+        };
+        let trigger = submenu(
+            "trigger".into(),
+            item("trigger"),
+            &self.trigger,
+            move |_| {
+                vec![
+                    item("child-first"),
+                    item("child-middle"),
+                    item("child-last"),
+                ]
+            },
+            window,
+            cx,
+        );
+        let menu = layers::panel(cx)
+            .id("scrolling-menu")
+            .debug_selector(|| "scrolling-menu".into())
+            .w(px(200.))
+            .h(px(160.))
+            .overflow_y_scroll()
+            .child(
+                item("before")
+                    .disabled(true)
+                    .focus(&cx.focus_handle().tab_stop(false)),
+            )
+            .child(item("first"))
+            .child(trigger)
+            .child(div().flex_none().h(px(200.)))
+            .child(item("last"))
+            .child(
+                item("after")
+                    .disabled(true)
+                    .focus(&cx.focus_handle().tab_stop(false)),
+            );
+        focus::scroll_region(menu, &self.scroll)
+    }
+}
+
+/// Start with both the trigger and the first stop in view. Moving between them leaves the submenu anchor drawn.
+fn open_scrolling_menu(cx: &mut TestAppContext) -> &mut VisualTestContext {
+    let (cx, _, _, anchor) = open_menu_over_terminal(cx);
+    let trigger = handle(cx);
+    cx.update(|window, cx| {
+        let view = cx.new(|_| ScrollingMenu {
+            trigger: trigger.clone(),
+            scroll: ScrollHandle::new(),
+        });
+        let menu = layers::Popover::menu(view, cx.focus_handle(), anchor, trigger.clone());
+        layers::open_popover(menu, &Mark::take(cx), window, cx).expect("menu opened");
+    });
+    settle(cx);
+    assert!(focused(cx, &trigger));
+    assert!(shows_whole(cx, "trigger", "scrolling-menu"));
+    assert!(shows_whole(cx, "first", "scrolling-menu"));
+    cx
+}
+
+/// Both jumps have to cross an offscreen gap. Checking the drawn rows catches a focus change that leaves
+/// the user looking at the old end of the list.
+#[gpui::test]
+fn menu_home_and_end_skip_non_stops_and_reveal_the_destination(cx: &mut TestAppContext) {
+    let cx = open_scrolling_menu(cx);
+    assert!(!shows_whole(cx, "last", "scrolling-menu"));
+    keys(cx, "end");
+    assert_eq!(focused_id(cx).as_deref(), Some("last"));
+    assert!(shows_whole(cx, "last", "scrolling-menu"));
+    assert!(!shows_whole(cx, "first", "scrolling-menu"));
+    keys(cx, "home");
+    assert_eq!(focused_id(cx).as_deref(), Some("first"));
+    assert!(shows_whole(cx, "first", "scrolling-menu"));
+}
+
+/// A visible child can still be a preview. Home in the parent must dismiss it even when its anchor stays
+/// visible. Once Right gives the child focus, both jumps must stay in the child.
+#[gpui::test]
+fn menu_home_and_end_follow_submenu_focus(cx: &mut TestAppContext) {
+    let cx = open_scrolling_menu(cx);
+    assert!(cx.debug_bounds("child-first").is_none());
+    let trigger = center(cx, "trigger");
+    cx.simulate_mouse_move(trigger, None, Modifiers::none());
+    settle(cx);
+    assert!(cx.debug_bounds("child-first").is_some());
+    assert_eq!(focused_id(cx).as_deref(), Some("trigger"));
+    keys(cx, "home");
+    assert_eq!(focused_id(cx).as_deref(), Some("first"));
+    assert!(shows_whole(cx, "trigger", "scrolling-menu"));
+    assert!(cx.debug_bounds("child-first").is_none());
+
+    keys(cx, "down");
+    assert_eq!(focused_id(cx).as_deref(), Some("trigger"));
+    keys(cx, "right");
+    assert_eq!(focused_id(cx).as_deref(), Some("child-first"));
+    keys(cx, "end");
+    assert_eq!(focused_id(cx).as_deref(), Some("child-last"));
+    keys(cx, "home");
+    assert_eq!(focused_id(cx).as_deref(), Some("child-first"));
 }
 
 // ---- Scrolling the focused control into view -------------------------------------------------------------------------

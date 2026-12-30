@@ -631,7 +631,10 @@ impl RenderOnce for MenuItem {
                     && let Some(open) = &submenu_handler
                 {
                     cx.stop_propagation();
-                    open(&ClickEvent::default(), window, cx);
+                    // Right enters the submenu directly, bypassing the panel's Enter and Space check.
+                    if !focus::menu_choice_clipped(false, window, cx) {
+                        open(&ClickEvent::default(), window, cx);
+                    }
                 }
             })
             .on_mouse_move(move |event, window, cx| {

@@ -3885,8 +3885,9 @@ const ALL_TABS_MENU_WIDTH: f32 = 240.;
 /// then one per shell tab in the strip's order, the shown one ticked ([`MenuItem::choice`]), and beside each shell
 /// tab's row a × of its own. The × is the row's sibling, not inside its button: a control inside a control is what the
 /// strip's tabs avoid too, and the tunnel list lays its rows out the same way. Up and Down walk the rows and their ×s
-/// (the menu context of [`layers::panel`]), and a list longer than the window scrolls, with the shown tab's row
-/// scrolled into view as it opens.
+/// (the menu context of [`layers::panel`]). Home and End go to the first and last tab rows (R-D7J94). End skips
+/// the trailing × so End then Enter switches tabs even when a close would go through without asking.
+/// A list longer than the window scrolls, with the shown tab's row scrolled into view as it opens.
 ///
 /// To assistive technology it is a group of buttons, not a menu, as the tunnel list is: a menu could not hold the ×
 /// buttons. So each row is a button that reports itself pressed when its tab is the one shown, as the strip's tabs do
@@ -4067,6 +4068,7 @@ impl Render for AllTabsMenu {
             .into_any_element()
         };
         let mut rows = vec![agent];
+        let mut last_tab = self.agent.clone();
         for (id, label) in tabs {
             let (row, close) = self
                 .rows
@@ -4095,6 +4097,7 @@ impl Render for AllTabsMenu {
                     AllTabsMenu::choose(&menu, Some(id.clone()), window, cx)
                 })
             };
+            last_tab = row;
             let close = {
                 let (menu, id, label) = (menu.clone(), id.clone(), label.clone());
                 IconButton::new(
@@ -4145,6 +4148,14 @@ impl Render for AllTabsMenu {
         if let Some(row) = self.reveal.take() {
             self.scroll.scroll_to_item(row);
         }
+        // Take End before the panel's ordinary handler. Keep the rows as direct children so scroll_to_item
+        // above can still address the shown tab by its index.
+        let panel = panel.capture_key_down(move |event, window, cx| {
+            if event.keystroke.key == "end" && !event.keystroke.modifiers.modified() {
+                cx.stop_propagation();
+                focus::jump_to_menu_item(&last_tab, window, cx);
+            }
+        });
         focus::scroll_region(panel.children(rows), &self.scroll).into_any_element()
     }
 }

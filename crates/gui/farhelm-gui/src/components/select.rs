@@ -636,13 +636,16 @@ impl Opening {
         };
         let container = cx.focus_handle();
         let opened = layers::open_popover(
-            Popover::menu(list.clone(), container, self.anchor.clone(), start).non_menu(),
+            Popover::menu(list.clone(), container, self.anchor.clone(), start.clone()).non_menu(),
             &mark,
             window,
             cx,
         );
         if let Some(layer) = opened {
-            list.update(cx, |list, _| list.layer = Some(layer));
+            list.update(cx, |list, _| {
+                list.layer = Some(layer);
+                list.reveal_target = Some((start, window.focus_generation()));
+            });
             self.state
                 .update(cx, |state, _| state.open = Some((layer, list.downgrade())));
         }
@@ -659,8 +662,9 @@ struct SelectList {
     /// The panel's scroll position, kept across frames so a list capped at the content area stays where the wheel or
     /// a keyboard move scrolled it.
     scroll: ScrollHandle,
-    /// Whether the list has asked to bring where focus starts into view ([`Render::render`]), which it does once.
-    revealed: bool,
+    /// The opening highlight and its focus generation. An early arrow away and back
+    /// can return to this row before the first reveal (R-P2EH0).
+    reveal_target: Option<(FocusHandle, u64)>,
 }
 
 impl SelectList {
@@ -675,7 +679,7 @@ impl SelectList {
             handles,
             layer: None,
             scroll: ScrollHandle::new(),
-            revealed: false,
+            reveal_target: None,
         }
     }
 
@@ -705,12 +709,8 @@ impl Render for SelectList {
         // runs once this frame is on screen, where the option and the panel have recorded where they are, and
         // `reveal_control` scrolls by the least distance that shows the option whole with the focus module's margin,
         // asking for the frame that shows it. The first frame shows the list from its top.
-        if !std::mem::replace(&mut self.revealed, true)
-            && let Some(start) = self.start()
-        {
-            window.defer(cx, move |window, cx| {
-                focus::reveal_control(&start, window, cx)
-            });
+        if let Some((start, generation)) = self.reveal_target.take() {
+            focus::reveal_menu_start(start, generation, window, cx);
         }
         let list = cx.weak_entity();
         let Choices {

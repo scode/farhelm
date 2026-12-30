@@ -1723,3 +1723,108 @@ fn the_number_keys_digits_are_drawn_at_equal_widths() {
         "the key buttons are equally wide: {buttons:?}"
     );
 }
+
+/// Open on the last key with enough occupied shortcuts to require scrolling at the minimum window size.
+fn short_window_menu(cx: &mut TestAppContext) -> (FakeHelm, &mut VisualTestContext) {
+    let names: Vec<_> = (1..=9)
+        .map(|key| format!("project {key} {}", "long template name ".repeat(5).trim()))
+        .collect();
+    let mut list = templates();
+    list.extend(
+        names
+            .iter()
+            .map(|name| template(name, TemplateFields::default())),
+    );
+    let (mut helm, cx) = open_header(cx, &list, None);
+    let mut bindings: Vec<_> = super::shortcuts::KEYS
+        .iter()
+        .copied()
+        .zip(names.iter().map(String::as_str))
+        .collect();
+    bindings.push(("0", "my-codex"));
+    push_keys(&mut helm, &bindings, cx);
+    cx.simulate_resize(size(px(720.), px(560.)));
+    settle(cx);
+    click(cx, "templates-button");
+    click(cx, "template-key-my-codex");
+    (helm, cx)
+}
+
+/// Check both endpoints so a list that fits without scrolling can't mask a missing reveal.
+#[test]
+fn the_shortcut_menu_reveals_both_ends_in_a_short_window() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let (_helm, cx) = short_window_menu(cx);
+        let area = cx.update(|window, _| crate::desktop::linux_title_bar::content_area(window));
+        let check = |cx: &mut VisualTestContext, id: &'static str| {
+            assert_eq!(test_support::focused_id(cx).as_deref(), Some(id));
+            let menu = test_support::bounds(cx, "templates-key-menu");
+            let row = test_support::bounds(cx, id);
+            assert!(
+                row.top() >= menu.top().max(area.top())
+                    && row.bottom() <= menu.bottom().min(area.bottom()),
+                "{id} {row:?} outside {menu:?} or {area:?}"
+            );
+        };
+        check(cx, "templates-key-0-item");
+        let menu = test_support::bounds(cx, "templates-key-menu");
+        assert!(test_support::bounds(cx, "templates-key-none").bottom() <= menu.top());
+        keys(cx, "home");
+        check(cx, "templates-key-none");
+        assert!(test_support::bounds(cx, "templates-key-0-item").top() >= menu.bottom());
+        keys(cx, "end");
+        check(cx, "templates-key-0-item");
+    });
+}
+
+/// A wheel scroll leaves focus where it was. Hover and Tab must not authorize moving
+/// another template's shortcut once the user can no longer see which one it is.
+#[test]
+fn scrolling_away_from_a_shortcut_prevents_an_unseen_reassignment() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let (mut helm, cx) = short_window_menu(cx);
+        cx.simulate_accessibility_activation();
+        for (movement, key, id) in [
+            (None, "enter", "templates-key-1-item"),
+            (Some("screen reader"), "enter", "templates-key-2-item"),
+            (Some("tab"), "space", "templates-key-2-item"),
+            (Some("alt-tab"), "enter", "templates-key-2-item"),
+            (Some("down"), "space", "templates-key-2-item"),
+        ] {
+            keys(cx, "home");
+            let position = test_support::bounds(cx, "templates-key-1-item").center();
+            let first = test_support::bounds(cx, "templates-key-none").center();
+            cx.simulate_mouse_move(first, None, gpui::Modifiers::none());
+            cx.simulate_mouse_move(position, None, gpui::Modifiers::none());
+            match movement {
+                // Accessibility focus bypasses the menu's pointer and keyboard handlers.
+                Some("screen reader") => cx.update(|window, cx| {
+                    window.simulate_accessibility_focus(&super::number_key_name("2"), cx);
+                }),
+                Some(stroke) => keys(cx, stroke),
+                None => {}
+            }
+            test_support::show_next_frame(cx);
+            assert_eq!(test_support::focused_id(cx).as_deref(), Some(id));
+            cx.simulate_event(gpui::ScrollEvent {
+                position,
+                delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-2000.))),
+                ..Default::default()
+            });
+            test_support::show_next_frame(cx);
+            assert_eq!(test_support::focused_id(cx).as_deref(), Some(id));
+            assert!(
+                test_support::bounds(cx, id).bottom()
+                    <= test_support::bounds(cx, "templates-key-menu").top()
+            );
+            keys(cx, key);
+            assert!(any_open_menu(cx));
+            assert!(helm.commands().is_empty());
+        }
+        // The last move was an explicit arrow choice. Only Enter can confirm it out of view.
+        keys(cx, "enter");
+        assert!(!any_open_menu(cx));
+        let (_, body) = one_write(&mut helm);
+        assert_eq!(body["template_shortcuts"]["2"], "my-codex");
+    });
+}
