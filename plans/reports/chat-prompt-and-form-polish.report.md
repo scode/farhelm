@@ -62,3 +62,41 @@ Recorded runs by ID prefix, with revisions above
 Independent review caught a shortcut that could disappear for very large prompts. Both specification reviewers cleared
 the complete stack at `4fab19a9`. The wording review flagged the shorthand in the size warning. I replaced it with plain
 language and verified the wording and its test locally through `ffe96f51`. No behavior changed.
+
+### Landing
+
+The transcript changes on main and the permission wait changed the same paragraph. I kept the rules for thought previews
+and empty or shortened tool results along with the explanation under queued prompts. Only a request from the main agent
+can cause that explanation. I kept the session list changes to the outstanding issues and screenshot references too.
+
+I clarified when a short menu leaves out its key hint and remaining line count. If a permission choice or a command that
+restores permissions fits in full only without the hint, the disclosure takes priority. I also corrected a comment about
+why a prompt can still wait after you answer. Neither edit changes what the user sees.
+
+Both plans had full independent reviews after rebase. The session list and chat changes were also checked together
+against main. Fresh reviewers checked the corrections across both plans and found no remaining issues. I rewrapped the
+release notes for both plans. The landing edits introduced no new in-app wording, so the original wording reviews still
+apply. I reused the GUI tests and screenshot checks after a change to how agents keep records. Both plan patches were
+identical after rebasing.
+
+The SSH worker was unavailable. I ran the following through `python3 scripts/record-test-run.py` on x86-64 Linux boats,
+with four slots and no retries for nextest.
+
+- `cargo nextest run --locked -p farhelm-helm -p farhelm-proto --lib` with
+  `-E 'test(/^(aggregate|sessions|session_list|store|ui_channel)::/)'` passed 690 tests
+  (956fb8c7-5983-4a33-b4d1-364a8b97cd0e) at 36875304. I reused this for title sorting because the later GUI and
+  agent-record changes left the helm untouched.
+- `cargo nextest run --locked -p farhelm-gui --lib` with
+  `-E 'test(/^(session_list|session_pane|direct_agent|shortcuts|layers|prompt|components)::/)'` passed 3,414 of 3,415 at
+  36875304 (607a6396-4c24-4246-9d0b-52fa2a7e2eaa). The test for returning to the fifth most recent chat still expected
+  no Latest button after scrolling back. Running just that test reproduced the failure
+  (c9e8ad8a-c18b-4141-a780-ea404a606b54). After correcting the expectation it passed alone
+  (9d99df23-3f44-4383-a93b-ef29f5f4f30f). All 3,416 selected tests passed on the corrected stack at 17126314
+  (af685b64-26a0-4f4f-a207-03905dd02280).
+- `python3 scripts/check-gui-goldens.py --jobs 16` matched all 892 screenshots at 17126314
+  (019ccb7f-6856-4ece-89c1-a3715cbefdf6).
+
+`git diff --check`, `cargo fmt --all -- --check`, `dprint check` on changed Markdown, `scripts/check-test-sleeps.py`,
+`scripts/check-agents-md.py`, `scripts/todo-picker.py check`, `releasing/check-changelog.py format` and
+`scripts/spec-for check` passed. Two unrelated queued plans still cite an old heading. I skipped the full workspace and
+on-demand CI because the risks here were list ordering, keyboard and pointer interaction, and chat layout.
