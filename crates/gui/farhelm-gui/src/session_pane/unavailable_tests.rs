@@ -1795,7 +1795,7 @@ fn the_cards_words_name_the_cause_the_remedy_and_the_evidence() {
         words_for(suspending),
         (
             "Session unavailable — host suspending".to_owned(),
-            "buildbox is suspending. This session will continue when the host resumes.".to_owned(),
+            "buildbox is suspending. This session will continue when it resumes.".to_owned(),
             Some(
                 "buildbox: Requested suspend at 1970-01-01 00:00:00. Waiting for confirmation."
                     .to_owned()
@@ -1961,7 +1961,7 @@ fn the_card_speaks_of_a_running_session_only_after_a_live_status() {
         (
             known(suspending()),
             (
-                "buildbox is suspending. This session will continue when the host resumes.",
+                "buildbox is suspending. This session will continue when it resumes.",
                 "buildbox is suspending.",
             ),
         ),
@@ -1969,7 +1969,7 @@ fn the_card_speaks_of_a_running_session_only_after_a_live_status() {
         (
             environment_host(Provider::Sandbox, suspending()),
             (
-                "buildbox is suspending. This session will continue when the host resumes.",
+                "buildbox is suspending. This session will continue when it resumes.",
                 "buildbox is suspending.",
             ),
         ),

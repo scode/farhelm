@@ -309,7 +309,7 @@ text. The session view provides these details in full, except the start time and
 
 Accepted gap: the summary may clip very long values or whole rows in a short window.
 
-enforced_by:
+enforced_by: test:crates/gui/farhelm-gui/src/session_list/summary_tests.rs::environment_summary_matches_the_sidebar,
 test:crates/gui/farhelm-gui/src/session_list/summary_tests.rs::the_card_distinguishes_a_missing_exit_code_from_an_interruption,
 test:crates/gui/farhelm-gui/src/session_list/summary_tests.rs::a_stale_cards_host_state_is_independent_of_its_status,
 test:crates/gui/farhelm-gui/src/session_list/summary_tests.rs::the_card_distinguishes_suspension_stop_and_deletion,

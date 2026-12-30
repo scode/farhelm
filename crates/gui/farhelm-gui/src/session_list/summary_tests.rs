@@ -2,7 +2,7 @@
 //! each kind of session, in either density, from the pointer and on keyboard focus) and every row mark asking for the
 //! beside placement. Controls carry a ring and can show their own help on keyboard focus. Status marks carry a notch.
 //!
-//! [`Summary::of`] lets tests check the card's facts across session and host states without opening a window.
+//! [`Summary::of`] lets tests check the card's facts across session, environment and host states without opening a window.
 //! Window tests use the real main view over the helm client's fake. GPUI's driver record gives the painted words,
 //! [`layers::shown_tooltip`] the placement and ring. GPUI's test clock starts at [`TEST_NOW`].
 
@@ -13,14 +13,16 @@ use farhelm_proto::ui_channel::{HostStateView, Preferences};
 use gpui::{Hsla, Modifiers, Pixels, Point, TestAppContext, VisualTestContext, point, px};
 use serde_json::{Value, json};
 
-use super::environment_tests::{Provider, deleting, environment_host, registry, suspended_at};
+use super::environment_tests::{
+    Provider, connected, deleting, environment_host, registry, suspended_at,
+};
 use super::host_rail::tests::{hosts, local, remote};
 use super::row_tests::{node, texts_within};
 use super::summary::{ACTIONS_HINT, CLICK_HINT, CardStatus, Fact, SUMMARY_ID_PREFIX, Summary};
 use super::tests::{
     Fixture, TEST_NOW, collections, listing, open_main, preferences_state, selected, session,
 };
-use crate::host_text::tests::painted_words;
+use crate::host_text::tests::{painted_words, paints_isolated};
 use crate::layers::{self, ShownTooltip, TooltipSide};
 use crate::local_time::{self, Zone};
 use crate::session_list::status::{Ended, Live};
@@ -92,6 +94,37 @@ fn facts(summary: &Summary) -> Vec<(&'static str, String)> {
 }
 
 // ---- What the card says ---------------------------------------------------------------------------------------------
+
+/// The card should identify the same environment as the row even when the registry name
+/// gives no hint of the recipe. A right-to-left place name must stay inside its own
+/// isolate so it cannot reorder the provider's words.
+#[test]
+fn environment_summary_matches_the_sidebar() {
+    let row = session("a").host(2).host_name("farhelm-sess-a12f").row();
+    for (provider, expected) in [
+        (Provider::Sandbox, "dev sandbox"),
+        (Provider::Container, "dev container on בית<U+202E>"),
+    ] {
+        let mut host = environment_host(provider, connected());
+        host.name = row.host_name.clone();
+        let environment = host.environment.as_mut().unwrap();
+        environment.name = host.name.clone();
+        if let Some(place) = environment.place_name.as_mut() {
+            *place = "בית\u{202e}".into();
+        }
+        let store = collections(vec![registry(&host)]);
+        let summary = Summary::of("a", &row, &store, Some(TEST_NOW), VIEWER, None);
+        let fact = &summary.facts[0];
+        assert!(matches!(fact, Fact::Host { mark: Some(_), .. }));
+        let value = fact.value("fact".into());
+        assert_eq!(value.accessible_name().as_ref(), expected);
+        let drawn = value.drawn_text();
+        assert!(paints_isolated(&drawn, "dev"), "{drawn:?}");
+        if host.environment.unwrap().place_name.is_some() {
+            assert!(paints_isolated(&drawn, "בית<U+202E>"), "{drawn:?}");
+        }
+    }
+}
 
 /// The card is where a row's abbreviated facts are recorded in full (R-SEM24: an abbreviation is never the only place
 /// a value is recorded), so a missing or reworded fact loses information the row itself does not show. Specified, for

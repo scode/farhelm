@@ -7,11 +7,11 @@
 //!
 //! The window tests run the real main view over the helm client's fake with the session list's environment fixtures
 //! (`session_list/environment_tests.rs`): host 2 is the open session's sandbox or container. The card's words are a
-//! pure function ([`notice`]), tested without a window. The header's control is `session-header-environment`; the
+//! pure function ([`Notice::of`]), tested without a window. The header's control is `session-header-environment`; the
 //! card's Resume `session-unavailable-resume` and its refusal `session-unavailable-resume-failure`.
 
 use farhelm_helm_client::Method;
-use farhelm_proto::ui_channel::HostStateView;
+use farhelm_proto::ui_channel::{HostStateView, SessionRow};
 use farhelm_proto::{LifecycleDirection, SessionStatus};
 use gpui::TestAppContext;
 use serde_json::json;
@@ -28,12 +28,12 @@ use crate::operations::{OpKey, Work};
 use crate::session as ui_session;
 use crate::session_list::environment_tests::{
     Provider, changing, connected, deleting, environment_host, idle, listing, one, open, pending,
-    push_host, suspended_at,
+    push_host, registry, suspended_at,
 };
 use crate::session_list::host_rail::tests::hover_help;
 use crate::session_list::menu_tests::{any_layer, drawn, label_of};
 use crate::session_list::status::HostLookup;
-use crate::session_list::tests::{selected, session};
+use crate::session_list::tests::{collections, listing as sessions, selected, session};
 use crate::test_support::{self, frame};
 
 /// The left edge of the element drawn under `id`.
@@ -381,7 +381,75 @@ fn every_header_action_is_refused_while_the_environment_is_being_deleted(cx: &mu
     assert!(drawn(cx, "prompt"), "Delete asks again");
 }
 
-// ---- The suspended card --------------------------------------------------------------------------------------------
+// ---- The unavailable card ------------------------------------------------------------------------------------------
+
+/// Several environments can share the label in the list. Use it to explain the
+/// outage, but keep the exact machine in diagnostics and the helm's update advice.
+#[test]
+fn unavailable_environment_names_the_recipe_and_troubleshoots_the_exact_host() {
+    for (provider, label, alias) in [
+        (Provider::Sandbox, "dev sandbox", None),
+        (
+            Provider::Container,
+            "dev container on Build machine",
+            Some("buildbox"),
+        ),
+    ] {
+        let resource = "farhelm-sess-a12f";
+        let exact = alias.unwrap_or(resource);
+        let card = |state| {
+            let mut host = environment_host(provider, state);
+            host.environment.as_mut().unwrap().name = resource.into();
+            host.alias = alias.map(str::to_owned);
+            host.name = exact.into();
+            let row = session("a").host(2).host_name(exact).stale();
+            let store = collections(vec![sessions(&["a"], &[row]), registry(&host)]);
+            Notice::of(store.get::<SessionRow>("a").unwrap(), &store, Zone::UTC)
+        };
+        let offline = card(HostStateView::Unreachable {
+            cause: "transport-failure".into(),
+            last_error: "connection refused".into(),
+        });
+        assert!(
+            offline
+                .explanation
+                .accessible_name()
+                .starts_with(&format!("{label} isn't responding."))
+        );
+        assert_eq!(
+            offline.detail.unwrap().accessible_name().as_ref(),
+            format!("{exact}: connection refused")
+        );
+
+        let advice = format!("Update {exact} to this helm's build.");
+        let skew = card(HostStateView::VersionSkew {
+            peer_protocol: 7,
+            peer_build: "0.39.0".into(),
+            our_protocol: 8,
+            our_build: "0.40.0".into(),
+            remediation: advice.clone(),
+            other_manager: None,
+        });
+        assert_eq!(skew.explanation.accessible_name().as_ref(), advice);
+        assert!(
+            skew.detail
+                .unwrap()
+                .accessible_name()
+                .starts_with(&format!("{exact}: Host runs Farhelm "))
+        );
+
+        // A suspension already has a provider-specific explanation. Its detail
+        // starts directly with the suspension history, even for a container.
+        let suspended = card(suspended_at(0));
+        assert!(
+            suspended
+                .detail
+                .unwrap()
+                .accessible_name()
+                .starts_with("Farhelm noticed the suspension at ")
+        );
+    }
+}
 
 /// A stale session can remain visible while its environment is being deleted. Its card must say why it is unavailable.
 #[gpui::test]

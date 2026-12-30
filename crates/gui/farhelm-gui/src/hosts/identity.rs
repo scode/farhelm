@@ -4,7 +4,8 @@
 //!
 //! The rail, the Hosts panel, Add host, the launcher, and the host menu and settings read these from here, so that no
 //! area reaches into another's private module. Hosts and attention share a recipe label for session-owned
-//! environments ([`row_name`]). Other surfaces keep the registry name.
+//! environments ([`row_name`]). Where the user needs to identify a particular environment, [`full_name`] keeps
+//! the registry name alongside the recipe.
 //!
 //! [`phase`] holds a phase's words, its tone (the color group of its dot and words), its hover, and the detail lines
 //! under a host's row. It is `pub(crate)` so that the launcher's host picker can show the phase words; the detail
@@ -20,7 +21,7 @@ pub(crate) mod tests;
 use farhelm_helm_client::Collections;
 use farhelm_proto::host_appearance::{HostColor, HostIcon};
 use farhelm_proto::ui_channel::{HostView, SessionRow};
-use gpui::{App, Pixels, Styled, Svg, svg};
+use gpui::{App, ElementId, Pixels, Styled, Svg, svg};
 
 use crate::assets::Icon;
 use crate::host_text::{HostSentence, HostText};
@@ -92,6 +93,40 @@ fn label(host: &HostView, ordinary: fn(&HostView) -> HostText) -> HostSentence {
         .map_or(0, |(index, _)| index);
     let suffix = &environment.name[start..];
     line.text(" · ").host(&HostText::from_host(suffix))
+}
+
+/// Pair a session-owned environment's label with the caller's exact name.
+/// An approval can carry an earlier alias than the registry shows now.
+/// A blank name leaves just the label. Return `None` for ordinary hosts
+/// and standalone environments so each caller keeps its usual wording.
+pub(crate) fn environment_with_exact(
+    id: impl Into<ElementId>,
+    host: &HostView,
+    exact: &HostText,
+) -> Option<HostSentence> {
+    let environment = host
+        .environment
+        .as_ref()
+        .filter(|_| host.is_session_owned)?;
+    let label = crate::environment_ui::target_sentence(
+        HostSentence::new(id),
+        &environment.target,
+        environment.place_name.as_deref(),
+    );
+    Some(if exact.raw().trim().is_empty() {
+        label
+    } else {
+        label.text(" (").host(exact).text(")")
+    })
+}
+
+/// Name a target from the current registry. Two launches can share the
+/// same recipe and place, so keep the whole name even on an aliased host.
+pub(crate) fn full_name(id: impl Into<ElementId>, host: &HostView) -> HostSentence {
+    let id = id.into();
+    let name = display_name(host);
+    environment_with_exact(id.clone(), host, &name)
+        .unwrap_or_else(|| HostSentence::new(id).host(&name))
 }
 
 /// The alias, or the SSH destination without its user and domain, or

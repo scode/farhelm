@@ -275,9 +275,14 @@ enforced_by: review
 
 ### R-9V9W1: The host label
 
-The label is the recipe's name followed by "sandbox". For the host row in Hosts and attention, see R-3YMM2.
+The label is the recipe's name followed by "sandbox". Session metadata uses this label, including the hover summary card
+and the unavailable-host card's own explanation where it names the host. The helm's version-mismatch advice (R-SD8RV)
+and the troubleshooting line keep the exact resource name or alias where they name the host. For the host row in Hosts
+and attention, see R-3YMM2.
 
-enforced_by: review
+enforced_by: test:crates/gui/farhelm-gui/src/session_list/summary_tests.rs::environment_summary_matches_the_sidebar,
+test:crates/gui/farhelm-gui/src/session_pane/environment_tests.rs::unavailable_environment_names_the_recipe_and_troubleshoots_the_exact_host,
+review
 
 ### R-X40DV: Choosing a recipe
 

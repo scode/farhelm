@@ -6,7 +6,7 @@
 //! refused until the host leaves that phase. The open session's header and suspended card are
 //! `session_pane/environment_tests.rs`'s, and bulk admission's refusal of a session being deleted is `bulk_tests.rs`'s.
 //!
-//! Everything runs in the real main view over the helm client's fake, as the list's other lifecycle tests do, and reads
+//! The lifecycle tests run in the real main view over the helm client's fake, as the list's other tests do, and read
 //! what the window sent from the fake and what it drew from GPUI's driver record. An environment session is seeded as
 //! the helm lists one: an ordinary session on host 2, which the registry lists as session-owned with an environment
 //! described for it ([`environment_host`]); its phase is the host's pushed state. No running app can show one (the
@@ -23,7 +23,7 @@ use farhelm_proto::{EnvironmentHostView, LaunchTarget, Place, SessionStatus, Ses
 use gpui::{Role, TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
 
-use super::environment::needs_confirmation;
+use super::environment::{host_sentence, host_sentence_with_exact, needs_confirmation};
 use super::host_rail::tests::{filtered, hover_help, texts_within};
 use super::lifecycle_tests::node_bounds;
 use super::menu_tests::{any_layer, drawn, ended, label_of, push, snapshot};
@@ -282,6 +282,65 @@ fn menu_items(cx: &mut VisualTestContext) -> Vec<String> {
 }
 
 // ---- Marks and words -----------------------------------------------------------------------------------------------
+
+/// Metadata names the recipe. A confirmation also needs the current alias,
+/// even if the session listing still has the old resource name.
+#[test]
+fn only_a_confirmation_adds_the_current_environment_name() {
+    let row = session("a").host_name("owned-environment").row();
+    for (provider, label) in [
+        (Provider::Sandbox, "dev sandbox"),
+        (Provider::Container, "dev container on Build machine"),
+    ] {
+        let mut host = environment_host(provider, connected());
+        host.alias = Some("Builder".into());
+        host.name = "Builder".into();
+        let store = super::tests::collections(vec![registry(&host)]);
+        let metadata = host_sentence("metadata", &row, Some(&store)).unwrap();
+        assert_eq!(metadata.accessible_name().as_ref(), label);
+        let target = host_sentence_with_exact("target", &row, &store, "Unknown host");
+        assert_eq!(
+            target.accessible_name().as_ref(),
+            format!("{label} (Builder)")
+        );
+    }
+}
+
+/// A retired launch must never pick up the recipe label from its host.
+/// Giving it a host that would qualify tests the launch check independently.
+#[test]
+fn retired_launches_keep_the_rows_host_name() {
+    let host = environment_host(Provider::Container, connected());
+    let store = super::tests::collections(vec![registry(&host)]);
+    let row = super::retired_tests::retired("a")
+        .host_name("original")
+        .row();
+    assert!(super::retired::is(&row));
+    assert!(super::environment::Environment::of_host(&host).is_some());
+    assert_eq!(row.host, host.id);
+    let metadata = host_sentence("metadata", &row, Some(&store)).unwrap();
+    let target = host_sentence_with_exact("target", &row, &store, "Unknown host");
+    for line in [metadata, target] {
+        assert_eq!(line.accessible_name().as_ref(), "original");
+    }
+}
+
+/// Sessions can arrive before the registry. Keep the row name until
+/// then, leaving each surface to supply its own words when even that is missing.
+#[test]
+fn missing_registry_preserves_the_row_name_or_the_callers_fallback() {
+    let row = session("a").host_name("original").row();
+    let store = super::tests::collections(vec![]);
+    let metadata = host_sentence("metadata", &row, None).unwrap();
+    let target = host_sentence_with_exact("target", &row, &store, "Unknown host");
+    for line in [metadata, target] {
+        assert_eq!(line.accessible_name().as_ref(), "original");
+    }
+    let unnamed = session("a").host_name("").row();
+    assert!(host_sentence("metadata", &unnamed, None).is_none());
+    let fallback = host_sentence_with_exact("target", &unnamed, &store, "Unknown host");
+    assert_eq!(fallback.accessible_name().as_ref(), "Unknown host");
+}
 
 /// R-9V9W1 and R-G5AX6 name a sandbox session's host "<recipe> sandbox" and a container's "<recipe> container on
 /// <host>", each with its own mark in the session's metadata, and every mark that carries meaning has hover text.

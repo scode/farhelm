@@ -83,7 +83,7 @@ use crate::assets::Icon;
 use crate::components::{self, Button, HoverHelp, Ring, Tier, spinner_icon};
 use crate::direct_agent::view::{self, Delivery, UnavailableMessage};
 use crate::environment_ui::ProviderUi;
-use crate::host_text::{HostSentence, HostText};
+use crate::host_text::{HostSentence, HostText, Line};
 use crate::hosts::{
     self,
     identity::{self, phase},
@@ -223,7 +223,14 @@ impl Notice {
         };
         // A duplicate's lines name the entry that holds the same machine as its own row shows it.
         let twin = |id: i64| collections.get::<HostView>(&HostView::key(id));
-        notice(
+        // A blank registry name needs the generic fallback on an ordinary host.
+        // An environment's recipe still names it even when the row has no name.
+        let explanation_host = environment::host_sentence(EXPLANATION_ID, row, Some(collections))
+            .filter(|_| {
+                !row.host_name.trim().is_empty() || Environment::of(row, collections).is_some()
+            });
+        notice_with_labels(
+            explanation_host.as_ref(),
             identity::row_host_name(row, Some(collections)).as_ref(),
             &row.info.status,
             HostLookup::of(collections, row.host),
@@ -251,15 +258,37 @@ impl Notice {
     }
 }
 
-/// The notice for a session last seen as `last` on the host the app calls `host_name` ([`identity::row_host_name`]),
-/// which the registry places as `lookup`; `failure` is the helm's words for a host list it could not read, and `twin`
-/// finds another host by id, as a duplicate's lines need; `zone` is the viewer's, for the times the host's evidence
-/// gives. The cases started as the old `stale_session_notice`'s, but that one said of every session that it was still
-/// running, and what this one says of the session depends on `last`; it also called the local host by the helm's own
-/// name for it. A session whose host has no name, or a blank one, is on "This session's host" ("this session's host"
-/// inside a sentence).
+/// Tests and goldens without a session row supply one name for both lines.
+/// Use [`Notice::of`] to exercise environment naming from the registry.
+#[cfg(test)]
 pub(crate) fn notice<'a>(
     host_name: Option<&HostText>,
+    last: &SessionStatus,
+    lookup: HostLookup<'_>,
+    failure: Option<&str>,
+    twin: impl Fn(i64) -> Option<&'a HostView>,
+    zone: Zone,
+) -> Notice {
+    let explanation_host = host_name
+        .filter(|name| !name.raw().trim().is_empty())
+        .map(|name| HostSentence::new(EXPLANATION_ID).host(name));
+    notice_with_labels(
+        explanation_host.as_ref(),
+        host_name,
+        last,
+        lookup,
+        failure,
+        twin,
+        zone,
+    )
+}
+
+/// The card's own explanation uses the name the reader saw in the session list for an
+/// environment. Several machines can share a recipe, so the evidence line identifies
+/// the particular machine. A remedy supplied by the helm keeps its own wording.
+fn notice_with_labels<'a>(
+    explanation_host: Option<&HostSentence>,
+    detail_host: Option<&HostText>,
     last: &SessionStatus,
     lookup: HostLookup<'_>,
     failure: Option<&str>,
@@ -277,9 +306,8 @@ pub(crate) fn notice<'a>(
         _ => status::cause(lookup),
     };
     let live = last.is_live();
-    let host_name = host_name.filter(|name| !name.raw().trim().is_empty());
-    let named = |line: HostSentence, inside: bool| match host_name {
-        Some(name) => line.host(name),
+    let named = |line: HostSentence, inside: bool| match explanation_host {
+        Some(name) => line.line(&Line::Sentence(name.clone())),
         None => line.text(if inside {
             "this session's host"
         } else {
@@ -289,7 +317,11 @@ pub(crate) fn notice<'a>(
     let explanation = HostSentence::new(EXPLANATION_ID);
     let detail = HostSentence::new(DETAIL_ID);
     // The card's evidence line after the host's name. A lifecycle request names the provider as Hosts does.
-    let evidence_line = || named(detail.clone(), false).text(": ");
+    let named_detail = || match detail_host.filter(|name| !name.raw().trim().is_empty()) {
+        Some(name) => detail.clone().host(name),
+        None => detail.clone().text("This session's host"),
+    };
+    let evidence_line = || named_detail().text(": ");
     let evidence = |host: &HostView| {
         // Use the card text when available. The full diagnostic can name the destination behind an alias (R-SD8RV).
         if host.state == HostStateView::SignInNeeded {
@@ -319,7 +351,7 @@ pub(crate) fn notice<'a>(
             explanation.text(
                 "This host was removed from your list of hosts. Add it again to reconnect.",
             ),
-            Some(named(detail, false)),
+            Some(named_detail()),
         ),
         HostLookup::Known(host) => match &host.state {
             // The host answers again and the helm's listing is about to catch up.
@@ -347,7 +379,7 @@ pub(crate) fn notice<'a>(
             HostStateView::EnvironmentChanging { direction, .. } => (
                 named(explanation, false).text(match direction {
                     LifecycleDirection::Suspending if live => {
-                        " is suspending. This session will continue when the host resumes."
+                        " is suspending. This session will continue when it resumes."
                     }
                     LifecycleDirection::Suspending => " is suspending.",
                     LifecycleDirection::Resuming => {
