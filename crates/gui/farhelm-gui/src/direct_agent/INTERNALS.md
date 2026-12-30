@@ -165,9 +165,10 @@ links are found and followed.
   step out of any history walk to the set-aside draft without adding it to history. Disable walking until the editor
   unlocks.
 - R-2TX7X: What a form asks, holds and may send (R-YC4WY) is a model without GPUI (`question.rs`), which guesses nothing
-  about how fields relate and tells no answer from an empty one. A write-in replaces the listed option in the same
-  field. Consequential requests have no defaults and require an answer to every field. The view alone decides when a key
-  or click may send.
+  about how fields relate and tells no answer from an empty one. It trims surrounding whitespace from numbers and
+  formatted text before validation, review and submission. Whitespace alone there means no answer. Plain text stays as
+  typed. A write-in replaces the listed option in the same field. Consequential requests have no defaults and require an
+  answer to every field. The view alone decides when a key or click may send.
 - R-04EA0: Track the instruction dictation inserts as a byte range of the draft or recalled entry it belongs to. An edit
   that touches it drops the range for good, and other edits, including escaping a first word ahead of it (R-3K9DF), move
   it (detail).
@@ -1576,9 +1577,13 @@ a field whose own default is empty: that default stands until the user skips or 
 filled in, in plain sight, and go out only with the user's Submit.
 
 `farhelm_proto`'s shared check judges every value, here for the user's sake and again at the supervisor (R-77XBE). The
-model adds only whether what was typed is a number at all. What is wrong with a field shows once the user tries to go on
-from it, except a text that has grown too long, which shows at once. The review opens only when every field is right,
-and otherwise the form goes to the first one that isn't. A step opened from the review goes back to it.
+model trims surrounding whitespace from numbers and from text with a format (`Date`, `DateTime`, `Email`, `Uri`), so
+validation, review and what is sent agree. Whitespace alone there means no answer. Keep the draft, plain text answers
+and write-ins as typed. The only field check the model adds is whether what was typed is a number at all.
+
+What is wrong with a field shows once the user tries to go on from it, except a text that has grown too long, which
+shows at once. The review opens only when every field is right, and otherwise the form goes to the first one that isn't.
+A step opened from the review goes back to it.
 
 `Form::is_for` compares the whole request but the time it was asked, since a request ID can come back for another
 question and a reconnect can lose the time (R-FW5K0, R-6A50T).
@@ -1587,6 +1592,9 @@ enforced_by: test:question.rs::only_a_choice_with_an_optional_text_shares_a_scre
 test:tests/questions.rs::a_write_in_replaces_one_option_and_survives_a_blocking_question,
 test:question.rs::a_choice_and_the_text_beside_it_go_alone_or_together,
 test:question.rs::no_answer_is_told_apart_from_an_empty_one,
+test:question.rs::formatted_answers_trim_only_for_validation_review_and_submission,
+test:question.rs::whitespace_alone_skips_only_a_formatted_text_field,
+test:tests/questions.rs::review_and_submit_use_the_trimmed_email,
 test:question.rs::a_long_form_goes_step_by_step_to_a_review,
 test:question.rs::the_review_waits_for_every_step_to_be_right,
 test:question.rs::a_text_that_grew_too_long_says_so_at_once_and_the_rest_waits,

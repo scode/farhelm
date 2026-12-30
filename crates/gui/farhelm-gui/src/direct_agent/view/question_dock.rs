@@ -689,7 +689,10 @@ impl DirectAgentView {
                 } else {
                     TextInputState::new(window, cx)
                 };
-                state.set_text(dock.form.typed(field).to_owned(), window, cx);
+                // Continue after the answer, including a suggestion. Loading it as an edit
+                // would let Undo erase the whole answer before the user typed anything.
+                let typed = dock.form.typed(field);
+                state.replace_prompt(typed.to_owned(), end_caret(typed), window, cx);
                 state.set_placeholder(
                     if dock.form.write_in(field) {
                         "Or type another answer"
@@ -775,7 +778,7 @@ impl DirectAgentView {
             }
             // An input method can change the escaped copy without a change event, even on cancellation when
             // there's no marked text left to check for. A difference here is an edit. The dock only calls
-            // set_text to seed a new field from this very answer. Growing fields and ordinary edits
+            // replace_prompt to seed a new field from this very answer. Growing fields and ordinary edits
             // share this request. A single-line field still needs it when only its escaped copy wraps.
             if needs_disclosure(before) || needs_disclosure(&text) {
                 input.state.request_edit_reveal();

@@ -108,8 +108,9 @@ session-creation and agent-cli-launch parts cover launching them. Their alerts a
   field if still current, keeping newer edits. A choice with an independent optional text can send both. A write-in
   alternative replaces a listed choice. A form that could grant access requires explicit selection, review of the full
   scope and a separate Submit. Nothing is sent without an explicit action after R-N40W8's guard. One row that opens
-  keeps what was asked and answered. Keep partial answers across session switches while the same form waits. If quitting
-  would discard those answers, name their sessions and allow cancellation (R-WP6AH). Chat stays chat (detail).
+  keeps what was asked and answered. Keep partial answers across session switches while the same form waits. When a
+  form's text box opens with text in it, the agent's suggestion included, put the caret at the end. If quitting would
+  discard those answers, name their sessions and allow cancellation (R-WP6AH). Chat stays chat (detail).
 - R-ATSYP: While Antigravity (Farhelm) changes permissions, refuse new prompts before queueing, explain the wait and
   keep the draft, files and recordings without automatic submission. The host refuses new prompts while 64 or more sent
   prompts have no sign of a read (R-ACCKR). Prompts typed in a connected session go straight to the host's single prompt
@@ -793,9 +794,10 @@ agent makes of either is its own business, and the turn goes on. Stop turn ends 
 An answer on its way locks the form until the host settles it. If the host refuses it, the form unlocks with the reason
 and everything entered, also when the user learns of it only on coming back to the session. If the connection drops
 first, the form says that the answer may not have arrived. The next snapshot settles that: the form is gone, or it still
-waits and can be sent again. Keep unsent answers while that same form waits, including across session switches. They go
-on quit or a reset of the connection to the helm (R-KD04V). Before Quit, window close or restart for an update would
-lose them, name their sessions and offer cancellation (R-WP6AH).
+waits and can be sent again. Keep unsent answers while that same form waits, including across session switches. When a
+form's text box opens with text in it, the agent's suggestion included, put the caret at the end. Unsent answers go on
+quit or a reset of the connection to the helm (R-KD04V). Before Quit, window close or restart for an update would lose
+them, name their sessions and offer cancellation (R-WP6AH).
 
 A settled form leaves one row outside the work groups: the question and its answer, or the answers alone when there are
 several, with its age (R-3WY57). Opened, it shows all that was asked and offered, and what was sent or skipped. A form
@@ -805,6 +807,10 @@ the agent never got it. The agent's own tool call for the question has no row of
 is ever left out for looking alike. Going back over history never brings a form back.
 
 enforced_by: test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::form_keys_follow_focus,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::typing_continues_a_suggested_answer,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::typing_continues_the_answer_after_a_session_switch,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::reopening_reveals_the_end_of_a_tall_answer,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::review_and_submit_use_the_trimmed_email,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::form_marks_remaining_lines_even_while_busy,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::a_selected_option_is_revealed_once_per_step,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::reopening_during_replace_reveals_the_retained_choice,

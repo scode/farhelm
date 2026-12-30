@@ -16,7 +16,7 @@
 - [Launch templates](#launch-templates) (1)
 - [Launcher](#launcher) (32)
 - [Notifications and feedback](#notifications-and-feedback) (1)
-- [Prompts and forms](#prompts-and-forms) (8)
+- [Prompts and forms](#prompts-and-forms) (6)
 - [Requests and approvals](#requests-and-approvals) (3)
 - [Sessions and window controls](#sessions-and-window-controls) (28)
 - [Settings and configuration transfer](#settings-and-configuration-transfer) (1)
@@ -449,14 +449,6 @@
 - [`form-text-cannot-be-copied.md`](form-text-cannot-be-copied.md) — While an agent's question waits, none of its text
   can be selected or copied, so an address, path or command it asks about has to be retyped before the user can look it
   up.
-
-- [`form-text-reopens-with-caret-first.md`](form-text-reopens-with-caret-first.md) — Returning to a half-written answer
-  in an agent's question form (Edit, Back, or Answer after Minimize) puts the caret at its start, so what the user types
-  next lands in front of it.
-
-- [`pasted-address-refused-for-space.md`](pasted-address-refused-for-space.md) — An agent's question refuses a correct
-  email address, date or web address pasted with a space before or after it, saying only `Enter an email address`, and
-  the space can't be seen.
 
 - [`batch-form-steps-named-other.md`](batch-form-steps-named-other.md) — When Antigravity asks three questions at once,
   the step buttons and the final review list three entries named only `Other`, without saying which question each

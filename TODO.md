@@ -250,14 +250,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
     launcher and template editor without misreporting loading or unreadable catalogs. Effort:
     `efforts/user-experience-tweaks.md`. Plan: `plans/queue/container-and-sandbox-settings-ux.md`.
 
-- - **Direct-agent prompt refusals, permission waits, slash command help, and question forms.** Name the refused
-    prompt's approximate size, limit, and platform paste-as-file shortcut when a prompt is too long; say nothing was
-    attached and why when dropping files onto a closed session; explain below queued prompts when they wait on a
-    main-agent permission request; make long agent slash-command names and descriptions readable via paragraph hover
-    help and bounded wrapping on the highlighted row; place the caret at the end when a question-form text box opens
-    with text; and trim leading and trailing whitespace on formatted question-form text fields while leaving plain text
-    untouched. Effort: `efforts/user-experience-tweaks.md`. Plan: `plans/queue/chat-prompt-and-form-polish.md`.
-
 - - **Terminal file-path linking, cursor/text-size chrome, reconnect/tab feedback, and file/tunnel errors.** Link
     bracketed, table-bordered, option-assigned, and line-ranged terminal file paths; swap the theme's cursor colors for
     contrast over light backgrounds and disable text-size buttons at 9 and 28 with limit tooltips; explain signal exits
