@@ -352,11 +352,12 @@
 //!
 //! ## Following the newest rows
 //!
-//! The transcript follows its newest rows while `following` is set, scrolling to the bottom on every frame, so a row
-//! still growing at the bottom stays in view too. Reaching the bottom sets it (a wheel, the scroll keys, End), as do
-//! the `↓ N new lines` pill and sending a prompt, and so does finding the reader exactly at the bottom, where a fold or
-//! a resize can clamp them; any upward scroll the user makes clears it, however small, and the transcript then stays
-//! put while the pill counts the rows appended since the reader left the bottom.
+//! Following keeps the newest row in view even as it wraps. Reaching the bottom by wheel, scrollbar or keyboard
+//! resumes following, as do sending a prompt, pressing the jump button and a fold or resize clamping the reader to
+//! the bottom. Any upward scroll pauses it. Above the bottom the button reads `↓ Latest` until it has new lines to count.
+//!
+//! A selection press suspends the motion without changing that preference. Keep the reader's row under the pointer
+//! and leave arrivals unread until release, in case the reader scrolls up during the drag (R-Q76YA).
 //!
 //! Opening work or any drawer inside it pauses following for the whole group (R-Q76YA). Closing an inner drawer
 //! can bring the bottom back into view without the reader asking to follow it. Until they close the group,
@@ -1614,6 +1615,15 @@ const SPELLING_ROOM: f32 = 2. * 17.;
 /// allowance, not a feature. Following, once set, is cleared by any upward scroll, however small.
 const FOLLOW_SLACK: f32 = 2.;
 
+/// Match the terminal's brief indication of a scroll made without hovering over the pane.
+const SCROLLBAR_HOLD: Duration = Duration::from_millis(800);
+
+/// Use the same rounding allowance when drawing the jump button and checking the result of layout.
+fn scrolled_up(scroll: &ScrollHandle) -> bool {
+    let max = f32::from(scroll.max_offset().y);
+    max > 0. && f32::from(scroll.offset().y) > -max + FOLLOW_SLACK
+}
+
 // ---- The owner -----------------------------------------------------------------------------------------------------
 
 /// Which session's agent the view attaches to, and under which lease: the session view's, shared with its shell tabs'
@@ -2315,9 +2325,11 @@ fn only_reworded(before: &Row, after: &Row) -> bool {
 
 /// What [`DirectAgentView::follow_tail`] decides for a frame.
 struct Tail {
+    /// Layout and row culling must agree about which end is in view during selection.
+    tailing: bool,
     /// The pill's count.
     new_lines: usize,
-    /// What to hold in place, if the reader isn't following.
+    /// What to hold in place while reading back or selecting.
     anchor: Option<ReaderAnchor>,
     /// Rows arrived below work the user is reading, where the last frame still showed everything. This is how much had
     /// been appended with them. If they fit in this frame too, the reader has seen them, and if not, they are new.
@@ -3084,6 +3096,10 @@ pub struct DirectAgentView {
     /// The transcript's scroll offset as the last frame left it, after GPUI's clamp and scroll to the bottom, recorded
     /// by a canvas drawn after the transcript: an offset that differs at the next draw is the user's scrolling.
     drawn_offset: Rc<Cell<Pixels>>,
+    /// The scrollbar occupies the outer padding, beside the scrollable rows.
+    pointer_over: bool,
+    /// Replacing the deadline extends the hold through a run of wheel or key events.
+    scrollbar_hold: Option<ticker::Deadline>,
     /// The user asked for the newest rows (sent a prompt, pressed the pill): the next draw follows them again, whatever
     /// scrolling it finds.
     jump: bool,
@@ -3293,6 +3309,8 @@ impl DirectAgentView {
             following: true,
             seen_end: 0,
             drawn_offset: Rc::new(Cell::new(px(0.))),
+            pointer_over: false,
+            scrollbar_hold: None,
             jump: false,
             retired,
             // No tab stop: see "Focus" in the module docs.
@@ -3387,6 +3405,8 @@ impl DirectAgentView {
     /// either, so it must not count as seen.
     pub(crate) fn tab_hidden(&mut self, cx: &mut Context<Self>) {
         self.hidden = true;
+        // The pointer can leave while another tab owns the window's hover events.
+        self.pointer_over = false;
         self.update_upload_visibility(cx);
         self.showing = self.showing.wrapping_add(1);
         self.disarm_guards();
@@ -3455,6 +3475,8 @@ impl DirectAgentView {
                 self.links.covered(cx);
             }
             self.links.went_inert(cx);
+            self.pointer_over = false;
+            self.scrollbar_hold = None;
             // The scrollbar goes with its drag, so it never reports the release.
             self.tables.let_go();
             self.slash.interrupt(cx);
@@ -13339,6 +13361,59 @@ impl DirectAgentView {
         rows
     }
 
+    /// Keep the thumb visible briefly even if the pointer has left the pane.
+    fn hold_scrollbar(&mut self, cx: &mut Context<Self>) {
+        let view = cx.weak_entity();
+        self.scrollbar_hold = Some(ticker::after(SCROLLBAR_HOLD, cx, move |cx| {
+            let _ = view.update(cx, |view, cx| {
+                view.scrollbar_hold = None;
+                cx.notify();
+            });
+        }));
+    }
+
+    /// During a drag the bar itself keeps the thumb visible even outside the pane.
+    pub(super) fn scrollbar_shown(&self) -> bool {
+        self.pointer_over || self.scrollbar_hold.is_some()
+    }
+
+    /// Measure history in pixels so wrapped rows and expanded drawers share one track.
+    /// Only an actual offset change can resume following. Grabbing the thumb at the bottom
+    /// must leave a reader inspecting an open drawer there (R-Q76YA).
+    fn history_bar(&self, cx: &Context<Self>) -> AnyElement {
+        let view = cx.weak_entity();
+        let bar = Scrollbar::vertical_pixels(
+            "direct-agent-scrollbar",
+            "Transcript history",
+            HoverHelp::tooltip("Drag to scroll back through the conversation"),
+            Role::ScrollBar,
+            &self.scroll,
+            tone_color(Tone::Plain),
+        )
+        .shown(self.scrollbar_shown())
+        .on_scroll(move |event, _, cx| {
+            let _ = view.update(cx, |view, cx| {
+                if view.inert || !view.links.is_drawn() {
+                    return;
+                }
+                if let ScrollbarEvent::Scroll(top) = event {
+                    view.scroll
+                        .set_offset(point(px(0.), -px(top).min(view.scroll.max_offset().y)));
+                }
+                view.hold_scrollbar(cx);
+                cx.notify();
+            });
+        });
+        div()
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .right_0()
+            .w(px(PANE_PADDING))
+            .child(bar)
+            .into_any_element()
+    }
+
     /// Decide whether to follow the newest rows and count the rows appended since the reader last saw the bottom.
     /// Otherwise return a surviving visible row to anchor the next layout. A snapshot replaces the old positions,
     /// so even a first ready snapshot hiding notices leaves the offset alone (R-Q76YA).
@@ -13348,7 +13423,7 @@ impl DirectAgentView {
     ///
     /// While following it scrolls to the bottom on every frame, not only when rows were added: a reply streaming into
     /// its last row grows that row by wrapping, which adds no row, and would otherwise slide below the view.
-    fn follow_tail(&mut self, rows: usize) -> Tail {
+    fn follow_tail(&mut self, rows: usize, cx: &mut Context<Self>) -> Tail {
         // Compared as plain numbers: GPUI orders `Pixels` totally, which puts -0 below +0, and its clamp leaves -0 at
         // the top of a transcript that cannot scroll, so a +0 there would read as a scroll up of nothing.
         //
@@ -13358,6 +13433,9 @@ impl DirectAgentView {
         let offset = f32::from(self.scroll.offset().y).min(0.);
         let last = f32::from(self.drawn_offset.get());
         let bottom = -f32::from(self.scroll.max_offset().y);
+        if offset != last && !self.inert {
+            self.hold_scrollbar(cx);
+        }
         // The offset is negative and grows toward zero as the user scrolls up.
         if offset > last {
             self.following = false;
@@ -13373,9 +13451,10 @@ impl DirectAgentView {
             self.following = true;
             self.transcript.stop_inspecting();
         }
+        let tailing = self.following && !self.selection.is_some_and(|s| s.dragging);
         let anchor = self.cache.as_ref().and_then(|cache| {
             let previous = self.transcript.mark_drawn(cache.positions.clone());
-            if self.following {
+            if tailing {
                 return None;
             }
             // A row behind a pinned heading isn't the one being read.
@@ -13409,7 +13488,7 @@ impl DirectAgentView {
                     .and_then(|table| Some((table.rows.start, self.tables.shown.heading_room()?))),
             })
         });
-        if self.following {
+        if tailing {
             tally::count(Stage::ScrollsSet, 1);
             self.scroll.scroll_to_bottom();
             self.seen_end = self.appended(rows);
@@ -13418,6 +13497,7 @@ impl DirectAgentView {
         // Not following at the bottom means that the user is reading work there.
         let in_sight = !self.following && offset <= bottom && new_lines > 0;
         Tail {
+            tailing,
             new_lines: if in_sight { 0 } else { new_lines },
             anchor,
             unsettled: in_sight.then(|| self.appended(rows)),
@@ -13428,7 +13508,7 @@ impl DirectAgentView {
     ///
     /// Assistive technology reads what is out of view too, and in GPUI only what is drawn can be read (R-PW8TS,
     /// R-R6TZG). So every row is drawn from the frame on in which some connects, which GPUI draws the window for.
-    fn reach(&self, anchor: Option<&ReaderAnchor>, window: &Window) -> Reach {
+    fn reach(&self, tailing: bool, anchor: Option<&ReaderAnchor>, window: &Window) -> Reach {
         let whole = match self.rendering {
             Rendering::InReach => window.driver_enabled(),
             Rendering::Whole => true,
@@ -13436,12 +13516,15 @@ impl DirectAgentView {
         };
         let look = match anchor {
             _ if whole || window.is_a11y_active() => Look::All,
-            _ if self.following => Look::End,
+            _ if tailing => Look::End,
             // GPUI takes back a scroll beyond the top.
             Some(anchor) => Look::Row {
                 row: anchor.row,
                 at: anchor.top + self.scroll.offset().y.min(px(0.)),
             },
+            // A new snapshot can drop the held row. Until layout finds a replacement,
+            // keep the rows under the pointer even if the old geometry ended above them.
+            None if self.selection.is_some_and(|s| s.dragging) => Look::All,
             // Among the prompts that wait below the transcript, with nothing of it in view that isn't behind a table's
             // heading. [`Self::follow_tail`] finds no row to hold still there, as it doesn't look behind one either.
             None if self
@@ -13681,10 +13764,11 @@ impl Render for DirectAgentView {
             .as_ref()
             .map_or(0, |cache| cache.rows.len() - usize::from(cache.pending));
         let Tail {
+            tailing,
             new_lines,
             anchor,
             unsettled,
-        } = self.follow_tail(row_count);
+        } = self.follow_tail(row_count, cx);
         let experimental = self.experimental.then(|| {
             self.line(
                 Mark::Notice.glyph(),
@@ -13706,7 +13790,7 @@ impl Render for DirectAgentView {
                 .begin(window, self.metrics, &grids, &cache.clocks, &changed);
             cadence = cadence.max(cache.clocks.cadence());
         }
-        let reach = self.reach(anchor.as_ref(), window);
+        let reach = self.reach(tailing, anchor.as_ref(), window);
         let mut rows: Vec<AnyElement> = Vec::new();
         let mut row_links = BTreeMap::new();
         if let Some(cache) = &self.cache {
@@ -13904,6 +13988,14 @@ impl Render for DirectAgentView {
             // that move under the pointer, and lower a refused click's explanation behind the approval cards.
             .hover_listener_mode(gpui::HoverListenerMode::InputModalityIndependent)
             .on_hover(cx.listener(|view, hovered: &bool, window, cx| {
+                // The last painted frame can still receive a move after a keyboard tab switch.
+                if view.hidden {
+                    return;
+                }
+                if view.pointer_over != *hovered {
+                    view.pointer_over = *hovered;
+                    cx.notify();
+                }
                 if *hovered {
                     view.links.entered();
                 } else {
@@ -14023,7 +14115,10 @@ impl Render for DirectAgentView {
         };
         // The pill is a button, so drawn under the veil it would be a Tab stop behind the unavailable card (R-40VYY).
         // The count goes on, and the pill comes back with it when the veil goes.
-        let pill = (!self.inert && new_lines > 0).then(|| {
+        let scrollable = self.scroll.max_offset().y > px(0.);
+        let above_bottom = scrolled_up(&self.scroll);
+        let history_bar = (!self.inert && scrollable).then(|| self.history_bar(cx));
+        let pill = (!self.inert && !self.following && (new_lines > 0 || above_bottom)).then(|| {
             let view = cx.weak_entity();
             div()
                 .absolute()
@@ -14040,6 +14135,7 @@ impl Render for DirectAgentView {
                     Button::new(
                         NEW_LINES_ID,
                         match new_lines {
+                            0 => "↓ Latest".to_owned(),
                             1 => "↓ 1 new line".to_owned(),
                             count => format!("↓ {count} new lines"),
                         },
@@ -14100,8 +14196,12 @@ impl Render for DirectAgentView {
                             });
                         });
                     }
-                    // The rows are made before the pane is laid out, so the tables were given the last frame's width.
-                    if has_tables && scroll.bounds().size.width != room {
+                    // First overflow or a fold can change the controls after render. Streaming more rows
+                    // into an already scrolling pane must not cost another frame for every append.
+                    if (scroll.max_offset().y > px(0.)) != scrollable
+                        || scrolled_up(&scroll) != above_bottom
+                        || (has_tables && scroll.bounds().size.width != room)
+                    {
                         window.defer(cx, move |_, cx| {
                             let _ = view.update(cx, |_, cx| cx.notify());
                         });
@@ -14503,6 +14603,7 @@ impl Render for DirectAgentView {
                             ))
                             .children(disclosure_anchor)
                             .children(link_message)
+                            .children(history_bar)
                             .children(pill),
                     )
                     .children(strip),

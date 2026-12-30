@@ -31,23 +31,25 @@ session-creation and agent-cli-launch parts cover launching them. Their alerts a
   (R-MQKCY) that take one line while folded, and one activity line pinned above the prompt showing the agent's state
   with the open turn's elapsed time beside it (labeled `turn` while waiting), the current operation, the selected
   unfinished tool call's elapsed time beside its title after five seconds, and plan progress (`plan n/m`), and gone
-  while a ready agent is idle (R-0STE1). Pin live subagents above it, with an overflow count. Between turns show work
-  continuing in the background without a turn clock. A rounded elbow, green once the agent is ready, joins the draft to
-  the settings on the editor's top edge (R-QHC43), and the caret is a steady green block (detail). The activity line's
-  spinner moves while the agent works or is stopping, or a prompt is on its way to an idle agent, and a steady mark
-  stands in while the line says that a request or a form waits, once a turn runs on after a stop, and while a setting
-  change or `/clear` goes unanswered (when nothing moves is in detail). Each uninterrupted stretch of thoughts and tool
-  calls in a turn folds into one initially closed work-group row; inside an open work group, consecutive successful
-  reads and searches fold together. Manual folds stay put for retained thoughts, calls, outer and inner groups, and
-  recordings, even after a group loses its first members on reattach. Replies and thoughts keep their identity through
-  corrections. A steer closes the work group and leaves the turn open. A turn starts without a divider. On a normal end,
-  when the turn duration is known, a single uncut work group settles to `Worked for <compact duration>` and split or
-  cut-start work shows `Turn <compact duration>` on the last group (otherwise counts or `Thinking details` remain); a
-  plain reply with no work leaves no completion row, and a normal stop known to have had neither work nor reply leaves a
-  quiet `Turn complete` row (with compact duration when known, e.g. `Turn complete · 4s`) unless a prompt comes right
-  after it. An overtaken turn leaves no completion row, keeps neutral counts (or `Thinking details`) with no duration,
-  keeps tools still running from it active rather than `unfinished`, and updates them in place as results arrive, across
-  reconnects too. Cancelled, refused, limited or failed turns and a lost connection say what happened.
+  while a ready agent is idle (R-0STE1). Once the conversation overflows, offer a scrollbar and a button to the newest
+  rows, and hold the reader's place during selection (detail). Pin live subagents above the activity line, with an
+  overflow count. Between turns show work continuing in the background without a turn clock. A rounded elbow, green once
+  the agent is ready, joins the draft to the settings on the editor's top edge (R-QHC43), and the caret is a steady
+  green block (detail). The activity line's spinner moves while the agent works or is stopping, or a prompt is on its
+  way to an idle agent, and a steady mark stands in while the line says that a request or a form waits, once a turn runs
+  on after a stop, and while a setting change or `/clear` goes unanswered (when nothing moves is in detail). Each
+  uninterrupted stretch of thoughts and tool calls in a turn folds into one initially closed work-group row; inside an
+  open work group, consecutive successful reads and searches fold together. Manual folds stay put for retained thoughts,
+  calls, outer and inner groups, and recordings, even after a group loses its first members on reattach. Replies and
+  thoughts keep their identity through corrections. A steer closes the work group and leaves the turn open. A turn
+  starts without a divider. On a normal end, when the turn duration is known, a single uncut work group settles to
+  `Worked for <compact duration>` and split or cut-start work shows `Turn <compact duration>` on the last group
+  (otherwise counts or `Thinking details` remain); a plain reply with no work leaves no completion row, and a normal
+  stop known to have had neither work nor reply leaves a quiet `Turn complete` row (with compact duration when known,
+  e.g. `Turn complete · 4s`) unless a prompt comes right after it. An overtaken turn leaves no completion row, keeps
+  neutral counts (or `Thinking details`) with no duration, keeps tools still running from it active rather than
+  `unfinished`, and updates them in place as results arrive, across reconnects too. Cancelled, refused, limited or
+  failed turns and a lost connection say what happened.
 - R-Z2PG9: Withhold the whole Codex (Farhelm) answer, questions included, for `hide`, `block` or an unrecognized
   moderation directive. Show it only for version 1 `show`, absent moderation metadata or an explicit report of no
   moderation without a directive. Withdraw any preview in the same update, including from copy, search and assistive
@@ -328,9 +330,14 @@ A cancelled, refused, limited or failed turn and a lost connection each say so i
 
 A short conversation sits at the bottom of the pane, right above the prompt area, so the newest answer, the work under
 way and the draft stay together in a tall window too. All the spare space is above it. New output takes from that space
-and moves the earlier text up, never the prompt down. Once the conversation fills the pane the space is gone and it
-scrolls as usual, from its first line to its last. The space is blank and part of no row, and it changes at once, with
-no animation.
+and moves the earlier text up, never the prompt down. The space is blank and part of no row, and it changes at once,
+with no animation. Once the conversation fills the pane the space is gone and it scrolls as usual, from its first line
+to its last.
+
+An overflowing conversation has a scrollbar like a terminal's. It shows while the pointer is over the conversation,
+while the user drags the scrollbar and for a moment after the user scrolls. While the user drags a selection, output
+arriving below it leaves the text under the pointer in place. When reading back, a button jumps to the newest rows and
+counts new lines if there are any (R-Q76YA). An inert surface shows neither control.
 
 The prompt editor has no rule and no mark of its own. The prompt strip is its top edge, and a rounded elbow, two pixels
 thick, goes from the strip's left end down into the status gutter and across to the draft's first line. It says that the
@@ -384,6 +391,12 @@ test:crates/gui/farhelm-gui/src/direct_agent/tests/stopping.rs::a_turn_that_does
 test:crates/gui/farhelm-gui/src/direct_agent/tests/stopping.rs::a_change_shows_and_can_be_given_up_after_a_second,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/bottom.rs::a_short_conversation_stands_on_the_prompt_until_it_fills_the_pane,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/bottom.rs::a_short_conversation_stays_on_the_prompt_through_resizes,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/bottom.rs::transcript_scrollbar_tracks_user_scrolling_without_taking_focus,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/bottom.rs::a_one_line_transcript_can_drag_back_to_the_end,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/bottom.rs::the_scrollbar_uses_the_new_extent_on_the_frame_that_grew,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/bottom.rs::the_scrollbar_leaves_the_right_edge_of_a_row_clickable,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/bottom.rs::activating_latest_returns_focus_to_the_editor,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/reach.rs::a_drag_keeps_the_selected_rows_drawn_until_release,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/strip.rs::the_elbow_stays_at_the_drafts_first_line,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/strip.rs::reading_back_while_the_agent_writes_leaves_the_draft_alone,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/strip.rs::the_block_caret_shows_only_where_typing_goes,

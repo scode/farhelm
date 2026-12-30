@@ -166,7 +166,7 @@ host text (`crates/gui/farhelm-gui/src/host_text.rs`), and the ticker with local
   motion.
 - R-R7J8W: The launcher's permission-escalation banner slides in over 200 ms and its outline fades over 2.5 s.
 - R-R29H5: The banner's slide is a layout offset, not a transform.
-- R-QM4AY: The terminal scrollbar shows and hides without a fade (known gap).
+- R-QM4AY: Vertical scrollbars in terminals and direct agents' chats show and hide without a fade (known gap).
 - R-SAQ39: Every instant the app shows as a clock time is written in the viewer's local time, with no zone named
   (surfaces in detail).
 - R-Z07QC: Each instant is written with its own UTC offset, daylight saving included.
@@ -418,10 +418,12 @@ test:crates/gui/farhelm-gui/src/components/tests/option_row.rs::an_option_row_ac
 A second exception: a pointer control whose action its owner offers by keyboard may take no focus. A prompt setting
 preview offers every action through its keyboard menu. Two other controls use it: `MarkToggle`, a session row's status
 dot that marks it read or unread, which the row's menu item does by keyboard, and `Scrollbar`, whose owner offers
-keyboard scrolling through the terminal's Shift+PageUp/PageDown or a reply table's Left and Right.
+keyboard scrolling through the terminal's Shift+PageUp/PageDown, the same keys and the Transcript stop in a direct
+agent's chat, or a reply table's Left and Right.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/components/tests/mark_toggle.rs::a_mark_toggle_takes_its_click_from_the_control_around_it_and_no_focus,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/bottom.rs::transcript_scrollbar_tracks_user_scrolling_without_taking_focus,
 test:crates/gui/farhelm-gui/src/components/tests/scrollbar.rs::a_press_on_the_track_jumps_there_and_a_drag_follows_the_pointer,
 review
 
@@ -898,9 +900,11 @@ enforced_by: test:crates/gui/farhelm-gui/src/components/tests/transition.rs::the
 ### R-QM4AY: No scrollbar fade
 
 Known gap: a scrollbar fade is a show and hide that can reverse midway, from wherever the fade has got to, which a
-one-shot transition cannot express, so the terminal scrollbar appears and goes without one.
+one-shot transition cannot express, so these scrollbars appear and go without one.
 
-enforced_by: review
+enforced_by:
+test:crates/gui/farhelm-gui/src/direct_agent/tests/bottom.rs::transcript_scrollbar_tracks_user_scrolling_without_taking_focus,
+review
 
 ### R-SAQ39: Clock times are local
 

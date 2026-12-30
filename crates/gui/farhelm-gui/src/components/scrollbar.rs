@@ -20,6 +20,9 @@
 //! the terminal scroll by keyboard with Shift+PageUp and Shift+PageDown, and the old bar's press prevented its default,
 //! so the terminal kept focus while the bar was dragged.
 //!
+//! [`Scrollbar::vertical_pixels`] follows a chat's scroll handle. An open form can leave just one line for chat,
+//! so a short track allows a smaller slider to leave room to drag.
+//!
 //! [`Scrollbar::horizontal`] lays the same bar on its side, for a reply's table that is wider than its pane. Its owner
 //! pans the table from the keyboard with Left and Right ([`super::split_scroll_stop_on`]), and keeps the bar shown
 //! ([`Scrollbar::shown`]) as a sign that there is more of the table to see. It is drawn stronger and thinner than the
@@ -32,14 +35,14 @@ use gpui::{
     Along, App, Axis, Bounds, DispatchPhase, Element, ElementId, Entity, GlobalElementId, Hitbox,
     HitboxBehavior, Hsla, InspectorElementId, InteractiveElement, IntoElement, LayoutId,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point,
-    RenderOnce, Role, SharedString, Size, StatefulInteractiveElement, Style, Styled, Window, div,
-    fill, point, px, relative, size,
+    RenderOnce, Role, ScrollHandle, SharedString, Size, StatefulInteractiveElement, Style, Styled,
+    Window, div, fill, point, px, relative, size,
 };
 
 use super::HoverHelp;
 use crate::layers::TallSide;
 
-/// The slider never gets shorter than this, in pixels (`SLIDER_MIN_HEIGHT` in grid-terminal.js).
+/// The terminal's minimum in pixels (`SLIDER_MIN_HEIGHT` in grid-terminal.js).
 pub const SLIDER_MIN_HEIGHT: f32 = 20.;
 
 /// The scrollbar's width: the column the terminal's fit leaves free (`SCROLLBAR_WIDTH` in grid-terminal.js).
@@ -58,6 +61,18 @@ pub struct ScrollbarLines {
 }
 
 impl ScrollbarLines {
+    /// Round outwards so dragging to the end can reach even the last fraction of a pixel.
+    /// The owner clamps the requested offset to the actual end.
+    fn vertical(scroll: &ScrollHandle) -> Self {
+        let height = f32::from(scroll.bounds().size.height);
+        let max = f32::from(scroll.max_offset().y);
+        Self {
+            visible: height.floor() as usize,
+            total: (height + max).ceil() as usize,
+            top: (-f32::from(scroll.offset().y)).clamp(0., max).round() as usize,
+        }
+    }
+
     /// Whether there is anything to scroll; a bar with nothing to scroll is not drawn.
     pub fn scrollable(self) -> bool {
         self.total > self.visible && self.visible > 0
@@ -72,11 +87,16 @@ impl ScrollbarLines {
 /// The slider's place in a track `track` pixels long: its offset and length, rounded to whole pixels as the old bar's
 /// were.
 pub fn slider(lines: ScrollbarLines, track: f32) -> (f32, f32) {
+    slider_with_limits(lines, track, SLIDER_MIN_HEIGHT, track)
+}
+
+/// Limit the rounded length before placing the thumb so either end stays flush with the track.
+fn slider_with_limits(lines: ScrollbarLines, track: f32, min: f32, max: f32) -> (f32, f32) {
     let total = lines.total.max(1) as f32;
     let height = (track * lines.visible as f32 / total)
         .round()
-        .max(SLIDER_MIN_HEIGHT)
-        .min(track);
+        .max(min)
+        .min(max);
     let bottom = lines.bottom();
     let offset = if bottom > 0 {
         ((track - height) * lines.top as f32 / bottom as f32).round()
@@ -86,11 +106,15 @@ pub fn slider(lines: ScrollbarLines, track: f32) -> (f32, f32) {
     (offset, height)
 }
 
-/// The top position a drag puts the view at: the slider's top at `offset` pixels into the track, as a fraction of its
-/// travel, times the last top position. Not rounded: the view rounds it to a line.
+/// Invert the terminal's slider in arithmetic tests without drawing a window.
+#[cfg(test)]
 pub fn top_at(lines: ScrollbarLines, track: f32, offset: f32) -> f32 {
     let (_, height) = slider(lines, track);
-    let travel = track - height;
+    top_for_travel(lines, track - height, offset)
+}
+
+/// Keep the fractional offset. The terminal rounds to a line, whereas chat can scroll by a fraction of a pixel.
+fn top_for_travel(lines: ScrollbarLines, travel: f32, offset: f32) -> f32 {
     if travel <= 0. {
         return 0.;
     }
@@ -117,6 +141,7 @@ pub struct Scrollbar {
     help: HoverHelp,
     role: Role,
     lines: ScrollbarLines,
+    vertical_scroll: Option<ScrollHandle>,
     color: Hsla,
     axis: Axis,
     shown: bool,
@@ -143,11 +168,29 @@ impl Scrollbar {
             help,
             role,
             lines,
+            vertical_scroll: None,
             color,
             axis: Axis::Vertical,
             shown: false,
             on_scroll: None,
         }
+    }
+
+    /// A vertical bar for a scroller whose extent GPUI determines during prepaint.
+    /// The previous layout decides whether to include the control. Its owner requests another
+    /// frame when overflow comes or goes. Changes in extent alone need no extra frame.
+    pub fn vertical_pixels(
+        id: impl Into<SharedString>,
+        label: impl Into<SharedString>,
+        help: HoverHelp,
+        role: Role,
+        scroll: &ScrollHandle,
+        color: Hsla,
+    ) -> Self {
+        let lines = ScrollbarLines::vertical(scroll);
+        let mut bar = Self::new(id, label, help, role, lines, color);
+        bar.vertical_scroll = Some(scroll.clone());
+        bar
     }
 
     /// A bar along the bottom of what it scrolls, for scrolling sideways. Its lines are pixels, or any other measure of
@@ -191,11 +234,12 @@ struct Painted {
 }
 
 impl Painted {
-    /// The view's position for the slider's start at `at` (window coordinates) less `grab`.
+    /// Measure travel from the painted thumb. Reapplying the terminal's minimum
+    /// here would make dragging on a one-line transcript always jump to the top.
     fn top_at(&self, at: Point<Pixels>, grab: f32) -> f32 {
-        top_at(
+        top_for_travel(
             self.lines,
-            f32::from(self.bounds.size.along(self.axis)),
+            f32::from(self.bounds.size.along(self.axis) - self.slider.size.along(self.axis)),
             f32::from((at - self.bounds.origin).along(self.axis)) - grab,
         )
     }
@@ -273,6 +317,7 @@ impl RenderOnce for Scrollbar {
             .on_any_mouse_down(on_press)
             .child(SliderElement {
                 lines: self.lines,
+                vertical_scroll: self.vertical_scroll,
                 color: self.color,
                 axis: self.axis,
                 shown: self.shown,
@@ -290,6 +335,7 @@ impl RenderOnce for Scrollbar {
 /// leaves the bar's few pixels, as the old bar's document-level listeners did.
 struct SliderElement {
     lines: ScrollbarLines,
+    vertical_scroll: Option<ScrollHandle>,
     color: Hsla,
     axis: Axis,
     shown: bool,
@@ -350,11 +396,24 @@ impl Element for SliderElement {
         window: &mut Window,
         cx: &mut App,
     ) {
-        // While there is something to scroll the bar takes presses even when it is not drawn, as the old transparent
-        // bar did; with nothing to scroll it is not here at all (see `render`).
-        let lines = self.lines;
+        // While there is something to scroll the bar takes presses even when it is not drawn.
         let axis = self.axis;
-        let (offset, length) = slider(lines, f32::from(bounds.size.along(axis)));
+        let track = f32::from(bounds.size.along(axis));
+        // Only now has the scroller clamped its offset against this frame's content.
+        // Keep the measurement in Painted so a press uses exactly the thumb the reader saw.
+        let (lines, (offset, length)) = if let Some(scroll) = &self.vertical_scroll {
+            let lines = ScrollbarLines::vertical(scroll);
+            if !lines.scrollable() || track < 1. {
+                return;
+            }
+            // A form can leave a 17 px track. Keep the minimum to half the track there,
+            // and leave travel even if the proportional length rounds up to the whole track.
+            let min = (track / 2.).floor().clamp(1., SLIDER_MIN_HEIGHT);
+            let max = (track - 1.).max(1.);
+            (lines, slider_with_limits(lines, track, min, max))
+        } else {
+            (self.lines, slider(self.lines, track))
+        };
         let slider_bounds = match axis {
             Axis::Vertical => Bounds::new(
                 bounds.origin + point(px(0.), px(offset)),

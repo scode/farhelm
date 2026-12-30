@@ -7,6 +7,14 @@ removing a cited rule; nothing here is a current rule.
 The first part of "Maintainer-confirmed decisions" dates each subsection of the old product spec's section of that name;
 where a later entry describes one of those decisions at more length, it repeats the date.
 
+## Reading back in a direct agent's chat
+
+- 2026-12-29 (R-P2FZ3) The new-lines button used to leave no way to jump back with the pointer until the agent wrote
+  something. It now says `↓ Latest` while reading back even in a finished conversation. The scrollbar fits in the right
+  padding so it takes no room from the text. Once the conversation overflows, selecting rows holds them in place as
+  output arrives below. Short conversations still move up as decided on 2026-12-24. See plan
+  `chat-transcript-layout-and-copy`.
+
 ## Copying permission requests
 
 - 2026-12-29 (R-N40W8, R-NZ6AQ) The maintainer chose to copy the raw text of a waiting permission request and warn on

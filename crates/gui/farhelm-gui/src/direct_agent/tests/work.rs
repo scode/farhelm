@@ -1336,7 +1336,8 @@ fn the_whole_row_opens_work_and_reattach_keeps_the_reader_in_it(cx: &mut TestApp
     assert_eq!(h.row_bounds("out 1"), output);
     assert!(!h.read(|view, _| view.following()));
     let heading = h.row_bounds("1 command, expanded");
-    h.click_at(gpui::point(view.right() - px(2.), heading.center().y));
+    // The outer eight pixels now belong to the transcript scrollbar.
+    h.click_at(gpui::point(view.right() - px(10.), heading.center().y));
     assert_eq!(h.work_row("1 command"), (0, false));
 }
 
@@ -1784,7 +1785,8 @@ fn a_late_failure_changes_the_heading_and_drops_its_selection(cx: &mut TestAppCo
 /// far below them counts another call (R-Q76YA). The heading is one row however much is in it.
 ///
 /// Spec: scrolled up above the closed work of a running turn, the rest of that turn's work, 31 calls and thoughts in
-/// all, moves nothing and draws no pill. The answer's two rows are the first new lines, and the turn's end adds none.
+/// all, moves nothing and leaves the pill at Latest. The answer's two rows are the first new lines, and the turn's end
+/// adds none.
 #[gpui::test]
 fn live_work_below_a_scrolled_up_reader_is_never_new_output(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -1803,7 +1805,7 @@ fn live_work_below_a_scrolled_up_reader_is_never_new_output(cx: &mut TestAppCont
     for event in work {
         h.send(event.clone());
         assert_eq!(h.scroll().0, offset);
-        assert_eq!(h.pill(), None);
+        assert_eq!(h.pill().as_deref(), Some("↓ Latest"));
     }
     for event in answer {
         h.send(event.clone());

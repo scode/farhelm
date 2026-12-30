@@ -18,6 +18,13 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## Decisions
 
+- 2026-12-29 (R-Q76YA, R-9AFFA, R-7Q1B1) A selection press pauses following without switching it off. Choosing rows in
+  `reach` around the end during that pause could replace the selected text with blank space after a screenful of output.
+  Use the reader's row for both scrolling and drawing. Marking the new lines seen would lose them from the count if the
+  user scrolled up before releasing. With nothing new to count the same button says `↓ Latest` above the bottom. Keep
+  the scrollbar's entire hit area inside `PANE_PADDING` so links, table controls and that button keep their rightmost
+  pixels. See plan `chat-transcript-layout-and-copy`.
+
 - 2026-12-29 (R-NZ6AQ) The maintainer chose to copy a waiting permission request's raw text through the tracked
   clipboard writer and warn on hover about hidden characters. This is an exception to copying what is drawn. See R-N40W8
   in the root history and `permission-copy-format` in the planning questions for `prompt-and-form-ergonomics`.

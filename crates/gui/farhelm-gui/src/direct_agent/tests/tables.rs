@@ -553,6 +553,11 @@ fn tab_skips_tables_above_the_reader_in_both_directions(cx: &mut TestAppContext)
         .map(|node| node.element_id.unwrap().to_string())
         .collect();
     assert!(copies.len() >= 2, "two tables are back in view");
+    keys(h.cx, "tab");
+    assert_eq!(
+        test_support::focused_id(h.cx).as_deref(),
+        Some(super::super::view::NEW_LINES_ID)
+    );
     keys(h.cx, "tab tab");
     assert_eq!(test_support::focused_id(h.cx).as_deref(), Some(AFTER_ID));
     for copy in &copies[..2] {
@@ -1229,7 +1234,7 @@ fn a_table_after_reply_padding_counts_only_its_heading_until_the_first_value() {
                 .is_some()
         );
         h.send(reply("\n\t\r\n "));
-        assert_eq!(h.pill(), None);
+        assert_eq!(h.pill().as_deref(), Some("↓ Latest"));
         assert_eq!(h.rows().len(), before);
         assert_eq!(h.read(|view, _| view.geometry().height(before)), None);
         h.send(reply("\n| A | B |\n  "));
@@ -1352,7 +1357,8 @@ fn paging_skips_no_row_behind_a_heading_or_scrollbar(cx: &mut TestAppContext) {
         Vec::new(),
     ));
     h.choose();
-    keys(h.cx, "shift-tab home tab");
+    keys(h.cx, "shift-tab home tab tab");
+    assert!(h.editor_focused());
     let view = h.place(super::super::view::TRANSCRIPT_STOP_LABEL);
     let page = |h: &mut Harness<'_>, key: &str| {
         let (before, _) = h.scroll();
@@ -1388,7 +1394,8 @@ fn paging_skips_no_row_behind_a_heading_or_scrollbar(cx: &mut TestAppContext) {
         rows < height * 0.875 - px(1.),
         "the premise: an ordinary page would skip some"
     );
-    for stop in ["shift-tab", "shift-tab"] {
+    // From the editor, pass Latest on the way to Transcript, then go to the table.
+    for stop in ["shift-tab shift-tab", "shift-tab"] {
         keys(h.cx, stop);
         let on = test_support::focused_id(h.cx).expect("a focused stop");
         for key in ["pagedown", "space", "pageup"] {
@@ -1404,15 +1411,18 @@ fn paging_skips_no_row_behind_a_heading_or_scrollbar(cx: &mut TestAppContext) {
 /// Why this matters: an unavailable session's transcript stays readable behind its card, but nothing in it may take a
 /// key or a click (R-40VYY).
 ///
-/// Specified: an inert surface draws the table and none of its controls.
+/// Specified: an inert surface draws the table without its controls, the transcript
+/// scrollbar or the button that would jump to the bottom.
 #[gpui::test]
 fn an_inert_table_has_no_controls(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     h.attach(snapshot(
-        vec![reply(&wide(2)), notice("after")],
+        vec![reply(&wide(2)), notice(&"after\n".repeat(80))],
         None,
         Vec::new(),
     ));
+    h.wheel(100_000.);
+    settle(h.cx);
     let stops = |h: &mut Harness<'_>| {
         test_support::frame(h.cx)
             .iter()
@@ -1425,13 +1435,16 @@ fn an_inert_table_has_no_controls(cx: &mut TestAppContext) {
     };
     assert!(h.named("Copy table").is_some(), "the premise");
     assert_eq!(stops(&mut h), 1, "the premise");
+    assert!(h.named("Transcript history").is_some());
+    assert_eq!(h.pill().as_deref(), Some("↓ Latest"));
     let view = h.view.clone();
     h.cx.update(|_, cx| view.update(cx, |view, cx| view.set_inert(true, cx)));
     settle(h.cx);
     assert!(h.named("Title 0: cell0x0").is_some());
-    for gone in ["Copy table", "Table columns"] {
+    for gone in ["Copy table", "Table columns", "Transcript history"] {
         assert!(h.named(gone).is_none(), "{gone}");
     }
+    assert_eq!(h.pill(), None);
     assert_eq!(stops(&mut h), 0);
 }
 
@@ -2005,6 +2018,10 @@ fn a_shrinking_table_disturbs_nothing_below() {
             h.cx.simulate_mouse_down(on, MouseButton::Left, Modifiers::none());
             settle(h.cx);
             h.send(reply(&after));
+            // The press now holds the table where it is. Scroll to the new output explicitly
+            // so the three release cases below still start at the last link.
+            h.wheel(-100_000.);
+            settle(h.cx);
             step(&mut h);
         };
         // The links start two rows after the table's last, which is row 6.
@@ -2208,7 +2225,7 @@ fn reaching_a_table_from_the_editor_keeps_the_readers_place(cx: &mut TestAppCont
     settle(h.cx);
     let (offset, max) = h.scroll();
     assert!(offset < px(-300.) && offset > px(300.) - max, "the premise");
-    keys(h.cx, "shift-tab shift-tab");
+    keys(h.cx, "shift-tab shift-tab shift-tab");
     let table = test_support::focused_id(h.cx).expect("a focused control");
     assert!(table.starts_with("direct-agent-table-"), "{table}");
     assert_eq!(h.scroll().0, offset);
@@ -2656,7 +2673,9 @@ fn a_long_scroll_across_tables_matches_plain_lines(cx: &mut TestAppContext) {
             Vec::new(),
         ));
         h.choose();
-        keys(h.cx, "shift-tab home tab");
+        // Reattaching can leave the reader at the top, with Latest between the editor and Transcript.
+        h.wheel(100_000.);
+        settle(h.cx);
         let view = h.place(super::super::view::TRANSCRIPT_STOP_LABEL);
         if pan != 0. {
             h.swipe(view.center(), pan, 0.);

@@ -15003,13 +15003,23 @@ fn a_selection_goes_when_the_rows_above_it_change(cx: &mut TestAppContext) {
 }
 
 impl Harness<'_> {
-    /// Drag across the transcript rows drawn as `from` and `to`, which selects them (and copies them on release).
-    fn drag_rows(&mut self, from: &str, to: &str) {
+    /// Leave the button down at the returned point so output or a wheel turn can arrive mid-selection.
+    fn start_row_drag(&mut self, from: &str, to: &str) -> gpui::Point<gpui::Pixels> {
         let (from, to) = (self.row_bounds(from).center(), self.row_bounds(to).center());
         self.cx
             .simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
         self.cx
             .simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::none());
+        assert!(
+            self.read(|view, _| view.pending_gestures().1),
+            "the press started a selection"
+        );
+        to
+    }
+
+    /// Drag across the transcript rows drawn as `from` and `to`, which selects them (and copies them on release).
+    fn drag_rows(&mut self, from: &str, to: &str) {
+        let to = self.start_row_drag(from, to);
         self.cx
             .simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
         settle(self.cx);
@@ -16554,6 +16564,36 @@ fn a_reader_scrolled_up_stays_put_and_the_pill_counts_what_arrived(cx: &mut Test
     assert!(!test_support::drawn(h.cx, super::view::NEW_LINES_ID));
 }
 
+/// Output below a selection hasn't been seen yet. Scrolling up before release must count even
+/// the lines that arrived while the view still intended to follow the bottom (R-Q76YA).
+#[gpui::test]
+fn scrolling_up_during_a_drag_counts_all_the_new_lines(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(vec![long_reply(100)], None, Vec::new()));
+    let (bottom, max) = h.scroll();
+    assert!(max > px(0.) && bottom == -max);
+    let at = h.start_row_drag("line 95", "line 96");
+    h.send(three_line_notice());
+    let (held, grown) = h.scroll();
+    assert!(grown > max);
+    assert_eq!(held, bottom);
+    assert!(h.read(|view, _| view.following() && view.pending_gestures().1));
+    assert_eq!(h.pill(), None);
+
+    h.cx.simulate_event(wheel_at(at, 40.));
+    settle(h.cx);
+    let (up, _) = h.scroll();
+    assert!(up > held);
+    assert!(h.read(|view, _| !view.following() && view.pending_gestures().1));
+    assert_eq!(h.pill().as_deref(), Some("↓ 3 new lines"));
+    h.send(three_line_notice());
+    h.cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+    settle(h.cx);
+    assert!(!h.read(|view, _| view.pending_gestures().1));
+    assert_eq!(h.scroll().0, up);
+    assert_eq!(h.pill().as_deref(), Some("↓ 6 new lines"));
+}
+
 /// Why: R-Q76YA: following is the user's to stop, however small their scroll. A reader nudging the transcript up by a
 /// pixel or two (a slow trackpad start) is leaving the bottom, and snapping them back while they were still within the
 /// rounding slack would make a gentle scroll impossible to begin.
@@ -16727,7 +16767,7 @@ impl Harness<'_> {
         self.cx.simulate_event(wheel_at(over, dy));
     }
 
-    /// The new-lines pill's words, if a fresh frame draws it.
+    /// The jump button's label in a fresh frame, including `↓ Latest` when nothing new has arrived.
     fn pill(&mut self) -> Option<String> {
         let (_, labels) = self.painted();
         labels.into_iter().find(|label| label.starts_with("↓ "))
@@ -16778,7 +16818,7 @@ fn an_upward_wheel_over_a_short_transcript_keeps_following(cx: &mut TestAppConte
 /// jump away from what was just opened.
 ///
 /// Spec: scrolled to the top of open work with a finished read's folded drawer and a 100-line reply, opening the drawer
-/// adds its five body rows and draws no pill; a three-line notice after it reads `↓ 3 new lines`.
+/// adds its five body rows and leaves `↓ Latest` in place. A three-line notice changes it to `↓ 3 new lines`.
 #[gpui::test]
 fn opening_a_drawer_above_a_scrolled_up_reader_is_not_new_output(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -16795,7 +16835,11 @@ fn opening_a_drawer_above_a_scrolled_up_reader_is_not_new_output(cx: &mut TestAp
     let folded = h.rows().len();
     h.click_drawer(1);
     assert_eq!(h.rows().len(), folded + 5, "the premise: the drawer opened");
-    assert_eq!(h.pill(), None, "opening a drawer is no new output");
+    assert_eq!(
+        h.pill().as_deref(),
+        Some("↓ Latest"),
+        "opening a drawer is no new output"
+    );
     h.send(three_line_notice());
     assert_eq!(h.pill().as_deref(), Some("↓ 3 new lines"));
 }
@@ -16856,7 +16900,7 @@ fn running_command(id: &str, title: &str, lines: usize) -> DirectAgentOutput {
 ///
 /// Spec: with a running command of 20 output lines in open work above a 100-line reply, scrolled up so the command is
 /// out of view above, the command failing opens it. The reply line at the top of the pane stays at the same height and
-/// no pill appears. A three-line notice after it reads `↓ 3 new lines`.
+/// the pill still reads `↓ Latest`. A three-line notice after it reads `↓ 3 new lines`.
 #[gpui::test]
 fn a_command_opening_above_a_scrolled_up_reader_moves_and_counts_nothing(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -16880,7 +16924,7 @@ fn a_command_opening_above_a_scrolled_up_reader_moves_and_counts_nothing(cx: &mu
         "the premise: the preview and its toggle opened"
     );
     assert_eq!(h.first_line_seen(), (line, top));
-    assert_eq!(h.pill(), None);
+    assert_eq!(h.pill().as_deref(), Some("↓ Latest"));
     h.send(three_line_notice());
     assert_eq!(h.pill().as_deref(), Some("↓ 3 new lines"));
 }
@@ -17070,7 +17114,7 @@ fn a_resize_that_clamps_a_reader_onto_the_bottom_resumes_following(cx: &mut Test
 /// at the next draw instead took the count the last frame showed, so output delivered after that frame and before the
 /// snapshot (here, in the same delivery) was absorbed and the pill never named it.
 ///
-/// Spec: scrolled up over a 100-line reply with no pill, a three-line notice, the link dropping, the reattach and its
+/// Spec: scrolled up over a 100-line reply with `↓ Latest`, a three-line notice, the link dropping, the reattach and its
 /// snapshot (the reply and the notice) all reach the view in one delivery, with no frame between them; the pill then
 /// reads `↓ 3 new lines`.
 #[gpui::test]
@@ -17081,7 +17125,11 @@ fn output_just_before_a_reattachs_snapshot_is_still_counted(cx: &mut TestAppCont
     settle(h.cx);
     let (up, max) = h.scroll();
     assert!(up > -max, "the premise: scrolled up");
-    assert_eq!(h.pill(), None, "the premise: nothing new yet");
+    assert_eq!(
+        h.pill().as_deref(),
+        Some("↓ Latest"),
+        "the premise: nothing new yet"
+    );
     h.cx.update(|_, cx| crate::render_count::reset(cx));
     // Queued before the view's pump runs again, so it takes all of them (fewer than a turn's bound) in one turn.
     {
@@ -17116,7 +17164,7 @@ fn output_just_before_a_reattachs_snapshot_is_still_counted(cx: &mut TestAppCont
 /// is in front of it. What arrived then is new to the reader when they come back, and a reattach in between (a link
 /// that dropped meanwhile) must not erase it: a count carried from the last frame drawn, long before, did.
 ///
-/// Spec: scrolled up over a 100-line reply with no pill, the view stops being drawn; a three-line notice arrives
+/// Spec: scrolled up over a 100-line reply with `↓ Latest`, the view stops being drawn; a three-line notice arrives
 /// without the view rendering; the link drops and the reattach's snapshot holds the reply and the notice; drawn again,
 /// the view shows `↓ 3 new lines`.
 #[gpui::test]
@@ -17127,7 +17175,11 @@ fn output_while_the_view_is_not_drawn_is_counted_across_a_reattach(cx: &mut Test
     settle(h.cx);
     let (up, max) = h.scroll();
     assert!(up > -max, "the premise: scrolled up");
-    assert_eq!(h.pill(), None, "the premise: nothing new yet");
+    assert_eq!(
+        h.pill().as_deref(),
+        Some("↓ Latest"),
+        "the premise: nothing new yet"
+    );
     h.show(false);
     h.cx.update(|_, cx| crate::render_count::reset(cx));
     h.send(three_line_notice());
@@ -17213,9 +17265,9 @@ fn a_shorter_ready_snapshot_keeps_a_scrolled_up_readers_count(cx: &mut TestAppCo
 /// until it made up the shortfall.
 ///
 /// Spec: with the agent starting, a checkout notice, ten finished fetches (folded, in open work) and a 40-line reply,
-/// scrolled to the top; opening all ten drawers adds 50 rows and draws no pill. The link drops and the reattach's ready
-/// snapshot holds the notice (hidden) and a 40-line reply alone, with no pill; the reader is still scrolled up, and a
-/// one-line notice after it reads `↓ 1 new line`.
+/// scrolled to the top. Opening all ten drawers adds 50 rows and leaves `↓ Latest` in place. The link drops and the
+/// reattach's ready snapshot holds only the notice (hidden) and a 40-line reply. The reader is still scrolled up
+/// with `↓ Latest`, and a one-line notice changes it to `↓ 1 new line`.
 #[gpui::test]
 fn live_output_after_a_shorter_ready_snapshot_counts_at_once(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -17263,8 +17315,8 @@ fn live_output_after_a_shorter_ready_snapshot_counts_at_once(cx: &mut TestAppCon
         "the premise: the drawers opened"
     );
     assert_eq!(
-        h.pill(),
-        None,
+        h.pill().as_deref(),
+        Some("↓ Latest"),
         "the premise: opening drawers is no new output"
     );
     h.fake().drop_proven_link();
@@ -17281,7 +17333,11 @@ fn live_output_after_a_shorter_ready_snapshot_counts_at_once(cx: &mut TestAppCon
     );
     let (offset, max) = h.scroll();
     assert!(offset > -max, "the premise: still scrolled up");
-    assert_eq!(h.pill(), None, "the premise: nothing new yet");
+    assert_eq!(
+        h.pill().as_deref(),
+        Some("↓ Latest"),
+        "the premise: nothing new yet"
+    );
     h.send(DirectAgentOutput::Notice {
         kind: NoticeKind::Info,
         text: "one".into(),
@@ -17296,7 +17352,7 @@ fn live_output_after_a_shorter_ready_snapshot_counts_at_once(cx: &mut TestAppCon
 /// Spec: scrolled to the top of open work with a read `r1` whose start was reported twice (its first drawer still
 /// drawn running, its second finished), more open work with a finished read `r2`, and a 100-line reply: opening `r2`
 /// opens only it (five body rows); opening `r1`'s first drawer opens both of `r1`'s drawers (ten rows), and folding it
-/// folds both; none of that draws a pill, and a three-line notice after it reads `↓ 3 new lines`.
+/// folds both. The pill stays at `↓ Latest`, and a three-line notice changes it to `↓ 3 new lines`.
 #[gpui::test]
 fn distinct_calls_fold_apart_and_a_reported_again_call_folds_as_one(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -17323,7 +17379,11 @@ fn distinct_calls_fold_apart_and_a_reported_again_call_folds_as_one(cx: &mut Tes
 
     h.click_drawer(4);
     assert_eq!(h.rows().len(), start + 5, "only r2 opened");
-    assert_eq!(h.pill(), None, "opening a drawer is no new output");
+    assert_eq!(
+        h.pill().as_deref(),
+        Some("↓ Latest"),
+        "opening a drawer is no new output"
+    );
 
     h.click_drawer(1);
     assert_eq!(
@@ -17331,10 +17391,14 @@ fn distinct_calls_fold_apart_and_a_reported_again_call_folds_as_one(cx: &mut Tes
         start + 15,
         "both of r1's drawers opened, r2 still open"
     );
-    assert_eq!(h.pill(), None, "opening drawers is no new output");
+    assert_eq!(
+        h.pill().as_deref(),
+        Some("↓ Latest"),
+        "opening drawers is no new output"
+    );
     h.click_drawer(1);
     assert_eq!(h.rows().len(), start + 5, "both of r1's drawers folded");
-    assert_eq!(h.pill(), None);
+    assert_eq!(h.pill().as_deref(), Some("↓ Latest"));
     h.send(three_line_notice());
     assert_eq!(h.pill().as_deref(), Some("↓ 3 new lines"));
 }
@@ -33938,7 +34002,11 @@ fn the_dots_go_round_through_a_quiet_stretch_and_move_nothing_else(cx: &mut Test
         )
     };
     let before = steady(&mut h);
-    assert!(before.2.is_some(), "the premise: the pill counts new lines");
+    assert_eq!(
+        before.2.as_deref(),
+        Some("↓ 2 new lines"),
+        "the premise: the pill counts new lines"
+    );
     let dot = |h: &mut Harness<'_>| h.activity_painted().chars().next().expect("a glyph");
     let mut seen = vec![dot(&mut h)];
     for _ in 0..crate::ticker::PULSE_CYCLE_TICKS {
@@ -35992,7 +36060,7 @@ fn a_ready_frame_expansion_preserves_the_reader_and_count(cx: &mut TestAppContex
         .drawer
         .as_ref()
         .expect("clickable preview");
-    assert_eq!(h.pill(), None);
+    assert_eq!(h.pill().as_deref(), Some("↓ Latest"));
     // Use the same action as a click, delivered in one update with the phase change. A synthetic mouse
     // gesture would allow a frame between them and exercise each change in isolation.
     let view = h.view.clone();
@@ -36005,7 +36073,7 @@ fn a_ready_frame_expansion_preserves_the_reader_and_count(cx: &mut TestAppContex
     settle(h.cx);
     assert_eq!(h.rows().len(), rows.len() + 8 - 2);
     assert_eq!(h.row_bounds(&line).top(), top);
-    assert_eq!(h.pill(), None);
+    assert_eq!(h.pill().as_deref(), Some("↓ Latest"));
     h.send(three_line_notice());
     assert_eq!(h.pill().as_deref(), Some("↓ 3 new lines"));
 }
@@ -36058,7 +36126,7 @@ fn ready_regrouping_and_a_partial_group_trim_keep_the_reader_in_place(cx: &mut T
     let (offset, max) = h.scroll();
     assert!(offset > -max && offset < px(0.));
     let (line, top) = h.first_line_seen();
-    assert_eq!(h.pill(), None);
+    assert_eq!(h.pill().as_deref(), Some("↓ Latest"));
     h.show(false);
     h.fake().output(phase_changed(DirectAgentPhase::Ready));
     h.fake().output(read_finished("e"));
@@ -36088,7 +36156,7 @@ fn ready_regrouping_and_a_partial_group_trim_keep_the_reader_in_place(cx: &mut T
 ///
 /// Spec: with the agent starting, a checkout notice, a warning, two more checkout notices and a 100-line reply, and
 /// the reader scrolled up a few lines from the bottom (everything above the reply out of sight), the agent becoming
-/// ready leaves the first row the reader saw at the same height on screen, and draws no pill before or after.
+/// ready leaves the first row the reader saw at the same height on screen, with the pill still reading `↓ Latest`.
 #[gpui::test]
 fn hiding_startup_notices_above_a_reader_keeps_their_place(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -36121,7 +36189,11 @@ fn hiding_startup_notices_above_a_reader_keeps_their_place(cx: &mut TestAppConte
         line, "line 1",
         "the premise: the reader is below every notice"
     );
-    assert_eq!(h.pill(), None, "the premise: nothing new");
+    assert_eq!(
+        h.pill().as_deref(),
+        Some("↓ Latest"),
+        "the premise: nothing new"
+    );
     h.send(phase_changed(DirectAgentPhase::Ready));
     let (texts, _) = h.painted();
     assert!(
@@ -36129,7 +36201,7 @@ fn hiding_startup_notices_above_a_reader_keeps_their_place(cx: &mut TestAppConte
         "the premise: the notices are hidden"
     );
     assert_eq!(h.row_bounds(&line).top(), top, "{line} stayed put");
-    assert_eq!(h.pill(), None);
+    assert_eq!(h.pill().as_deref(), Some("↓ Latest"));
 }
 
 /// The snapshot and its record can arrive in separate frames. Seeing a prompt in the
@@ -36209,7 +36281,11 @@ fn ready_and_a_trim_in_one_frame_keep_a_scrolled_up_readers_rows(cx: &mut TestAp
     let (up, max) = h.scroll();
     assert!(up > -max, "the premise: scrolled up");
     let before = h.row_bounds("a4 line 5").top();
-    assert_eq!(h.pill(), None, "the premise: nothing new");
+    assert_eq!(
+        h.pill().as_deref(),
+        Some("↓ Latest"),
+        "the premise: nothing new"
+    );
     h.show(false);
     h.cx.update(|_, cx| crate::render_count::reset(cx));
     h.fake().output(phase_changed(DirectAgentPhase::Ready));

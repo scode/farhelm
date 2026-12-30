@@ -227,8 +227,8 @@ keyboard-focus part; the session list's own rows and filters are in the session-
 - R-NPQ44: Launcher lists, quick switcher, Templates, Trash, queued approvals and Settings lists show help just right of
   the list, with notch and ring (list in detail).
 - R-G530C: Help follows the pointer's height along tall controls.
-- R-E70HJ: Help appears right of the sidebar divider, left of the terminal history scrollbar, and on the roomier side of
-  an approval's scroll box.
+- R-E70HJ: Help appears right of the sidebar divider, left of the history scrollbar in a terminal or a direct agent's
+  chat, and on the roomier side of an approval's scroll box.
 - R-QTZK0: Keyboard focus places the help card at the middle of the visible control.
 - R-XJFST: Form controls, a dialog's close button and small marks outside lists use ordinary placement: above first,
   below when needed.
@@ -981,6 +981,7 @@ test:crates/gui/farhelm-gui/src/layers/beside_tests.rs::tall_help_follows_pointe
 ### R-E70HJ: Dividers, scrollbars and scroll boxes
 
 enforced_by:
+test:crates/gui/farhelm-gui/src/direct_agent/tests/bottom.rs::transcript_scrollbar_help_appears_to_its_left,
 test:crates/gui/farhelm-gui/src/components/tests/divider.rs::divider_help_follows_the_pointer_and_centers_for_focus,
 test:crates/gui/farhelm-gui/src/layers/beside_tests.rs::tall_help_follows_pointer_height_and_uses_the_roomier_box_side,
 review

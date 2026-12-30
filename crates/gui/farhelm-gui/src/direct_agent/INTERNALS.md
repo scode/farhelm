@@ -37,16 +37,18 @@ links are found and followed.
   item ID, even with the start of the turn missing. A settled form's row (R-YC4WY) keeps its fold by its form.
 - R-Q76YA: Bottom-align short transcripts above the prompt with a non-interactive leading gap (`max(0, V - H)` for
   viewport height V and content height H, vanishing on overflow without placing rows above offset zero, counted once in
-  row layout). Follow newest rows via explicit state (bottom/clamp/End/pill/send/`/clear` sets; upward scroll clears);
-  otherwise preserve the reader's row and count appended rows on `↓ N new lines`, excluding replacements, withdrawals,
-  folds, expansion, regrouping, work-group label changes and turn settlement (gaps in detail). Opening a work group, or
-  opening an exploration group, drawer or full body inside one, suspends following, keeps a short transcript
-  bottom-aligned, keeps the rows above the newly shown ones in place through overflow as far as the scroll bounds allow,
-  and keeps a clamp or a short transcript from resuming it, until the user closes the work group or goes to the newest
-  rows. When rows get another height, because the pane's width, the text size or a table's columns changed, keep the
-  first surviving readable logical row below any pinned heading at its pixel inset where possible. Count logical rows
-  within a reply separately. Reclassification, delimiter removal, wrapping and sticking are not new output. Panning
-  never sets following. Leaving out the call a settled form came from (R-YC4WY) is not new output either.
+  row layout). Follow newest rows via explicit state (bottom/clamp/End/pill/send/`/clear` sets, upward scroll clears). A
+  press that can select rows pauses following in an overflowing transcript without marking new output seen or showing
+  the pill. With following off, preserve the reader's row, offer `↓ Latest` above the bottom (2 px allowance) and count
+  appended rows on `↓ N new lines`, excluding replacements, withdrawals, folds, expansion, regrouping, work-group label
+  changes and turn settlement (gaps in detail). Opening a work group, or opening an exploration group, drawer or full
+  body inside one, suspends following, keeps a short transcript bottom-aligned, keeps the rows above the newly shown
+  ones in place through overflow as far as the scroll bounds allow, and keeps a clamp or a short transcript from
+  resuming it, until the user closes the work group or goes to the newest rows. When rows get another height, because
+  the pane's width, the text size or a table's columns changed, keep the first surviving readable logical row below any
+  pinned heading at its pixel inset where possible. Count logical rows within a reply separately. Reclassification,
+  delimiter removal, wrapping and sticking are not new output. Panning never sets following. Leaving out the call a
+  settled form came from (R-YC4WY) is not new output either.
 - R-9AFFA: Trim oldest items to three-quarters past 8192 items or 2 MiB (keeping the newest, the item that only refusals
   of this viewer's input follow, and, while startup output shows, a bounded number of the run's first startup notices,
   excluding waiting permission requests). Count rows lost from the two-level grouped layout, never a header that
@@ -75,8 +77,9 @@ links are found and followed.
   forward Tab order where buttons are stops. In the answers Up and Down select, focus and reveal an option (endpoints in
   detail). Transcript, permission details, the upload strip, the missing-file reminder (R-A70GF), the escaped copy of a
   draft (R-67S0N) and a closed surface's read-only draft (R-F8PMQ) each have a named scroll stop; Shift+Tab from the
-  editor reaches the transcript (even with the slash menu open); Shift+PageUp/PageDown scroll from the editor. Fold
-  rows, group headers, body toggles, link labels, shortened paths and the surface handle are not tab stops. Overflowing
+  editor reaches the transcript (even with the slash menu open), passing the button to the newest rows when shown where
+  buttons are stops. The transcript's scrollbar takes no focus. Shift+PageUp/PageDown scroll from the editor. Fold rows,
+  group headers, body toggles, link labels, shortened paths and the surface handle are not tab stops. Overflowing
   answers scroll from their buttons even while busy. Only fully visible, presented options can answer. The controls of a
   reply table in view, and a focused one until focus leaves it, come before the transcript in forward Tab order and hand
   focus back to it when they disappear, and a table's stop splits its axes (R-2ZY9Q). An open form (R-YC4WY) is one more
@@ -430,23 +433,32 @@ places include the gap once, and everything that asks where a row is (the reader
 uses those. The offset is recorded after GPUI's clamp. A gap that grows or shrinks moves every row without a scroll,
 which ends a press under way (R-NFHM0).
 
-Following is an explicit state, not a reading of the scroll position. Reaching the bottom sets it (a wheel or the scroll
-keys stopping within a 2 px rounding allowance of it, End), and so do the pill, sending a prompt and sending `/clear`
-(whether or not the supervisor then refuses the clear); so does finding the offset exactly at the bottom, where a fold
-or a resize clamps a reader who was just above it, since they then see the newest row. Any upward scroll the user makes
-clears it, however small, so a gentle scroll up is never snapped back. The user's scrolling is told from the frame's own
-by comparing the offset at each draw with where the last frame left it, recorded after GPUI's clamp and scroll to the
-bottom, so a fold's clamp, a resize or a trim never reads as the user scrolling. The offset compared is clamped to the
-top first: GPUI's wheel handler leaves a turn unclamped until the next layout, so an upward wheel over a transcript too
-short to scroll would otherwise read as a scroll up though nothing moved. While following, the transcript is scrolled to
-its bottom on every frame, not only when rows are added, so a streaming reply that grows its last row by wrapping stays
-in view; otherwise output never moves the reader.
+Following is an explicit state, not a reading of the scroll position. Reaching the bottom sets it (a wheel, the
+scrollbar or the scroll keys stopping within a 2 px rounding allowance of it, End), and so do the pill, sending a prompt
+and sending `/clear` (whether or not the supervisor then refuses the clear); so does finding the offset exactly at the
+bottom, where a fold or a resize clamps a reader who was just above it, since they then see the newest row. Any upward
+scroll the user makes clears it, however small, so a gentle scroll up is never snapped back. The user's scrolling is
+told from the frame's own by comparing the offset at each draw with where the last frame left it, recorded after GPUI's
+clamp and scroll to the bottom, so a fold's clamp, a resize or a trim never reads as the user scrolling. The offset
+compared is clamped to the top first: GPUI's wheel handler leaves a turn unclamped until the next layout, so an upward
+wheel over a transcript too short to scroll would otherwise read as a scroll up though nothing moved. While following,
+the transcript is scrolled to its bottom on every frame, not only when rows are added, so a streaming reply that grows
+its last row by wrapping stays in view. Otherwise output never moves the reader.
 
-Opening a work group, or an exploration group, drawer or full body inside one, clears it too. The user opened it to read
-it, and following would scroll it away with the next output. The rows above the newly shown ones, a clicked header
-included, stay at their pixel inset where the transcript is tall enough. A body toggle that moves to the other end of
-the body is never what is held: the first line that `… N more lines` was hiding takes that control's place, and if a
-call's new state moves the toggle while it is the reader's row, the body line next to it holds the place. While
+The exception is a press that can select rows. Until release or cancellation, an overflowing transcript keeps the
+reader's row in place so the selection stays on the text under the pointer. Skip both scrolling to the bottom and
+marking new output seen. A short transcript still lifts. The press alone leaves the following state unchanged, so
+following resumes on release or cancellation if still set. If the user scrolls up meanwhile, following clears and the
+count includes lines that arrived during the press. Keep the pill hidden while following, even during the press. With
+following off, show it as `↓ Latest` whenever the reader is more than 2 px above the bottom and there are no new lines.
+With new lines, show the count instead (`↓ 1 new line` or `↓ N new lines`). An inert surface shows neither pill nor
+scrollbar.
+
+Opening a work group, or an exploration group, drawer or full body inside one, clears following too. The user opened it
+to read it, and following would scroll it away with the next output. The rows above the newly shown ones, a clicked
+header included, stay at their pixel inset where the transcript is tall enough. A body toggle that moves to the other
+end of the body is never what is held: the first line that `… N more lines` was hiding takes that control's place, and
+if a call's new state moves the toggle while it is the reader's row, the body line next to it holds the place. While
 everything still fits, the transcript stays at the bottom, so what opens and what arrives lift them. The first row that
 doesn't fit leaves the offset at zero, as near to their old place as the scroll bounds permit, and from there they stay
 where they are. From the opening on the model knows which work group is being read, by its members and any that join
@@ -496,6 +508,11 @@ when it completes with nothing to say, on its own or out of a group. That change
 the reader's row in place, as a regrouping does.
 
 enforced_by: test:tests/bottom.rs::opening_and_closing_an_inner_drawer_keeps_the_work_under_inspection,
+test:tests/bottom.rs::grabbing_the_slider_at_the_bottom_keeps_work_under_inspection,
+test:tests/bottom.rs::a_one_line_transcript_can_drag_back_to_the_end,
+test:tests/bottom.rs::activating_latest_returns_focus_to_the_editor,
+test:tests.rs::scrolling_up_during_a_drag_counts_all_the_new_lines,
+test:tests/reach.rs::a_drag_keeps_the_selected_rows_drawn_until_release,
 test:tests/bottom.rs::expanding_command_output_at_the_bottom_keeps_the_start_in_sight,
 test:tests/bottom.rs::finishing_an_expanded_command_preserves_the_visible_output,
 test:transcript.rs::a_command_finishing_keeps_the_body_as_the_toggle_changes_ends,
@@ -638,8 +655,9 @@ the first frame of a snapshot, and one after a new text size, display scale or c
 height for. Only the first frame of a pane with another width goes by the old width's heights, and only for rows out of
 view (below).
 
-Choose the rows before the layout, from the one place the frame holds still: the end while following, else the reader's
-row and its inset (R-Q76YA). Everything that moves the transcript (the wheel, the scroll keys, End, a focus reveal) sets
+Choose the rows before layout around the place the frame holds still. Use the end while following unless a press that
+can select rows holds the reader's place. In that case, as when following is off, use the reader's row and its inset
+(R-Q76YA). Everything that moves the transcript (the wheel, the scrollbar, the scroll keys, End, a focus reveal) sets
 the offset before that, so a jump is drawn whole in its own frame (R-6A4K7). Go on for one view's height beyond the view
 in both directions, by its height in the last frame. Draw at least enough rows to fill the window if each were one line
 high. That is for a pane that got higher or wider, which only the layout finds out: more rows can be in view then, and
@@ -695,6 +713,7 @@ test:tests/geometry.rs::nothing_is_left_of_rows_that_were_replaced,
 test:crates/gui/farhelm-gui/src/session_list/age.rs::an_age_keeps_its_width_until_it_is_said_to_change,
 test:crates/gui/farhelm-gui/src/components/tests/clock.rs::a_clock_keeps_its_width_until_it_is_said_to_change,
 test:tests/reach.rs::a_frame_builds_the_table_rows_in_reach, test:tests/reach.rs::leaving_out_rows_shows_in_nothing,
+test:tests/reach.rs::a_drag_keeps_the_selected_rows_drawn_until_release,
 test:tests/reach.rs::a_jump_draws_what_it_goes_to_at_once, test:tests/reach.rs::a_frame_builds_the_prose_rows_in_reach,
 review
 
@@ -765,15 +784,15 @@ to one line. Where even that line doesn't leave so much, the transcript yields b
 GPUI orders tab stops as they are drawn. From the prompt editor, Shift+Tab (repeated as needed) passes any attachment
 buttons, Replace's Cancel button while YOLO confirmation waits, the "Missing attachments" stop while that reminder shows
 (R-A70GF), any permission answers and the request's Copy button where buttons are in the tab order, then the "Permission
-details" stop when a request is pending, the voice indicator's controls while it shows, and the upload strip's buttons
-and stop while they show, before reaching "Transcript". This works even with the slash-command menu open. Plain Tab from
-the editor then completes the highlighted row (R-Y35VV, R-51AQN). With several permission choices listed, it completes
-only one the user picked. With the menu closed and no composition in progress, plain Tab from the editor visibly focuses
-the first answer on an uncovered permission bar, even on macOS and during the answer guard. This is local to the chat.
-Further presses walk the answers, then continue past the editor so Tab cannot trap the user in the bar. With no answers,
-or after the last one, go to Queue when shown, then to the named scroll stop for the escaped copy of the draft (R-67S0N)
-when shown, otherwise to whatever the window draws next. Return focus to the editor on Queue or when a focused Queue
-disappears at turn end.
+details" stop when a request is pending, the voice indicator's controls while it shows, the upload strip's buttons and
+stop while they show, and the button to the newest rows while it shows (R-Q76YA) where buttons are stops, before
+reaching "Transcript". This works even with the slash-command menu open. Plain Tab from the editor then completes the
+highlighted row (R-Y35VV, R-51AQN). With several permission choices listed, it completes only one the user picked. With
+the menu closed and no composition in progress, plain Tab from the editor visibly focuses the first answer on an
+uncovered permission bar, even on macOS and during the answer guard. This is local to the chat. Further presses walk the
+answers, then continue past the editor so Tab cannot trap the user in the bar. With no answers, or after the last one,
+go to Queue when shown, then to the named scroll stop for the escaped copy of the draft (R-67S0N) when shown, otherwise
+to whatever the window draws next. Return focus to the editor on Queue or when a focused Queue disappears at turn end.
 
 In forward Tab order put Replace's Cancel button in `prompt_area` before the read-only editor and its attachment chips.
 The chips keep their Tab stops even while unavailable (`.busy(true)`) so the keyboard can still scroll `chip_list`
@@ -791,7 +810,7 @@ From the editor, Shift+PageUp and Shift+PageDown scroll the transcript as they s
 keyboard user can read back without leaving the prompt. Drawer folds, work-group headers, the exploration group headers
 inside them, the `… N more lines` and `… N earlier lines` expansion and collapse controls and the lines a link label or
 shortened path opens are click-only, with hover help. Making each a tab stop could put hundreds of stops between the
-editor and the rest of the window.
+editor and the rest of the window. The transcript's scrollbar takes no focus either (R-0X2W3).
 
 The scrolling part of an open form (R-YC4WY) is a stop named "Question" or "Review answers". Its options are not stops
 of their own: the arrows move among them, as in a list, so a long list isn't a long walk. Its steps, text field, `Edit`
@@ -803,6 +822,8 @@ On a consequential review, put focus on the scrolling part so an extra Enter aft
 Submit stays reachable by Tab. The pinned subagent rows introduce no new tab stops.
 
 enforced_by: test:tests/draft_kind.rs::an_ended_draft_scrolls_and_copies_the_original_text,
+test:tests/bottom.rs::activating_latest_returns_focus_to_the_editor,
+test:tests/bottom.rs::transcript_scrollbar_tracks_user_scrolling_without_taking_focus,
 test:tests.rs::permission_copy_stays_beside_the_scrolling_details,
 test:tests.rs::permission_copy_returns_focus_when_the_request_changes,
 test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::replace_yolo_cancel_from_chat,
