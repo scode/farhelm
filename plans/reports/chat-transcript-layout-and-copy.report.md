@@ -63,3 +63,49 @@ Each draft passed independent review after fixes. The whole stack was reviewed, 
 spec statements with the reviewed behavior. The wording review proposed two changes to the table arrows. I kept “More
 columns to the left” and “More columns to the right” as the plan explicitly requires those names for both hover help and
 accessibility.
+
+### Landing
+
+This was the only plan in the round. Main gained chat recovery guidance, prompt and permission handling, keyboard
+navigation and other changes to the same desktop controls. I kept the recovery guidance alongside the new drawer
+behavior. Three other conversation findings had already been resolved on main, leaving 11 after this plan, down from the
+14 in the delivery report.
+
+The independent review of the changes together and the full three-part review of the rebased stack found cases that the
+original tests missed. A tall form could leave only one line for the chat. Dragging down could then take you to the
+oldest message. Growing an open conversation could also leave the scrollbar responding to the previous length. The
+scrollbar now leaves room to drag and uses the same layout as the messages underneath it.
+
+A command with 23 lines and an image can now have a 24th line explaining the missing image. When the agent corrects a
+success to a failure, the preview switches from the first 12 lines to the last 12. Treating the old expansion control as
+output could move the reader by 11 lines. The control no longer anchors that switch. An edit whose path is too long to
+show still contributes to a known total when another part is omitted or the encoded result needs shortening. An
+unreadable edit still means the total is unknown.
+
+I closed the review entries for the preview jump and table copy confirmation. One wording issue remains in the queue. A
+paragraph wrapping to eight lines can count as one new line. The plan explicitly keeps that count, and **↓ Latest** now
+gets you back even when the count is zero.
+
+The independent review of the combined changes covered all three versions. The full spec review was followed by two
+independent reviews of the fixes. The last one confirmed that the edit count survives even when encoding forces the
+first cut. The landing edits did not change the app's wording.
+
+The SSH worker was unreachable. On an x86_64 Linux boat,
+`cargo nextest run --locked -p farhelm-gui -p farhelm-supervisor --lib` filtered to direct agents, Markdown, scrollbars,
+transcripts, tables and selection passed 2,335 tests before repairs (0a8ec1c7-59de-4d03-b9ae-47602a9e4fe9) and 2,339
+including the regressions at 9b807fa5 (4bbfe3c8-e866-47bb-afb3-2fea6dcf6961). The full
+`python3 scripts/check-gui-goldens.py` comparison passed against all 892 references
+(668cecbd-1aae-4d41-bcad-f168c48fdba7). I reused the GUI results at 9b807fa5 because only supervisor event fitting and
+its tests changed afterwards.
+
+On the final stack, the same nextest command filtered to the supervisor’s direct-agent tests passed all 821, including
+six combinations of long paths, images, unreadable edits and size cuts (a912a54b-b69e-4a2d-ab3e-14c95c1d5f1f).
+
+The spec, test delay, agent instruction, TODO, changelog, whitespace and formatting checks passed. I skipped another
+strict Clippy run because the existing protocol warning still stops it, and the workspace and platform suites because
+these changes are covered by the targeted tests and screenshot comparison.
+
+The original delivery report omitted the exact commands and recorder IDs. The plan record identifies the original two
+GUI failures as 40ea8667-7ce1-4770-8039-15f6dc4c4058. I couldn't establish full recorder IDs for the original
+supervisor, retry and final screenshot passes from that record. The landing checks above cover those cases
+independently.
