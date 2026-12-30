@@ -385,16 +385,14 @@ pub(crate) fn muted(row: &SessionRow) -> bool {
     row.mute.is_some()
 }
 
-/// What `row`'s status shows anywhere but its sidebar row (the quick switcher's rows, the menu header): an exit with no
-/// code reads plain `Exited`. `id` names the ended line's sentence, which needs an element id when it quotes the host.
+/// The quick switcher and menu header use plain `Exited` for an exit without a code.
+/// `id` names the ended line's sentence, which needs an element id when it quotes the host.
 pub(super) fn badge_for(row: &SessionRow, id: SharedString, cx: &App) -> Option<Badge> {
     badge_with(row, id, false, cx)
 }
 
-/// What `row`'s status shows in its sidebar row: [`badge_for`], except that an exit with no code says so,
-/// `Exited (code unknown)`. R-RSKP3: an exit the supervisor did not witness shows "an explicit unknown
-/// otherwise — never a guess", and the row is where the complete ended wording lives; the old app made that change on
-/// the sidebar alone (`rows::session_row_detail`) and kept plain `Exited` in its summary card and menu header.
+/// The sidebar row spells out a missing code as `Exited (code unknown)` (R-RSKP3).
+/// Its summary card uses the same wording in Details so the header can stay short.
 pub(super) fn row_badge_for(row: &SessionRow, id: SharedString, cx: &App) -> Option<Badge> {
     badge_with(row, id, true, cx)
 }
@@ -600,7 +598,7 @@ fn cause_and_advice(lookup: HostLookup<'_>) -> (&'static str, Option<&'static st
     (name, None)
 }
 
-/// The full row and the compact clock use the same accessible name and hover help.
+/// The full row and compact clock share the cause's name and help. The summary shows both together.
 pub(super) struct CauseWords {
     pub(super) name: &'static str,
     pub(super) help: SharedString,

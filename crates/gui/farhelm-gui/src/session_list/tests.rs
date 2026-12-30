@@ -678,7 +678,7 @@ pub(crate) fn texts_within(nodes: &[DriverNode], id: &str) -> Vec<DriverText> {
 }
 
 /// Move the pointer over the rows before a vertical pixel scroll, then settle so the next step sees the scrolled list.
-pub(super) fn scroll_list(cx: &mut VisualTestContext, by: Pixels) {
+pub(crate) fn scroll_list(cx: &mut VisualTestContext, by: Pixels) {
     let at = test_support::center(cx, "session-rows");
     cx.simulate_mouse_move(at, None, Modifiers::none());
     cx.simulate_event(ScrollEvent {

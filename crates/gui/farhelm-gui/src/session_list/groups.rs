@@ -114,7 +114,7 @@ pub(super) struct Header {
     pub(super) count: Option<String>,
     pub(super) attention: Option<Attention>,
     /// The title that otherwise has no selected row while this group is folded.
-    open_member: Option<HostText>,
+    pub(super) open_member: Option<HostText>,
 }
 
 /// The same queue used by the sidebar preferences, with an entity owned

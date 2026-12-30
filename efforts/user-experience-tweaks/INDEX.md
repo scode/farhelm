@@ -18,7 +18,7 @@
 - [Notifications and feedback](#notifications-and-feedback) (1)
 - [Prompts and forms](#prompts-and-forms) (11)
 - [Requests and approvals](#requests-and-approvals) (4)
-- [Sessions and window controls](#sessions-and-window-controls) (31)
+- [Sessions and window controls](#sessions-and-window-controls) (28)
 - [Settings and configuration transfer](#settings-and-configuration-transfer) (1)
 - [Terminal and shell tabs](#terminal-and-shell-tabs) (16)
 - [Tunnels](#tunnels) (3)
@@ -540,14 +540,6 @@
   session whose status changes vanishes at once, so rows jump under the pointer, a clicked Waiting session loses its own
   row, and an open menu or Delete question closes unanswered with no word why.
 
-- [`opened-session-row-stays-off-screen.md`](opened-session-row-stays-off-screen.md) — In a list longer than the window,
-  a session opened from the quick switcher or just launched can have its row out of view. The list stays where it was,
-  with no highlighted row to show where the open session is.
-
-- [`title-order-puts-ten-before-two.md`](title-order-puts-ten-before-two.md) — Title A-Z compares numbers character by
-  character, so repo-10 comes before repo-2. Farhelm names unnamed checkouts with such numbers itself, so a user
-  scanning for one looks in the wrong place.
-
 - [`finished-long-task-sorts-below-older.md`](finished-long-task-sorts-below-older.md) — The default order sorts
   finished sessions by when their work began, so the longer a task ran, the further down its fresh result lands. With
   many sessions it is out of view, below ages like 2h and 5h.
@@ -587,10 +579,6 @@
 - [`mark-unread-invisible-on-running-session.md`](mark-unread-invisible-on-running-session.md) — Choosing Mark unread on
   a running or waiting session, or clicking its dot, changes nothing on screen, so it looks broken. Mark read likewise
   offers to clear an unread indicator that is not shown.
-
-- [`hover-card-omits-failure-reason.md`](hover-card-omits-failure-reason.md) — The session hover card says only "Error"
-  for a failed session and "Running" for one whose host is unreachable or suspended. In compact view the reason is only
-  in the hover of a tiny icon, which the keyboard cannot reach.
 
 - [`submenu-closes-on-diagonal-move.md`](submenu-closes-on-diagonal-move.md) — Moving the pointer diagonally from Mute
   or Move to group towards a lower entry of the open submenu crosses the next menu item, which closes the submenu at

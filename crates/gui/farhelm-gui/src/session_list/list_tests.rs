@@ -5,21 +5,25 @@
 //!
 //! Like the list's other tests, these run the real main view over the helm client's fake and read rows from GPUI's
 //! driver record of the frame, which holds only what was drawn. Rows are found by their open control's id
-//! (`session-row-<key>`) and a row's menu button by `session-menu-<key>`. The fleets are idle sessions, so no running
-//! pulse animates while a test reads frames.
+//! (`session-row-<key>`) and a row's menu button by `session-menu-<key>`. The fleets start idle so no running
+//! pulse animates while a test measures scrolling.
 
+use farhelm_helm_client::fake::FakeHelm;
+use farhelm_proto::ui_channel::SESSION_QUERY_PATH;
 use gpui::{
     Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Role, TestAppContext, VisualTestContext,
     point, px,
 };
 use serde_json::json;
 
+use super::host_rail::tests::{filtered, hosts, local, sent_queries};
+use super::pins_tests::{away, over};
 use super::row::ROW_ID_PREFIX;
 use super::selection;
 use super::tests::{
     Fixture, change, listing, listing_meta, open_main, preferences, scroll_list, selected, session,
 };
-use crate::actions::DELETE_SESSION_CHORD;
+use crate::actions::{DELETE_SESSION_CHORD, QUICK_SWITCHER_CHORD};
 use crate::test_support::{self, focused_id, frame};
 
 /// `n` idle sessions keyed `s000`, `s001`, ... (the listing's order), so the keys sort as the order does and no row
@@ -53,6 +57,325 @@ fn drawn_rows(cx: &mut VisualTestContext) -> Vec<String> {
     rows.sort_by(|a, b| a.0.total_cmp(&b.0));
     rows.into_iter().map(|(_, key)| key).collect()
 }
+
+// ---- Opening a session outside the list ------------------------------------------------------
+
+/// A hold can mask the effect of another reason to skip a reveal, such as a focused question.
+fn order_held(cx: &mut VisualTestContext) -> bool {
+    cx.update(|window, cx| {
+        let list = super::window_list(window, cx).unwrap();
+        list.read(cx).current.read(cx).unwrap().hold.is_held()
+    })
+}
+
+/// A row can be drawn for overdraw or focus retention without being visible. Check both edges.
+fn fully_visible(cx: &mut VisualTestContext, selector: &'static str) {
+    let view = test_support::bounds(cx, "session-rows");
+    let row = test_support::bounds(cx, selector);
+    assert!(
+        row.top() >= view.top() && row.bottom() <= view.bottom(),
+        "{selector}: {row:?} in {view:?}"
+    );
+}
+
+/// Give the switcher a single match. Leave the sidebar's query unanswered so a test can deliver
+/// the wider listing and the reply in different frames.
+fn pick(fake: &mut FakeHelm, cx: &mut VisualTestContext, target: &Fixture) {
+    sent_queries(fake);
+    test_support::keys(cx, QUICK_SWITCHER_CHORD);
+    let reads = fake.commands();
+    assert_eq!(reads.len(), 1, "{reads:?}");
+    assert_eq!(reads[0].path, "/api/sessions?sort=activity");
+    fake.reply(
+        reads[0].id,
+        200,
+        Some(json!({
+            "sessions": [target.entry().value], "total": 1, "truncated": false
+        })),
+    );
+    test_support::settle(cx);
+    assert!(cx.debug_bounds("quick-switcher-field").is_some());
+    test_support::keys(cx, "enter");
+    test_support::settle(cx);
+    assert_eq!(selected(cx).as_deref(), Some(target.key));
+}
+
+/// A repeat click may produce no selection notification. It must never swallow the next switcher
+/// pick. Once the pick has scrolled into view, scrolling back stays put.
+#[gpui::test]
+fn a_switcher_pick_after_a_repeat_click_reveals_the_row_once(cx: &mut TestAppContext) {
+    let rows = fleet(60);
+    let (mut fake, cx) = open_main(
+        cx,
+        vec![listing(&keys(&rows), &rows), preferences(&["s000"], None)],
+    );
+    assert_eq!(selected(cx).as_deref(), Some("s000"));
+    test_support::click(cx, "session-row-s000");
+    away(cx);
+    assert!(cx.debug_bounds("session-row-s059").is_none());
+    pick(&mut fake, cx, &rows[59]);
+    fully_visible(cx, "session-row-s059");
+    scroll_list(cx, px(-100_000.));
+    away(cx);
+    fully_visible(cx, "session-row-s000");
+    assert_eq!(selected(cx).as_deref(), Some("s059"));
+}
+
+/// The filtered list contains only the idle sessions. The running session at the end first appears
+/// on a push, a full frame before the reply resets the scroll (R-3E27M). A reveal on the push would
+/// both move the list too early and leave the session offscreen after the reply.
+fn widen_and_reveal(cx: &mut TestAppContext, launch: bool) {
+    let rows = fleet(60);
+    let mut order = keys(&rows);
+    let target = session("made").host(1);
+    let (mut fake, cx) = open_main(
+        cx,
+        vec![
+            listing(&order, &rows),
+            preferences(&["s000"], None),
+            hosts(&[local()]),
+        ],
+    );
+    sent_queries(&mut fake);
+    test_support::click(cx, "session-status-Idle");
+    fake.push(change(filtered(&order, 60, 60), &[], &[]));
+    assert_eq!(
+        sent_queries(&mut fake),
+        [json!({"status":"idle", "selected":"s000"})]
+    );
+    test_support::settle(cx);
+
+    let create = launch.then(|| crate::launcher::launch_tests::launch_to(&mut fake, cx, 1));
+    fake.push(change(filtered(&order, 61, 60), &[], &[]));
+    test_support::settle(cx);
+    if let Some(create) = create {
+        fake.reply(create.id, 200, Some(target.entry().value));
+        test_support::settle(cx);
+    } else {
+        pick(&mut fake, cx, &target);
+    }
+    assert_eq!(selected(cx).as_deref(), Some("made"));
+    let commands = fake.commands();
+    let queries: Vec<_> = commands
+        .iter()
+        .filter(|command| command.path == SESSION_QUERY_PATH)
+        .collect();
+    assert_eq!(queries.len(), 1, "{commands:?}");
+    assert_eq!(queries[0].body, Some(json!({"selected":"made"})));
+    order.push("made");
+    fake.push(change(listing_meta(&order, 61, false), &[target], &[]));
+    test_support::settle(cx);
+    assert!(cx.update(|window, cx| {
+        let list = super::window_list(window, cx).unwrap();
+        list.read(cx)
+            .entries
+            .last()
+            .is_some_and(|(key, _)| key == "made")
+    }));
+    fully_visible(cx, "session-row-s000");
+    for command in commands {
+        fake.reply(command.id, 204, None);
+    }
+    test_support::settle(cx);
+    fully_visible(cx, "session-row-made");
+}
+
+/// A hidden switcher pick widens the filters. Its reveal must survive the query's scroll reset.
+#[gpui::test]
+fn a_switcher_pick_waits_for_the_wider_query_reply(cx: &mut TestAppContext) {
+    widen_and_reveal(cx, false);
+}
+
+/// A launch can open a session before its row arrives. Reveal it after the widened query settles.
+#[gpui::test]
+fn a_launch_waits_for_the_wider_query_reply(cx: &mut TestAppContext) {
+    widen_and_reveal(cx, true);
+}
+
+/// The collapsed header is the only visible marker for a hidden member. Reveal that header past
+/// the global pins without changing the group's shared collapse setting.
+#[gpui::test]
+fn opening_a_collapsed_member_reveals_its_header(cx: &mut TestAppContext) {
+    let mut rows: Vec<_> = fleet(60)
+        .into_iter()
+        .enumerate()
+        .map(|(i, row)| row.pinned(i as i64 + 1))
+        .collect();
+    rows.push(session("hidden").grouped(10));
+    let mut state = listing(&keys(&rows), &rows);
+    state.meta.session_groups = vec![super::groups_tests::group(10, "Tools", 1, true)];
+    let (_fake, cx) = open_main(cx, vec![state, preferences(&["s000"], None)]);
+    assert!(cx.debug_bounds("session-group-10-toggle").is_none());
+    cx.update(|_, cx| selection::choose("hidden", cx));
+    test_support::settle(cx);
+    fully_visible(cx, "session-group-10-open");
+    assert!(cx.debug_bounds("session-row-hidden").is_none());
+}
+
+/// A sibling still matches Running, so the collapsed header still marks the open session. If the
+/// automatic pick went idle behind Hosts, returning to Sessions must leave the list alone, even
+/// when the pick starts running again later (R-F5QE5).
+#[gpui::test]
+fn a_carried_member_marks_its_group_without_revealing_it(cx: &mut TestAppContext) {
+    let mut rows: Vec<_> = fleet(60)
+        .into_iter()
+        .enumerate()
+        .map(|(i, row)| row.status(json!({"state": "running"})).pinned(i as i64 + 1))
+        .collect();
+    rows.extend([session("sibling").grouped(10), session("pick").grouped(10)]);
+    let roster = || vec![super::groups_tests::group(10, "Tools", 2, true)];
+    let mut order = keys(&rows);
+    let mut state = listing(&order, &rows);
+    state.meta.session_groups = roster();
+    let (mut fake, cx) = open_main(cx, vec![state, preferences(&["s000", "pick"], None)]);
+    sent_queries(&mut fake);
+    test_support::click(cx, "session-status-Running");
+    let mut meta = filtered(&order, 62, 62);
+    meta.session_groups = roster();
+    fake.push(change(meta, &[], &[]));
+    assert_eq!(
+        sent_queries(&mut fake),
+        [json!({"status":"running","selected":"s000"})]
+    );
+    test_support::settle(cx);
+    fully_visible(cx, "session-row-s000");
+    assert!(cx.debug_bounds("session-group-10-toggle").is_none());
+    test_support::click(cx, "hosts-panel-toggle");
+    assert!(cx.debug_bounds("session-rows").is_none());
+    assert!(!order_held(cx));
+
+    // Losing the previous selection lets the next visit in history open automatically.
+    order.remove(0);
+    let mut listed = filtered(&order, 61, 61);
+    listed.session_groups = roster();
+    fake.push(change(listed.clone(), &[], &["s000"]));
+    test_support::settle(cx);
+    assert_eq!(selected(cx).as_deref(), Some("pick"));
+    assert_eq!(
+        sent_queries(&mut fake),
+        [json!({"status":"running","selected":"pick"})]
+    );
+    test_support::settle(cx);
+    assert_eq!(order.pop(), Some("pick"));
+    let mut outside = super::tests::carrying(filtered(&order, 61, 60), "pick");
+    outside.session_groups = roster();
+    let idle = [session("pick").grouped(10).status(json!({"state":"idle"}))];
+    fake.push(change(outside.clone(), &idle, &[]));
+    test_support::settle(cx);
+    assert_eq!(selected(cx).as_deref(), Some("pick"));
+    test_support::click(cx, "hosts-panel-toggle");
+    fully_visible(cx, "session-row-s001");
+    // Check the later push before scrolling by hand. A pointer hold would cancel any pending reveal.
+    assert!(!order_held(cx));
+    fake.push(change(listed, &[session("pick").grouped(10)], &[]));
+    test_support::settle(cx);
+    fully_visible(cx, "session-row-s001");
+    fake.push(change(outside, &idle, &[]));
+    test_support::settle(cx);
+    for _ in 0..3 {
+        scroll_list(cx, px(100_000.));
+    }
+    fully_visible(cx, "session-group-10-open");
+}
+
+/// The first automatic pick has to reveal the remembered session. Carrying it through a reset after
+/// the user scrolled away is a different case (R-TQH4R).
+#[gpui::test]
+fn a_reset_keeps_the_open_session_without_revealing_it_again(cx: &mut TestAppContext) {
+    let rows = fleet(60);
+    let snapshot = || vec![listing(&keys(&rows), &rows), preferences(&["s059"], None)];
+    let (mut fake, cx) = open_main(cx, snapshot());
+    fully_visible(cx, "session-row-s059");
+    scroll_list(cx, px(-100_000.));
+    away(cx);
+    fully_visible(cx, "session-row-s000");
+    fake.break_channel();
+    test_support::settle(cx);
+    fake.connect(snapshot());
+    test_support::settle(cx);
+    assert_eq!(selected(cx).as_deref(), Some("s059"));
+    fully_visible(cx, "session-row-s000");
+}
+
+/// An automatic pick must neither move the row under the pointer nor surprise the user on leaving.
+#[gpui::test]
+fn a_pointer_hold_cancels_the_opened_rows_reveal(cx: &mut TestAppContext) {
+    let rows = fleet(60);
+    let (_fake, cx) = open_main(
+        cx,
+        vec![listing(&keys(&rows), &rows), preferences(&["s000"], None)],
+    );
+    over(cx, "session-row-s001");
+    assert!(order_held(cx));
+    cx.update(|_, cx| selection::open_automatically("s059", cx));
+    test_support::settle(cx);
+    assert_eq!(selected(cx).as_deref(), Some("s059"));
+    fully_visible(cx, "session-row-s001");
+    away(cx);
+    fully_visible(cx, "session-row-s001");
+}
+
+/// A height-only resize while Hosts covers the list puts a previously visible row below the window.
+/// On returning, use the new viewport to reveal that session without taking focus from the toggle.
+#[gpui::test]
+fn the_opened_row_waits_for_hosts_to_close(cx: &mut TestAppContext) {
+    let rows = fleet(60);
+    let (_fake, cx) = open_main(
+        cx,
+        vec![listing(&keys(&rows), &rows), preferences(&["s000"], None)],
+    );
+    cx.simulate_resize(gpui::size(px(1100.), px(1500.)));
+    test_support::settle(cx);
+    fully_visible(cx, "session-row-s009");
+    assert!(test_support::bounds(cx, "session-row-s009").top() > px(440.));
+    test_support::click(cx, "hosts-panel-toggle");
+    cx.simulate_resize(gpui::size(px(1100.), px(440.)));
+    test_support::settle(cx);
+    assert!(cx.debug_bounds("session-rows").is_none());
+    cx.update(|_, cx| selection::open_automatically("s009", cx));
+    test_support::settle(cx);
+    assert_eq!(selected(cx).as_deref(), Some("s009"));
+    test_support::click(cx, "hosts-panel-toggle");
+    fully_visible(cx, "session-row-s009");
+    assert_eq!(focused_id(cx).as_deref(), Some("hosts-panel-toggle"));
+}
+
+/// A selection made without taking focus leaves a listed Replace answer visible. A deferred jump
+/// when the user dismisses the question would be just as surprising.
+#[gpui::test]
+fn a_focused_row_question_cancels_the_opened_rows_reveal(cx: &mut TestAppContext) {
+    let rows = fleet(60);
+    let (mut fake, cx) = open_main(
+        cx,
+        vec![listing(&keys(&rows), &rows), preferences(&["s000"], None)],
+    );
+    sent_queries(&mut fake);
+    super::tests::choose_menu_item(cx, "session-menu-s001", "session-menu-replace");
+    test_support::click(cx, "prompt-confirm");
+    let commands = fake.commands();
+    let replace = commands
+        .iter()
+        .find(|command| command.path.ends_with("/replace"))
+        .unwrap();
+    super::lifecycle_tests::refuse_for_yolo(&mut fake, cx, replace.id);
+    away(cx);
+    assert!(!order_held(cx));
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+    assert!(super::lifecycle_tests::drawn_inside(
+        cx,
+        "prompt-cancel",
+        "session-rows"
+    ));
+    cx.update(|_, cx| selection::open_automatically("s059", cx));
+    test_support::settle(cx);
+    assert_eq!(selected(cx).as_deref(), Some("s059"));
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+    fully_visible(cx, "prompt-cancel");
+    test_support::keys(cx, "escape");
+    fully_visible(cx, "session-row-s001");
+}
+
+// ---- Scrolling and focus across the virtualized rows -----------------------------------------
 
 /// The 200-row measurement on the test Mac (2026-11-14) found every window redraw building every row, about 20 ms of
 /// CPU per frame at 200 rows, because the pulse and the cursor blink redraw the window several times a second. What
@@ -308,6 +631,34 @@ fn a_press_on_a_scrolled_away_menu_button_brings_its_row_back_and_opens_the_menu
     );
 }
 
+/// A mouse press can hold the order and suppress scrolling all by itself. With the pointer away,
+/// pressing Enter on a partly clipped row must still switch sessions without moving that row.
+#[gpui::test]
+fn activating_a_clipped_row_without_a_pointer_hold_keeps_it_in_place(cx: &mut TestAppContext) {
+    let rows = fleet(60);
+    let (_fake, cx) = open_main(
+        cx,
+        vec![listing(&keys(&rows), &rows), preferences(&["s001"], None)],
+    );
+    let row = "session-row-s000";
+    test_support::focus_without_pressing(cx, row);
+    let height = test_support::bounds(cx, row).size.height;
+    scroll_list(cx, height / 2.);
+    away(cx);
+    let before = test_support::bounds(cx, row);
+    let top = test_support::bounds(cx, "session-rows").top();
+    assert!(
+        before.top() < top && before.bottom() > top,
+        "{before:?} at {top:?}"
+    );
+    assert!(!order_held(cx));
+    assert_eq!(selected(cx).as_deref(), Some("s001"));
+    assert_eq!(focused_id(cx).as_deref(), Some(row));
+    test_support::keys(cx, "enter");
+    assert_eq!(selected(cx).as_deref(), Some("s000"));
+    assert_eq!(test_support::bounds(cx, row).top(), before.top());
+}
+
 /// A click on a row's control focuses it under Linux's rule, and focus moving into a row is what scrolls its neighbors
 /// into view for the keyboard. Scrolling on a click's press would move the row away before the release, which then
 /// lands on something else, and the click is lost (the review gate reproduced it with a frame between press and
@@ -361,6 +712,8 @@ fn a_click_on_an_edge_row_opens_it_without_scrolling(cx: &mut TestAppContext) {
     });
     test_support::settle(cx);
     assert_eq!(selected(cx), Some(edge));
+    away(cx);
+    assert_eq!(test_support::bounds(cx, selector).top(), before.top());
 }
 
 /// A Tab onto a row already fully in view must not move the list: GPUI's reveal scrolls even a visible row, which

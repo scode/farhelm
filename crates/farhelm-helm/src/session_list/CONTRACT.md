@@ -106,8 +106,8 @@ to a supervisor.
 - R-A79RS: `title` order: collated title ascending, then the creation tail; all three orders are total and stable.
 - R-N84P5: The effective work-start key is `last_work_started_at` when positive, otherwise `created_at * 1000` in
   saturating arithmetic (R-0QZ1T).
-- R-S8RR8: Title collation is Rust `str::to_lowercase` compared by code point: full lowercasing, not folding, not
-  locale-aware (`ß` and `SS` stay distinct).
+- R-S8RR8: Title collation is Rust `str::to_lowercase` compared by code point, except that runs of ASCII digits compare
+  by numeric value. Use full lowercasing, not folding, not locale-aware (`ß` and `SS` stay distinct).
 - R-16ZZB: Sorting never changes membership or the `total`/`matching` counts; under truncation it only decides which
   rows fit.
 - R-BC1VC: `matching` counts the rows satisfying the caller's filter across the whole merged view and is present exactly
@@ -310,11 +310,14 @@ review
 ### R-S8RR8: Title collation
 
 The collation is Unicode's locale-independent full lowercase mapping (which can lengthen a string, as `İ` does), neither
-simple lowercasing nor case folding. The result is case-insensitive and otherwise ordinal.
+simple lowercasing nor case folding. The result is case-insensitive and otherwise ordinal, apart from runs of ASCII
+digits (0–9), which compare by value at any length. Equal values (such as 02 and 2) compare equal, so the rest of the
+title decides, and titles equal throughout fall through to the creation tail (R-A79RS).
 
 Why: locale awareness would need an ICU dependency and a per-user setting this product does not have.
 
-enforced_by:
+enforced_by: test:crates/farhelm-helm/src/aggregate.rs::title_order_compares_ascii_digit_runs_by_value,
+test:crates/farhelm-helm/src/aggregate.rs::title_order_breaks_numeric_ties_by_creation_then_id_then_host,
 test:crates/farhelm-helm/src/aggregate.rs::the_other_orders_lead_with_their_own_component_and_share_the_tail, review
 
 ### R-16ZZB: Ordering is not filtering

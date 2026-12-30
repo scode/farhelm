@@ -214,6 +214,9 @@ impl SessionList {
         let current = self.current.current(cx);
         if current.hosts_shown {
             current.hosts_shown = false;
+            // Hosts replaced the list, so even a height-only resize can leave its last viewport stale.
+            // Give Sessions one layout before sync_rows judges whether the newly open row fits.
+            self.hinted_width = None;
             self.hosts_panel.update(cx, |panel, cx| panel.hidden(cx));
             cx.notify();
         }

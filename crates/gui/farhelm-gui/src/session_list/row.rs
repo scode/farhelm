@@ -553,6 +553,11 @@ pub(super) fn row(
                 }
                 // A mouse click and a keyboard press on the row both arrive here, so both are the user's own switch.
                 if gesture == Gesture::Open {
+                    // Record the key even for a repeat click. There may be no selection change to
+                    // observe in that case, and the next switcher pick still needs its own reveal.
+                    let current = list.current.current(cx);
+                    current.last_selected = Some(click_key.to_owned());
+                    current.reveal_selected = None;
                     selection::switch_to(&click_key, None, window, cx);
                 }
                 list.row_clicked(&click_key, gesture, cx);
@@ -865,10 +870,10 @@ fn ended_mark(
 }
 
 impl CauseWords {
-    /// The words of a compact row's clock, or `None` for a row that draws none. A deletion's words win over the stale
+    /// The words shared by the compact clock and the summary card. A deletion's words win over the stale
     /// `cause`, as they do on a noncompact row: "Host being deleted" is all the cause says, also after the deletion
     /// failed, when the user has to retry it in Hosts (R-4S0RT).
-    fn of(cause: Option<Self>, deleting: Option<environment::Deleting>) -> Option<Self> {
+    pub(super) fn of(cause: Option<Self>, deleting: Option<environment::Deleting>) -> Option<Self> {
         match deleting {
             Some(deleting) => Some(Self {
                 name: deleting.label,

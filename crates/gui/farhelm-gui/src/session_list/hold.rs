@@ -133,6 +133,11 @@ pub(super) struct Hold {
 }
 
 impl Hold {
+    /// The snapshot keeps rows under the pointer even when a menu covers them.
+    pub(super) fn is_held(&self) -> bool {
+        self.held.is_some()
+    }
+
     /// The pointer was active over the rows: it is over them, it is not still, `deadline` (5 seconds from now) replaces
     /// the previous stillness deadline, and, if no hold is on, the hold begins with what `capture` snapshots of the
     /// rows on screen (`None` while there is no listing to hold, which takes nothing). `capture` runs only when it is
@@ -340,6 +345,10 @@ impl SessionList {
         let current = self.current.current(cx);
         let snapshot = &mut current.last_uncollapsed;
         current.hold.activity(deadline, || snapshot.take());
+        // Cancel at capture. A query reply can end the hold before the next frame sees it.
+        if current.hold.is_held() {
+            current.reveal_selected = None;
+        }
     }
 
     /// The pointer left the rows: redraw, so the frame's release check ([`Hold::release_if_due`]) ends the hold unless

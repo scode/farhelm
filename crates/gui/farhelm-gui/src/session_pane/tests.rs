@@ -608,7 +608,7 @@ fn session_list_keys_reveal_both_sides_of_a_narrow_window(cx: &mut TestAppContex
     assert!(test_support::bounds(fleet.cx, "main-pane").right() <= width);
 }
 
-/// The last session has no rendered button yet. Focusing a container, or moving focus without
+/// Scroll away until the last session has no rendered button. Focusing a container, or moving focus without
 /// scrolling, would leave the user unable to see which row the next M would mark.
 #[gpui::test]
 fn session_list_keys_reveal_an_unmounted_row(cx: &mut TestAppContext) {
@@ -625,6 +625,7 @@ fn session_list_keys_reveal_an_unmounted_row(cx: &mut TestAppContext) {
     );
     assert_eq!(fleet.attached(), ["z"]);
     fleet.go_live(0);
+    crate::session_list::tests::scroll_list(fleet.cx, px(-100_000.));
     assert!(terminal_focused(fleet.cx));
     assert!(!fleet.drawn("session-row-z"));
     keys(fleet.cx, crate::actions::SESSION_LIST_FOCUS_CHORD);
@@ -683,8 +684,10 @@ fn session_list_keys_reveal_a_measured_row_past_unmeasured_ones(cx: &mut TestApp
         vec![listing(&order, &rows), preferences(&[order[FAR]], None)],
     );
     fleet.go_live(0);
-    // Visit the far row, the first and the far row again. The first jump measures the far row, and the
-    // second leaves the rows between them without a height.
+    // The automatic pick already measured the far row. Jump back without measuring the rows in
+    // between and leave the pointer over the list. The hold keeps the following selection changes
+    // from revealing the rows before the shortcut has a chance to.
+    crate::session_list::tests::scroll_list(fleet.cx, px(-100_000.));
     for (visit, index) in [FAR, 0, FAR].into_iter().enumerate() {
         if visit > 0 {
             fleet
@@ -694,6 +697,8 @@ fn session_list_keys_reveal_a_measured_row_past_unmeasured_ones(cx: &mut TestApp
             fleet.go_live(visit);
         }
         assert!(terminal_focused(fleet.cx), "visit {visit}");
+        let row = &*Box::leak(format!("session-row-{}", order[index]).into_boxed_str());
+        assert!(!fleet.drawn(row), "visit {visit} starts offscreen");
         keys(fleet.cx, TOGGLE);
         if visit == 2 {
             // Look before `focused_id` redraws. In an idle window the list has to ask for the frame that draws the
@@ -701,7 +706,6 @@ fn session_list_keys_reveal_a_measured_row_past_unmeasured_ones(cx: &mut TestApp
             let above = &*Box::leak(format!("session-row-{}", order[index - 1]).into_boxed_str());
             assert!(fleet.drawn(above));
         }
-        let row = &*Box::leak(format!("session-row-{}", order[index]).into_boxed_str());
         assert_eq!(
             test_support::focused_id(fleet.cx).as_deref(),
             Some(row),
@@ -10628,7 +10632,11 @@ mod recent {
             before < up && up < px(0.),
             "partway up the reply, {before:?} to {up:?}"
         );
-        assert!(!fleet.drawn(NEW_LINES_ID));
+        assert_eq!(
+            test_support::label(fleet.cx, NEW_LINES_ID).as_deref(),
+            Some("↓ Latest"),
+            "opening the work and paging up added no unread lines"
+        );
         agents.borrow_mut()[0].0.output(DirectAgentOutput::Notice {
             kind: farhelm_proto::direct_agent::NoticeKind::Info,
             text: "one\ntwo\nthree".into(),

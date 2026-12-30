@@ -2,19 +2,18 @@
 //! each kind of session, in either density, from the pointer and on keyboard focus) and every row mark asking for the
 //! beside placement. Controls carry a ring and can show their own help on keyboard focus. Status marks carry a notch.
 //!
-//! What the card shows is pinned through [`Summary::of`], a pure function, for a running, an idle, an exited and a
-//! managed-checkout session; that the row shows it, beside the sidebar and with those words painted, is pinned through
-//! the real main view over the helm client's fake, as the list's other tests run it, reading the frame from GPUI's
-//! driver record and the showing tooltip from the layer manager ([`layers::shown_tooltip`]: its side and the ring it
-//! painted). Ages and stamps are counted from GPUI's test clock, which starts at [`TEST_NOW`].
+//! [`Summary::of`] lets tests check the card's facts across session and host states without opening a window.
+//! Window tests use the real main view over the helm client's fake. GPUI's driver record gives the painted words,
+//! [`layers::shown_tooltip`] the placement and ring. GPUI's test clock starts at [`TEST_NOW`].
 
 use std::time::Duration;
 
 use farhelm_helm_client::fake::FakeHelm;
-use farhelm_proto::ui_channel::Preferences;
+use farhelm_proto::ui_channel::{HostStateView, Preferences};
 use gpui::{Hsla, Modifiers, Pixels, Point, TestAppContext, VisualTestContext, point, px};
 use serde_json::{Value, json};
 
+use super::environment_tests::{Provider, deleting, environment_host, registry, suspended_at};
 use super::host_rail::tests::{hosts, local, remote};
 use super::row_tests::{node, texts_within};
 use super::summary::{ACTIONS_HINT, CLICK_HINT, CardStatus, Fact, SUMMARY_ID_PREFIX, Summary};
@@ -154,11 +153,8 @@ fn an_idle_sessions_card_names_its_unseen_output_and_its_guarded_launch() {
     );
 }
 
-/// An ended session's card keeps its status to the short word, so a long failure message cannot crowd out the title
-/// (the old card's choice; the row keeps the whole wording), and a command launch is named by the program it runs.
-/// Specified: a session that exited with code 17 and a stop annotation reads `Exited`; a command launch of
-/// `/usr/local/bin/claude --resume x` declaring Claude reads `claude`, and with the status line seen in a mode without
-/// checks `claude, YOLO observed`.
+/// Keep the header short without losing why the program exited. Details includes the code and stop annotation.
+/// A command launch names its program and adds any observed YOLO mode.
 #[test]
 fn an_exited_sessions_card_says_exited_and_names_its_commands_program() {
     let launch = json!({
@@ -176,9 +172,91 @@ fn an_exited_sessions_card_says_exited_and_names_its_commands_program() {
     let summary = summary_of(&row);
     assert_eq!(summary.status, Some(CardStatus::Ended(Ended::Exited)));
     assert_eq!(summary.status.map(CardStatus::word), Some("Exited"));
+    assert_eq!(
+        facts(&summary)[0],
+        ("Details", "Exited (code 17) — stopped by user".to_owned())
+    );
     assert_eq!(summary.agent.accessible_name(), "claude");
     let observed = summary_of(&row.screen_yolo());
     assert_eq!(observed.agent.accessible_name(), "claude, YOLO observed");
+}
+
+/// An unknown exit code is worth spelling out. An interruption has nothing to add to the header.
+#[test]
+fn the_card_distinguishes_a_missing_exit_code_from_an_interruption() {
+    let exit =
+        summary_of(&local_session("x").status(json!({"state": "exited", "exit_code": null})));
+    assert_eq!(
+        facts(&exit)[0],
+        ("Details", "Exited (code unknown)".to_owned())
+    );
+    let interrupted = summary_of(&local_session("x").status(json!({"state": "interrupted"})));
+    assert_eq!(
+        interrupted.status,
+        Some(CardStatus::Ended(Ended::Interrupted))
+    );
+    assert_eq!(facts(&interrupted)[0].0, "Host");
+}
+
+/// The user needs the local remedy even if the supervisor never classified the session.
+/// A stale Running reading keeps its word, and an unclassified one gets no status from the cause.
+#[test]
+fn a_stale_cards_host_state_is_independent_of_its_status() {
+    let mut registry = hosts(&[local()]);
+    registry.entries[0].value["state"] = json!(crate::hosts::tests::local_down("dial refused"));
+    for (state, expected) in [
+        ("running", Some(CardStatus::Live(Live::Running))),
+        ("unknown", None),
+    ] {
+        let row = local_session("x").stale().status(json!({"state": state}));
+        let collections = collections(vec![
+            listing(&["x"], std::slice::from_ref(&row)),
+            registry.clone(),
+        ]);
+        let card = Summary::of("x", &row.row(), &collections, Some(TEST_NOW), VIEWER, None);
+        assert_eq!(card.status, expected);
+        let expected_help = "Local supervisor not running: this is the session's last-known state. \
+                             Quit and reopen Farhelm to start the local supervisor.";
+        assert_eq!(facts(&card)[0], ("Host state", expected_help.to_owned()));
+    }
+}
+
+/// Only a suspended environment can promise that processes will resume. Deletion takes precedence over the
+/// stale cause so a failed deletion can point to Hosts for retry.
+#[test]
+fn the_card_distinguishes_suspension_stop_and_deletion() {
+    let row = local_session("x").host(2).stale();
+    for (provider, state, expected) in [
+        (
+            Provider::Sandbox,
+            suspended_at(0),
+            "Suspended — processes are paused and will pick up where they left off when you resume",
+        ),
+        (
+            Provider::Container,
+            HostStateView::Stopped { start_failed: None },
+            "Host stopped: this is the session's last-known state",
+        ),
+        (
+            Provider::Sandbox,
+            deleting(None),
+            "Deleting… — This session's sandbox is being deleted, so its actions are unavailable",
+        ),
+        (
+            Provider::Container,
+            deleting(Some("busy")),
+            "Delete failed — Deleting this session's container failed, so its actions are unavailable. Open Hosts to retry deleting it.",
+        ),
+    ] {
+        let collections = collections(vec![
+            listing(&["x"], std::slice::from_ref(&row)),
+            registry(&environment_host(provider, state)),
+        ]);
+        let card = Summary::of("x", &row.row(), &collections, Some(TEST_NOW), VIEWER, None);
+        let facts = facts(&card);
+        assert_eq!(facts[0], ("Host state", expected.to_owned()));
+        assert_eq!(facts[1].0, "Host");
+    }
 }
 
 /// R-XJB4D, R-X3YRS: a directly integrated agent's protocol reporting a switch to a mode without asking is observed
@@ -236,12 +314,8 @@ fn a_managed_checkouts_card_names_the_repository_and_the_checkouts_folder() {
     );
 }
 
-/// The card says nothing rather than guessing (the old `a legacy session card omits unavailable facts` and `an
-/// unplaced host keeps its name without a locality mark`): a session from a helm that sent no host name, on a host no
-/// registry read lists, created before stamps existed, invents neither a host nor a 1970 time, and a host name the helm
-/// did send is shown without a mark claiming where the host is. Specified, before any registry read and with no usable
-/// clock: such a session lists only its Directory, and its stale status is still named; with the helm's name
-/// `unplaced-host` it lists Host `unplaced-host` with no mark, then its Directory.
+/// Before the first registry read, a stale card says it's checking the host. Missing stamps and a missing host name
+/// stay absent so the card invents neither a 1970 time nor a locality mark for a host it can't place.
 #[test]
 fn a_card_leaves_out_what_the_session_does_not_say() {
     let row = local_session("e")
@@ -252,7 +326,14 @@ fn a_card_leaves_out_what_the_session_does_not_say() {
         .stale();
     let collections = collections(vec![listing(&["e"], std::slice::from_ref(&row))]);
     let summary = Summary::of("e", &row.row(), &collections, None, VIEWER, None);
-    assert_eq!(facts(&summary), [("Folder", "/home/user/src/e".to_owned())]);
+    let checking = (
+        "Host state",
+        "Checking host: this is the session's last-known state".to_owned(),
+    );
+    assert_eq!(
+        facts(&summary),
+        [checking.clone(), ("Folder", "/home/user/src/e".to_owned())]
+    );
     assert!(summary.stale);
     assert_eq!(summary.status, Some(CardStatus::Live(Live::Running)));
 
@@ -261,11 +342,12 @@ fn a_card_leaves_out_what_the_session_does_not_say() {
     assert_eq!(
         facts(&summary),
         [
+            checking,
             ("Host", "unplaced-host".to_owned()),
             ("Folder", "/home/user/src/e".to_owned()),
         ]
     );
-    assert!(matches!(summary.facts[0], Fact::Host { mark: None, .. }));
+    assert!(matches!(summary.facts[1], Fact::Host { mark: None, .. }));
 }
 
 // ---- The card and the marks beside the sidebar ----------------------------------------------------------------------
@@ -650,6 +732,16 @@ fn a_compact_row_shows_the_same_card_with_its_hidden_folder(cx: &mut TestAppCont
     );
     let words = card_words(cx, "x");
     assert_eq!(&words[..2], ["Exited one", "Exited"]);
+    assert_eq!(
+        &words[3..8],
+        [
+            "Details",
+            "Exited (code 17)",
+            "Host state",
+            "Host isn't running Farhelm: this is the session's last-known state",
+            "Host"
+        ]
+    );
     assert!(
         words
             .windows(2)
@@ -668,6 +760,40 @@ fn a_compact_row_shows_the_same_card_with_its_hidden_folder(cx: &mut TestAppCont
 }
 
 // ---- On keyboard focus ----------------------------------------------------------------------------------------------
+
+/// A keyboard user can't hover the compact row's error icon or clock. Tab exposes both on the card,
+/// even when the host has reconnected and the session listing hasn't caught up.
+/// The failure stays escaped, with the Error label only in the header.
+#[gpui::test]
+fn a_compact_card_on_focus_shows_the_failure_and_host_state(cx: &mut TestAppContext) {
+    let rows = [
+        local_session("a"),
+        local_session("b")
+            .host(3)
+            .stale()
+            .status(json!({"state": "error", "detail": "bad\u{202e}path"})),
+    ];
+    let (_fake, cx) = open_rows(cx, &rows, true);
+    focus_on_as_menu_button(cx);
+    key(cx, "tab");
+    assert_eq!(
+        test_support::focused_id(cx).as_deref(),
+        Some("session-row-b")
+    );
+    wait_hover_delay(cx);
+    let words = card_words(cx, "b");
+    assert_eq!(words[1], "Error");
+    assert_eq!(
+        &words[3..8],
+        [
+            "Details",
+            "bad<U+202E>path",
+            "Host state",
+            "Refreshing session: this is the session's last-known state",
+            "Host"
+        ]
+    );
+}
 
 /// Press `chord` and draw the frame it changes, which is where a control sees keyboard focus land on it.
 fn key(cx: &mut VisualTestContext, chord: &str) {

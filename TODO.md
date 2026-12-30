@@ -195,15 +195,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   internal supervisor jargon. Effort: `efforts/user-experience-tweaks.md`. Plan:
   `plans/queue/launcher-validation-errors.md`.
 
-- - **Session list row actions, groups, ordering, and hover cards.** Keep marked sessions selected when New group… is
-    refused, give disabled Restart/Replace accurate single-cause and mixed-cause help, give skipped bulk Suspend, Stop
-    and suspend, and Resume sessions plain state-specific reasons, explain why held row-menu metadata items and the held
-    mute bell are unavailable, label Pin in group for grouped sessions, hide drag grips when no valid drop destination
-    exists (while keeping an active grip drag's grip), sort Title A–Z naturally over ASCII numbers, scroll newly opened
-    sessions (or their collapsed group header) into view when opened outside a row activation, and include ended details
-    and stale, suspended, or deleting host state in the session hover summary card. Effort:
-    `efforts/user-experience-tweaks.md`. Plan: `plans/queue/session-list-row-and-menu-polish.md`.
-
 - **Polish quick switcher, macOS title band, waiting notices, and session pane wording.** Distinguish empty session and
   template catalogs from unmatched searches in the quick switcher and launcher, truncate switcher folders from the start
   with host and full path on hover, honor macOS's title-bar double-click setting, call plain command sessions commands

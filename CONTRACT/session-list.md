@@ -220,6 +220,10 @@ sessions-lifecycle, and the main pane in session-view.
   expanded state to assistive technology.
 - R-DCSD3: A header count is the member count, or N of M under a filter; groups with no matches are hidden; incomplete
   counts carry the partial-reply warning.
+- R-F5QE5: When a session opens other than by activating its row (from the quick switcher, a launch, a replacement or
+  automatic selection), scroll its row — or its collapsed group's header without expanding the group (R-Q2579) — fully
+  into view once it is listed, also after a filter change returns the list to the top (R-3E27M). A held order, a focused
+  YOLO question in the list, or a settled listing that omits the row leaves the list where it is (detail).
 - R-Q2579: Collapsing hides all the group's rows, pins included, for every client; opening a member does not change the
   shared collapse state.
 - R-Z0QZC: A collapsed group holding the open session gets a blue left-edge stripe, and its toggle's hover help and
@@ -1123,6 +1127,24 @@ enforced_by: review
 N members match out of M. An incomplete count follows R-CYJQ1.
 
 enforced_by: review
+
+### R-F5QE5: Reveal a newly opened session
+
+This happens once per opening, and a row already fully in view does not move; focus does not move (R-1AA63). If the
+pointer is holding the order (R-N3XYY), a YOLO question in a listed row has focus (R-1QBY8), or the settled listing
+leaves the session out, nothing scrolls then or later. While Hosts covers the list, the reveal waits. A reset that keeps
+the open session is not an opening (R-TQH4R).
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/list_tests.rs::a_switcher_pick_after_a_repeat_click_reveals_the_row_once,
+test:crates/gui/farhelm-gui/src/session_list/list_tests.rs::a_switcher_pick_waits_for_the_wider_query_reply,
+test:crates/gui/farhelm-gui/src/session_list/list_tests.rs::a_launch_waits_for_the_wider_query_reply,
+test:crates/gui/farhelm-gui/src/session_list/list_tests.rs::opening_a_collapsed_member_reveals_its_header,
+test:crates/gui/farhelm-gui/src/session_list/list_tests.rs::a_reset_keeps_the_open_session_without_revealing_it_again,
+test:crates/gui/farhelm-gui/src/session_list/list_tests.rs::a_pointer_hold_cancels_the_opened_rows_reveal,
+test:crates/gui/farhelm-gui/src/session_list/list_tests.rs::the_opened_row_waits_for_hosts_to_close,
+test:crates/gui/farhelm-gui/src/session_list/list_tests.rs::activating_a_clipped_row_without_a_pointer_hold_keeps_it_in_place,
+test:crates/gui/farhelm-gui/src/session_list/list_tests.rs::a_focused_row_question_cancels_the_opened_rows_reveal
 
 ### R-Q2579: Collapse is shared
 
