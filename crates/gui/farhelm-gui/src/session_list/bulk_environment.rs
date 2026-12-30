@@ -33,7 +33,7 @@ use crate::{
     components::{HoverHelp, Tier},
     environment_ui::{self, CHECKING, EARLIER_CHECK, ProviderUi},
     focus::{self, Mark},
-    host_text::{HostSentence, HostText},
+    host_text::{HostSentence, HostText, Line},
     layers,
     operations::Work,
     prompt::{self, Answer, Question},
@@ -56,7 +56,10 @@ pub(super) struct DrawnEnvAction {
 struct Row {
     key: String,
     host: i64,
-    host_name: HostText,
+    /// Skipped sessions appear outside their host's group, so each needs the full label.
+    host_name: HostSentence,
+    /// Preserve the retired-session exclusion when a filter hides a skipped row.
+    retired: bool,
     title: HostText,
     status: Status,
     guard: SessionStopRequest,
@@ -147,7 +150,8 @@ impl Row {
         skipped: bool,
         cx: &App,
     ) -> Self {
-        let eligibility = if retired::is(row) {
+        let retired = retired::is(row);
+        let eligibility = if retired {
             Err(Blocker::Retired.reason())
         } else {
             eligible(verb, row.host, collections, cx).map(|mut host| {
@@ -158,7 +162,8 @@ impl Row {
         Self {
             key: key.to_owned(),
             host: row.host,
-            host_name: bulk::host_name(row, collections),
+            host_name: bulk::host_name(key, row, collections),
+            retired,
             title: HostText::from_host(row.info.title.as_str()),
             status: Status::of(row, super::seen::pending(row, cx)),
             guard: stop::guard(row, skipped),
@@ -303,6 +308,14 @@ impl DrawnEnvAction {
                     collections,
                     self.skip_questions,
                     cx,
+                );
+            } else if live.is_none() && matches!(stage, Stage::Question) {
+                bulk::refresh_retained_host(
+                    &mut row.host_name,
+                    &row.key,
+                    original,
+                    row.retired,
+                    collections,
                 );
             }
             row.eligibility = if live.is_some_and(|live| live.host != original) {
@@ -995,7 +1008,7 @@ impl Render for Rows {
                             )))
                             .host(&row.title)
                             .text(" — ")
-                            .host(&row.host_name)
+                            .line(&Line::Sentence(row.host_name.clone()))
                             .text(" — ")
                             .text(why),
                         ),

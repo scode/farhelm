@@ -77,7 +77,7 @@ use gpui::{
 };
 
 use crate::focus;
-use crate::host_text::HostText;
+use crate::host_text::{HostSentence, HostText};
 use crate::hosts::identity;
 use crate::launcher::entry::{self, ReplaceActions, YoloAsk};
 use crate::local_state;
@@ -361,7 +361,7 @@ struct ShownSource {
     key: String,
     baseline: Rc<crate::drafts::ReplacementLoss>,
     host: i64,
-    host_name: HostText,
+    host_name: HostSentence,
     launch: SessionLaunch,
 }
 
@@ -382,7 +382,7 @@ fn as_asked<'a>(shown: &ShownSource, cx: &'a App) -> Option<&'a SessionRow> {
 /// Say on the session `key` that an answer sent nothing because the session is not as its question showed it, and, if
 /// the permanent answer had already saved it, that the host `yolo_allowed_on` now starts YOLO sessions without asking.
 /// The line is kept for the session even while the window has no row to show it on, and shows if the row comes back.
-pub(super) fn source_changed(key: &str, yolo_allowed_on: Option<HostText>, cx: &mut App) {
+pub(super) fn source_changed(key: &str, yolo_allowed_on: Option<HostSentence>, cx: &mut App) {
     let Some(operations) = session::current_operations(cx) else {
         return;
     };
@@ -427,14 +427,16 @@ fn guarded_create(
     })
 }
 
-/// The host's name as the question says it: the registry's display name ([`identity::display_name`]) while the
-/// registry lists the host, else the name the helm sent with the row, else "this host", as the launcher's own question
-/// falls back.
-fn host_name(row: &SessionRow, host: Option<&HostView>) -> HostText {
+/// Freeze the registry name with its environment label for both the question and any later notice about the saved
+/// setting. If the registry has no entry yet, the row can still name the host.
+fn host_name(row: &SessionRow, host: Option<&HostView>) -> HostSentence {
+    let id = "replace-yolo-host";
     match host {
-        Some(host) => identity::display_name(host),
-        None if row.host_name.is_empty() => HostText::from_host("this host"),
-        None => identity::named(&row.host_name, false),
+        Some(host) => identity::full_name(id, host),
+        None if row.host_name.is_empty() => {
+            HostSentence::new(id).host(&HostText::from_host("this host"))
+        }
+        None => HostSentence::new(id).host(&identity::named(&row.host_name, false)),
     }
 }
 

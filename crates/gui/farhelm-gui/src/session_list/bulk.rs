@@ -152,7 +152,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 
 use farhelm_helm_client::Collections;
-use farhelm_proto::ui_channel::{Availability, Collection, SessionRow};
+use farhelm_proto::ui_channel::{Availability, Collection, HostView, SessionRow};
 use farhelm_proto::{DeleteGuard, FailedRun, SessionStopRequest};
 use gpui::{
     AnyWindowHandle, App, AppContext as _, Context, ElementId, EntityId, FontWeight,
@@ -171,7 +171,6 @@ use crate::components::{HoverHelp, Tier};
 use crate::environment_ui::{self, BULK_STOP_UNRESOLVED, MIXED_STOP_EXCLUSIONS, ProviderUi};
 use crate::focus::{self, Mark};
 use crate::host_text::{HostSentence, HostText, Line};
-use crate::hosts::identity;
 use crate::layers;
 use crate::notices::{self, Notice, SkippedSessions, SkippedWhy};
 use crate::operations::{NotStarted, OpKey, Work};
@@ -347,8 +346,10 @@ pub(super) struct Target {
     host: i64,
     /// The session's title, escaped from the row as read.
     title: HostText,
-    /// The host's full name ([`host_name`]).
-    host_name: HostText,
+    /// Compare the whole label so a change to the container's machine also rewords the question.
+    host_name: HostSentence,
+    /// A filter can hide the only source of this fact while the question still names the session.
+    retired: bool,
     /// What the row's status said when the target was frozen.
     status: Status,
     /// What the action does to this session, stated in full since the title precedes it.
@@ -365,13 +366,39 @@ pub(super) struct Target {
     environment: Option<environment_delete::Asked>,
 }
 
-/// `row`'s host, as a question about several sessions names it: the name the helm sent with the session,
-/// "Local (this machine)" for the helm's own machine, and "Unknown host" when it sent none. The questions here and the
-/// one in [`super::bulk_environment`] both use it, so one session never reads as being on two different hosts
-/// (R-MVW5B).
-pub(super) fn host_name(row: &SessionRow, collections: &Collections) -> HostText {
-    identity::row_host_name(row, Some(collections))
-        .unwrap_or_else(|| HostText::from_host("Unknown host"))
+/// Keep the exact name or alias beside the environment label in both kinds of bulk question
+/// (R-MVW5B). Several sessions can have sandboxes from the same recipe. The sentence ID takes
+/// part in equality, so it must stay the same across pushes for the same session.
+pub(super) fn host_name(key: &str, row: &SessionRow, collections: &Collections) -> HostSentence {
+    super::environment::host_sentence_with_exact(
+        host_label_id(key),
+        row,
+        collections,
+        "Unknown host",
+    )
+}
+
+/// The listed and retained versions of a session need the same ID for label equality.
+fn host_label_id(key: &str) -> SharedString {
+    SharedString::from(format!("bulk-host-{key}"))
+}
+
+/// A filter can leave two rows for the same sandbox in the question but only one in the
+/// store. Keep both on the current registry name. Without a verified environment, or for a
+/// retired session, keep the name the question already showed. This changes no Stop or Delete guard.
+pub(super) fn refresh_retained_host(
+    label: &mut HostSentence,
+    key: &str,
+    host: i64,
+    retired: bool,
+    collections: &Collections,
+) {
+    if !retired
+        && let Some(view) = collections.get::<HostView>(&HostView::key(host))
+        && Environment::of_host(view).is_some()
+    {
+        *label = crate::hosts::identity::full_name(host_label_id(key), view);
+    }
 }
 
 /// What a target's status says in the question: a live word, an ended status's words, or "Unknown" for one nobody
@@ -576,7 +603,8 @@ impl Target {
             key: key.to_owned(),
             host: row.host,
             title: HostText::from_host(row.info.title.as_str()),
-            host_name: host_name(row, collections),
+            host_name: host_name(key, row, collections),
+            retired: retired::is(row),
             status: Status::of(row, pending),
             consequence,
             managed: false,
@@ -1210,7 +1238,17 @@ fn reconciled(
                     }
                 },
                 None if session::listing_proves_gone(collections, &drawn.key) => return None,
-                None => drawn.clone(),
+                None => {
+                    let mut retained = drawn.clone();
+                    refresh_retained_host(
+                        &mut retained.host_name,
+                        &drawn.key,
+                        drawn.host,
+                        drawn.retired,
+                        collections,
+                    );
+                    retained
+                }
             };
             // Host reachability is independent of the session listing. A retained
             // row must lose its whole-host offer too, or it would take the others with it.
@@ -2375,7 +2413,10 @@ impl Render for Rows {
                         div()
                             .mt(px(4.))
                             .text_color(theme::color(palette.fg_2))
-                            .child(HostSentence::new(id("host")).host(&target.host_name)),
+                            .child(
+                                HostSentence::new(id("host"))
+                                    .line(&Line::Sentence(target.host_name.clone())),
+                            ),
                     )
                     // A sentence of the app's own words, so a test can read a row's whole consequence by its id: an
                     // environment row's says which of its two Deletes it gets.

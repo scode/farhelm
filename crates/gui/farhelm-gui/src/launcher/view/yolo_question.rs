@@ -45,8 +45,8 @@ use gpui::{App, AppContext as _, Context, WeakEntity, Window};
 use super::{FailedRunPin, Launcher, Request, SourceConsent};
 use crate::components::{HoverHelp, Tier};
 use crate::focus::Mark;
-use crate::host_text::{HostSentence, HostText};
-use crate::hosts::identity::display_name;
+use crate::host_text::{HostSentence, HostText, Line};
+use crate::hosts::identity;
 use crate::launcher::draft::{Install, Tab};
 use crate::launcher::entry::{ReplaceActions, ReplaceAnswer};
 use crate::launcher::launch::YoloTarget;
@@ -68,8 +68,8 @@ pub struct YoloAsk {
     checkout_path: Option<String>,
     /// Whether the frame with these answers offered automatic allocation after waking the host.
     shown_checkout_wake: bool,
-    /// The host's name as the launcher shows it.
-    host_name: HostText,
+    /// The exact name or alias distinguishes environments made from the same recipe.
+    host_name: HostSentence,
     reason: HostSentence,
     /// Whether the guarded alternative is offered.
     pub(in crate::launcher) guarded: bool,
@@ -122,7 +122,7 @@ impl YoloAsk {
     /// it. Custom flags and command assertions have no guarded equivalent here.
     pub(in crate::launcher) fn for_stored_launch(
         host: i64,
-        host_name: HostText,
+        host_name: HostSentence,
         launch: &SessionLaunch,
         cx: &App,
     ) -> Self {
@@ -226,14 +226,14 @@ fn answer(label: &'static str, help: &'static str, tier: Tier) -> Answer {
 /// The words the question shows when the permanent answer's host write fails (the old `stop_asking`): the helm's
 /// reason, then what did not happen, because "nothing started and the host still asks" is what the user decides from.
 /// "May still ask": a refusal can also be a lost reply to a write that went through, so the host's state is not known.
-fn stop_asking_failed(host_name: &HostText, words: &HostText) -> HostSentence {
+fn stop_asking_failed(host_name: &HostSentence, words: &HostText) -> HostSentence {
     HostSentence::new("yolo-stop-asking-failed")
         .text("Couldn't update YOLO settings for ")
-        .host(host_name)
+        .line(&Line::Sentence(host_name.clone()))
         .text(": ")
         .host(words)
         .text(". Nothing was started, and ")
-        .host(host_name)
+        .line(&Line::Sentence(host_name.clone()))
         .text(" may still ask before YOLO launches.")
 }
 
@@ -272,8 +272,10 @@ impl Launcher {
         let reason = YoloReason::of_launch(selection.as_ref());
         let host_name = self
             .chosen_host(cx)
-            .map(display_name)
-            .unwrap_or_else(|| HostText::from_host("this host"));
+            .map(|host| identity::full_name("yolo-host", host))
+            .unwrap_or_else(|| {
+                HostSentence::new("yolo-host").host(&HostText::from_host("this host"))
+            });
         self.yolo = Some(YoloState {
             ask: YoloAsk {
                 host: target.installation().host,
@@ -696,7 +698,7 @@ fn stale_launcher_answer(
         } else if setting_saved {
             launcher.report_setting(YoloSettingResult::Saved(
                 HostSentence::new("launcher-yolo-setting-saved-words")
-                    .host(&ask.host_name)
+                    .line(&Line::Sentence(ask.host_name.clone()))
                     .text(
                         " will now start YOLO sessions without asking. Your session settings changed while \
                          saving, so review them before launching.",
@@ -841,14 +843,14 @@ fn question(ask: &YoloAsk, guarded: Option<GuardedAction>, owner: Owner) -> Ques
     .summary(
         HostSentence::new("yolo-consequence")
             .text("In YOLO mode, the agent runs on ")
-            .host(&ask.host_name)
+            .line(&Line::Sentence(ask.host_name.clone()))
             .text(" without approval prompts, classifiers, AI reviewers, or sandbox checks."),
     )
     // Its own element, so the reason can be found by its id (a plain line's id is made of its words).
     .line(ask.reason.clone())
     .line(
         HostSentence::new("yolo-asks")
-            .host(&ask.host_name)
+            .line(&Line::Sentence(ask.host_name.clone()))
             .text(" asks before every YOLO launch. Nothing has been started."),
     )
     .cancel_answer(answer(
@@ -988,7 +990,7 @@ impl Launcher {
     fn setting_saved(&mut self, ask: &YoloAsk) {
         self.report_setting(YoloSettingResult::Standalone(
             HostSentence::new("launcher-yolo-setting-saved-words")
-                .host(&ask.host_name)
+                .line(&Line::Sentence(ask.host_name.clone()))
                 .text(" will now start YOLO sessions without asking."),
         ));
     }

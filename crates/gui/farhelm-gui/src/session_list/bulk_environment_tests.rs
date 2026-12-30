@@ -817,6 +817,33 @@ fn only_a_refused_read_mark_rewords_the_suspend_question(cx: &mut TestAppContext
     assert!(fake.commands().is_empty());
 }
 
+/// A suspended sandbox gets no group heading. Its skipped row must identify the
+/// sandbox on its own so the user can tell which session will stay marked.
+#[gpui::test]
+fn a_skipped_sandbox_names_its_recipe_and_alias(cx: &mut TestAppContext) {
+    let mut registry = fleet();
+    let mut sandbox = environment_host(Provider::Sandbox, suspended_at(1));
+    sandbox.name = "my-sandbox".into();
+    sandbox.alias = Some(sandbox.name.clone());
+    registry[1] = sandbox;
+    let (mut fake, list, cx) = open(
+        cx,
+        &[
+            (session("a").host_name("my-sandbox"), 0),
+            (session("b").host(3), 0),
+        ],
+        &registry,
+        false,
+        &["session-row-a", "session-row-b"],
+    );
+    begin(&list, Verb::Suspend, cx);
+    let [read] = wave(&mut fake, Method::Get, ["/api/sessions?host=3"]);
+    answer(&mut fake, read, &[session("b").host(3)], cx);
+    let skip = label_of(cx, "bulk-env-skip-a").expect("the suspended sandbox is skipped");
+    assert!(skip.contains("dev sandbox (my-sandbox)"), "{skip}");
+    assert!(commands(&mut fake).is_empty());
+}
+
 /// Mixed selection alone requires disclosure, even with session confirmations skipped and all
 /// bystanders idle. The listing for a quiet host must survive until the other read finishes. Both
 /// hosts' Stop rows state their consequences without asking the user to confirm a second time.
@@ -1707,6 +1734,7 @@ fn a_hidden_session_counts_when_a_busy_sibling_holds_its_host_back(cx: &mut Test
 /// be about something they never asked for (R-G7ACS).
 ///
 /// Specified: a question about c lists b as skipped, because b's host was suspended meanwhile. A filter then hides b.
+/// A registry rename must still reach b's skipped row without making b eligible again.
 /// Confirming suspends c's host and posts no notice.
 #[gpui::test]
 fn a_session_listed_as_skipped_is_not_counted_once_hidden(cx: &mut TestAppContext) {
@@ -1733,6 +1761,13 @@ fn a_session_listed_as_skipped_is_not_counted_once_hidden(cx: &mut TestAppContex
     assert!(label_of(cx, "bulk-env-skip-b").is_some(), "the premise");
     filter_out(&mut fake, &["a", "c"], "b", cx);
     assert!(!drawn(cx, "session-row-b"), "the premise: b is hidden");
+    let mut host = environment_host(Provider::Sandbox, suspended_at(1));
+    host.name = "renamed-sandbox".into();
+    host.alias = Some(host.name.clone());
+    push_host(&mut fake, &host, cx);
+    let skip = label_of(cx, "bulk-env-skip-b").expect("the question retains b");
+    assert!(skip.contains("dev sandbox (renamed-sandbox)"), "{skip}");
+    assert!(commands(&mut fake).is_empty());
     click(cx, "prompt-confirm");
     wave(&mut fake, Method::Post, ["/api/hosts/3/suspend"]);
     assert_eq!(skip_notices(cx), [""; 0]);

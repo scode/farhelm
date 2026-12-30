@@ -64,7 +64,8 @@ use serde_json::json;
 use crate::assets::Icon;
 use crate::components::{Button, HoverHelp, MenuHeader, Role, Tier, rail_entry};
 use crate::focus::{Mark, ReturnTo};
-use crate::host_text::{self, HostSentence, HostText};
+use crate::host_text::{self, HostSentence, HostText, Line};
+use crate::hosts::identity;
 use crate::layers::{self, Anchor, LayerId, Popover};
 use crate::local_time::{self, Zone};
 use crate::notices_bell::{entries_stop, entry_frame, hairline, list_panel};
@@ -506,14 +507,24 @@ impl Render for NoticesPanel {
         // Taken out of the store first, since asking the Trash for its state needs the app mutably.
         let (notices, state) = {
             let collections = store.read(cx).collections();
-            let notices: Vec<(Notice, Option<HostText>)> =
+            let notices: Vec<(Notice, Option<HostSentence>)> =
                 newest_first(collections.ordered::<Notice>())
                     .into_iter()
                     .map(|notice| {
                         let host = notice
                             .host
                             .and_then(|host| collections.get::<HostView>(&HostView::key(host)))
-                            .map(|host| HostText::from_host(host.name.as_str()));
+                            .map(|host| {
+                                // Two environments can share a recipe. Keep the exact registry name
+                                // alongside it. The bell uses the registry's wording even for the local host.
+                                let id = SharedString::from(format!(
+                                    "{ENTRY_ID_PREFIX}{}-host",
+                                    notice.id
+                                ));
+                                let exact = HostText::from_host(host.name.as_str());
+                                identity::environment_with_exact(id.clone(), host, &exact)
+                                    .unwrap_or_else(|| HostSentence::new(id).host(&exact))
+                            });
                         (notice.clone(), host)
                     })
                     .collect();
@@ -817,15 +828,14 @@ fn trash_reason(reason: &str) -> &str {
 /// beside Open Trash. Session limits and historical login
 /// PATH notices offer Send feedback. Only a session problem passes a title for the optional session line in
 /// `late_entry` (R-068V0). A failed agent environment launch names its recipe and destination.
-/// A host the registry does not list is named "Unknown host", as the old panel said;
-/// trash reports keep their original host name while the registry load is pending.
+/// Host-specific titles use the current registry label or "Unknown host" while it is missing.
 #[allow(
     clippy::too_many_arguments,
     reason = "one notice's parts and the handles its actions reach, passed through once"
 )]
 fn entry(
     notice: &Notice,
-    host: Option<HostText>,
+    host: Option<HostSentence>,
     trash_snapshot: Option<&listing::Snapshot>,
     button: &WeakEntity<NoticesButton>,
     bell: &FocusHandle,
@@ -833,6 +843,9 @@ fn entry(
     zone: Zone,
     palette: &Palette,
 ) -> gpui::Stateful<gpui::Div> {
+    let host = host
+        .map(Line::Sentence)
+        .unwrap_or_else(|| Line::App("Unknown host".into()));
     let (checkout_id, name, repository, bytes, reason, at) = match &notice.content {
         NoticeContent::StuckTrash {
             checkout_id,
@@ -843,7 +856,7 @@ fn entry(
             at,
         } => (checkout_id, name, repository, bytes, reason, at),
         NoticeContent::HostSessionLimit | NoticeContent::FleetSessionLimit => {
-            return session_limit_entry(notice, host, button, bell, palette);
+            return session_limit_entry(notice, &host, button, bell, palette);
         }
         NoticeContent::DesktopLoginPathUnavailable => {
             let title = HostSentence::new(format!("{ENTRY_ID_PREFIX}{}-title", notice.id))
@@ -874,21 +887,15 @@ fn entry(
         }
         NoticeContent::LateEnvironmentDeleteFailed { provider, detail } => {
             let title = HostSentence::new(format!("{ENTRY_ID_PREFIX}{}-title", notice.id))
-                .text(crate::environment_ui::ProviderUi(*provider).delete_failure_title());
-            let title = match &host {
-                Some(host) => title.host(host),
-                None => title.text("Unknown host"),
-            };
+                .text(crate::environment_ui::ProviderUi(*provider).delete_failure_title())
+                .line(&host);
             return late_entry(notice, title, None, LateDetail::Failure(detail), palette);
         }
         NoticeContent::LateDelete { detail, problem } => {
             let problem = problem.as_ref();
             let title = HostSentence::new(format!("{ENTRY_ID_PREFIX}{}-title", notice.id))
-                .text(late_title(problem));
-            let title = match &host {
-                Some(host) => title.host(host),
-                None => title.text("Unknown host"),
-            };
+                .text(late_title(problem))
+                .line(&host);
             let detail = match problem {
                 Some(_) => LateDetail::Failure(detail),
                 None => LateDetail::Cleanup(detail),
@@ -903,11 +910,7 @@ fn entry(
             .line_height(px(SMALL_LINE))
             .text_color(theme::color(palette.fg_2))
     };
-    let mut title = HostSentence::new(format!("{ENTRY_ID_PREFIX}{id}-title"));
-    title = match &host {
-        Some(host) => title.host(host),
-        None => title.text("Unknown host"),
-    };
+    let title = HostSentence::new(format!("{ENTRY_ID_PREFIX}{id}-title")).line(&host);
     let size = match bytes {
         Some(bytes) => format!(" · {} last measured", listing::space(*bytes, false)),
         None => " · size unknown".to_owned(),
@@ -1024,7 +1027,7 @@ fn announcement_entry(
 /// dialog. Closing the panel also uses its usual read mark and return target.
 fn session_limit_entry(
     notice: &Notice,
-    host: Option<HostText>,
+    host: &Line,
     button: &WeakEntity<NoticesButton>,
     bell: &FocusHandle,
     palette: &Palette,
@@ -1032,11 +1035,7 @@ fn session_limit_entry(
     let id = notice.id;
     let mut title = HostSentence::new(format!("{ENTRY_ID_PREFIX}{id}-title"));
     let detail = if notice.content == NoticeContent::HostSessionLimit {
-        title = match host.as_ref() {
-            Some(host) => title.host(host),
-            None => title.text("Unknown host"),
-        }
-        .text(": session limit reached");
+        title = title.line(host).text(": session limit reached");
         if notice.resolved {
             format!(
                 "This host had more than {LIST_SESSIONS_CAP} sessions. Farhelm showed only its newest {LIST_SESSIONS_CAP}."

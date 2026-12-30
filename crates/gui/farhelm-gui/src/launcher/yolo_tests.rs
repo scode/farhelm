@@ -148,6 +148,62 @@ fn a_yolo_refusal_asks_the_question_with_cancel_focused(cx: &mut gpui::TestAppCo
     );
 }
 
+/// Replace with and Restart with stay in the source's environment. The YOLO warning must name both the recipe
+/// seen in the sidebar and the alias that distinguishes this host from others made from the same recipe.
+#[gpui::test]
+fn replace_with_and_restart_with_name_the_environment_in_the_yolo_question(
+    cx: &mut gpui::TestAppContext,
+) {
+    use crate::session_list::environment_tests::{Provider, connected, environment_host};
+
+    for (provider, expected) in [
+        (Provider::Sandbox, "dev sandbox (review)"),
+        (
+            Provider::Container,
+            "dev container on Build machine (review)",
+        ),
+    ] {
+        for restart in [false, true] {
+            let mut app = cx.new_app();
+            let mut hosts = super::view_tests::fixture_hosts(&[0, 4, 8, 10]);
+            // Keep the installation that the entry fixture's session c belongs to.
+            let source = hosts
+                .entries
+                .iter_mut()
+                .find(|entry| entry.key == "11")
+                .unwrap();
+            let environment = environment_host(provider, connected());
+            source.value["kind"] = json!(environment.kind);
+            source.value["environment"] = json!(environment.environment);
+            source.value["alias"] = json!("review");
+            source.value["name"] = json!("review");
+            let (mut helm, cx) = super::entry_tests::window_on(&mut app, Some("c"), hosts, vec![]);
+            let path = if restart {
+                assert!(cx.update(|window, cx| super::entry::open_restart_with("c", window, cx)));
+                "/api/sessions/c/restart"
+            } else {
+                assert!(cx.update(|window, cx| super::entry::open_replace_with("c", window, cx)));
+                "/api/sessions/c/replace"
+            };
+            settle(cx);
+            // Changing the model leaves the saved effort intact. Clear both so the empty
+            // catalog accepts the edit and the request reaches the permission question.
+            super::folder_default_tests::edit_draft(cx, |draft| {
+                draft.choose_default_model();
+                draft.choose_effort(None);
+            });
+            let request = super::launch_tests::press(&mut helm, cx, path);
+            refuse_for_yolo(&mut helm, cx, request.id);
+            assert_eq!(
+                name_of(cx, "yolo-consequence"),
+                Some(format!(
+                    "In YOLO mode, the agent runs on {expected} without approval prompts, classifiers, AI reviewers, or sandbox checks."
+                ))
+            );
+        }
+    }
+}
+
 /// Why this matters: the question starts on Cancel at its end, and in a small window that scrolls its beginning, which
 /// says that the agent runs without approval prompts, out of view. A user without a pointer could answer it but not go
 /// back to read that (R-4QMTF).
@@ -811,7 +867,8 @@ fn replace_question(
     cx.update(|window, cx| {
         let question = super::entry::ask_yolo_for_replace(
             1,
-            crate::host_text::HostText::from_host("host1"),
+            crate::host_text::HostSentence::new("test-host")
+                .host(&crate::host_text::HostText::from_host("host1")),
             &launch,
             &mark,
             super::entry::ReplaceActions {

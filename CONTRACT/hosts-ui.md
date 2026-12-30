@@ -94,7 +94,8 @@ itself in the session-list part.
   an indicator that opens that warning.
 - R-3YMM2: Hosts and sidebar attention show a session-owned environment's alias when set. Otherwise they show the
   recipe, kind of environment, container host if applicable and a short resource suffix. The editor uses the stored
-  alias. Suspend keeps the full registry name. Surfaces identifying the resource keep its exact name (detail).
+  alias. Suspend keeps the full registry name. Surfaces identifying the resource keep its exact name, and the ones
+  listed in detail show the environment's label beside it.
 - R-X1ZRS: The Update all inside Hosts still considers every remote host whose individual Update is available at the
   click (what it sends: R-67TBP), not only the attention list's rows.
 - R-45V35: Host setup, removal, uninstall and refusal dialogs pin header and answers; a window too short for them
@@ -549,7 +550,22 @@ An explicit alias wins (R-SD8RV). The Alias field edits only the stored alias (R
 the full registry name. Details, diagnostics, Delete confirmation (R-8ZHNE) and `farhelm agent hosts` (R-J62NK, R-W3J69)
 keep exact resource names wherever they identify the resource.
 
+While the host registry lists a session-owned environment, the following surfaces show both its label (R-9V9W1, R-G5AX6)
+and its exact resource name or alias. An approval names its requesting host this way on the card, waiting header,
+loopback note and Always allow buttons. So do rows and host headings in bulk questions, the skip-permissions questions
+for Replace, Replace with and Restart with, and notices in the rail's Notifications panel where they name the host. Two
+environments can share a recipe, so the label alone never identifies the target (R-MVW5B). Target-host facts on an
+approval card keep the exact resource name or alias alone. A host command's window notice keeps the label from Hosts
+(R-V5WP6), and phone alerts keep the display name (R-645Y8).
+
 enforced_by:
+test:crates/gui/farhelm-gui/src/hosts/identity/tests.rs::environment_targets_keep_the_exact_name_beside_the_recipe,
+test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::bulk_delete_names_the_recipe_and_the_exact_sandbox,
+test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::bulk_stop_follows_the_containers_machine_name,
+test:crates/gui/farhelm-gui/src/session_list/bulk_environment_tests.rs::a_skipped_sandbox_names_its_recipe_and_alias,
+test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::replace_names_the_environment_in_the_yolo_question_and_saved_setting,
+test:crates/gui/farhelm-gui/src/launcher/yolo_tests.rs::replace_with_and_restart_with_name_the_environment_in_the_yolo_question,
+test:crates/gui/farhelm-gui/src/rail_notices/tests.rs::notices_name_the_environment_and_its_exact_resource_or_alias,
 test:crates/gui/farhelm-gui/src/hosts/identity/tests.rs::environment_row_labels_preserve_aliases_and_exact_registry_names,
 test:crates/farhelm-helm/src/hosts.rs::an_environment_uses_its_resource_name_for_display_and_alias_collisions,
 test:crates/gui/farhelm-gui/src/session_list/attention/tests.rs::an_environment_row_names_its_host_as_hosts_does, review

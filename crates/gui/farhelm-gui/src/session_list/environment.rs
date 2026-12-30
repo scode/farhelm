@@ -362,10 +362,6 @@ pub(crate) fn host_sentence(
 /// Use a stable per-row id when comparing successive versions of the question.
 /// Check membership through [`Environment::of`] so retired containers keep
 /// the row's host name even if the registry describes an environment.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "Used by bulk confirmations later in the stack")
-)]
 pub(crate) fn host_sentence_with_exact(
     id: impl Into<ElementId>,
     row: &SessionRow,

@@ -10,7 +10,7 @@
 - [Credentials and sign-in](#credentials-and-sign-in) (2)
 - [Dictation](#dictation) (1)
 - [Files and attachments](#files-and-attachments) (3)
-- [Host setup and connections](#host-setup-and-connections) (16)
+- [Host setup and connections](#host-setup-and-connections) (15)
 - [Installation and updates](#installation-and-updates) (3)
 - [Keyboard and accessibility](#keyboard-and-accessibility) (3)
 - [Launch templates](#launch-templates) (1)
@@ -209,11 +209,6 @@
 - [`jump-host-errors-discarded.md`](jump-host-errors-discarded.md) — For a host reached through a jump host or a proxy
   command, any failure on the way reads only as a closed connection to "UNKNOWN port 65535"; the real reason, such as an
   expired cloud login, is discarded, though ssh in a terminal can show it.
-
-- [`environment-sessions-show-internal-resource-name.md`](environment-sessions-show-internal-resource-name.md) — The
-  unavailable-host card (`session_pane/unavailable.rs`, `Notice::of`), a waiting approval (`approvals/region.rs`) and
-  the hover card (`session_list/summary.rs`) show an environment's internal resource name or alias instead of '\<recipe>
-  sandbox' (`R-9V9W1`, `R-G5AX6`).
 
 - [`hosts-details-repeat-the-same-error.md`](hosts-details-repeat-the-same-error.md) — With Details on, an unreachable
   SSH host shows its long connection error under "Last connection error" and then the same text again a few lines below,

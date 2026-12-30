@@ -2,8 +2,8 @@
 //! sends, Clear resolved, the trash cleanup notice's Retry now and Open Trash, and scrolling from the keyboard.
 //!
 //! The pure rules (unread, the bell's words and ink, the order) are tested as functions. Everything a user sees or the
-//! helm receives is tested in the real main view over the helm client's fake, with two connected hosts whose trash the
-//! Trash button reads on its own; the fixtures here answer those reads. Controls are found by their element ids in
+//! helm receives is tested in the real main view over the helm client's fake. The Trash button reads each connected
+//! host's trash on its own. The fixtures answer those reads. Controls are found by their element ids in
 //! GPUI's driver record of the frame.
 
 use std::rc::Rc;
@@ -607,6 +607,69 @@ fn failed_agent_launch_notices_name_the_destination_and_removal(cx: &mut TestApp
     let texts = painted(&nodes).join("\n");
     assert!(texts.contains("Refused\nBusy<U+202E>"), "{texts}");
     assert!(!texts.contains("Not launched."), "{texts}");
+}
+
+/// The recipe helps identify the work, but several machines can share it.
+/// Every notice that names a host must also give the resource name or alias,
+/// including when the host's name follows the action in the title.
+#[gpui::test]
+fn notices_name_the_environment_and_its_exact_resource_or_alias(cx: &mut TestAppContext) {
+    use crate::hosts::identity::tests::listed_environment;
+    use crate::session_list::environment_tests::Provider;
+
+    let sandbox = listed_environment(Provider::Sandbox);
+    let mut container = listed_environment(Provider::Container);
+    container.id = 3;
+    container.name = "Builder".into();
+    container.alias = Some(container.name.clone());
+    let held = [
+        notice(1, sandbox.id, "c1", 1, false, false),
+        json!({
+            "id": 2, "host": container.id, "raised_at": 2, "read": false, "resolved": false,
+            "content": { "kind": "host_session_limit" }
+        }),
+        json!({
+            "id": 3, "host": sandbox.id, "raised_at": 3, "read": false, "resolved": false,
+            "content": { "kind": "late_delete", "detail": "Checkout not archived" }
+        }),
+        json!({
+            "id": 4, "host": container.id, "raised_at": 4, "read": false, "resolved": false,
+            "content": { "kind": "late_environment_delete_failed", "provider": "podman",
+                         "detail": "Host offline" }
+        }),
+    ];
+    let (mut fake, cx) = open_main(
+        cx,
+        vec![
+            listing(&[], &[]),
+            hosts(&[local(), sandbox, container]),
+            notices(&held),
+        ],
+    );
+    cx.simulate_resize(size(px(1200.), px(1400.)));
+    answer_trash(&mut fake, cx, true);
+    open_panel(cx);
+    let nodes = frame(cx);
+    for (id, title) in [
+        (
+            1,
+            "dev sandbox (farhelm-sess-dev-a12f): couldn't clean up trash",
+        ),
+        (
+            2,
+            "dev container on Build machine (Builder): session limit reached",
+        ),
+        (3, "Session deleted on dev sandbox (farhelm-sess-dev-a12f)"),
+        (
+            4,
+            "Couldn't finish deleting the container · dev container on Build machine (Builder)",
+        ),
+    ] {
+        assert_eq!(
+            node(&nodes, &format!("rail-notice-{id}-title")).and_then(|n| n.label.as_deref()),
+            Some(title)
+        );
+    }
 }
 
 /// The user may have started Delete from one session, but the failure
