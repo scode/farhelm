@@ -80,3 +80,38 @@ helper dependency and clarified the test setup. The independent follow-up review
 Gemini 4 Neon reviewed the stack at high effort. I applied all six wording improvements and checked them locally. They
 clarify which containers to delete, describe ongoing deletions in both tooltips, introduce absolute times with “at” and
 avoid assuming a missing recipe ever existed on this machine.
+
+### Landing
+
+I fixed the time zone lookup the report left open. Two failed builds in New sandbox now use the same local time zone
+even if a refresh comes due between rows. Pressing a build button in Settings or the launcher and receiving a build
+update no longer refresh the zone. The next draw can pick up a change. I also clarified that Farhelm looks up the host
+name only after cleanup fails and keeps the original error if the lookup fails.
+
+This was the only plan in the round. Since it started, main changed session lists, prompts, approvals and environment
+labels. A late Delete failure can still reach Notifications after Settings stops showing progress. The notification gets
+the host name independently. Neither the new labels nor session sorting changes which container you delete. I kept the
+adjacent TODO removals from both sides.
+
+The independent interaction review and full three-part spec review covered the rebased stack. Two independent follow-up
+reviews checked the corrections. The first caught the refresh outside a draw. The last passed at `2f118125`. Only the
+queue index changed on the final rebase. The existing wording review still applies because the fixes changed no
+displayed text.
+
+The SSH worker was unreachable. On an x86-64 Linux worker, `python3 scripts/record-test-run.py` ran these checks.
+
+- `python3 scripts/check-gui-goldens.py --jobs 16` matched 892 pictures before the time zone fixes at `5428054f` (run
+  `8d223f2d-94b3-402e-8a1d-a5e0c476a5bf`).
+- `cargo nextest run --locked -p farhelm-gui --lib -E FILTER` passed 313 tests at `2f118125` covering recipe builds,
+  Settings, the launcher, template editor and picker (run `c5486a5e-253b-4072-bee8-cd652c2d301d`).
+- After the fixes,
+  `python3 scripts/check-gui-goldens.py --jobs 16 --scene launcher-new-sandbox-builds --scene 'settings-recipes*'`
+  matched all ten affected pictures (run `0571624e-47a1-4596-86f1-4677c1127fdb`).
+
+I reused the 13 helm deletion tests from `15cfc71a` above because the rebase preserved cleanup and host display names. I
+checked the timing of zone reads by tracing the callers. The GUI tests check the displayed time and button behavior. I
+skipped live deletion, unrelated suites and manual CI because the changes at landing affect only display timing and the
+written cleanup rule.
+
+`git diff --check`, `cargo fmt --all -- --check`, `dprint check` on changed Markdown, the test delay check, instruction
+links, spec structure, TODO and changelog checks passed. Two unrelated queued plans cite an old heading.
