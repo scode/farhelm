@@ -280,13 +280,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   Tensorlake busy waits, capacity codes, and termination reasons across host creation, snapshot builds, and snapshot
   preparations. Effort: `efforts/user-experience-tweaks.md`. Plan: `plans/queue/environment-provider-diagnostics.md`.
 
-- **Direct-agent chat scrollbar, drag stability, table controls, headings, thoughts, and drawer notices** — Add a
-  vertical scrollbar and Jump-to-latest button to overflowing direct-agent conversations, pause tail-following while
-  dragging a selection, show timed Copy table confirmation and make wide-table scroll arrows clickable, distinguish
-  Markdown heading levels, skip blank lines and format inline emphasis and code in thoughts, explain when earlier
-  transcript history was omitted for size, and show accurate empty tool drawer notes and unshown ACP part counts.
-  Effort: `efforts/user-experience-tweaks.md`. Plan: `plans/queue/chat-transcript-layout-and-copy.md`.
-
 - - **Direct-agent prompt refusals, permission waits, slash command help, and question forms.** Name the refused
     prompt's approximate size, limit, and platform paste-as-file shortcut when a prompt is too long; say nothing was
     attached and why when dropping files onto a closed session; explain below queued prompts when they wait on a

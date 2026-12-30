@@ -970,6 +970,7 @@ mod tests {
                     "▾ 1 read · 1 command · 1 failed",
                     "▸ run server",
                     "▾× read check",
+                    "  | No details to show",
                     "› second",
                     "● Done."
                 ]

@@ -216,8 +216,29 @@ pub(crate) fn fit_locations(locations: Vec<ToolLocation>) -> Vec<ToolLocation> {
 
 /// Fit the live drawer, counting before the part cap and the text cut
 /// (R-BGGMT). A path the stream cannot carry isn't a displayable part.
-/// The whole event still has to fit with its paths and JSON escapes.
-pub(crate) fn fit_body(mut body: Vec<ToolBody>) -> (Vec<ToolBody>, Option<ToolDiffTotals>, u32) {
+/// Totals can still be provisional. Only [`fit_event`]'s result is ready
+/// for viewers, once paths and JSON escapes count toward the size bound.
+pub(crate) fn fit_body(body: Vec<ToolBody>) -> (Vec<ToolBody>, Option<ToolDiffTotals>, u32) {
+    fit_body_with_omitted(body, 0, false)
+}
+
+/// Include parts the driver couldn't show in the drawer's count. An unreadable
+/// diff also rules out whole-call totals, even if other diffs fit (R-BGGMT).
+/// If a path won't fit, keep the totals for [`fit_event`] in case the
+/// encoded event needs a cut. By then a recount would miss that edit.
+pub(crate) fn fit_body_with_omitted(
+    mut body: Vec<ToolBody>,
+    extra_omitted: u32,
+    unknown_diffs: bool,
+) -> (Vec<ToolBody>, Option<ToolDiffTotals>, u32) {
+    // An unusable path exempts the part from omitted_parts (R-PS4ZX).
+    // Its changed lines are still known and belong in any totals we send.
+    let totals = if unknown_diffs {
+        None
+    } else {
+        whole_counts(&body)
+    };
+    let original_len = body.len();
     body.retain(|part| match part {
         ToolBody::Diff { path, .. } => wire_path(path).is_some(),
         ToolBody::Patch { path, kind, .. } => {
@@ -226,8 +247,8 @@ pub(crate) fn fit_body(mut body: Vec<ToolBody>) -> (Vec<ToolBody>, Option<ToolDi
         }
         ToolBody::Text { .. } => true,
     });
-    let omitted = body.len().saturating_sub(MAX_KEPT_LIST) as u32;
-    let totals = whole_counts(&body);
+    let path_dropped = body.len() < original_len;
+    let omitted = extra_omitted.saturating_add(body.len().saturating_sub(MAX_KEPT_LIST) as u32);
     body.truncate(MAX_KEPT_LIST);
     for part in &mut body {
         if let ToolBody::Diff {
@@ -239,7 +260,7 @@ pub(crate) fn fit_body(mut body: Vec<ToolBody>) -> (Vec<ToolBody>, Option<ToolDi
     }
     cut_body_text(&mut body, MAX_EVENT_BYTES / 4);
     let lost = omitted > 0 || has_truncated_diff(&body);
-    (body, totals.filter(|_| lost), omitted)
+    (body, totals.filter(|_| lost || path_dropped), omitted)
 }
 
 /// The most bytes of text the event that `with_text` builds can hold and still encode within [`MAX_EVENT_BYTES`],
@@ -365,6 +386,15 @@ pub(crate) fn fit_event(mut event: DirectAgentOutput) -> Vec<DirectAgentOutput> 
     {
         meta.context = None;
     }
+    // A dropped path alone doesn't warrant sending totals (R-PS4ZX).
+    // Set them aside before measuring so they can't cause a cut themselves.
+    let provisional = tool_body_mut(&mut event).and_then(|(body, totals, omitted)| {
+        if totals.is_some() && *omitted == 0 && !has_truncated_diff(body) {
+            totals.take()
+        } else {
+            None
+        }
+    });
     if encoded_len(&event) <= MAX_EVENT_BYTES {
         return vec![event];
     }
@@ -421,7 +451,7 @@ pub(crate) fn fit_event(mut event: DirectAgentOutput) -> Vec<DirectAgentOutput> 
         }
         DirectAgentOutput::ToolCallStarted { .. }
         | DirectAgentOutput::ToolCallUpdated { .. }
-        | DirectAgentOutput::ToolCallFinished { .. } => vec![cut_tool_event(event)],
+        | DirectAgentOutput::ToolCallFinished { .. } => vec![cut_tool_event(event, provisional)],
         // A request's whole action is up to the pending requests' budget,
         // past this bound. Viewers live get it whole, and every snapshot
         // lists the requests still waiting whole beside the transcript
@@ -615,7 +645,7 @@ pub(crate) fn cut_to_fit(event: &DirectAgentOutput) -> bool {
     }
 }
 
-/// Count all representable diffs before dropping any parts. Even a diff
+/// Count all readable diffs before dropping any parts. Even a diff
 /// that is itself dropped contributes to the totals (R-BGGMT).
 fn whole_counts(body: &[ToolBody]) -> Option<ToolDiffTotals> {
     let mut totals = None;
@@ -891,11 +921,23 @@ fn is_cut_sentence(part: &ToolBody) -> bool {
 /// Fit an oversized drawer without touching the action held for approval
 /// (R-2G0T3). Try a smaller text allowance first. If paths and escaping
 /// still push the event past the bound, fit each field to its encoded share.
+/// Use the provisional totals from before path filtering only if fitting
+/// drops a counted part or truncates an edit (R-BGGMT).
 /// Only a restore can supply a body longer than the driver's 64 parts.
-fn cut_tool_event(mut event: DirectAgentOutput) -> DirectAgentOutput {
+fn cut_tool_event(
+    mut event: DirectAgentOutput,
+    provisional: Option<ToolDiffTotals>,
+) -> DirectAgentOutput {
     let mut totals = None;
     if let Some((body, diff_totals, omitted_parts)) = tool_body_mut(&mut event) {
-        totals = diff_totals.or_else(|| whole_counts(body));
+        // A recount would miss an uncounted diff among the omitted parts (R-BGGMT).
+        totals = diff_totals.or(provisional).or_else(|| {
+            if *omitted_parts == 0 {
+                whole_counts(body)
+            } else {
+                None
+            }
+        });
         let sentence = body.pop_if(|part| is_cut_sentence(part));
         // An older checkpoint can hold more parts than the driver keeps.
         // Keep all of them if cutting just the text suffices (R-PS4ZX).
@@ -3453,6 +3495,47 @@ mod tests {
         );
         let (body, _, _) = fit_body(vec![replacement, edit(None, "long\n".repeat(20_000))]);
         assert!(text_bytes(&body[1]) > 21 * 1024);
+    }
+
+    /// A good edit next to an unreadable one has no whole-call totals.
+    /// Escaping can force a second cut after the driver fits the drawer.
+    /// That cut must not promote the surviving edit's counts to totals.
+    #[test]
+    fn an_uncounted_diff_stays_uncounted_through_the_event_bound() {
+        let readable = edit(None, "added\n".into());
+        let output = ToolBody::Text {
+            text: "\u{1}".repeat(MAX_EVENT_BYTES / 5),
+        };
+        let (body, diff_totals, omitted_parts) =
+            fit_body_with_omitted(vec![readable.clone(), output], 1, true);
+        assert_eq!((diff_totals, omitted_parts), (None, 1));
+        let event = DirectAgentOutput::ToolCallFinished {
+            exit_code: None,
+            id: "c1".into(),
+            finished_at_ms: None,
+            outcome: ToolOutcome::Completed,
+            body: Some(body),
+            diff_totals,
+            omitted_parts,
+        };
+        assert!(encoded_len(&event) > MAX_EVENT_BYTES);
+        let fitted = fit_event(event);
+        let [
+            event @ DirectAgentOutput::ToolCallFinished {
+                body: Some(body),
+                diff_totals,
+                omitted_parts,
+                ..
+            },
+        ] = fitted.as_slice()
+        else {
+            panic!("expected a single finish with its drawer")
+        };
+        assert!(encoded_len(event) <= MAX_EVENT_BYTES);
+        event.validate().expect("valid on the stream");
+        assert_eq!(body.first(), Some(&readable));
+        assert!(*omitted_parts >= 1);
+        assert_eq!(*diff_totals, None);
     }
 
     /// An edit that fits the driver's allowance can still be cut when

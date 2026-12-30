@@ -111,43 +111,45 @@ part's; how the surface keeps them is in `INTERNALS.md`.
   consecutive successful reads and searches (manually opened calls break the group, R-W4Y0S); start running and
   completed drawers (including commands, edits, and generic tools) closed and start confirmed failures, documented
   nonzero exits, user-rejected tools (both commands and non-command tools), and cancelled commands open (with refusal
-  precedence over Failed and exclusion from failure count while rejection evidence survives). Thoughts and recordings in
-  prompts (R-MQKCY) start folded. A completed command without a documented exit status says `exit unknown` and never
-  suggests success. Show reported exit codes. Show each patch's status, operation, paths and supplied changes, including
-  hunk context. Count changed lines. Click to expand or collapse a 12-line preview, of the last lines for a command that
-  has no result yet, failed or was cancelled and of the first for everything else, refused commands included. A folded
-  row takes one line, cut with `…`, and shows its whole first title line once open. A tool call marked as cut for length
-  (R-BGGMT, R-PS4ZX) says so wherever its counts show. It says `shortened` beside an edit's `+/−` totals from before the
-  cut, `partial` when it lacks those totals, and how many parts were left out. A narrow folded row gives up the counts
-  before it would show them without that word (gap for older saved calls in detail). A turn's start draws no row. Plain
-  replies without work leave no normal footer; a normal stop known to have had neither work nor reply leaves a quiet
-  `Turn complete` row (with compact duration when known) unless a prompt comes right after it. Answered asks leave one
-  line, queued/`sending…` rows show host-queued and in-flight prompts. Show the turn wait with queued prompts, including
-  on reattach while the wait continues. Mark slow take-backs in progress without implying a return or displacing the
-  activity line. A refusal of the user's own input stays below a reply or thought still arriving and never splits it.
-  Update replies and thoughts in place by item ID. An empty replacement withdraws the item from every surface. Startup
-  notices hide on ready/lost, and closed surfaces replace the editor with a calm status line and leave the draft
-  available to copy. On loss say Farhelm can't reconnect and suggest Restart if offered, otherwise Replace. Promise no
-  way back on exit or failed setup. After a reboot show the last known waiting messages with Copy and mark uncertain
-  delivery. While connected, the activity line above the editor shows what became of the user's stop while the turn it
-  was for still runs, else a ready agent's waiting request, else its blocking or open form, else a turn's current
-  operation, else `Sending` for a prompt on its way to an idle agent, else a setting change or `/clear` unanswered for a
-  second, on one line, with the open turn's time beside its status and a selected tool call's time after five seconds
-  (detail). For an idle, ready agent with none of these it is not drawn, and the lit elbow and an accessible `Ready` say
-  so. Show a pending or unverified pair on the strip. Follow R-QHC43 for its qualifier, keeping the status accessible
-  even where only the pair fits. Lead the permanent ribbon with the known launch agent, after any picked command. Use
-  bold prompt green on dark green for the name, with its decorative mark where available and space permits. Keep the
-  full name accessible once even when hidden. Give Model, Effort and Permissions the same normal terminal foreground and
-  weight and keep supplied spelling. Stack labels above values before cutting the pill and then values. Drop the logo
-  before shortening or hiding the name last (detail). Fit context only in spare rule space, dropping its gauge first,
-  then the whole reading (R-3VV6W). Shrink permission details before scrolling options to keep the draft or open form
-  visible. For R-3WY57's reply ages and live and frozen turn, tool, subagent and approval times, use one shared clock at
-  a time and expose values on demand (detail). Pin subagents above the line. Show confirmed background work on an
-  otherwise idle agent. An optional form keeps Answer on the line even between turns unless a permission request waits.
-  Each undelivered prompt's warning quotes its start where available, says whether it might have reached the agent and
-  counts the prompt's files. For a lasting refusal (R-48MNQ) the card holds no pulse or spinner handle and draws no
-  spinner even under reduced motion. Inset each work summary and its expanded contents together where space permits.
-  Keep reply bullets aligned and preserve the narrow-pane failure indication.
+  precedence over Failed and exclusion from failure count while rejection evidence survives). Thoughts start folded to a
+  preview of their first line with visible text. Recordings in prompts (R-MQKCY) start folded. A completed command
+  without a documented exit status says `exit unknown` and never suggests success. Show reported exit codes. Show each
+  patch's status, operation, paths and supplied changes, including hunk context. Count changed lines. Click to expand or
+  collapse a 12-line preview, of the last lines for a command that has no result yet, failed or was cancelled and of the
+  first for everything else, refused commands included. A folded row takes one line, cut with `…`, and shows its whole
+  first title line once open. An open tool drawer with nothing visible in it says so (detail). A tool call marked as cut
+  for length or as missing something Farhelm can't show, such as an image (R-BGGMT, R-PS4ZX) says so wherever its counts
+  show. It says `shortened` beside an edit's `+/−` totals from before the cut, `partial` when it lacks those totals, and
+  how many parts were left out. A narrow folded row gives up the counts before it would show them without that word (gap
+  for older saved calls in detail). A turn's start draws no row. Plain replies without work leave no normal footer; a
+  normal stop known to have had neither work nor reply leaves a quiet `Turn complete` row (with compact duration when
+  known) unless a prompt comes right after it. Answered asks leave one line, queued/`sending…` rows show host-queued and
+  in-flight prompts. Show the turn wait with queued prompts, including on reattach while the wait continues. Mark slow
+  take-backs in progress without implying a return or displacing the activity line. A refusal of the user's own input
+  stays below a reply or thought still arriving and never splits it. Update replies and thoughts in place by item ID. An
+  empty replacement withdraws the item from every surface. Startup notices hide on ready/lost, and closed surfaces
+  replace the editor with a calm status line and leave the draft available to copy. On loss say Farhelm can't reconnect
+  and suggest Restart if offered, otherwise Replace. Promise no way back on exit or failed setup. After a reboot show
+  the last known waiting messages with Copy and mark uncertain delivery. While connected, the activity line above the
+  editor shows what became of the user's stop while the turn it was for still runs, else a ready agent's waiting
+  request, else its blocking or open form, else a turn's current operation, else `Sending` for a prompt on its way to an
+  idle agent, else a setting change or `/clear` unanswered for a second, on one line, with the open turn's time beside
+  its status and a selected tool call's time after five seconds (detail). For an idle, ready agent with none of these it
+  is not drawn, and the lit elbow and an accessible `Ready` say so. Show a pending or unverified pair on the strip.
+  Follow R-QHC43 for its qualifier, keeping the status accessible even where only the pair fits. Lead the permanent
+  ribbon with the known launch agent, after any picked command. Use bold prompt green on dark green for the name, with
+  its decorative mark where available and space permits. Keep the full name accessible once even when hidden. Give
+  Model, Effort and Permissions the same normal terminal foreground and weight and keep supplied spelling. Stack labels
+  above values before cutting the pill and then values. Drop the logo before shortening or hiding the name last
+  (detail). Fit context only in spare rule space, dropping its gauge first, then the whole reading (R-3VV6W). Shrink
+  permission details before scrolling options to keep the draft or open form visible. For R-3WY57's reply ages and live
+  and frozen turn, tool, subagent and approval times, use one shared clock at a time and expose values on demand
+  (detail). Pin subagents above the line. Show confirmed background work on an otherwise idle agent. An optional form
+  keeps Answer on the line even between turns unless a permission request waits. Each undelivered prompt's warning
+  quotes its start where available, says whether it might have reached the agent and counts the prompt's files. For a
+  lasting refusal (R-48MNQ) the card holds no pulse or spinner handle and draws no spinner even under reduced motion.
+  Inset each work summary and its expanded contents together where space permits. Keep reply bullets aligned and
+  preserve the narrow-pane failure indication.
 - R-XJGTX: Desktop side of R-Q52B9: transcript and editor follow shared terminal text size and its shortcut never
   reaches the editor.
 - R-99F5K: On every platform opening a qualifying web label with a primary click requires full, presented, uncovered
@@ -796,12 +798,14 @@ A patch shows whether the change is proposed, applied or failed, the operation a
 destination) and the supplied hunks or whole added or deleted file. Keep hunk context. Never infer the rest of the file
 from a patch. Include the changed lines in the edit counts (R-BGGMT).
 
-A tool call can reach the app cut for length (R-BGGMT, R-PS4ZX). Its row then shows an edit's `+/−` totals from before
-the cut with `shortened`, as in `+1234 −567 · shortened · 12 parts not shown · failed`. If such a call has no totals,
-the counts are of what is left and the row says `partial` instead. That goes for a call with left-out parts and no edit,
-and for an edit saved by an older build with the sentence that it is too long to show in full. Only a final text part
-that matches `CUT_DIFF_TEXT` exactly counts as that sentence, even if the agent wrote it. Leave it out of the line
-count. A call with no sign of a cut shows its counts without a word. Say `parts`, since one file can have several.
+A tool call can reach the app cut for length or, for an ACP call, without a part Farhelm can't show, such as an image, a
+terminal or a malformed diff (R-BGGMT, R-PS4ZX). Such a part counts as left out, as one dropped for length does. Its row
+then shows an edit's `+/−` totals from before the cut with `shortened`, as in
+`+1234 −567 · shortened · 12 parts not shown · failed`. If such a call has no totals, the counts are of what is left and
+the row says `partial` instead. That goes for a call with left-out parts and no edit, and for an edit saved by an older
+build with the sentence that it is too long to show in full. Only a final text part that matches `CUT_DIFF_TEXT` exactly
+counts as that sentence, even if the agent wrote it. Leave it out of the line count. A call with no sign of a cut shows
+its counts without a word. Say `parts`, since one file can have several.
 
 If that doesn't fit a folded row's share, leave out the counts first, then the number of parts, then the word if a
 status remains. Only then cut what is left with `…`. Never drop it. A row with any of it cut or left out counts as cut
@@ -810,28 +814,34 @@ preview carry `shortened` or `partial` too, because the lines they count are onl
 
 In the open drawer, a note directly under each shortened file says that some of its changed text is missing, and a last
 line says how many parts were left out. Both are the app's own words and never links. An older edit keeps its one
-sentence at the end, since nothing says which of its files was cut. A call saved before parts past the 64th were counted
-can have lost some without a word. Nothing saved tells it from a whole one, so its counts show without `partial`
-(accepted gap).
+sentence at the end, since nothing says which of its files was cut. A call from a build that didn't yet count parts past
+the 64th, or content it couldn't show, can have lost some without a word. Nothing saved tells it from a whole one, so
+its counts show without `partial` (accepted gap).
 
 Inside an open work group, put two or more adjacent completed reads and searches under one folded count of reads and
 searches, without quoting targets. Any intervening item, a refused call and a manually opened call break the group. A
 lone call, a fetch and a think call each keep their own row. Opening a group reveals the individual drawers with their
 usual links and fold choices (R-W4Y0S).
 
-A thought starts folded from its first chunk to a dim first-line preview with its line count. A folded thought, call or
-group takes one line at every pane width, cut with `…` if needed. A work group's header stays one line when it is open.
-Shorten long paths in a folded tool title first (R-Z6HX9). Every open drawer initially shows up to 12 body lines. Its
-header wraps to show the title's whole first line. Any remaining title lines lead the body. They and the notes about
-shortened content count toward the 12. Each file's note stays below that file, and the omitted parts count comes last. A
-command that has no result yet (also when its agent or turn ended without one), failed or was cancelled shows its last
-12 retained lines, with `… N earlier lines` above them, since how it is going or what went wrong is usually at the end.
-A command the user refused never ran, so like every other drawer it shows the first 12, with `… N more lines` below.
-Either control says `line` for one and adds `(shortened)` or `(partial)` for a cut call. Clicking it shows the whole
-retained body, including paths, output and the changed lines of inline edits (R-BGGMT). `Show last 12 lines` in the same
-place above, or `Show first 12 lines` below, returns to the preview. Which end shows follows the call's current state,
-so it changes when an open command succeeds. That is no new output and keeps the reader's row in place (R-Q76YA). Both
-toggles count as folds for selection and copying (R-NZ6AQ).
+A thought starts folded from its first chunk to a dim preview of its first line with visible text, with its line count.
+A folded thought, call or group takes one line at every pane width, cut with `…` if needed. A work group's header stays
+one line when it is open. Shorten long paths in a folded tool title first (R-Z6HX9). Every open drawer initially shows
+up to 12 body lines. Its header wraps to show the title's whole first line. Any remaining title lines lead the body.
+They and the notes about shortened content count toward the 12. Each file's note stays below that file, and the omitted
+parts count comes last. A command that has no result yet (also when its agent or turn ended without one), failed or was
+cancelled shows its last 12 retained lines, with `… N earlier lines` above them, since how it is going or what went
+wrong is usually at the end. A command the user refused never ran, so like every other drawer it shows the first 12,
+with `… N more lines` below. Either control says `line` for one and adds `(shortened)` or `(partial)` for a cut call.
+Clicking it shows the whole retained body, including paths, output and the changed lines of inline edits (R-BGGMT).
+`Show last 12 lines` in the same place above, or `Show first 12 lines` below, returns to the preview. Which end shows
+follows the call's current state, so it changes when an open command succeeds. That is no new output and keeps the
+reader's row in place (R-Q76YA). Both toggles count as folds for selection and copying (R-NZ6AQ).
+
+An open tool drawer with nothing visible in it says `No details to show yet` while the call can still report,
+`No details to show` once it has finished, and `No details received` when the agent ended, the connection was lost, a
+restart separated its run or output was lost before a finish. That wording doesn't claim the tool produced nothing,
+since Codex results leave out images and child messages (R-ZE9PQ) and older builds left out parts without counting them.
+Empty tool calls still open, since opening shows a cut title whole and turns its links on (R-Z6HX9).
 
 A recording starts folded to its line. The `sending…` and queued rows name a prompt as R-MQKCY says and don't open. Take
 the file name from the last component of its host path in every state. Only a local copy keeps the original chip name
@@ -997,16 +1007,16 @@ qualifier alone. Omit the separate line below the editor and its 17 px allowance
 keep the full status, the confirmed settings during work and the explanation of an idle pick's lifetime (R-51AQN).
 Escape and direction-isolate host text throughout (R-67S0N).
 
-Choose the strip's shape by the pane's width, never by the transcript's, which changes with its scrollbar. Only when
-prompts are queued, set aside room for `N queued` first. When something has to give way, take the spacing first, then
-set the count in the app's small text. Cut the pill before cutting any values, the longest first and none to less than
-its label's width. If the qualifier still won't fit, omit it. Keep all labels whole, Permissions and the queued count in
-place. Fit even at 320 px and maximum text size in one row or with labels above values. When tight in a stacked strip,
-move the logo above the name. After the existing cuts omit the logo, then ellipsize the name, omitting its segment if no
-recognizable prefix fits. Keep the known name accessible in full. The editor's and the form's height budgets count the
-strip as it is drawn. In a pane too short for all of it the padding goes before a line of the draft or an answer does,
-and values under their labels, with any queued count beside them, take at most the size of the compact controls, like
-the pinned warnings (R-Q52B9). A tick never changes the strip's height.
+Choose the strip's shape by the pane's width, never by the transcript's. Only when prompts are queued, set aside room
+for `N queued` first. When something has to give way, take the spacing first, then set the count in the app's small
+text. Cut the pill before cutting any values, the longest first and none to less than its label's width. If the
+qualifier still won't fit, omit it. Keep all labels whole, Permissions and the queued count in place. Fit even at 320 px
+and maximum text size in one row or with labels above values. When tight in a stacked strip, move the logo above the
+name. After the existing cuts omit the logo, then ellipsize the name, omitting its segment if no recognizable prefix
+fits. Keep the known name accessible in full. The editor's and the form's height budgets count the strip as it is drawn.
+In a pane too short for all of it the padding goes before a line of the draft or an answer does, and values under their
+labels, with any queued count beside them, take at most the size of the compact controls, like the pinned warnings
+(R-Q52B9). A tick never changes the strip's height.
 
 Fit the strip without context first. In the rule left over, align the reading (R-3VV6W) to the right edge or, when
 prompts are queued, one cell clear of `N queued`. Measure `Context 100%` at the strip's value size, including gaps and
@@ -1032,6 +1042,8 @@ sent and what was skipped, and for a form nobody answered only its message.
 
 enforced_by: test:tests/work.rs::a_running_command_previews_the_latest_output_until_it_succeeds,
 test:tests.rs::a_lost_connection_names_the_current_way_forward,
+test:transcript.rs::empty_tool_drawers_say_whether_details_can_still_arrive,
+test:transcript.rs::thought_markup_starts_at_the_first_visible_line,
 test:tests/slash_menu.rs::a_full_strip_leaves_the_menus_keys_visible,
 test:transcript.rs::failed_and_cancelled_commands_preview_the_end_unless_refused,
 test:transcript.rs::a_command_finishing_keeps_the_body_as_the_toggle_changes_ends,

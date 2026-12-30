@@ -670,7 +670,8 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
   requests with unusable choices (R-2G0T3) and accepted format 11 switches awaiting confirmation (R-AE47K) settle.
   Reserve 20 messages per Codex step. Split long text appends at the event bound. A replacement or withdrawal always
   fits one event. Bound the Codex decision and worker records independently of the transcript. Keep up to 64 surfaced
-  and 64 candidate MCP failures.
+  and 64 candidate MCP failures. Count ACP content parts Farhelm can't read or show in `omitted_parts`, except parts
+  dropped because the stream can't carry their paths. Omit whole-call totals if any diff is unreadable.
 
 **What the user does reaches the agent once**
 
@@ -1294,16 +1295,18 @@ conversation switch. Still send withdrawals for earlier answers (R-ZE9PQ).
 A tool call event is measured as the whole encoded event. Paths, labels and escaped text count toward the bound. If a
 readable tool event still exceeds the byte limit after its text is shortened, keep the paths that fit and at most 64 of
 the parts that fit. An older checkpoint can already hold the full list the stream allows (R-77XBE). Parts left out, then
-or when the agent's own content was first held to 64, are counted in `omitted_parts` (R-BGGMT). Paths left out are
-counted in a text part at the end of the body. A part whose path the stream can't carry is left out uncounted. A call
-restored without `diff_totals` never gets them from what is left of it. If an older build's text at the end of its body
-counts parts left out, a restore moves that number to `omitted_parts`. An older checkpoint's text about a cut diff
-(R-BGGMT) stays last, uses up none of the 64 and never counts as left out. An update that carries no body says nothing:
-its paths are cut without a count, since a body added to hold one would replace what the call's drawer shows. That cut
-is made before the event is kept or shown. A new body on an update or finish supersedes the previous update's body for
-the same call, even across updates to other calls. Keep independent title and location changes in their original order.
-Removing a superseded body does not count as trimming. A restore fits the retained events again, whichever build wrote
-them.
+or when the agent's own content was first held to 64, are counted in `omitted_parts` (R-BGGMT). So are parts of an ACP
+call's content that Farhelm can't read or show, such as an image, a terminal or a malformed diff. A call with an
+unreadable diff gets no totals, since they couldn't cover it. Permission requests with such content are still cancelled
+whole (R-2G0T3). Paths left out are counted in a text part at the end of the body. A part whose path the stream can't
+carry is left out uncounted. A call restored without `diff_totals` never gets them from what is left of it. If an older
+build's text at the end of its body counts parts left out, a restore moves that number to `omitted_parts`. An older
+checkpoint's text about a cut diff (R-BGGMT) stays last, uses up none of the 64 and never counts as left out. An update
+that carries no body says nothing: its paths are cut without a count, since a body added to hold one would replace what
+the call's drawer shows. That cut is made before the event is kept or shown. A new body on an update or finish
+supersedes the previous update's body for the same call, even across updates to other calls. Keep independent title and
+location changes in their original order. Removing a superseded body does not count as trimming. A restore fits the
+retained events again, whichever build wrote them.
 
 Count the lines in a supplied patch before shortening it (R-BGGMT). Keep the operation, paths including any move
 destination, and proposed, applied or failed status. Mark a shortened patch as truncated outside its text. A cut marker
@@ -1367,6 +1370,9 @@ holds its stdin keeps its last status (Running, say) until that input closes or 
 gap). After a flood that can be many warnings, and the transcript's bound may push older history out for them.
 
 enforced_by: test:codex/requests/tests.rs::the_grant_has_its_own_byte_bound,
+test:acp/tests.rs::unshown_tool_parts_preserve_only_known_diff_totals,
+test:acp/tests.rs::an_edit_with_an_overlong_path_still_counts_toward_the_total,
+test:transcript.rs::an_uncounted_diff_stays_uncounted_through_the_event_bound,
 test:codex/requests/tests.rs::overflow_preserves_every_earlier_wait,
 test:transcript.rs::a_replacement_rewrites_only_its_item,
 test:transcript.rs::an_oversized_replacement_stays_one_revision,

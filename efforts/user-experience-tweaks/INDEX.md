@@ -6,7 +6,7 @@
 - [Agent setup and restart](#agent-setup-and-restart) (5)
 - [Checkouts and trash](#checkouts-and-trash) (6)
 - [Containers and sandboxes](#containers-and-sandboxes) (16)
-- [Conversations and agent activity](#conversations-and-agent-activity) (15)
+- [Conversations and agent activity](#conversations-and-agent-activity) (11)
 - [Credentials and sign-in](#credentials-and-sign-in) (2)
 - [Dictation](#dictation) (1)
 - [Files and attachments](#files-and-attachments) (3)
@@ -180,21 +180,6 @@
 - [`conversation-cannot-be-searched.md`](conversation-cannot-be-searched.md) — Ctrl+F or Cmd+F does nothing in a
   directly integrated agent's conversation and nothing else searches it, so finding an earlier command or answer means
   scrolling through everything.
-
-- [`heading-levels-look-alike.md`](heading-levels-look-alike.md) — Every heading in an agent's reply is drawn in the
-  same weight and color with its `#` marks removed, so in a long structured answer a section can't be told from its
-  subsections.
-
-- [`earlier-history-gone-without-reason.md`](earlier-history-gone-without-reason.md) — In a long session the start of
-  the conversation is removed for good behind a dim line, `Earlier transcript not shown`, which gives no reason and
-  reads as if the text could still be opened.
-
-- [`thought-preview-blank-or-raw.md`](thought-preview-blank-or-raw.md) — A folded thought that begins with a blank line
-  shows as an empty `thinking: `, and one that begins with a Markdown title shows its raw asterisks.
-
-- [`empty-tool-drawer-says-nothing.md`](empty-tool-drawer-says-nothing.md) — Opening a tool call that has no output, or
-  whose output is an image, only flips its arrow, so the user can't tell an empty result from a broken click or from
-  output Farhelm left out.
 
 - [`reads-group-repeats-its-heading.md`](reads-group-repeats-its-heading.md) — When the agent only read or searched,
   opening the work row `2 reads` shows a second closed row with the same words, so the first click seems to do nothing.

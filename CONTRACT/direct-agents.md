@@ -144,10 +144,11 @@ session-creation and agent-cli-launch parts cover launching them. Their alerts a
   usual stop behavior in an empty editor unless a blocking form waits.
 - R-Z6HX9: Replies render as styled monospace markdown with clickable web links and file paths (never touching a visible
   escape, R-TVR0D), subject to destination disclosure (R-99F5K) and Mac Cmd-click tunneling (R-EAST9), whatever the
-  terminals' web link choice. Of labels that differ from their targets, only qualifying Markdown web labels (R-NFHM0)
-  open directly after full hover disclosure. A valid early click or one whose panel cannot fit reveals just that
-  occurrence's address and never opens it. Right-click offers the same disclosure and eligible routes in a menu. Only
-  Copy link copies the serialized URL independently of visible row text, including with a visible warning when the
+  terminals' web link choice. Style reply heading levels 1 to 3 distinctly and levels 4 to 6 alike. Thoughts style only
+  emphasis and inline code (detail). Of labels that differ from their targets, only qualifying Markdown web labels
+  (R-NFHM0) open directly after full hover disclosure. A valid early click or one whose panel cannot fit reveals just
+  that occurrence's address and never opens it. Right-click offers the same disclosure and eligible routes in a menu.
+  Only Copy link copies the serialized URL independently of visible row text, including with a visible warning when the
   destination cannot fit. Other differing labels and shortened paths toggle the full line (the drawer for a tool title),
   leaving qualifying labels alone. Name the full path or target to assistive technology even when closed. A link moved
   under the pointer by a reveal or toggle, or by opening or closing any other drawer, a work group or an inner
@@ -1025,19 +1026,23 @@ A replacement changes the rendered Markdown, row heights and accessible text tog
 replacement or withdrawal retires stale link targets, including a press awaiting release, and selections that could copy
 the old text. The same holds on reattach.
 
-Headings, emphasis, quotes and code blocks are styled within the monospace grid, and web links and file paths are
-clickable. A folded row copies its whole summary line with long paths still shortened, even where the pane's edge cuts
-it. That includes its counts and status in full, also where a narrow pane cuts them or leaves some out (R-F20D9). A work
-group's row always copies its whole summary, also where a narrow pane shows a shorter one, and nothing the group holds.
-An open row copies its content. The gutter and a quote's rule are never copied. While the pane cuts a folded row, its
-counts or its status, or leaves some of them out, its links do nothing. They work once the row is open. An edit marked
-`shortened` or `partial` keeps its links as long as the row itself fits.
+Headings (levels 1 to 3 each their own way and 4 to 6 alike), emphasis, quotes and code blocks are styled within the
+monospace grid, and web links and file paths are clickable. A folded row copies its whole summary line with long paths
+still shortened, even where the pane's edge cuts it. That includes its counts and status in full, also where a narrow
+pane cuts them or leaves some out (R-F20D9). A work group's row always copies its whole summary, also where a narrow
+pane shows a shorter one, and nothing the group holds. An open row copies its content. The gutter and a quote's rule are
+never copied. While the pane cuts a folded row, its counts or its status, or leaves some of them out, its links do
+nothing. They work once the row is open. An edit marked `shortened` or `partial` keeps its links as long as the row
+itself fits.
 
 In a reply, `*word*` and `_word_` give italics at word boundaries. Inside square brackets that start no link, a lone `*`
 or `_` is text, since it is often part of an address or a subscript. Bold and code there still format. A quiet rule
 replaces the leading `>` markers of a block quote, including nested quotes. A simple Markdown link, `[label](target)`,
 shows just its label. If the label is the target itself, it works like the same text printed directly. Other link syntax
 and unfinished links show as written.
+
+Thoughts show bold, italics and inline code the same way, in the folded preview too, except inside a fenced code block,
+whose lines show as written. Their Markdown links show as written.
 
 When a differing label qualifies as a web link (R-NFHM0), show the full browser destination and any warnings beside the
 pointer on hover. Keep just the blue label in the reply. Once the disclosure has appeared in full (R-99F5K), the label
@@ -1091,7 +1096,11 @@ and wraps, and copy a surplus line as one escaped literal line. Selection keeps 
 reply's age. Copy table takes the completed table including headings without reply metadata. Neither includes a
 destination hidden behind a closed label.
 
-enforced_by:
+enforced_by: test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::heading_levels_survive_without_the_markers,
+test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::thought_markup_starts_at_the_first_visible_line,
+test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::thought_fences_keep_code_literal,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::heading_spacing_and_copy_preserve_the_reply_structure,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::thought_selection_keeps_the_fence_and_literal_link,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_table_at_the_start_of_a_reply_copies_without_its_age,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/work.rs::opening_earlier_lines_holds_back_the_link_under_the_pointer,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::markdown_spans_are_drawn_without_markers_and_still_escaped,
