@@ -4,6 +4,10 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## Decisions
 
+- 2026-12-30 (R-PJQMQ) The raw socket failure appeared before the instruction to reopen Farhelm. A plain sentence now
+  explains the missing supervisor and **Last connection error** keeps the original failure below the remedy. Source:
+  plan `host-connection-and-ssh-diagnostics`.
+
 - 2026-12-08 (R-D7QG0): decided that the red host identity token keeps its own shade, distinct from the danger color in
   both themes, settling the open question between I0914.3 (the same value as `--danger`) and the code's distinct values;
   source: resolved on the maintainer's behalf 2026-12-08, at their request, as a question needing no product judgment

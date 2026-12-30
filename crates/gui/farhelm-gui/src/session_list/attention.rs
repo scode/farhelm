@@ -380,6 +380,9 @@ fn phase_problem(
         | HostStateView::Duplicate { .. } => {
             (Some(phase::words(&host.state)), Some(CueReason::Identity))
         }
+        HostStateView::Unreachable { .. } if phase::local_supervisor_stopped(&host.state) => {
+            (Some("Farhelm not running — quit and reopen Farhelm"), None)
+        }
         HostStateView::Unreachable { .. } if phase::remote_supervisor_stopped(&host.state) => (
             Some("Farhelm not running — choose Update from this host's menu in Hosts"),
             None,
@@ -1136,7 +1139,7 @@ fn identity_line(row: &Row, current: Option<&HostText>, palette: &Palette) -> An
         // Keep the reason readable alongside its button even in the narrow sidebar.
         None if row.kind == Kind::Problem
             && (phase::missing_environment(&row.host).is_some()
-                || phase::remote_supervisor_stopped(&row.host.state))
+                || phase::supervisor_stopped(&row.host.state))
             || row.kind == Kind::SignIn(sign_in::Status::Needed)
                 && sign_in::outcome_words(&row.host).is_some() =>
         {

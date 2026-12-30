@@ -107,10 +107,10 @@
 //! A host list never read says "Loading hosts…"; a failed first read says so in red; a failed refresh keeps the rows it
 //! had and says above them that they are the last state read. The panel never invents a host.
 //!
-//! The helm's own machine with no supervisor running reads "Unreachable, retrying" and opens its own row to show the
-//! helm's dial failure as evidence and to tell the user to quit Farhelm and open it again, since the desktop app starts
-//! that machine's supervisor when it opens ([`identity::phase::remedy`]), so it never reads as a phantom unreachable
-//! host (R-8E43S). It offers no install ([`offers`]). The old app also probed the machine for the helm's
+//! The helm's own machine with no supervisor running reads "Farhelm not running" and opens its own row. Reopening
+//! the app starts that supervisor (R-8E43S), so the row gives that instruction first. The socket error stays under
+//! Last connection error when disclosed, ahead of the plain evidence line (R-PJQMQ).
+//! It offers no install ([`offers`]). The old app also probed the machine for the helm's
 //! `farhelm helm setup` handoff; the migration's settings-and-hosts area decided on 2026-11-14 that the row shows the
 //! remedy instead, and no probe is planned.
 
@@ -963,8 +963,9 @@ impl HostsPanel {
     }
 
     /// One host's row (`.host-row`): its header line ending in its menu `toggle` (with the inline status of a run in
-    /// progress under it), then any disclosed connection failure, its details while open, the last refusal of work
-    /// on it (open or not), then a run's steps while open. `twin` finds a host by id for a duplicate's details; `panel`
+    /// progress under it), any missing-machine or local reopen advice, any disclosed connection failure, details
+    /// while open, the last refusal of work on it (open or not), then a run's steps while open.
+    /// `twin` finds a host by id for a duplicate's details; `panel`
     /// is what a run's Collapse folds it in, and `pulse` the running pulse's opacity for this frame.
     fn row<'a>(
         &self,
@@ -1225,7 +1226,7 @@ impl HostsPanel {
                     .child(line),
             )
         });
-        // Keep the failure first. Even when Details is on, lengthy provisioning or tunnel reports shouldn't
+        // Keep the failure ahead of long reports. Even when Details is on, provisioning or tunnel reports shouldn't
         // push the reason the user opened Hosts out of view. A setup opening its own steps doesn't authorize
         // showing an unrelated SSH exchange.
         let failure = host
@@ -1266,13 +1267,16 @@ impl HostsPanel {
                     )
                     .child(detail_line(Kind::Evidence, line, palette))
             });
-        // Show the remedy ahead of even a selected host's saved connection error.
-        // It applies with Details closed too, and Delete stays in the menu (R-08DR0).
-        let missing = phase::missing_environment(host).map(|ui| {
-            let line = HostSentence::new(SharedString::from(format!("host-missing-{id}")))
-                .text(ui.missing_message());
-            detail_line(Kind::Remedy, line, palette)
-        });
+        // These remedies come before even a selected host's saved error and stay visible with Details off.
+        // Waiting won't restore a missing machine or start the local supervisor (R-08DR0, R-PJQMQ).
+        let missing = phase::missing_environment(host)
+            .map(|ui| ui.missing_message())
+            .or_else(|| offers::needs_app_supervisor(host).then(|| phase::LOCAL_REMEDY.to_owned()))
+            .map(|message| {
+                let line = HostSentence::new(SharedString::from(format!("host-missing-{id}")))
+                    .text(message);
+                detail_line(Kind::Remedy, line, palette)
+            });
         let under = (!lines.is_empty()
             || input.refusal.is_some()
             || input.removal.is_some()

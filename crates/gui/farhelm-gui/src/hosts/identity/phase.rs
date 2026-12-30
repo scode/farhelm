@@ -64,6 +64,16 @@ pub(crate) fn remote_supervisor_stopped(state: &HostStateView) -> bool {
     matches!(state, HostStateView::Unreachable { cause, .. } if cause == REMOTE_SUPERVISOR_STOPPED)
 }
 
+/// Reopening the app can start its own supervisor. Only the settled cause warrants that advice.
+pub(crate) fn local_supervisor_stopped(state: &HostStateView) -> bool {
+    matches!(state, HostStateView::Unreachable { cause, .. } if cause == LOCAL_SUPERVISOR_NOT_RUNNING)
+}
+
+/// Neither kind of background probe can start a supervisor. Both need the user's attention.
+pub(crate) fn supervisor_stopped(state: &HostStateView) -> bool {
+    local_supervisor_stopped(state) || remote_supervisor_stopped(state)
+}
+
 /// Keep the connection phase visible without suggesting that a retry can bring the machine back.
 pub(crate) fn host_words(host: &HostView) -> &'static str {
     if matches!(host.state, HostStateView::Unreachable { .. })
@@ -88,9 +98,7 @@ pub(crate) fn words(state: &HostStateView) -> &'static str {
         } => "Waiting for sign-in",
         HostStateView::SignInNeeded => "Sign-in needed",
         HostStateView::Connecting { .. } => "Connecting",
-        HostStateView::Unreachable { .. } if remote_supervisor_stopped(state) => {
-            "Farhelm not running"
-        }
+        HostStateView::Unreachable { .. } if supervisor_stopped(state) => "Farhelm not running",
         HostStateView::Unreachable { .. } => "Unreachable, retrying",
         HostStateView::Connected {
             old_version: true, ..
@@ -158,7 +166,7 @@ pub(crate) enum Tone {
     /// Nothing is wrong and nothing changes by itself (the quiet ink): a suspended sandbox.
     Quiet,
     /// Stays as it is until someone acts (`--danger-strong`): a skew, either identity state, a duplicate, a retired
-    /// entry, a stopped environment, a remote Farhelm that needs starting, a failed delete.
+    /// entry, a stopped environment, a Farhelm that needs starting, a failed delete.
     Attention,
 }
 
@@ -166,7 +174,7 @@ pub(crate) enum Tone {
 /// since it cannot be used until one side is updated.
 pub(crate) fn tone(state: &HostStateView) -> Tone {
     match state {
-        HostStateView::Unreachable { .. } if remote_supervisor_stopped(state) => Tone::Attention,
+        HostStateView::Unreachable { .. } if supervisor_stopped(state) => Tone::Attention,
         HostStateView::Connected {
             newer_version: true,
             ..
@@ -310,7 +318,8 @@ pub(crate) enum Kind {
 /// An environment's details open with its name, recipe, container host and size. On both environment
 /// and ordinary SSH hosts, live tunnel health and one line per mapping precede any credential delivery
 /// warning. Then come the destination behind an alias, the evidence for the phase and the remedy where
-/// waiting will not help. `twin` finds another host by id, since the duplicate lines name the entry that holds the
+/// waiting will not help. Hosts draws the local reopen instruction separately, ahead of the last connection error
+/// (R-PJQMQ). `twin` finds another host by id, since the duplicate lines name the entry that holds the
 /// same machine and advise by its kind, or gives `None` when the registry does not list it. `zone` is the viewer's
 /// time zone, for the times the evidence gives.
 ///
@@ -360,7 +369,8 @@ pub(crate) fn detail_lines<'a>(
 /// line its row's details show ([`detail_lines`]' evidence), or `None` while it is connected, when the card has no
 /// connection section (the old card's `host_state_detail`, shown only while `!is_connected`). The card follows the host
 /// entry, not the run, so a host that reconnects mid-run loses the section at the next push. `twin` finds a duplicate's
-/// other entry, as for the row, and `zone` is the viewer's, for the times the line gives.
+/// other entry, as for the row, and `zone` is the viewer's, for the times the line gives. After the other
+/// entry has gone, include the Retry instruction here too. The card has no separate remedy line.
 pub(crate) fn connection_line<'a>(
     host: &HostView,
     id: impl Into<gpui::ElementId>,
@@ -369,6 +379,11 @@ pub(crate) fn connection_line<'a>(
 ) -> Option<HostSentence> {
     match host.state {
         HostStateView::Connected { .. } => None,
+        HostStateView::Duplicate { twin: other, .. } if twin(other).is_none() => Some(
+            host_evidence(HostSentence::new(id), host, &twin, zone)
+                .text(" ")
+                .text(DUPLICATE_RETRY),
+        ),
         _ => Some(host_evidence(HostSentence::new(id), host, &twin, zone)),
     }
 }
@@ -540,15 +555,9 @@ pub(crate) fn evidence<'a>(
                 None => line.text(lead),
             }
         }
-        // The local row's evidence is the helm's dial failure, as any unreachable host's is, and what to do goes in the
-        // remedy ([`remedy`]). The dial failure is never blank in practice; the fallback only keeps the line honest if
-        // it ever is.
-        HostStateView::Unreachable { cause, last_error } if cause == LOCAL_SUPERVISOR_NOT_RUNNING => {
-            if last_error.trim().is_empty() {
-                line.text("No supervisor is running on this machine")
-            } else {
-                line.host_lines(&pushed(last_error))
-            }
+        // Hosts keeps the socket error under Last connection error. The card needs only the cause (R-PJQMQ).
+        HostStateView::Unreachable { .. } if local_supervisor_stopped(state) => {
+            line.text("No supervisor is running on this machine.")
         }
         HostStateView::Unreachable { last_error, .. } => {
             if last_error.trim().is_empty() {
@@ -622,19 +631,18 @@ pub(crate) fn evidence<'a>(
             )
             .host(&install_id(recorded))
             .text(")."),
-        HostStateView::Duplicate { twin: id, identity } => {
-            let line = match twin(*id) {
-                Some(other) => line
-                    .text("This address points to the same machine as ")
-                    .host(&display_name(other)),
-                None => line.text(format!(
-                    "This address points to the same machine as host {id}"
-                )),
-            };
-            line.text(" (host ID ")
+        HostStateView::Duplicate { twin: id, identity } => match twin(*id) {
+            Some(other) => line
+                .text("This address points to the same machine as ")
+                .host(&display_name(other))
+                .text(" (host ID ")
                 .host(&install_id(identity))
-                .text("), so Farhelm didn't connect it again.")
-        }
+                .text("), so Farhelm didn't connect it again."),
+            None => line
+                .text("Another host had this host ID (")
+                .host(&install_id(identity))
+                .text("), but it has since been removed."),
+        },
         HostStateView::Retired { reason } => {
             if reason.trim().is_empty() {
                 line.text("Farhelm stopped trying to connect to this host.")
@@ -709,11 +717,10 @@ pub(crate) fn fixed_in_settings(host: &HostView) -> bool {
         && HostKind::of(host).edits_destination()
 }
 
-/// The session row's hover help can give the same advice as Hosts without quoting the dial failure.
+/// Hosts shows this before the dial failure. The session card and row hover give the same advice.
 pub(crate) const LOCAL_REMEDY: &str = "Quit and reopen Farhelm to start the local supervisor.";
 
-/// Use the cause to pick the local or remote remedy (R-8E43S, R-NH767).
-/// Keep the helm's diagnosis separate on the evidence line.
+/// Only remedies following the evidence belong here. The local reopen instruction comes first (R-PJQMQ).
 ///
 /// A changed, missing or duplicate identity is worded by the kind of host (R-NEN0F, R-JWFRY, R-DRFP1): only an ordinary
 /// SSH host has a destination to change, a sandbox or container has its own Delete command instead of Remove, and the
@@ -736,9 +743,6 @@ pub(crate) fn remedy<'a>(
             stage: ConnectionStage::WaitingForSignIn,
             ..
         } => Some(line.text("Answer the SSH sign-in prompt to continue.")),
-        HostStateView::Unreachable { cause, .. } if cause == LOCAL_SUPERVISOR_NOT_RUNNING => {
-            Some(line.text(LOCAL_REMEDY))
-        }
         HostStateView::Unreachable { .. }
             if remote_supervisor_stopped(&host.state) && missing_environment(host).is_none() =>
         {
@@ -818,6 +822,9 @@ pub(crate) fn adopting_resets(kind: HostKind) -> String {
     warning
 }
 
+/// Removing the other entry leaves this one waiting for an explicit Retry (R-Y54PP).
+const DUPLICATE_RETRY: &str = "Choose Retry from this host's menu to connect it.";
+
 /// [`remedy`] for an entry of `kind` whose machine another entry, `other`, already holds: which of the two to give up.
 /// `other` is `None` once that entry is no longer listed, and `delete` is the entry's own Delete command, if it has one.
 ///
@@ -832,24 +839,18 @@ fn duplicate_remedy(
     delete: Option<&'static str>,
     other: Option<&HostView>,
 ) -> Option<HostSentence> {
+    let Some(other) = other else {
+        return Some(line.text(DUPLICATE_RETRY));
+    };
     if kind.edits_destination() {
-        return Some(match other {
-            Some(other) if HostKind::of(other).removal_only_forgets() => line
-                .text("Remove ")
+        return Some(if HostKind::of(other).removal_only_forgets() {
+            line.text("Remove ")
                 .host(&display_name(other))
-                .text(" or change this host's SSH destination, then choose Retry."),
-            Some(_) => {
-                line.text("Remove this host, or change its SSH destination and choose Retry.")
-            }
-            None => line.text(
-                "Remove the other host or change this host's SSH destination, then choose Retry.",
-            ),
+                .text(" or change this host's SSH destination, then choose Retry.")
+        } else {
+            line.text("Remove this host, or change its SSH destination and choose Retry.")
         });
     }
-    // With no destination to change, a host whose rival entry is gone needs only another attempt.
-    let Some(other) = other else {
-        return Some(line.text("Choose Retry from this host's menu to connect it."));
-    };
     if HostKind::of(other).removal_only_forgets() {
         let line = line.text("Remove ").host(&display_name(other));
         return Some(match delete {

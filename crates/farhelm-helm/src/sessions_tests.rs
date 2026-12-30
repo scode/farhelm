@@ -13524,12 +13524,12 @@ async fn refusal_text_names_every_non_connected_state() {
                 peer_build: "0.0.2".to_string(),
                 our_protocol: 8,
                 our_build: "0.0.1".to_string(),
-                remediation: "update this helm".to_string(),
+                remediation: "Update Farhelm on this computer.".to_string(),
                 known_manager: None,
                 identity_unexpected: false,
             },
             "uses protocol 9, while this helm uses protocol 8",
-            "8 — update this helm.",
+            "8. Update Farhelm on this computer.",
         ),
         (
             HostState::IdentityMismatch {

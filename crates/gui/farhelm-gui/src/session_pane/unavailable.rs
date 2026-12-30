@@ -171,7 +171,7 @@ pub(crate) struct Notice {
 }
 
 /// Drawing and the pane's animation subscription must agree. A missing machine or stopped
-/// remote Farhelm has no progress to show, even though the helm keeps checking in the background.
+/// supervisor has no progress to show, even though the helm keeps checking in the background.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Indicator {
     Spinner,
@@ -361,14 +361,15 @@ pub(crate) fn notice<'a>(
                     .text(" is being deleted, so this session is unavailable."),
                 Some(evidence(host)),
             ),
-            // Waiting alone won't answer a sign-in question or start a missing supervisor.
-            // Remote probes continue, but Update can bring Farhelm back now (R-08DR0).
-            HostStateView::Unreachable { .. } if phase::remote_supervisor_stopped(&host.state) => {
+            // Waiting won't start a supervisor. The app starts its own on open (R-08DR0).
+            HostStateView::Unreachable { .. } if phase::supervisor_stopped(&host.state) => {
                 indicator = Indicator::Missing;
-                (
-                    explanation.text("Farhelm isn't running on this host. Choose Update from its menu in Hosts to start it."),
-                    Some(evidence(host)),
-                )
+                let advice = if phase::local_supervisor_stopped(&host.state) {
+                    phase::LOCAL_REMEDY
+                } else {
+                    "Farhelm isn't running on this host. Choose Update from its menu in Hosts to start it."
+                };
+                (explanation.text(advice), Some(evidence(host)))
             }
             HostStateView::Connecting { .. } | HostStateView::Unreachable { .. } => (
                 phase::remedy(explanation.clone(), host, &twin).unwrap_or_else(|| {
@@ -737,8 +738,8 @@ impl TryNow {
             return None;
         };
         if !shows_row(row)
-            || !matches!(&host.state, HostStateView::Unreachable { cause, .. }
-                if cause != farhelm_proto::http::LOCAL_SUPERVISOR_NOT_RUNNING)
+            || !matches!(&host.state, HostStateView::Unreachable { .. })
+            || phase::local_supervisor_stopped(&host.state)
             || phase::missing_environment(host).is_some()
             || crate::sign_in::status(host, cx).is_some()
         {

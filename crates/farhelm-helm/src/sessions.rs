@@ -971,8 +971,7 @@ fn refusal_text(
             remediation,
             ..
         } => format!(
-            "{host} uses protocol {peer_protocol}, while this helm uses protocol {our_protocol} — {}.",
-            remediation.trim_end_matches('.')
+            "{host} uses protocol {peer_protocol}, while this helm uses protocol {our_protocol}. {remediation}"
         ),
         // Leave comparison to Hosts. The bounded refusal could hide the
         // only difference between two installation IDs (R-ZTSHZ).

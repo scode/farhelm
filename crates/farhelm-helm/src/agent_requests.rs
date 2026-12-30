@@ -11532,7 +11532,7 @@ mod tests {
         let skewed = refusal().await;
         assert!(
             skewed.contains("\"Build box\" uses protocol")
-                && skewed.contains("update the farhelm binary on Build box"),
+                && skewed.contains(". Build box runs an older version of Farhelm. Choose Update from its menu in Hosts."),
             "{skewed}"
         );
         assert!(!skewed.contains("user@builder"), "{skewed}");

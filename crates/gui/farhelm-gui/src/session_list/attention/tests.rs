@@ -1908,6 +1908,24 @@ fn many_rows_scroll_inside_a_bounded_list(cx: &mut TestAppContext) {
     assert_eq!(test_support::bounds(cx, "host-attention-list"), list);
 }
 
+/// Reopening the app starts the local supervisor. The attention list must point there
+/// even with optional updates dismissed, without adding an amber edge or an Update button.
+#[test]
+fn a_missing_local_supervisor_points_to_reopening_farhelm() {
+    use crate::hosts::tests::{LOCAL_DIAL_FAILURE, local_down};
+
+    let local = host(1, "local", local_down(LOCAL_DIAL_FAILURE));
+    let status = idle();
+    let rows = classify([(&local, &status)], true);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].kind, Kind::Problem);
+    assert!(rows[0].cue.is_none() && !rows[0].warnings.any());
+    assert_eq!(
+        rows[0].words,
+        "Farhelm not running — quit and reopen Farhelm"
+    );
+}
+
 /// A reboot can leave a remote Mac waiting for someone to choose Update. That's a
 /// problem with Details, even with reminders dismissed. It doesn't warrant a version badge
 /// or an amber edge. Confirmed absence still wins if the two signals occur together.
@@ -1941,14 +1959,15 @@ fn a_stopped_remote_supervisor_points_to_update_without_an_update_row() {
     );
 }
 
-/// The menu location comes last. Check the whole phrase fits beside Details at
-/// minimum width, where a single truncated line would hide how to recover.
+/// The action comes last. Check both instructions fit beside Details at minimum width,
+/// where a single truncated line would hide how to recover.
 #[test]
 fn stopped_host_advice_wraps_beside_details() {
     use farhelm_proto::ui_channel::SIDEBAR_WIDTH_RANGE;
 
     crate::launcher::view_tests::with_real_text_system(|cx| {
-        let host = remote(2, "build", crate::hosts::tests::remote_down());
+        let local = host(1, "local", crate::hosts::tests::local_down("refused"));
+        let remote = remote(2, "build", crate::hosts::tests::remote_down());
         let (mut fake, cx) = open_main(
             cx,
             vec![
@@ -1958,7 +1977,7 @@ fn stopped_host_advice_wraps_beside_details() {
                     welcome_seen: Some(true),
                     ..Preferences::default()
                 }),
-                hosts(&[host]),
+                hosts(&[local, remote]),
             ],
         );
         cx.simulate_resize(size(px(900.), px(700.)));
@@ -1970,15 +1989,23 @@ fn stopped_host_advice_wraps_beside_details() {
             bounds("sidebar").size.width,
             px(*SIDEBAR_WIDTH_RANGE.start() as f32)
         );
-        let words = "Farhelm not running — choose Update from this host's menu in Hosts";
-        let advice = texts_within(&nodes, "host-attention-open-2")
-            .into_iter()
-            .find(|line| line.text.as_ref() == words)
-            .expect("the full advice");
-        assert!(advice.bounds.size.height > px(24.));
-        assert_eq!(advice.visible_bounds, advice.bounds);
-        assert!(advice.bounds.right() <= bounds("host-attention-details-2").left());
-        assert!(node(&nodes, "host-attention-update-2").is_none());
+        for (id, words) in [
+            (1, "Farhelm not running — quit and reopen Farhelm"),
+            (
+                2,
+                "Farhelm not running — choose Update from this host's menu in Hosts",
+            ),
+        ] {
+            let advice = texts_within(&nodes, &format!("host-attention-open-{id}"))
+                .into_iter()
+                .find(|line| line.text.as_ref() == words)
+                .expect("the full advice");
+            assert!(advice.bounds.size.height > px(24.));
+            assert_eq!(advice.visible_bounds, advice.bounds);
+            let details = node(&nodes, &format!("host-attention-details-{id}")).unwrap();
+            assert!(advice.bounds.right() <= details.bounds.left());
+            assert!(node(&nodes, &format!("host-attention-update-{id}")).is_none());
+        }
         assert!(node(&nodes, "host-attention-always-update").is_none());
     });
 }

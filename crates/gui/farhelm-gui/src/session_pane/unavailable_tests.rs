@@ -1311,11 +1311,11 @@ fn a_late_try_now_refusal_points_to_hosts(cx: &mut TestAppContext) {
     assert!(words.ends_with("Open Hosts for details."), "{words}");
 }
 
-/// A nudge won't start the local supervisor and could interrupt an SSH
-/// question that arrived before the host phase changed.
+/// A nudge won't start the local supervisor, so show neither Try now nor a spinner there.
+/// Also keep Try now away from an SSH question that arrived before the host phase changed.
 #[gpui::test]
 fn try_now_leaves_local_and_sign_in_remedies_alone(cx: &mut TestAppContext) {
-    let (main, _) = open(
+    let (main, pane) = open(
         cx,
         fleet(
             &[a(true)],
@@ -1326,6 +1326,7 @@ fn try_now_leaves_local_and_sign_in_remedies_alone(cx: &mut TestAppContext) {
         label_of(main.cx, HEADING_ID).as_deref(),
         Some("Session unavailable — local supervisor not running")
     );
+    assert!(!main.cx.update(|_, cx| pane.read(cx).spinner.is_some()));
     assert!(!drawn(main.cx, TRY_NOW_ID));
 
     let mut app = cx.new_app();
@@ -1677,9 +1678,9 @@ fn the_card_names_the_provider_asked_to_change_the_host() {
 /// evidence the Hosts panel shows for the host. The cases began as the old card's (`hosts.rs`'s `stale_session_notice`
 /// at the reference commit); its words aren't kept where they claimed more than is known. Specified: an unreachable
 /// host that is not answering, the local host with no supervisor (its remedy, to reopen the Farhelm app, as the
-/// explanation and the helm's dial failure as the diagnostics), a host being connected to, a version skew (the helm's
-/// remedy verbatim), a duplicate (naming its twin), a connected host whose listing is catching up, a suspended,
-/// suspending and stopped environment, an unread host list, one not read yet, and a removed host, each with its
+/// explanation and a plain cause in place of the socket error), a host being connected to, a version skew (the helm's
+/// remedy verbatim), a duplicate before and after its twin is removed, a connected host whose listing is catching up,
+/// a suspended, suspending and stopped environment, an unread host list, one not read yet, and a removed host, each with its
 /// heading, explanation and diagnostics. [`the_card_words_the_remaining_host_states`] has the identity, ownership and
 /// stopped-connection states, and [`a_standalone_sandbox_being_deleted_says_so`] a deletion.
 #[test]
@@ -1701,7 +1702,7 @@ fn the_cards_words_name_the_cause_the_remedy_and_the_evidence() {
         (
             "Session unavailable — local supervisor not running".to_owned(),
             "Quit and reopen Farhelm to start the local supervisor.".to_owned(),
-            Some(format!("buildbox: {LOCAL_DIAL_FAILURE}")),
+            Some("buildbox: No supervisor is running on this machine.".to_owned()),
         )
     );
     let connecting = HostStateView::Connecting {
@@ -1722,14 +1723,16 @@ fn the_cards_words_name_the_cause_the_remedy_and_the_evidence() {
         peer_build: "0.39.0".into(),
         our_protocol: 8,
         our_build: "0.40.0".into(),
-        remediation: "Update the host to this helm's build".into(),
+        remediation:
+            "buildbox runs an older version of Farhelm. Choose Update from its menu in Hosts."
+                .into(),
         other_manager: None,
     };
     assert_eq!(
         words_for(skew),
         (
             "Session unavailable — host needs update".to_owned(),
-            "Update the host to this helm's build".to_owned(),
+            "buildbox runs an older version of Farhelm. Choose Update from its menu in Hosts.".to_owned(),
             Some(
                 "buildbox: Host runs Farhelm 0.39.0 (protocol 7), but this helm runs Farhelm 0.40.0 (protocol 8)."
                     .to_owned()
@@ -1741,7 +1744,7 @@ fn the_cards_words_name_the_cause_the_remedy_and_the_evidence() {
         identity: "install-1".into(),
     };
     assert_eq!(
-        words_for(duplicate),
+        words_for(duplicate.clone()),
         (
             "Session unavailable — duplicate host".to_owned(),
             "Remove other-box or change this host's SSH destination, then choose Retry.".to_owned(),
@@ -1749,6 +1752,15 @@ fn the_cards_words_name_the_cause_the_remedy_and_the_evidence() {
                 "buildbox: This address points to the same machine as other-box (host ID install-1), so Farhelm didn't connect it again."
                     .to_owned()
             ),
+        )
+    );
+    let after_removal = known(duplicate);
+    assert_eq!(
+        lines(&notice("buildbox", &SessionStatus::Running, HostLookup::Known(&after_removal), None, |_| None)),
+        (
+            "Session unavailable — duplicate host".to_owned(),
+            "Choose Retry from this host's menu to connect it.".to_owned(),
+            Some("buildbox: Another host had this host ID (install-1), but it has since been removed.".to_owned()),
         )
     );
     assert_eq!(
