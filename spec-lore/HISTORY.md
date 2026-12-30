@@ -56,6 +56,12 @@ where a later entry describes one of those decisions at more length, it repeats 
 
 ## Maintainer-confirmed decisions
 
+- 2026-12-28 (R-ANJE2, R-035YF, R-WZ1M0, R-0QJFB, R-EM332) The `claude-conversation` plan keeps the start hook for
+  terminal Claude. Claude (Farhelm) needs a freshly rendered system prompt on resume so Restart can remove a previously
+  enabled instruction. Clearing the conversation keeps the running session's instructions. Settings lists Claude
+  (Farhelm) only when the launcher offers it. Its startup warnings go to the Agent tab because the agent has no
+  terminal.
+
 - 2026-12-29 (R-THAAP): the maintainer chose to pin Save as template's refusals and saving status in the launcher's
   messages area below the footer. At the default window size the old line at the end of the checklist was out of view
   after Enter in the name field. Source: planning question save-panel-refusal-placement of template-dialog-polish.
