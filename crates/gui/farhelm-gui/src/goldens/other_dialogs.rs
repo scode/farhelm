@@ -181,7 +181,7 @@ pub(super) fn notices_announcements_refused_setup(
     cx: &mut App,
 ) {
     let notice = serde_json::json!({
-        "id": 1, "host": null, "raised_at": 1, "read": false, "resolved": false,
+        "id": 1, "host": null, "raised_at": TEST_NOW - 3 * 60, "read": false, "resolved": false,
         "content": { "kind": "new_announcement" }
     });
     rail_notices_scene(state, &[notice], false, cx);

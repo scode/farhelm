@@ -892,6 +892,13 @@ pub(super) fn start(
                 .map(|target| (target.installation().host, submission.host.clone())),
             key: key.clone(),
             source: request.source(),
+            delete_labels: match request {
+                Request::Replace { .. } => session_list::delete_notice::Labels::for_launcher(
+                    form.source_title(cx),
+                    form.chosen_host(cx),
+                ),
+                _ => Default::default(),
+            },
             work: request.work(),
             target: submission.target,
             checkout_path: request.checkout_path().map(str::to_owned),
@@ -1175,6 +1182,8 @@ struct Sent {
     lookup_blocked: bool,
     key: OpKey,
     source: Option<String>,
+    /// Replace with can give the replacement a different name. The cleanup notice belongs to the source.
+    delete_labels: session_list::delete_notice::Labels,
     work: Work,
     /// A new environment has no host yet. A host's refusal can authorize dispatch only for this original target.
     target: Option<YoloTarget>,
@@ -1248,6 +1257,7 @@ fn settle(
         lookup_blocked,
         key,
         source,
+        delete_labels,
         work,
         target,
         checkout_path,
@@ -1298,7 +1308,7 @@ fn settle(
                         outcome: settled.outcome.clone(),
                         user_moved_on,
                     };
-                    replace::settle(&source, &settled, cx);
+                    replace::settle(&source, delete_labels, &settled, cx);
                 }
                 Some(source) => {
                     crate::session_pane::card::restart_finished(&source, body.as_ref(), cx)

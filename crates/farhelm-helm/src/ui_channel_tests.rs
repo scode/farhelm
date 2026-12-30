@@ -1448,6 +1448,7 @@ async fn rename_notice(h: &rest_harness::Harness, reason: &str) -> String {
                 && let NoticeContent::LateDelete {
                     detail,
                     problem: Some(problem),
+                    ..
                 } = notice.content
                 && detail.contains(reason)
             {

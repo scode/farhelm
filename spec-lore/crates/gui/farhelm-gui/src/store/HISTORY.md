@@ -63,3 +63,5 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   input, so their uncertain outcomes joined the list. Source: plan `prompt-setting-help`.
 - 2026-12-29 (R-H800G): a filter can hide a chat before the user starts a clear. The outbox may keep the host ID so a
   takeover still reaches that chat. See plan `host-takeover-mid-clear-hold`.
+- 2026-12-30 (R-H800G): the Delete notice band names a session that is already gone, so it may keep the title and host
+  name from when the request was sent. Source: plan rail-notices-and-checkout-trash.

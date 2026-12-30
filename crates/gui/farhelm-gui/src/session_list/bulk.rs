@@ -765,12 +765,19 @@ impl Target {
         window: AnyWindowHandle,
         cx: &mut App,
     ) -> Result<(), NotStarted> {
+        // Use the latest names at this row's turn. The question's title is still available
+        // if a filter has since hidden the row.
+        let source = || super::delete_notice::Source {
+            host: self.host,
+            title: self.title.clone(),
+        };
         match (self.guard, &self.environment) {
             (Guard::Stop(guard), _) => stop::start(&self.key, guard, |cx| then(false, cx), cx),
             // Neither an ordinary nor an environment Delete can offer wider consent from a batch.
             (Guard::Delete(guard), environment) => {
                 let frozen = delete::Frozen {
                     key: self.key.clone(),
+                    source: source(),
                     guard,
                     environment: environment.clone(),
                     warning: None,
@@ -785,9 +792,15 @@ impl Target {
                 How::Restart { stop_if_running } => {
                     restart::start(&self.key, stop_if_running, true, |cx| then(false, cx), cx)
                 }
-                How::Replace(guard) => {
-                    replace::start(&self.key, guard, mark, window, |cx| then(false, cx), cx)
-                }
+                How::Replace(guard) => replace::start(
+                    &self.key,
+                    super::delete_notice::Labels::capture(&self.key, Some(&source()), cx),
+                    guard,
+                    mark,
+                    window,
+                    |cx| then(false, cx),
+                    cx,
+                ),
             },
         }
     }

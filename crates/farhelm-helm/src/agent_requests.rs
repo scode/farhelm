@@ -3197,7 +3197,7 @@ async fn agent_delete(
     };
     approved(state, origin, asking, target.host == origin.host, action).await?;
     let connection = client.connection_id();
-    let outcome = match scope {
+    let mut outcome = match scope {
         AgentScope::Fleet => {
             crate::sessions::do_delete_session(
                 state,
@@ -3227,9 +3227,23 @@ async fn agent_delete(
         }
     })?;
     // The agent may never relay the warning. Save it for the user, but keep
-    // the bell ID local to the helm and app.
+    // the bell ID and structured paths local to the helm and app. Take paths
+    // even when a supervisor sends them without a warning (R-CJASV).
+    let paths = std::mem::take(&mut outcome.notice_paths);
     if let Some(detail) = outcome.notice.clone() {
-        crate::notices::persist_cleanup_notice(state, target.clone(), detail).await;
+        let title = if shown.title.is_empty() {
+            target.session_id.clone()
+        } else {
+            shown.title.clone()
+        };
+        crate::notices::persist_cleanup_notice(
+            state,
+            target.clone(),
+            detail,
+            title,
+            crate::notices::clean_notice_paths(paths),
+        )
+        .await;
     }
     Ok(AgentReply::Deleted { outcome })
 }
@@ -9462,6 +9476,7 @@ mod tests {
             assert!(refuse_if_agent_request_in_flight);
             writer
                 .write_control(&ControlMsg::SessionDeleted {
+                    notice_paths: vec!["/work/target".into()],
                     req_id,
                     notice: Some("checkout preserved; inspect it before removing it".into()),
                     archived: false,
@@ -9558,11 +9573,12 @@ mod tests {
                         outcome: farhelm_proto::SessionDeleteOutcome {
                             notice: Some(_),
                             notice_id: None,
+                            ref notice_paths,
                             archived: false,
                             ..
                         }
                     }
-                }
+                } if notice_paths.is_empty()
             ),
             "{outcome:?}"
         );
@@ -9570,6 +9586,8 @@ mod tests {
             &h,
             local,
             "checkout preserved; inspect it before removing it",
+            "Live shell title",
+            &["/work/target"],
         )
         .await;
         assert!(
@@ -9584,15 +9602,22 @@ mod tests {
     /// (a leftover checkout or an unconfirmed container stop): the agent's reply
     /// is not the only place it lands, since the asking agent may never pass it
     /// on to the user.
-    async fn assert_late_delete_notice(h: &Harness, host: HostId, detail: &str) {
+    async fn assert_late_delete_notice(
+        h: &Harness,
+        host: HostId,
+        detail: &str,
+        expected_title: &str,
+        expected_paths: &[&str],
+    ) {
         let notices = h.store.notices().await.unwrap().notices;
         assert!(
             notices.iter().any(|notice| notice.host == Some(host)
-                && notice.content
-                    == crate::notices::NoticeContent::LateDelete {
-                        detail: detail.into(),
+                && matches!(&notice.content, crate::notices::NoticeContent::LateDelete {
+                        detail: saved,
                         problem: None,
-                    }),
+                        session_title: Some(title),
+                        paths,
+                    } if saved == detail && title == expected_title && paths == expected_paths)),
             "{notices:?}"
         );
     }
@@ -9684,6 +9709,7 @@ mod tests {
                 if !lost {
                     writer
                         .write_control(&ControlMsg::SessionDeleted {
+                            notice_paths: Vec::new(),
                             req_id,
                             notice: None,
                             archived: true,
@@ -19027,6 +19053,7 @@ mod tests {
                         // reports it, so an agent Delete's notice can be
                         // followed to the bell.
                         ControlMsg::SessionDeleted {
+                            notice_paths: Vec::new(),
                             req_id,
                             notice: Some(format!(
                                 "checkout left at /work/{session_id}; inspect it before removing it"
@@ -19438,7 +19465,7 @@ mod tests {
             // agent does with it, the user's notices bell.
             let left = "checkout left at /work/sibling; inspect it before removing it";
             assert_eq!(outcome.notice.as_deref(), Some(left), "{provider:?}");
-            assert_late_delete_notice(&h, owned, left).await;
+            assert_late_delete_notice(&h, owned, left, "sibling", &[]).await;
             assert_eq!(
                 *seen.lock().unwrap(),
                 [
@@ -20409,6 +20436,7 @@ mod tests {
 
             supervisor
                 .send(&ControlMsg::SessionDeleted {
+                    notice_paths: Vec::new(),
                     req_id,
                     archived: false,
                     notice: None,
@@ -22581,6 +22609,7 @@ mod tests {
                         session: target.clone(),
                     },
                     ControlMsg::DeleteSession { req_id, .. } => ControlMsg::SessionDeleted {
+                        notice_paths: Vec::new(),
                         req_id,
                         notice: None,
                         archived: true,
@@ -23821,16 +23850,19 @@ mod tests {
                     arrivals.notify_one();
                     let reply = match answer {
                         Answer::Deleted(remaining) => ControlMsg::SessionDeletedOrSealed {
+                            notice_paths: Vec::new(),
                             req_id,
                             outcome: farhelm_proto::SealOutcome::Deleted { remaining },
                             notice: None,
                         },
                         Answer::DeletedWithNotice(detail) => ControlMsg::SessionDeletedOrSealed {
+                            notice_paths: Vec::new(),
                             req_id,
                             outcome: farhelm_proto::SealOutcome::Deleted { remaining: 1 },
                             notice: Some(detail.into()),
                         },
                         Answer::Sealed => ControlMsg::SessionDeletedOrSealed {
+                            notice_paths: Vec::new(),
                             req_id,
                             outcome: farhelm_proto::SealOutcome::Sealed,
                             notice: None,
@@ -24737,6 +24769,7 @@ mod tests {
                                         farhelm_proto::notices::NoticeContent::LateDelete {
                                             detail,
                                             problem: None,
+                                            ..
                                         } if detail == CHECKOUT_NOTICE)
                             })
                         },
@@ -24920,11 +24953,9 @@ mod tests {
                     || async {
                         let notices = h.store.notices().await.unwrap().notices;
                         notices.into_iter().find_map(|notice| match notice.content {
-                            NoticeContent::LateDelete { detail, problem }
-                                if notice.host == Some(owned) =>
-                            {
-                                Some((detail, problem))
-                            }
+                            NoticeContent::LateDelete {
+                                detail, problem, ..
+                            } if notice.host == Some(owned) => Some((detail, problem)),
                             _ => None,
                         })
                     },

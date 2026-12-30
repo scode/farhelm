@@ -15,8 +15,8 @@
 //! - **Read from the store, every frame.** The bell and the panel draw the helm's pushed notices ([`Notice`], the
 //!   `Notices` collection) straight from the store, with no notice-center step (the migration's orchestrator decided
 //!   that on 2026-11-14). A notice is unread while the helm says it is unread and it is unresolved; a resolved notice is
-//!   quiet whether or not anyone opened the panel. What the open panel keeps of its own is only what its close and its
-//!   Clear resolved need: the ids the last frame drew ([`NoticesPanel`]).
+//!   quiet whether or not anyone opened the panel. The panel keeps the ids the last frame drew for Close and
+//!   Clear resolved. One clock refreshes all its ages between pushes.
 //! - **The panel is a popover beside the bell.** It opens through the layer manager with the mark the click took, 360
 //!   pixels wide, newest first, in the row menus' surface with their header. Focus starts on the panel itself; Tab
 //!   walks its entries ([`entries_stop`], which the scroll keys then scroll) and its controls as if they stood right
@@ -42,7 +42,8 @@
 //!   path. The Announcements dialog names the bell, which gets focus back when it closes only if the bell held focus
 //!   before the panel opened (R-DK175).
 //! - **Late session problems and cleanup notices** share [`late_entry`] (R-068V0, R-BBMQG). A whole-environment
-//!   Delete has no session line, even when the request came from one session's menu.
+//!   Delete has no session line, even when the request came from one session's menu. [`cleanup_paths`] shows
+//!   the folders recorded at deletion, independent of what Trash lists now.
 //!
 //! Host names, session titles, checkout names, paths, repositories and reasons are host text, drawn through the host-text
 //! element.
@@ -62,18 +63,19 @@ use gpui::{
 use serde_json::json;
 
 use crate::assets::Icon;
-use crate::components::{Button, HoverHelp, MenuHeader, Role, Tier, rail_entry};
+use crate::components::{Button, HoverHelp, MenuHeader, Role, Tier, copy_button, rail_entry};
 use crate::focus::{Mark, ReturnTo};
 use crate::host_text::{self, HostSentence, HostText, Line};
 use crate::hosts::identity;
 use crate::layers::{self, Anchor, LayerId, Popover};
 use crate::local_time::{self, Zone};
-use crate::notices_bell::{entries_stop, entry_frame, hairline, list_panel};
+use crate::notices_bell::{age_mark, entries_stop, entry_frame, hairline, list_panel};
+use crate::session_list::age;
 use crate::session_list::host_rail::expansion::Expansion;
 use crate::theme::{self, Palette, Token};
 use crate::trash::listing::{RETRYING_HELP, RetryState};
 use crate::trash::{TrashButton, listing};
-use crate::{operations, session};
+use crate::{operations, session, ticker};
 
 #[cfg(test)]
 mod tests;
@@ -374,8 +376,8 @@ impl Render for NoticesButton {
 
 // ---- The panel -----------------------------------------------------------------------------------------------------
 
-/// The open panel: drawn from the store and the Trash every frame; what it keeps is only what its close and Clear
-/// resolved need.
+/// The open panel draws from the store and Trash each frame. It remembers which
+/// notices it drew so Close and Clear resolved don't act on unseen arrivals.
 struct NoticesPanel {
     /// The bell that opened it, which closes it before opening another layer.
     button: WeakEntity<NoticesButton>,
@@ -396,6 +398,8 @@ struct NoticesPanel {
     refusal: Option<HostText>,
     /// This panel's Open Announcements refusal. A press clears it, and replies update it in command order.
     announcement_refusal: Option<HostText>,
+    /// Only the open panel needs the ages to advance. The bell outlives it.
+    _clock: ticker::Clock,
     /// Sends the read mark when the view is released, which is when the panel closes.
     _mark_on_close: Subscription,
 }
@@ -418,6 +422,7 @@ impl NoticesPanel {
             clearing: false,
             refusal: None,
             announcement_refusal: None,
+            _clock: ticker::clock(cx),
             // Kept in the view: GPUI takes an entity's release callbacks before it drops the entity.
             _mark_on_close: cx.on_release(|panel: &mut NoticesPanel, cx| {
                 let ids = std::mem::take(&mut panel.unread_shown);
@@ -565,6 +570,7 @@ impl Render for NoticesPanel {
             .upgrade()
             .map(|trash| trash.read(cx).snapshot(cx));
         let zone = local_time::zone(cx);
+        let now = age::seconds(ticker::wall_now(cx));
         let mut body = div()
             .id("rail-notices-entries")
             .flex()
@@ -576,7 +582,7 @@ impl Render for NoticesPanel {
             if at > 0 {
                 body = body.child(hairline(palette));
             }
-            body = body.child(entry(
+            let mut content = entry(
                 &notice,
                 host,
                 trash.as_ref(),
@@ -585,6 +591,24 @@ impl Render for NoticesPanel {
                 &self.trash,
                 zone,
                 palette,
+            );
+            // A recurring Trash failure keeps its original raise time. Its own
+            // "Last failed" line dates the attempt the user is reading about.
+            if !matches!(notice.content, NoticeContent::StuckTrash { .. }) {
+                content = content.children(age_mark(
+                    format!("{ENTRY_ID_PREFIX}{}-age", notice.id),
+                    "Raised",
+                    notice.raised_at,
+                    now,
+                    zone,
+                ));
+            }
+            body = body.child(entry_frame(
+                PANEL_WIDTH,
+                SharedString::from(format!("{ENTRY_ID_PREFIX}{}", notice.id)),
+                is_unread(&notice),
+                palette,
+                content,
             ));
         }
         let clear = Button::new(
@@ -716,14 +740,15 @@ enum LateDetail<'a> {
 }
 
 /// A finished operation gets a bold title and detail, greyed once resolved.
-/// Only a session problem adds the session's title between them.
+/// Cleanup and failure notices can both name a session, even after
+/// it disappears from the list. Older cleanup notices have no title.
 fn late_entry(
     notice: &Notice,
     title: HostSentence,
-    problem: Option<&LateProblem>,
+    session_title: Option<&str>,
     detail: LateDetail<'_>,
     palette: &Palette,
-) -> gpui::Stateful<gpui::Div> {
+) -> gpui::Div {
     // label_element keeps a single line's own paragraph direction. Longer output
     // isolates each line and still has one name for a screen reader.
     let detail_id = SharedString::from(format!("{ENTRY_ID_PREFIX}{}-detail", notice.id));
@@ -733,32 +758,77 @@ fn late_entry(
         LateDetail::Failure(text) => reason.host_lines(&HostText::from_host(text)),
     };
     let name = reason.accessible_name();
-    entry_frame(
-        PANEL_WIDTH,
-        SharedString::from(format!("{ENTRY_ID_PREFIX}{}", notice.id)),
-        is_unread(notice),
-        palette,
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(6.))
-            .when(notice.resolved, |content| {
-                content.text_color(theme::color(palette.fg_1))
-            })
-            .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
-            .children(problem.map(|problem| {
-                HostSentence::new(format!("{ENTRY_ID_PREFIX}{}-session", notice.id))
-                    .text("Session: ")
-                    .host(&HostText::from_host(problem.session_title.as_str()))
-            }))
-            .child(
-                reason
-                    .label_element()
-                    .id(detail_id)
-                    .role(Role::Label)
-                    .aria_label(name),
-            ),
-    )
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(6.))
+        .when(notice.resolved, |content| {
+            content.text_color(theme::color(palette.fg_1))
+        })
+        .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
+        .children(session_title.map(|session_title| {
+            HostSentence::new(format!("{ENTRY_ID_PREFIX}{}-session", notice.id))
+                .text("Session: ")
+                .host(&HostText::from_host(session_title))
+        }))
+        .child(
+            reason
+                .label_element()
+                .id(detail_id)
+                .role(Role::Label)
+                .aria_label(name),
+        )
+}
+
+/// Folder rows for the Delete band and the saved notice. An uncertain move
+/// can leave two possible locations. Give each its own name and keep the
+/// button's focus and copy confirmation tied to the exact path in this notice.
+/// Only the clipboard and element ids use the raw spelling.
+pub(crate) fn cleanup_paths(
+    id: String,
+    paths: &[HostText],
+    place: impl Fn(HoverHelp) -> HoverHelp,
+) -> Vec<gpui::Div> {
+    paths
+        .iter()
+        .map(|path| {
+            let raw = path.raw();
+            let copy = copy_button(
+                format!("{id}-copy-path-{raw}"),
+                "Copy path",
+                place(HoverHelp::tooltip("Copy folder path")),
+                raw.to_owned(),
+            )
+            .compact()
+            .keeps_focus_on_press();
+            let copy = if paths.len() > 1 {
+                copy.accessible_name(
+                    HostSentence::new("copy-path-name")
+                        .text("Copy path ")
+                        .host(path)
+                        .accessible_name(),
+                )
+            } else {
+                copy
+            };
+            // Leave room for the compact button in the bell. In a narrow
+            // sidebar the button can wrap below its path.
+            div()
+                .flex()
+                .flex_none()
+                .flex_row()
+                .items_center()
+                .gap(px(8.))
+                .flex_wrap()
+                .child(
+                    div()
+                        .w(gpui::relative(0.7))
+                        .flex_none()
+                        .child(HostSentence::new(format!("{id}-path-{raw}")).mono(path)),
+                )
+                .child(div().flex_none().child(copy))
+        })
+        .collect()
 }
 
 /// How a session operation's title begins, before its host's name. An unconfirmed outcome is never
@@ -831,8 +901,7 @@ fn trash_reason(reason: &str) -> &str {
 /// resolved) and when it last failed (to the minute, in the viewer's local time). An unresolved notice adds
 /// the current path when known. Progress describes the live attempt, while the saved failure
 /// stays visible until the helm updates the notice. Session limits and historical login PATH notices
-/// offer Send feedback. Only a session problem passes a title for the optional session line in
-/// `late_entry` (R-068V0). A failed agent environment launch names its recipe and destination.
+/// offer Send feedback. A failed agent environment launch names its recipe and destination.
 /// Host-specific titles use the current registry label or "Unknown host" while it is missing.
 #[allow(
     clippy::too_many_arguments,
@@ -847,7 +916,7 @@ fn entry(
     trash: &WeakEntity<TrashButton>,
     zone: Zone,
     palette: &Palette,
-) -> gpui::Stateful<gpui::Div> {
+) -> gpui::Div {
     let host = host
         .map(Line::Sentence)
         .unwrap_or_else(|| Line::App("Unknown host".into()));
@@ -896,7 +965,12 @@ fn entry(
                 .line(&host);
             return late_entry(notice, title, None, LateDetail::Failure(detail), palette);
         }
-        NoticeContent::LateDelete { detail, problem } => {
+        NoticeContent::LateDelete {
+            detail,
+            problem,
+            paths,
+            ..
+        } => {
             let problem = problem.as_ref();
             let title = HostSentence::new(format!("{ENTRY_ID_PREFIX}{}-title", notice.id))
                 .text(late_title(problem))
@@ -905,7 +979,22 @@ fn entry(
                 Some(_) => LateDetail::Failure(detail),
                 None => LateDetail::Cleanup(detail),
             };
-            return late_entry(notice, title, problem, detail, palette);
+            let paths: Vec<_> = paths
+                .iter()
+                .map(|path| HostText::from_host(path.as_str()))
+                .collect();
+            return late_entry(
+                notice,
+                title,
+                notice.content.late_session_title(),
+                detail,
+                palette,
+            )
+            .children(cleanup_paths(
+                format!("{ENTRY_ID_PREFIX}{}", notice.id),
+                &paths,
+                HoverHelp::beside_menu,
+            ));
         }
     };
     let actions = Actions::of(notice, checkout_id, trash_snapshot);
@@ -926,7 +1015,7 @@ fn entry(
     } else {
         palette.danger_strong
     };
-    let content = div()
+    div()
         .flex()
         .flex_col()
         .gap(px(6.))
@@ -1005,14 +1094,7 @@ fn entry(
             div()
                 .text_color(theme::color(palette.danger_strong))
                 .child(HostSentence::new(format!("{ENTRY_ID_PREFIX}{id}-refused")).host(&refused))
-        }));
-    entry_frame(
-        PANEL_WIDTH,
-        SharedString::from(format!("{ENTRY_ID_PREFIX}{id}")),
-        is_unread(notice),
-        palette,
-        content,
-    )
+        }))
 }
 
 /// A fresh feed batch offers the ordinary pending dialog until the helm records it as shown.
@@ -1020,9 +1102,9 @@ fn announcement_entry(
     notice: &Notice,
     button: &WeakEntity<NoticesButton>,
     palette: &Palette,
-) -> gpui::Stateful<gpui::Div> {
+) -> gpui::Div {
     let id = notice.id;
-    let content = div()
+    div()
         .flex()
         .flex_col()
         .gap(px(6.))
@@ -1049,14 +1131,7 @@ fn announcement_entry(
                 let _ = button.update(cx, |button, cx| button.open_announcements(window, cx));
             });
             content.child(div().flex().child(open))
-        });
-    entry_frame(
-        PANEL_WIDTH,
-        SharedString::from(format!("{ENTRY_ID_PREFIX}{id}")),
-        is_unread(notice),
-        palette,
-        content,
-    )
+        })
 }
 
 /// Suggest filters only for the merged list. By the time they apply,
@@ -1067,7 +1142,7 @@ fn session_limit_entry(
     button: &WeakEntity<NoticesButton>,
     bell: &FocusHandle,
     palette: &Palette,
-) -> gpui::Stateful<gpui::Div> {
+) -> gpui::Div {
     let id = notice.id;
     let mut title = HostSentence::new(format!("{ENTRY_ID_PREFIX}{id}-title"));
     let detail = if notice.content == NoticeContent::HostSessionLimit {
@@ -1116,7 +1191,7 @@ fn feedback_notice_entry(
     button: &WeakEntity<NoticesButton>,
     bell: &FocusHandle,
     palette: &Palette,
-) -> gpui::Stateful<gpui::Div> {
+) -> gpui::Div {
     let id = notice.id;
     let (button, bell) = (button.clone(), bell.clone());
     let feedback = Button::new(
@@ -1131,7 +1206,7 @@ fn feedback_notice_entry(
         let _ = button.update(cx, |button, cx| button.close(window, cx));
         crate::feedback::open(&bell, &mark, window, cx);
     });
-    let content = div()
+    div()
         .flex()
         .flex_col()
         .gap(px(6.))
@@ -1144,14 +1219,7 @@ fn feedback_notice_entry(
         })
         .child(detail)
         .child(guidance)
-        .child(div().flex().child(feedback));
-    entry_frame(
-        PANEL_WIDTH,
-        SharedString::from(format!("{ENTRY_ID_PREFIX}{id}")),
-        is_unread(notice),
-        palette,
-        content,
-    )
+        .child(div().flex().child(feedback))
 }
 
 /// Explain the guard that actually blocked Retry now. In particular, a failed read

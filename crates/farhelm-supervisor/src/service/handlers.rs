@@ -1587,6 +1587,7 @@ async fn handle_delete_session(
                     &ControlMsg::SessionDeleted {
                         req_id,
                         notice: outcome.notice,
+                        notice_paths: outcome.notice_paths,
                         archived: outcome.archived,
                     },
                 )
@@ -1673,7 +1674,8 @@ fn delete_failure_message(error: TeardownError, action: CleanupAction<'_>) -> St
 /// seal therefore leaves the session whole and the supervisor open. Once
 /// sealed the reply is `Sealed` whatever the rest of the teardown does; a
 /// failure there becomes the notice, the row stays, and the seal refuses to
-/// restart it until the environment's destruction ends it.
+/// restart it until the environment's destruction ends it. Only completed
+/// teardown can report which checkout paths it released.
 async fn handle_delete_session_or_seal(
     sup: &Arc<Supervisor>,
     tx: &mpsc::Sender<Frame>,
@@ -1685,7 +1687,12 @@ async fn handle_delete_session_or_seal(
     let mutation_sup = Arc::clone(sup);
     let mutation_id = session_id;
     let mutation = tokio::spawn(async move {
-        let already_sealed = || Ok((farhelm_proto::SealOutcome::Sealed, None));
+        let already_sealed = || {
+            Ok((
+                farhelm_proto::SealOutcome::Sealed,
+                farhelm_proto::SessionDeleteOutcome::default(),
+            ))
+        };
         // A seal is never undone, so a repeat (a lost reply's retry, a
         // concurrent Delete of the other session) is answered at once,
         // without waiting behind the cleanup that the environment's
@@ -1791,10 +1798,7 @@ async fn handle_delete_session_or_seal(
                         .map_err(|error| {
                             RequestError::new(ErrorKind::Internal, teardown_failure_message(error))
                         })?;
-                    Ok((
-                        farhelm_proto::SealOutcome::Deleted { remaining },
-                        done.notice,
-                    ))
+                    Ok((farhelm_proto::SealOutcome::Deleted { remaining }, done))
                 }
                 crate::store::SealCount::Sealed => {
                     // Only after the commit, so no refusal is ever based on
@@ -1803,7 +1807,7 @@ async fn handle_delete_session_or_seal(
                     // The helm learns of the seal from listings; teardown
                     // hints again on success, but a failure below would not.
                     mutation_sup.hint_sessions_changed();
-                    let notice = match mutation_sup
+                    let cleanup = match mutation_sup
                         .finish_teardown(
                             &entry,
                             &mutation_id,
@@ -1813,20 +1817,23 @@ async fn handle_delete_session_or_seal(
                         )
                         .await
                     {
-                        Ok(done) => done.notice,
+                        Ok(done) => done,
                         Err(error) => {
                             let message =
                                 delete_failure_message(error, CleanupAction::SealedDelete);
                             warn!(session = %mutation_id, error = %message,
                                 "the environment is sealed but its last session's teardown failed; \
                                  the environment's destruction is left to end it");
-                            Some(format!(
-                                "The environment was sealed for deletion, but this session's \
-                                 cleanup inside it failed: {message}"
-                            ))
+                            farhelm_proto::SessionDeleteOutcome {
+                                notice: Some(format!(
+                                    "The environment was sealed for deletion, but this session's \
+                                     cleanup inside it failed: {message}"
+                                )),
+                                ..Default::default()
+                            }
                         }
                     };
-                    Ok((farhelm_proto::SealOutcome::Sealed, notice))
+                    Ok((farhelm_proto::SealOutcome::Sealed, cleanup))
                 }
             }
         }
@@ -1836,13 +1843,14 @@ async fn handle_delete_session_or_seal(
     let tx = tx.clone();
     tasks.spawn(async move {
         match mutation.await {
-            Ok((Ok((outcome, notice)), _permit)) => {
+            Ok((Ok((outcome, cleanup)), _permit)) => {
                 send_reply(
                     &tx,
                     &ControlMsg::SessionDeletedOrSealed {
                         req_id,
                         outcome,
-                        notice,
+                        notice: cleanup.notice,
+                        notice_paths: cleanup.notice_paths,
                     },
                 )
                 .await;
@@ -13019,6 +13027,74 @@ mod tests {
             request
         }
 
+        /// A session can leave a checkout behind on either Delete route.
+        /// Use an unresolved plan so the folder is preserved regardless of
+        /// filesystem support for moving checkouts into the trash. Both
+        /// replies must carry the exact path separately from the prose.
+        #[farhelm_testtrace::test]
+        async fn both_delete_replies_carry_the_unresolved_checkout_path() {
+            let state = StateDir::new();
+            let sup = Supervisor::new_with_exe(state.path(), dummy_exe())
+                .await
+                .unwrap();
+            plant(&sup, "remaining").await;
+            let ordinary = ControlMsg::DeleteSession {
+                force_damaged_records: false,
+                bulk_replace: false,
+                req_id: 1,
+                session_id: "ordinary".into(),
+                guard: farhelm_proto::DeleteGuard::Unconditional,
+                refuse_if_agent_request_in_flight: false,
+            };
+            for (id, request) in [
+                ("ordinary", ordinary),
+                ("environment", seal_delete(2, "environment")),
+            ] {
+                plant(&sup, id).await;
+                let root = state.path().join(id);
+                let candidate = root.join("unfinished checkout");
+                std::fs::create_dir_all(&candidate).unwrap();
+                {
+                    let conn = sup.store.conn.lock();
+                    let plan = crate::working_copies::record_planned(
+                        &conn,
+                        &crate::working_copies::PlannedWorkingCopy {
+                            id: uuid::Uuid::new_v4().to_string(),
+                            canonical_root: root.to_str().unwrap().into(),
+                            repo_owner: "acme".into(),
+                            repo_name: "repo".into(),
+                            original_basename: "unfinished checkout".into(),
+                            origin_session_id: id.into(),
+                            root_identity: None,
+                            preparation_snapshot: None,
+                        },
+                    )
+                    .unwrap();
+                    assert!(plan.canonical_path.is_none());
+                    crate::working_copies::add_member(&conn, id, &plan.id).unwrap();
+                }
+                assert!(candidate.is_dir());
+                let (notice, paths) = match ask(&sup, request).await {
+                    ControlMsg::SessionDeleted {
+                        req_id: 1,
+                        notice: Some(notice),
+                        notice_paths,
+                        ..
+                    }
+                    | ControlMsg::SessionDeletedOrSealed {
+                        req_id: 2,
+                        outcome: farhelm_proto::SealOutcome::Deleted { remaining: 1 },
+                        notice: Some(notice),
+                        notice_paths,
+                    } => (notice, notice_paths),
+                    other => panic!("expected a checkout notice for {id}, got {other:?}"),
+                };
+                let path = candidate.to_str().unwrap();
+                assert!(notice.contains(path), "{notice}");
+                assert_eq!(paths, [path]);
+            }
+        }
+
         /// Why: deleting a finished helper session must not destroy the
         /// environment the session that spawned it still works in (the
         /// maintainer's 2026-11-12 decision). Spec: with other sessions on
@@ -13103,7 +13179,8 @@ mod tests {
                         req_id: 1,
                         outcome: farhelm_proto::SealOutcome::Sealed,
                         notice: None,
-                    }
+                        ref notice_paths,
+                    } if notice_paths.is_empty()
                 ),
                 "{reply:?}"
             );
@@ -13807,8 +13884,8 @@ mod tests {
             let reply = ask(&sup, seal_delete(1, &id)).await;
             assert!(
                 matches!(&reply, ControlMsg::SessionDeletedOrSealed {
-                    outcome: farhelm_proto::SealOutcome::Sealed, notice: Some(notice), ..
-                } if notice.contains("couldn't report whether processes remain")
+                    outcome: farhelm_proto::SealOutcome::Sealed, notice: Some(notice), notice_paths, ..
+                } if notice_paths.is_empty() && notice.contains("couldn't report whether processes remain")
                     && notice.contains("Deleting the sandbox or container")
                     && notice.contains(&unit)
                     && !notice.contains("session was kept")
@@ -13824,8 +13901,9 @@ mod tests {
                     ControlMsg::SessionDeletedOrSealed {
                         outcome: farhelm_proto::SealOutcome::Sealed,
                         notice: None,
+                        ref notice_paths,
                         ..
-                    }
+                    } if notice_paths.is_empty()
                 ),
                 "{repeat:?}"
             );

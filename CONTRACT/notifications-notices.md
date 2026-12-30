@@ -91,7 +91,8 @@ notifications-alerts part; Delete's own notices are in the sessions-delete part.
 - R-MQG5A: Host and app-wide notifications have a separate bell at the top of the navigation rail's footer, above Hosts,
   16px with neighboring quiet colors.
 - R-ZHGRB: Unread items make the rail bell filled red with an unread count, and its accessible name reports that count.
-- R-HN20X: Clicking the rail bell opens newest-first notice history beside the bell.
+- R-HN20X: Clicking the rail bell opens newest-first notice history beside the bell, showing when each notice was raised
+  (with the full local timestamp available, or last failure time for stuck Trash notices).
 - R-K4XZ4: Closing the rail notice panel (Escape, click outside, bell, focus leaving) marks unread items in its last
   drawn list read, off-viewport ones included (known gaps in detail).
 - R-91YA1: Resolved rail notices are quiet even if never opened and stay greyed in the panel.
@@ -458,7 +459,9 @@ test:crates/gui/farhelm-gui/src/rail_notices/tests.rs::the_bell_reports_its_unre
 
 ### R-HN20X: The rail notice panel
 
-enforced_by: test:crates/gui/farhelm-gui/src/rail_notices/tests.rs::the_panel_lists_notices_newest_first_beside_the_bell
+enforced_by:
+test:crates/gui/farhelm-gui/src/rail_notices/tests.rs::the_panel_lists_notices_newest_first_beside_the_bell,
+test:crates/gui/farhelm-gui/src/rail_notices/tests.rs::notice_ages_advance_without_a_push
 
 ### R-K4XZ4: Closing the panel marks what it drew
 

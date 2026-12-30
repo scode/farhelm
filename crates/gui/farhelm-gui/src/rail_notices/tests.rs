@@ -1,5 +1,6 @@
 //! Tests of the rail's notices bell and its panel: what the bell says, what the panel shows, the read mark every close
-//! sends, Clear resolved, the trash cleanup notice's Retry now and Open Trash, and scrolling from the keyboard.
+//! sends, Clear resolved, ages between pushes, copying saved and live paths, the trash cleanup notice's Retry now
+//! and Open Trash, and scrolling from the keyboard.
 //!
 //! The pure rules (unread, the bell's words and ink, the order) are tested as functions. Everything a user sees or the
 //! helm receives is tested in the real main view over the helm client's fake. The Trash button reads each connected
@@ -24,7 +25,7 @@ use super::{
 use crate::focus::TabReach;
 use crate::hosts::tests::hosts;
 use crate::local_time;
-use crate::session_list::tests::{Fixture, listing, open_main, painted, session};
+use crate::session_list::tests::{Fixture, TEST_NOW, listing, open_main, painted, session};
 use crate::test_support::{self, any_open, focused_id, frame, meta};
 use crate::theme;
 use crate::trash::tests::{checkout, epoch, local, push_hosts, remote};
@@ -305,12 +306,78 @@ fn the_panel_lists_notices_newest_first_beside_the_bell(cx: &mut TestAppContext)
         label("rail-notice-1-time").as_deref(),
         Some("Last failed 2026-11-13 14:45")
     );
+    assert!(node(&nodes, "rail-notice-1-age").is_none());
     assert!(node(&nodes, &format!("{RETRY_ID_PREFIX}1")).is_some());
     assert!(
         node(&nodes, &format!("{RETRY_ID_PREFIX}2")).is_none(),
         "no Retry for a resolved notice"
     );
     assert!(node(&nodes, &format!("{OPEN_TRASH_ID_PREFIX}2")).is_some());
+}
+
+/// An open panel can go a long time without a push. Its single clock
+/// advances the ages while the name and hover keep the original instant
+/// in the viewer's zone. Closing the panel releases that clock.
+#[gpui::test]
+fn notice_ages_advance_without_a_push(cx: &mut TestAppContext) {
+    use crate::ticker;
+    let held = [
+        json!({
+            "id": 1, "host": 2, "raised_at": TEST_NOW, "read": false, "resolved": false,
+            "content": { "kind": "late_delete", "detail": "Folder left behind." }
+        }),
+        json!({
+            "id": 2, "host": null, "raised_at": TEST_NOW - 45, "read": false, "resolved": false,
+            "content": { "kind": "new_announcement" }
+        }),
+        json!({
+            "id": 3, "host": null, "raised_at": TEST_NOW - 100, "read": true, "resolved": true,
+            "content": { "kind": "fleet_session_limit" }
+        }),
+    ];
+    let (_fake, cx) = open(cx, &held);
+    cx.simulate_resize(size(px(1200.), px(900.)));
+    cx.update(|_, cx| local_time::pin(2 * 3_600, cx));
+    test_support::settle(cx);
+    open_panel(cx);
+    // A test frame itself can redraw the whole window. Check that this
+    // particular view gets notified even without such a redraw.
+    let panel = cx.update(|window, cx| {
+        let main = crate::main_view::MainView::for_window(window, cx).unwrap();
+        let list = main.read(cx).session_list().read(cx);
+        let bell = list.notices_button().read(cx);
+        let (_, panel) = bell.panel.as_ref().unwrap();
+        panel.upgrade().unwrap().entity_id()
+    });
+    assert_eq!(cx.update(|_, cx| ticker::clock_holders(panel, cx)), (0, 1));
+    let nodes = frame(cx);
+    let texts = painted(&nodes);
+    for words in ["now", "<1m ago", "1m ago"] {
+        assert!(texts.iter().any(|text| text == words), "{texts:?}");
+    }
+    let age = "rail-notice-1-age";
+    let stamp = "Raised 2025-07-02 01:59:58";
+    assert_eq!(
+        node(&nodes, age).and_then(test_support::spoken),
+        Some(stamp)
+    );
+    test_support::advance(cx, ticker::CLOCK_PERIOD);
+    let texts = cx.update(|window, _| painted(window.driver_nodes()));
+    assert!(!texts.iter().any(|text| text == "now"), "{texts:?}");
+    for words in ["<1m ago", "1m ago", "2m ago"] {
+        assert!(texts.iter().any(|text| text == words), "{texts:?}");
+    }
+    let at = test_support::center(cx, age);
+    cx.simulate_mouse_move(at, None, Modifiers::none());
+    test_support::advance(cx, crate::layers::HOVER_DELAY);
+    test_support::redraw(cx);
+    let shown = cx
+        .update(|window, cx| crate::layers::shown_tooltip(window, cx))
+        .unwrap();
+    assert_eq!(shown.text.as_ref(), stamp);
+    assert_eq!(shown.side(), crate::layers::TooltipSide::Beside);
+    test_support::click(cx, CLOSE_ID);
+    assert_eq!(cx.update(|_, cx| ticker::clock_holders(panel, cx)), (0, 0));
 }
 
 /// The old panel said so when there was nothing to show, rather than drawing an empty box. Specified: with no notices
@@ -532,6 +599,55 @@ fn late_delete_and_replace_notices_say_how_they_ended_and_name_the_session(
         let texts = painted(&nodes).join(" ");
         assert!(texts.contains(&format!("Reason {id}.")), "{texts}");
     }
+}
+
+/// An uncertain move can name two folders for a session that's gone.
+/// Each button names its own escaped path, copies its original spelling
+/// and leaves the list open without taking focus or marking it read.
+#[gpui::test]
+fn a_cleanup_notice_names_the_session_and_copies_each_recorded_path(cx: &mut TestAppContext) {
+    let held = json!({
+        "id": 1, "host": 2, "raised_at": TEST_NOW, "read": false, "resolved": false,
+        "content": {
+            "kind": "late_delete", "detail": "Could not confirm the move.",
+            "session_title": "Fix\u{202e}build", "paths": ["/work/a\nb", "/trash/a"]
+        }
+    });
+    let (mut fake, cx) = open(cx, &[held]);
+    open_panel(cx);
+    assert_eq!(
+        test_support::label(cx, "rail-notice-1-session").as_deref(),
+        Some("Session: Fix<U+202E>build")
+    );
+    test_support::keys(cx, "tab");
+    assert_eq!(focused_id(cx).as_deref(), Some("rail-notices-entries-stop"));
+    for (copy, raw, shown) in [
+        (
+            "rail-notice-1-copy-path-/work/a\nb",
+            "/work/a\nb",
+            "/work/a<U+000A>b",
+        ),
+        ("rail-notice-1-copy-path-/trash/a", "/trash/a", "/trash/a"),
+    ] {
+        assert_eq!(
+            test_support::label(cx, &format!("rail-notice-1-path-{raw}")).as_deref(),
+            Some(shown)
+        );
+        assert_eq!(
+            test_support::label(cx, copy),
+            Some(format!("Copy path {shown}"))
+        );
+        test_support::click(cx, copy);
+        assert_eq!(
+            cx.read_from_clipboard()
+                .and_then(|item| item.text())
+                .as_deref(),
+            Some(raw)
+        );
+        assert!(node(&frame(cx), PANEL_ID).is_some());
+        assert_eq!(focused_id(cx).as_deref(), Some("rail-notices-entries-stop"));
+    }
+    assert!(fake.commands().is_empty(), "copy sends no mark or cleanup");
 }
 
 /// A checkout path may contain a line feed. Spell it out so the path can't

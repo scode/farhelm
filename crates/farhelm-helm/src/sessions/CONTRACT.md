@@ -111,8 +111,10 @@ The merged list and the viewer marks are the session list module's.
   `failed_run` or environment-Delete flag with 400 before routing or denying approvals. Only this route turns a timely
   `DeleteNeedsUnconditional` or `DeleteNeedsForce` reply into an override marker, and only for stronger consent.
 - R-CJASV: The session Delete reply includes `archived: true` only when its last-reference teardown moved a checkout.
-  The app gets `notice_id` exactly when the cleanup notice was saved. An agent never gets the ID. Other replies keep
-  their JSON shapes.
+  For a Delete that leaves the host in place, the app gets `notice_id` exactly when the cleanup notice was saved, and
+  `notice_paths` whenever the supervisor listed a left-behind folder path within R-068V0's limits, saved or not. A
+  sealed Delete gives the app neither field. An agent gets neither field, though the notice text can name the folders.
+  Other replies keep their JSON shapes.
 - R-P28Q5: The helm routes each trash request to one connected supervisor after checking host incarnation, and keeps no
   archive listing cache.
 - R-58387: A managed-checkout create retried under a known intent key reconciles its original snapshot before reading
@@ -132,8 +134,9 @@ The merged list and the viewer marks are the session list module's.
   Never roll back creation or claim success. A supervisor's answer that the original no longer exists is no failure:
   Replace succeeds. A failure the helm reports after the replacement exists, a failed copy of the source's group, pin or
   mute included, carries the helm-only marker saying so; a host timeout does not (R-JEEEJ).
-- R-APG16: A Replace's reply carries its source Delete's notice, shown wherever that Delete's result is, and
-  `delete_notice_id` when that notice was saved in the notices bell.
+- R-APG16: A Replace's reply carries its source Delete's notice, shown wherever that Delete's result is, with
+  `delete_notice_id` when that notice was saved in the notices bell and `delete_notice_paths` whenever that Delete
+  listed a left-behind folder path within R-068V0's limits, saved or not.
 - R-43TD4: Replace with uses the replace endpoint's optional `with` (a whole `CreateReq`, resolved like a create body);
   absent, it is exactly plain Replace.
 - R-P845M: A `with.github_checkout` is refused with `InvalidRequest` before routing.
@@ -451,9 +454,10 @@ test:crates/farhelm-helm/src/sessions_tests.rs::a_late_delete_or_replace_failure
 
 ### R-CJASV: Additive facts on the Delete reply
 
-Bare successes keep their existing JSON shape. A cleanup notice that could not be saved is sent without `notice_id`
-(R-TD4PH). An agent's Delete reply never carries the ID, although it uses the same type. The app uses the ID to mark the
-saved notice read when the user dismisses the inline one (R-74JV4).
+Bare successes keep their existing JSON shape. A cleanup notice that could not be saved is sent without `notice_id` but
+still with its `notice_paths` (R-TD4PH). An agent's Delete reply never carries the ID or `notice_paths`, although it
+uses the same type; the notice's own words name the folders. The app uses the ID to mark the saved notice read when the
+user dismisses the inline one (R-74JV4).
 
 enforced_by:
 test:crates/farhelm-helm/src/sessions_tests.rs::delete_session_happy_path_returns_200_with_the_archive_fact,

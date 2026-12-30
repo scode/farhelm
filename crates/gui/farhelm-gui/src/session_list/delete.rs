@@ -72,7 +72,7 @@ use super::bulk::BulkStatement;
 use super::{SessionList, delete_notice, environment, environment_delete, menu, outcome};
 use crate::components::{HoverHelp, Tier};
 use crate::focus::Mark;
-use crate::host_text::{HostSentence, HostText};
+use crate::host_text::HostSentence;
 use crate::operations::{Command, HelmMarker, NotStarted, OpKey, Outcome, Refusal, Work};
 use crate::prompt::{Answer, Question};
 use crate::session::{self, PerSession};
@@ -228,6 +228,7 @@ impl Warning {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Frozen {
     pub(crate) key: String,
+    pub(super) source: delete_notice::Source,
     pub(crate) guard: DeleteGuard,
     pub(crate) environment: Option<environment_delete::Asked>,
     pub(super) warning: Option<Warning>,
@@ -247,9 +248,13 @@ pub(crate) struct Frozen {
 /// and lets a line that names a host value shrink and scroll (R-66F7N), so with the name beside it a long title
 /// squeezed the warning that the whole sandbox goes out of sight. The name comes before the title for the same reason,
 /// and they share a line because the question's keys scroll only its first host-value line.
-pub(crate) fn question(row: &SessionRow, frozen: Frozen) -> Question<Frozen> {
+pub(crate) fn question(row: &SessionRow, mut frozen: Frozen) -> Question<Frozen> {
     let key = frozen.key.clone();
-    let title = HostText::from_host(row.info.title.as_str());
+    // An override can be asked after a rename. Keep the name that this question shows.
+    if frozen.source.title.raw() != row.info.title || frozen.source.host != row.host {
+        frozen.source = delete_notice::Source::from_row(row);
+    }
+    let title = frozen.source.title.clone();
     let environment = frozen.environment.clone();
     let warning = frozen.warning;
     let answer = match &environment {
@@ -469,6 +474,7 @@ pub(crate) fn begin<'a>(
 ) -> Option<impl Fn() -> Question<Frozen> + use<'a>> {
     let frozen = Frozen {
         key: target.key.clone(),
+        source: delete_notice::Source::from_row(&target.row),
         guard: guard(&target.row),
         environment: target.environment_delete.clone(),
         warning: None,
@@ -578,6 +584,8 @@ pub(super) fn start(
     cx: &mut App,
 ) -> Result<(), NotStarted> {
     let deleted = frozen.key.clone();
+    let source = frozen.source.clone();
+    let labels = delete_notice::Labels::capture(&deleted, Some(&source), cx);
     let request = match frozen.warning {
         Some(Warning::Force) => command_with_flag(
             &deleted,
@@ -598,7 +606,7 @@ pub(super) fn start(
                 crate::trash::cue::archived(outcome.as_ref(), cx);
                 // A checkout the host could not archive is never silent (R-74JV4).
                 if let Some(outcome) = outcome {
-                    delete_notice::publish(outcome.notice, outcome.notice_id, cx);
+                    delete_notice::publish(labels, outcome, cx);
                 }
             } else if let Outcome::Refused(refusal) = &settled.outcome
                 && !settled.user_moved_on
@@ -610,6 +618,7 @@ pub(super) fn start(
                 again(
                     Frozen {
                         key: deleted,
+                        source,
                         guard: DeleteGuard::Unconditional,
                         environment: None,
                         warning: Some(warning),

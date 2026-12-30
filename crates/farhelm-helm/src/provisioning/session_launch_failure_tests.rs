@@ -760,6 +760,7 @@ async fn check_first_answer(lost: bool, cleanup_fails: bool) {
             };
         }
         ControlMsg::SessionDeleted {
+            notice_paths: Vec::new(),
             req_id,
             archived: false,
             notice: None,

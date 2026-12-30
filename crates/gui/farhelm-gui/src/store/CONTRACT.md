@@ -107,7 +107,7 @@ helm-connection part.
 
 - R-PQZHY: The store is fed only by the UI channel.
 - R-H800G: The store holds what the helm pushed; views read it when they draw and never keep their own copy of shared
-  state (exceptions in detail, including labels for the exit warning).
+  state (exceptions in detail, including labels for the exit warning and the Delete notice band).
 - R-51HMW: A control may show its own pending choice until the save's reply. An unsaved choice or in-flight write never
   applies outside that control, except the layout values and the open session's pending automatic read mark named in
   detail.
@@ -326,10 +326,15 @@ over anything kept. A UI reset discards it all. For returning `/clear`-held prom
 takes over a host (R-A70GF), `drafts::PromptDrafts` may also keep the host registry ID for each session key that owns an
 outbox, reading the live session row first and discarding it on a UI reset.
 
+Beside a notice in the Delete notice band (R-74JV4), the band may keep the title and host display name the session had
+when its Delete or Replace was sent, because the session is gone by the time the notice shows. They may predate a
+rename. Dismiss or a UI reset discards them.
+
 enforced_by:
 test:crates/gui/farhelm-gui/src/direct_agent/tests/clear_hold.rs::takeover_finds_hidden_outboxes_only_in_the_current_ui,
 test:crates/gui/farhelm-gui/src/desktop/tests.rs::quit_names_filtered_sessions_and_follows_renames,
 test:crates/gui/farhelm-gui/src/desktop/tests.rs::a_reset_forgets_filtered_exit_labels,
+test:crates/gui/farhelm-gui/src/session_list/delete_notice_tests.rs::the_band_keeps_the_deleted_sessions_labels_until_reset,
 test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::waiting_forms_follow_the_source_title_until_it_disappears,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::a_recent_agent_returns_before_its_filtered_row_and_goes_on_proven_removal,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/undelivered.rs::hidden_recovery_expires_with_the_queue_or_session,

@@ -660,27 +660,13 @@ fn entry(
                     .child("New"),
             )
         })
-        .children(age::of(notification.at, now, zone).map(|age| {
-            // The row's buckets with "ago" after them, except "now". The full time is the hover help and the accessible
-            // name, as the row's age has it (R-ACM8Z), but in words of its own: the row's say "Last activity", and this
-            // is when the notification was sent.
-            let sent = format!("Sent {}", local_time::stamp(notification.at, zone));
-            let words = if age.short == "now" {
-                age.short.clone()
-            } else {
-                format!("{} ago", age.short)
-            };
-            StatusMark::new(
-                format!("{AGE_ID_PREFIX}{seq}"),
-                sent.clone(),
-                HoverHelp::tooltip(sent),
-                Role::Label,
-                words,
-            )
-            .ink(palette.fg_1)
-            .monospace()
-            .described(false)
-        }));
+        .children(age_mark(
+            format!("{AGE_ID_PREFIX}{seq}"),
+            "Sent",
+            notification.at,
+            now,
+            zone,
+        ));
     entry_frame(
         LIST_WIDTH,
         SharedString::from(format!("{ENTRY_ID_PREFIX}{seq}")),
@@ -778,6 +764,38 @@ fn copy_details(
 }
 
 // ---- Shared by both rail lists and the session bell ----------------------------------------------------------------
+
+/// Both bells show the row's age buckets. The name and hover help say
+/// which event the timestamp refers to ("Sent" or "Raised"). As on the
+/// row, omit the mark if either clock reading is missing.
+pub(crate) fn age_mark(
+    id: String,
+    event: &'static str,
+    at: i64,
+    now: Option<i64>,
+    zone: Zone,
+) -> Option<StatusMark> {
+    let now = now.filter(|now| *now > 0)?;
+    if at <= 0 {
+        return None;
+    }
+    let mut words = age::relative(now - at);
+    if words != "now" {
+        words.push_str(" ago");
+    }
+    let stamp = format!("{event} {}", local_time::stamp(at, zone));
+    Some(
+        StatusMark::new(
+            id,
+            stamp.clone(),
+            HoverHelp::tooltip(stamp).beside_menu(),
+            Role::Label,
+            words,
+        )
+        .monospace()
+        .described(false),
+    )
+}
 
 /// Floating lists use the row menus' surface with 4 pixels at top and bottom (`.host-row-menu-panel`),
 /// a column never taller than the window allows

@@ -3252,6 +3252,7 @@ pub(crate) mod tests {
             reply_rx.await.unwrap();
             writer
                 .write_control(&ControlMsg::SessionDeleted {
+                    notice_paths: Vec::new(),
                     req_id,
                     archived: false,
                     notice: None,

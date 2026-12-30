@@ -402,7 +402,8 @@ fn reconcile_condition(
     Ok(true)
 }
 
-/// A provider or supervisor can return an arbitrarily long failure.
+/// Bound a session title or failure reason for the bell. Never use this
+/// for a copyable path (see [`clean_notice_paths`]).
 /// Keep both ends. A failed Replace, for instance, names its two sessions
 /// at the start and says what to do about them at the end.
 pub(crate) fn bounded_late_text(text: &str) -> String {
@@ -619,17 +620,46 @@ pub(crate) async fn observe_trash(
     }).await
 }
 
+/// Keep the first 16 distinct folders in the supervisor's order (R-068V0).
+/// Do this once before splitting the list between the reply and the bell.
+/// Even trimming whitespace can change which folder a copied path names.
+pub(crate) fn clean_notice_paths(paths: Vec<String>) -> Vec<String> {
+    // Allow the full path on a Linux host, including any growth from moving
+    // the checkout to the trash. The terminating NUL takes the last byte.
+    const MAX_PATH_BYTES: usize = 4095;
+    const MAX_PATHS: usize = 16;
+    let mut kept = Vec::new();
+    for path in paths {
+        if path.is_empty() || path.len() > MAX_PATH_BYTES || kept.contains(&path) {
+            continue;
+        }
+        kept.push(path);
+        if kept.len() == MAX_PATHS {
+            break;
+        }
+    }
+    kept
+}
+
 /// Save a finished Delete's notice even when nobody is waiting for the reply.
 /// Failure costs the bell its copy. The session is already gone, so the caller
-/// still gets the successful result and the supervisor's full warning.
+/// still gets the successful result, full warning and paths from [`clean_notice_paths`].
 pub(crate) async fn persist_cleanup_notice(
     state: &AppState,
     key: crate::store::SessionKey,
     detail: String,
+    session_title: String,
+    paths: Vec<String>,
 ) -> Option<i64> {
     state
         .store
-        .record_late_delete(key, detail, Arc::clone(state.manager.events()))
+        .record_late_delete(
+            key,
+            detail,
+            session_title,
+            paths,
+            Arc::clone(state.manager.events()),
+        )
         .await
         .inspect_err(|error| tracing::warn!(%error, "could not save the Delete notice"))
         .ok()
@@ -700,13 +730,16 @@ impl HelmStore {
     }
 
     /// Save a finished Delete's cleanup details and return the notice's ID.
-    /// A second observation keeps the first ID, text and read state. Wake the
+    /// Pass the title captured before deletion and the result of [`clean_notice_paths`].
+    /// A second observation keeps the first ID, content and read state. Wake the
     /// feed after the write so its first read sees the new row. The historical
     /// kind name covers timely replies too.
     pub(crate) async fn record_late_delete(
         &self,
         key: crate::store::SessionKey,
         detail: String,
+        session_title: String,
+        paths: Vec<String>,
         events: Arc<manager::FleetEvents>,
     ) -> anyhow::Result<i64> {
         // The host's own failed deletion uses the empty condition key.
@@ -720,6 +753,8 @@ impl HelmStore {
                 let content = serde_json::to_string(&NoticeContent::LateDelete {
                     detail,
                     problem: None,
+                    session_title: Some(bounded_late_text(&session_title)),
+                    paths,
                 })?;
                 let changed = conn.execute(
                     "INSERT INTO notices (host_id, kind, condition_key, raised_at, read, resolved, content)
@@ -781,6 +816,8 @@ impl HelmStore {
         };
         let content = NoticeContent::LateDelete {
             detail,
+            session_title: None,
+            paths: Vec::new(),
             problem: Some(LateProblem {
                 session_title: bounded_late_text(&problem.session_title),
                 ..problem
@@ -1284,6 +1321,8 @@ pub(crate) mod tests {
             .record_late_delete(
                 crate::store::SessionKey::new(host, "former-session"),
                 "Checkout left at /work/left".into(),
+                "Former session".into(),
+                vec!["/work/left".into()],
                 Arc::new(manager::FleetEvents::default()),
             )
             .await
@@ -1358,23 +1397,63 @@ pub(crate) mod tests {
         assert!(announcement.host.is_none() && !announcement.read && !announcement.resolved);
     }
 
+    /// Copy path must never give the user a shortened or trimmed folder name.
+    /// Only distinct, nonempty paths within the byte limit count against the
+    /// 16 slots, even when the first path fills its entire byte allowance.
+    #[farhelm_testtrace::test]
+    fn clean_notice_paths_keeps_whole_paths_in_order() {
+        let longest = format!("/{}", "é".repeat(2047));
+        assert_eq!(longest.len(), 4095);
+        let mut paths = vec![
+            String::new(),
+            format!("/x{}", "é".repeat(2047)),
+            longest.clone(),
+            "/work/left ".into(),
+            longest.clone(),
+            "/work/left".into(),
+        ];
+        paths.extend((0..20).map(|i| format!("/work/{i}")));
+        let mut expected = vec![longest, "/work/left ".into(), "/work/left".into()];
+        expected.extend((0..13).map(|i| format!("/work/{i}")));
+        assert_eq!(clean_notice_paths(paths), expected);
+    }
+
     /// A completed Delete has no later condition read to resolve its notice.
     /// A read mark leaves it in history, resolved and clearable. Observing
-    /// the cleanup again must return that same ID without re-alerting.
+    /// the cleanup again must return that same ID without re-alerting or
+    /// changing the original bounded title and copyable paths.
     #[farhelm_testtrace::test]
     async fn a_late_checkout_notice_can_be_cleared_after_it_is_read() {
         let harness = FleetBuilder::new().await.start().await;
         let host = rest_harness::local_id(&harness.store).await;
+        let title = format!("first {} last", "é".repeat(3000));
+        let bounded = bounded_late_text(&title);
+        assert!(bounded.len() < title.len());
+        let paths = vec![
+            "/work/left".to_owned(),
+            "/work/.farhelm-trash/left".to_owned(),
+        ];
         harness
             .store
             .record_late_delete(
                 crate::store::SessionKey::new(host, "former-session"),
                 "Checkout left at /work/left".into(),
+                title,
+                paths.clone(),
                 Arc::clone(harness.manager.events()),
             )
             .await
             .unwrap();
         let notice = harness.store.notices().await.unwrap().notices.remove(0);
+        assert_eq!(
+            notice.content,
+            NoticeContent::LateDelete {
+                detail: "Checkout left at /work/left".into(),
+                problem: None,
+                session_title: Some(bounded),
+                paths,
+            }
+        );
         let ids = [notice.id];
         assert!(!notice.read && !notice.resolved);
         mark(&harness, "clear_resolved", &ids).await;
@@ -1387,6 +1466,8 @@ pub(crate) mod tests {
             &harness.state,
             crate::store::SessionKey::new(host, "former-session"),
             "second observation".into(),
+            "Later title".into(),
+            Vec::new(),
         )
         .await;
         assert_eq!(again, Some(ids[0]));
@@ -1462,6 +1543,7 @@ pub(crate) mod tests {
                 let NoticeContent::LateDelete {
                     detail,
                     problem: Some(problem),
+                    ..
                 } = notice.content
                 else {
                     panic!("expected a late close");
@@ -1536,6 +1618,8 @@ pub(crate) mod tests {
             h.store.record_late_delete(
                 crate::store::SessionKey::new(host, id),
                 "Left checkout".into(),
+                "Former session".into(),
+                Vec::new(),
                 events(),
             )
         };
@@ -1584,7 +1668,8 @@ pub(crate) mod tests {
     /// checkout is must reach the user, even though the bell already holds one about the same session (R-068V0).
     ///
     /// Each action keeps its own problem alongside the cleanup notice in either order. A problem on a different
-    /// session of the same host still names that other session.
+    /// session of the same host still names that other session. Give the
+    /// cleanup its own title to distinguish it from each problem.
     #[farhelm_testtrace::test]
     async fn late_problems_and_cleanup_notices_never_hide_each_other() {
         for cleanup_first in [false, true] {
@@ -1594,6 +1679,8 @@ pub(crate) mod tests {
                 harness.store.record_late_delete(
                     crate::store::SessionKey::new(host, "one"),
                     "Checkout left at /work/left".into(),
+                    "Cleanup of one".into(),
+                    vec!["/work/left".into()],
                     Arc::clone(harness.manager.events()),
                 )
             };
@@ -1614,31 +1701,26 @@ pub(crate) mod tests {
                 record_cleanup().await.unwrap();
             }
 
-            let mut titles: Vec<Option<String>> = harness
+            let mut titles: Vec<String> = harness
                 .store
                 .notices()
                 .await
                 .unwrap()
                 .notices
                 .into_iter()
-                .map(|notice| match notice.content {
-                    NoticeContent::LateDelete { problem, .. } => {
-                        problem.map(|problem| problem.session_title)
-                    }
-                    other => panic!("unexpected notice {other:?}"),
-                })
+                .map(|notice| notice.content.late_session_title().unwrap().to_owned())
                 .collect();
             titles.sort();
             assert_eq!(
                 titles,
                 [
-                    None,
-                    Some("Title of one".to_owned()),
-                    Some("Title of one".to_owned()),
-                    Some("Title of one".to_owned()),
-                    Some("Title of one".to_owned()),
-                    Some("Title of one".to_owned()),
-                    Some("Title of two".to_owned())
+                    "Cleanup of one",
+                    "Title of one",
+                    "Title of one",
+                    "Title of one",
+                    "Title of one",
+                    "Title of one",
+                    "Title of two"
                 ],
                 "cleanup first: {cleanup_first}"
             );
@@ -1666,7 +1748,8 @@ pub(crate) mod tests {
     /// Both notices must survive in either order. Dismissing the cleanup must never
     /// acknowledge the failure, even if a previous helm saved it. Replacing
     /// that failure must invalidate its old ID, and clearing one notice must
-    /// leave the other findable by the next write.
+    /// leave the other findable by the next write. Only a cleanup seeded by
+    /// the previous helm lacks a title, even after a repeat observation.
     #[farhelm_testtrace::test]
     async fn a_session_id_that_looks_like_a_problem_key_keeps_its_own_notice() {
         use LateAction::{Delete, Replace, Stop};
@@ -1689,6 +1772,8 @@ pub(crate) mod tests {
                     &harness.state,
                     crate::store::SessionKey::new(host, session),
                     "left behind".into(),
+                    "Former session".into(),
+                    Vec::new(),
                 )
             };
             let before = if legacy {
@@ -1732,7 +1817,9 @@ pub(crate) mod tests {
                 notice.content,
                 NoticeContent::LateDelete {
                     detail: "left behind".into(),
-                    problem: None
+                    problem: None,
+                    session_title: (!(legacy && cleanup_first)).then(|| "Former session".into()),
+                    paths: Vec::new(),
                 }
             );
 
@@ -1806,7 +1893,7 @@ pub(crate) mod tests {
     /// Delete notice saved before notices could report a problem has no such field.
     ///
     /// Specified: a stored late Delete notice with only its kind and detail reads as the cleanup notice it was, with no
-    /// problem.
+    /// problem, title or copyable paths. Never infer a path from the old text.
     #[farhelm_testtrace::test]
     async fn a_late_delete_notice_saved_without_a_problem_still_reads() {
         let dir = tempfile::tempdir().unwrap();
@@ -1827,6 +1914,8 @@ pub(crate) mod tests {
             NoticeContent::LateDelete {
                 detail: "Checkout left at /work/left".into(),
                 problem: None,
+                session_title: None,
+                paths: Vec::new(),
             }
         );
     }
@@ -2003,6 +2092,8 @@ pub(crate) mod tests {
             .record_late_delete(
                 crate::store::SessionKey::new(host, "s"),
                 "Checkout left at /work/left".into(),
+                "Former session".into(),
+                vec!["/work/left".into()],
                 Arc::new(manager::FleetEvents::default()),
             )
             .await
@@ -2029,6 +2120,8 @@ pub(crate) mod tests {
             .record_late_delete(
                 crate::store::SessionKey::new(host, "former"),
                 "Checkout left at /work/left".into(),
+                "Former session".into(),
+                vec!["/work/left".into()],
                 Arc::new(manager::FleetEvents::default()),
             )
             .await

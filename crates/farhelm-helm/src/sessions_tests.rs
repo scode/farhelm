@@ -909,6 +909,7 @@ async fn replace_with_on_a_session_owned_host_wakes_trash_for_an_archived_source
         let revision = state.manager.events().revision();
         writer
             .write_control(&ControlMsg::SessionDeleted {
+                notice_paths: Vec::new(),
                 req_id,
                 archived: true,
                 notice: None,
@@ -2485,6 +2486,8 @@ async fn a_late_stop_keeps_its_tab_notice_in_the_feed() {
     assert_eq!(
         notice.content,
         NoticeContent::LateDelete {
+            session_title: None,
+            paths: Vec::new(),
             detail: DETAIL.into(),
             problem: Some(LateProblem {
                 action: LateAction::Stop,
@@ -2526,6 +2529,7 @@ async fn a_late_stop_whose_caller_left_keeps_its_tab_notice() {
     let NoticeContent::LateDelete {
         detail,
         problem: Some(problem),
+        ..
     } = notice.content
     else {
         panic!("expected a late notice, got {:?}", notice.content);
@@ -2711,6 +2715,7 @@ async fn delete_session_happy_path_returns_200_with_the_archive_fact() {
             reply.await.unwrap();
             writer
                 .write_control(&ControlMsg::SessionDeleted {
+                    notice_paths: Vec::new(),
                     req_id,
                     archived,
                     notice: None,
@@ -2809,7 +2814,12 @@ fn refuse_cleanup_notice(harness: &rest_harness::Harness) {
 }
 
 /// A timely reply must identify the saved row directly. Two notices can have identical text.
-async fn saved_cleanup_id(harness: &rest_harness::Harness, detail: &str) -> i64 {
+async fn saved_cleanup_id(
+    harness: &rest_harness::Harness,
+    detail: &str,
+    title: &str,
+    path: &str,
+) -> i64 {
     let notices = harness.store.notices().await.unwrap().notices;
     let [notice] = notices.as_slice() else {
         panic!("expected one saved notice, got {notices:?}");
@@ -2822,6 +2832,8 @@ async fn saved_cleanup_id(harness: &rest_harness::Harness, detail: &str) -> i64 
     assert_eq!(
         notice.content,
         farhelm_proto::notices::NoticeContent::LateDelete {
+            session_title: Some(title.into()),
+            paths: vec![path.into()],
             detail: detail.into(),
             problem: None,
         }
@@ -2849,6 +2861,7 @@ async fn timely_delete_notice(save: bool) {
         };
         writer
             .write_control(&ControlMsg::SessionDeleted {
+                notice_paths: vec!["/work/bar-1".into()],
                 req_id,
                 archived: false,
                 notice: Some("The managed checkout at /work/bar-1 was not archived".to_string()),
@@ -2874,9 +2887,11 @@ async fn timely_delete_notice(save: bool) {
         .unwrap();
     let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
     let detail = "The managed checkout at /work/bar-1 was not archived";
-    let mut expected = serde_json::json!({"notice": detail});
+    let mut expected = serde_json::json!({"notice": detail,"notice_paths":["/work/bar-1"]});
     if save {
-        expected["notice_id"] = saved_cleanup_id(&harness, detail).await.into();
+        expected["notice_id"] = saved_cleanup_id(&harness, detail, "sess-1", "/work/bar-1")
+            .await
+            .into();
     } else {
         assert!(harness.store.notices().await.unwrap().notices.is_empty());
     }
@@ -2901,6 +2916,7 @@ async fn assert_late_checkout_notice(method: &'static str) {
     let notice = late
         .notice_once_ended(|late| {
             late.answer(move |req_id| farhelm_proto::ControlMsg::SessionDeleted {
+                notice_paths: vec!["/work/late-1".into()],
                 req_id,
                 archived: false,
                 notice: Some(detail.into()),
@@ -2910,6 +2926,8 @@ async fn assert_late_checkout_notice(method: &'static str) {
     assert_eq!(
         notice.content,
         farhelm_proto::notices::NoticeContent::LateDelete {
+            session_title: Some(LateOperation::TITLE.into()),
+            paths: vec!["/work/late-1".into()],
             detail: detail.into(),
             problem: None,
         }
@@ -2962,6 +2980,7 @@ async fn a_late_delete_or_replace_failure_reaches_the_feed() {
         let NoticeContent::LateDelete {
             detail,
             problem: Some(problem),
+            ..
         } = notice.content
         else {
             panic!("{method}: {notice:?}");
@@ -3006,6 +3025,7 @@ async fn a_late_replace_of_a_session_gone_before_its_create_reaches_the_feed() {
     let NoticeContent::LateDelete {
         detail,
         problem: Some(problem),
+        ..
     } = notice.content
     else {
         panic!("the notice reports a problem");
@@ -3077,6 +3097,7 @@ async fn a_late_delete_or_replace_that_lost_its_answer_is_unconfirmed() {
         let NoticeContent::LateDelete {
             detail,
             problem: Some(problem),
+            ..
         } = notice.content
         else {
             panic!("{method}: {notice:?}");
@@ -3128,6 +3149,7 @@ async fn late_replace_reports_unconfirmed_removal_without_ids() {
     let NoticeContent::LateDelete {
         detail,
         problem: Some(problem),
+        ..
     } = notice.content
     else {
         panic!("expected a late problem in the bell");
@@ -3170,6 +3192,7 @@ async fn a_late_replace_that_lost_its_creates_answer_says_what_may_exist() {
     let NoticeContent::LateDelete {
         detail,
         problem: Some(problem),
+        ..
     } = notice.content
     else {
         panic!("the notice reports a problem");
@@ -3753,6 +3776,7 @@ async fn late_session_problems_distinguish_a_refusal_from_a_lost_answer() {
             let NoticeContent::LateDelete {
                 detail,
                 problem: Some(problem),
+                ..
             } = notice.content
             else {
                 panic!("{verb}: {notice:?}");
@@ -4722,6 +4746,7 @@ async fn delete_session_forwards_its_precondition() {
             };
             writer
                 .write_control(&ControlMsg::SessionDeleted {
+                    notice_paths: Vec::new(),
                     req_id,
                     archived: false,
                     notice: None,
@@ -4926,6 +4951,7 @@ async fn standalone_delete_only_offers_stronger_consent() {
                 None => {
                     helm.fleet.edit(host, |script| script.sessions.clear());
                     ControlMsg::SessionDeleted {
+                        notice_paths: Vec::new(),
                         req_id,
                         archived: false,
                         notice: None,
@@ -5120,6 +5146,7 @@ async fn delete_session_drops_viewer_state() {
         assert_eq!(session_id, "sess-1");
         writer
             .write_control(&ControlMsg::SessionDeleted {
+                notice_paths: Vec::new(),
                 req_id,
                 archived: false,
                 notice: None,
@@ -6418,6 +6445,7 @@ async fn delete_session_succeeds_even_when_clearing_the_seen_row_fails() {
         assert_eq!(session_id, "sess-1");
         writer
             .write_control(&ControlMsg::SessionDeleted {
+                notice_paths: Vec::new(),
                 req_id,
                 archived: false,
                 notice: None,
@@ -6723,6 +6751,7 @@ async fn hook_setup_consent_reaches_creates_restarts_and_replacements() {
                 });
                 writer
                     .write_control(&ControlMsg::SessionDeleted {
+                        notice_paths: Vec::new(),
                         req_id,
                         archived: false,
                         notice: None,
@@ -6839,6 +6868,7 @@ async fn a_replace_dropped_after_its_create_still_deletes_the_source() {
         fleet.edit(local, |script| script.sessions.retain(|s| s.id != "sess-1"));
         writer
             .write_control(&ControlMsg::SessionDeleted {
+                notice_paths: Vec::new(),
                 req_id,
                 archived: false,
                 notice: None,
@@ -6940,6 +6970,7 @@ async fn a_plain_replace_records_no_launch_choices_from_the_listed_row() {
         });
         writer
             .write_control(&ControlMsg::SessionDeleted {
+                notice_paths: Vec::new(),
                 req_id,
                 archived: false,
                 notice: None,
@@ -7059,6 +7090,7 @@ async fn remembered_after_replace_with(
         });
         writer
             .write_control(&ControlMsg::SessionDeleted {
+                notice_paths: Vec::new(),
                 req_id,
                 archived: false,
                 notice: None,
@@ -7186,7 +7218,9 @@ async fn timely_replace_notice(save: bool) {
     use farhelm_proto::io::{FrameReader, FrameWriter, handshake, parse_control};
     use farhelm_proto::{ControlMsg, Frame};
 
-    let source = rest_harness::session("noted-src", 1_700_000_000);
+    // The old and new IDs must both differ from the name the user saw before Replace.
+    let mut source = rest_harness::session("noted-src", 1_700_000_000);
+    source.title = "Original shell".into();
     let (client_side, peer_side) = tokio::io::duplex(64 * 1024);
     let (harness, local) = spliced_replace_harness(client_side, vec![source]).await;
     if !save {
@@ -7222,6 +7256,7 @@ async fn timely_replace_notice(save: bool) {
         });
         writer
             .write_control(&ControlMsg::SessionDeleted {
+                notice_paths: vec!["/work/bar".into()],
                 req_id,
                 archived: false,
                 notice: Some("The managed checkout at /work/bar was not archived".to_string()),
@@ -7249,10 +7284,16 @@ async fn timely_replace_notice(save: bool) {
         body["delete_notice"], "The managed checkout at /work/bar was not archived",
         "the source delete's notice reaches the caller verbatim"
     );
+    assert_eq!(
+        body["delete_notice_paths"],
+        serde_json::json!(["/work/bar"])
+    );
     if save {
         let id = saved_cleanup_id(
             &harness,
             "The managed checkout at /work/bar was not archived",
+            "Original shell",
+            "/work/bar",
         )
         .await;
         assert_eq!(body["delete_notice_id"], id);
@@ -7498,6 +7539,7 @@ async fn a_replace_forwards_its_source_delete_precondition() {
             });
             writer
                 .write_control(&ControlMsg::SessionDeleted {
+                    notice_paths: Vec::new(),
                     req_id,
                     archived: false,
                     notice: None,
@@ -7639,6 +7681,7 @@ async fn replace_of_a_live_raw_session_creates_a_new_id_and_removes_the_old() {
         fleet.edit(local, |script| script.sessions.retain(|s| s.id != "sess-1"));
         writer
             .write_control(&ControlMsg::SessionDeleted {
+                notice_paths: Vec::new(),
                 req_id,
                 archived: false,
                 notice: None,
@@ -8565,6 +8608,7 @@ async fn assert_plain_replace_copies_stored_launch(
         fleet.edit(local, |script| script.sessions.retain(|s| s.id != "sess-1"));
         writer
             .write_control(&ControlMsg::SessionDeleted {
+                notice_paths: Vec::new(),
                 req_id,
                 archived: false,
                 notice: None,
@@ -9079,6 +9123,7 @@ async fn a_host_without_an_identity_tells_a_deleted_original_from_an_unpinned_on
                     }
                 } else {
                     ControlMsg::SessionDeleted {
+                        notice_paths: Vec::new(),
                         req_id,
                         notice: None,
                         archived: false,
@@ -9121,6 +9166,7 @@ async fn answer_a_delete_of_sess_1(
             panic!("expected DeleteSession");
         };
         peer.send(&ControlMsg::SessionDeleted {
+            notice_paths: Vec::new(),
             req_id,
             notice: None,
             archived: false,
@@ -9430,6 +9476,7 @@ async fn a_create_that_lost_its_answer_may_still_start() {
                 if wrong_reply {
                     writer
                         .write_control(&ControlMsg::SessionDeleted {
+                            notice_paths: Vec::new(),
                             req_id,
                             archived: false,
                             notice: None,
@@ -9778,6 +9825,7 @@ async fn a_replace_retried_with_the_same_intent_key_after_a_delete_failure_creat
         fleet.edit(local, |script| script.sessions.retain(|s| s.id != "sess-1"));
         writer
             .write_control(&ControlMsg::SessionDeleted {
+                notice_paths: Vec::new(),
                 req_id,
                 archived: false,
                 notice: None,
@@ -9949,6 +9997,7 @@ async fn a_replace_with_override_keeps_the_source_folder_and_removes_the_source(
         fleet.edit(local, |script| script.sessions.retain(|s| s.id != "sess-1"));
         writer
             .write_control(&ControlMsg::SessionDeleted {
+                notice_paths: Vec::new(),
                 req_id,
                 archived: false,
                 notice: None,
@@ -10087,6 +10136,7 @@ async fn a_replace_with_body_forwards_its_initial_prompt_to_the_create() {
         fleet.edit(local, |script| script.sessions.retain(|s| s.id != "sess-1"));
         writer
             .write_control(&ControlMsg::SessionDeleted {
+                notice_paths: Vec::new(),
                 req_id,
                 archived: false,
                 notice: None,
@@ -11506,6 +11556,7 @@ async fn assert_workspace_trust_dispatch(
                 });
                 writer
                     .write_control(&ControlMsg::SessionDeleted {
+                        notice_paths: Vec::new(),
                         req_id,
                         archived: false,
                         notice: None,
@@ -18548,6 +18599,7 @@ async fn mutation_replies_qualify_all_session_reference_fields() {
                 ) => {
                     assert_eq!(session_id, "reply-source");
                     ControlMsg::SessionDeleted {
+                        notice_paths: Vec::new(),
                         req_id,
                         archived: false,
                         notice: None,

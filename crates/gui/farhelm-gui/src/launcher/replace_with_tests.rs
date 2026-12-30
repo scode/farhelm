@@ -1285,6 +1285,38 @@ fn replaced(
     settle(cx);
 }
 
+/// A filtered-out source can still be replaced under the nothing-alive guard.
+/// Its cleanup notice needs the opening title, never the edited replacement name.
+/// Even an untitled source still has a host.
+#[gpui::test]
+fn replace_with_keeps_the_hidden_sources_labels_for_cleanup(cx: &mut TestAppContext) {
+    for (title, expected) in [("original", "original on host9"), ("", "host9")] {
+        let mut app = cx.new_app();
+        let (mut helm, cx) = window_with(&mut app, Some("c"));
+        let row = session("a").host(9).title(title);
+        let mut push = change(listing_meta(&["a", "b", "c", "d"], 5, false), &[row], &[]);
+        push.upsert[0].value["host_identity"] = json!("identity9");
+        helm.push(push);
+        settle(cx);
+        assert!(replace_with(cx, "a"));
+        edit_draft(cx, |draft| draft.edit_name("replacement".into()));
+        let partial = crate::session_list::host_rail::tests::filtered(&["b", "c", "d"], 5, 3);
+        helm.push(change(partial, &[], &["a"]));
+        settle(cx);
+        assert!(cx.update(|_, cx| crate::session::title("a", cx)).is_none());
+        let replace = pressed(&mut helm, cx);
+        assert_eq!(replace.body.unwrap()["only_if_nothing_alive"], json!(true));
+        let mut reply = session("replacement").host(9).entry().value;
+        reply["delete_notice"] = json!("The checkout stayed at /work/a.");
+        helm.reply(replace.id, 200, Some(reply));
+        settle(cx);
+        assert_eq!(
+            name_of(cx, "session-delete-notice-context-0").as_deref(),
+            Some(expected)
+        );
+    }
+}
+
 /// The window's open session.
 fn selected(cx: &mut VisualTestContext) -> Option<String> {
     cx.update(|_, cx| local_state::selected(cx))
