@@ -623,7 +623,7 @@ pub(crate) fn evidence<'a>(
             .host(&install_id(recorded))
             .text(", but this address now reports ")
             .host(&install_id(reported))
-            .text(". Farhelm won't connect until you choose what to do from this host's menu."),
+            .text(". Farhelm won't connect until you choose what to do from this host's menu in Hosts."),
         HostStateView::OwnedElsewhere { owner, suspending_observed_at, .. } => {
             let line = line.text("Helm ").mono(&pushed(&owner.tag));
             let line = if owner.connected {
@@ -728,10 +728,48 @@ pub(crate) fn evidence<'a>(
 /// a button that opens it there (R-9BKQW). Only a changed identity on an ordinary SSH host: every other kind's advice for
 /// it names no destination, since its address is Farhelm's to manage, and a button would lead to a dialog with nothing
 /// to fix it with. On an SSH host, a duplicate's and an unverified identity's remedies mention the SSH destination too,
-/// but R-9BKQW does not list them, so they get no button.
+/// but R-9BKQW does not list them, so they get no **Open Host settings** button. [`fixed_in_hosts`] decides **Open Hosts**.
 pub(crate) fn fixed_in_settings(host: &HostView) -> bool {
     matches!(host.state, HostStateView::IdentityMismatch { .. })
         && HostKind::of(host).edits_destination()
+}
+
+/// Does [`remedy`] point to a host menu action the session card doesn't offer (R-08DR0)?
+/// Pass the actual advice before substituting fallback text. In particular, [`duplicate_remedy`]
+/// can find no safe action for either entry. A live SSH question and confirmed absence
+/// can replace this advice on the card and decide the button there.
+pub(crate) fn fixed_in_hosts(host: &HostView, advice: Option<&HostSentence>) -> bool {
+    let kind = HostKind::of(host);
+    match &host.state {
+        HostStateView::IdentityMismatch { .. }
+        | HostStateView::OwnedElsewhere { .. }
+        | HostStateView::Retired { .. }
+        | HostStateView::Deleting { failure: Some(_) } => true,
+        HostStateView::IdentityUnverified { .. } => {
+            kind.edits_destination() || kind.provider().is_some()
+        }
+        HostStateView::Duplicate { .. } => advice.is_some(),
+        // Match the helm's skew_remediation and panel_can_update (R-NH767). A relative
+        // program path requires a manual update. The remedy itself can contain arbitrary
+        // host names, so looking for the word "Hosts" in it would be wrong.
+        HostStateView::VersionSkew { .. } => {
+            advice.is_some()
+                && !runs_newer_version(&host.state)
+                && kind.updates_from_panel()
+                && host
+                    .remote_farhelm
+                    .as_deref()
+                    .is_none_or(|path| std::path::Path::new(path).is_absolute())
+        }
+        HostStateView::Unreachable { .. } => remote_supervisor_stopped(&host.state),
+        HostStateView::SignInNeeded
+        | HostStateView::Connecting { .. }
+        | HostStateView::Connected { .. }
+        | HostStateView::Suspended { .. }
+        | HostStateView::Stopped { .. }
+        | HostStateView::EnvironmentChanging { .. }
+        | HostStateView::Deleting { failure: None } => false,
+    }
 }
 
 /// Hosts shows this before the dial failure. The session card and row hover give the same advice.
@@ -768,7 +806,7 @@ pub(crate) fn remedy<'a>(
         HostStateView::Unreachable { .. }
             if remote_supervisor_stopped(&host.state) && missing_environment(host).is_none() =>
         {
-            Some(line.text("Choose Update from this host's menu to start it."))
+            Some(line.text("Choose Update from this host's menu in Hosts to start it."))
         }
         HostStateView::Unreachable { .. }
         | HostStateView::Connecting { .. }
@@ -792,7 +830,7 @@ pub(crate) fn remedy<'a>(
                 None => " if you expected this change".to_owned(),
             };
             Some(line.text(format!(
-                "Choose Adopt from this host's menu{choice}. {ADOPT_SESSIONS} {}",
+                "Choose Adopt from this host's menu in Hosts{choice}. {ADOPT_SESSIONS} {}",
                 adopting_resets(kind)
             )))
         }
@@ -802,9 +840,10 @@ pub(crate) fn remedy<'a>(
         HostStateView::IdentityUnverified { .. } => {
             let choice = match delete {
                 _ if kind.edits_destination() => {
-                    ", change its SSH destination, or remove it".to_owned()
+                    ", or use its menu in Hosts to change its SSH destination or remove it"
+                        .to_owned()
                 }
-                Some(delete) => format!(", or choose {delete} from its menu"),
+                Some(delete) => format!(", or choose {delete} from its menu in Hosts"),
                 None => String::new(),
             };
             Some(line.text(format!(
@@ -816,11 +855,11 @@ pub(crate) fn remedy<'a>(
             duplicate_remedy(line, kind, delete, twin(*id))
         }
         HostStateView::Retired { .. } => {
-            Some(line.text("Choose Retry from this host's menu to reconnect."))
+            Some(line.text("Choose Retry from this host's menu in Hosts to reconnect."))
         }
         HostStateView::SignInNeeded => Some(line.text("Choose Sign in to try again.")),
         HostStateView::Deleting { failure: Some(_) } => {
-            Some(line.text("Choose Retry from this host's menu to try deleting it again."))
+            Some(line.text("Choose Retry from this host's menu in Hosts to try deleting it again."))
         }
     }
 }
@@ -845,7 +884,7 @@ pub(crate) fn adopting_resets(kind: HostKind) -> String {
 }
 
 /// Removing the other entry leaves this one waiting for an explicit Retry (R-Y54PP).
-const DUPLICATE_RETRY: &str = "Choose Retry from this host's menu to connect it.";
+const DUPLICATE_RETRY: &str = "Choose Retry from this host's menu in Hosts to connect it.";
 
 /// [`remedy`] for an entry of `kind` whose machine another entry, `other`, already holds: which of the two to give up.
 /// `other` is `None` once that entry is no longer listed, and `delete` is the entry's own Delete command, if it has one.
@@ -866,15 +905,15 @@ fn duplicate_remedy(
     };
     if kind.edits_destination() {
         return Some(if HostKind::of(other).removal_only_forgets() {
-            line.text("Remove ")
+            line.text("In Hosts, remove ")
                 .host(&display_name(other))
                 .text(" or change this host's SSH destination, then choose Retry.")
         } else {
-            line.text("Remove this host, or change its SSH destination and choose Retry.")
+            line.text("In Hosts, remove this host or change its SSH destination and choose Retry.")
         });
     }
     if HostKind::of(other).removal_only_forgets() {
-        let line = line.text("Remove ").host(&display_name(other));
+        let line = line.text("In Hosts, remove ").host(&display_name(other));
         return Some(match delete {
             Some(delete) => line.text(format!(
                 " and choose Retry, or choose {delete} from this host's menu."
@@ -882,5 +921,5 @@ fn duplicate_remedy(
             None => line.text(", then choose Retry."),
         });
     }
-    delete.map(|delete| line.text(format!("Choose {delete} from this host's menu.")))
+    delete.map(|delete| line.text(format!("Choose {delete} from this host's menu in Hosts.")))
 }

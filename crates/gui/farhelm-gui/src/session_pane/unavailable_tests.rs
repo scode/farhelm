@@ -30,7 +30,7 @@ use super::SessionPane;
 use super::details::{AGE_ID, BAR_ID, DIRECTORY_ID, STATUS_ID, Status};
 use super::unavailable::{
     BAND_AGE_ID, BAND_ID, BAND_STATUS_ID, Band, CARD_ID, DETAIL_ID, EXPLANATION_ID, HEADING_ID,
-    HOST_SETTINGS_ID, Notice, TRY_NOW_ID, notice as notice_in,
+    HOST_SETTINGS_ID, Notice, OPEN_HOSTS_ID, TRY_NOW_ID, notice as notice_in,
 };
 use crate::actions::{DELETE_SESSION_CHORD, FocusNextControl, FocusPreviousControl};
 use crate::host_text::HostText;
@@ -771,6 +771,7 @@ fn a_stopped_remote_supervisor_keeps_update_advice_during_update(cx: &mut TestAp
         assert!(label_of(main.cx, DETAIL_ID).unwrap().contains(error));
         // Someone may have started Farhelm on the remote host by hand.
         assert!(drawn(main.cx, TRY_NOW_ID));
+        assert!(drawn(main.cx, OPEN_HOSTS_ID));
         assert!(!main.cx.update(|_, cx| pane.read(cx).spinner.is_some()));
     };
     check(&mut main);
@@ -828,6 +829,7 @@ fn the_card_follows_missing_evidence_within_a_connection_phase(cx: &mut TestAppC
             assert!(label_of(main.cx, DETAIL_ID).unwrap().contains(REFUSED));
             assert!(drawn(main.cx, BAND_STATUS_ID));
             assert!(!drawn(main.cx, TRY_NOW_ID));
+            assert!(drawn(main.cx, OPEN_HOSTS_ID));
             assert!(!main.cx.update(|_, cx| pane.read(cx).spinner.is_some()));
         }
 
@@ -845,6 +847,7 @@ fn the_card_follows_missing_evidence_within_a_connection_phase(cx: &mut TestAppC
         environment.running_state = farhelm_proto::EnvironmentRunningState::Uncertain;
         environment.confirmed_missing = false;
         push_host(&mut main.helm, &host, main.cx);
+        assert!(!drawn(main.cx, OPEN_HOSTS_ID));
         assert_eq!(label_of(main.cx, HEADING_ID).as_deref(), Some(WAITING));
         assert!(
             label_of(main.cx, EXPLANATION_ID)
@@ -1349,7 +1352,7 @@ fn try_now_leaves_local_and_sign_in_remedies_alone(cx: &mut TestAppContext) {
     assert!(!drawn(main.cx, TRY_NOW_ID));
 }
 
-// ---- The way to Host settings --------------------------------------------------------------------------------------
+// ---- The way to Hosts and Host settings -----------------------------------------------------------------------------
 
 /// The fixture's host as the helm reports it while another installation answers in its place.
 fn changed_identity() -> HostStateView {
@@ -1357,6 +1360,165 @@ fn changed_identity() -> HostStateView {
         recorded: "install-1".into(),
         reported: "install-2".into(),
     }
+}
+
+/// A card can send the user to a menu only if there's something to do there. Check
+/// the target against the explanation, including the same refusal on different kinds
+/// of host and the two different ways of updating an older remote installation.
+#[test]
+fn open_hosts_follows_the_remedy() {
+    use crate::hosts::tests::{host, local_down, remote_down};
+
+    let unverified = HostStateView::IdentityUnverified {
+        recorded: "old".into(),
+    };
+    let duplicate = HostStateView::Duplicate {
+        twin: 5,
+        identity: "same".into(),
+    };
+    let other = host(5, "ssh", connected());
+    let owned = HostStateView::OwnedElsewhere {
+        host_identity: "install-1".into(),
+        owner: farhelm_proto::HelmOwnerRefusal {
+            tag: "cd34".into(),
+            owner_revision: "owner-2".into(),
+            connected: true,
+            last_connected_at: 42,
+        },
+        suspending_observed_at: None,
+    };
+    let skew = |peer_protocol, remedy: &str| HostStateView::VersionSkew {
+        peer_protocol,
+        peer_build: "0.39.0".into(),
+        our_protocol: 8,
+        our_build: "0.40.0".into(),
+        remediation: remedy.into(),
+        other_manager: None,
+    };
+    let update = skew(
+        7,
+        "buildbox runs an older version of Farhelm. Choose Update from its menu in Hosts.",
+    );
+    let mut absolute = known(update.clone());
+    absolute.remote_farhelm = Some("/opt/bin/farhelm".into());
+    let mut relative = known(skew(
+        7,
+        "buildbox runs an older version of Farhelm. Update Farhelm on buildbox.",
+    ));
+    relative.remote_farhelm = Some("bin/farhelm".into());
+    for (view, expected) in [
+        (known(changed_identity()), true),
+        (known(owned), true),
+        (
+            known(HostStateView::Retired {
+                reason: "stopped".into(),
+            }),
+            true,
+        ),
+        (host(2, "tensorlake", deleting(Some("failed"))), true),
+        (
+            environment_host(Provider::Container, deleting(Some("failed"))),
+            true,
+        ),
+        (known(remote_down()), true),
+        (known(unverified.clone()), true),
+        (host(2, "tensorlake", unverified.clone()), true),
+        (host(2, "local", unverified), false),
+        (known(duplicate), true),
+        (
+            known(HostStateView::Duplicate {
+                twin: 6,
+                identity: "gone".into(),
+            }),
+            true,
+        ),
+        (known(update), true),
+        (absolute, true),
+        (relative, false),
+        (
+            known(skew(
+                9,
+                "buildbox runs a newer version of Farhelm. Update Farhelm on this computer.",
+            )),
+            false,
+        ),
+        (host(2, "local", skew(7, "Quit and reopen Farhelm.")), false),
+        (known(skew(7, "")), false),
+        (known(unreachable()), false),
+        (host(2, "local", local_down(LOCAL_DIAL_FAILURE)), false),
+        (known(HostStateView::SignInNeeded), false),
+        (known(crate::hosts::tests::connecting(1, None)), false),
+        (known(connected()), false),
+        (environment_host(Provider::Sandbox, suspended_at(0)), false),
+        (environment_host(Provider::Sandbox, deleting(None)), false),
+    ] {
+        let card = notice(
+            "buildbox",
+            &SessionStatus::Running,
+            HostLookup::Known(&view),
+            None,
+            |id| (id == other.id).then_some(&other),
+        );
+        let words = card.explanation.accessible_name();
+        assert_eq!(
+            words.contains("Hosts"),
+            expected,
+            "{:?}: {words}",
+            view.state
+        );
+        assert_eq!(card.open_hosts, expected.then_some(view.id), "{words}");
+    }
+    for lookup in [HostLookup::Pending, HostLookup::Failed, HostLookup::Absent] {
+        let card = notice("buildbox", &SessionStatus::Running, lookup, None, |_| None);
+        assert_eq!(card.open_hosts, None, "{card:?}");
+    }
+}
+
+/// A redraw can install another session's handler before presenting its card.
+/// Ignore the click at that boundary. A fresh click must reveal the new session's
+/// host, even when its menu starts well below the fold.
+#[gpui::test]
+fn open_hosts_waits_for_the_shown_host_and_reveals_its_menu(cx: &mut TestAppContext) {
+    use crate::hosts::tests::{host, hosts};
+
+    let mut listed: Vec<_> = (2..=39).map(|id| host(id, "ssh", connected())).collect();
+    listed[0].state = changed_identity();
+    listed.last_mut().unwrap().state = changed_identity();
+    let mut initial = snapshot(&[(a(true), 0), (session("b").host(39).stale(), 0)], false);
+    initial.push(hosts(&listed));
+    let (main, pane) = open(cx, initial);
+    main.cx.simulate_resize(size(px(1200.), px(600.)));
+    test_support::show_next_frame(main.cx);
+    assert_eq!(
+        label_of(main.cx, OPEN_HOSTS_ID).as_deref(),
+        Some("Open Hosts")
+    );
+    let at = test_support::center(main.cx, OPEN_HOSTS_ID);
+    main.cx.update(|window, cx| {
+        assert!(crate::local_state::select("b", cx));
+        pane.update(cx, |pane, cx| pane.sync(window, cx));
+        window.draw(cx).clear(cx);
+        let button = window
+            .driver_nodes()
+            .iter()
+            .find(|node| node.element_id.as_deref() == Some(OPEN_HOSTS_ID))
+            .unwrap();
+        assert!(button.bounds.contains(&at));
+        test_support::click_before_redraw(at, window, cx);
+    });
+    test_support::show_next_frame(main.cx);
+    assert!(!drawn(main.cx, "hosts-panel"));
+    assert_eq!(
+        hover_help(main.cx, OPEN_HOSTS_ID).as_deref(),
+        Some("Show this host in Hosts")
+    );
+    test_support::click(main.cx, OPEN_HOSTS_ID);
+    test_support::settle(main.cx);
+    assert_eq!(focused_id(main.cx).as_deref(), Some("host-menu-toggle-39"));
+    let panel = test_support::bounds(main.cx, "hosts-panel");
+    let menu = test_support::bounds(main.cx, "host-menu-toggle-39");
+    assert!(menu.top() >= panel.top() && menu.bottom() <= panel.bottom());
+    assert!(test_support::bounds(main.cx, "host-menu-toggle-2").bottom() < panel.top());
 }
 
 /// R-9BKQW: a session behind a host with a changed identity stays out of reach until the user acts, and one of the two
@@ -1381,6 +1543,11 @@ fn a_changed_identitys_card_opens_host_settings(cx: &mut TestAppContext) {
     };
     assert!(drawn_at(HOST_SETTINGS_ID).top() >= drawn_at(EXPLANATION_ID).bottom());
     assert_eq!(
+        drawn_at(OPEN_HOSTS_ID).top(),
+        drawn_at(HOST_SETTINGS_ID).top()
+    );
+    assert!(drawn_at(OPEN_HOSTS_ID).right() < drawn_at(HOST_SETTINGS_ID).left());
+    assert_eq!(
         hover_help(main.cx, HOST_SETTINGS_ID).as_deref(),
         Some("Fix this host's SSH destination")
     );
@@ -1397,6 +1564,7 @@ fn a_changed_identitys_card_opens_host_settings(cx: &mut TestAppContext) {
     assert_eq!(focused_id(main.cx).as_deref(), Some(HOST_SETTINGS_ID));
     push_a(&mut main, a(true), unreachable());
     assert!(!drawn(main.cx, HOST_SETTINGS_ID));
+    assert!(!drawn(main.cx, OPEN_HOSTS_ID));
     assert!(drawn(main.cx, CARD_ID));
 }
 
@@ -1431,6 +1599,7 @@ fn a_waiting_ssh_question_takes_the_host_settings_buttons_place(cx: &mut TestApp
     let (main, _) = open(cx, snapshot);
     assert!(drawn(main.cx, "session-unavailable-sign-in"));
     assert!(!drawn(main.cx, HOST_SETTINGS_ID));
+    assert!(!drawn(main.cx, OPEN_HOSTS_ID));
 }
 
 // ---- What the card says --------------------------------------------------------------------------------------------
@@ -1758,7 +1927,7 @@ fn the_cards_words_name_the_cause_the_remedy_and_the_evidence() {
         words_for(duplicate.clone()),
         (
             "Session unavailable — duplicate host".to_owned(),
-            "Remove other-box or change this host's SSH destination, then choose Retry.".to_owned(),
+            "In Hosts, remove other-box or change this host's SSH destination, then choose Retry.".to_owned(),
             Some(
                 "buildbox: This address points to the same machine as other-box (host ID install-1), so Farhelm didn't connect it again."
                     .to_owned()
@@ -1770,7 +1939,7 @@ fn the_cards_words_name_the_cause_the_remedy_and_the_evidence() {
         lines(&notice("buildbox", &SessionStatus::Running, HostLookup::Known(&after_removal), None, |_| None)),
         (
             "Session unavailable — duplicate host".to_owned(),
-            "Choose Retry from this host's menu to connect it.".to_owned(),
+            "Choose Retry from this host's menu in Hosts to connect it.".to_owned(),
             Some("buildbox: Another host had this host ID (install-1), but it has since been removed.".to_owned()),
         )
     );
@@ -1899,22 +2068,22 @@ fn the_card_words_the_remaining_host_states() {
         (
             changed_identity(),
             "Session unavailable — host identity mismatch",
-            "Choose Adopt from this host's menu, or fix its SSH destination in Host settings. If you adopt, the old \
+            "Choose Adopt from this host's menu in Hosts, or fix its SSH destination in Host settings. If you adopt, the old \
                 sessions disappear from your session list. They may still be running on the old host. Adopting resets \
                 all five permissions to ask. Farhelm clears this host's credential choices and outbound tunnels. It \
                 clears recent container setups and disables container templates that use this host.",
-            "buildbox: Expected host ID install-1, but this address now reports install-2. Farhelm won't connect until you choose what to do from this host's menu.",
+            "buildbox: Expected host ID install-1, but this address now reports install-2. Farhelm won't connect until you choose what to do from this host's menu in Hosts.",
         ),
         (
             unverified,
             "Session unavailable — host identity unverified",
-            "Fix or update Farhelm on this host, change its SSH destination, or remove it. Farhelm keeps retrying and will reconnect automatically once it reports its ID again.",
+            "Fix or update Farhelm on this host, or use its menu in Hosts to change its SSH destination or remove it. Farhelm keeps retrying and will reconnect automatically once it reports its ID again.",
             "buildbox: This host didn't report a host ID, so Farhelm can't verify it matches the expected host (install-1).",
         ),
         (
             stopped,
             "Session unavailable — host disconnected",
-            "Choose Retry from this host's menu to reconnect.",
+            "Choose Retry from this host's menu in Hosts to reconnect.",
             "buildbox: the connection task stopped unexpectedly",
         ),
         (
@@ -2038,13 +2207,11 @@ fn a_refused_host_without_advice_is_said_to_be_unconnected() {
     ] {
         let host = crate::hosts::tests::host(2, "local", state);
         for last in last_statuses() {
-            let (_, explanation, detail) = lines(&notice(
-                "buildbox",
-                &last,
-                HostLookup::Known(&host),
-                None,
-                |_| Some(&sandbox),
-            ));
+            let card = notice("buildbox", &last, HostLookup::Known(&host), None, |_| {
+                Some(&sandbox)
+            });
+            assert_eq!(card.open_hosts, None);
+            let (_, explanation, detail) = lines(&card);
             assert_eq!(explanation, "buildbox isn't connected.");
             assert!(
                 detail

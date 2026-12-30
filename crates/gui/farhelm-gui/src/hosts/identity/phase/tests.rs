@@ -395,12 +395,12 @@ fn phases_that_wait_for_a_person_say_what_to_do() {
             (
                 Kind::Evidence,
                 "Expected host ID old-id, but this address now reports new-id. Farhelm won't connect until you \
-                 choose what to do from this host's menu."
+                 choose what to do from this host's menu in Hosts."
                     .to_owned()
             ),
             (
                 Kind::Remedy,
-                "Choose Adopt from this host's menu, or fix its SSH destination in Host settings. If you adopt, the old \
+                "Choose Adopt from this host's menu in Hosts, or fix its SSH destination in Host settings. If you adopt, the old \
                 sessions disappear from your session list. They may still be running on the old host. Adopting resets \
                 all five permissions to ask. Farhelm clears this host's credential choices and outbound tunnels. It \
                 clears recent container setups and disables container templates that use this host."
@@ -420,7 +420,7 @@ fn phases_that_wait_for_a_person_say_what_to_do() {
             ),
             (
                 Kind::Remedy,
-                "Fix or update Farhelm on this host, change its SSH destination, or remove it. Farhelm keeps \
+                "Fix or update Farhelm on this host, or use its menu in Hosts to change its SSH destination or remove it. Farhelm keeps \
                  retrying and will reconnect automatically once it reports its ID again."
                     .to_owned()
             ),
@@ -442,7 +442,7 @@ fn phases_that_wait_for_a_person_say_what_to_do() {
             ),
             (
                 Kind::Remedy,
-                "Remove gpu-1 or change this host's SSH destination, then choose Retry.".to_owned()
+                "In Hosts, remove gpu-1 or change this host's SSH destination, then choose Retry.".to_owned()
             ),
         ]
     );
@@ -457,7 +457,7 @@ fn phases_that_wait_for_a_person_say_what_to_do() {
             ),
             (
                 Kind::Remedy,
-                "Choose Retry from this host's menu to reconnect.".to_owned()
+                "Choose Retry from this host's menu in Hosts to reconnect.".to_owned()
             ),
         ]
     );
@@ -575,7 +575,7 @@ fn a_removed_duplicate_needs_only_retry_in_hosts_and_progress() {
         identity: "id-9".into(),
     };
     let evidence = "Another host had this host ID (id-9), but it has since been removed.";
-    let remedy = "Choose Retry from this host's menu to connect it.";
+    let remedy = "Choose Retry from this host's menu in Hosts to connect it.";
     assert_eq!(
         lines_of(state.clone()),
         [
@@ -619,7 +619,7 @@ fn a_duplicate_never_advises_removing_a_host_that_is_not_just_forgotten() {
                 ),
                 (
                     Kind::Remedy,
-                    "Remove this host, or change its SSH destination and choose Retry.".to_owned()
+                    "In Hosts, remove this host or change its SSH destination and choose Retry.".to_owned()
                 ),
             ],
             "{kind}"
@@ -693,7 +693,7 @@ fn identity_advice_names_only_what_the_kind_of_host_has() {
             (
                 changed(),
                 format!(
-                    "Choose Adopt from this host's menu if you expected this change, or choose {delete}. \
+                    "Choose Adopt from this host's menu in Hosts if you expected this change, or choose {delete}. \
                      If you adopt, the old sessions disappear from your session list. They may still be running on the \
                      old host. Adopting resets all five permissions to ask."
                 ),
@@ -701,21 +701,23 @@ fn identity_advice_names_only_what_the_kind_of_host_has() {
             (
                 missing(),
                 format!(
-                    "Fix or update Farhelm on this host, or choose {delete} from its menu. Farhelm keeps retrying and \
+                    "Fix or update Farhelm on this host, or choose {delete} from its menu in Hosts. Farhelm keeps retrying and \
                      will reconnect automatically once it reports its ID again."
                 ),
             ),
             (
                 duplicate_of(forgettable.id),
-                format!("Remove gpu-1 and choose Retry, or choose {delete} from this host's menu."),
+                format!(
+                    "In Hosts, remove gpu-1 and choose Retry, or choose {delete} from this host's menu."
+                ),
             ),
             (
                 duplicate_of(unlisted),
-                "Choose Retry from this host's menu to connect it.".to_owned(),
+                "Choose Retry from this host's menu in Hosts to connect it.".to_owned(),
             ),
             (
                 duplicate_of(this_computer.id),
-                format!("Choose {delete} from this host's menu."),
+                format!("Choose {delete} from this host's menu in Hosts."),
             ),
         ];
         for (state, words) in expected {
@@ -725,14 +727,14 @@ fn identity_advice_names_only_what_the_kind_of_host_has() {
     for (kind, warning) in [
         (
             "local",
-            "Choose Adopt from this host's menu if you expected this change. If you adopt, the old sessions disappear \
+            "Choose Adopt from this host's menu in Hosts if you expected this change. If you adopt, the old sessions disappear \
                 from your session list. They may still be running on the old host. Adopting resets all five \
                 permissions to ask. It clears recent container setups and disables container templates that use this \
                 host.",
         ),
         (
             "future-kind",
-            "Choose Adopt from this host's menu if you expected this change. If you adopt, the old sessions disappear \
+            "Choose Adopt from this host's menu in Hosts if you expected this change. If you adopt, the old sessions disappear \
                 from your session list. They may still be running on the old host. Adopting resets all five \
                 permissions to ask.",
         ),
@@ -748,11 +750,11 @@ fn identity_advice_names_only_what_the_kind_of_host_has() {
             ),
             (
                 duplicate_of(forgettable.id),
-                Some("Remove gpu-1, then choose Retry."),
+                Some("In Hosts, remove gpu-1, then choose Retry."),
             ),
             (
                 duplicate_of(unlisted),
-                Some("Choose Retry from this host's menu to connect it."),
+                Some("Choose Retry from this host's menu in Hosts to connect it."),
             ),
             (duplicate_of(a_sandbox.id), None),
         ];
@@ -979,7 +981,7 @@ fn a_deletion_is_worded_for_the_hosts_provider() {
         failed.last(),
         Some(&(
             Kind::Remedy,
-            "Choose Retry from this host's menu to try deleting it again.".to_owned()
+            "Choose Retry from this host's menu in Hosts to try deleting it again.".to_owned()
         ))
     );
     let mut container = host(5, "podman", HostStateView::Deleting { failure: None });

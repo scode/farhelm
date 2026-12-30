@@ -18,7 +18,7 @@
 - [Notifications and feedback](#notifications-and-feedback) (1)
 - [Prompts and forms](#prompts-and-forms) (5)
 - [Requests and approvals](#requests-and-approvals) (2)
-- [Sessions and window controls](#sessions-and-window-controls) (17)
+- [Sessions and window controls](#sessions-and-window-controls) (16)
 - [Settings and configuration transfer](#settings-and-configuration-transfer) (1)
 - [Terminal and shell tabs](#terminal-and-shell-tabs) (8)
 - [Tunnels](#tunnels) (1)
@@ -421,10 +421,6 @@
 - [`narrow-window-clips-session-toolbar.md`](narrow-window-clips-session-toolbar.md) — At the smallest window size
   Farhelm allows, the right end of an open session's toolbar, Delete first, is cut off, and with a tunnel open the
   terminal tabs disappear at 900 pixels.
-
-- [`session-card-names-absent-controls.md`](session-card-names-absent-controls.md) — For a duplicate, changed,
-  disconnected or otherwise-managed host, the session's card tells the user to choose a control that is not on the card
-  and gives no way to reach it.
 
 - [`rename-paste-hides-line-break.md`](rename-paste-hides-line-break.md) — Pasting a title copied with its line ending
   leaves the Rename field looking empty, and saving is refused with "title must not contain control characters", which

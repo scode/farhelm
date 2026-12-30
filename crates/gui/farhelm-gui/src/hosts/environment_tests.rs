@@ -867,7 +867,7 @@ fn retry_on_a_failed_deletion_deletes_again_and_a_late_answer_carries_on(cx: &mu
     );
     assert_eq!(
         label(cx, "host-detail-4-3").as_deref(),
-        Some("Choose Retry from this host's menu to try deleting it again.")
+        Some("Choose Retry from this host's menu in Hosts to try deleting it again.")
     );
     click(cx, "host-menu-toggle-4");
     assert!(painted(cx).contains("Finish the deletion"));

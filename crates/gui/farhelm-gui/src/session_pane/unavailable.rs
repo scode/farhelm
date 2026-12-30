@@ -55,6 +55,8 @@
 //!   is suspended or stopped. It sends the same Resume as the row's and the header's, with no question, on the
 //!   session's key; a refusal shows on the card under the explanation rather than above it. A 504 at the helm's bound
 //!   is not one: the card then follows the pushed phase ("is resuming").
+//! - **A remedy in the host's menu leads to Hosts.** "Open Hosts" opens the panel at that host with its menu
+//!   button focused ([`phase::fixed_in_hosts`], R-08DR0). The menu action itself stays in Hosts.
 //! - **A changed identity on an SSH host leads to Host settings.** The remedy names its SSH destination, so "Open Host
 //!   settings" stands under it and opens that host's settings there ([`phase::fixed_in_settings`], R-9BKQW). While the
 //!   host asks an SSH question the card shows that question's words and button instead.
@@ -154,7 +156,7 @@ pub(crate) fn shows(key: &str, cx: &App) -> bool {
 // ---- What the card says ---------------------------------------------------------------------------------------------
 
 /// The card's words for one stale session: the cause its heading names, the explanation under it and the smaller
-/// diagnostics line, if any, and the Resume it offers. The old `SessionUnavailableNotice`.
+/// diagnostics line, if any, plus the actions that follow from the remedy.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Notice {
     /// The session list's cause, as its row names it (`status::cause`), e.g. "Connecting to host", or the card's
@@ -168,6 +170,8 @@ pub(crate) struct Notice {
     pub(crate) resume: Option<Offer>,
     /// The host whose settings fix the cause, when the card offers to open them (see the module docs).
     pub(crate) host_settings: Option<i64>,
+    /// The host whose menu offers the action named in the explanation.
+    pub(crate) open_hosts: Option<i64>,
 }
 
 /// Drawing and the pane's animation subscription must agree. A missing machine or stopped
@@ -204,6 +208,8 @@ impl Offer {
 
 /// The id of the card's Open Host settings button.
 pub(crate) const HOST_SETTINGS_ID: &str = "session-unavailable-host-settings";
+
+pub(crate) const OPEN_HOSTS_ID: &str = "session-unavailable-open-hosts";
 
 /// The id of the card's Resume button.
 pub(crate) const RESUME_ID: &str = "session-unavailable-resume";
@@ -341,6 +347,14 @@ fn notice_with_labels<'a>(
         phase::evidence(evidence_line(), &host.state, &twin, zone)
     };
     let mut indicator = Indicator::Spinner;
+    let (advice, open_hosts) = match lookup {
+        HostLookup::Known(host) => {
+            let advice = phase::remedy(explanation.clone(), host, &twin);
+            let target = phase::fixed_in_hosts(host, advice.as_ref()).then_some(host.id);
+            (advice, target)
+        }
+        HostLookup::Pending | HostLookup::Failed | HostLookup::Absent => (None, None),
+    };
     let (explanation, detail) = match lookup {
         HostLookup::Pending => (named(explanation.text("Checking "), true).text("…"), None),
         HostLookup::Failed => (
@@ -404,7 +418,7 @@ fn notice_with_labels<'a>(
                 (explanation.text(advice), Some(evidence(host)))
             }
             HostStateView::Connecting { .. } | HostStateView::Unreachable { .. } => (
-                phase::remedy(explanation.clone(), host, &twin).unwrap_or_else(|| {
+                advice.unwrap_or_else(|| {
                     named(explanation, false).text(if live {
                         " isn't responding. This session was running when last seen. Farhelm keeps trying to reconnect."
                     } else {
@@ -424,8 +438,7 @@ fn notice_with_labels<'a>(
             | HostStateView::Duplicate { .. }
             | HostStateView::Retired { .. }
             | HostStateView::Deleting { failure: Some(_) } => (
-                phase::remedy(explanation.clone(), host, &twin)
-                    .unwrap_or_else(|| named(explanation, false).text(" isn't connected.")),
+                advice.unwrap_or_else(|| named(explanation, false).text(" isn't connected.")),
                 Some(evidence(host)),
             ),
         },
@@ -435,6 +448,7 @@ fn notice_with_labels<'a>(
         explanation,
         detail,
         indicator,
+        open_hosts,
         resume: None,
         host_settings: match lookup {
             HostLookup::Known(host) if phase::fixed_in_settings(host) => Some(host.id),
@@ -454,13 +468,14 @@ fn notice_with_labels<'a>(
 /// unavailable notice to show, including which offers Resume and what
 /// the card says while the environment is suspended, starting or being deleted. A stale cached row can still be
 /// visible during deletion, so its card must describe that phase, including a deletion that failed: its Retry is in
-/// Hosts (R-4S0RT) and not on this card, so the sentence written for the Hosts panel would name a button that isn't here.
+/// Hosts (R-4S0RT). Keep the same Open Hosts target when substituting the provider's explanation.
 fn environment_notice(mut notice: Notice, host: &HostView) -> Notice {
     // The host menu removes both standalone and session-owned machines. Keep the
     // evidence line, including the last failure, even when the remedy changes.
     if let Some(ui) = phase::missing_environment(host) {
         return Notice {
             explanation: HostSentence::new(EXPLANATION_ID).text(ui.missing_advice()),
+            open_hosts: Some(host.id),
             indicator: Indicator::Missing,
             ..notice
         };
@@ -544,6 +559,7 @@ pub(crate) fn draw(drawn: Drawn, window: &mut Window, cx: &mut App) -> AnyElemen
             notice.explanation = HostSentence::new(EXPLANATION_ID)
                 .text("Answer the host’s SSH question to reconnect to this session.");
             notice.host_settings = None;
+            notice.open_hosts = None;
         }
         Some(crate::sign_in::action(
             host,
@@ -584,6 +600,26 @@ pub(crate) fn draw(drawn: Drawn, window: &mut Window, cx: &mut App) -> AnyElemen
     let resume = notice
         .resume
         .and_then(|offer| resume_button(key, offer, window, cx));
+    let open_hosts = notice.open_hosts.map(|host| {
+        let frame = window.use_keyed_state("session-unavailable-open-hosts-frame", cx, |_, _| {
+            ActionFrame::<i64>::default()
+        });
+        let captured = frame.update(cx, |frame, _| frame.capture(host, (), window));
+        Button::new(
+            OPEN_HOSTS_ID,
+            "Open Hosts",
+            HoverHelp::tooltip("Show this host in Hosts"),
+            Role::Button,
+        )
+        .tier(Tier::Neutral)
+        .compact()
+        .help_below()
+        .on_click(move |_, window, cx| {
+            if let Some(&host) = captured.shown_before_press(cx) {
+                crate::session_list::open_host(host, focus::Mark::take(cx), window, cx);
+            }
+        })
+    });
     let host_settings = notice.host_settings.map(|host| {
         let opener = focus::control_handle(format!("{HOST_SETTINGS_ID}-focus"), window, cx);
         hosts::settings_button(
@@ -667,7 +703,18 @@ pub(crate) fn draw(drawn: Drawn, window: &mut Window, cx: &mut App) -> AnyElemen
                 .capture_key_down(outcome::reveal_card_action)
                 .child(button)
         }))
-        .children(host_settings.map(|button| div().mt(px(EXPLANATION_GAP)).flex().child(button)))
+        .when(open_hosts.is_some() || host_settings.is_some(), |card| {
+            card.child(
+                div()
+                    .mt(px(EXPLANATION_GAP))
+                    .flex()
+                    .flex_wrap()
+                    .gap(px(8.))
+                    .capture_key_down(outcome::reveal_card_action)
+                    .children(open_hosts)
+                    .children(host_settings),
+            )
+        })
         .children(sign_in.map(|button| div().mt(px(EXPLANATION_GAP)).flex().child(button)))
         .children(refused)
         .children(notice.detail.map(|detail| {
