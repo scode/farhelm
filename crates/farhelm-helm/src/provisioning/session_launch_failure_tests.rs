@@ -1,7 +1,8 @@
 //! The normal launch entry point owns cleanup through preparation, attachment
-//! and first session creation. This fixture selects existing injectable seams
+//! and first session creation. This fixture selects its injected behavior
 //! before actors start, and never changes process environment or runs a shell.
 
+use super::super::e2e::Attach;
 use super::*;
 use crate::environment::podman::{
     Podman,
@@ -64,6 +65,12 @@ impl Fixture {
     /// The replacement manager is constructed once with both actual providers;
     /// no actor sees a partially assembled registry or another place cache.
     pub(crate) async fn new() -> Self {
+        Self::with_attach(Attach::Scripted).await
+    }
+
+    /// The installer can stay scripted even when Attach needs to observe
+    /// a real connection attempt and wait out its deadline.
+    async fn with_attach(attach: Attach) -> Self {
         let mut harness = FleetBuilder::new().await.start().await;
         harness.manager.shutdown();
         let root = tempfile::tempdir().unwrap();
@@ -90,10 +97,11 @@ impl Fixture {
             serde_json::json!({"default":behavior()}).to_string(),
         )
         .unwrap();
-        let backend: Arc<dyn ProvisioningBackend> = Arc::new(
+        let mut backend =
             super::super::e2e::E2eProvisioningBackend::new(backend_root.clone(), root.path())
-                .unwrap(),
-        );
+                .unwrap();
+        backend.attach = attach;
+        let backend: Arc<dyn ProvisioningBackend> = Arc::new(backend);
         let payloads: Arc<dyn PayloadSource> =
             Arc::new(super::super::e2e::E2ePayloads(backend_root.join("ENABLED")));
         let delivery =
@@ -1000,6 +1008,242 @@ async fn normal_launch_removes_a_definitely_refused_absent_container_without_wai
         assert!(!memory.busy.contains(&host));
     }
     f.commands.assert_ownership_accounted().await;
+}
+
+const PLAIN_TIMEOUT: &str =
+    "Not launched. Farhelm could not connect to the new container within 30 seconds. Launch again.";
+
+/// Advance only after observing the failure we want Attach to see. The
+/// fixture's next background probe is an hour away. Resume real time for
+/// cleanup, which uses the store and the backend's files.
+async fn expire_attach() {
+    tokio::time::pause();
+    tokio::time::advance(ATTACH_TIMEOUT + Duration::from_secs(1)).await;
+    tokio::time::resume();
+}
+
+/// Check the placeholder exclusion directly while the hold still shows
+/// it. Admission can replace it before Attach, so the final timeout only
+/// proves that an immediate expiry gives the plain message.
+#[farhelm_testtrace::test]
+async fn attach_timeout_omits_the_setup_placeholder() {
+    let f = Fixture::with_attach(Attach::ExpireImmediately).await;
+    f.commands.gate_session();
+    let (accepted, result) = f.start().await;
+    let host = f.at_session_run().await;
+    assert_eq!(host, accepted.host_id);
+    // Admission may itself change the held state to Connecting. Exercise
+    // the exclusion while the original placeholder is still observable.
+    let held = f.harness.manager.status(host).unwrap();
+    assert_eq!(
+        held.launch_diagnosis(None),
+        Some("Farhelm is setting up this environment")
+    );
+    assert_eq!(held.launch_diagnosis(Some(&held.state)), None);
+    f.commands.release_session();
+    assert_eq!(
+        f.finish(host, result).await.unwrap_err().to_string(),
+        PLAIN_TIMEOUT
+    );
+}
+
+/// A new attempt can be waiting on its first answer. Keep it there
+/// through the deadline, so no later failure can supply a diagnosis.
+#[farhelm_testtrace::test]
+async fn attach_timeout_without_a_connection_error_is_plain() {
+    let f = Fixture::with_attach(Attach::Wait).await;
+    f.harness.fleet.take_down_next_host();
+    let (accepted, result) = f.start().await;
+    let host = accepted.host_id;
+    failed_dial(&f, host).await;
+    let connecting = HostState::Connecting {
+        attempt: 1,
+        stage: crate::manager::ConnectionStage::ConnectingToHost,
+        last_error: None,
+    };
+    assert!(
+        f.harness
+            .manager
+            .hold_connection(host, connecting.clone())
+            .await
+    );
+    assert_eq!(f.harness.manager.state(host), Some(connecting));
+    expire_attach().await;
+    assert_eq!(
+        f.finish(host, result).await.unwrap_err().to_string(),
+        PLAIN_TIMEOUT
+    );
+}
+
+/// Cleanup takes the only copy in Hosts away. The waiting agent and
+/// the saved notice for an unwaited launch each get the public error
+/// that progress kept. The command report belongs only in Hosts.
+#[farhelm_testtrace::test]
+async fn attach_timeout_keeps_only_the_public_error_after_cleanup() {
+    use farhelm_proto::environment::{CreationOwnership, CreationScope};
+    use farhelm_proto::notices::NoticeContent;
+
+    for waiting in [true, false] {
+        let f = Fixture::with_attach(Attach::Wait).await;
+        f.harness.fleet.take_down_next_host();
+        let place = farhelm_proto::Place::PodmanHost(f.place);
+        let scope = CreationScope::new("dev", place, CreationOwnership::Session, f.recipe.size);
+        let place_pin = crate::environment::PlacePin::capture(&f.state(), place)
+            .await
+            .unwrap();
+        let ended = f.service.observe_launch_end();
+        let (accepted, result) = f
+            .service
+            .clone()
+            .start_session_environment(
+                f.state(),
+                "dev".into(),
+                place,
+                serde_json::from_value(
+                    serde_json::json!({"cwd":"~","command":{"command":"true","yolo":false}}),
+                )
+                .unwrap(),
+                None,
+                crate::sessions::EnvironmentConsent::AgentAllowed { scope, place_pin },
+            )
+            .await
+            .unwrap();
+        let host = accepted.host_id;
+        let public = failed_dial(&f, host).await;
+        let detail = f
+            .harness
+            .manager
+            .snapshots()
+            .into_iter()
+            .find(|row| row.id == host)
+            .unwrap()
+            .connection_failure
+            .unwrap()
+            .detail;
+        assert!(
+            detail.contains("SSH started") && !public.contains("SSH started"),
+            "{detail}"
+        );
+        let reason = format!(
+            "Farhelm could not connect to the new container within 30 seconds: {public}. Launch again."
+        );
+        let expected = format!("Not launched. {reason}");
+        // Dropping the receiver before expiry models an agent that has
+        // gone away. Its launch must still end and leave one notice.
+        let result = waiting.then_some(result);
+        expire_attach().await;
+        if let Some(receiver) = result {
+            let error = f.finish(host, receiver).await.unwrap_err();
+            assert_eq!(error.to_string(), expected);
+        }
+        ended.await;
+        assert!(f.harness.manager.state(host).is_none());
+        assert!(f.commands.session_ids().is_empty());
+        let run = f.published_launch(host).await;
+        assert_eq!(run.status, RunStatus::Failed);
+        assert!(!run.outcome_unknown);
+        assert_eq!(run.message.as_deref(), Some(expected.as_str()));
+        let notices = f.store.notices().await.unwrap().notices;
+        if waiting {
+            assert!(notices.is_empty());
+        } else {
+            assert_eq!(notices.len(), 1);
+            let NoticeContent::AgentEnvironmentLaunchFailed { reason: saved, .. } =
+                &notices[0].content
+            else {
+                panic!("wrong notice: {notices:?}");
+            };
+            assert_eq!(saved, &reason);
+        }
+    }
+}
+
+/// The held setup state is also Unreachable. Require the fleet's own
+/// failure and exhaustion of the short retry ladder before changing Podman.
+async fn failed_dial(f: &Fixture, host: HostId) -> String {
+    let state = f
+        .harness
+        .await_state(host, |state| {
+            matches!(
+                state,
+                HostState::Unreachable { last_error, .. } if last_error.contains("scripted host")
+            )
+        })
+        .await;
+    let HostState::Unreachable { last_error, .. } = state else {
+        unreachable!()
+    };
+    assert!(
+        f.published_launch(host)
+            .await
+            .steps
+            .iter()
+            .any(|step| step.step == "attach-supervisor" && step.status == StepStatus::Running)
+    );
+    last_error
+}
+
+/// A later status check can supersede a failed dial. A stopped container
+/// has no current connection error. A missing or changing one still has
+/// a diagnosis, but the advice in Hosts assumes the entry will stay.
+#[farhelm_testtrace::test]
+async fn attach_timeout_uses_the_current_container_status() {
+    for status in [Some("stopped"), Some("stopping"), None] {
+        let f = Fixture::with_attach(Attach::Wait).await;
+        f.harness.fleet.take_down_next_host();
+        let (accepted, result) = f.start().await;
+        let host = accepted.host_id;
+        failed_dial(&f, host).await;
+        f.commands.change_session_status(status);
+        assert!(f.harness.manager.retry_now(host).await.unwrap());
+        f.harness
+            .await_state(host, |state| match (status, state) {
+                (Some("stopped"), HostState::Stopped { .. }) => true,
+                (Some("stopping"), HostState::Unreachable { last_error, .. }) => {
+                    last_error.contains("Farhelm connects once it is running")
+                }
+                (None, HostState::Unreachable { last_error, .. }) => {
+                    last_error.contains("Delete this host")
+                }
+                _ => false,
+            })
+            .await;
+        expire_attach().await;
+        let expected = match status {
+            Some("stopped") => PLAIN_TIMEOUT,
+            Some(_) => {
+                "Not launched. Farhelm could not connect to the new container within 30 seconds: \
+                the container is changing state. Launch again."
+            }
+            None => {
+                "Not launched. Farhelm could not connect to the new container within 30 seconds: \
+                Podman reported that this container no longer exists (deleted outside Farhelm). Launch again."
+            }
+        };
+        assert_eq!(
+            f.finish(host, result).await.unwrap_err().to_string(),
+            expected
+        );
+        assert!(f.commands.session_ids().is_empty());
+    }
+}
+
+/// The public error can include a quoted line of peer output. Its
+/// closing period already ends the sentence in either spelling.
+#[farhelm_testtrace::test]
+fn attach_timeout_does_not_double_a_final_period() {
+    for diagnosis in ["Connection refused.", "SSH said \"Connection refused.\""] {
+        assert_eq!(
+            crate::environment::launch_attach_timeout(
+                farhelm_proto::ProviderKind::Tensorlake,
+                ATTACH_TIMEOUT,
+                Some(diagnosis)
+            ),
+            format!(
+                "Farhelm could not connect to the new sandbox within 30 seconds: {diagnosis} Launch again."
+            )
+        );
+    }
 }
 
 /// A successful run can leave an exited container by the first inspection.

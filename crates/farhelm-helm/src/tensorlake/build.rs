@@ -632,6 +632,9 @@ impl RecipeBuilds {
     /// have been a Rebuild that kept the old snapshot. So this asks only for a
     /// missing snapshot: replacing one is an explicit Rebuild's business
     /// (R-AM4NQ), and it is billed.
+    ///
+    /// Setup sees just the error string. Include the step here so the
+    /// recipe can still display the saved step and reason separately.
     async fn join_or_build_missing<F, Fut>(
         self: &Arc<Self>,
         name: &str,
@@ -671,7 +674,13 @@ impl RecipeBuilds {
         if let Some(mut receiver) = receiver {
             loop {
                 let step = receiver.borrow_and_update().step;
-                progress(format!("Snapshot build: {step:?}")).await;
+                progress(format!(
+                    "Building snapshot: {} (step {} of {})",
+                    step.label(),
+                    step.number(),
+                    BuildStep::COUNT
+                ))
+                .await;
                 if receiver.changed().await.is_err() {
                     break;
                 }
@@ -687,7 +696,13 @@ impl RecipeBuilds {
         if started == BuildStart::Running
             && let Some(failure) = state.last_failure
         {
-            anyhow::bail!("{}", failure.message);
+            anyhow::bail!(
+                "Snapshot build failed while {} (step {} of {}): {}",
+                failure.step.label(),
+                failure.step.number(),
+                BuildStep::COUNT,
+                failure.message
+            );
         }
         let snapshot = state
             .snapshot
@@ -2109,6 +2124,8 @@ impl RecipeBuilds {
 
     /// Share preparation admission and source-change handling between Add host
     /// and session launch. Only Add host may start a missing software build.
+    /// As in [`Self::join_or_build_missing`], the step goes into the error
+    /// returned to the waiter and stays separate in the recipe.
     async fn ensure_prepared_snapshot_inner<F, Fut>(
         self: &Arc<Self>,
         name: &str,
@@ -2169,7 +2186,13 @@ impl RecipeBuilds {
                 .await?
                 .ok_or_else(|| anyhow::anyhow!("the recipe no longer exists"))?;
             if let Some(failure) = state.last_prepare_failure {
-                anyhow::bail!("{}", failure.message);
+                anyhow::bail!(
+                    "Snapshot preparation failed while {} (step {} of {}): {}",
+                    failure.step.label(),
+                    failure.step.number(),
+                    PrepareStep::COUNT,
+                    failure.message
+                );
             }
             // This watch describes the attempt we joined. The durable start
             // marker may already belong to a newer preparation another waiter

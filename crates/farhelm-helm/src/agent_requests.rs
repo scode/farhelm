@@ -5379,7 +5379,7 @@ async fn launch_environment_for_agent(
         .map_err(|error| {
             anyhow::Error::new(crate::SupervisorError::helm(
                 ErrorKind::Unavailable,
-                error.0,
+                error.0.host,
             ))
         })?;
     let available = provider

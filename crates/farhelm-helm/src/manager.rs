@@ -77,7 +77,7 @@ use crate::client::{SessionListing, SupervisorClient, SupervisorError, Superviso
 use crate::diagnostic::{CommandFailure, display_line, display_lines};
 use crate::environment::{
     AskAgain, ConnectedResources, EnvironmentBinding, EnvironmentStatus, ProviderHandle, Providers,
-    StatusUnanswered,
+    StatusReason, StatusUnanswered,
 };
 use crate::session_cache::{creation_order, eviction_victim, merge_cached_session};
 use crate::store::{
@@ -1043,6 +1043,9 @@ impl Drop for ProvisionLockGuard {
 #[derive(Clone)]
 struct ActorStatus {
     state: HostState,
+    /// The public last_error without advice for a retained host, only when
+    /// the two differ. Stage changes preserve it with the error they repeat.
+    launch_error: Option<String>,
     /// The recorded identity a mismatch or duplicate called into question.
     /// Retry replaces the displayed state even when the host can't answer,
     /// so imports need this evidence separately until connection or adoption
@@ -1782,6 +1785,9 @@ pub struct HostStatus {
     /// Also determines the provider for idle suspension and refusal wording.
     pub kind: HostKind,
     pub state: HostState,
+    /// From the same publication as `state`. Only [`Self::launch_diagnosis`]
+    /// knows when it applies.
+    launch_error: Option<String>,
     /// `None` in every state except [`HostState::Connected`]. Not an error
     /// case to paper over: it is the "refuse with the host's state named"
     /// path PLAN_M6.md item 5 specifies, and `state` beside it is what says
@@ -1817,6 +1823,27 @@ pub struct HostStatus {
     /// answers, from the same borrow as `state`.
     pub refusal_attempt: u64,
     prompted_sign_in: Option<(u64, PromptedSignIn)>,
+}
+
+impl HostStatus {
+    /// Only the public error still visible at timeout can go into the launch
+    /// result. A hold's placeholder predates Attach and a stopped or suspended
+    /// machine supersedes any earlier dial failure (R-FNM4N).
+    pub(crate) fn launch_diagnosis(&self, setup_state: Option<&HostState>) -> Option<&str> {
+        if Some(&self.state) == setup_state {
+            return None;
+        }
+        match &self.state {
+            HostState::Connecting {
+                last_error: Some(error),
+                ..
+            }
+            | HostState::Unreachable {
+                last_error: error, ..
+            } => Some(self.launch_error.as_deref().unwrap_or(error)),
+            _ => None,
+        }
+    }
 }
 
 /// A manager operation refused for a reason a caller must act on rather
@@ -2161,6 +2188,7 @@ impl ConnectionManager {
             let mut hold = 0;
             handle.status.send_modify(|status| {
                 status.state = shown;
+                status.launch_error = None;
                 // A hold can change the resource without a pre-dial check.
                 // Keep only what the holder has already confirmed.
                 status.missing_resource = None;
@@ -2293,6 +2321,7 @@ impl ConnectionManager {
                 status.live_sessions = None;
                 status.connection_failure = None;
                 status.retry_probe = None;
+                status.launch_error = None;
                 status.state = HostState::Connecting {
                     attempt: 0,
                     stage: ConnectionStage::WaitingToConnect,
@@ -2503,6 +2532,7 @@ impl ConnectionManager {
                         handle.status.send_modify(|status| {
                             status.takeover = None;
                             status.connection_failure = None;
+                            status.launch_error = None;
                             status.missing_resource = None;
                             status.state = HostState::Connecting {
                                 attempt: 0,
@@ -2614,6 +2644,7 @@ impl ConnectionManager {
     /// before releasing its start gate.
     fn spawn_actor(&self, row: HostRow, startup: bool) -> ActorHandle {
         let status = Arc::new(watch::Sender::new(ActorStatus {
+            launch_error: None,
             unresolved_identity_conflict: None,
             environment_status: None,
             missing_resource: None,
@@ -2762,6 +2793,7 @@ impl ConnectionManager {
             let mut withdrawn = None;
             supervised.send_modify(|status| {
                 status.connection_failure = None;
+                status.launch_error = None;
                 status.state = HostState::Retired {
                     reason: reason.to_string(),
                 };
@@ -2915,6 +2947,7 @@ impl ConnectionManager {
                 None => published.client.clone(),
             },
             state: sealed.unwrap_or_else(|| published.state.clone()),
+            launch_error: published.launch_error.clone(),
             dialed_peer: published.dialed_peer.clone(),
             live_sessions: published.live_sessions.clone(),
             list_truncated: published.list_truncated,
@@ -3997,6 +4030,7 @@ impl ConnectionManager {
                 return;
             }
             status.connection_failure = None;
+            status.launch_error = None;
             status.state = HostState::Connecting {
                 attempt: 0,
                 stage: ConnectionStage::WaitingToConnect,
@@ -4846,7 +4880,7 @@ enum EnvironmentGate {
     /// Dial. `unanswered` holds why the provider could not answer, when it
     /// could not, for the failure text should the dial fail too.
     Dial {
-        unanswered: Option<String>,
+        unanswered: Option<StatusReason>,
     },
     /// Keep checking without dialing while the provider suspends the machine.
     Suspending,
@@ -4856,7 +4890,7 @@ enum EnvironmentGate {
     },
     Stopped,
     /// Do not dial; the attempt fails with this text and the ladder retries.
-    Refuse(String),
+    Refuse(StatusReason),
 }
 
 /// Preserve the distinction between an unknown answer and an unanswered read.
@@ -4896,13 +4930,15 @@ fn setup_refusal(binding: &EnvironmentBinding) -> AttemptOutcome {
         diagnostic: Some(CommandFailure::reason("Preparing the host", false, refusal).into_view()),
         cause: UnreachableCause::TransportFailure,
         error: refusal.into(),
+        launch_error: None,
     }
 }
 
 /// A provider can rule out a dial without telling us whether it ran SSH.
 /// Only a failed `command` can supply that evidence. Otherwise Hosts can
 /// show the answer's lines while the public refusal still fits on one line.
-fn status_refusal(error: String, command: Option<CommandFailure>) -> AttemptOutcome {
+fn status_refusal(reason: StatusReason, command: Option<CommandFailure>) -> AttemptOutcome {
+    let error = reason.host;
     AttemptOutcome::Failed {
         cause: UnreachableCause::TransportFailure,
         diagnostic: Some(command.map_or_else(
@@ -4914,6 +4950,7 @@ fn status_refusal(error: String, command: Option<CommandFailure>) -> AttemptOutc
             CommandFailure::into_view,
         )),
         error: display_line(&error),
+        launch_error: reason.launch.as_deref().map(display_line),
     }
 }
 
@@ -4979,6 +5016,9 @@ enum AttemptOutcome {
         cause: UnreachableCause,
         /// Logged on every failed attempt and used for session refusals.
         error: String,
+        /// The same diagnosis without a provider's advice for a retained
+        /// host. Kept with the failure even during a later status check.
+        launch_error: Option<String>,
         /// Command evidence travels separately. The deadline owner fills
         /// in the observed stage when no command supplied a diagnosis.
         diagnostic: Option<ConnectionFailure>,
@@ -5035,7 +5075,9 @@ struct AttemptProgress {
 /// implying the local database write failed. It may even commit afterwards.
 #[derive(Clone, Copy)]
 enum BeforeDial {
-    CheckingStatus,
+    /// Keep the place from this attempt's binding. Its host can be renamed
+    /// or reconnect while the provider is checking status.
+    CheckingStatus(farhelm_proto::Place),
     CheckingDuplicate,
     SavingCleanupNote,
 }
@@ -5065,16 +5107,26 @@ impl AttemptProgress {
         &self,
         row: &HostRow,
         snapshot: Option<SshSnapshot>,
+        manager: Option<&ConnectionManager>,
     ) -> (UnreachableCause, String) {
         if let Some(step) = self.before_dial {
             let detail = match step {
-                BeforeDial::CheckingStatus => "checking host status",
-                BeforeDial::CheckingDuplicate => "waiting to check for a duplicate host",
+                BeforeDial::CheckingStatus(place) => {
+                    // This includes our own actor. Take the snapshot before
+                    // borrowing its status to publish the failure.
+                    let hosts = place
+                        .host()
+                        .and(manager)
+                        .map(ConnectionManager::snapshots)
+                        .unwrap_or_default();
+                    crate::environment::status_timeout_detail(place, &hosts)
+                }
+                BeforeDial::CheckingDuplicate => "waiting to check for a duplicate host".into(),
                 BeforeDial::SavingCleanupNote => {
-                    "waiting to record credential cleanup before taking over"
+                    "waiting to record credential cleanup before taking over".into()
                 }
             };
-            return (UnreachableCause::TransportFailure, detail.into());
+            return (UnreachableCause::TransportFailure, detail);
         }
         match snapshot {
             Some(snapshot) => ssh_failure_detail(
@@ -5358,6 +5410,7 @@ impl HostActor {
                 recorded_identity: None,
             }),
             diagnostic,
+            None,
         )
     }
 
@@ -5723,6 +5776,7 @@ impl HostActor {
                             recorded_identity: None,
                         }),
                         None,
+                        None,
                     );
                     active = self.hold(&mut nudge, self.cadence.reprobe).await;
                 }
@@ -5845,6 +5899,7 @@ impl HostActor {
                                 recorded_identity: recorded,
                             }),
                             None,
+                            None,
                         )
                         .is_none()
                     {
@@ -5860,6 +5915,7 @@ impl HostActor {
                 AttemptOutcome::Failed {
                     cause,
                     error,
+                    launch_error,
                     diagnostic,
                 } => {
                     self.publish_refresh(
@@ -5877,6 +5933,7 @@ impl HostActor {
                         },
                         None,
                         diagnostic,
+                        launch_error,
                     );
                     active = self.hold(&mut nudge, self.cadence.reprobe).await;
                 }
@@ -5894,6 +5951,7 @@ impl HostActor {
                             starting: false,
                         },
                         incarnation,
+                        None,
                         None,
                     );
                     // A master opened before the pause can hang even if
@@ -5927,6 +5985,7 @@ impl HostActor {
                         },
                         incarnation,
                         None,
+                        None,
                     );
                     active = self.hold(&mut nudge, self.cadence.reprobe).await;
                 }
@@ -5953,6 +6012,7 @@ impl HostActor {
                         },
                         incarnation,
                         stopped.diagnostic.clone(),
+                        None,
                     );
                     if auto_start && let Some(manager) = self.manager.upgrade() {
                         stopped.schedule(manager, row.id);
@@ -5971,7 +6031,7 @@ impl HostActor {
                                 if stopped.finish(&manager, row.id, result) {
                                     self.set_state(
                                         HostState::Stopped { start_failed: stopped.failed.clone() },
-                                        incarnation, stopped.diagnostic.clone(),
+                                        incarnation, stopped.diagnostic.clone(), None,
                                     );
                                 }
                             }
@@ -6041,20 +6101,28 @@ impl HostActor {
         let confirmed_suspend = matches!(self.status.borrow().state, HostState::Suspended { .. });
         for attempt in 0..=ladder.len() as u32 {
             if active && (!confirmed_suspend || attempt > 0) {
+                let (last_error, diagnostic, launch_error) = match &last {
+                    Some(AttemptOutcome::Failed {
+                        error,
+                        diagnostic,
+                        launch_error,
+                        ..
+                    }) => (
+                        Some(error.clone()),
+                        diagnostic.clone(),
+                        launch_error.clone(),
+                    ),
+                    _ => (None, None, None),
+                };
                 self.set_state(
                     HostState::Connecting {
                         attempt,
                         stage: ConnectionStage::WaitingToConnect,
-                        last_error: match &last {
-                            Some(AttemptOutcome::Failed { error, .. }) => Some(error.clone()),
-                            _ => None,
-                        },
+                        last_error,
                     },
                     incarnation,
-                    match &last {
-                        Some(AttemptOutcome::Failed { diagnostic, .. }) => diagnostic.clone(),
-                        _ => None,
-                    },
+                    diagnostic,
+                    launch_error,
                 );
             }
             if attempt > 0 {
@@ -6267,6 +6335,7 @@ impl HostActor {
                 let (cause, context) = progress.timeout_detail(
                     row,
                     progress.ssh.as_ref().map(SshDiagnostics::timeout_snapshot),
+                    self.manager.upgrade().as_deref(),
                 );
                 self.connection_timeout(cause, context)
             }
@@ -6274,12 +6343,13 @@ impl HostActor {
         if let AttemptOutcome::Failed {
             cause,
             error,
+            launch_error,
             diagnostic,
         } = &mut outcome
         {
             if let Some(step) = progress.before_dial {
                 *diagnostic = Some(match step {
-                    BeforeDial::CheckingStatus => {
+                    BeforeDial::CheckingStatus(_) => {
                         self.record_environment_status(incarnation, None);
                         // Only an observed status command can say whether SSH ran.
                         ConnectionFailure {
@@ -6306,6 +6376,9 @@ impl HostActor {
                 && let Some(unavailable) = self.transport.sign_in_unavailable(row)
             {
                 *error = format!("{unavailable} {error}");
+                if let Some(reason) = launch_error {
+                    *reason = format!("{unavailable} {reason}");
+                }
                 if let Some(detail) = diagnostic {
                     detail.detail = format!("{unavailable}\n{}", detail.detail);
                 }
@@ -6383,6 +6456,7 @@ impl HostActor {
             PublishGuard::WhileIncarnation(incarnation),
             None,
             None,
+            None,
         );
     }
 
@@ -6421,6 +6495,7 @@ impl HostActor {
             LiveSessions::Retain,
             None,
             PublishGuard::WhileIncarnation(progress.incarnation),
+            None,
             None,
             None,
         );
@@ -6508,7 +6583,7 @@ impl HostActor {
         {
             return setup_refusal(&binding);
         }
-        progress.before_dial = Some(BeforeDial::CheckingStatus);
+        progress.before_dial = Some(BeforeDial::CheckingStatus(binding.handle.place()));
         let observed = match self.providers.get(binding.provider()) {
             Ok(provider) => {
                 crate::environment::observe_status_command(
@@ -6552,6 +6627,7 @@ impl HostActor {
                 PublishGuard::WhileIncarnation(progress.incarnation),
                 None,
                 None,
+                None,
             );
         }
         match gate {
@@ -6569,10 +6645,14 @@ impl HostActor {
                     cause,
                     error,
                     diagnostic,
+                    ..
                 } if progress.before_dial.is_none() => AttemptOutcome::Failed {
                     cause,
                     diagnostic,
-                    error: format!("{error} ({})", peer_text(&reason)),
+                    launch_error: reason
+                        .launch
+                        .map(|why| format!("{error} ({})", peer_text(&why))),
+                    error: format!("{error} ({})", peer_text(&reason.host)),
                 },
                 outcome => {
                     if matches!(outcome, AttemptOutcome::Connected { .. }) {
@@ -7256,6 +7336,7 @@ impl HostActor {
                 );
                 AttemptOutcome::Failed {
                     diagnostic: None,
+                    launch_error: None,
                     cause: UnreachableCause::TransportFailure,
                     error: "the host was reconfigured while this connection attempt was in flight"
                         .to_string(),
@@ -7352,6 +7433,7 @@ impl HostActor {
             live,
             None,
             PublishGuard::WhileIncarnation(incarnation),
+            None,
             None,
             None,
         );
@@ -7472,6 +7554,7 @@ impl HostActor {
                 step.live,
                 step.truncated,
                 PublishGuard::WhileCurrent,
+                None,
                 None,
                 None,
             );
@@ -7999,7 +8082,13 @@ impl HostActor {
 
     /// Publish an attempt's progress or failure only while the dial still
     /// owns this row. A retarget withdraws the state and evidence together.
-    fn set_state(&self, state: HostState, incarnation: u64, diagnostic: Option<ConnectionFailure>) {
+    fn set_state(
+        &self,
+        state: HostState,
+        incarnation: u64,
+        diagnostic: Option<ConnectionFailure>,
+        launch_error: Option<String>,
+    ) {
         self.publish_refresh(
             state,
             None,
@@ -8008,6 +8097,7 @@ impl HostActor {
             PublishGuard::WhileIncarnation(incarnation),
             None,
             diagnostic,
+            launch_error,
         );
     }
 
@@ -8038,7 +8128,16 @@ impl HostActor {
         client: Option<Arc<SupervisorClient>>,
         live: LiveSessions,
     ) {
-        self.publish_refresh(state, client, live, None, PublishGuard::Always, None, None);
+        self.publish_refresh(
+            state,
+            client,
+            live,
+            None,
+            PublishGuard::Always,
+            None,
+            None,
+            None,
+        );
     }
 
     /// Publish one coherent refresh and its truncation evidence. A failed
@@ -8095,6 +8194,7 @@ impl HostActor {
         guard: PublishGuard<'_>,
         refusal: Option<RefusalPublication>,
         diagnostic: Option<ConnectionFailure>,
+        launch_error: Option<String>,
     ) -> Option<u64> {
         let previous = self.status.borrow().state.phase();
         let next = state.phase();
@@ -8226,6 +8326,19 @@ impl HostActor {
                 || published_truncated != status.list_truncated;
             if replace {
                 status.connection_failure = diagnostic;
+            }
+            // Stage updates carry last_error forward without resupplying
+            // either diagnosis. A fresh ladder has no last_error at all.
+            if replace
+                || !matches!(
+                    state,
+                    HostState::Connecting {
+                        last_error: Some(_),
+                        ..
+                    }
+                )
+            {
+                status.launch_error = launch_error;
             }
             status.state = state;
             status.setting_up_tunnels = Default::default();
@@ -8689,6 +8802,7 @@ fn failure(row: &HostRow, error: anyhow::Error) -> AttemptOutcome {
 fn failure_with_cause(cause: UnreachableCause, error: anyhow::Error) -> AttemptOutcome {
     AttemptOutcome::Failed {
         cause,
+        launch_error: None,
         diagnostic: error
             .downcast_ref::<CommandFailure>()
             .cloned()
@@ -9265,7 +9379,7 @@ mod tests {
                 ..Default::default()
             })
         };
-        let (cause, detail) = progress.timeout_detail(&row, snapshot());
+        let (cause, detail) = progress.timeout_detail(&row, snapshot(), None);
         assert_eq!(cause, UnreachableCause::RemoteSupervisorStopped);
         assert!(detail.contains("no supervisor is running"), "{detail}");
         assert!(
@@ -9289,7 +9403,7 @@ mod tests {
             .await
             .is_err()
         );
-        let (cause, detail) = progress.timeout_detail(&row, snapshot());
+        let (cause, detail) = progress.timeout_detail(&row, snapshot(), None);
         assert_eq!(cause, UnreachableCause::TransportFailure);
         assert!(detail.contains("invalid control frame"), "{detail}");
         assert!(detail.contains("SSH exited with status 75"), "{detail}");
@@ -10617,6 +10731,8 @@ mod tests {
     ///
     /// Specified: status 2 and then 75 ends the attempt with the second dial's diagnosis. The helper's
     /// own manual-start advice survives as command evidence but stays out of the Connecting error.
+    /// A new sandbox shares this updatable SSH route. If Attach runs out of time while Connecting,
+    /// its diagnosis must still make sense after cleanup removes the host.
     #[farhelm_testtrace::test]
     async fn an_old_host_without_a_running_supervisor_says_so() {
         let host = DeadlineHost::start(
@@ -10635,6 +10751,15 @@ mod tests {
         assert!(
             report.contains("start with farhelm supervisor run"),
             "{report}"
+        );
+        let status = host.manager.status(host.host).unwrap();
+        assert_eq!(
+            crate::environment::launch_attach_timeout(
+                farhelm_proto::ProviderKind::Tensorlake,
+                Duration::from_secs(30),
+                status.launch_diagnosis(None),
+            ),
+            "Farhelm could not connect to the new sandbox within 30 seconds: Farhelm is on the host, but no supervisor is running there. Launch again."
         );
         assert_eq!(host.dials()[..2], ["with", "without"]);
         host.manager.shutdown();
@@ -11135,6 +11260,7 @@ mod tests {
             take_settled_outcome(
                 AttemptOutcome::Failed {
                     diagnostic: None,
+                    launch_error: None,
                     cause: UnreachableCause::TransportFailure,
                     error: "old destination".to_string(),
                 },
@@ -20619,8 +20745,9 @@ mod tests {
     /// A container whose place's own supervisor cannot be reached, the state a
     /// rebooted container host is in until Farhelm runs there again. Both
     /// actors use real registry rows, and are running when this returns.
-    /// `installed` says whether setup recorded where Farhelm is in the
-    /// container.
+    /// The place has an alias so a timeout that exposes its SSH address
+    /// is detectable. `installed` says whether setup recorded where Farhelm
+    /// is in the container.
     async fn stopped_container_fixture(
         source: Arc<ScriptedEnvironments>,
         installed: bool,
@@ -20633,6 +20760,12 @@ mod tests {
             .add_ssh_host("place.example", None, None)
             .await
             .unwrap();
+        assert!(
+            store
+                .update_alias(place, Some("Build machine"))
+                .await
+                .unwrap()
+        );
         let host = store
             .register_session_container(crate::store::NewPodmanHost {
                 name: "farhelm-sess-stopped-gate".into(),
@@ -21796,6 +21929,53 @@ mod tests {
         );
     }
 
+    /// A failed dial can carry Tensorlake's explanation of an unanswered
+    /// status check. Only Hosts can offer to forget the entry or save its
+    /// key. Attach needs both diagnoses after that entry is gone.
+    #[farhelm_testtrace::test(start_paused = true)]
+    async fn attach_timeout_keeps_the_unseen_sandbox_reason_without_key_advice() {
+        let source = ScriptedEnvironments::new(Err(crate::tensorlake::hosts::out_of_sight(
+            "sbx-1",
+            crate::environment::AskAgain::Later,
+        )));
+        let (fixture, host) = sandbox_fixture(
+            source,
+            Script {
+                reachable: false,
+                ..Script::default()
+            },
+        )
+        .await;
+        let manager = &fixture.manager;
+        let last_error =
+            tokio::time::timeout(Duration::from_secs(120), unreachable_error(manager, host))
+                .await
+                .unwrap_or_else(|_| {
+                    panic!("expected a failed dial, got {:?}", manager.state(host))
+                });
+        assert!(
+            last_error.contains("Save the key this sandbox was created with")
+                && last_error.contains("delete this host"),
+            "{last_error}"
+        );
+        let status = manager.status(host).unwrap();
+        let message = crate::environment::launch_attach_timeout(
+            farhelm_proto::ProviderKind::Tensorlake,
+            Duration::from_secs(30),
+            status.launch_diagnosis(None),
+        );
+        assert!(
+            message.contains("is down")
+                && message.contains("can't see sandbox sbx-1")
+                && message.contains("can't tell whether it still exists"),
+            "{message}"
+        );
+        assert!(
+            !message.contains("Save the key") && !message.contains("delete this host"),
+            "{message}"
+        );
+    }
+
     /// A failed dial says nothing about compute. Keep a Running answer
     /// through that failure, but discard it as soon as the next check
     /// goes unanswered, even though the host remains unreachable.
@@ -21836,6 +22016,136 @@ mod tests {
         assert!(
             manager.running_seen_at(host).is_some(),
             "earlier Running still retires old suspension stamps"
+        );
+    }
+
+    /// A stalled status check gives no command evidence. The first deadline
+    /// falls while the container host is still retrying, the last active
+    /// one after it switches to background probes. Each failure must use the current state and
+    /// the alias, without copying the host's own connection error.
+    #[farhelm_testtrace::test(start_paused = true)]
+    async fn a_container_status_deadline_names_the_machine_and_its_current_state() {
+        use crate::environment::status_timeout_detail;
+        use farhelm_proto::Place;
+
+        let mut source = ScriptedEnvironments::new(Ok(EnvironmentStatus::Running));
+        Arc::get_mut(&mut source).unwrap().stall_status = true;
+        let (fixture, place, host) = stopped_container_fixture(source.clone(), true).await;
+        let manager = &fixture.manager;
+        let mut published = status_receiver(manager, host);
+        source.wait_for_checks(1).await;
+        assert!(matches!(
+            manager.state(place),
+            Some(HostState::Connecting { .. })
+        ));
+        let first = tokio::time::timeout(
+            CONNECT_ATTEMPT_TIMEOUT * 2,
+            published.wait_for(|status| status.connection_failure.is_some()),
+        )
+        .await
+        .expect("a stalled check should fail on the first attempt")
+        .unwrap()
+        .connection_failure
+        .clone()
+        .unwrap();
+        let timeout = "the connection attempt did not complete within 20s: \
+                       Build machine, which runs this container, did not answer the container status check";
+        assert_eq!(first.detail, format!("{timeout} (connecting)"));
+        unreachable_error(manager, place).await;
+        assert_eq!(
+            unreachable_error(manager, host).await,
+            format!("{timeout} (unreachable)")
+        );
+        assert!(fixture.transport.attempts(host).is_empty());
+
+        // A timeout must agree with Hosts even when two rows in the same
+        // connection phase call for different actions. Only the label,
+        // never the machine's own error, belongs in the parentheses.
+        let mut snapshot = manager
+            .snapshots()
+            .into_iter()
+            .find(|h| h.id == place)
+            .unwrap();
+        for (state, label) in [
+            (
+                HostState::Connecting {
+                    attempt: 1,
+                    stage: ConnectionStage::WaitingForSignIn,
+                    last_error: None,
+                },
+                "waiting for sign-in",
+            ),
+            (
+                HostState::Unreachable {
+                    cause: UnreachableCause::RemoteSupervisorStopped,
+                    last_error: "private context".into(),
+                },
+                "Farhelm not running",
+            ),
+            (
+                HostState::Retired {
+                    reason: "retired".into(),
+                },
+                "disconnected",
+            ),
+            (
+                HostState::Deleting {
+                    failure: Some("failed".into()),
+                },
+                "delete failed",
+            ),
+            (HostState::Deleting { failure: None }, "deleting"),
+        ] {
+            snapshot.state = state;
+            let detail =
+                status_timeout_detail(Place::PodmanHost(place), std::slice::from_ref(&snapshot));
+            assert_eq!(
+                format!("the connection attempt did not complete within 20s: {detail}"),
+                format!("{timeout} ({label})")
+            );
+        }
+
+        // Without an alias the destination can exceed the public error
+        // budget by itself. The step and state still have to reach Hosts.
+        let mut remote = manager
+            .snapshots()
+            .into_iter()
+            .find(|h| h.id == place)
+            .unwrap();
+        remote.alias = None;
+        remote.destination = Some("build".repeat(256));
+        let detail = status_timeout_detail(Place::PodmanHost(place), &[remote]);
+        let shown = crate::diagnostic::display_line(&format!(
+            "the connection attempt did not complete within 20s: {detail}"
+        ));
+        assert!(shown.contains("20s: build"));
+        assert!(shown.ends_with(
+            "(truncated), which runs this container, did not answer the container status check (unreachable)"
+        ));
+
+        // Neither a connected machine nor the local machine should read as
+        // unresponsive just because the check didn't finish.
+        fixture
+            .transport
+            .edit(place, |script| script.reachable = true);
+        assert!(manager.retry_now(place).await.unwrap());
+        manager
+            .wait_for_state(place, HostState::is_connected)
+            .await
+            .unwrap();
+        let local = local_id(&fixture.store).await;
+        let hosts = manager.snapshots();
+        assert_eq!(
+            status_timeout_detail(Place::PodmanHost(place), &hosts),
+            "the container status check on Build machine did not finish"
+        );
+        assert_eq!(
+            status_timeout_detail(Place::PodmanHost(local), &hosts),
+            "the container status check on this machine did not finish"
+        );
+        assert_eq!(
+            status_timeout_detail(Place::PodmanHost(place), &[]),
+            "checking host status"
         );
     }
 
@@ -21927,7 +22237,7 @@ mod tests {
         );
 
         let revision = fixture.manager.events().revision();
-        sandboxes.answer(Ok(EnvironmentStatus::Unknown(last_error.clone())));
+        sandboxes.answer(Ok(EnvironmentStatus::Unknown(last_error.clone().into())));
         {
             let probe = tokio::time::timeout(
                 REPROBE_INTERVAL * 2,

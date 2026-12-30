@@ -567,7 +567,7 @@ async fn the_status_check_reads_not_found_by_the_key() {
     let running = Ok(EnvironmentStatus::Running);
     let unseen = |answer: &Result<_, StatusUnanswered>, again: AskAgain| match answer {
         Err(StatusUnanswered(reason, _, asked)) => {
-            *asked == again && reason.contains("can't see") && reason.contains(SANDBOX)
+            *asked == again && reason.host.contains("can't see") && reason.host.contains(SANDBOX)
         }
         Ok(_) => false,
     };

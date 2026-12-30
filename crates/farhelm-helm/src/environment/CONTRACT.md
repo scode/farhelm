@@ -140,6 +140,9 @@ rules) are in `crates/farhelm-helm/src/tensorlake`.
   unless `outcome_unknown` is set. Set it for a panicked launch (R-7K6YC) and when a dispatched create gets no usable
   answer and cleanup fails. In the latter case say the session may have started and to check Hosts before deleting or
   launching again. Name what cleanup failed and why without assuming the environment still exists.
+- R-DW79S: If a new environment's supervisor does not connect in time, the failed launch includes the public connection
+  error its host still shows from after Attach began, if any, without advice or promises that need the removed machine
+  or Hosts entry. Other runs keep the plain timeout.
 - R-F49YG: On completion the client looks for the new session by reading `GET /api/sessions?host=<host_id>`, not from
   the pushed session list.
 - R-4WPC7: When cleanup removes the host, the failed launch's run stays listed in host progress under that host's id
@@ -562,6 +565,22 @@ test:crates/farhelm-helm/src/provisioning/session_launch_failure_tests.rs::losin
 test:crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::recipe_session_task_publishes_success_and_cleans_a_connected_create_failure,
 test:crates/farhelm-helm/src/agent_requests.rs::an_unconfirmed_container_launch_tells_the_agent_to_check_before_retrying,
 test:crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::a_failed_launch_names_its_own_machine_and_its_delete_button_once
+
+### R-DW79S: A new environment that never connects
+
+Cleanup removes the Hosts entry that would otherwise show the error. Setup, Update and Add host keep their entry, so
+they do not repeat it. The message can reach an agent, the log and a saved notice, so it never uses the setup
+placeholder or the app-only diagnostic (R-9AFPY, R-H3RQE).
+
+That error can end with advice or a promise about a host that stays, such as Delete this host, Update, a start command
+or that Farhelm connects later. Leave that part out. If cleanup fails, its own message says what to do in Hosts
+(R-0NTQR).
+
+enforced_by: test:crates/farhelm-helm/src/manager.rs::attach_timeout_keeps_the_unseen_sandbox_reason_without_key_advice,
+test:crates/farhelm-helm/src/manager.rs::an_old_host_without_a_running_supervisor_says_so,
+test:crates/farhelm-helm/src/provisioning/session_launch_failure_tests.rs::attach_timeout_keeps_only_the_public_error_after_cleanup,
+test:crates/farhelm-helm/src/provisioning/session_launch_failure_tests.rs::attach_timeout_uses_the_current_container_status,
+review
 
 ### R-F49YG: Finding the new session
 

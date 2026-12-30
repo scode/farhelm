@@ -1066,22 +1066,26 @@ async fn a_status_read_that_fails_in_passing_does_not_end_a_preparation() {
 
 /// Spec: when every status read fails until the wait's own deadline, the
 /// preparation fails at that step and its message ends with the last error.
+/// Only the waiting caller needs the step in the message. Recipes has
+/// the step in a separate field.
 ///
 /// Why: as for a build, the limit on a billed wait stays, and the message must
 /// not hide that Farhelm never got an answer.
 #[farhelm_testtrace::test(start_paused = true)]
 async fn status_reads_that_keep_failing_end_a_preparation_at_its_deadline() {
     let busy = TensorlakeError::from_status(503, "busy".into());
-    for (op, step, message) in [
+    for (op, step, phase, message) in [
         (
             "get_sandbox",
             PrepareStep::Starting,
+            "starting the preparer sandbox (step 2 of 5)",
             "the preparation sandbox did not start in time; the last status check failed: \
              Tensorlake answered HTTP 503: busy",
         ),
         (
             "get_snapshot",
             PrepareStep::Snapshotting,
+            "taking the prepared snapshot (step 4 of 5)",
             "the prepared snapshot did not complete in time; the last status check failed: \
              Tensorlake answered HTTP 503: busy",
         ),
@@ -1089,7 +1093,10 @@ async fn status_reads_that_keep_failing_end_a_preparation_at_its_deadline() {
         let (f, _, frozen) = preparation_fixture().await;
         f.api.fail_polls(op, &busy, MORE_THAN_ANY_WAIT);
         let error = ensure(&f, &frozen).await.unwrap().unwrap_err();
-        assert_eq!(error.to_string(), message);
+        assert_eq!(
+            error.to_string(),
+            format!("Snapshot preparation failed while {phase}: {message}")
+        );
         let failure = f
             .state()
             .await

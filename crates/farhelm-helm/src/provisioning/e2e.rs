@@ -32,6 +32,17 @@ const E2E_BACKEND_MARKER: &str = "farhelm-e2e-provisioning-v1\n";
 pub(super) struct E2eProvisioningBackend {
     root: PathBuf,
     event_write: tokio::sync::Mutex<()>,
+    #[cfg(test)]
+    pub(super) attach: Attach,
+}
+
+/// The normal fake answers Attach itself. A test of the actor's last
+/// error needs either the real wait or expiry before the actor can run.
+#[cfg(test)]
+pub(super) enum Attach {
+    Scripted,
+    Wait,
+    ExpireImmediately,
 }
 
 #[derive(Debug, Clone, Copy, Deserialize, Default)]
@@ -142,6 +153,8 @@ impl E2eProvisioningBackend {
         Ok(Self {
             root,
             event_write: tokio::sync::Mutex::new(()),
+            #[cfg(test)]
+            attach: Attach::Scripted,
         })
     }
 
@@ -569,6 +582,12 @@ impl ProvisioningBackend for E2eProvisioningBackend {
         &self,
         target: &ProvisioningTarget,
     ) -> Result<Option<ActionOutcome>, BackendFailure> {
+        #[cfg(test)]
+        match self.attach {
+            Attach::Wait => return Ok(None),
+            Attach::ExpireImmediately => return Err(BackendFailure::attach_timeout()),
+            Attach::Scripted => {}
+        }
         self.action(target, "attach-supervisor").await.map(Some)
     }
 }

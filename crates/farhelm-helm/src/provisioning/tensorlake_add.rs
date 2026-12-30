@@ -473,7 +473,7 @@ impl ProvisioningService {
             .manager
             .providers()
             .get(place.provider())
-            .map_err(|error| refused(error.0))?;
+            .map_err(|error| refused(error.0.host))?;
         let (place_pin, notify_if_unwaited) = match consent {
             EnvironmentConsent::Confirmed { size, scope } => {
                 if Some(size) != expected.size || scope != expected {
@@ -749,7 +749,7 @@ impl ProvisioningService {
             .manager
             .providers()
             .get(place.provider())
-            .map_err(|error| refused(error.0))?;
+            .map_err(|error| refused(error.0.host))?;
         self.set_step(host, 0, StepStatus::Running, None).await;
         let preparation = SessionPreparation {
             service: self,
@@ -848,8 +848,25 @@ impl ProvisioningService {
         *index += 1;
         self.set_step(host, *index, StepStatus::Running, None).await;
         let target = self.probe_target_for_row(&row).await?.transport;
+        // Admission can change the held state since registration. Only an
+        // error published after we let the connection actor dial belongs here.
+        let setup_state = self.manager.state(host);
         self.manager.release_hold(host, true);
-        let (status, notice) = match self.attach_supervisor(host, &target).await? {
+        let attached = match self.attach_supervisor(host, &target).await {
+            Err(failure) if failure.is_timeout() => {
+                let status = self.manager.status(host);
+                let diagnosis = status
+                    .as_ref()
+                    .and_then(|s| s.launch_diagnosis(setup_state.as_ref()));
+                return Err(refused(crate::environment::launch_attach_timeout(
+                    place.provider(),
+                    ATTACH_TIMEOUT,
+                    diagnosis,
+                )));
+            }
+            result => result?,
+        };
+        let (status, notice) = match attached {
             ActionOutcome::Completed => (StepStatus::Completed, None),
             ActionOutcome::Skipped(text) => (StepStatus::Skipped, Some(text)),
             ActionOutcome::Degraded(text) => (StepStatus::Degraded, Some(text)),

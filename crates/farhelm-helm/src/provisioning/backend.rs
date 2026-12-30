@@ -353,8 +353,8 @@ pub struct BackendFailure {
     /// detail as the host's words.
     own_detail: bool,
     incomplete_stderr: bool,
-    /// The command was ended at its deadline. A retry loop has to tell this
-    /// from every other failure, and the wording of `context` is free to change.
+    /// The command or Attach wait reached its deadline. Callers distinguish
+    /// this from a refusal without depending on the wording.
     timed_out: bool,
     safe_refusal: Option<crate::transport::SessionLimitRefusal>,
     /// A disconnected uninstall retry needs to distinguish a broken login
@@ -459,7 +459,16 @@ impl BackendFailure {
         }
     }
 
-    /// Whether the command got no answer in time, as opposed to failing.
+    /// Setup and Update keep this wording. A new environment launch can
+    /// still recover the connection error before it removes the host.
+    pub(super) fn attach_timeout() -> Self {
+        Self {
+            timed_out: true,
+            ..Self::new("timed out waiting for the supervisor to connect", "")
+        }
+    }
+
+    /// Whether the operation got no answer in time, as opposed to failing.
     pub(super) fn is_timeout(&self) -> bool {
         self.timed_out
     }

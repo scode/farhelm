@@ -460,9 +460,10 @@ mod snapshot_cleanup_tests;
 #[path = "build_key_tests.rs"]
 mod key_tests;
 
-/// An add must join Settings' active build and use the resulting snapshot;
-/// asking for it again must reuse it without another billed builder. The
-/// first progress callback proves the add is waiting before release.
+/// Add host must join Settings' active build and use the resulting snapshot.
+/// Asking for it again must reuse it without another billed builder. The
+/// first progress callback must name and number the step the shell is
+/// holding. That also proves the add is waiting before release.
 #[farhelm_testtrace::test]
 async fn ensure_snapshot_joins_a_build_and_then_reuses_it() {
     let f = fixture().await;
@@ -479,20 +480,30 @@ async fn ensure_snapshot_joins_a_build_and_then_reuses_it() {
     let builds = Arc::clone(&f.builds);
     let events = Arc::clone(&f.events);
     let definition = frozen.clone();
-    let (observed, mut observation) = watch::channel(false);
+    let (observed, mut observation) = watch::channel(String::new());
     let waiting = tokio::spawn(async move {
         builds
-            .ensure_snapshot(RECIPE, &definition, events, move |_| {
-                observed.send_replace(true);
+            .ensure_snapshot(RECIPE, &definition, events, move |message| {
+                observed.send_replace(message);
                 std::future::ready(())
             })
             .await
             .unwrap()
     });
-    tokio::time::timeout(Duration::from_secs(5), observation.wait_for(|seen| *seen))
+    tokio::time::timeout(Duration::from_secs(5), observation.changed())
         .await
-        .unwrap()
+        .unwrap_or_else(|_| {
+            panic!(
+                "no build progress, shell held: {}, calls: {:?}",
+                *f.shell.hold.borrow(),
+                f.shell.labels()
+            )
+        })
         .unwrap();
+    assert_eq!(
+        observation.borrow().as_str(),
+        "Building snapshot: connecting and checking the base (step 4 of 9)"
+    );
     f.shell.hold.send_replace(false);
     let id = waiting.await.unwrap();
     let reused = f
@@ -510,6 +521,43 @@ async fn ensure_snapshot_joins_a_build_and_then_reuses_it() {
             .filter(|op| op.starts_with("create_sandbox "))
             .count(),
         1
+    );
+}
+
+/// Add host gets one error string, so it needs the failed step in that
+/// string. Recipes gets the step separately and would show it twice if
+/// the saved message included it too.
+#[farhelm_testtrace::test(start_paused = true)]
+async fn a_build_failure_names_the_step_only_for_the_waiting_setup() {
+    let f = fixture().await;
+    let (frozen, state) = f
+        .store
+        .tensorlake_recipe_row(RECIPE)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(state.snapshot.is_none());
+    let reason = "E: Unable to locate package nope";
+    f.shell.answer(
+        "packages",
+        Err(ShellFailure::Exited {
+            code: 1,
+            stderr: reason.into(),
+        }),
+    );
+    let error = f
+        .builds
+        .ensure_snapshot(RECIPE, &frozen, Arc::clone(&f.events), |_| async {})
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        format!("Snapshot build failed while installing packages (step 5 of 9): {reason}")
+    );
+    let failure = f.state().await.last_failure.expect("the build failed");
+    assert_eq!(
+        (failure.step, failure.message.as_str()),
+        (BuildStep::Packages, reason)
     );
 }
 

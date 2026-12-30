@@ -2319,7 +2319,7 @@ pub(crate) async fn forget_host_locked(
                 .providers()
                 .get(binding.provider())
                 .map_err(|reason| {
-                    crate::SupervisorError::helm(farhelm_proto::ErrorKind::Conflict, reason.0)
+                    crate::SupervisorError::helm(farhelm_proto::ErrorKind::Conflict, reason.0.host)
                 })?;
             provider.destroy(&binding).await
         }
@@ -7162,7 +7162,7 @@ pub(crate) async fn rebuild_recipe(
     };
     let provider = match state.manager.providers().get(body.place.provider()) {
         Ok(provider) => provider,
-        Err(reason) => return (axum::http::StatusCode::CONFLICT, reason.0).into_response(),
+        Err(reason) => return (axum::http::StatusCode::CONFLICT, reason.0.host).into_response(),
     };
     match provider
         .rebuild_recipe(&name, body.place, Arc::clone(state.manager.events()))
